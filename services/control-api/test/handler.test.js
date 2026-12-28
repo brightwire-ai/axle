@@ -497,7 +497,7 @@ test('hub mints a hub-agent token over HTTP; the persona reaches scoped routes (
     const claimed = await res.json();
     assert.match(claimed.github.token, /^ghs_/);
     assert.equal(claimed.repo, 'your-org/fleet-repo');
-    assert.equal(claimed.author.name, 'axle-agent[bot]');
+    assert.equal(claimed.author.name, 'axle-runner[bot]');
     assert.equal(claimed.author.email, 'axle-runner@noreply.invalid');
     assert.equal(
       (await call(`/api/runners/${runner.id}`, boot)).status,

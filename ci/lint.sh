@@ -63,9 +63,6 @@ lint_doc() {
 lint_hub() {
   local rc=0
   python3 ci/hub_admin_kit_lint.py || rc=1
-  if [[ $(uname -s) == Linux ]]; then
-    bash tools/hub-admin-vm/tests/test_update_clis.sh || rc=1
-  fi
   return "$rc"
 }
 

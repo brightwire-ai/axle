@@ -15,7 +15,6 @@ from __future__ import annotations
 import io
 import json
 import os
-import shutil
 import stat
 import sys
 import tempfile
@@ -29,7 +28,6 @@ REPO_ROOT = KIT_DIR.parent.parent
 if str(KIT_DIR) not in sys.path:
     sys.path.insert(0, str(KIT_DIR))
 
-import axle_assistant  # noqa: E402
 import bootstrap as bs  # noqa: E402
 import failover as fo  # noqa: E402
 import model_auth_worker as maw  # noqa: E402

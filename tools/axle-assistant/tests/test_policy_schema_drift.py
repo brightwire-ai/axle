@@ -10,9 +10,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 POLICY_SCHEMA_PATH = REPO_ROOT / "schemas" / "hub-admin-policy.v1.json"
-TEMPLATE_DIRS = (
-    REPO_ROOT / "tools" / "axle-assistant" / "templates",
-)
+TEMPLATE_DIRS = (REPO_ROOT / "tools" / "axle-assistant" / "templates",)
 
 # Keys deprecated for service-client hubs that do not yet carry `"deprecated": true`
 # in schemas/hub-admin-policy.v1.json. Any property marked `"deprecated": true` in the
