@@ -15,9 +15,9 @@
     "test": "node --test dist/test/*.test.js"
   },
   "dependencies": {
-    "@aws-sdk/client-route-53": "3.1092.0",
-    "@aws-sdk/client-sts": "3.1092.0",
-    "@modelcontextprotocol/sdk": "1.30.0",
+    "@aws-sdk/client-route-53": "3.1197.0",
+    "@aws-sdk/client-sts": "3.1197.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "express": "4.22.2",
     "zod": "3.25.76"
   },
