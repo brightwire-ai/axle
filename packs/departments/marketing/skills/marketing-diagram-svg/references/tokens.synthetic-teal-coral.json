@@ -1,0 +1,15 @@
+{
+  "palette": {
+    "primary": "#0B3D4A",
+    "primary_dark": "#062830",
+    "accent": "#E07A5F",
+    "accent_dark": "#c45d44",
+    "soft": "#d7e6ea",
+    "cream": "#f4fbfc",
+    "muted": "#5a6f75",
+    "white": "#ffffff",
+    "forest": "#2f5d50",
+    "on_primary": "#f4fbfc",
+    "on_primary_muted": "#b7d0d6"
+  }
+}

@@ -1,0 +1,115 @@
+name: content
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write
+env:
+  PROJECT_ID: example-project
+  DASHBOARDS_BUCKET: example-project-acme-dashboards
+  DOCS_BUCKET: example-project-acme-docs
+  AXLE_SCHEMAS: https://raw.githubusercontent.com/brightwire-ai/axle/main/schemas
+jobs:
+  secrets:
+    name: secrets (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: gitleaks (full history)
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 \
+            detect --source /repo --config /repo/.gitleaks.toml --redact --verbose --exit-code 1
+  validate:
+    name: schema validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: "fetch the published Axle schemas (fallback: vendored copies)"
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/schemas
+          for s in pulse-dashboard.v1 pulse-dataset.v1; do
+            curl -fsSL "$AXLE_SCHEMAS/$s.json" -o "/tmp/schemas/$s.json" || cp "schemas/$s.json" "/tmp/schemas/$s.json"
+          done
+      - name: validate dashboards and brand kit
+        run: |
+          set -euo pipefail
+          npm init -y >/dev/null && npm install --no-audit --no-fund ajv@8 ajv-formats@3 >/dev/null
+          node - <<'JS'
+          const Ajv = require('ajv/dist/2020'); const addFormats = require('ajv-formats');
+          const fs = require('fs'); const path = require('path');
+          const ajv = new Ajv({ allErrors: true, strict: false, allowUnionTypes: true }); addFormats(ajv);
+          const validate = ajv.compile(JSON.parse(fs.readFileSync('/tmp/schemas/pulse-dashboard.v1.json', 'utf8')));
+          let failed = 0; const ids = new Set();
+          for (const f of fs.readdirSync('dashboards').filter((n) => n.endsWith('.json'))) {
+            const doc = JSON.parse(fs.readFileSync(path.join('dashboards', f), 'utf8'));
+            const ok = validate(doc);
+            if (!ok) { failed++; console.error(`::error file=dashboards/${f}::${ajv.errorsText(validate.errors, { separator: '; ' })}`); continue; }
+            if (doc.visibility !== 'shared') { failed++; console.error(`::error file=dashboards/${f}::content repo dashboards must be visibility=shared`); }
+            const key = `${doc.section}/${doc.id}`; if (ids.has(key)) { failed++; console.error(`::error file=dashboards/${f}::duplicate ${key}`); } ids.add(key);
+            console.log(`ok dashboards/${f} -> dashboards/shared/${key}.json`);
+          }
+          const brand = JSON.parse(fs.readFileSync('brand/brand.json', 'utf8'));
+          for (const [k, v] of Object.entries(brand.colors || {})) if (!/^#[0-9a-fA-F]{6}$/.test(v)) { failed++; console.error(`::error file=brand/brand.json::colors.${k} is not a 6-digit hex`); }
+          if (typeof brand.displayName !== 'string' || !brand.displayName) { failed++; console.error('::error file=brand/brand.json::displayName required'); }
+          if (failed) process.exit(1);
+          JS
+      - name: structure (no manifests, no code outside kiosk bundles)
+        run: |
+          set -euo pipefail
+          if git ls-files | grep -vE '^(kiosk/)' | grep -E '\.(ts|js|mjs|py|go|sh|rb|rs|java)$|(^|/)Dockerfile'; then
+            echo "::error::code files belong in kiosk/<bundleId>/ only"; exit 1; fi
+          if git ls-files -z | xargs -0 grep -lE '^(apiVersion|kind):' 2>/dev/null | grep -vE '^(datasets/|crons\.yaml$)'; then
+            echo "::error::Kubernetes manifests are not tenant content (PRD 13.1)"; exit 1; fi
+          for d in kiosk/*/; do [ -d "$d" ] || continue; b=$(basename "$d"); echo "$b" | grep -qE '^[a-z0-9][a-z0-9-]{0,63}$' || { echo "::error::bad bundle id $b"; exit 1; }; test -f "$d/index.html" || { echo "::error::$d lacks index.html"; exit 1; }; done
+          echo "structure ok"
+  publish:
+    name: publish to tenant buckets
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [secrets, validate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # GitHub OIDC -> Workload Identity Federation (pool github-actions, provider github-oidc, attribute
+      # repository_owner == brightwire-ai). The federated identity impersonates content-publisher@, which
+      # holds objectAdmin on this tenant's dashboards and docs buckets only (axle terraform, needs apply).
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/000000000000/locations/global/workloadIdentityPools/github-actions/providers/github-oidc
+          service_account: content-publisher@example-project.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: publish brand kit
+        run: gcloud storage rsync brand "gs://$DASHBOARDS_BUCKET/brand" --delete-unmatched-destination-objects --exclude 'README\.md'
+      - name: publish dashboards
+        run: |
+          set -euo pipefail
+          for f in dashboards/*.json; do
+            section=$(jq -r .section "$f"); id=$(jq -r .id "$f")
+            gcloud storage cp "$f" "gs://$DASHBOARDS_BUCKET/dashboards/shared/$section/$id.json" --content-type=application/json
+          done
+      - name: publish kiosk bundles (immutable, sha-addressed)
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse --short=12 HEAD)
+          for d in kiosk/*/; do
+            [ -d "$d" ] || continue; b=$(basename "$d")
+            gcloud storage rsync "$d" "gs://$DASHBOARDS_BUCKET/kiosk/$b@$sha"
+            printf '%s' "$sha" | gcloud storage cp - "gs://$DASHBOARDS_BUCKET/kiosk/$b/current" --content-type=text/plain
+          done
+      - name: publish docs (PageForge)
+        run: |
+          set -euo pipefail
+          [ -d docs ] || { echo "no docs/"; exit 0; }
+          # wiki/ is published by the next step under documents/wiki/; keep it out of this sync.
+          gcloud storage rsync docs "gs://$DOCS_BUCKET/documents" --recursive --exclude '^wiki/.*'
+      # Spoke wiki (axle docs/runbooks/spoke-wiki.md): wiki/** -> documents/wiki/ in the tenant docs bucket, where the
+      # Docs module renders it (private site) and the rag-api indexer embeds it. Kept current by the spoke's own
+      # personas (skill wiki-upkeep); nothing leaves the tenant (private repo, per-tenant bucket and index).
+      - name: publish wiki
+        run: |
+          set -euo pipefail
+          [ -d wiki ] || { echo "no wiki/"; exit 0; }
+          gcloud storage rsync wiki "gs://$DOCS_BUCKET/documents/wiki" --recursive --delete-unmatched-destination-objects

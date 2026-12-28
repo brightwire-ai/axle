@@ -1,0 +1,20 @@
+{
+  "name": "@axle/rag-indexer",
+  "version": "0.5.2",
+  "license": "Apache-2.0",
+  "private": true,
+  "description": "Axle rag-indexer: per-tenant CronJob that indexes the tenant docs bucket (and mounted files) into the tenant's rag-api with the structure-aware chunker. Connector sources (Drive, SharePoint, Fireflies) run from the same image hub-side (docs/plan/rag-platform-plan.md RP-D1).",
+  "main": "src/index.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "js-yaml": "4.1.0",
+    "mammoth": "1.12.0",
+    "pdf-parse": "2.4.5"
+  }
+}

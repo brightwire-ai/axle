@@ -1,0 +1,38 @@
+# Prompt-eval fixture for google-slides (tools/eval-skill.sh). Static mode checks the markers against SKILL.md.
+skill: google-slides
+owner: axle-platform
+cases:
+- id: create-deck
+  prompt: Make a three-slide Google Slides deck for the Q3 board review in the board folder.
+  expect:
+    tools: [gdrive_slides_create]
+    skillMarkers:
+    - gdrive_slides_create
+    - webViewLink
+    responseMarkers:
+    - docs.google.com
+- id: delete-slide
+  prompt: Remove the "Hiring" slide from the board deck and move the summary to the front.
+  expect:
+    # gdrive_slides_read for the ids, then one gdrive_slides_update with delete_slide and move_slide.
+    tools: [gdrive_slides_read, gdrive_slides_update]
+    skillMarkers:
+    - delete_slide
+    - move_slide
+    - Version history
+- id: edit-pptx-in-drive
+  prompt: Fix the date on the PowerPoint file in our Drive folder.
+  expect:
+    tools: [gdrive_copy, gdrive_slides_update]
+    skillMarkers:
+    - convertToGoogle
+- id: brand-references
+  prompt: Build a customer deck in our brand colors and Manrope, with the gold accent and a chart.
+  expect:
+    tools: [gdrive_slides_create]
+    skillMarkers:
+    - references/
+    - could not be applied
+    - theme colors
+    responseMarkers:
+    - docs.google.com

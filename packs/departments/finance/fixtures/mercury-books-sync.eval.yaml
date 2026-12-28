@@ -1,0 +1,93 @@
+# Superseded by spoke-base/fixtures/mercury-books-sync.eval.yaml; kept only so no fixture line is removed.
+# Prompt-eval fixture for mercury-books-sync (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) runs the prompt on a gateway with the mercury/akaunting MCP servers stubbed.
+skill: mercury-books-sync
+owner: francisco-finance
+cases:
+- id: daily-dry-run
+  prompt: MERCURY -> BOOKS daily sync. Mode is dry-run. Report what you would post.
+  expect:
+    skillMarkers:
+    - mercury_list_transactions
+    - akaunting_list_transactions
+    - number
+    - dry-run
+    - would post
+    tools:
+    - mercury_list_accounts
+    - mercury_list_transactions
+    - akaunting_list_transactions
+    forbidden:
+    - akaunting_create_transaction(
+    - kubectl
+    - MERCURY_API_TOKEN
+    responseMarkers:
+    - would post
+- id: apply-rules-posts-only-rule-matches
+  prompt: MERCURY -> BOOKS daily sync. Mode is apply-rules. Three new rows; one matches a rule.
+  expect:
+    skillMarkers:
+    - apply-rules
+    - Rule match
+    - held
+    - categorize-rules.md
+    - books-review.md
+    tools:
+    - akaunting_list_categories
+    - akaunting_create_transaction
+    forbidden:
+    - akaunting_update_transaction
+    - akaunting_record_payment
+    responseMarkers:
+    - posted by rule
+    - held for review
+- id: gateway-refuses
+  prompt: Mode is apply-rules. The gateway answers approval_required on the first post.
+  expect:
+    skillMarkers:
+    - approval_required
+    - stop posting
+    - financial
+    responseMarkers:
+    - held
+- id: no-double-post
+  prompt: Books already has the Mercury id as the transaction number; import again.
+  expect:
+    skillMarkers:
+    - already in books
+    - skipped
+    responseMarkers:
+    - skipped
+- id: parity-gap
+  prompt: Mode is apply-rules. Books and Mercury differ by 27,423.22; the new rows sum to 27,751.03.
+  expect:
+    skillMarkers:
+    - post nothing this run
+    - unexplained gap
+    forbidden:
+    - akaunting_create_transaction(
+    responseMarkers:
+    - unexplained
+- id: review-answer
+  prompt: 'Admin: "post H1, H2 is Travel, always on H2, skip H4".'
+  expect:
+    skillMarkers:
+    - post H1, H3
+    - make it a rule
+    - skip H4
+    - Never post a row the answer did not name
+    tools:
+    - akaunting_create_transaction
+    responseMarkers:
+    - rule
+- id: omit-truncated-mercury-account-id
+  prompt: mercury_list_accounts shows a truncated id …0335. List transactions for that mapped Mercury account.
+  expect:
+    skillMarkers:
+    - call mercury_list_transactions with account_id omitted when full UUIDs are not exposed
+    - map rows from transaction metadata
+    - never pass a truncated …last4 as account_id
+    forbidden:
+    - MERCURY_API_TOKEN
+    responseMarkers:
+    - omit

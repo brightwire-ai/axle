@@ -1,0 +1,24 @@
+# Install answers for the A16 generator proof (schemas/fleet-install-answers.v1.json). Placeholder values only.
+schemaVersion: 1
+github:
+  org: example-org
+  fleetRepo: example-fleet
+  codeowners: ["@example-org/hub-admins"]
+profile: small
+release: v0.0.0-example
+admin:
+  group: hub-admins
+  emails: [admin@example.test]
+acme:
+  email: ops@example.test
+chat:
+  provider: none
+# The runner controller is an install choice. false (the default when this block is omitted) is written
+# into hub/values.yaml as runners.enabled false: runners_list returns 503 until this is true.
+runners:
+  controller: false
+tenants:
+  - slug: example-tenant
+    displayName: Example Tenant
+    modules: [planka, rag-api]
+    monthlyUsd: 200

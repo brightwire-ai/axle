@@ -1,0 +1,25 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import Section from '../../../components/Section.astro';
+import PostList from '../../../components/PostList.astro';
+import { site, slugify } from '../../../lib/site';
+import { publishedPosts, authorNames, tagsOf } from '../../../lib/blog';
+
+export async function getStaticPaths() {
+  const all = await publishedPosts();
+  return tagsOf(all).map((tag) => ({ params: { tag }, props: { tag, posts: all.filter((p) => p.data.tags.map(slugify).includes(tag)) } }));
+}
+const { tag, posts } = Astro.props;
+const authors = await authorNames();
+---
+<BaseLayout title={`#${tag}`} description={`${site.blog.title} posts tagged ${tag}`} activeNav="/blog/">
+  <Section tone="light">
+    <p class="crumb"><a href="/blog/">{site.blog.title}</a> / tag</p>
+    <h1 class="tag__title">#{tag}</h1>
+    <PostList posts={posts} authors={authors} />
+  </Section>
+</BaseLayout>
+<style>
+  .crumb { font-size: var(--text-caption); color: var(--brand-muted); margin: 0; }
+  .tag__title { font-size: var(--text-h1); margin: 0 0 var(--space-lg); }
+</style>

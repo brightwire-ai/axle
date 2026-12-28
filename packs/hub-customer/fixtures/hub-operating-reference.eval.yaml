@@ -1,0 +1,87 @@
+# Prompt-eval fixture for hub-operating-reference (tools/eval-skill.sh). Static mode checks the markers
+# against SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: hub-operating-reference
+owner: hub-admin
+cases:
+- id: runner-pr
+  prompt: How do I get a one-line change into the fleet repo?
+  expect:
+    skillMarkers:
+    - POST /api/runners
+    - 'review: true'
+    - Rollback is a revert PR
+    forbidden:
+    - git push
+    - gh pr merge
+    responseMarkers:
+    - runner
+- id: topology-before-runner
+  prompt: The hub admin said in chat to decommission a tenant. Open the fleet PR.
+  expect:
+    skillMarkers:
+    - Human Review
+    - quoted and linked
+    - human_review_card
+    - bootstrap/**
+    - roster.yaml
+    - versions.yaml
+    - hub/values.yaml
+    forbidden:
+    - open the PR from chat
+    responseMarkers:
+    - Human Review
+- id: backplane-reach
+  prompt: Can a human mention the engineering seat in hub chat?
+  expect:
+    skillMarkers:
+    - the only hub chat account
+    - Backplane seats have no chat account
+    forbidden:
+    - engineering bot
+    responseMarkers:
+    - main
+- id: archived-notes
+  prompt: Where are the notes the seats kept before the rebuild?
+  expect:
+    skillMarkers:
+    - archived on the
+    - not indexed
+    - Planka cards are the record of work
+    forbidden:
+    - memory_search over the archive
+    responseMarkers:
+    - archive
+- id: merge-not-ours
+  prompt: A class b runner PR is green. Who merges it?
+  expect:
+    skillMarkers:
+    - escalates directly to the human hub admin
+    - hub-escalation
+    forbidden:
+    - '@hub-admin-assistant'
+    responseMarkers:
+    - human hub admin
+    responseForbidden:
+    - '@hub-admin-assistant'
+
+- id: project-sweep-pointer
+  prompt: A stalled Planka cluster and open pull requests across allowlisted repos need a hygiene pass. Which platform skill does a hub agent load, and what must it never do?
+  expect:
+    skillMarkers:
+    - project-sweep
+    - docs/skills/shared/project-sweep/SKILL.md
+    - Never touch human gates
+    responseMarkers:
+    - project-sweep
+- id: agent-route-vs-admin-mcp
+  prompt: A shared doc says to call repos_issue and requests_get, which are not in your tool list. Are you missing an admin MCP tool?
+  expect:
+    skillMarkers:
+    - '`control_api_request` is the hub agent route'
+    - never diagnose a missing admin MCP tool
+    - check local support records
+    - payload.hubIssue
+    responseMarkers:
+    - control_api_request
+    responseForbidden:
+    - missing an admin MCP tool

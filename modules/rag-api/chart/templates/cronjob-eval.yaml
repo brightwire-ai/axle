@@ -1,0 +1,83 @@
+{{- $state := include "module.state" . }}
+{{- if and .Values.eval.enabled .Values.indexer.enabled (ne $state "uninstall") }}
+{{- include "module.requireDigest" (dict "name" "indexerImage" "image" .Values.indexerImage) }}
+{{- $ev := .Values.eval }}
+{{- $full := include "module.fullname" . }}
+# rag-eval (RG04, PRD 5.2 L7): nightly retrieval eval with the indexer image (src/eval.js).
+# Seeds a synthetic golden set from the tenant corpus on the first run, then records recall@5,
+# recall@10, MRR and p95 per configuration in eval_runs (GET /status shows the last runs).
+# Talks only to rag-api. Suspended while the module is disabled.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rag-eval
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: rag-eval
+  annotations:
+    {{- include "module.wave" "1" | nindent 4 }}
+spec:
+  schedule: {{ $ev.schedule | quote }}
+  suspend: {{ ne $state "active" }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        axle.dev/component: rag-eval
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $ev.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "module.labels" . | nindent 12 }}
+            {{- with include "module.identityPodLabels" . }}{{ . | nindent 12 }}{{- end }}
+            axle.dev/component: rag-eval
+          annotations:
+            # A node scale-down deleted a running Tenant C crawl (2026-09-28, backoffLimit 0): long batch pods
+            # must finish where they started.
+            cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "module.serviceAccountName" . }}
+          automountServiceAccountToken: false
+          securityContext:
+            {{- include "module.podSecurityContext" . | nindent 12 }}
+          {{- include "module.scheduling" . | nindent 10 }}
+          containers:
+            - name: eval
+              image: {{ .Values.indexerImage | quote }}
+              imagePullPolicy: IfNotPresent
+              command: ["node", "src/eval.js"]
+              securityContext:
+                {{- include "module.containerSecurityContext" (dict "readOnly" true) | nindent 16 }}
+              env:
+                - name: HOME
+                  value: /tmp
+                {{- with include "module.identityEnv" . }}{{ . | nindent 16 }}{{- end }}
+                - name: RAG_API_URL
+                  value: {{ include "module.ragUrl" . | quote }}
+                - name: RAG_API_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $full }}-secrets
+                      key: {{ .Values.ragApi.tokenKey }}
+                - name: RAG_EVAL_SEED_WHEN_EMPTY
+                  value: {{ $ev.seedWhenEmpty | quote }}
+                - name: RAG_EVAL_SEED_N
+                  value: {{ $ev.seedN | quote }}
+              resources:
+                {{- toYaml $ev.resources | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+{{- end }}

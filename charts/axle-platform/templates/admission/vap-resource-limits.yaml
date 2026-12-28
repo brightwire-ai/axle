@@ -1,0 +1,35 @@
+{{- if and .Values.admission.enabled .Values.admission.resourceLimits.enabled }}
+{{- $name := printf "%s-resource-limits" (include "axle-platform.name" .) }}
+# (e) Every container and init container sets resources.limits for the required keys.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+spec:
+  failurePolicy: {{ .Values.admission.failurePolicy }}
+  matchConstraints:
+    resourceRules:
+      {{- include "axle-platform.podAndWorkloadRules" . | nindent 6 }}
+  variables:
+    {{- include "axle-platform.podSpecVariables" . | nindent 4 }}
+    - name: requiredLimits
+      expression: >-
+        {{ toJson .Values.admission.resourceLimits.requiredLimits }}
+    - name: missingLimits
+      expression: >-
+        variables.schedulableContainers.filter(c,
+          !has(c.resources) || !has(c.resources.limits) ||
+          !variables.requiredLimits.all(k, k in c.resources.limits)
+        ).map(c, c.name)
+  validations:
+    - expression: >-
+        size(variables.missingLimits) == 0
+      messageExpression: >-
+        'axle: containers in tenant namespaces must set resources.limits for ' +
+        variables.requiredLimits.join(', ') + '; missing on: ' + variables.missingLimits.join(', ')
+      reason: Invalid
+---
+{{ include "axle-platform.tenantBinding" (dict "root" . "policy" $name) }}
+{{- end }}

@@ -1,0 +1,273 @@
+# Cloud Build: build the gateway image, push, resolve the digest, sign with cosign (KMS).
+# Runs from a tag trigger on main (plan 3.4) or by hand from the repository root:
+#
+#   gcloud builds submit --project <project> --config services/gateway-image/cloudbuild.yaml \
+#     --service-account projects/<project>/serviceAccounts/cloud-build@<project>.iam.gserviceaccount.com \
+#     --substitutions=_TAG=dev-$(git rev-parse --short HEAD),_REVISION=$(git rev-parse HEAD),_KMS_KEY=gcpkms://projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k> .
+#
+# Every default below is a placeholder; none names a real project or key. The
+# trigger passes _TAG=$TAG_NAME and _REVISION=$COMMIT_SHA. Build context is the
+# repository root so the policy-engine, user-cron and artifact-outbox plugins can be staged from plugins/.
+substitutions:
+  _REGION: us-central1
+  _REPOSITORY: axle-images
+  _IMAGE: gateway
+  _OPENCLAW_VERSION: "2026.10.35"
+  _MEMPALACE_VERSION: "3.12.0"
+  _NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  # Image tag (the fleet pins digests; tags are for humans).
+  _TAG: dev
+  _REVISION: ""
+  # "true" signs the pushed digest with _KMS_KEY. The build service account
+  # needs roles/cloudkms.signerVerifier on the key (terraform/gcp/identities).
+  _SIGN: "true"
+  _KMS_KEY: gcpkms://projects/PROJECT_ID/locations/global/keyRings/axle-signing/cryptoKeys/images
+  _COSIGN_VERSION: v2.4.1
+  # sha256 of cosign-linux-amd64 from the release checksums file.
+  _COSIGN_SHA256: 8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+  dynamicSubstitutions: true
+  env:
+    - IMAGE_REPO=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}
+timeout: 2400s
+
+steps:
+  # 0. Stage builtin plugins from the monorepo into the build context
+  #    (plugins/<id> is the source of truth; plugins-builtin/ in git holds only
+  #    a README). user-cron ships in every image and stays unloaded until the
+  #    chart sets gateway.userCron.enabled. artifact-outbox ships in every image
+  #    and the chart always loads it.
+  - id: stage-plugins
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        stage() {
+          local id="$1"
+          test -f "plugins/${id}/package.json" || { echo "plugins/${id} missing in repo" >&2; exit 1; }
+          test -f "plugins/${id}/dist/index.js" || { echo "plugins/${id}/dist missing (check .gitignore/.gcloudignore)" >&2; exit 1; }
+          rm -rf "services/gateway-image/plugins-builtin/${id}"
+          mkdir -p services/gateway-image/plugins-builtin
+          cp -R "plugins/${id}" "services/gateway-image/plugins-builtin/${id}"
+          rm -rf "services/gateway-image/plugins-builtin/${id}/test"
+        }
+        stage policy-engine
+        stage user-cron
+        stage artifact-outbox
+        stage specialist-router
+        find services/gateway-image/plugins-builtin -type f | sort
+
+  # 1. Anchor check for enabled patches against the exact upstream tarball
+  #    before spending a full build.
+  - id: check-patches
+    name: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        apt-get update >/dev/null && apt-get install -y --no-install-recommends python3 >/dev/null
+        mkdir -p /tmp/oc && cd /tmp/oc && npm pack "openclaw@${_OPENCLAW_VERSION}" >/dev/null && tar xzf openclaw-*.tgz
+        # Channel plugins are not in the openclaw tarball. Lay them out the way
+        # the image does so channel-new-root and msteams-private-channel see
+        # dist/extensions/<id>.
+        mkdir -p /tmp/oc/package/dist/extensions
+        for p in mattermost msteams; do
+          npm pack "@openclaw/$p@${_OPENCLAW_VERSION}" >/dev/null
+          mkdir -p "/tmp/oc/package/dist/extensions/$p"
+          tar xzf "openclaw-$p-${_OPENCLAW_VERSION}.tgz" -C "/tmp/oc/package/dist/extensions/$p" --strip-components=1
+        done
+        OPENCLAW_DIST=/tmp/oc/package/dist OPENCLAW_ROOT=/tmp/oc/package /workspace/services/gateway-image/patches/apply.sh --check
+        python3 /workspace/services/gateway-image/patches/msteams-private-channel/patch.py \
+          --dist /tmp/oc/package/dist --root /tmp/oc/package --mode check
+        python3 /workspace/services/gateway-image/patches/mattermost-team-channels/patch.py \
+          --dist /tmp/oc/package/dist --root /tmp/oc/package --mode check
+        python3 /workspace/services/gateway-image/patches/msteams-channel-reference/patch.py \
+          --dist /tmp/oc/package/dist --root /tmp/oc/package --mode check
+        python3 /workspace/services/gateway-image/patches/msteams-line-breaks/patch.py \
+          --dist /tmp/oc/package/dist --root /tmp/oc/package --mode check
+        python3 /workspace/services/gateway-image/patches/msteams-table-bullets/patch.py \
+          --dist /tmp/oc/package/dist --root /tmp/oc/package --mode check
+        # Behavior test for subscription-quota-cooldown against a patched copy.
+        cp -r /tmp/oc/package /tmp/oc/applied
+        OPENCLAW_DIST=/tmp/oc/applied/dist OPENCLAW_ROOT=/tmp/oc/applied /workspace/services/gateway-image/patches/apply.sh >/dev/null
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/subscription-quota-cooldown/quota.test.mjs
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/provider-account-error/account.test.mjs
+        node --test /workspace/services/gateway-image/patches/subscription-quota-cooldown/reset.test.mjs
+        node --check /tmp/oc/applied/dist/axle-subscription-reset.mjs
+        node --test /workspace/services/gateway-image/patches/usage-oauth-record/usage.test.mjs
+        node --check /tmp/oc/applied/dist/axle-oauth-usage.mjs
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/channel-new-root/teams-payload.test.mjs
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/auth-status-health/health.test.mjs
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/preflight-compaction-fallback/preflight-fallback.test.mjs
+        OPENCLAW_DIST=/tmp/oc/package/dist node --test /workspace/services/gateway-image/patches/compaction-reliability/compaction-reliability.test.mjs
+        OPENCLAW_DIST=/tmp/oc/package/dist node --test /workspace/services/gateway-image/tests/openai-builtin-runtime.test.mjs
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/auth-logout-readonly/logout.test.mjs
+        node --check /tmp/oc/applied/dist/axle-oauth-expired-refresh.mjs
+        node --check /tmp/oc/applied/dist/embedded-agent-*.mjs
+        OPENCLAW_DIST=/tmp/oc/package/dist node --test /workspace/services/gateway-image/patches/oauth-expired-refresh/refresh.test.mjs
+        node --check /tmp/oc/applied/dist/subagent-registry-*.mjs
+        node --check /tmp/oc/applied/dist/subagent-completion-mutation.kernel-*.mjs
+        node --test /workspace/services/gateway-image/patches/subagent-settle-retry-backoff/settle-retry.test.mjs
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/async-session-reply/*.test.mjs
+        node --check /tmp/oc/applied/dist/axle-async-session-reply.mjs
+        OPENCLAW_DIST=/tmp/oc/package/dist node --test /workspace/services/gateway-image/patches/subagent-settle-retry-backoff/settle-wake.test.mjs
+        python3 /workspace/services/gateway-image/patches/mattermost-team-channels/patch.py \
+          --dist /tmp/oc/applied/dist --root /tmp/oc/applied --mode apply >/dev/null
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/mattermost-team-channels/team-channels.test.mjs
+        python3 /workspace/services/gateway-image/patches/msteams-channel-reference/patch.py \
+          --dist /tmp/oc/applied/dist --root /tmp/oc/applied --mode apply >/dev/null
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/msteams-channel-reference/channel-reference.test.mjs
+        # The tarball has no node_modules. Both Teams formatter tests run the
+        # real Teams formatter, whose Markdown parser imports "entities" at the
+        # version openclaw pins. AXLE_REQUIRE_FORMATTER=1 fails the step if it
+        # cannot load.
+        npm pack --pack-destination /tmp/oc "entities@$(node -p 'require("/tmp/oc/applied/package.json").dependencies.entities')" >/dev/null
+        mkdir -p /tmp/oc/applied/node_modules/entities
+        tar xzf /tmp/oc/entities-*.tgz -C /tmp/oc/applied/node_modules/entities --strip-components=1
+        python3 /workspace/services/gateway-image/patches/msteams-line-breaks/patch.py \
+          --dist /tmp/oc/applied/dist --root /tmp/oc/applied --mode apply >/dev/null
+        OPENCLAW_DIST=/tmp/oc/applied/dist AXLE_REQUIRE_FORMATTER=1 node --test /workspace/services/gateway-image/patches/msteams-line-breaks/line-breaks.test.mjs
+        python3 /workspace/services/gateway-image/patches/msteams-table-bullets/patch.py \
+          --dist /tmp/oc/applied/dist --root /tmp/oc/applied --mode apply >/dev/null
+        OPENCLAW_DIST=/tmp/oc/applied/dist AXLE_REQUIRE_FORMATTER=1 node --test /workspace/services/gateway-image/patches/msteams-table-bullets/table-bullets.test.mjs
+        node --check /tmp/oc/applied/dist/axle-session-stream-index.mjs
+        node --check /tmp/oc/applied/dist/extensions/memory-core/manager-runtime.js
+        # Stream test reads the already-applied copy. Native publication
+        # copies the pristine package into its own temp dir and refuses to
+        # patch a manager-runtime.js that is still a symlink to that package.
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test --test-concurrency=1 /workspace/services/gateway-image/patches/session-stream-index/stream-index.test.mjs
+        env -u OPENCLAW_DIST OPENCLAW_DIST_PRISTINE=/tmp/oc/package/dist node --test --test-concurrency=1 /workspace/services/gateway-image/patches/session-stream-index/native-publication.test.mjs
+        env -u OPENCLAW_DIST OPENCLAW_DIST_PRISTINE=/tmp/oc/package/dist node --test --test-concurrency=1 /workspace/services/gateway-image/patches/session-stream-index/native-index-only.test.mjs
+        node --check /tmp/oc/applied/dist/axle-gated-tool-result.mjs
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/gated-tool-output-schema/gated-tool-output-schema.test.mjs
+        node --check /tmp/oc/applied/dist/axle-parent-tool-call-id.mjs
+        OPENCLAW_DIST=/tmp/oc/applied/dist node --test /workspace/services/gateway-image/patches/parent-tool-call-id-cap/parent-tool-call-id-cap.test.mjs
+
+  # 2. Build.
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --pull
+      - --build-arg=OPENCLAW_VERSION=${_OPENCLAW_VERSION}
+      - --build-arg=MEMPALACE_VERSION=${_MEMPALACE_VERSION}
+      - --build-arg=NODE_IMAGE=${_NODE_IMAGE}
+      - --label=org.opencontainers.image.revision=${_REVISION}
+      - --label=org.opencontainers.image.version=${_TAG}
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}:${_TAG}
+      - --file=services/gateway-image/Dockerfile
+      - services/gateway-image
+
+  # 3. Smoke: non-root, read-only root, pinned version, python3 for the init
+  #    containers, immutable install, policy-engine baked in, MemPalace MCP
+  #    server and rag-mcp shim answer an MCP initialize/tools-list handshake
+  #    on a read-only root with HOME on a writable mount (the pod layout).
+  - id: smoke
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        img=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}:${_TAG}
+        docker run --rm --read-only --tmpfs /tmp --user 1000:1000 --entrypoint sh "$img" -c '
+          set -e
+          test "$(id -u)" = 1000
+          openclaw --version | grep -F "${_OPENCLAW_VERSION}"
+          python3 --version
+          test ! -w /opt/openclaw/bin/openclaw
+          test ! -w /axle/plugins-builtin/policy-engine/package.json
+          test -f /axle/plugins-builtin/policy-engine/package.json
+          test -f /axle/plugins-builtin/policy-engine/dist/index.js
+          test ! -w /axle/plugins-builtin/user-cron/package.json
+          test -f /axle/plugins-builtin/user-cron/package.json
+          test -f /axle/plugins-builtin/user-cron/dist/index.js
+          test ! -w /axle/plugins-builtin/artifact-outbox/package.json
+          test -f /axle/plugins-builtin/artifact-outbox/package.json
+          test -f /axle/plugins-builtin/artifact-outbox/dist/index.js
+          test ! -w /axle/plugins-builtin/specialist-router/package.json
+          test -f /axle/plugins-builtin/specialist-router/package.json
+          test -f /axle/plugins-builtin/specialist-router/dist/index.js
+          test -f /opt/openclaw/lib/node_modules/openclaw/dist/extensions/mattermost/openclaw.plugin.json
+          test -f /opt/openclaw/lib/node_modules/openclaw/dist/extensions/msteams/openclaw.plugin.json
+          test ! -w /opt/openclaw/lib/node_modules/openclaw/dist/extensions/mattermost/package.json
+          test ! -e /axle/plugins-builtin/mattermost
+          node -e "const p=require(\"/opt/openclaw/lib/node_modules/openclaw/dist/extensions/mattermost/package.json\"); if (p.version!==\"${_OPENCLAW_VERSION}\") { console.error(\"mattermost plugin version\", p.version); process.exit(1) }"
+          # The loader must see both channel plugins as origin "bundled" (the trust the
+          # channel ingress queue requires); an isolated config and state dir keep it read-only.
+          mkdir -p /tmp/oc/home /tmp/oc/state && echo "{}" > /tmp/oc/openclaw.json
+          for p in mattermost msteams; do
+            HOME=/tmp/oc/home OPENCLAW_CONFIG_PATH=/tmp/oc/openclaw.json OPENCLAW_STATE_DIR=/tmp/oc/state \
+              openclaw plugins inspect "$p" --json | grep -Fq "\"origin\": \"bundled\"" \
+              || { echo "$p is not a bundled plugin" >&2; exit 1; }
+          done
+          test ! -w /opt/mempalace/bin/mempalace-mcp
+          test -f /opt/mempalace/home/.cache/chroma/onnx_models/all-MiniLM-L6-v2/onnx/model.onnx
+          mkdir -p /tmp/mp/.cache && ln -s /opt/mempalace/home/.cache/chroma /tmp/mp/.cache/chroma
+          printf "%s\n%s\n%s\n" \
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"0\"}}}" \
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}" \
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"mempalace_add_drawer\",\"arguments\":{\"wing\":\"smoke\",\"room\":\"build\",\"content\":\"gateway image smoke drawer\"}}}" \
+            | HOME=/tmp/mp MEMPALACE_CONFIG_DIR=/tmp/mp/config ANONYMIZED_TELEMETRY=False HF_HUB_OFFLINE=1 \
+              timeout 300 /opt/mempalace/bin/mempalace-mcp --palace /tmp/mp/palace 2>/tmp/mp/stderr | tee /tmp/mp/out
+          grep -q serverInfo /tmp/mp/out
+          grep -q drawer_smoke_build /tmp/mp/out
+          grep -q "success" /tmp/mp/out
+          ! grep -q "chroma-onnx-models" /tmp/mp/stderr
+          printf "%s\n%s\n" \
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"0\"}}}" \
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}" \
+            | RAG_URL=http://rag-api.invalid:8100 /axle/bin/rag-mcp | tee /tmp/mp/rag
+          grep -q rag_search /tmp/mp/rag
+          echo smoke ok'
+
+  # 4. Push, then resolve the digest (never sign a tag).
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        img=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}
+        docker push "$img:${_TAG}"
+        digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$img:${_TAG}" | sed 's/.*@//')
+        test -n "$digest"
+        echo "$img@$digest" > /workspace/image-digest.txt
+        echo "IMAGE_DIGEST $(cat /workspace/image-digest.txt)"
+
+  # 5. Sign the digest with the KMS key. The official cosign image is distroless
+  #    (no shell to read the digest file), so the step downloads the pinned,
+  #    checksummed release binary into the gcloud builder, which also provides
+  #    docker-credential-gcloud for the registry. _SIGN=false records an unsigned
+  #    build (dev only; the fleet must never pin an unsigned digest once image
+  #    signature admission is enabled).
+  - id: sign
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        ref=$(cat /workspace/image-digest.txt)
+        if [ "${_SIGN}" != "true" ]; then
+          echo "UNSIGNED: _SIGN=${_SIGN}; skipping cosign for $ref"; exit 0
+        fi
+        curl -fsSL -o /tmp/cosign "https://github.com/sigstore/cosign/releases/download/${_COSIGN_VERSION}/cosign-linux-amd64"
+        echo "${_COSIGN_SHA256}  /tmp/cosign" | sha256sum -c -
+        chmod 0755 /tmp/cosign
+        gcloud auth configure-docker ${_REGION}-docker.pkg.dev -q
+        /tmp/cosign sign --yes --key "${_KMS_KEY}" \
+          -a repo=${REPO_NAME} -a commit=${_REVISION} -a openclaw=${_OPENCLAW_VERSION} "$ref"
+        /tmp/cosign verify --key "${_KMS_KEY}" "$ref" >/dev/null
+        echo "signed $ref"
+
+# TODO(terraform): the release step should also copy /workspace/image-digest.txt
+# to gs://${PROJECT_ID}-axle-build-artifacts/gateway/${_TAG}/ once that bucket
+# exists (plan 3.5); until then the digest is in the build log (IMAGE_DIGEST).
+
+# Declared so Cloud Build records results.images (name + digest) and the Control API release catalog
+# picks the build up from the cloud-builds topic (docs/plan/control-api-provision-plan.md 4.3). The push
+# step above already pushed this tag, so the final push is a no-op.
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}:${_TAG}

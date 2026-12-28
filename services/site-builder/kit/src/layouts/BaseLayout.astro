@@ -1,0 +1,144 @@
+---
+/**
+ * BaseLayout: sticky nav, footer, SEO head (canonical from Astro.site, robots per target),
+ * skip link. Nav and footer come from site/site.yaml; palette from brand.css.
+ * Derived from the agent-first-site-platform pilot BaseLayout (generalised for any tenant).
+ */
+import { site, robotsMeta, isNoIndex, target } from '../lib/site';
+import '../styles/tokens.css';
+import '../styles/brand.css';
+
+interface Props {
+  title: string;
+  description?: string;
+  activeNav?: string;
+  canonicalPath?: string;
+  canonicalUrl?: string;
+  ogType?: string;
+  noindex?: boolean;
+  /** Page frontmatter `chrome`. Defaults keep the kit header, footer and dev bar. */
+  showHeader?: boolean;
+  showFooter?: boolean;
+  showDevbar?: boolean;
+}
+const { title, description = site.description || site.tagline || '', activeNav = '', canonicalPath, canonicalUrl, ogType = 'website', noindex = false, showHeader = true, showFooter = true, showDevbar = true } = Astro.props;
+const siteUrl = (Astro.site?.toString() ?? 'https://site.example.invalid/').replace(/\/$/, '');
+const pathname = canonicalPath ?? Astro.url.pathname;
+const canonical = canonicalUrl ?? `${siteUrl}${pathname}`;
+const robots = noindex ? 'noindex, nofollow' : robotsMeta();
+const fullTitle = title === site.title ? title : `${title} | ${site.title}`;
+const year = new Date().getFullYear();
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="robots" content={robots} />
+    {(noindex || isNoIndex()) && <meta name="googlebot" content="noindex, nofollow" />}
+    <meta name="generator" content={Astro.generator} />
+    <meta name="axle-site-target" content={target} />
+    <link rel="canonical" href={canonical} />
+    <meta property="og:type" content={ogType} />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:site_name" content={site.title} />
+    <meta name="twitter:card" content="summary" />
+    <title>{fullTitle}</title>
+    <link rel="alternate" type="application/rss+xml" title={`${site.title} feed`} href={`${siteUrl}/rss.xml`} />
+    <link rel="sitemap" href="/sitemap-index.xml" />
+    {(site.favicon || site.logo) && <link rel="icon" href={site.favicon || site.logo} />}
+  </head>
+  <body>
+    <a href="#main" class="skip-link">Skip to content</a>
+    {showHeader && <header class="nav">
+      <div class="nav__inner">
+        <a href="/" class="nav__logo" aria-label={`${site.title} home`}>
+          {site.logo ? <img src={site.logo} alt={site.title} height="40" /> : <span class="nav__wordmark">{site.title}</span>}
+        </a>
+        <button class="nav__toggle" aria-label="Toggle menu" aria-expanded="false" aria-controls="nav-menu">
+          <span></span><span></span><span></span>
+        </button>
+        <nav class="nav__menu" id="nav-menu" aria-label="Primary">
+          {site.nav.map((l) => (
+            <a href={l.href} class:list={['nav__link', { 'nav__link--active': activeNav && (activeNav === l.href || activeNav === l.label) }]}>{l.label}</a>
+          ))}
+        </nav>
+      </div>
+    </header>}
+    {showDevbar && target === 'dev' && <div class="devbar" role="note">Dev preview (noindex). Production publish is a human-gated <code>site-publish</code> request.</div>}
+    <main id="main"><slot /></main>
+    {showFooter && <footer class="footer">
+      <div class="footer__inner">
+        <div class="footer__brand">
+          <p class="footer__title">{site.title}</p>
+          {site.tagline && <p class="footer__tagline">{site.tagline}</p>}
+        </div>
+        <div class="footer__links">
+          {site.footer.columns.map((c) => (
+            <div class="footer__col">
+              <h4 class="footer__heading">{c.heading}</h4>
+              {c.links.map((l) => <a href={l.href}>{l.label}</a>)}
+            </div>
+          ))}
+        </div>
+      </div>
+      <div class="footer__bar"><p>{site.footer.legal || `© ${year} ${site.title}`}</p></div>
+    </footer>}
+    <script>
+      const toggle = document.querySelector('.nav__toggle');
+      const menu = document.querySelector('.nav__menu');
+      if (toggle && menu) {
+        toggle.addEventListener('click', () => {
+          const expanded = toggle.getAttribute('aria-expanded') === 'true';
+          toggle.setAttribute('aria-expanded', String(!expanded));
+          menu.classList.toggle('nav__menu--open');
+        });
+      }
+    </script>
+  </body>
+</html>
+
+<style is:global>
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; font-family: var(--font-sans); font-size: var(--text-body); line-height: var(--lh-normal); color: var(--brand-text); background: var(--brand-surface); -webkit-font-smoothing: antialiased; }
+  h1, h2, h3, h4 { line-height: var(--lh-tight); letter-spacing: var(--ls-tight); color: var(--brand-primary); }
+  a { color: var(--brand-primary); text-decoration: none; transition: color var(--transition-fast); }
+  a:hover { color: var(--brand-primary-medium); }
+  img { max-width: 100%; height: auto; }
+  .skip-link { position: absolute; top: -100px; left: 0; background: var(--brand-primary); color: var(--brand-white); padding: 0.75rem 1.25rem; font-size: var(--text-caption); font-weight: var(--fw-semibold); z-index: var(--z-overlay); border-radius: 0 0 var(--radius-md) 0; }
+  .skip-link:focus { top: 0; }
+  .nav { position: sticky; top: 0; z-index: var(--z-nav); background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(12px); border-bottom: 1px solid var(--brand-border); }
+  .nav__inner { max-width: var(--container-max); margin: 0 auto; padding: 0 var(--space-md); height: 72px; display: flex; align-items: center; gap: var(--space-lg); }
+  .nav__logo { display: flex; align-items: center; flex-shrink: 0; }
+  .nav__wordmark { font-weight: var(--fw-extrabold); font-size: 1.25rem; letter-spacing: var(--ls-tight); color: var(--brand-primary); }
+  .nav__menu { display: flex; align-items: center; gap: var(--space-md); margin-left: auto; }
+  .nav__link { font-size: var(--text-body-sm); font-weight: var(--fw-medium); color: var(--brand-text-secondary); }
+  .nav__link:hover, .nav__link--active { color: var(--brand-primary); }
+  .nav__toggle { display: none; flex-direction: column; gap: 4px; background: none; border: none; cursor: pointer; padding: 4px; margin-left: auto; }
+  .nav__toggle span { width: 22px; height: 2px; background: var(--brand-primary); border-radius: 2px; }
+  .devbar { background: var(--brand-accent); color: var(--brand-primary-dark); font-size: var(--text-caption); text-align: center; padding: 0.375rem var(--space-sm); }
+  .devbar code { font-family: var(--font-mono); }
+  .footer { background: var(--brand-primary-dark); color: var(--brand-on-dark); padding: var(--space-2xl) 0 0; margin-top: var(--space-2xl); }
+  .footer__inner { max-width: var(--container-max); margin: 0 auto; padding: 0 var(--space-md); display: grid; grid-template-columns: 1fr 2fr; gap: var(--space-2xl); }
+  .footer__title { font-weight: var(--fw-bold); color: var(--brand-white); margin: 0 0 var(--space-2xs); }
+  .footer__tagline { font-size: var(--text-caption); color: rgba(255, 255, 255, 0.6); margin: 0; }
+  .footer__links { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-lg); }
+  .footer__col { display: flex; flex-direction: column; gap: var(--space-xs); }
+  .footer__heading { font-size: var(--text-caption); font-weight: var(--fw-bold); color: var(--brand-accent); text-transform: uppercase; letter-spacing: var(--ls-wider); margin: 0 0 var(--space-xs); }
+  .footer__col a { font-size: var(--text-body-sm); color: rgba(255, 255, 255, 0.65); }
+  .footer__col a:hover { color: var(--brand-white); }
+  .footer__bar { margin-top: var(--space-2xl); padding: var(--space-md); border-top: 1px solid rgba(255, 255, 255, 0.08); text-align: center; }
+  .footer__bar p { font-size: var(--text-caption); color: rgba(255, 255, 255, 0.45); margin: 0; }
+  @media (max-width: 768px) {
+    .nav__toggle { display: flex; }
+    .nav__menu { position: absolute; top: 72px; left: 0; right: 0; flex-direction: column; align-items: stretch; background: var(--brand-white); border-bottom: 1px solid var(--brand-border); padding: var(--space-md); gap: var(--space-sm); transform: translateY(-100%); opacity: 0; pointer-events: none; transition: all var(--transition-base); }
+    .nav__menu--open { transform: translateY(0); opacity: 1; pointer-events: auto; }
+    .footer__inner { grid-template-columns: 1fr; gap: var(--space-xl); }
+    .footer__links { grid-template-columns: 1fr 1fr; gap: var(--space-md); }
+  }
+</style>

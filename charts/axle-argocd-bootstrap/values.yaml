@@ -1,0 +1,312 @@
+# axle-argocd-bootstrap values. Neutral defaults; the fleet repo supplies the
+# real repository URL, registry, and tenant list from bootstrap/values/.
+
+argocd:
+  namespace: argocd
+  destinationServer: https://kubernetes.default.svc
+
+# Shared-edge flavour (plan unit A4), the same value the spoke and module charts read: gke | agc | ngf.
+# Empty: gke on cloud.provider gcp, agc on azure. Selects the health-check and backend-timeout objects of the
+# routes this chart renders (templates/_edge.tpl).
+edge:
+  flavor: ""
+
+# Cloud provider of the installation (plan unit A2): gcp | azure. Selects how the
+# registry credential refresher below obtains its registry credential.
+cloud:
+  provider: gcp
+
+# The fleet repository (desired state, config only).
+fleet:
+  repoURL: https://github.com/example-org/example-fleet.git
+  targetRevision: main
+  bootstrapPath: bootstrap
+  hubPath: hub
+  spokesPath: spokes
+  # File whose presence makes a spokes/<slug>/ directory a spoke. Its contents
+  # are available to the ApplicationSet template (profile, chartVersion).
+  spokeValuesFile: values.yaml
+
+# OCI registry that holds the axle charts, written the way Argo CD expects a
+# Helm OCI repoURL: host/path, no oci:// scheme.
+# On Azure this is the customer ACR the release was imported into:
+# <acr>.azurecr.io/axle/charts (tools/release/import-release.sh, docs/runbooks/azure-foundation.md).
+charts:
+  registry: registry.example.com/axle/charts
+  spoke:
+    name: axle-spoke
+    version: 0.0.0-dev
+  hub:
+    name: axle-hub
+    version: 0.0.0-dev
+
+# Label contract shared with axle-platform (PRD T1).
+tenant:
+  namespacePrefix: spoke-
+  tenantLabelKey: axle.dev/tenant
+  profileLabelKey: axle.dev/profile
+  managedByLabelKey: axle.dev/managed-by
+  managedByValue: argo
+  # Used when spokes/<slug>/values.yaml does not set `profile`.
+  defaultProfile: standard
+  # Written onto every tenant namespace so its HTTPRoutes may attach to the
+  # shared Gateway's https listener (axle-platform edge.routeNamespaceLabel).
+  edgeLabelKey: axle.dev/edge
+  edgeLabelValue: "true"
+
+# One AppProject per entry, named <namespacePrefix><slug>, destinations limited
+# to that namespace. Keep in step with roster.yaml; an Application generated
+# for a slug without a project stays in error until the project exists.
+tenants: []
+#  - slug: example
+#    description: Example tenant
+
+tenantProject:
+  # Must stay false. True fails the render. Spoke AppProjects are AppProject
+  # resources from `tenants` above. Argo CD v3.6.7 types an ApplicationSet
+  # template as an Application, so AppProject fields (clusterResourceWhitelist,
+  # namespaceResourceWhitelist, roles, sourceRepos, destinations) cannot be
+  # placed there. Leaving this true used to omit the projects and prune them.
+  generateFromSpokes: false
+  # Additional source repos each tenant project may pull from (packs registry).
+  extraSourceRepos: []
+  # When false the spoke chart must not render a Namespace; the ApplicationSet
+  # creates it via CreateNamespace=true with managedNamespaceMetadata, so no
+  # tenant project is granted any cluster-scoped kind.
+  allowNamespaceResource: false
+  namespaceResourceBlacklist: []
+  #  - group: ""
+  #    kind: ResourceQuota
+
+hubProject:
+  name: axle-hub
+  destinations:
+    - platform
+    - hub
+    - runners
+    - render
+    - external-secrets
+    - argocd
+  # The hub project is trusted with cluster-scoped kinds (CRDs, policies, Gateway).
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
+
+# app-of-apps: watches <fleet.repoURL>/<fleet.bootstrapPath>. Applied by hand
+# once (see README); afterwards this chart manages it.
+rootApplication:
+  enabled: true
+  name: root
+  project: default
+
+hubApplication:
+  enabled: true
+  name: hub
+  destinationNamespace: platform
+  syncWave: "0"
+  # Value files under <fleet.hubPath>/ fed to the hub chart.
+  valueFiles:
+    - values.yaml
+  # Additional value files, paths relative to the fleet repo root (missing files
+  # are ignored). Used for hub policy inputs kept outside hub/, e.g. the governed
+  # gateway policy sets: policies/tool-policies/<set>.yaml.
+  extraValueFiles: []
+  #  - policies/tool-policies/default.yaml
+  # Autopilot rewrites container resources (minimums, ephemeral-storage); ignore
+  # that field on the hub chart's Deployments so selfHeal does not fight it.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jqPathExpressions:
+        - .spec.template.spec.containers[].resources
+        - .spec.template.spec.initContainers[].resources
+
+spokeApplicationSet:
+  enabled: true
+  name: spokes
+  syncWave: "10"
+  # Value files under spokes/<slug>/ fed to the spoke chart; missing files are ignored.
+  # Do not nest a file named values.yaml under a spoke directory: the git files generator
+  # matches spokes/*/values.yaml at any depth and would treat it as another spoke.
+  valueFiles:
+    - values.yaml
+    - modules.yaml
+    - pulse-values.yaml
+    - egress-allowlist.yaml
+  # Deleting a spoke directory removes the Application but keeps the namespace
+  # and its PVCs; decommissioning a tenant is an explicit runbook step.
+  preserveResourcesOnDeletion: true
+  applicationsSync: sync
+  syncOptions:
+    - CreateNamespace=true
+    - ServerSideApply=true
+    - PrunePropagationPolicy=foreground
+  retry:
+    limit: 5
+    backoff:
+      duration: 30s
+      factor: 2
+      maxDuration: 10m
+  applicationAnnotations: {}
+
+# Applied to every Application rendered here (root, hub, and each spoke).
+syncPolicy:
+  automated:
+    prune: true
+    selfHeal: true
+    allowEmpty: false
+
+# Argo CD authenticates to the OCI chart registry with a username/password
+# repository Secret; Artifact Registry accepts a 1-hour OAuth access token as
+# the password. This CronJob runs as a Workload Identity-bound ServiceAccount,
+# fetches a token from the GKE metadata server and patches only that Secret's
+# password field. RBAC: get/patch on the one Secret name, nothing else.
+registryCredentialRefresher:
+  enabled: true
+  name: argocd-registry-refresher
+  # Repository Secret created at bootstrap (runbook step 2).
+  secretName: repo-axle-charts
+  # Google service account bound with roles/iam.workloadIdentityUser to
+  # <argocd.namespace>/<name> (terraform/gcp/modules/identities, key
+  # argocd-registry-refresher). Empty renders no annotation and the token
+  # fetch fails; the fleet repo must set it.
+  gsaEmail: ""
+  # Azure (cloud.provider=azure): the user-assigned identity bound to <argocd.namespace>/<name>
+  # (federated credential) with AcrPull on the registry. The Job exchanges a management-scope
+  # Entra token at https://<registry>/oauth2/exchange for an ACR refresh token (about 3 h) and
+  # writes it as the password of the repository Secret with the ACR token username
+  # 00000000-0000-0000-0000-000000000000.
+  azure:
+    clientId: ""
+    tenantId: ""
+    # Login server of the registry, e.g. <name>.azurecr.io.
+    registry: ""
+  # Tokens live 60 minutes; refresh at half-life.
+  schedule: "*/30 * * * *"
+  metadataUrl: http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token
+  # Digest-pinned image with curl and a POSIX shell (busybox). The Kubernetes
+  # API is called directly with the pod's projected token, so no kubectl.
+  image: docker.io/curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+  runAsUser: 100
+  activeDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+      ephemeral-storage: 100Mi
+    limits:
+      cpu: 250m
+      memory: 128Mi
+      ephemeral-storage: 100Mi
+
+# Argo CD UI/API behind the shared edge (axle-platform edge.*). Off until the
+# fleet sets the hostname; the `argocd` namespace must carry the edge label
+# (axle-platform namespaces[argocd].labelOnly: true). Argo CD authenticates
+# users through Keycloak (argocd-values.yaml oidc.config); the client secret is
+# key oidc.keycloak.clientSecret of argocd-secret, copied from the platform
+# Secret written by the axle-hub realm bootstrap (operator step until the
+# Control API owns it).
+ui:
+  exposeViaEdge: false
+  hostname: ""
+  gateway:
+    name: axle-edge
+    namespace: platform
+    sectionName: https
+  service:
+    name: argocd-server
+    port: 80
+  healthCheckPolicy:
+    enabled: true
+    apiVersion: networking.gke.io/v1
+    port: 8080
+    requestPath: /healthz
+    checkIntervalSec: 15
+    timeoutSec: 5
+    healthyThreshold: 1
+    unhealthyThreshold: 3
+
+# One Application per enabled module per spoke (PRD 14.2 M2; templates/
+# applicationset-spoke-modules.yaml). spokes/<slug>/<modulesFile> carries
+#   modules:
+#     - name: planka          # modules/<name> in axle, chart <chartPrefix><name>
+#       enabled: true         # false = disabled (scaled to zero, data kept)
+#       # version: 1.2.3      # candidate pin; default versions.<name> below
+#       # state: uninstall    # with retainDataUntil: YYYY-MM-DD (M6 guard)
+#       values: {}            # module chart values for this tenant
+# The module chart also receives spokeValueFiles from the spoke directory.
+moduleApplicationSet:
+  enabled: true
+  name: spoke-modules
+  syncWave: "20"
+  modulesFile: modules.yaml
+  chartPrefix: module-
+  # Stable module chart versions, one per module name. The fleet mirrors its
+  # versions.yaml `modules:` map here; an Application for a module with no pin
+  # and no entry version stays in error until one is set.
+  versions: {}
+  #  planka: 1.0.0
+  spokeValueFiles:
+    - values.yaml
+  preserveResourcesOnDeletion: true
+  applicationsSync: sync
+  syncOptions:
+    - ServerSideApply=true
+    - PrunePropagationPolicy=foreground
+  # Hooks re-run on every retry (PreSync backup included); keep it short.
+  retry:
+    limit: 2
+    backoff:
+      duration: 1m
+      factor: 2
+      maxDuration: 5m
+  applicationAnnotations: {}
+
+# Upstream edge controllers on Azure (plan unit A4; PRD D7/D21). Rendered only when cloud.provider is
+# azure: cert-manager always (Gateway API integration on), the ALB controller on edge.flavor agc,
+# NGINX Gateway Fabric plus the Gateway API CRDs on ngf (the ALB controller installs its own CRDs).
+# They run in their own AppProject with Terraform's workload identities (modules/identities keys
+# cert-manager and alb-controller). Argo CD's Helm source pins a chart by version only; `digest` is the
+# OCI manifest digest of that version, checked by tools/azure/verify-edge-charts.sh before a bump.
+edgeControllers:
+  enabled: true
+  project: axle-edge
+  # Before the root's other children (hub 0, spokes 10): controllers and CRDs exist when routes and
+  # the platform ClusterIssuer arrive.
+  syncWave: "-15"
+  # Entra tenant of the identities (azure.workload.identity/tenant-id); empty lets the webhook use the
+  # cluster's tenant.
+  tenantId: ""
+  certManager:
+    namespace: cert-manager
+    repoURL: quay.io/jetstack/charts
+    chart: cert-manager
+    version: v1.21.2
+    digest: sha256:634dce9c13b56677a2c05e2ab76c312d0be2664022d5dd05815da67e1fd5f610
+    # Client id bound to cert-manager/cert-manager (Terraform workload_identity_bindings).
+    clientId: ""
+    # Extra chart values merged over the ones rendered here.
+    values: {}
+  albController:
+    namespace: azure-alb-system
+    repoURL: mcr.microsoft.com/application-lb/charts
+    chart: alb-controller
+    version: 1.12.3
+    digest: sha256:922ed048c4f278f266f8c2af3570e895fe3d9c436ead89ad435d85eeca7008c8
+    # Client id bound to azure-alb-system/alb-controller-sa (Terraform workload_identity_bindings).
+    clientId: ""
+    values: {}
+  ngf:
+    namespace: nginx-gateway
+    repoURL: ghcr.io/nginx/charts
+    chart: nginx-gateway-fabric
+    version: 2.8.0
+    digest: sha256:44e3b2a475f65f02c2399b2e4c01c99c684b8b03c46a89e115f3d500ca499333
+    values: {}
+  # Gateway API standard CRDs for ngf, the version NGF 2.8.0 is built against (v1.6.3), by commit.
+  gatewayApiCrds:
+    repoURL: https://github.com/kubernetes-sigs/gateway-api.git
+    path: config/crd
+    targetRevision: c0836133e24073fcdcdbb1713aba3cc73a89d0b5

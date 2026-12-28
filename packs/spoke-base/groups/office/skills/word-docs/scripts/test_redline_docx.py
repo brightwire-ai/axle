@@ -1,0 +1,565 @@
+#!/usr/bin/env python3
+"""Accuracy tests for redline_docx.py. Stdlib only."""
+
+import io
+import os
+import sys
+import unittest
+import zipfile
+from xml.etree import ElementTree as ET
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, SCRIPT_DIR)
+
+import redline_docx as redline  # noqa: E402
+import write_docx  # noqa: E402
+
+W = redline.W
+AUTHOR = "Casey Example"
+DATE = "2026-09-30T15:40:00Z"
+
+
+def q(local):
+    return f"{{{W}}}{local}"
+
+
+def package(document_xml, settings_xml=None, header_xml=None):
+    settings_xml = settings_xml or (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:settings xmlns:w="{W}"><w:zoom w:percent="100"/></w:settings>'
+    )
+    types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
+        + (
+            '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>'
+            if header_xml
+            else ""
+        )
+        + "</Types>"
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+    doc_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Id="rIdSettings" Type="{redline.SETTINGS_REL}" Target="settings.xml"/>'
+        + (
+            '<Relationship Id="rIdHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>'
+            if header_xml
+            else ""
+        )
+        + "</Relationships>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zout:
+        zout.writestr("[Content_Types].xml", types)
+        zout.writestr("_rels/.rels", rels)
+        zout.writestr("word/document.xml", document_xml)
+        zout.writestr("word/_rels/document.xml.rels", doc_rels)
+        zout.writestr("word/settings.xml", settings_xml)
+        zout.writestr("word/styles.xml", "<styles>untouched</styles>")
+        if header_xml:
+            zout.writestr("word/header1.xml", header_xml)
+    return buf.getvalue()
+
+
+def document(inner):
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        f'<w:body>{inner}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>'
+    )
+
+
+def para(*runs):
+    return "<w:p>" + "".join(runs) + "</w:p>"
+
+
+def run(text, bold=False):
+    rpr = "<w:rPr><w:b/></w:rPr>" if bold else ""
+    space = ' xml:space="preserve"' if text[:1].isspace() or text[-1:].isspace() else ""
+    return f"<w:r>{rpr}<w:t{space}>{text}</w:t></w:r>"
+
+
+def spec(edits):
+    return {"author": AUTHOR, "date": DATE, "edits": edits}
+
+
+def apply(data, edits):
+    return redline.redline_bytes(data, spec(edits))
+
+
+def xml_of(data, name="word/document.xml"):
+    with zipfile.ZipFile(io.BytesIO(data)) as zin:
+        root = ET.fromstring(zin.read(name))
+    return root
+
+
+def texts(root):
+    return [
+        "".join(node.text or "" for node in p.iter(q("t")))
+        + "".join(node.text or "" for node in p.iter(q("delText")))
+        for p in root.iter(q("p"))
+    ]
+
+
+class RedlineAccuracyTest(unittest.TestCase):
+    def test_replace_one_run_is_a_tracked_change_and_leaves_the_rest(self):
+        original = package(
+            document(para(run("Payment is due within thirty days of invoice.")))
+        )
+        out, report = apply(
+            original, [{"op": "replace", "find": "thirty days", "text": "fifteen days"}]
+        )
+        root = xml_of(out)
+        deleted = list(root.iter(q("del")))
+        inserted = list(root.iter(q("ins")))
+        self.assertEqual(len(deleted), 1)
+        self.assertEqual(len(inserted), 1)
+        self.assertEqual(deleted[0].get(q("author")), AUTHOR)
+        self.assertEqual(deleted[0].get(q("date")), DATE)
+        self.assertEqual(
+            "".join(n.text or "" for n in deleted[0].iter(q("delText"))), "thirty days"
+        )
+        self.assertEqual(
+            "".join(n.text or "" for n in inserted[0].iter(q("t"))), "fifteen days"
+        )
+        self.assertNotIn(q("t"), [n.tag for n in deleted[0].iter()])
+        joined = "".join(
+            n.text or "" for n in root.iter() if n.tag in (q("t"), q("delText"))
+        )
+        self.assertIn("Payment is due within ", joined)
+        self.assertIn(" of invoice.", joined)
+        self.assertTrue(report["verification"]["acceptMatchesEdits"])
+        self.assertTrue(report["verification"]["rejectRestoresOriginal"])
+        self.assertEqual(report["verification"]["insertions"], 1)
+        self.assertEqual(report["verification"]["deletions"], 1)
+        with (
+            zipfile.ZipFile(io.BytesIO(out)) as zin,
+            zipfile.ZipFile(io.BytesIO(original)) as src,
+        ):
+            self.assertIsNone(zin.testzip())
+            self.assertEqual(zin.read("word/styles.xml"), src.read("word/styles.xml"))
+            self.assertIn(b"<w:trackRevisions/>", zin.read("word/settings.xml"))
+
+    def test_phrase_split_across_runs_is_deleted_and_inserted_without_touching_neighbors(
+        self,
+    ):
+        original = package(
+            document(
+                para(
+                    run("The term is "),
+                    run("thirty", bold=True),
+                    run(" days from notice."),
+                )
+            )
+        )
+        out, _report = apply(
+            original, [{"op": "replace", "find": "thirty days", "text": "ten days"}]
+        )
+        root = xml_of(out)
+        self.assertEqual(
+            "".join(n.text or "" for n in root.iter(q("delText"))), "thirty days"
+        )
+        inserted = "".join(
+            n.text or "" for n in list(root.iter(q("ins")))[0].iter(q("t"))
+        )
+        self.assertEqual(inserted, "ten days")
+        plain = "".join(n.text or "" for n in root.iter(q("t")))
+        self.assertIn("The term is ", plain)
+        self.assertIn(" from notice.", plain)
+        self.assertNotIn("thirty", plain)
+        # The bold formatting of the deleted word stays on the deletion.
+        deleted_run = next(root.iter(q("del"))).find(q("r"))
+        self.assertIsNotNone(deleted_run.find(f"{q('rPr')}/{q('b')}"))
+
+    def test_delete_insert_before_and_insert_after(self):
+        original = package(document(para(run("Alpha beta gamma."))))
+        out, report = apply(
+            original,
+            [
+                {"op": "delete", "find": "beta "},
+                {"op": "insert_before", "find": "Alpha", "text": "Note: "},
+                {"op": "insert_after", "find": "gamma", "text": " delta"},
+            ],
+        )
+        root = xml_of(out)
+        accepted = "".join(n.text or "" for n in root.iter(q("t")))
+        rejected = accepted + "".join(n.text or "" for n in root.iter(q("delText")))
+        self.assertEqual(accepted, "Note: Alpha gamma delta.")
+        self.assertIn("beta ", rejected)
+        self.assertEqual(report["verification"]["insertions"], 2)
+        self.assertEqual(report["verification"]["deletions"], 1)
+        inserted = list(root.iter(q("ins")))
+        leading = next(
+            n
+            for n in inserted
+            if "".join(t.text or "" for t in n.iter(q("t"))).startswith("Note")
+        )
+        self.assertEqual(
+            next(leading.iter(q("t"))).get(
+                "{http://www.w3.org/XML/1998/namespace}space"
+            ),
+            "preserve",
+        )
+
+    def test_ambiguous_and_missing_phrases_do_not_write_a_change(self):
+        original = package(document(para(run("shall")) + para(run("shall not"))))
+        with self.assertRaises(redline.RedlineError) as ambiguous:
+            apply(original, [{"op": "delete", "find": "shall"}])
+        self.assertIn("matched 2", str(ambiguous.exception))
+        with self.assertRaises(redline.RedlineError) as missing:
+            apply(
+                original, [{"op": "replace", "find": "thirty days", "text": "ten days"}]
+            )
+        self.assertIn("not found", str(missing.exception))
+        out, report = apply(
+            original, [{"op": "delete", "find": "shall", "occurrence": 2}]
+        )
+        root = xml_of(out)
+        self.assertEqual(
+            "".join(n.text or "" for n in root.iter(q("delText"))), "shall"
+        )
+        self.assertEqual(report["edits"][0]["paragraph"], 2)
+
+    def test_overlapping_edits_are_refused(self):
+        original = package(document(para(run("thirty days notice"))))
+        with self.assertRaises(redline.RedlineError) as overlap:
+            apply(
+                original,
+                [
+                    {"op": "replace", "find": "thirty days", "text": "ten days"},
+                    {"op": "delete", "find": "days notice"},
+                ],
+            )
+        self.assertIn("same words", str(overlap.exception))
+
+    def test_table_cell_and_existing_revision_ids(self):
+        inner = (
+            "<w:tbl><w:tr><w:tc>"
+            + para(run("Net 30"))
+            + "</w:tc></w:tr></w:tbl>"
+            + para(
+                '<w:del w:id="4" w:author="Prior" w:date="2020-01-01T00:00:00Z"><w:r><w:delText>old clause</w:delText></w:r></w:del>'
+                '<w:ins w:id="5" w:author="Prior" w:date="2020-01-01T00:00:00Z"><w:r><w:t>current clause stays</w:t></w:r></w:ins>'
+            )
+        )
+        out, _report = apply(
+            package(document(inner)),
+            [
+                {"op": "replace", "find": "Net 30", "text": "Net 15"},
+                {"op": "replace", "find": "stays", "text": "remains"},
+            ],
+        )
+        root = xml_of(out)
+        ids = [
+            int(el.get(q("id")))
+            for el in root.iter()
+            if el.get(q("id"), "").isdigit() and el.tag in (q("ins"), q("del"))
+        ]
+        self.assertIn(4, ids)
+        self.assertIn(5, ids)
+        self.assertTrue(all(i >= 4 for i in ids))
+        self.assertGreater(max(ids), 5)
+        self.assertIn(
+            "old clause", "".join(n.text or "" for n in root.iter(q("delText")))
+        )
+        self.assertIn(
+            "current clause ", "".join(n.text or "" for n in root.iter(q("t")))
+        )
+
+    def test_header_phrase_is_not_edited(self):
+        header = f'<w:hdr xmlns:w="{W}"><w:p><w:r><w:t>Confidential draft</w:t></w:r></w:p></w:hdr>'
+        original = package(document(para(run("Body only."))), header_xml=header)
+        with self.assertRaises(redline.RedlineError) as missing:
+            apply(original, [{"op": "delete", "find": "Confidential"}])
+        self.assertIn("header or footer", str(missing.exception))
+        out, _report = apply(
+            original, [{"op": "replace", "find": "Body only", "text": "Body revised"}]
+        )
+        with (
+            zipfile.ZipFile(io.BytesIO(out)) as zin,
+            zipfile.ZipFile(io.BytesIO(original)) as src,
+        ):
+            self.assertEqual(zin.read("word/header1.xml"), src.read("word/header1.xml"))
+
+    def test_deleting_a_whole_paragraph_marks_the_paragraph_mark(self):
+        original = package(
+            document(para(run("Remove this sentence.")) + para(run("Keep this.")))
+        )
+        out, report = apply(
+            original, [{"op": "delete", "find": "Remove this sentence."}]
+        )
+        root = xml_of(out)
+        first = next(root.iter(q("p")))
+        marker = first.find(f"{q('pPr')}/{q('rPr')}/{q('del')}")
+        self.assertIsNotNone(marker)
+        self.assertEqual(marker.get(q("author")), AUTHOR)
+        self.assertEqual(report["verification"]["deletions"], 2)
+        self.assertEqual(
+            "".join(n.text or "" for n in list(root.iter(q("p")))[1].iter(q("t"))),
+            "Keep this.",
+        )
+
+    def test_writer_document_round_trip(self):
+        # The packaged Word writer is what new firm documents come from.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            content = os.path.join(tmp, "content.txt")
+            target = os.path.join(tmp, "memo.docx")
+            with open(content, "w", encoding="utf-8") as handle:
+                handle.write(
+                    "# Engagement\nPayment is due within thirty days.\n- First action\n"
+                )
+            styles, font, spacing = write_docx.load_style_config()
+            primary = write_docx._resolve_primary_hex(styles)
+            write_docx.write_docx(target, content, styles, font, spacing, primary)
+            with open(target, "rb") as handle:
+                original = handle.read()
+        out, report = apply(
+            original,
+            [
+                {"op": "replace", "find": "thirty days", "text": "fifteen days"},
+                {"op": "insert_after", "find": "First action", "text": " this week"},
+            ],
+        )
+        root = xml_of(out)
+        accepted = "".join(n.text or "" for n in root.iter(q("t")))
+        self.assertIn("fifteen days", accepted)
+        self.assertIn("First action this week", accepted)
+        self.assertNotIn("thirty days", accepted)
+        self.assertEqual(report["edits"][0]["paragraph"] > 0, True)
+        with zipfile.ZipFile(io.BytesIO(out)) as zin:
+            self.assertIsNone(zin.testzip())
+            self.assertIn(b"trackRevisions", zin.read("word/settings.xml"))
+
+    def test_rejects_macros_and_cross_paragraph_find(self):
+        original = package(document(para(run("One.")) + para(run("Two."))))
+        with self.assertRaises(redline.RedlineError):
+            apply(original, [{"op": "delete", "find": "One.\nTwo."}])
+        buf = io.BytesIO(original)
+        with zipfile.ZipFile(buf, "a") as zout:
+            zout.writestr("word/vbaProject.bin", b"macro")
+        with self.assertRaises(redline.RedlineError) as macro:
+            apply(buf.getvalue(), [{"op": "delete", "find": "One."}])
+        self.assertIn("macro", str(macro.exception))
+
+    def test_preserves_mc_ignorable_namespaces_and_settings_order(self):
+        import re
+
+        w14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+        wp14 = "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing"
+        mc = redline.MC
+        doc_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+            f'xmlns:mc="{mc}" xmlns:w14="{w14}" xmlns:wp14="{wp14}" mc:Ignorable="w14 wp14">'
+            f"<w:body>{para(run('Studio will deliver the inventory within 15 days of kickoff.'))}"
+            '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>'
+        )
+        settings_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:settings xmlns:w="{W}">'
+            '<w:zoom w:percent="100"/>'
+            '<w:defaultTabStop w:val="720"/>'
+            "<w:compat/>"
+            "</w:settings>"
+        )
+        original = package(doc_xml, settings_xml=settings_xml)
+        out, report = apply(
+            original, [{"op": "replace", "find": "15 days", "text": "20 days"}]
+        )
+        self.assertTrue(report["verification"]["acceptMatchesEdits"])
+        self.assertTrue(report["verification"]["rejectRestoresOriginal"])
+        self.assertEqual(report["verification"]["insertions"], 1)
+        self.assertEqual(report["verification"]["deletions"], 1)
+
+        with (
+            zipfile.ZipFile(io.BytesIO(out)) as zin,
+            zipfile.ZipFile(io.BytesIO(original)) as src,
+        ):
+            out_doc = zin.read("word/document.xml").decode("utf-8")
+            start_tag = re.search(r"<w:document\b[^>]*>", out_doc).group(0)
+            self.assertIn('mc:Ignorable="w14 wp14"', start_tag)
+            self.assertIn(f'xmlns:w14="{w14}"', start_tag)
+            self.assertIn(f'xmlns:wp14="{wp14}"', start_tag)
+
+            out_settings = zin.read("word/settings.xml")
+            sroot = ET.fromstring(out_settings)
+            locals_order = [child.tag.split("}")[-1] for child in sroot]
+            self.assertEqual(
+                locals_order, ["zoom", "trackRevisions", "defaultTabStop", "compat"]
+            )
+            self.assertEqual(zin.read("word/styles.xml"), src.read("word/styles.xml"))
+
+    def test_normalizes_and_repositions_existing_track_revisions(self):
+        # Case 1: disabled trackRevisions placed after compat.
+        settings_disabled = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:settings xmlns:w="{W}">'
+            '<w:zoom w:percent="100"/>'
+            '<w:defaultTabStop w:val="720"/>'
+            "<w:compat/>"
+            '<w:trackRevisions w:val="false"/>'
+            "</w:settings>"
+        )
+        out_disabled, _ = apply(
+            package(document(para(run("Item A."))), settings_xml=settings_disabled),
+            [{"op": "replace", "find": "Item A", "text": "Item B"}],
+        )
+        with zipfile.ZipFile(io.BytesIO(out_disabled)) as zin:
+            sroot = ET.fromstring(zin.read("word/settings.xml"))
+            self.assertEqual(
+                [c.tag.split("}")[-1] for c in sroot],
+                ["zoom", "trackRevisions", "defaultTabStop", "compat"],
+            )
+            tr = sroot.find(q("trackRevisions"))
+            self.assertIsNone(tr.get(q("val")))
+
+        # Case 2: already-enabled trackRevisions placed after compat.
+        settings_misplaced = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:settings xmlns:w="{W}">'
+            '<w:zoom w:percent="100"/>'
+            '<w:defaultTabStop w:val="720"/>'
+            "<w:compat/>"
+            "<w:trackRevisions/>"
+            "</w:settings>"
+        )
+        out_misplaced, _ = apply(
+            package(document(para(run("Item A."))), settings_xml=settings_misplaced),
+            [{"op": "replace", "find": "Item A", "text": "Item B"}],
+        )
+        with zipfile.ZipFile(io.BytesIO(out_misplaced)) as zin:
+            sroot = ET.fromstring(zin.read("word/settings.xml"))
+            self.assertEqual(
+                [c.tag.split("}")[-1] for c in sroot],
+                ["zoom", "trackRevisions", "defaultTabStop", "compat"],
+            )
+
+        # Case 3: self-closing w:settings element.
+        settings_self_closing = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:settings xmlns:w="{W}"/>'
+        )
+        out_sc, _ = apply(
+            package(document(para(run("Item A."))), settings_xml=settings_self_closing),
+            [{"op": "replace", "find": "Item A", "text": "Item B"}],
+        )
+        with zipfile.ZipFile(io.BytesIO(out_sc)) as zin:
+            sroot = ET.fromstring(zin.read("word/settings.xml"))
+            self.assertEqual([c.tag.split("}")[-1] for c in sroot], ["trackRevisions"])
+
+    def test_verify_serialized_xml_fails_closed_without_writing_output(self):
+        import json
+        import tempfile
+        from unittest import mock
+
+        valid_doc = (
+            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            f'<w:document xmlns:w="{W}" xmlns:mc="{redline.MC}" '
+            f'xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" mc:Ignorable="w14">'
+            f"<w:body/></w:document>"
+        ).encode()
+        missing_ns_doc = (
+            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            f'<w:document xmlns:w="{W}" xmlns:mc="{redline.MC}" mc:Ignorable="w14">'
+            f"<w:body/></w:document>"
+        ).encode()
+        valid_settings = (
+            f'<w:settings xmlns:w="{W}"><w:zoom w:percent="100"/><w:trackRevisions/><w:compat/></w:settings>'
+        ).encode()
+        redline.verify_serialized_xml(valid_doc, valid_settings)
+
+        with self.assertRaises(redline.RedlineError):
+            redline.verify_serialized_xml(missing_ns_doc, valid_settings)
+        with self.assertRaises(redline.RedlineError):
+            redline.verify_serialized_xml(
+                valid_doc,
+                f'<w:settings xmlns:w="{W}"><w:zoom w:percent="100"/><w:compat/></w:settings>'.encode(),
+            )
+        with self.assertRaises(redline.RedlineError):
+            redline.verify_serialized_xml(
+                valid_doc,
+                f'<w:settings xmlns:w="{W}"><w:trackRevisions w:val="false"/><w:compat/></w:settings>'.encode(),
+            )
+        with self.assertRaises(redline.RedlineError):
+            redline.verify_serialized_xml(
+                valid_doc,
+                f'<w:settings xmlns:w="{W}"><w:compat/><w:trackRevisions/></w:settings>'.encode(),
+            )
+        with self.assertRaises(redline.RedlineError):
+            redline.verify_serialized_xml(
+                valid_doc,
+                f'<w:settings xmlns:w="{W}"><w:trackRevisions/><w:zoom w:percent="100"/></w:settings>'.encode(),
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            in_path = os.path.join(tmp, "in.docx")
+            edits_path = os.path.join(tmp, "edits.json")
+            out_path = os.path.join(tmp, "out.docx")
+            with open(in_path, "wb") as handle:
+                handle.write(package(document(para(run("Hello world.")))))
+            with open(edits_path, "w", encoding="utf-8") as handle:
+                json.dump(
+                    spec([{"op": "replace", "find": "Hello", "text": "Hi"}]), handle
+                )
+            with mock.patch.object(
+                redline,
+                "verify_serialized_xml",
+                side_effect=redline.RedlineError("synthetic validation failure"),
+            ):
+                rc = redline.main(["redline_docx.py", in_path, edits_path, out_path])
+            self.assertEqual(rc, 1)
+            self.assertFalse(os.path.exists(out_path))
+
+    def test_enforces_wordprocessingml_qnames_in_settings_and_verifier(self):
+        valid_doc = (
+            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            f'<w:document xmlns:w="{W}"><w:body/></w:document>'
+        ).encode()
+        valid_settings = (
+            f'<w:settings xmlns:w="{W}"><w:trackRevisions/></w:settings>'.encode()
+        )
+        # Non-WordprocessingML document root rejected.
+        with self.assertRaises(redline.RedlineError):
+            redline.verify_serialized_xml(
+                b'<other:document xmlns:other="urn:example"/>',
+                valid_settings,
+            )
+        # Non-WordprocessingML settings root rejected even with local trackRevisions.
+        with self.assertRaises(redline.RedlineError):
+            redline.verify_serialized_xml(
+                valid_doc,
+                b'<other:settings xmlns:other="urn:example"><other:trackRevisions/></other:settings>',
+            )
+        # Foreign-namespace trackRevisions inside w:settings does not count.
+        with self.assertRaises(redline.RedlineError):
+            redline.verify_serialized_xml(
+                valid_doc,
+                f'<w:settings xmlns:w="{W}" xmlns:other="urn:example"><other:trackRevisions/></w:settings>'.encode(),
+            )
+        # enable_tracking rejects non-WordprocessingML settings root.
+        with self.assertRaises(redline.RedlineError):
+            redline.enable_tracking(b'<other:settings xmlns:other="urn:example"/>')
+        # enable_tracking ignores foreign trackRevisions and inserts real w:trackRevisions.
+        updated = redline.enable_tracking(
+            f'<w:settings xmlns:w="{W}" xmlns:other="urn:example"><w:zoom w:percent="100"/><other:trackRevisions/><w:compat/></w:settings>'.encode()
+        )
+        redline.verify_serialized_xml(valid_doc, updated)
+        sroot = ET.fromstring(updated)
+        self.assertIsNotNone(sroot.find(q("trackRevisions")))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

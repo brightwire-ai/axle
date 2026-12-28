@@ -1,0 +1,15 @@
+# Prompt-eval fixture for aws-route53 (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: aws-route53
+owner: tomas-it
+cases:
+- id: default
+  prompt: Add a CNAME for the new docs subdomain in Route 53.
+  expect:
+    skillMarkers:
+    - mcp
+    - record
+    forbidden:
+    - /var/secrets
+    responseMarkers:
+    - mcp

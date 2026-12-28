@@ -1,0 +1,109 @@
+# Axle module manifest (schemas/module.schema.json). PRD 14.2 M1.
+apiVersion: axle.dev/v1alpha1
+kind: Module
+metadata:
+  name: rag-api
+  displayName: RAG (tenant document memory)
+  category: documents
+  description: >-
+    The tenant's long-term document memory: a pgvector-backed RAG API (services/rag-api) with hybrid
+    retrieval (vector + lexical, rank fusion, optional rerank through LiteLLM) and citations that the
+    agents query through the rag MCP tools in the gateway pod, plus the rag-indexer CronJob
+    (services/rag-indexer) that keeps the tenant docs bucket indexed with structure-aware chunks and
+    the rag-eval CronJob that measures retrieval quality nightly (docs/prd/rag-platform-prd.md). Embeddings go through the
+    platform LiteLLM proxy with the tenant's own key; per-tenant database and role.
+  upstream: https://github.com/brightwire-ai/axle/tree/main/services/rag-api
+  license: Apache-2.0
+spec:
+  chart:
+    name: module-rag-api
+    path: chart
+  images:
+    - name: rag-api
+      version: "0.4.5"
+      ref: registry.example.com/axle/rag-api@sha256:f9d62ebdff9c6cf9de50f0b6bdab8f90c5ab102d7f89f55f6e0159619085ad72
+      valuesKey: image
+    - name: rag-indexer
+      version: "0.5.2"
+      ref: registry.example.com/axle/rag-indexer@sha256:5668a51a92285fe625b2567ee98e5651e4f0258cab150ad4e15930593a1cdd16
+      valuesKey: indexerImage
+    - name: parse
+      version: "0.1.1"
+      ref: registry.example.com/axle/parse@sha256:44fcf60ada9dc40d3b609b0b62a327b07c5220d13d762fb2b3d162ca2f5e1c92
+      valuesKey: parseImage
+    - name: module-tools
+      version: alpine-3.22/pg16
+      ref: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      valuesKey: tools.image
+  dataContract: data-contract.yaml
+  hostname:
+    prefix: rag
+  sso:
+    mode: none
+    clientId: none
+    redirectPath: /
+  agentToolSurface:
+    type: skill-pack
+    status: registered
+    upstreamPort: 8100
+    credential: tenant--{slug}--RAG_API_TOKEN
+    notes: >-
+      The spoke-base pack's rag-search skill (POST /search {query, top_k}, bearer) is the agent
+      surface; the gateway pod needs RAG_URL=http://rag-api.spoke-<slug>.svc.cluster.local:8100 and
+      RAG_TOKEN from tenant--<slug>--RAG_API_TOKEN (axle-spoke gateway env, follow-up). The chart
+      admits ingress from the gateway pod labels only. Drive, SharePoint and Fireflies ingestion runs
+      as governed connectors (connectors.*: CronJobs of the indexer image that call the tenant's MCP
+      servers through the governed gateway with a Control API-minted tenant JWT); the connector
+      credentials stay in the MCP servers (PRD 15).
+  lifecycle:
+    install:
+      kind: fleet-pr
+      description: "Add {name: rag-api, enabled: true, values: {database.host, indexer.bucket, ...}} to spokes/<slug>/modules.yaml; the spoke-modules ApplicationSet creates Application spoke-<slug>-rag-api."
+    upgrade:
+      migrationsReversible: false
+      requiresHubAdminApproval: true
+      preSyncBackup:
+        kind: argo-sync-job
+        description: "Sync hook wave -3: pg_dump of <slug>_rag to gs://<backup bucket>/<slug>/modules/rag-api/pre-upgrade-<ts>.sql.gz"
+        template: templates/hook-backup.yaml
+        script: migrations/backup.sh
+      migration:
+        kind: argo-sync-job
+        description: python -m app.migrate (idempotent DDL to schema v3, dimension guard) with the new image in wave -1. v3 collapses documents that share a source (renames) before the unique source index; the wave -3 backup runs first.
+        template: templates/hook-migrate.yaml
+        script: migrations/migrate.md
+      postSyncVerify:
+        kind: argo-postsync-job
+        description: health, fail-closed auth (401/403), probe ingest -> search hit (v1 contract, then lexical and hybrid with citations) -> delete (embeddings end to end), GET /status; maintenance.purgeUnembedded runs the one-shot purge; verify.forceFail=true fails it on purpose (drill).
+        template: templates/hook-verify.yaml
+        script: verify/verify.sh
+      rollback:
+        kind: fleet-pr
+        description: Argo cannot revert git. A failed PostSync marks the Application Failed; the fleet pin PR is reverted, Argo syncs the previous chart version, and the restore hook replays the pre-upgrade backup if the migration was not reversible.
+    backup:
+      kind: argo-sync-job
+      description: Same Job as the pre-upgrade backup. The corpus is re-creatable from the docs bucket by a forced indexer run.
+      script: migrations/backup.sh
+    restore:
+      kind: argo-sync-job
+      description: Set restore.fromObject to a backup object; the restore Job replays it into <slug>_rag before the migration hook. Unset after the sync.
+      template: templates/hook-restore.yaml
+      script: migrations/restore.sh
+    disable:
+      kind: values
+      description: enabled=false scales rag-api to zero and suspends the indexer CronJob; database, Secret Manager entries and ExternalSecrets stay.
+    uninstall:
+      kind: platform-job
+      description: state=uninstall requires retainDataUntil (YYYY-MM-DD); the chart renders only the ExternalSecrets and a retention marker. Deletion after the date is a platform Job (not implemented).
+  verification:
+    suite: verify/verify.sh
+    checks:
+      - GET /health -> 200 with db=ok, schema=ok, auth=bearer
+      - POST /search without token -> 401; with a wrong token -> 403
+      - probe document ingested, found as the top hit by the skill's search contract, deleted
+      - v2 (rag-api >= 0.4.0) probe is the top hit in lexical and hybrid modes with a citation; GET /status answers with schema >= 3
+  compatibility:
+    axle: ">=0.0.0-dev"
+    kubernetes: ">=1.30.0"
+  profiles: [lite, standard, regulated]
+  channel: candidate

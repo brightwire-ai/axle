@@ -1,0 +1,47 @@
+# Image build manifest (schemas/build-manifest.v1.json). Data only.
+# Republish when the upstream digest in the Dockerfile changes. Cloud Run pulls this image
+# from Artifact Registry; the in-cluster chart may keep using the upstream digest directly.
+version: 1
+image: render-gotenberg
+context: services/render-gotenberg
+timeoutMinutes: 30
+smoke:
+  - name: gotenberg binary is present
+    entrypoint: /bin/sh
+    args: ["-c", "test -x /usr/bin/gotenberg"]
+    user: "1001:1001"
+    tmpfs: ["/tmp"]
+  - name: chart cli flags supported by gotenberg
+    entrypoint: /bin/sh
+    args:
+      - -c
+      - |
+        set -eu
+        HOME=/tmp
+        export HOME
+        out=$(/usr/bin/gotenberg \
+          --api-bind-ip=127.0.0.1 \
+          --api-port=3000 \
+          --api-timeout=30s \
+          --api-disable-download-from=true \
+          --chromium-disable-javascript=true \
+          --chromium-allow-list='^file:///tmp/.*' \
+          --chromium-deny-list='^(?!file:///tmp/).*' \
+          --chromium-max-concurrency=1 \
+          --chromium-max-queue-size=0 \
+          --chromium-auto-start=true \
+          --webhook-disable=true \
+          --prometheus-disable-collect=true \
+          --log-format=json \
+          --help 2>&1) || {
+          printf '%s\n' "$out" | tail -n 20 >&2
+          exit 1
+        }
+        case "$out" in
+          *"unknown flag"*|*"Unknown flag"*)
+            printf '%s\n' "$out" | grep -i "unknown flag" >&2
+            exit 1
+            ;;
+        esac
+    user: "1001:1001"
+    tmpfs: ["/tmp"]

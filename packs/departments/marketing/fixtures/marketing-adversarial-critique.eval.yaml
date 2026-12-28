@@ -1,0 +1,13 @@
+# Prompt-eval fixture for marketing-adversarial-critique (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: marketing-adversarial-critique
+owner: vera-critic
+cases:
+- id: default
+  prompt: Give the adversarial second pass on this one-pager.
+  expect:
+    skillMarkers:
+    - DISSENT
+    - CONCUR
+    responseMarkers:
+    - DISSENT

@@ -1,0 +1,9 @@
+# Site overrides (axle docs/runbooks/site-module.md).
+# Owner is the hub admin unless this file is rendered with a team that already exists.
+# A CODEOWNERS line naming a missing team is ignored, so the default is a user.
+# Never self-approve. Never merge while checks are red.
+/site/pages/**/*.astro
+/site/components/
+/site/site.yaml         __OWNER__
+/site/redirects.yaml    __OWNER__
+/.github/               __OWNER__

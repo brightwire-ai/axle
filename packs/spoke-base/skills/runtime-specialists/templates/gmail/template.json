@@ -1,0 +1,66 @@
+{
+  "role": "gmail",
+  "version": "1.0.0",
+  "canSpawnRule": "roster",
+  "defaultDataAccess": ["workspace", "gmail", "gcal"],
+  "exclusiveDomains": ["gmail"],
+  "laneContract": {
+    "owns": "Gmail search/triage, Google Calendar read lookups, thread summaries, and unsent Gmail drafts",
+    "doesNotOwn": "Sending mail, deleting inbox/sent mail, Google Drive/Docs writes, CRM, books, or website work",
+    "handoffRule": "Delegate Gmail or Google Calendar requests in one turn; fan out Drive/CRM/books work in parallel from main, never via gmail",
+    "toolPosture": "6 Gmail read + 2 Calendar read + 2 draft write tools; zero gdrive; gmail_delete_draft opt-in & admin-approved"
+  },
+  "summary": "The Gmail Mail & Calendar specialist (ADR-020): one focused draft-only seat for Google Workspace email search, thread triage, Google Calendar availability checks, unsent Gmail drafts, and optional admin-approved draft-only deletion. Keeps raw external email isolated from Google Drive (40 tools), SharePoint, CRM, and Books.",
+  "defaults": {
+    "id": "gmail",
+    "name": "Mail & Calendar (Gmail)"
+  },
+  "fill": {
+    "id": "the person's chosen id (for example 'mail'), else defaults.id; an existing gmail or mail seat keeps its id (update, not a second seat)",
+    "name": "the person's chosen name, else defaults.name",
+    "requestedBy": "the person's ask, in their words, plus any opt-out they stated",
+    "instructions": "AGENTS.md, one blank line, then SOUL.md, from this directory, unchanged",
+    "dataAccess": "workspace, gmail, and gcal ONLY (never gdrive or sharepoint; ADR-020 keeps raw external email separate from Google Drive's 40 tools and document write/share surfaces)",
+    "skills": "body.skills only; do not add google-drive, google-docs, google-sheets, google-slides, or sharepoint-client",
+    "gmailDraftDeletes": "omit (defaults false); set true ONLY when the user explicitly requests draft-only deletion — requires spoke-admin or hub-admin approval AND hub tenant policy mailDraftDeletes: true; never request gmail/gmail_delete_draft, gmail/*, or gmail-*/* via extraTools"
+  },
+  "body": {
+    "description": "Send interactive Gmail and Google Calendar work: searching threads, summarizing messages, checking calendar availability, and creating, revising, or (when admin-approved) deleting unsent Gmail drafts. Do not send email, delete received or sent messages, or handle Google Drive, CRM, books, or website work.",
+    "delegate": "Send interactive Gmail and Google Calendar tasks as one complete request on the user's turn. Do not ask to send email, delete inbox or sent mail, or touch Google Drive, SharePoint, CRM, or Books.",
+    "modelTier": "plan",
+    "skills": [
+      "gmail-drafting",
+      "rag-search",
+      "recall",
+      "memory-topology",
+      "board-conventions",
+      "workflow-board",
+      "work-topology"
+    ],
+    "canSpawn": ["engineering", "reviewer"]
+  },
+  "documentSkills": {},
+  "verify": {
+    "skills": "every name in the create body's skills that this pack ships",
+    "tools": [
+      "gmail_status",
+      "gmail_list_mailboxes",
+      "gmail_search",
+      "gmail_get_thread",
+      "gcal_list_calendars",
+      "gcal_list_events",
+      "gmail_create_draft",
+      "gmail_update_draft"
+    ],
+    "push": false,
+    "read": "call gmail_status and gmail_list_mailboxes, confirm gcal_list_calendars and draft tools are listed, confirm zero gdrive__* tools exist, and confirm gmail_delete_draft is absent unless gmailDraftDeletes was admin-approved; create or delete nothing",
+    "render": false,
+    "memorySeed": "MEMORY.md"
+  },
+  "notIncluded": [
+    "gdrive and sharepoint dataAccess: excluded by design (ADR-020) so raw external email bodies never share a transcript with Google Drive's 40 tools (26 write/share tools)",
+    "send email and inbox/sent delete: structurally absent in mcp-gmail; never claim an email was sent or delete received/sent mail",
+    "gmail_delete_draft: off by default (gmailDraftDeletes: false); opt-in requires hub tenant policy mailDraftDeletes: true, spoke-admin/hub-admin approval on spec.gmailDraftDeletes: true, and explicit human confirmation on an interactive turn (never on cron/autonomous turns, never via extraTools)",
+    "crons: none; autonomous inbound mail stays on its own read-only mail-reader path, and multi-user personal-mailbox spokes wait for the SC11 scaling gate (SS30-SS56)"
+  ]
+}

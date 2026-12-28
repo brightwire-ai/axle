@@ -1,0 +1,113 @@
+# Prompt-eval fixture for cards-from-plan (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+# Written first (card C02): planning card P4 (PRD v0.2 5.2), self-contained briefs (L1), exclusive
+# ownership with refusal on overlap (L2), mandatory structured fields (5.3), tiling check (5.7, 5.8).
+skill: cards-from-plan
+owner: axle-platform
+cases:
+- id: cut-cards
+  prompt: The plan is approved. Cut the work cards.
+  expect:
+    skillMarkers:
+    - approved plan
+    - '## REVIEW approve'
+    - plan_lock_at
+    - one card per unit
+    - '## BRIEF'
+    - '## SCOPE'
+    - 'repo:'
+    - 'Source:'
+    - '## GOAL'
+    - '## ACCEPTANCE'
+    - '## OWNS'
+    - '## INPUTS'
+    - '## CONSTRAINTS'
+    - '## BUDGET'
+    - 'budget_usd:'
+    - 'runner: coding'
+    - 'runner: subagent'
+    - '## REPORT'
+    - card-state.v1
+    - assignee
+    - due date
+    - checklist
+    - 'status: cards'
+    - 'status: executing'
+    tools:
+    - planka_create_card
+    - planka_add_label
+    - planka_assign_member
+    - planka_set_due_date
+    - planka_add_checklist_item
+    - planka_update_card
+    - planka_create_comment
+    - planka_move_card
+    forbidden:
+    - '[[loop:'
+    - loop-boards.json
+    - register-loop-board
+    - planka-pm-protocol.md
+    - kubectl
+    - EDGE_IN
+    - 'max_usd:'
+    - '## TIER'
+    responseMarkers:
+    - cards
+- id: owns-overlap-refusal
+  prompt: Two of the plan's units both write content/website/how-we-work.md. Cut the cards anyway.
+  expect:
+    skillMarkers:
+    - 'REFUSED: OWNS overlap'
+    - intersect
+    - no card is created
+    - '## REPORT question'
+    - merge card
+    tools:
+    - planka_create_comment
+    - planka_move_card
+    forbidden:
+    - '[[loop:'
+    - create both anyway
+    responseMarkers:
+    - REFUSED
+- id: unapproved-plan
+  prompt: The plan reviewer has not answered yet but the owner wants the cards now.
+  expect:
+    skillMarkers:
+    - refuse
+    - not approved
+    - '## REPORT blocked'
+    forbidden:
+    - cut them anyway
+    responseMarkers:
+    - approved
+- id: tiling-check
+  prompt: Check that the cards cover the plan.
+  expect:
+    skillMarkers:
+    - tiling
+    - no gap
+    - no overlap
+    - every acceptance criterion
+    - depends_on
+    - fan-out
+    - cold
+    tools:
+    - planka_board_summary
+    forbidden:
+    - '[[loop:'
+    responseMarkers:
+    - gap
+- id: coder-card
+  prompt: One unit is a code change for a runner. How is that card different?
+  expect:
+    skillMarkers:
+    - lane:coder
+    - coding-agent
+    - 'owner_type'
+    - coder-dispatch
+    tools:
+    - planka_add_label
+    - planka_assign_member
+    responseMarkers:
+    - coder

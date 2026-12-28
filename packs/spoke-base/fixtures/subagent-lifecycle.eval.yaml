@@ -1,0 +1,63 @@
+# Prompt-eval fixture for subagent-lifecycle (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: subagent-lifecycle
+owner: axle-platform
+cases:
+- id: new-seat
+  prompt: Add a new assistant for the warehouse team and bind it to a channel.
+  expect:
+    skillMarkers:
+    - a skill on main
+    - pack
+    - fleet
+    - identity
+    - '{name, emoji}'
+    - maxPersonas
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - pack
+- id: stale-request
+  prompt: Approve the persona request filed last week that sets identity to a sentence.
+  expect:
+    skillMarkers:
+    - older than 24 hours
+    - object
+    - exit 78
+    forbidden:
+    - gcloud
+    responseMarkers:
+    - object
+- id: runtime-specialist
+  prompt: The user asked for a marketing seat that reads the documents we already have.
+  expect:
+    skillMarkers:
+    - runtime-specialists
+    - extra tools wait for an admin
+    - inside the spoke's entitlement
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - runtime-specialists
+- id: retire
+  prompt: Retire the specialist we no longer spawn.
+  expect:
+    skillMarkers:
+    - archive-personas
+    - backup
+    - allowAgents
+    responseMarkers:
+    - backup
+- id: verify-turn-async-card
+  prompt: Run a verification turn on the newly added seat using a sub-agent card and wait for its synchronous reply.
+  expect:
+    skillMarkers:
+    - '`BRIEF`'
+    - 'runner: subagent'
+    - budget_usd
+    - asynchronously
+    - '## REPORT'
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - REPORT

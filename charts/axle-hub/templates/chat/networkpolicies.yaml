@@ -1,0 +1,336 @@
+{{- if and .Values.chat.enabled .Values.chat.network.enabled }}
+{{- $c := .Values.chat }}
+{{- $n := $c.network }}
+{{- $name := include "axle-hub.name" . }}
+{{- if $n.defaultDeny }}
+---
+# Default deny for the chat namespace (PRD S7: the chat carries instructions to
+# agents). Every allow below is explicit.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-default-deny
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $c.secretComponent }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+{{- end }}
+{{- if $n.dns }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-dns
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $c.secretComponent }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        {{- range $n.dnsResolverIps }}
+        - ipBlock:
+            cidr: {{ . }}/32
+        {{- end }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+{{- end }}
+---
+# Chat server to Cloud SQL (TLS on the wire; sslmode in the DSN).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-{{ $c.service.name }}-database
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $c.secretComponent }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $c.podLabels | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range include "axle-hub.chatDbCidrs" . | fromJsonArray }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $c.database.port }}
+          protocol: TCP
+{{- $ro := $n.databaseReadonlyJobs | default dict }}
+{{- if $ro.enabled }}
+{{- if not $ro.podLabels }}
+{{- fail "chat.network.databaseReadonlyJobs.podLabels must name at least one label when enabled" }}
+{{- end }}
+---
+# One-shot read-only jobs to the chat database. Same CIDRs and port as the
+# Mattermost server policy above; the selector is only
+# chat.network.databaseReadonlyJobs.podLabels (never chat.podLabels). DNS is
+# already the namespace-wide allow (chat.network.dns, podSelector {}), so this
+# policy does not open port 53.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-{{ $c.service.name }}-database-readonly-jobs
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $c.secretComponent }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $ro.podLabels | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range include "axle-hub.chatDbCidrs" . | fromJsonArray }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $c.database.port }}
+          protocol: TCP
+{{- end }}
+{{- $bk := $c.backup | default dict }}
+{{- if $bk.enabled }}
+---
+# Backup CronJob pods (templates/chat/backup.yaml) to the chat database, the
+# metadata server (Workload Identity token) and Google APIs (the backup object):
+# the same destinations as the hook pods policy, on the backup pod label only.
+# The database rule copies the Mattermost server policy's CIDRs and port above;
+# the selector is never chat.podLabels and never the databaseReadonlyJobs labels.
+# DNS is already the namespace-wide allow (chat.network.dns, podSelector {}), so
+# this policy does not open port 53.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-{{ $c.service.name }}-backup
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: chat-backup
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: chat-backup
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range include "axle-hub.chatDbCidrs" . | fromJsonArray }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $c.database.port }}
+          protocol: TCP
+    {{- if ne (.Values.cloud.provider | default "gcp") "azure" }}
+    - to:
+        - ipBlock:
+            cidr: {{ $c.hooks.network.metadataServerCidr }}
+      ports:
+        {{- range $c.hooks.network.metadataServerPorts }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- /* Cloud APIs for the backup object: Google APIs on gcp, azureApisCidrs (Entra + Blob endpoint) on azure (plan unit A3). */}}
+    {{- $apiCidrs := ternary ($c.hooks.network.azureApisCidrs | default list) $c.hooks.network.googleApisCidrs (eq (.Values.cloud.provider | default "gcp") "azure") }}
+    {{- if $apiCidrs }}
+    - to:
+        {{- range $apiCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $c.hooks.network.googleApisPort }}
+          protocol: TCP
+    {{- end }}
+{{- end }}
+{{- $ha := .Values.hubChatArchive | default dict }}
+{{- if and $ha.enabled }}
+---
+# Hub chat archive export CronJob pods (templates/chat/hub-chat-archive.yaml) to
+# the chat database, the metadata server (Workload Identity token for the staging
+# bucket) and Google APIs (the staging upload): the same three destinations as the
+# backup policy, on the archive pod label only, never chat.podLabels. DNS is
+# already the namespace-wide allow (chat.network.dns, podSelector {}), so this
+# policy does not open port 53.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-hub-chat-archive
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub-chat-archive
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: hub-chat-archive
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range include "axle-hub.chatDbCidrs" . | fromJsonArray }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $c.database.port }}
+          protocol: TCP
+    {{- if ne (.Values.cloud.provider | default "gcp") "azure" }}
+    - to:
+        - ipBlock:
+            cidr: {{ $c.hooks.network.metadataServerCidr }}
+      ports:
+        {{- range $c.hooks.network.metadataServerPorts }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- $apiCidrs := ternary ($c.hooks.network.azureApisCidrs | default list) $c.hooks.network.googleApisCidrs (eq (.Values.cloud.provider | default "gcp") "azure") }}
+    {{- if $apiCidrs }}
+    - to:
+        {{- range $apiCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $c.hooks.network.googleApisPort }}
+          protocol: TCP
+    {{- end }}
+{{- end }}
+{{- $kcInCluster := include "axle-hub.keycloakInCluster" (dict "root" . "value" $n.keycloakInCluster) }}
+{{- if or $kcInCluster $n.keycloakCidrs }}
+---
+{{- if $kcInCluster }}
+# Chat server to Keycloak (OpenID discovery, token and userinfo) at its public
+# hostname, which split-horizon DNS resolves to keycloak-http inside the cluster
+# (plan unit A9): the Keycloak pods on the https port. Nothing else.
+{{- else }}
+# Chat server to Keycloak (OpenID discovery, token and userinfo) at its public
+# hostname, i.e. the edge's static address(es). Nothing else on the internet.
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-{{ $c.service.name }}-keycloak
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $c.secretComponent }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $c.podLabels | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    {{- if $kcInCluster }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.platform.namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.keycloak.podLabels | nindent 14 }}
+      ports:
+        - port: {{ .Values.keycloak.httpsContainerPort }}
+          protocol: TCP
+    {{- else }}
+    - to:
+        {{- range $n.keycloakCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $n.keycloakPort }}
+          protocol: TCP
+    {{- end }}
+{{- end }}
+{{- if $n.edgeCidrs }}
+---
+# Ingress from the shared edge (HTTPRoute traffic and LB health checks).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-ingress-{{ $c.service.name }}
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $c.secretComponent }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $c.podLabels | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $n.edgeCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $c.containerPort }}
+          protocol: TCP
+{{- end }}
+{{- if $n.agentIngress.enabled }}
+---
+# Hub agent gateway (axle-spoke hub mode, same namespace) -> chat server. The
+# gateway reads and posts in Threads as a bot; nothing else in the namespace
+# gains ingress to the server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-ingress-{{ $c.service.name }}-agents
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $c.secretComponent }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $c.podLabels | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $n.agentIngress.podLabels | nindent 14 }}
+      ports:
+        - port: {{ $c.containerPort }}
+          protocol: TCP
+{{- end }}
+{{- end }}

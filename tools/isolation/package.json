@@ -1,0 +1,29 @@
+{
+  "name": "axle-five-user-isolation-fixture",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "Loader dependencies for the read-only OpenClaw 2026.10.35 dist. Not a production service.",
+  "dependencies": {
+    "@openclaw/ai": "2026.10.35",
+    "@openclaw/fs-safe": "0.26.7",
+    "@openclaw/proc-safe": "0.4.2",
+    "@openclaw/proxyline": "0.4.0",
+    "acorn": "8.19.2",
+    "chalk": "6.0.1",
+    "commander": "15.1.0",
+    "dotenv": "18.0.10",
+    "execa": "10.2.1",
+    "hosted-git-info": "10.1.1",
+    "import-meta-resolve": "4.2.0",
+    "json5": "2.2.3",
+    "koffi": "3.5.1",
+    "ms": "2.1.3",
+    "p-map": "7.1.2",
+    "semver": "7.8.6",
+    "tslog": "5.5.1",
+    "typebox": "1.4.10",
+    "typescript": "6.0.3",
+    "ws": "8.23.4"
+  }
+}

@@ -1,0 +1,2062 @@
+{{- if .Values.controlApi.enabled }}
+{{- $c := .Values.controlApi }}
+{{- if and ($c.gatewayAudit | default dict).enabled (eq $c.gatewayAudit.tokenSecret $c.hubTokenSecretName) }}
+{{- fail "gateway audit credential must be separate from hub credential" }}
+{{- end }}
+{{- if and ($c.mcpGithub | default dict).enabled (eq $c.mcpGithub.tokenSecret $c.hubTokenSecretName) }}
+{{- fail "mcp-github credential must be separate from hub credential" }}
+{{- end }}
+{{- if and ($c.mcpGithub | default dict).enabled ($c.gatewayAudit | default dict).enabled (eq $c.mcpGithub.tokenSecret $c.gatewayAudit.tokenSecret) }}
+{{- fail "mcp-github credential must be separate from gateway audit credential" }}
+{{- end }}
+{{- if and ($c.mcpPlanka | default dict).enabled (eq $c.mcpPlanka.tokenSecret $c.hubTokenSecretName) }}
+{{- fail "mcp-planka credential must be separate from hub credential" }}
+{{- end }}
+{{- if and ($c.mcpPlanka | default dict).enabled ($c.gatewayAudit | default dict).enabled (eq $c.mcpPlanka.tokenSecret $c.gatewayAudit.tokenSecret) }}
+{{- fail "mcp-planka credential must be separate from gateway audit credential" }}
+{{- end }}
+{{- if and ($c.mcpPlanka | default dict).enabled ($c.mcpGithub | default dict).enabled (eq $c.mcpPlanka.tokenSecret $c.mcpGithub.tokenSecret) }}
+{{- fail "mcp-planka credential must be separate from mcp-github credential" }}
+{{- end }}
+{{- if not (regexMatch "@sha256:[a-fA-F0-9]{64}$" $c.image) }}{{ fail (printf "controlApi.image must be pinned by digest, got %q" $c.image) }}{{ end }}
+{{- $provider := .Values.cloud.provider | default "gcp" }}
+{{- if and (eq $provider "azure") (not $c.db.sslCa) }}{{ fail "controlApi.db.sslCa is required on azure (verify-full against Flexible Server; Terraform output postgres_ca_bundle)" }}{{ end }}
+{{/* On azure the Control API has no Google identity: no GCP_PROJECT, no object-storage audit stream until unit A3. */}}
+{{- /* `ternary` evaluates both arms, so the gcp `required` sits behind an if (an azure hub sets no gcp.projectId). */}}
+{{- $project := "" }}
+{{- if ne $provider "azure" }}{{- $project = required "controlApi.gcp.projectId or gcp.projectId is required" ($c.gcp.projectId | default .Values.gcp.projectId) }}{{- end }}
+# Control API v1 (PRD 12, plan 5.1 item 8). Token auth only; Postgres on the
+# platform Cloud SQL instance; per-tenant audit stream to the tenant audit
+# buckets through the control-api Google identity. Never writes Secrets or
+# Deployments; the only Kubernetes write is the directive annotation.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-api
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  replicas: {{ $c.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        # Single app.kubernetes.io/name: the axle-platform ingress allow and the
+        # spoke chart's egress rule both select on it.
+        app.kubernetes.io/name: control-api
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/managed-by: {{ .Release.Service }}
+        axle.dev/layer: core
+        axle.dev/component: control-api
+        {{- if eq $provider "azure" }}
+        azure.workload.identity/use: "true"
+        {{- end }}
+      annotations:
+        axle.dev/needs-k8s-api: "true"
+        # A scale-down must not delete this pod and drop in-flight turns.
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+        checksum/roster: {{ include (print .Template.BasePath "/control-api/configmap.yaml") . | sha256sum }}
+        {{- if .Values.runners.enabled }}
+        checksum/runner-job: {{ include (print .Template.BasePath "/runners/configmap-job-template.yaml") . | sha256sum }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ $c.serviceAccount.name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: control-api
+          image: {{ $c.image }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: {{ $c.port }}
+              protocol: TCP
+          env:
+            - name: PORT
+              value: {{ $c.port | quote }}
+            - name: LOG_LEVEL
+              value: {{ $c.logLevel | quote }}
+            # Card and sweep run-turns use the persona chain (xAI, then OpenAI, then litellm/default).
+            # Set controlApi.runTurnAgentChain to "0" and roll this Deployment to pin litellm/default again.
+            - name: RUN_TURN_AGENT_CHAIN
+              value: {{ $c.runTurnAgentChain | default "1" | quote }}
+            # ADR-019. "true" only when controlApi.resultDelivery is true. Any other value stays off.
+            - name: RESULT_DELIVERY
+              value: {{ ternary "true" "false" ($c.resultDelivery | default false) | quote }}
+            - name: DB_HOST
+              value: {{ required "controlApi.db.host is required (Flexible Server FQDN or Cloud SQL private IP)" $c.db.host | quote }}
+            - name: DB_PORT
+              value: {{ $c.db.port | quote }}
+            - name: DB_NAME
+              value: {{ $c.db.name | quote }}
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.db.secretName }}
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.db.secretName }}
+                  key: password
+            {{- if $c.db.sslCa }}
+            # Verified TLS (plan unit A5): node-postgres checks chain and hostname against this bundle.
+            - name: DB_SSL_CA
+              value: /etc/axle/db-ca/ca.crt
+            {{- end }}
+            {{- if ($c.gatewayAudit | default dict).enabled }}
+            - name: GATEWAY_AUDIT_TOKEN_FILE
+              value: /etc/axle/gateway-audit/token
+            {{- end }}
+            {{- if ($c.mcpGithub | default dict).enabled }}
+            - name: MCP_GITHUB_TOKEN_FILE
+              value: /etc/axle/mcp-github/token
+            {{- end }}
+            {{- if ($c.mcpPlanka | default dict).enabled }}
+            - name: MCP_PLANKA_TOKEN_FILE
+              value: /etc/axle/mcp-planka/token
+            {{- end }}
+            - name: HUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.hubTokenSecretName }}
+                  key: HUB_TOKEN
+            - name: AXLE_CLOUD_PROVIDER
+              value: {{ $provider | quote }}
+            {{- if eq $provider "azure" }}
+            - name: AXLE_KEYVAULT_PREFIX
+              value: {{ required "cloud.azure.keyVaultPrefix is required when cloud.provider=azure" .Values.cloud.azure.keyVaultPrefix | quote }}
+            - name: AZURE_KEYVAULT_DOMAIN
+              value: {{ .Values.cloud.azure.vaultDomain | default "vault.azure.net" | quote }}
+            {{- with .Values.cloud.azure.subscriptionId }}
+            - name: AZURE_SUBSCRIPTION_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.cloud.azure.powerWorkflowId }}
+            - name: CLOUD_POWER_WORKFLOW_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.cloud.azure.clientIds.contentPublisher }}
+            - name: AZURE_CONTENT_PUBLISHER_CLIENT_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.cloud.azure.publishRunner }}
+            - name: AZURE_PUBLISH_RUNNER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.cloud.azure.foundry.resourceGroup }}
+            - name: FOUNDRY_RESOURCE_GROUP
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.cloud.azure.foundry.account }}
+            - name: FOUNDRY_ACCOUNT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.cloud.azure.foundry.location }}
+            - name: FOUNDRY_LOCATION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.cloud.azure.foundry.project }}
+            - name: FOUNDRY_PROJECT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $c.siteEdge }}
+            {{- with .hostname }}
+            - name: AXLE_EDGE_HOSTNAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .addresses }}
+            - name: AXLE_EDGE_ADDRESSES
+              value: {{ join "," . | quote }}
+            {{- end }}
+            - name: FLEET_PLATFORM_VALUES_PATH
+              value: {{ .platformValuesPath | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if $project }}
+            - name: GCP_PROJECT
+              value: {{ $project | quote }}
+            {{- end }}
+            {{- $cc := $c.cloudCost | default dict }}
+            {{- if eq $provider "gcp" }}
+            {{- $ccGcp := $cc.gcp | default dict }}
+            {{- with $ccGcp.billingExportTableRefs }}
+            - name: GCP_BILLING_EXPORT_TABLE_REFS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with $ccGcp.billingResourceExportTableRefs }}
+            - name: GCP_BILLING_RESOURCE_EXPORT_TABLE_REFS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with $ccGcp.legacyProject }}
+            - name: GCP_BILLING_LEGACY_PROJECT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $ccGcp.namespaceLabel }}
+            - name: GCP_BILLING_NAMESPACE_LABEL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $ccGcp.otherServices }}
+            - name: GCP_COST_OTHER_SERVICES
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- else if eq $provider "azure" }}
+            {{- $ccAz := $cc.azure | default dict }}
+            {{- with $ccAz.scope }}
+            - name: AZURE_COST_SCOPE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $ccAz.apiVersion }}
+            - name: AZURE_COST_API_VERSION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $ccAz.tenantTag }}
+            - name: AZURE_COST_TENANT_TAG
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $ccAz.planeTag }}
+            - name: AZURE_COST_PLANE_TAG
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $ccAz.otherServices }}
+            - name: AZURE_COST_OTHER_SERVICES
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- $cp := $c.cloudPower | default dict }}
+            # Ownership mark for the cloud power inventory. Defaults to the key vault prefix, which is the axle-installation tag value.
+            - name: CLOUD_POWER_INSTALLATION
+              value: {{ $cp.installation | default .Values.cloud.azure.keyVaultPrefix | quote }}
+            {{- with $cp.runnerWorkflowId }}
+            # Terraform output hibernation_workflow_id. Empty means no power runner is installed.
+            - name: CLOUD_POWER_RUNNER_WORKFLOW_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $cp.runnerWorkflowName }}
+            # Terraform output hibernation_workflow_name.
+            - name: CLOUD_POWER_RUNNER_WORKFLOW_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- $ccAlerts := $cc.alerts | default dict }}
+            {{- if ne (printf "%v" ($ccAlerts.dailySpikeMultiple | default "")) "" }}
+            - name: CLOUD_COST_ALERT_DAILY_SPIKE_X
+              value: {{ $ccAlerts.dailySpikeMultiple | toString | quote }}
+            {{- end }}
+            {{- if ne (printf "%v" ($ccAlerts.wow7dPct | default "")) "" }}
+            - name: CLOUD_COST_ALERT_WOW_7D_PCT
+              value: {{ $ccAlerts.wow7dPct | toString | quote }}
+            {{- end }}
+            {{- if ne (printf "%v" ($ccAlerts.delta30dPct | default "")) "" }}
+            - name: CLOUD_COST_ALERT_DELTA_30D_PCT
+              value: {{ $ccAlerts.delta30dPct | toString | quote }}
+            {{- end }}
+            - name: AUDIT_BUCKET_TEMPLATE
+              value: {{ $c.audit.bucketTemplate | default (ternary (printf "%s-{slug}-audit" $project) "" (ne $project "")) | quote }}
+            {{- with $c.audit.hubBucket }}
+            - name: AUDIT_HUB_BUCKET
+              value: {{ . | quote }}
+            {{- end }}
+            - name: TENANT_TOKEN_SECRET_TEMPLATE
+              value: {{ $c.tokens.secretTemplate | quote }}
+            - name: ROSTER_PATH
+              value: /config/roster.yaml
+            - name: TENANT_NAMESPACE_PREFIX
+              value: {{ $c.directives.namespacePrefix | quote }}
+            {{- $seats := $c.hubSeats | default dict }}
+            # Hub seats by role (hub-seats.js): ticket/blocker wake target and seat-activation executor. A seat that
+            # is not among the hub's hub-agent tokens falls back to main.
+            - name: HUB_TRIAGE_PERSONA
+              value: {{ $seats.triage | default "sonya-support" | quote }}
+            - name: HUB_DEPLOYMENT_PERSONA
+              value: {{ $seats.deployment | default "diego-deployment" | quote }}
+            {{- $pr := $c.pulseRender | default dict }}
+            {{- if ne $pr.enabled false }}
+            {{- $prUrl := $pr.urlTemplate | default (ternary (printf "https://{slug}-pulse.%s" $.Values.domain) "" (ne ($.Values.domain | toString) "")) }}
+            {{- if $prUrl }}
+            {{- if not (hasPrefix "https://" $prUrl) }}{{ fail "controlApi.pulseRender.urlTemplate must be an https origin template" }}{{ end }}
+            # Hub-admin Pulse render (MS11, pulserender.js): the tenant Pulse public origin ({slug} filled; the fleet
+            # convention <slug>-pulse.<domain> covers the hub Pulse too) and the hub Pulse token's persona that may
+            # consume operator tickets. Unset leaves GET /api/tenants/:slug/pulse-render at 503.
+            - name: PULSE_URL_TEMPLATE
+              value: {{ $prUrl | quote }}
+            - name: HUB_PULSE_PERSONA
+              value: {{ $pr.hubPersona | default "pulse" | quote }}
+            {{- end }}
+            {{- end }}
+            - name: DIRECTIVES_CONFIGMAP
+              value: {{ $c.directives.configMapName | quote }}
+            - name: DIRECTIVE_TIMEOUT_SECONDS
+              value: {{ $c.directives.timeoutSeconds | quote }}
+            {{- with $c.directives.runTurnMaxTimeoutSeconds }}
+            {{- if gt (add (int .) 30) (int $c.directives.timeoutSeconds) }}
+            {{- fail "controlApi.directives.runTurnMaxTimeoutSeconds plus the sidecar's 30 s grace must fit inside controlApi.directives.timeoutSeconds" }}
+            {{- end }}
+            - name: RUN_TURN_MAX_TIMEOUT_SECONDS
+              value: {{ . | quote }}
+            {{- end }}
+            - name: NODE_EXTRA_CA_CERTS
+              value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+            - name: HOME
+              value: /tmp
+            {{- if $c.fleet.enabled }}
+            - name: FLEET_REPO
+              value: {{ required "controlApi.fleet.repo is required when fleet.enabled" $c.fleet.repo | quote }}
+            - name: FLEET_BASE_BRANCH
+              value: {{ $c.fleet.baseBranch | quote }}
+            - name: FLEET_DELEGATION_PATH
+              value: {{ $c.fleet.delegationPath | quote }}
+            {{- $hap := $c.hubAdminPolicy | default dict }}
+            {{- if $hap.enabled }}
+            - name: HUB_ADMIN_POLICY_ENABLED
+              value: "true"
+            - name: HUB_ADMIN_POLICY_PATH
+              value: {{ $hap.path | default "policies/hub-admin.yaml" | quote }}
+            {{- if $hap.repo }}
+            - name: HUB_ADMIN_POLICY_REPO
+              value: {{ $hap.repo | quote }}
+            {{- end }}
+            - name: HUB_ADMIN_POLICY_CALLERS
+              value: {{ toJson ($hap.callers | default list) | quote }}
+            {{- end }}
+            - name: REQUEST_POLL_SECONDS
+              value: {{ $c.fleet.pollSeconds | quote }}
+            - name: GITHUB_APP_SLUG
+              value: {{ $c.fleet.appSlug | default "fleet-repo" | quote }}
+            - name: GITHUB_APP_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.fleet.secretName }}
+                  key: GITHUB_APP_ID
+            - name: GITHUB_APP_INSTALL_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.fleet.secretName }}
+                  key: GITHUB_APP_INSTALL_ID
+            - name: GITHUB_APP_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.fleet.secretName }}
+                  key: GITHUB_APP_PRIVATE_KEY
+            {{- end }}
+            {{- with $c.githubDeploymentApp }}
+            {{- if .enabled }}
+            - name: GITHUB_DEPLOYMENT_APP_ADMIN_ENABLED
+              value: "true"
+            {{- if .contentRepos }}
+            - name: GITHUB_DEPLOYMENT_APP_CONTENT_REPOS
+              value: {{ join "," .contentRepos | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- /* Secret provision and release catalog (provision plan 4.2, 4.3) */ -}}
+            {{- $sp := $c.secretProvision | default dict }}
+            {{- with $.Values.controlApi.sitePublish }}
+            # site-publish tenant-user approval (option B): per tenant, the publishers whose "publish" in their Teams
+            # chat with the tenant bot the Control API verifies, and the optional `pulse` block for approval on the
+            # Pulse Website page with a fresh tenant-realm ID token (services/control-api/src/sitepublish.js).
+            - name: SITE_PUBLISH
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with $.Values.controlApi.sitePublishGate }}
+            # Gate for tenant-filed site-publish: tenant-user (verified) or open (ADR-006 (4) interim, 2026-09-29).
+            - name: SITE_PUBLISH_GATE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if eq (toString $.Values.controlApi.modelAuthSpokeWrites) "false" }}
+            # hub admins manage spoke subscriptions from Hub Pulse; a spoke keeps reads and refresh.
+            - name: MODEL_AUTH_SPOKE_WRITES
+              value: "off"
+            {{- end }}
+            {{- $ot := $.Values.observerTokens | default dict }}
+            {{- $hubTier := ($.Values.hub | default dict).deploymentTier | default "production" }}
+            {{- if eq $hubTier "testbed" }}
+            - name: HUB_DEPLOYMENT_TIER
+              value: "testbed"
+            {{- end }}
+            {{- $tv := $.Values.testbedVerification | default dict }}
+            {{- $tvActive := and (eq $hubTier "testbed") (eq $tv.enabled true) }}
+            {{- if $tvActive }}
+            # Opt-in hub-native testbed verification lane; off by default.
+            - name: TESTBED_VERIFICATION_ENABLED
+              value: "true"
+            - name: TESTBED_VERIFICATION_INTERVAL_SECONDS
+              value: {{ $tv.intervalSeconds | default 300 | quote }}
+            {{- if eq $tv.webhookWakeEnabled true }}
+            - name: TESTBED_VERIFICATION_WEBHOOK_WAKE
+              value: "true"
+            {{- end }}
+            {{- end }}
+            {{- with $tv.platformTestbedCallers }}
+            - name: PLATFORM_REPOS_TESTBED_CALLERS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if eq $ot.enabled true }}
+            # Opt-in read-only observer MCP tokens (axo_...); off by default.
+            - name: OBSERVER_TOKENS_ENABLED
+              value: "true"
+            {{- if and (eq $hubTier "testbed") (not $tvActive) (eq $ot.testbedAutoVerify true) }}
+            - name: OBSERVER_TESTBED_AUTO_VERIFY
+              value: "true"
+            {{- end }}
+            {{- if and (eq $hubTier "testbed") (eq $ot.testbedLeaseEnabled true) }}
+            - name: OBSERVER_TESTBED_LEASE_ENABLED
+              value: "true"
+            {{- end }}
+            {{- if and (eq $hubTier "testbed") (not $tvActive) (eq $ot.allowWorkflowDispatch true) }}
+            - name: OBSERVER_ALLOW_WORKFLOW_DISPATCH
+              value: "true"
+            {{- end }}
+            {{- if and (eq $hubTier "testbed") (not $tvActive) (eq $ot.allowRepoWrites true) }}
+            - name: OBSERVER_ALLOW_REPO_WRITES
+              value: "true"
+            {{- end }}
+            {{- if eq $ot.handoffEnabled true }}
+            # Opt-in cross-hub observer async handoff lane (#2263); requires both flags true.
+            - name: OBSERVER_HANDOFF_ENABLED
+              value: "true"
+            {{- with $ot.handoffTarget }}
+            - name: OBSERVER_HANDOFF_TARGET
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $ot.handoffMaxExchanges }}
+            - name: OBSERVER_HANDOFF_MAX_EXCHANGES
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $ot.handoffDailyPerToken }}
+            - name: OBSERVER_HANDOFF_DAILY_CAP
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $ot.handoffHourlyPerHub }}
+            - name: OBSERVER_HANDOFF_HOURLY_CAP
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $ot.handoffRetentionDays }}
+            - name: OBSERVER_HANDOFF_RETENTION_DAYS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- $pt := $.Values.partnerTelemetry | default dict }}
+            {{- if eq $pt.enabled true }}
+            # Opt-in partner telemetry MCP tokens (axp_...); isolated from observerTokens, off by default.
+            - name: PARTNER_TELEMETRY_ENABLED
+              value: "true"
+            {{- end }}
+            {{- $sh := $.Values.spokeHandoffs | default dict }}
+            {{- if eq $sh.enabled true }}
+            # Opt-in hub-mediated cross-spoke handoff broker (#2266); off by default.
+            - name: SPOKE_HANDOFFS_ENABLED
+              value: "true"
+            - name: SPOKE_HANDOFFS_ROUTES
+              value: {{ toJson ($sh.routes | default list) | quote }}
+            {{- with $sh.maxExchanges }}
+            - name: SPOKE_HANDOFFS_MAX_EXCHANGES
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $sh.dailyPerSource }}
+            - name: SPOKE_HANDOFFS_DAILY_CAP
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $sh.hourlyPerHub }}
+            - name: SPOKE_HANDOFFS_HOURLY_CAP
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $sh.retentionDays }}
+            - name: SPOKE_HANDOFFS_RETENTION_DAYS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if eq (toString $sh.notifySource) "false" }}
+            - name: SPOKE_HANDOFFS_NOTIFY_SOURCE
+              value: "false"
+            {{- end }}
+            {{- $shPm := $sh.plankaMirror | default dict }}
+            {{- if eq $shPm.enabled true }}
+            - name: SPOKE_HANDOFFS_PLANKA_MIRROR_ENABLED
+              value: "true"
+            {{- with $shPm.boardId }}
+            - name: SPOKE_HANDOFFS_PLANKA_BOARD_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $shPm.listId }}
+            - name: SPOKE_HANDOFFS_PLANKA_LIST_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $shPm.doneListId }}
+            - name: SPOKE_HANDOFFS_PLANKA_DONE_LIST_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- $rmcp := $.Values.remoteMcp | default dict }}
+            {{- if eq $rmcp.enabled true }}
+            # Opt-in standard Remote MCP Server Integrations (U3); off by default.
+            - name: REMOTE_MCP_ENABLED
+              value: "true"
+            {{- if $rmcp.allowedHosts }}
+            - name: REMOTE_MCP_ALLOWED_HOSTS
+              value: {{ join "," $rmcp.allowedHosts | quote }}
+            {{- end }}
+            {{- if eq $rmcp.allowWriteTools true }}
+            - name: REMOTE_MCP_ALLOW_WRITE_TOOLS
+              value: "true"
+            {{- end }}
+            {{- end }}
+            {{- $ap := $.Values.agentProfiles | default dict }}
+            {{- $apClients := $ap.clients | default list }}
+            {{- if $apClients }}
+            - name: CODING_AGENT_CLIENTS
+              value: {{ toJson $apClients | quote }}
+            {{- end }}
+            {{- if eq $ap.enabled true }}
+            # Opt-in versioned local CLI agent profiles & branch-scoped git push tokens (#2328); off by default.
+            - name: AGENT_PROFILES_ENABLED
+              value: "true"
+            {{- if eq $ap.gitPushEnabled true }}
+            - name: AGENT_GIT_PUSH_ENABLED
+              value: "true"
+            {{- if $ap.allowedRepos }}
+            - name: AGENT_GIT_ALLOWED_REPOS
+              value: {{ join "," $ap.allowedRepos | quote }}
+            {{- end }}
+            {{- if $ap.maxMintsPerHour }}
+            - name: AGENT_GIT_MAX_MINTS_PER_HOUR
+              value: {{ $ap.maxMintsPerHour | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- $auto := $c.automations | default dict }}
+            {{- if eq $auto.enabled true }}
+            # Opt-in governed self-service scheduled automations for hub and spoke personas (#2404); off by default.
+            - name: AUTOMATIONS_SELF_SERVICE_ENABLED
+              value: "true"
+            {{- if $auto.allowedTenants }}
+            - name: AUTOMATIONS_ALLOWED_TENANTS
+              value: {{ join "," $auto.allowedTenants | quote }}
+            {{- end }}
+            {{- if $auto.maxJobsPerPersona }}
+            - name: AUTOMATIONS_MAX_JOBS_PER_PERSONA
+              value: {{ $auto.maxJobsPerPersona | quote }}
+            {{- end }}
+            {{- if $auto.maxJobsPerTenant }}
+            - name: AUTOMATIONS_MAX_JOBS_PER_TENANT
+              value: {{ $auto.maxJobsPerTenant | quote }}
+            {{- end }}
+            {{- if eq $auto.allowExternalSend true }}
+            - name: AUTOMATIONS_ALLOW_EXTERNAL_SEND
+              value: "true"
+            {{- end }}
+            {{- if eq $auto.allowDestructive true }}
+            - name: AUTOMATIONS_ALLOW_DESTRUCTIVE
+              value: "true"
+            {{- end }}
+            {{- if hasKey $auto "maxEstimatedMonthlyUsd" }}
+            - name: AUTOMATIONS_MAX_ESTIMATED_MONTHLY_USD
+              value: {{ $auto.maxEstimatedMonthlyUsd | quote }}
+            {{- end }}
+            {{- if $auto.minIntervalSeconds }}
+            - name: AUTOMATIONS_MIN_INTERVAL_SECONDS
+              value: {{ $auto.minIntervalSeconds | quote }}
+            {{- end }}
+            {{- end }}
+            {{- $gpe := $.Values.githubPlatformExtensions | default dict }}
+            {{- if eq $gpe.enabled true }}
+            # Opt-in Phase 3 GitHub Platform Extensions (#2493); off by default.
+            - name: GITHUB_PLATFORM_EXTENSIONS_ENABLED
+              value: "true"
+            {{- if eq $gpe.subIssuesLinkEnabled true }}
+            - name: GITHUB_PLATFORM_EXTENSIONS_SUB_ISSUES_LINK_ENABLED
+              value: "true"
+            {{- end }}
+            {{- end }}
+            {{- $agd := $.Values.antigravityDispatch | default dict }}
+            {{- if eq $agd.enabled true }}
+            # Opt-in maintenance-spoke Antigravity external coding harness bridge (#2495 / #2323); off by default.
+            - name: ANTIGRAVITY_BRIDGE_ENABLED
+              value: "true"
+            {{- with $agd.maintenanceSpokeSlug }}
+            - name: ANTIGRAVITY_BRIDGE_SPOKE_SLUG
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if $agd.allowedRepos }}
+            - name: ANTIGRAVITY_BRIDGE_ALLOWED_REPOS
+              value: {{ join "," $agd.allowedRepos | quote }}
+            {{- end }}
+            {{- if ne ($agd.transport | default "webhook") "queue" }}
+            {{- with $agd.webhookUrl }}
+            - name: ANTIGRAVITY_BRIDGE_WEBHOOK_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if $agd.webhookSecretName }}
+            - name: ANTIGRAVITY_BRIDGE_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $agd.webhookSecretName | quote }}
+                  key: {{ $agd.webhookSecretKey | default "ANTIGRAVITY_BRIDGE_WEBHOOK_SECRET" | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- $gg := $.Values.githubGovernance | default dict }}
+            {{- if eq $gg.enabled true }}
+            # Opt-in Pulse GitHub Governance dashboard & owner-gated auto-merge policy PRs (#2497 / #2325); off by default.
+            - name: GITHUB_GOVERNANCE_ENABLED
+              value: "true"
+            {{- if $gg.trackedRepos }}
+            - name: GITHUB_GOVERNANCE_REPOS
+              value: {{ join "," $gg.trackedRepos | quote }}
+            {{- end }}
+            {{- with $gg.policyRepo }}
+            - name: GITHUB_GOVERNANCE_POLICY_REPO
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $gg.policyPath }}
+            - name: GITHUB_GOVERNANCE_POLICY_PATH
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if $gg.ownerEmails }}
+            - name: GITHUB_GOVERNANCE_OWNER_EMAILS
+              value: {{ join "," $gg.ownerEmails | quote }}
+            {{- end }}
+            {{- if $gg.spokeOptInSlugs }}
+            - name: GITHUB_GOVERNANCE_SPOKE_SLUGS
+              value: {{ join "," $gg.spokeOptInSlugs | quote }}
+            {{- end }}
+            {{- if $gg.stalledHours }}
+            - name: GITHUB_GOVERNANCE_STALLED_HOURS
+              value: {{ $gg.stalledHours | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if $sp.enabled }}
+            - name: SECRET_PROVISION_POLICY
+              value: {{ toJson (dict "platformNames" ($sp.platformNames | default list) "deny" ($sp.deny | default list) "ratePerHour" ($sp.ratePerHour | default 10)) | quote }}
+            {{- end }}
+            {{- $rel := $c.releases | default dict }}
+            {{- /* Plan unit A7: pubsub (default, renders as before), github, both. GCP identity only where Pub/Sub reads. */}}
+            {{- $ingest := $rel.ingest | default "pubsub" }}
+            {{- $pubsub := ne $ingest "github" }}
+            {{- if and $pubsub $rel.subscription (not $project) (not $rel.buildServiceAccount) }}{{ fail (printf "controlApi.releases.ingest=%s reads a Pub/Sub subscription: set controlApi.releases.buildServiceAccount (or a GCP project), or use ingest github" $ingest) }}{{ end }}
+            {{- if ne $ingest "pubsub" }}
+            - name: RELEASES_INGEST
+              value: {{ $ingest | quote }}
+            {{- $gh := $rel.github | default dict }}
+            {{- $srcs := $rel.sources | default dict }}
+            {{- $repo := $gh.repository | default $srcs.image }}
+            {{- if not $repo }}{{ fail (printf "controlApi.releases.ingest=%s needs controlApi.releases.github.repository or sources.image" $ingest) }}{{ end }}
+            {{- if not (has $repo (values $srcs)) }}{{ fail (printf "controlApi.releases.github.repository %s must be one of controlApi.releases.sources (the intake matches the token's repository against them)" $repo) }}{{ end }}
+            {{- if not $gh.workflows }}{{ fail (printf "controlApi.releases.ingest=%s needs controlApi.releases.github.workflows" $ingest) }}{{ end }}
+            {{- $wf := list }}
+            {{- range $gh.workflows }}{{ $wf = append $wf (printf "%s/.github/workflows/%s" $repo .) }}{{ end }}
+            - name: RELEASES_GITHUB_WORKFLOWS
+              value: {{ join "," $wf | quote }}
+            - name: RELEASES_GITHUB_AUDIENCE
+              value: {{ $gh.audience | default "axle-releases" | quote }}
+            - name: RELEASES_GITHUB_JWKS_URL
+              value: {{ $gh.jwksUrl | default "https://token.actions.githubusercontent.com/.well-known/jwks" | quote }}
+            {{- end }}
+            {{- if and $pubsub $rel.subscription }}
+            - name: RELEASES_SUBSCRIPTION
+              value: {{ $rel.subscription | quote }}
+            - name: RELEASES_POLL_SECONDS
+              value: {{ $rel.pollSeconds | default 60 | quote }}
+            {{- end }}
+            {{- if and $pubsub $rel.buildServiceAccount }}
+            - name: RELEASES_BUILD_SERVICE_ACCOUNT
+              value: {{ $rel.buildServiceAccount | quote }}
+            {{- end }}
+            {{- if $rel.sources }}
+            - name: RELEASES_SOURCES
+              value: {{ toJson $rel.sources | quote }}
+            {{- end }}
+            {{- if $rel.triggers }}
+            - name: RELEASES_TRIGGERS
+              value: {{ toJson $rel.triggers | quote }}
+            {{- end }}
+            {{- if $rel.workflows }}
+            - name: RELEASES_WORKFLOWS
+              value: {{ toJson $rel.workflows | quote }}
+            {{- end }}
+            {{- if $rel.targets }}
+            - name: RELEASE_TARGETS
+              value: {{ toJson $rel.targets | quote }}
+            {{- end }}
+            {{- $wt := .Values.controlApi.workflowTokens | default dict }}
+            {{- $wtGrants := $wt.grants | default list }}
+            {{- if gt (len $wtGrants) 0 }}
+            {{- $wtAud := $wt.audience | default "axle-workflow-token" }}
+            {{- $relAud := ($rel.github | default dict).audience | default "axle-releases" }}
+            {{- if eq $wtAud $relAud }}{{ fail (printf "controlApi.workflowTokens.audience (%s) must differ from controlApi.releases.github.audience (%s)" $wtAud $relAud) }}{{ end }}
+            - name: GITHUB_WORKFLOW_TOKEN_GRANTS
+              value: {{ toJson $wtGrants | quote }}
+            - name: GITHUB_WORKFLOW_TOKEN_AUDIENCE
+              value: {{ $wtAud | quote }}
+            {{- if $wt.jwksUrl }}
+            - name: GITHUB_WORKFLOW_TOKEN_JWKS_URL
+              value: {{ $wt.jwksUrl | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if and $c.docs $c.docs.extraRepos }}
+            - name: DOCS_EXTRA_REPOS
+              value: {{ join "," $c.docs.extraRepos | quote }}
+            {{- end }}
+            {{- if and $c.repos $c.repos.allowlist }}
+            # Repository access for hub personas (GET and POST /api/repos/*; repos:read, repos:write).
+            - name: REPOS_ALLOWLIST
+              value: {{ join "," $c.repos.allowlist | quote }}
+            {{- with $c.repos.org }}
+            - name: REPOS_ORG
+              value: {{ . | quote }}
+            {{- end }}
+            - name: REPOS_MERGE_HUMAN_LOGINS
+              value: {{ join "," (default (list) $c.repos.mergeHumanLogins) | quote }}
+            - name: REPOS_MERGE_REVIEWER_LOGINS
+              value: {{ join "," (default (list) $c.repos.mergeReviewerLogins) | quote }}
+            {{- with $c.repos.workflowAllowlist }}
+            - name: REPOS_WORKFLOW_ALLOWLIST
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- else if and $c.repos $c.repos.workflowAllowlist }}
+            {{- fail "controlApi.repos.workflowAllowlist requires controlApi.repos.allowlist" }}
+            {{- end }}
+            # Platform repo (repos_issue_create, hub_issue_file, and the platform reads). On for
+            # every deployment. The allowlist defaults to brightwire-ai/axle in code when unset.
+            # issueFrom is the from: label (hub files directly; any other id also opens a support
+            # request). Spoke filing is on unless enabled is false or a slug is in optOut.
+            # No GitHub credential reaches a caller. Rendered even when the general allowlist is empty.
+            {{- with $c.repos.issueAllowlist }}
+            - name: REPOS_ISSUE_ALLOWLIST
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with $c.repos.issueLabels }}
+            - name: REPOS_ISSUE_LABELS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with $c.repos.issueFrom }}
+            - name: REPOS_ISSUE_FROM
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $c.repos.publicHandle }}
+            - name: REPOS_PUBLIC_HANDLE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $c.repos.platformHubUrl }}
+            - name: PLATFORM_REPOS_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $c.repos.platformCallers }}
+            - name: PLATFORM_REPOS_CALLERS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if hasKey $c.repos "issueCommentEnabled" }}
+            - name: REPOS_ISSUE_COMMENT_ENABLED
+              value: {{ $c.repos.issueCommentEnabled | quote }}
+            {{- end }}
+            {{- with $c.repos.issueCommentOptOut }}
+            - name: REPOS_ISSUE_COMMENT_OPT_OUT
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with $c.repos.issueCommentCallers }}
+            - name: REPOS_ISSUE_COMMENT_CALLERS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with $c.repos.issueDailyCap }}
+            - name: REPOS_ISSUE_DAILY_CAP
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $c.repos.issueCommentDailyCap }}
+            - name: REPOS_ISSUE_COMMENT_DAILY_CAP
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $c.repos.spokeIssue }}
+            - name: SPOKE_ISSUE_ENABLED
+              value: {{ .enabled | quote }}
+            {{- with .optOut }}
+            - name: SPOKE_ISSUE_OPT_OUT
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .legacyControlApiOptOut }}
+            - name: SPOKE_LEGACY_GITHUB_ROUTE_OPT_OUT
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .repo }}
+            - name: SPOKE_ISSUE_REPO
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .dailyCap }}
+            - name: SPOKE_ISSUE_DAILY_CAP
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .readAllowlist }}
+            - name: SPOKE_REPO_READ_ALLOWLIST
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with $c.repos.productDecision }}
+            {{- if and .tenant .persona }}
+            - name: PRODUCT_DECISION_TENANT
+              value: {{ .tenant | quote }}
+            - name: PRODUCT_DECISION_PERSONA
+              value: {{ .persona | quote }}
+            {{- with .dailyCap }}
+            - name: PRODUCT_DECISION_DAILY_CAP
+              value: {{ . | quote }}
+            {{- end }}
+            {{- $pdSecret := .secretName | default "control-api-product-decision-github" }}
+            - name: PRODUCT_DECISION_GITHUB_APP_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $pdSecret }}
+                  key: PRODUCT_DECISION_GITHUB_APP_ID
+            - name: PRODUCT_DECISION_GITHUB_APP_INSTALL_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $pdSecret }}
+                  key: PRODUCT_DECISION_GITHUB_APP_INSTALL_ID
+            - name: PRODUCT_DECISION_GITHUB_APP_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $pdSecret }}
+                  key: PRODUCT_DECISION_GITHUB_APP_PRIVATE_KEY
+            {{- end }}
+            {{- end }}
+            {{- with $c.repos.spokeDefaults }}
+            - name: SPOKE_REPO_DEFAULTS
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with $c.repos.spokePolicies }}
+            - name: SPOKE_REPO_POLICIES
+              value: {{ toJson . | quote }}
+            {{- end }}
+            {{- with $c.issueWatch }}
+            {{- if hasKey . "enabled" }}
+            - name: ISSUE_WATCH_ENABLED
+              value: {{ .enabled | quote }}
+            {{- end }}
+            {{- with .intervalSeconds }}
+            - name: ISSUE_WATCH_INTERVAL_SECONDS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .coalesceSeconds }}
+            - name: ISSUE_WATCH_COALESCE_SECONDS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .maxWakesPerDay }}
+            - name: ISSUE_WATCH_MAX_WAKES_PER_DAY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if hasKey . "discoveryEnabled" }}
+            - name: ISSUE_WATCH_DISCOVERY_ENABLED
+              value: {{ .discoveryEnabled | quote }}
+            {{- end }}
+            {{- with .optOutRepos }}
+            - name: ISSUE_WATCH_OPT_OUT_REPOS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if and $c.sweep $c.sweep.tenants }}
+            # Deterministic project-board sweep (plan C20): tenants and modes as JSON; the governed
+            # gateway is reached in-namespace with a self-minted tenant JWT (tenantJwt.enabled).
+            {{- if not (has $c.sweep.mode (list "report" "comment" "act")) }}
+            {{- fail (printf "controlApi.sweep.mode must be report, comment or act, got %q" $c.sweep.mode) }}
+            {{- end }}
+            {{- range $slug, $t := $c.sweep.tenants }}
+            {{- if and $t.mode (not (has $t.mode (list "report" "comment" "act"))) }}
+            {{- fail (printf "controlApi.sweep.tenants.%s.mode must be report, comment or act, got %q" $slug $t.mode) }}
+            {{- end }}
+            {{- end }}
+            - name: SWEEP_TENANTS
+              value: {{ toJson $c.sweep.tenants | quote }}
+            {{- if $c.sweep.personaAliases }}
+            - name: SWEEP_PERSONA_ALIASES
+              value: {{ toJson $c.sweep.personaAliases | quote }}
+            {{- end }}
+            - name: SWEEP_MODE
+              value: {{ $c.sweep.mode | default "report" | quote }}
+            - name: SWEEP_INTERVAL_SECONDS
+              value: {{ $c.sweep.intervalSeconds | default 3600 | quote }}
+            {{- if $c.sweep.thresholds }}
+            - name: SWEEP_THRESHOLDS
+              value: {{ toJson $c.sweep.thresholds | quote }}
+            {{- end }}
+            {{- $issueFollow := $c.sweep.issueFollow | default dict }}
+            {{- if $issueFollow.enabled }}
+            {{- if not $issueFollow.boardId }}
+            {{- fail "controlApi.sweep.issueFollow.boardId is required when issueFollow.enabled is true" }}
+            {{- end }}
+            {{- end }}
+            # Issue follow (Axle Issues board). Off unless a deployment sets the board id.
+            - name: ISSUE_FOLLOW_ENABLED
+              value: {{ ternary "true" "false" (eq ($issueFollow.enabled | toString) "true") | quote }}
+            {{- with $issueFollow.boardId }}
+            - name: ISSUE_FOLLOW_BOARD_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $issueFollow.mode }}
+            {{- if ne . "inherit" }}
+            - name: ISSUE_FOLLOW_MODE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            - name: GOVERNED_GATEWAY_URL
+              value: {{ $c.sweep.governedGatewayUrl | default (printf "http://governed-gateway.%s.svc.cluster.local:%v" .Values.platform.namespace .Values.governedGateway.port) | quote }}
+            {{- $fpv := $c.fastPath | default dict }}
+            {{- $fpEnabled := true }}
+            {{- if and (hasKey $fpv "enabled") (not $fpv.enabled) }}{{- $fpEnabled = false }}{{- end }}
+            # Fast path (plan C22): the 5-minute mention / report / human-comment check over the same tenants.
+            - name: FASTPATH_CARD_BASE_URL
+              value: {{ $fpv.cardBaseUrl | default "" | quote }}
+            - name: FASTPATH_ASSISTANT_ROUTE
+              value: {{ $fpv.assistantRoute | default "off" | quote }}
+            - name: FASTPATH_ENABLED
+              value: {{ $fpEnabled | ternary "true" "false" | quote }}
+            - name: FASTPATH_INTERVAL_SECONDS
+              value: {{ $fpv.intervalSeconds | default 300 | quote }}
+            - name: FASTPATH_COOLDOWN_SECONDS
+              value: {{ $fpv.cooldownSeconds | default 900 | quote }}
+            {{- end }}
+            {{- $tl := $c.threadLoop | default dict }}
+            {{- if $tl.enabled }}
+            {{- $digest := $tl.digest | default dict }}
+            {{- $follow := $tl.followup | default "post" }}
+            {{- if not (has $follow (list "post" "wake")) }}{{ fail "controlApi.threadLoop.followup must be post or wake" }}{{ end }}
+            {{- $stale := $tl.staleHours | default 24 }}
+            {{- if or (lt ($stale | int) 1) (gt ($stale | int) 720) }}{{ fail "controlApi.threadLoop.staleHours must be from 1 to 720" }}{{ end }}
+            {{- $hour := $digest.hour | default 8 }}
+            {{- if or (lt ($hour | int) 0) (gt ($hour | int) 23) }}{{ fail "controlApi.threadLoop.digest.hour must be from 0 to 23" }}{{ end }}
+            # Thread loop (opt-in). Binds a Mattermost thread to a Planka card and posts one follow-up.
+            - name: THREAD_LOOP_ENABLED
+              value: "true"
+            - name: THREAD_LOOP_FOLLOWUP
+              value: {{ $follow | quote }}
+            - name: THREAD_LOOP_STALE_HOURS
+              value: {{ $stale | quote }}
+            - name: THREAD_LOOP_DIGEST_HOUR
+              value: {{ $hour | quote }}
+            - name: THREAD_LOOP_DIGEST_TIMEZONE
+              value: {{ $digest.timezone | default "America/Chicago" | quote }}
+            - name: THREAD_LOOP_DIGEST_WEEKDAYS
+              value: {{ ternary "true" "false" (ne ($digest.weekdays | toString) "false") | quote }}
+            - name: THREAD_LOOP_DIGEST_CHANNEL
+              value: {{ $digest.channel | default "hub-ops" | quote }}
+            {{- end }}
+            {{- $hp := .Values.hubPlanka | default dict }}
+            # Hub Planka on Axle MCP. Off until hubPlanka.enabled / allowWrites are set.
+            # Rendered even when the sweep tenant list is empty. Callers cannot name a slug.
+            - name: HUB_PLANKA_ENABLED
+              value: {{ ternary "true" "false" (eq $hp.enabled true) | quote }}
+            - name: HUB_PLANKA_ALLOW_WRITES
+              value: {{ ternary "true" "false" (eq $hp.allowWrites true) | quote }}
+            - name: HUB_PLANKA_PROJECTS
+              value: {{ join "," ($hp.projects | default (list "Axle platform" "Hub operations")) | quote }}
+            - name: HUB_PLANKA_HUMAN_WRITES
+              value: {{ ternary "true" "false" (eq ($hp.humanWrites | default false) true) | quote }}
+            - name: HUB_PLANKA_HUMAN_BINDINGS
+              value: {{ ($hp.admins | default list) | toJson | quote }}
+            {{- $sps := $c.specialistPlankaSeats | default dict }}
+            {{- if $sps.enabled }}
+            {{- include "axle-hub.validateSpecialistPlankaSeats" $ }}
+            # Per-seat Planka identity (D13): only the listed tenants; provisioner keys are files, never env.
+            - name: SPECIALIST_PLANKA_SEATS
+              value: "on"
+            - name: SPECIALIST_PLANKA_SEAT_TENANTS
+              value: {{ join "," $sps.tenants | quote }}
+            - name: SPECIALIST_PLANKA_SEAT_EMAIL_DOMAIN
+              value: {{ $sps.emailDomain | quote }}
+            - name: SPECIALIST_PLANKA_SEAT_ADMIN_DIR
+              value: {{ $sps.mountPath | default "/var/run/axle/planka-seat-admin" | quote }}
+            - name: SPECIALIST_PLANKA_SEAT_SEATING_PERSONA
+              value: {{ (hasKey $sps "seatingPersona") | ternary $sps.seatingPersona "main" | quote }}
+            - name: SPECIALIST_PLANKA_SEAT_URL_TEMPLATE
+              value: {{ $sps.urlTemplate | default (dig "servers" "planka" "env" "PLANKA_URL_TEMPLATE" "" (.Values.mcp | default dict)) | quote }}
+            {{- end }}
+            {{- $hr := .Values.hubRunners | default dict }}
+            # Hub runners on Axle MCP. Read-only unless allowWrites is set. The controller
+            # (runners.enabled) is separate: list returns 503 while it is off. The repo
+            # policy must also name principal human before a brief is accepted.
+            - name: HUB_RUNNERS_ENABLED
+              value: {{ ternary "true" "false" (eq $hr.enabled true) | quote }}
+            - name: HUB_RUNNERS_ALLOW_WRITES
+              value: {{ ternary "true" "false" (eq $hr.allowWrites true) | quote }}
+            {{- $fc := .Values.hubFirecrawl | default dict }}
+            {{- if and (eq $fc.enabled true) (not $fc.url) }}
+            {{- fail "hubFirecrawl.url is required when hubFirecrawl.enabled is true" }}
+            {{- end }}
+            # Hub Firecrawl proxy. Off unless hubFirecrawl.enabled. The URL is the
+            # in-cluster unmodified Firecrawl API. No key is rendered unless a secret name is set.
+            - name: FIRECRAWL_ENABLED
+              value: {{ ternary "true" "false" (eq $fc.enabled true) | quote }}
+            - name: FIRECRAWL_URL
+              value: {{ $fc.url | default "" | quote }}
+            - name: FIRECRAWL_API_PREFIX
+              value: {{ $fc.apiPrefix | default "/v2" | quote }}
+            - name: FIRECRAWL_CACHE_TTL_SECONDS
+              value: {{ $fc.cacheTtlSeconds | default 3600 | quote }}
+            - name: FIRECRAWL_RATE_PER_MINUTE
+              value: {{ $fc.ratePerMinute | default 20 | quote }}
+            - name: FIRECRAWL_PAGES_PER_DAY
+              value: {{ $fc.pagesPerDay | default 200 | quote }}
+            - name: FIRECRAWL_MAX_CRAWL_PAGES
+              value: {{ $fc.maxCrawlPages | default 25 | quote }}
+            - name: FIRECRAWL_SCHEDULE_CONCURRENCY
+              value: {{ $fc.scheduleConcurrency | default 1 | quote }}
+            {{- if $fc.apiKeySecretName }}
+            - name: FIRECRAWL_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $fc.apiKeySecretName | quote }}
+                  key: {{ $fc.apiKeySecretKey | default "firecrawl-api-key" | quote }}
+            {{- end }}
+            {{- $hm := .Values.hubMattermost | default dict }}
+            # Hub Mattermost on Axle MCP. Off until hubMattermost.enabled / allowWrites are set.
+            # Writes use HUB_MATTERMOST_ASSISTANT_TOKEN when assistantTokenSecretName
+            # is set, and fail closed when it is empty. Reads fall back to
+            # hub_chat_credentials. MATTERMOST_BOT_TOKEN is never used here.
+            - name: HUB_MATTERMOST_ENABLED
+              value: {{ ternary "true" "false" (eq $hm.enabled true) | quote }}
+            - name: HUB_MATTERMOST_ALLOW_WRITES
+              value: {{ ternary "true" "false" (eq $hm.allowWrites true) | quote }}
+            - name: HUB_MATTERMOST_HUMAN_WRITES
+              value: {{ ternary "true" "false" (eq ($hm.humanWrites | default false) true) | quote }}
+            # Not an access gate on current control-api. Kept so an older image
+            # still receives the previous name list until that image is pinned.
+            - name: HUB_MATTERMOST_CHANNELS
+              value: {{ join "," ($hm.channels | default (list "hub-ops" "hub-gates")) | quote }}
+            {{- if $hm.assistantTokenSecretName }}
+            - name: HUB_MATTERMOST_ASSISTANT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $hm.assistantTokenSecretName | quote }}
+                  key: {{ $hm.assistantTokenSecretKey | default "HUB_MATTERMOST_ASSISTANT_TOKEN" | quote }}
+            {{- end }}
+            {{- include "axle-hub.validatePersonaMattermostAccounts" . }}
+            # Hub personas that post hub_conversation replies as themselves.
+            # A persona omitted here, and every spoke persona, is relayed by the
+            # assistant. optional: a missing secret does not block startup; that
+            # persona relays until the secret exists and the pod restarts.
+            - name: HUB_PERSONA_MM_ACCOUNTS
+              value: {{ include "axle-hub.personaMattermostAccountIds" . | quote }}
+            {{- range $a := ($hm.personaAccounts | default list) }}
+            - name: HUB_PERSONA_MM_TOKEN_{{ upper (replace "-" "_" $a.persona) }}
+              valueFrom:
+                secretKeyRef:
+                  name: control-api-mm-{{ $a.persona }}
+                  key: {{ $a.secretKey }}
+                  optional: true
+            {{- end }}
+            {{- if $c.chat.enabled }}
+            - name: MATTERMOST_URL
+              value: {{ $c.chat.url | default (printf "https://%s" (include "axle-hub.chatHostname" .)) | quote }}
+            - name: MATTERMOST_TEAM
+              value: {{ required "controlApi.chat.team is required when chat.enabled" $c.chat.team | quote }}
+            - name: MATTERMOST_CHANNEL
+              value: {{ $c.chat.channel | quote }}
+            # Gateway OOMKilled / container restart notices (gateway-alerts.js).
+            # Empty channel leaves the watcher off. Town-square stays MATTERMOST_CHANNEL.
+            - name: GATEWAY_ALERTS_CHANNEL
+              value: {{ $c.chat.alertsChannel | default "" | quote }}
+            - name: GATEWAY_ALERTS_INTERVAL_SECONDS
+              value: {{ $c.chat.alertsIntervalSeconds | default 60 | quote }}
+            - name: MATTERMOST_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.chat.secretName }}
+                  key: MATTERMOST_BOT_TOKEN
+            {{- end }}
+            {{- include "axle-hub.validateHubChat" . }}
+            {{- $hcp := $c.chat.provider | default "mattermost" }}
+            {{- if ne $hcp "mattermost" }}
+            # Hub chat transport (plan unit A11). Mattermost hubs render nothing here (the image defaults to mattermost).
+            - name: HUB_CHAT_PROVIDER
+              value: {{ $hcp | quote }}
+            {{- end }}
+            {{- if eq $hcp "teams" }}
+            {{- $t := $c.chat.teams | default dict }}
+            # The hub bot (PRD D9): Bot Framework posts in the ops / alerts channels, Graph reads for hub_chat_*.
+            - name: HUB_CHAT_TEAMS_SERVICE_URL
+              value: {{ $t.serviceUrl | quote }}
+            - name: HUB_CHAT_TEAMS_OPS_CONVERSATION_ID
+              value: {{ $t.opsConversationId | quote }}
+            - name: HUB_CHAT_TEAMS_ALERTS_CONVERSATION_ID
+              value: {{ $t.alertsConversationId | default "" | quote }}
+            - name: HUB_CHAT_TEAMS_TEAM_ID
+              value: {{ $t.teamId | default "" | quote }}
+            - name: HUB_HOSTNAME
+              value: {{ $t.hubHostname | default "" | quote }}
+            - name: GATEWAY_ALERTS_INTERVAL_SECONDS
+              value: {{ $c.chat.alertsIntervalSeconds | default 60 | quote }}
+            - name: HUB_CHAT_TOOLS_ENABLED
+              value: {{ ternary "true" "false" (eq (dig "tools" "enabled" false $t) true) | quote }}
+            - name: HUB_CHAT_TOOLS_ALLOW_WRITES
+              value: {{ ternary "true" "false" (eq (dig "tools" "allowWrites" false $t) true) | quote }}
+            {{- range $k := list "APP_ID" "APP_PASSWORD" "TENANT_ID" }}
+            - name: HUB_MSTEAMS_{{ $k }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $t.secretName | default "control-api-hub-teams" }}
+                  key: {{ $k }}
+            {{- end }}
+            {{- end }}
+            {{- if $c.tenantJwt.enabled }}
+            - name: TENANT_JWT_TTL_SECONDS
+              value: {{ $c.tenantJwt.ttlSeconds | quote }}
+            - name: TENANT_JWT_SIGNING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.tenantJwt.secretName }}
+                  key: TENANT_JWT_SIGNING_KEY
+            {{- end }}
+            {{- if eq (include "axle-hub.renderClientOn" .) "true" }}
+            # Hub render service: POST /api/tenants/:slug/render/{diagram,html}.
+            # cloudRun is the supported path (ID token + cold-start timeout). render.enabled is the in-cluster fallback.
+            {{- if .Values.render.cloudRun.enabled }}
+            - name: RENDER_URL
+              value: {{ .Values.render.cloudRun.url | quote }}
+            - name: RENDER_AUTH
+              value: gcp-identity
+            - name: RENDER_ID_TOKEN_AUDIENCE
+              value: {{ (.Values.render.cloudRun.audience | default .Values.render.cloudRun.url) | quote }}
+            - name: RENDER_TIMEOUT_MS
+              value: {{ .Values.render.cloudRun.timeoutMs | quote }}
+            - name: RENDER_COLD_START_RETRIES
+              value: {{ .Values.render.cloudRun.coldStartRetries | quote }}
+            {{- else }}
+            - name: RENDER_URL
+              value: {{ printf "http://render.%s.svc.cluster.local:%v" .Values.render.namespace .Values.render.port | quote }}
+            - name: RENDER_AUTH
+              value: none
+            - name: RENDER_TIMEOUT_MS
+              value: {{ add (max .Values.render.mermaidTimeoutMs .Values.render.htmlTimeoutMs) .Values.render.queueWaitMs 5000 | quote }}
+            {{- end }}
+            # Phase 2 admission (plan unit P2-1): tenant tokens on render/diagram, own slug, allowlist only.
+            - name: RENDER_TENANTS
+              value: {{ join "," (.Values.render.tenants | default list) | quote }}
+            - name: RENDER_DAILY_CAP
+              value: {{ .Values.render.dailyCap | default 0 | quote }}
+            {{- end }}
+            {{- $op := $c.operator | default dict }}
+            {{- if and $op.enabled $op.realms }}
+            {{- /* IT operator human principal (ADR-010 (1), plan OP03): issuers pinned per realm, keys from the in-cluster Keycloak */ -}}
+            {{- $issuers := list }}
+            {{- $jwks := list }}
+            {{- range $op.realms }}
+            {{- $binding := required "controlApi.operator.realms[].binding is required (hub or tenant:<slug>)" .binding }}
+            {{- if not (regexMatch "^(hub|tenant:[a-z][a-z0-9-]{1,30}[a-z0-9])$" $binding) }}{{ fail (printf "controlApi.operator.realms[].binding must be hub or tenant:<slug>, got %q" $binding) }}{{ end }}
+            {{- $realm := .realm | default (ternary $.Values.keycloak.realmBootstrap.hubRealm.name (printf "client-%s" (trimPrefix "tenant:" $binding)) (eq $binding "hub")) }}
+            {{- $issuer := .issuer | default (printf "https://%s/realms/%s" (required "controlApi.operator: keycloak.hostname or domain is required for the default issuer" (include "axle-hub.keycloakHostname" $)) $realm) }}
+            {{- $issuers = append $issuers (printf "%s=%s" $binding $issuer) }}
+            {{- $jwks = append $jwks (printf "%s=%s" $binding (.jwksUrl | default (printf "%s/realms/%s/protocol/openid-connect/certs" (include "axle-hub.keycloakUrl" $) $realm))) }}
+            {{- end }}
+            - name: OIDC_ISSUERS
+              value: {{ join "," $issuers | quote }}
+            - name: OIDC_JWKS_URLS
+              value: {{ join "," $jwks | quote }}
+            - name: OIDC_AUDIENCE
+              {{- $aud := $op.audience }}
+              {{- if kindIs "slice" $aud }}
+              value: {{ join "," (required "controlApi.operator.audience is required when operator.enabled" $aud) | quote }}
+              {{- else }}
+              value: {{ required "controlApi.operator.audience is required when operator.enabled" $aud | quote }}
+              {{- end }}
+            {{- $roles := list }}
+            {{- range $g, $r := ($op.groupRoles | default dict) }}
+            {{- if eq $r "admin" }}{{ fail "controlApi.operator.groupRoles: no group maps to admin (ADR-010 (1))" }}{{ end }}
+            {{- $roles = append $roles (printf "%s=%s" $g $r) }}
+            {{- end }}
+            {{- if $roles }}
+            - name: OIDC_GROUP_ROLES
+              value: {{ join "," $roles | quote }}
+            {{- end }}
+            {{- $mfa := $op.mfa | default dict }}
+            {{- $mfaRequired := true }}
+            {{- if hasKey $mfa "required" }}{{ $mfaRequired = $mfa.required }}{{ end }}
+            - name: OIDC_MFA_REQUIRED
+              value: {{ ternary "true" "false" $mfaRequired | quote }}
+            {{- if and $mfaRequired (not (or $mfa.amr $mfa.acr)) }}{{ fail "controlApi.operator.mfa: amr or acr must list at least one value when mfa.required is true" }}{{ end }}
+            - name: OIDC_MFA_AMR
+              value: {{ join "," ($mfa.amr | default list) | quote }}
+            - name: OIDC_MFA_ACR
+              value: {{ join "," ($mfa.acr | default list) | quote }}
+            {{- $ac := (.Values.mcpAxle | default dict).assistantClients | default list }}
+            {{- if $ac }}
+            {{- range $ac }}
+            {{- if not (regexMatch "^[A-Za-z0-9._:-]{1,64}$" (toString .)) }}{{ fail (printf "mcpAxle.assistantClients entry %q is not a client id" (toString .)) }}{{ end }}
+            {{- end }}
+            - name: OIDC_ASSISTANT_CLIENTS
+              value: {{ join "," $ac | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if and .Values.keycloak.enabled .Values.keycloak.realmBootstrap.enabled }}
+            # Hub-admin second-factor reset. The secret is written by the realm
+            # bootstrap Job (sync wave 4). optional: this deployment is wave 0,
+            # so the first sync starts without it and the route answers 503
+            # until the secret exists and the pod is restarted.
+            - name: KEYCLOAK_ADMIN_BASE_URL
+              value: {{ include "axle-hub.keycloakUrl" . | quote }}
+            - name: KEYCLOAK_ADMIN_REALM
+              value: {{ .Values.keycloak.realmBootstrap.hubRealm.name | quote }}
+            - name: KEYCLOAK_ADMIN_CLIENT_ID
+              value: control-api-mfa
+            - name: KEYCLOAK_ADMIN_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: keycloak-client-control-api-mfa
+                  key: clientSecret
+                  optional: true
+            - name: KEYCLOAK_ADMIN_GROUP
+              value: {{ .Values.keycloak.realmBootstrap.hubRealm.adminGroup | default (first .Values.admin.groups) | quote }}
+            {{- end }}
+            {{- $conf := $c.confirmation | default dict }}
+            {{- if and $conf.issuer $conf.clientId }}
+            - name: CONFIRM_OIDC_ISSUER
+              value: {{ $conf.issuer | quote }}
+            - name: CONFIRM_OIDC_CLIENT_ID
+              value: {{ $conf.clientId | quote }}
+            {{- end }}
+            {{- $hd := $c.hubDirectory | default dict }}
+            {{- if $hd.enabled }}
+            - name: KEYCLOAK_ADMIN_URL
+              value: {{ include "axle-hub.keycloakUrl" . | quote }}
+            - name: KEYCLOAK_HUB_REALM
+              value: {{ .Values.keycloak.realmBootstrap.hubRealm.name | default "hub" | quote }}
+            - name: KEYCLOAK_HUB_ADMINS_GROUP
+              value: {{ $hd.hubAdminsGroup | default "hub-admins" | quote }}
+            - name: KEYCLOAK_DIRECTORY_CLIENT_ID
+              value: {{ $hd.clientId | default "control-api-directory" | quote }}
+            - name: KEYCLOAK_DIRECTORY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $hd.secretName | default "keycloak-client-control-api-directory" | quote }}
+                  key: clientSecret
+            {{- with $hd.mattermostBindings }}
+            # Fleet-declared hub-admin Mattermost bindings: fallback when Mattermost hides
+            # auth_service/auth_data from the control-api bot; hub-admins is still checked live.
+            - name: KEYCLOAK_DIRECTORY_MATTERMOST_BINDINGS
+              value: {{ . | toJson | quote }}
+            {{- end }}
+            {{- if $hd.entraAllowedTenantId }}
+            - name: ENTRA_ALLOWED_TENANT_ID
+              value: {{ $hd.entraAllowedTenantId | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if $c.litellmWebhook.enabled }}
+            - name: LITELLM_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.litellmWebhook.secretName }}
+                  key: WEBHOOK_SECRET
+            {{- end }}
+            {{- if and $c.spend $c.spend.enabled }}
+            {{- $sp := $c.spend }}
+            # Tenant window spend (plan C23): LiteLLM spend logs read with an admin-level key; the
+            # egress to llm-proxy is the reviewer's allow below.
+            # optional: a new hub starts the Control API before tools/install/hub-keys.sh mints the key (U17); until
+            # then the spend routes answer 503, and hub-keys.sh restarts the Control API once the Secret exists.
+            - name: LITELLM_SPEND_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $sp.secretName }}
+                  key: {{ $sp.remoteKey | default "LITELLM_SPEND_KEY" }}
+                  optional: true
+            - name: LITELLM_SPEND_URL
+              value: {{ $sp.llmProxyUrl | default (printf "http://%s.%s.svc.cluster.local:4000" .Values.llmProxy.serviceAccount.name .Values.platform.namespace) | quote }}
+            - name: LITELLM_SPEND_LOGS_PATH
+              value: {{ $sp.logsPath | default "/spend/logs/ui" | quote }}
+            - name: LITELLM_SPEND_CACHE_SECONDS
+              value: {{ $sp.cacheSeconds | default 60 | quote }}
+            - name: LITELLM_SPEND_MAX_WINDOW_DAYS
+              value: {{ $sp.maxWindowDays | default 31 | quote }}
+            - name: LITELLM_SPEND_DEFAULT_WINDOW_HOURS
+              value: {{ $sp.defaultWindowHours | default 24 | quote }}
+            {{- end }}
+            {{- if and $c.plankaWebhook $c.plankaWebhook.enabled }}
+            # Planka webhook receiver (plan C22): the shared secret Planka presents as a Bearer token.
+            - name: PLANKA_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $c.plankaWebhook.secretName }}
+                  key: PLANKA_WEBHOOK_SECRET
+            {{- end }}
+            {{- $gw := $c.githubWebhook | default dict }}
+            {{- $gwMode := include "axle-hub.githubWebhookMode" . }}
+            {{- $gwIngress := include "axle-hub.githubWebhookIngress" . }}
+            {{- if ne $gwMode "off" }}
+            # Optional GitHub webhook fast-path (POST /api/github/webhooks & /api/hooks/github): HMAC-SHA256 shared secret.
+            - name: GITHUB_WEBHOOK_MODE
+              value: {{ $gwMode | quote }}
+            - name: GITHUB_WEBHOOK_INGRESS
+              value: {{ $gwIngress | quote }}
+            - name: GITHUB_WEBHOOK_POLL_FALLBACK
+              value: {{ ternary "false" "true" (eq $gwIngress "true") | quote }}
+            - name: GITHUB_WEBHOOK_REPAIR_ON_START
+              value: {{ ternary "true" "false" (eq ($gw.repairOnStart | toString) "true") | quote }}
+            - name: GITHUB_WEBHOOK_PR_WAKES_ENABLED
+              value: {{ ternary "true" "false" (eq ($gw.prWakesEnabled | toString) "true") | quote }}
+            {{- if and (eq $gwIngress "true") $gw.ingress.hostname }}
+            - name: GITHUB_WEBHOOK_URL
+              value: {{ printf "https://%s/api/github/webhooks" $gw.ingress.hostname | quote }}
+            {{- end }}
+            - name: GITHUB_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $gw.secretName | default "control-api-github-webhook" }}
+                  key: GITHUB_WEBHOOK_SECRET
+                  {{- if ne $gwMode "on" }}
+                  optional: true
+                  {{- end }}
+            {{- with $gw.replayWindowSeconds }}
+            - name: GITHUB_WEBHOOK_REPLAY_WINDOW_SECONDS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if $gw.botLogin }}
+            - name: GITHUB_WEBHOOK_BOT_LOGIN
+              value: {{ $gw.botLogin | quote }}
+            {{- end }}
+            {{- if $gw.repos }}
+            - name: GITHUB_WEBHOOK_REPOS
+              value: {{ $gw.repos | quote }}
+            {{- end }}
+            {{- end }}
+            {{- $sr := $gw.spokeRouting | default dict }}
+            {{- if $sr.enabled }}
+            {{- if eq $gwMode "off" }}
+            {{- fail "controlApi.githubWebhook.spokeRouting.enabled requires controlApi.githubWebhook.enabled (true or auto)" }}
+            {{- end }}
+            # Opt-in GitHub App event routing to scoped maintenance-spoke personas (#2580).
+            # Dry-run defaults true until explicitly set false; bindings require explicit installationId,
+            # immutable repositoryId, repository full_name, and tenantSlug.
+            - name: GITHUB_SPOKE_ROUTING_ENABLED
+              value: "true"
+            - name: GITHUB_SPOKE_ROUTING_DRY_RUN
+              value: {{ ternary "false" "true" (eq $sr.dryRun false) | quote }}
+            - name: GITHUB_SPOKE_ROUTING_REPLAY_WINDOW_SECONDS
+              value: {{ $sr.replayWindowSeconds | default 86400 | quote }}
+            - name: GITHUB_SPOKE_ROUTING_TURN_TIMEOUT_SECONDS
+              value: {{ $sr.turnTimeoutSeconds | default 300 | quote }}
+            - name: GITHUB_SPOKE_ROUTING_BINDINGS
+              value: {{ ($sr.bindings | default list) | toJson | quote }}
+            {{- end }}
+            {{- $as := $c.assistantScheduler | default dict }}
+            {{- if $as.enabled }}
+            # Hub admin routine scheduler (ADR-015).
+            - name: ASSISTANT_SCHEDULER_ENABLED
+              value: "true"
+            - name: ASSISTANT_SCHEDULER_MODE
+              value: {{ $as.mode | default "shadow" | quote }}
+            - name: ASSISTANT_SCHEDULER_RULE
+              value: {{ $as.rule | default "hub-admin-assistant" | quote }}
+            {{- if $as.repo }}
+            - name: ASSISTANT_SCHEDULER_ROUTINES_REPO
+              value: {{ $as.repo | quote }}
+            {{- end }}
+            - name: ASSISTANT_SCHEDULER_MISS_AFTER_SECONDS
+              value: {{ $as.missAfterSeconds | default 1800 | quote }}
+            - name: ASSISTANT_SCHEDULER_MISS_NOTICE
+              value: {{ ternary "true" "false" (ne $as.missNotice false) | quote }}
+            {{- end }}
+            {{- $sd := $c.staleDrafts | default dict }}
+            {{- if $sd.enabled }}
+            {{- $sdWarn := int ($sd.warnDays | default 7) }}
+            {{- $sdClose := int ($sd.closeDays | default 14) }}
+            {{- if ge $sdWarn $sdClose }}
+            {{- fail "controlApi.staleDrafts.closeDays must be greater than controlApi.staleDrafts.warnDays" }}
+            {{- end }}
+            # Stale-draft PR sweeper. Explicit opt-in and explicit repos required (no implicit fallback);
+            # dryRun defaults true until explicitly set false.
+            - name: STALE_DRAFT_ENABLED
+              value: "true"
+            - name: STALE_DRAFT_DRY_RUN
+              value: {{ ternary "false" "true" (eq $sd.dryRun false) | quote }}
+            {{- if $sd.repos }}
+            - name: STALE_DRAFT_REPOS
+              value: {{ join "," $sd.repos | quote }}
+            {{- end }}
+            {{- if $sd.exemptLabels }}
+            - name: STALE_DRAFT_EXEMPT_LABELS
+              value: {{ join "," $sd.exemptLabels | quote }}
+            {{- end }}
+            {{- if $sd.warnDays }}
+            - name: STALE_DRAFT_WARN_DAYS
+              value: {{ $sd.warnDays | quote }}
+            {{- end }}
+            {{- if $sd.closeDays }}
+            - name: STALE_DRAFT_CLOSE_DAYS
+              value: {{ $sd.closeDays | quote }}
+            {{- end }}
+            {{- if $sd.intervalSeconds }}
+            - name: STALE_DRAFT_INTERVAL_SECONDS
+              value: {{ $sd.intervalSeconds | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if eq ($c.ticketEscalation | default "") "assistant" }}
+            # Hub ticket loop: ticket Decision needed handoffs go to the hub-admin-assistant queue.
+            - name: TICKET_ESCALATION
+              value: "assistant"
+            {{- end }}
+            {{- $tf := $c.ticketFollowup | default dict }}
+            {{- if $tf.enabled }}
+            # Hub ticket follow-up timer (services/control-api/src/ticket-followup.js).
+            - name: TICKET_FOLLOWUP_ENABLED
+              value: "true"
+            {{- range $k, $v := dict "idleHours" "TICKET_FOLLOWUP_IDLE_HOURS" "maxFollowups" "TICKET_FOLLOWUP_MAX" "needsHumanIdleHours" "TICKET_FOLLOWUP_NEEDS_HUMAN_HOURS" "maxReminders" "TICKET_FOLLOWUP_MAX_REMINDERS" "maxPerRun" "TICKET_FOLLOWUP_MAX_PER_RUN" "lookbackDays" "TICKET_FOLLOWUP_LOOKBACK_DAYS" "intervalSeconds" "TICKET_FOLLOWUP_INTERVAL_SECONDS" }}
+            {{- if hasKey $tf $k }}
+            - name: {{ $v }}
+              value: {{ index $tf $k | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with $tf.excludeIds }}
+            - name: TICKET_FOLLOWUP_EXCLUDE_IDS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with $tf.excludeSlugs }}
+            - name: TICKET_FOLLOWUP_EXCLUDE_SLUGS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- $hb := $c.agentHeartbeat | default dict }}
+            # Agent heartbeat. The image defaults this on; an explicit false is how a hub turns it off.
+            - name: AGENT_HEARTBEAT_ENABLED
+              value: {{ ternary "false" "true" (eq $hb.enabled false) | quote }}
+            - name: AGENT_HEARTBEAT_INTERVAL_SECONDS
+              value: {{ $hb.intervalSeconds | default 180 | quote }}
+            - name: AGENT_HEARTBEAT_FAILURES
+              value: {{ $hb.failureThreshold | default 2 | quote }}
+            - name: AGENT_HEARTBEAT_REMINDER_SECONDS
+              value: {{ $hb.reminderSeconds | default 1800 | quote }}
+            - name: AGENT_HEARTBEAT_STALE_AFTER_SECONDS
+              value: {{ $hb.staleAfterSeconds | default 480 | quote }}
+            - name: AGENT_HEARTBEAT_AGENT
+              value: {{ $hb.agent | default "main" | quote }}
+            - name: AGENT_HEARTBEAT_CHANNEL
+              value: {{ $hb.channel | default "hub-ops" | quote }}
+            - name: AGENT_HEARTBEAT_MENTIONS
+              {{- if hasKey $hb "mentions" }}
+              {{- if not (kindIs "slice" $hb.mentions) }}
+              {{- fail "controlApi.agentHeartbeat.mentions must be a list; use [] to tag nobody" }}
+              {{- end }}
+              value: {{ join "," $hb.mentions | quote }}
+              {{- else }}
+              value: "casey,hub-admin-assistant"
+              {{- end }}
+            - name: AGENT_HEARTBEAT_RULE
+              value: {{ $hb.rule | default "hub-admin-assistant" | quote }}
+            - name: AGENT_HEARTBEAT_WAKE_ON_RECOVERY
+              value: {{ ternary "true" "false" (eq $hb.wakeOnRecovery true) | quote }}
+            - name: AGENT_HEARTBEAT_TENANTS
+              value: {{ $hb.tenants | default dict | toJson | quote }}
+            {{- $hm := $c.hubMemory | default dict }}
+            {{- if $hm.enabled }}
+            # Hub memory notes (hub-admin-kit 6.10.2). Callers come from hubAdminPolicy.callers; when the policy env
+            # above is not rendered, the caller list is rendered here.
+            - name: HUB_MEMORY_ENABLED
+              value: "true"
+            - name: HUB_MEMORY_NOTES_PER_DAY
+              value: {{ ((.Values.memoryArchive | default dict).hubAdminAssistant | default dict).notesPerDay | default 50 | quote }}
+            {{- $hapm := $c.hubAdminPolicy | default dict }}
+            {{- if not (and $c.fleet.enabled $hapm.enabled) }}
+            - name: HUB_ADMIN_POLICY_CALLERS
+              value: {{ toJson ($hapm.callers | default list) | quote }}
+            {{- end }}
+            {{- end }}
+            {{- $aq := .Values.assistantQueue | default dict }}
+            {{- if $aq.enabled }}
+            {{- include "axle-hub.validateAssistantQueue" . }}
+            - name: ASSISTANT_QUEUE_ENABLED
+              value: "true"
+            - name: ASSISTANT_QUEUE_DOORS
+              value: {{ $aq.doors | default dict | toJson | quote }}
+            - name: ASSISTANT_QUEUE_ASSISTANT_ACCOUNTS
+              value: {{ $aq.assistantAccounts | default list | toJson | quote }}
+            {{- $limits := $aq.limits | default dict }}
+            {{- range $name, $value := dict "TURNS_PER_MINUTE" (dig "turnsPerMinute" 6 $limits) "TURNS_PER_DAY" (dig "turnsPerDay" 100 $limits) "MAX_QUEUE_SECONDS" (dig "maxQueueSeconds" 900 $limits) "MAX_TURN_SECONDS" (dig "maxTurnSeconds" 900 $limits) "CONVERSATION_MESSAGES" (dig "conversationMessages" 20 $limits) "CONVERSATION_CHARACTERS" (dig "conversationCharacters" 32000 $limits) "MAX_FILES" (dig "maxFiles" 5 $limits) "MAX_FILE_BYTES" (dig "maxFileBytes" 26214400 $limits) }}
+            - name: ASSISTANT_QUEUE_{{ $name }}
+              value: {{ $value | int | quote }}
+            {{- end }}
+            {{- $q := $aq.queue | default dict }}
+            {{- range $name, $value := dict "ROOT_GUARD_MAX_AGE_HOURS" (dig "rootGuardMaxAgeHours" 24 $q) "RETENTION_HOURS" (dig "retentionHours" 168 $q) "MAX_PENDING" (dig "maxPending" 500 $q) "MAX_WAIT_SECONDS" (dig "maxWaitSeconds" 25 $q) "CLAIM_TIMEOUT_SECONDS" (dig "claimTimeoutSeconds" 600 $q) }}
+            - name: ASSISTANT_QUEUE_{{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+            - name: ASSISTANT_QUEUE_CALLERS
+              value: {{ $q.callers | default list | toJson | quote }}
+            {{- $mrKeys := list }}
+            {{- if (.Values.mentionRouter).enabled }}
+            {{- $mrKeys = concat (list "MENTION_ROUTER_SIGNING_SECRET") (include "axle-hub.mentionRouterSecretKeys" . | fromJsonArray) }}
+            {{- end }}
+            {{- range $key := (include "axle-hub.assistantQueueSecretKeys" . | fromJsonArray) }}
+            {{- if not (has $key $mrKeys) }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ ($.Values.mentionRouter).secretName | default "control-api-mention-router" }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- $mr := .Values.mentionRouter | default dict }}
+            {{- if $mr.enabled }}
+            {{- include "axle-hub.validateMentionRouter" . }}
+            # Mention router (ADR-011). Tokens come from the ExternalSecret below.
+            # The values file holds rules only, never the webhook token or the HMAC secret.
+            - name: MENTION_ROUTER_ENABLED
+              value: "true"
+            {{- $listener := $mr.listener | default dict }}
+            # Bot websocket. Unset in an older chart stays on in the image.
+            # "false" is the only off switch. The bot token is MATTERMOST_BOT_TOKEN.
+            - name: MENTION_ROUTER_LISTENER
+              value: {{ ternary "true" "false" (ne ($listener.enabled | toString) "false") | quote }}
+            - name: MENTION_ROUTER_WEBHOOK_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $mr.secretName | default "control-api-mention-router" }}
+                  key: MATTERMOST_OUTGOING_WEBHOOK_TOKEN
+            - name: MENTION_ROUTER_SIGNING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $mr.secretName | default "control-api-mention-router" }}
+                  key: MENTION_ROUTER_SIGNING_SECRET
+            - name: MENTION_ROUTER_RULES
+              value: {{ include "axle-hub.mentionRouterRulesJson" . | quote }}
+            - name: MENTION_ROUTER_IGNORE_USERNAMES
+              value: {{ join "," ($mr.ignoreUsernames | default list) | quote }}
+            {{- $assistants := list "hub-admin-assistant" }}
+            {{- if hasKey $mr "assistantUsernames" }}{{- $assistants = $mr.assistantUsernames | default list }}{{- end }}
+            - name: MENTION_ROUTER_ASSISTANT_USERNAMES
+              value: {{ join "," $assistants | quote }}
+            - name: MENTION_ROUTER_AGENT_AUTHORS
+              value: {{ join "," ($mr.agentAuthors | default list) | quote }}
+            - name: MENTION_ROUTER_LOOP_GUARD_MAX
+              value: {{ dig "maxExchanges" 6 ($mr.loopGuard | default dict) | quote }}
+            - name: MENTION_ROUTER_REPLAY_SECONDS
+              value: {{ $mr.replayWindowSeconds | default 600 | quote }}
+            - name: MENTION_ROUTER_RATE_AUTHOR
+              value: {{ dig "perAuthorPerMinute" 6 ($mr.rateLimit | default dict) | quote }}
+            - name: MENTION_ROUTER_RATE_CHANNEL
+              value: {{ dig "perChannelPerMinute" 30 ($mr.rateLimit | default dict) | quote }}
+            {{- $q := $mr.queue | default dict }}
+            - name: MENTION_ROUTER_QUEUE_RETENTION_HOURS
+              value: {{ $q.retentionHours | default 168 | quote }}
+            - name: MENTION_ROUTER_QUEUE_MAX_PENDING
+              value: {{ $q.maxPending | default 500 | quote }}
+            - name: MENTION_ROUTER_QUEUE_MAX_WAIT_SECONDS
+              value: {{ $q.maxWaitSeconds | default 25 | quote }}
+            - name: MENTION_ROUTER_QUEUE_CALLERS
+              value: {{ $q.callers | default list | toJson | quote }}
+            {{- range $key := (include "axle-hub.mentionRouterSecretKeys" . | fromJsonArray) }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $mr.secretName | default "control-api-mention-router" }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- end }}
+            {{- if (.Values.assistantKit).enabled }}
+            # AX7 (PRD hub-admin-assistant-kit 9.11): read scheduled routines from baked /kit/hub-admin-assistant/.
+            - name: ASSISTANT_KIT_ENABLED
+              value: "true"
+            {{- end }}
+            {{- if (.Values.assistantKit).humanEscalation }}
+            # AX3 (PRD hub-admin-assistant-kit 14): human escalations do not enqueue assistant wakes.
+            - name: ASSISTANT_KIT_HUMAN_ESCALATION
+              value: "true"
+            {{- end }}
+            {{- if (.Values.assistantKit).plansEnabled }}
+            # AX6/AX9 (PRD hub-admin-assistant-kit 7, 9.8, 9.9): typed plans, outbox, and server/workflow executors.
+            - name: ASSISTANT_KIT_PLANS_ENABLED
+              value: "true"
+            - name: PLANS_GITHUB_OIDC_AUDIENCE
+              value: {{ (.Values.assistantKit).workflowOidcAudience | default "axle-plan-envelopes" | quote }}
+            {{- if (.Values.assistantKit).independentAuditSinkUrl }}
+            - name: PLANS_INDEPENDENT_AUDIT_SINK_URL
+              value: {{ (.Values.assistantKit).independentAuditSinkUrl | quote }}
+            {{- end }}
+            {{- end }}
+            {{- $tai := .Values.teamsAdminIntake | default dict }}
+            {{- if $tai.enabled }}
+            # AX5 (PRD hub-admin-assistant-kit 9.3, A13): Teams admin bot intake and reply identity.
+            # Secret values are mounted only by slot name from teamsAdminIntake.secretName.
+            - name: TEAMS_ADMIN_INTAKE_ENABLED
+              value: "true"
+            - name: TEAMS_ADMIN_INTAKE_RULE
+              value: {{ $tai.rule | default "hub-admin-assistant" | quote }}
+            - name: TEAMS_ADMIN_INTAKE_ALLOW
+              value: {{ ($tai.allow | default list) | toJson | quote }}
+            {{- if $tai.tenantId }}
+            - name: TEAMS_ADMIN_INTAKE_TENANT_ID
+              value: {{ $tai.tenantId | quote }}
+            {{- end }}
+            - name: TEAMS_ADMIN_BOT_APP_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tai.secretName | default "control-api-teams-admin-bot" }}
+                  key: TEAMS_ADMIN_BOT_APP_ID
+            - name: TEAMS_ADMIN_BOT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tai.secretName | default "control-api-teams-admin-bot" }}
+                  key: TEAMS_ADMIN_BOT_SECRET
+            {{- end }}
+            {{- $r := .Values.runners }}
+            {{- $contentRepos := $r.tenantContentRepos | default dict }}
+            {{- if and .Values.hubRegistration.enabled (gt (len (.Values.hubRegistration.documents | default dict)) 0) }}
+            {{- $contentRepos = (include "axle-hub.hubRegistrationState" . | fromJson).contentRepos | default dict }}
+            {{- end }}
+            {{- if gt (len $contentRepos) 0 }}
+            # Tenant content repositories (site review, source reads, tenant runner briefs).
+            # Rendered whenever the map is set, including when the runner controller is off:
+            # tenants_site_review answers "no content repository" without this env.
+            - name: RUNNER_TENANT_REPOS
+              value: {{ toJson $contentRepos | quote }}
+            - name: RUNNER_TENANT_PATHS
+              value: {{ join "," ($r.tenantPaths | default (list "wiki/**")) | quote }}
+            - name: RUNNER_TENANT_OPS
+              value: {{ join "," ($r.tenantOps | default (list "write")) | quote }}
+            {{- end }}
+            {{- if .Values.runners.enabled }}
+            # Coding runners (PRD 9.3): the Job template is the ConfigMap rendered
+            # from templates/runners/; the API clones it per run.
+            - name: RUNNER_JOB_TEMPLATE_PATH
+              value: /config/runners/job.json
+            - name: RUNNER_NAMESPACE
+              value: {{ $r.namespace | quote }}
+            - name: RUNNER_ALLOWED_REPOS
+              value: {{ join "," $r.allowedRepos | quote }}
+            # Commit identity. The Control API refuses an empty or multi-line value at startup.
+            - name: RUNNER_AUTHOR_NAME
+              value: {{ (($r.author).name) | default "axle-runner[bot]" | quote }}
+            - name: RUNNER_AUTHOR_EMAIL
+              value: {{ (($r.author).email) | default "axle-runner@noreply.invalid" | quote }}
+            {{- if $r.repoPolicies }}
+            - name: RUNNER_REPO_POLICIES
+              value: {{ toJson $r.repoPolicies | quote }}
+            {{- end }}
+            # Content-repo policy shape (no repo names). Fleet entries and site provision copy it.
+            - name: RUNNER_HUB_POLICY_DEFAULTS
+              value: {{ $r.hubPolicyDefaults | toJson | quote }}
+            - name: RUNNER_TIMEOUT_SECONDS
+              value: {{ $r.timeoutSeconds | quote }}
+            {{- if $r.heartbeatLeaseSeconds }}
+            # SF Phase 6 (S602). Optional heartbeat lease TTL in seconds (>= 60).
+            - name: RUNNER_HEARTBEAT_LEASE_SECONDS
+              value: {{ $r.heartbeatLeaseSeconds | quote }}
+            {{- end }}
+            # F10. Default false. True forces draft on every llm coding claim.
+            - name: RUNNER_FORCE_DRAFT
+              value: {{ ternary "true" "false" (eq ($r.forceDraft | default false) true) | quote }}
+            # F9. Default false. True refuses an llm coding dispatch with no binding policy.
+            - name: RUNNER_POLICY_FAIL_CLOSED
+              value: {{ ternary "true" "false" (eq ($r.policyFailClosed | default false) true) | quote }}
+            # F2. Default false. True caps a child at the caller's remaining budget and depth 1.
+            - name: RUNNER_CHILD_SCOPE
+              value: {{ ternary "true" "false" (eq ($r.childScope | default false) true) | quote }}
+            # F3. Default false. True refuses a second control heading and stores brief provenance.
+            - name: RUNNER_BRIEF_IS_DATA
+              value: {{ ternary "true" "false" (eq ($r.briefIsData | default false) true) | quote }}
+            # F4. Default false. True keeps runner egress default-deny and names the
+            # source host and package mirrors on the egress proxy. Rollback is false.
+            - name: RUNNER_EGRESS_ALLOWLIST
+              value: {{ ternary "true" "false" (eq ($r.egressAllowlist | default false) true) | quote }}
+            # F4. Default false. True sets max_budget on the per-run key. Rollback is false.
+            - name: RUNNER_SPEND_CEILING
+              value: {{ ternary "true" "false" (eq ($r.spendCeiling | default false) true) | quote }}
+            # F5. Default false. True, with the egress allowlist, points npm and pip at the
+            # configured mirrors in the runner Job. Rollback is false.
+            - name: RUNNER_PACKAGE_MIRROR_ONLY
+              value: {{ ternary "true" "false" (eq ($r.packageMirrorOnly | default false) true) | quote }}
+            # F6. Default false. True writes the append-only run record before the Job.
+            # A failed object write starts no Job. Rollback is false.
+            - name: RUNNER_AUDIT_RECORD
+              value: {{ ternary "true" "false" (eq ($r.auditRecord | default false) true) | quote }}
+            - name: RUNNER_CODER_VERSION
+              value: {{ $r.coderVersion | default "2.1.278" | quote }}
+            - name: RUNNER_MAX_BUDGET_USD
+              value: {{ $r.maxBudgetUsd | default 500 | quote }}
+            {{- if $r.maxActiveCoding }}
+            - name: RUNNER_MAX_ACTIVE_CODING
+              value: {{ $r.maxActiveCoding | quote }}
+            {{- end }}
+            {{- with $r.cardReports }}
+            # Runner -> card reports as coding-agent (plan C63); needs controlApi.tenantJwt for the gateway call.
+            - name: RUNNER_CARD_REPORTS
+              value: {{ ternary "true" "false" (ne .enabled false) | quote }}
+            - name: RUNNER_REPORT_PERSONA
+              value: {{ .persona | default "coding-agent" | quote }}
+            {{- end }}
+            {{- if and $r.llm $r.llm.enabled }}
+            # llm task kind (plan C62): the Control API mints per-run LiteLLM keys with the admin key below; the
+            # runner Job never sees this secret (the run key arrives in the claim response only).
+            - name: RUNNER_LLM_ENABLED
+              value: "true"
+            - name: RUNNER_LLM_MODEL
+              value: {{ $r.llm.model | default "coder" | quote }}
+            - name: RUNNER_LLM_KEY_GRACE_SECONDS
+              value: {{ $r.llm.keyGraceSeconds | default 300 | quote }}
+            {{- if $r.llm.coderCommand }}
+            - name: RUNNER_CODER_COMMAND
+              value: {{ $r.llm.coderCommand | quote }}
+            {{- end }}
+            {{- if $r.llm.coderEngine }}
+            - name: RUNNER_CODER_ENGINE
+              value: {{ $r.llm.coderEngine | quote }}
+            {{- else if not $r.llm.coderCommand }}
+            # The runner defaults to claude when neither the engine nor the command is set.
+            - name: RUNNER_CODER_ENGINE
+              value: "claude"
+            {{- end }}
+            {{- end }}
+            - name: HUB_TENANT_SLUG
+              value: {{ $c.hubTenantSlug | default "hub" | quote }}
+            - name: CONTROL_API_INTERNAL_URL
+              value: {{ printf "http://control-api.%s.svc.cluster.local:%v" .Values.platform.namespace $c.port | quote }}
+            {{- end }}
+            {{- $io := ($r.issueOwnership | default dict) }}
+            {{- if eq ($io.enabled | default false) true }}
+            # Canonical GitHub issue ownership guard (#2408, #2461, #2575). Opt-in; default off.
+            - name: RUNNER_ISSUE_OWNERSHIP_ENABLED
+              value: "true"
+            - name: RUNNER_ISSUE_CLAIM_TTL_SECONDS
+              value: {{ $io.claimTtlSeconds | default 14400 | quote }}
+            - name: RUNNER_ISSUE_RESERVATION_TTL_SECONDS
+              value: {{ $io.reservationTtlSeconds | default 300 | quote }}
+            {{- if $io.tenants }}
+            - name: RUNNER_ISSUE_OWNERSHIP_TENANTS
+              value: {{ join "," $io.tenants | quote }}
+            {{- end }}
+            {{- if $io.boards }}
+            - name: RUNNER_ISSUE_OWNERSHIP_BOARDS
+              value: {{ join "," $io.boards | quote }}
+            {{- end }}
+            {{- end }}
+            {{- $sf := .Values.softwareFactory | default dict }}
+            # Software factory phase flags (Phases 1-4, 6, 7). Default false; phase
+            # flags stay inactive unless SF_ENABLED is also "true". Rollback is false.
+            - name: SF_ENABLED
+              value: {{ ternary "true" "false" (eq ($sf.enabled | default false) true) | quote }}
+            - name: SF_EVIDENCE_LOG
+              value: {{ ternary "true" "false" (eq ($sf.evidenceLog | default false) true) | quote }}
+            - name: SF_EVAL_GATE
+              value: {{ ternary "true" "false" (eq ($sf.evalGate | default false) true) | quote }}
+            - name: SF_PLAYBOOKS
+              value: {{ ternary "true" "false" (eq ($sf.playbooks | default false) true) | quote }}
+            - name: SF_SIGNALS
+              value: {{ ternary "true" "false" (eq ($sf.signals | default false) true) | quote }}
+            - name: SF_READY_QUEUE
+              value: {{ ternary "true" "false" (eq ($sf.readyQueue | default false) true) | quote }}
+            - name: SF_REMEDIATION
+              value: {{ ternary "true" "false" (eq ($sf.remediation | default false) true) | quote }}
+            {{- $runnerLlm := and .Values.runners.enabled .Values.runners.llm (and .Values.runners.llm .Values.runners.llm.enabled) }}
+            {{- $lp := $c.llmProxy | default dict }}
+            {{- if or $runnerLlm $lp.enabled }}
+            # LiteLLM admin key, shared by the llm runner task kind (plan C62: per-run virtual keys) and LiteLLM
+            # management (docs/plan/llm-proxy-management-plan.md: allowlist reconciler, catalog/keys reads, probe).
+            # Secret Manager platform--control-api--LITELLM_ADMIN_KEY; the value never reaches a runner or a persona.
+            # optional for the same reason as LITELLM_SPEND_KEY: management routes answer 503 until it exists.
+            - name: LITELLM_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $lp.secretName | default (dig "llm" "secretName" "" .Values.runners) | default "control-api-litellm-admin" }}
+                  key: {{ $lp.remoteKey | default (dig "llm" "remoteKey" "" .Values.runners) | default "LITELLM_ADMIN_KEY" }}
+                  optional: true
+            {{- if not $c.reviewer.enabled }}
+            - name: LLM_PROXY_URL
+              value: {{ printf "http://%s.%s.svc.cluster.local:4000" .Values.llmProxy.serviceAccount.name .Values.platform.namespace | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if $lp.enabled }}
+            # LiteLLM management (docs/plan/llm-proxy-management-plan.md 4.1): the allowlist tier of the fleet's
+            # policies/model-allowlist.yaml is reconciled onto the managed key aliases; `manual` = routes only,
+            # `auto` = also every syncSeconds. `reviewer` is never a managed alias.
+            - name: LLM_PROXY_SYNC_MODE
+              value: {{ $lp.syncMode | default "manual" | quote }}
+            - name: LLM_PROXY_SYNC_SECONDS
+              value: {{ $lp.syncSeconds | default 300 | quote }}
+            - name: LLM_PROXY_ALLOWLIST_PATH
+              value: {{ $lp.allowlistPath | default "policies/model-allowlist.yaml" | quote }}
+            - name: LLM_PROXY_ALLOWLIST_TIER
+              value: {{ $lp.tier | default "default" | quote }}
+            - name: LLM_PROXY_MANAGED_ALIASES
+              value: {{ join "," ($lp.managedAliases | default (list "tenant-*" "hub-agents")) | quote }}
+            - name: LLM_PROXY_EXCLUDE_ALIASES
+              value: {{ join "," ($lp.excludeAliases | default (list "reviewer")) | quote }}
+            - name: LLM_PROXY_PROBE_PER_HOUR
+              value: {{ $lp.probePerHour | default 30 | quote }}
+            # Budget reconcile (docs/prd/budget-control-plane.md phase 1): fleet budgets -> one LiteLLM team per spoke +
+            # the hub team, key caps, spoke-cap thresholds. `off` = dry-run GET only; `manual` = POST
+            # /api/llm-proxy/budgets/reconcile; `auto` = also every syncSeconds.
+            {{- $lb := $lp.budgets | default dict }}
+            - name: LLM_BUDGET_SYNC_MODE
+              value: {{ $lb.syncMode | default "off" | quote }}
+            - name: LLM_BUDGET_SYNC_SECONDS
+              value: {{ $lb.syncSeconds | default 300 | quote }}
+            - name: LLM_BUDGET_ALERT_PERCENT
+              value: {{ $lb.alertPercent | default 80 | quote }}
+            - name: LLM_BUDGET_HUB_VALUES_PATH
+              value: {{ $lb.hubValuesPath | default "hub/agents-values.yaml" | quote }}
+            - name: LLM_BUDGET_HUB_SHARED_ALIASES
+              value: {{ join "," ($lb.hubSharedAliases | default (list "hub-agents")) | quote }}
+            - name: LLM_BUDGET_HUB_PERSONA_PREFIX
+              value: {{ $lb.hubPersonaPrefix | default "hub-" | quote }}
+            - name: LLM_BUDGET_HUB_SERVICE_KEYS
+              value: {{ $lb.hubServiceKeys | default dict | toJson | quote }}
+            {{- if $lb.keyCapAlertCooldownSeconds }}
+            - name: LLM_BUDGET_KEY_CAP_ALERT_COOLDOWN_SECONDS
+              value: {{ $lb.keyCapAlertCooldownSeconds | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with $c.diagnostics }}
+            # Diagnostics lane (docs/plan/hub-agent-capabilities-plan.md 4.2): read-only pods, capped/redacted logs,
+            # events and Argo CD Applications for personas; the ClusterRole is rbac.yaml `-diagnostics`.
+            - name: DIAG_ENABLED
+              value: {{ ternary "true" "false" (ne .enabled false) | quote }}
+            - name: DIAG_PLATFORM_NAMESPACES
+              {{- $diagNs := .platformNamespaces | default (list "platform" "argocd" "runners") }}
+              {{- if and $.Values.render.enabled (not (has $.Values.render.namespace $diagNs)) }}
+              {{- $diagNs = append $diagNs $.Values.render.namespace }}
+              {{- end }}
+              value: {{ join "," $diagNs | quote }}
+            - name: DIAG_ARGOCD_NAMESPACE
+              value: {{ .argocdNamespace | default "argocd" | quote }}
+            - name: DIAG_LOG_MAX_BYTES
+              value: {{ .logMaxBytes | default 65536 | quote }}
+            - name: DIAG_LOG_MAX_TAIL_LINES
+              value: {{ .logMaxTailLines | default 1000 | quote }}
+            {{- end }}
+            {{- if $c.reviewer.enabled }}
+            {{- $rv := $c.reviewer }}
+            # Second-opinion reviewer (plan Section 8): its own LiteLLM virtual key and
+            # persona; egress control-api -> llm-proxy is the platform same-namespace
+            # allow (axle-egress-same-namespace), so nothing is rendered for it.
+            - name: REVIEWER_LLM_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $rv.secretName }}
+                  key: {{ $rv.remoteKey }}
+            - name: REVIEWER_MODEL
+              value: {{ $rv.model | quote }}
+            - name: REVIEWER_PERSONA
+              value: {{ $rv.persona | quote }}
+            - name: REVIEWER_DISPLAY
+              value: {{ $rv.displayName | quote }}
+            - name: LLM_PROXY_URL
+              value: {{ $rv.llmProxyUrl | default (printf "http://%s.%s.svc.cluster.local:4000" .Values.llmProxy.serviceAccount.name .Values.platform.namespace) | quote }}
+            - name: REVIEW_ROUTINE_PATHS
+              value: {{ join "," $rv.routinePaths | quote }}
+            {{- if $rv.autoMerge }}
+            - name: REVIEW_AUTO_MERGE
+              value: {{ toJson $rv.autoMerge | quote }}
+            {{- end }}
+            # F11. Default false. True: auto-merge skips a core glob from the governance policy.
+            - name: REVIEW_CORE_REQUIRES_HUMAN
+              value: {{ ternary "true" "false" (eq ($rv.coreRequiresHuman | default false) true) | quote }}
+            # F1. Default false. True: a hub runner pull request needs success checks on the head sha,
+            # a reviewer approval of that sha, and the approval of record.
+            - name: REVIEW_REQUIRE_VERIFIED
+              value: {{ ternary "true" "false" (eq ($rv.requireIndependentVerification | default false) true) | quote }}
+            # SSF F1 universal reviewer. Default false. True alongside REVIEW_REQUIRE_VERIFIED:
+            # every non-tenant pull request requires independent verification, not only runner PRs.
+            - name: REVIEW_ALL_PR_SOURCES
+              value: {{ ternary "true" "false" (eq ($rv.reviewAllSources | default false) true) | quote }}
+            {{- $tenantRoutine := $rv.tenantRoutinePaths | default (list "wiki/**" "datasets/**" "dashboards/**" "content/**") }}
+            # Tenant routine paths (plan C61): a tenant review is routine (approve counts) only inside these.
+            - name: REVIEW_TENANT_ROUTINE_PATHS
+              value: {{ join "," $tenantRoutine | quote }}
+            {{- with $rv.tenantAutoMerge }}
+            - name: REVIEW_TENANT_AUTO_MERGE
+              value: {{ ternary (toJson (dict "paths" (.paths | default $tenantRoutine) "method" (.method | default "squash") "waitSeconds" (.waitSeconds | default 600))) "off" (ne .enabled false) | quote }}
+            {{- end }}
+            - name: REVIEWER_AUTO
+              value: "true"
+            {{- if $rv.githubApp.enabled }}
+            # Reviewer identity: a second GitHub App posts the reviews so approvals on
+            # fleet-App-authored PRs count (docs/runbooks/hub-agents.md).
+            - name: REVIEWER_GITHUB_APP_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $rv.githubApp.secretName }}
+                  key: REVIEWER_GITHUB_APP_ID
+            - name: REVIEWER_GITHUB_APP_INSTALL_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $rv.githubApp.secretName }}
+                  key: REVIEWER_GITHUB_APP_INSTALL_ID
+            - name: REVIEWER_GITHUB_APP_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $rv.githubApp.secretName }}
+                  key: REVIEWER_GITHUB_APP_PRIVATE_KEY
+            {{- end }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            privileged: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          volumeMounts:
+            {{- if ($c.gatewayAudit | default dict).enabled }}
+            - name: gateway-audit-token
+              mountPath: /etc/axle/gateway-audit
+              readOnly: true
+            {{- end }}
+            {{- if ($c.mcpGithub | default dict).enabled }}
+            - name: mcp-github-token
+              mountPath: /etc/axle/mcp-github
+              readOnly: true
+            {{- end }}
+            {{- if ($c.mcpPlanka | default dict).enabled }}
+            - name: mcp-planka-token
+              mountPath: /etc/axle/mcp-planka
+              readOnly: true
+            {{- end }}
+            - name: kube-api-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            - name: roster
+              mountPath: /config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            {{- if $c.db.sslCa }}
+            - name: db-ca
+              mountPath: /etc/axle/db-ca
+              readOnly: true
+            {{- end }}
+            {{- if .Values.runners.enabled }}
+            - name: runner-job
+              mountPath: /config/runners
+              readOnly: true
+            {{- end }}
+            {{- if (($c.specialistPlankaSeats | default dict).enabled) }}
+            - name: planka-seat-admin
+              mountPath: {{ $c.specialistPlankaSeats.mountPath | default "/var/run/axle/planka-seat-admin" }}
+              readOnly: true
+            {{- end }}
+      volumes:
+        {{- if ($c.gatewayAudit | default dict).enabled }}
+        - name: gateway-audit-token
+          secret:
+            secretName: {{ required "controlApi.gatewayAudit.tokenSecret required when enabled" $c.gatewayAudit.tokenSecret }}
+            items:
+              - key: token
+                path: token
+        {{- end }}
+        {{- if ($c.mcpGithub | default dict).enabled }}
+        - name: mcp-github-token
+          secret:
+            secretName: {{ required "controlApi.mcpGithub.tokenSecret required when enabled" $c.mcpGithub.tokenSecret }}
+            items:
+              - key: token
+                path: token
+        {{- end }}
+        {{- if ($c.mcpPlanka | default dict).enabled }}
+        - name: mcp-planka-token
+          secret:
+            secretName: {{ required "controlApi.mcpPlanka.tokenSecret required when enabled" $c.mcpPlanka.tokenSecret }}
+            items:
+              - key: token
+                path: token
+        {{- end }}
+        - name: roster
+          configMap:
+            name: control-api-roster
+        {{- if .Values.runners.enabled }}
+        - name: runner-job
+          configMap:
+            name: control-api-runner-job
+        {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        {{- if $c.db.sslCa }}
+        - name: db-ca
+          configMap:
+            name: control-api-db-ca
+        {{- end }}
+        {{- if (($c.specialistPlankaSeats | default dict).enabled) }}
+        # One optional Secret per listed tenant: a tenant whose provisioner key is not in Secret Manager yet stays
+        # off (the Control API checks for the file) without blocking the others.
+        - name: planka-seat-admin
+          projected:
+            defaultMode: 0440
+            sources:
+              {{- range $slug := $c.specialistPlankaSeats.tenants }}
+              - secret:
+                  name: {{ printf "control-api-planka-seat-admin-%s" $slug }}
+                  optional: true
+              {{- end }}
+        {{- end }}
+        - name: kube-api-token
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: control-api
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: control-api
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: {{ $c.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

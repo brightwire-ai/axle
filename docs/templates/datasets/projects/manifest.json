@@ -1,0 +1,258 @@
+{
+  "schema": "pulse.dataset.v1",
+  "name": "projects",
+  "title": "Projects: cards, boards and sweep findings",
+  "source": "projects dataset producer: hourly snapshot of the project and workflow boards (planka_board_summary through the governed gateway) joined with the deterministic sweep findings, runner states and window spend from the Control API; one row per card and one per board (spoke project workflow PRD v0.2 7.1, 5.9)",
+  "format": "parquet",
+  "latestVersion": "2026-01-01T00-00-00Z",
+  "columns": [
+    {
+      "name": "row_kind",
+      "type": "varchar",
+      "description": "card or board: one row per card and one per board (PRD 7.1); board rows carry the EPIC header fields and the board-level metrics"
+    },
+    {
+      "name": "board",
+      "type": "varchar",
+      "description": "Board title as shown on the Planka board list"
+    },
+    {
+      "name": "board_id",
+      "type": "varchar",
+      "description": "Planka board id (stable key for joins with the Boards page deep link)"
+    },
+    {
+      "name": "board_type",
+      "type": "varchar",
+      "description": "project or workflow (board-conventions section 1)"
+    },
+    {
+      "name": "card",
+      "type": "varchar",
+      "description": "Card number on the board (EPIC, P1..P4, C01, C01.1); null on board rows"
+    },
+    {
+      "name": "card_id",
+      "type": "varchar",
+      "description": "Planka card id; null on board rows"
+    },
+    {
+      "name": "title",
+      "type": "varchar",
+      "description": "Card title after the number, or the board title on board rows"
+    },
+    {
+      "name": "archetype",
+      "type": "varchar",
+      "description": "card-state.v1 archetype: dashboard, memo, website, platform, skills, code, docs, other"
+    },
+    {
+      "name": "phase",
+      "type": "varchar",
+      "description": "Plan phase from the state block (R0, H, R3)"
+    },
+    {
+      "name": "list",
+      "type": "varchar",
+      "description": "List the card sits in (the state): Backlog, In Progress, QA, Question, Blockers, Human Review, Done or the workflow-board lists"
+    },
+    {
+      "name": "status",
+      "type": "varchar",
+      "description": "card-state.v1 status field; the sweep flags a mismatch with list"
+    },
+    {
+      "name": "days_in_list",
+      "type": "integer",
+      "description": "Whole days since the card entered its current list"
+    },
+    {
+      "name": "assignee",
+      "type": "varchar",
+      "description": "Planka user name of the assignee (persona id or coding-agent); null when unassigned"
+    },
+    {
+      "name": "due_date",
+      "type": "date",
+      "description": "Card due date; null when unset"
+    },
+    {
+      "name": "labels",
+      "type": "varchar",
+      "description": "Comma-separated fixed labels on the card (lane:coder, needs-human, tier:budget, risk:R1)"
+    },
+    {
+      "name": "last_report_author",
+      "type": "varchar",
+      "description": "Author of the most recent ## REPORT or ## REVIEW comment; null when none"
+    },
+    {
+      "name": "last_report_age_h",
+      "type": "double",
+      "description": "Hours since the most recent ## REPORT or ## REVIEW comment; null when none"
+    },
+    {
+      "name": "last_report_kind",
+      "type": "varchar",
+      "description": "qa, question, blocked, approve, changes or escalate from the last report or review; null when none"
+    },
+    {
+      "name": "owner",
+      "type": "varchar",
+      "description": "Driving persona id from the EPIC header (board rows) or the card owner"
+    },
+    {
+      "name": "reviewer",
+      "type": "varchar",
+      "description": "Reviewer persona id from the EPIC header; null on single topology"
+    },
+    {
+      "name": "human",
+      "type": "varchar",
+      "description": "Named human for the human gates, from the EPIC header"
+    },
+    {
+      "name": "risk_class",
+      "type": "varchar",
+      "description": "R0, R1 or R2"
+    },
+    {
+      "name": "tier",
+      "type": "varchar",
+      "description": "budget or premium (PRD 6.2), recorded for the rework audit"
+    },
+    {
+      "name": "owner_type",
+      "type": "varchar",
+      "description": "coder, persona or human"
+    },
+    {
+      "name": "topology",
+      "type": "varchar",
+      "description": "single, owner+reviewer, owner+contributors+merge or pipeline; stamped on the EPIC, copied to board rows"
+    },
+    {
+      "name": "depends_on",
+      "type": "varchar",
+      "description": "Comma-separated card numbers this card waits for"
+    },
+    {
+      "name": "estimate_usd",
+      "type": "double",
+      "description": "Development estimate from the plan; on board rows the EPIC total"
+    },
+    {
+      "name": "cap_usd",
+      "type": "double",
+      "description": "Hard cap (default 1.5 x estimate); over it the sweep stops dispatch on the board"
+    },
+    {
+      "name": "window_spend_usd",
+      "type": "double",
+      "description": "Tenant spend from EPIC start to snapshot, written by the sweep only (D7); null until the first sweep"
+    },
+    {
+      "name": "run_cost_monthly_usd",
+      "type": "double",
+      "description": "Monthly run cost of the deliverable once shipped, from the plan"
+    },
+    {
+      "name": "runner_id",
+      "type": "varchar",
+      "description": "Control API runner id for lane:coder cards; null otherwise"
+    },
+    {
+      "name": "runner_state",
+      "type": "varchar",
+      "description": "Runner state mirrored from the Control API (queued, running, succeeded, failed); null when no runner"
+    },
+    {
+      "name": "pr_url",
+      "type": "varchar",
+      "description": "Pull request link from the last coding-agent report; null when none"
+    },
+    {
+      "name": "sweep_rule",
+      "type": "varchar",
+      "description": "Last sweep rule that fired for this card or board (stalled, over-estimate, missing-report, list-status-mismatch, ...); null when none"
+    },
+    {
+      "name": "sweep_fired_at",
+      "type": "timestamp",
+      "description": "When that rule last fired; null when none"
+    },
+    {
+      "name": "sweep_findings_open",
+      "type": "integer",
+      "description": "Open sweep findings on this card (board rows: on the whole board)"
+    },
+    {
+      "name": "cycle_time_h",
+      "type": "double",
+      "description": "Intake to Done in hours for boards; card creation to Done for cards; null while open"
+    },
+    {
+      "name": "phase_cycle_time_h",
+      "type": "double",
+      "description": "Hours the card or board spent in its current phase so far, or in total once Done"
+    },
+    {
+      "name": "cost_variance_usd",
+      "type": "double",
+      "description": "window_spend_usd minus estimate_usd (board rows); null until the first sweep"
+    },
+    {
+      "name": "cost_variance_pct",
+      "type": "double",
+      "description": "cost_variance_usd as a percentage of estimate_usd; null when the estimate is zero"
+    },
+    {
+      "name": "human_interventions",
+      "type": "integer",
+      "description": "Count of human comments and Human Review passes on this card or board"
+    },
+    {
+      "name": "review_rounds",
+      "type": "integer",
+      "description": "Number of ## REVIEW comments on the card; board rows sum them"
+    },
+    {
+      "name": "review_reason_mix",
+      "type": "varchar",
+      "description": "Comma-separated reason tags from ## REVIEW changes comments, with counts (scope:2,tests:1)"
+    },
+    {
+      "name": "rework_by_tier",
+      "type": "varchar",
+      "description": "Rework rounds split by tier (budget:1,premium:0) for the tier audit (PRD 6.2)"
+    },
+    {
+      "name": "stall_rate",
+      "type": "double",
+      "description": "Board rows: share of cards that fired a stall rule at least once; null on card rows"
+    },
+    {
+      "name": "recovery_success",
+      "type": "boolean",
+      "description": "True when the last sweep finding was resolved without reaching Human Review; null when no finding"
+    },
+    {
+      "name": "sweep_overhead_pct",
+      "type": "double",
+      "description": "Board rows: bounded-turn spend as a percentage of window_spend_usd; null until the first bounded turn"
+    },
+    {
+      "name": "snapshot_at",
+      "type": "timestamp",
+      "description": "When the producer took this snapshot"
+    }
+  ],
+  "rowCount": 0,
+  "refresh": {
+    "cadence": "hourly",
+    "lastUpdated": "2026-01-01T00:00:00Z"
+  },
+  "publicSafe": false,
+  "createdAt": "2026-01-01T00:00:00Z",
+  "updatedAt": "2026-01-01T00:00:00Z"
+}

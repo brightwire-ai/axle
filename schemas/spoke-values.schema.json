@@ -1,0 +1,888 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/spoke-values.schema.json",
+  "title": "Fleet spoke values (spokes/<slug>/values.yaml)",
+  "description": "What a fleet repo may put in spokes/<slug>/values.yaml. The file is read twice: by the Argo ApplicationSet generator (top-level profile, chartVersion) and as Helm values for charts/axle-spoke, so every key here is also a valid chart value. Identity, network, platform endpoints, profiles and images are fixed hub-wide (versions.yaml, hub values) and are not settable per spoke; the chart's values.schema.json is the superset. Fleet CI validates this file, then renders the chart.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profile",
+    "tenant",
+    "pack"
+  ],
+  "$defs": {
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,30}[a-z0-9]$"
+    },
+    "profile": {
+      "type": "string",
+      "enum": [
+        "lite",
+        "standard",
+        "regulated"
+      ]
+    },
+    "hostname": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+    },
+    "semverish": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?$"
+    },
+    "moduleOptIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "version": {
+          "$ref": "#/$defs/semverish"
+        }
+      }
+    },
+    "moduleEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,30}$"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "version": {
+          "$ref": "#/$defs/semverish"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "",
+            "uninstall"
+          ]
+        },
+        "retainDataUntil": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "values": {
+          "type": "object"
+        }
+      }
+    }
+  },
+  "properties": {
+    "slug": {
+      "$ref": "#/$defs/slug",
+      "description": "Read by the ApplicationSet generator; equals tenant.slug."
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Digest-pinned image overrides. Set per spoke only while a candidate image soaks on the canary; stable pins come from versions.yaml.",
+      "properties": {
+        "gateway": {
+          "type": "string",
+          "pattern": "@sha256:[a-fA-F0-9]{64}$"
+        },
+        "sidecar": {
+          "type": "string",
+          "pattern": "@sha256:[a-fA-F0-9]{64}$"
+        },
+        "pulse": {
+          "type": "string",
+          "pattern": "@sha256:[a-fA-F0-9]{64}$"
+        }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Secret Manager project and Workload Identity cluster reference for the per-tenant SecretStore.",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "cluster": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "projectId": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Shared Gateway load-balancer health-check source ranges admitted by the tenant NetworkPolicy, hostname redirects issued by the Gateway for a tenant's pre-Axle hostnames, and public hostnames rewritten onto a Pulse kiosk path.",
+      "properties": {
+        "healthCheckCidrs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9.]+/[0-9]+$"
+          }
+        },
+        "redirects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "$ref": "#/$defs/hostname"
+              },
+              "to": {
+                "$ref": "#/$defs/hostname"
+              },
+              "statusCode": {
+                "type": "integer",
+                "enum": [
+                  301,
+                  302
+                ]
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "prefix"
+                  ],
+                  "properties": {
+                    "prefix": {
+                      "type": "string",
+                      "pattern": "^/"
+                    },
+                    "to": {
+                      "$ref": "#/$defs/hostname"
+                    },
+                    "replacePrefix": {
+                      "type": "string",
+                      "pattern": "^/"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "rewrites": {
+          "type": "array",
+          "description": "Public hostnames rewritten onto a Pulse kiosk path (templates/httproute-rewrites.yaml). The hostname is not added to the pulse HTTPRoute.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "hostname",
+              "service",
+              "replacePrefix"
+            ],
+            "properties": {
+              "hostname": {
+                "$ref": "#/$defs/hostname"
+              },
+              "service": {
+                "type": "string",
+                "enum": [
+                  "pulse"
+                ]
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "replacePrefix": {
+                "type": "string",
+                "pattern": "^/kiosk/[a-z0-9][a-z0-9-]{0,63}(/[A-Za-z0-9._-]{1,128})*/?$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "profile": {
+      "$ref": "#/$defs/profile"
+    },
+    "chartVersion": {
+      "$ref": "#/$defs/semverish",
+      "description": "Optional per-spoke chart pin to run ahead of versions.yaml (canary channel)."
+    },
+    "signedAdoptionRelease": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^(|[A-Za-z0-9][A-Za-z0-9._:+/@-]{0,127})$",
+      "description": "Optional active signed-adoption release identifier (for example v1.2.3 or 0.0.0-dev.20261219000000). Exposed to the gateway as AXLE_SIGNED_ADOPTION_RELEASE when non-empty."
+    },
+    "tenant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hostname"
+      ],
+      "properties": {
+        "slug": {
+          "$ref": "#/$defs/slug",
+          "description": "Optional; must equal the directory name. The ApplicationSet injects it from the path."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "hostname": {
+          "$ref": "#/$defs/hostname"
+        },
+        "gsaEmail": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$",
+          "description": "Tenant Google service account from the Terraform tenant module."
+        }
+      }
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "image"
+      ],
+      "properties": {
+        "pluginHooks": {
+          "type": "object",
+          "description": "Per-plugin hook grants merged into plugins.entries.<id>.hooks.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "allowConversationAccess": {
+                "type": "boolean"
+              },
+              "timeouts": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        "placeholders": {
+          "type": "object",
+          "description": "Values for {KEY} placeholders in the pack's persona files (compose-config seeds workspace/<persona>/ on first boot).",
+          "propertyNames": {
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,40}$"
+        },
+        "version": {
+          "$ref": "#/$defs/semverish"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}$"
+        },
+        "plugins": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,40}$"
+          }
+        },
+        "pluginConfig": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object"
+          }
+        },
+        "refreshPersonaPolicy": {
+          "type": "boolean",
+          "description": "Copy skills, tools, subagents, and model from the pack's defaults/agents.local.json5 onto the live overlay at every boot."
+        },
+        "seatModelOverrides": {
+          "type": "object",
+          "description": "Explicit per-seat model that wins over the pack at boot. Cannot name engineering. Requires refreshPersonaPolicy. A planning seat that must keep its chain when a subscription is signed in is named in sidecar.modelAuthChain.keepAsWritten (default empty).",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]{0,30}$"
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["primary"],
+                "properties": {
+                  "primary": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$"
+                  },
+                  "fallbacks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "monthlyUsd"
+      ],
+      "properties": {
+        "monthlyUsd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "softAlertPercent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "hardStop": {
+          "type": "boolean"
+        },
+        "maxPersonas": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "egress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allowlistRef"
+      ],
+      "properties": {
+        "allowlistRef": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,62}$",
+          "description": "Name of policies/egress/<name>.yaml in the fleet repo, applied by the platform egress proxy."
+        },
+        "allowlist": {
+          "type": "array",
+          "description": "Tenant host classes (fleet spokes/<slug>/egress-allowlist.yaml).",
+          "items": { "type": "object", "additionalProperties": true }
+        },
+        "proxy": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Tenant egress proxy (Squid in the tenant namespace) enforcing egress.allowlist.",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "image": { "type": "string", "pattern": "@sha256:[0-9a-f]{64}$" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "replicas": { "type": "integer", "minimum": 1, "maximum": 3 },
+            "resources": { "type": "object" },
+            "ports": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 65535 } },
+            "deniedCidrs": { "type": "array", "items": { "type": "string" } },
+            "controlApi": {
+              "type": "boolean",
+              "description": "When true, the tenant Squid admits plain HTTP to platform.controlApi on the main proxy port only. OPENCLAW_PROXY_ACTIVE ignores NO_PROXY, so in-cluster control-api calls otherwise hit Squid and are denied."
+            }
+          }
+        }
+      }
+    },
+    "modules": {
+      "description": "Module opt-ins (PRD 14.2 M2). List form: entries consumed by the spoke-modules ApplicationSet (one Application per entry, chart module-<name>, the entry's values merged onto this spoke's values). Map form: flags only (legacy).",
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/moduleEntry"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/moduleOptIn"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]{0,30}$"
+          }
+        }
+      ]
+    },
+    "gateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "replicas": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "0 parks the spoke (namespace, RBAC, config and PVC stay); 1 runs the gateway."
+        },
+        "channels": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mattermost": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "replyToMode": {
+                  "type": "string"
+                },
+                "streaming": {
+                  "type": "boolean"
+                },
+                "hubAgent": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "team": {
+                      "type": "string"
+                    },
+                    "channel": {
+                      "type": "string"
+                    },
+                    "personaBots": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "msteams": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "hubNotices": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "target": {
+                      "type": "string",
+                      "maxLength": 200,
+                      "pattern": "^$|^(conversation:|channel:|user:)?[A-Za-z0-9:@._;=-]+$"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "models": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "primary": {
+              "type": "string",
+              "pattern": "^litellm/"
+            },
+            "fallbacks": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^litellm/"
+              }
+            },
+            "catalog": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "terminationGracePeriodSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600
+        },
+        "priorityClassName": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+          "not": {
+            "pattern": "^system-"
+          },
+          "description": "Kubernetes PriorityClass name for the gateway pod (hub and spokes). Empty string omits priorityClassName. Must not reference reserved system-* PriorityClasses. Adopt axle-platform PriorityClasses before enabling in fleet values."
+        },
+        "memory": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Memory plane toggles a spoke may set (axle-spoke gateway.memory).",
+          "properties": {
+            "search": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "sessionMemory": {
+                  "type": "boolean"
+                },
+                "extraPaths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "mempalace": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "toolFilter": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^mempalace_[a-z_]+$"
+                  }
+                }
+              }
+            },
+            "rag": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "url": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "openaiCompat": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        "userCron": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Person-scoped reminders on the OpenClaw scheduler. Default off. The pack must allow user_cron on the fronted seat, and the pinned gateway image must contain plugins/user-cron.",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "maxJobsPerUser": { "type": "integer", "minimum": 1, "maximum": 200 },
+            "minIntervalSeconds": { "type": "integer", "minimum": 60, "maximum": 86400 },
+            "timeoutSeconds": { "type": "integer", "minimum": 60, "maximum": 900 },
+            "model": { "type": "string", "pattern": "^([A-Za-z0-9._/:-]{1,100})?$" },
+            "agentId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,40}$" },
+            "toolsAllow": {
+              "type": "array",
+              "maxItems": 30,
+              "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" }
+            }
+          }
+        },
+        "specialistRouter": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Typed delegate_to_specialist tool with live enum from specialists.local.json5 (plugins/specialist-router, SC04). Default off.",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "dispatchMode": { "type": "string", "enum": ["sessions_send", "subagent"] },
+            "requestSessions": { "type": "boolean" },
+            "waitTimeoutMs": { "type": "integer", "minimum": 0, "maximum": 300000 },
+            "allowedCallers": {
+              "type": "array",
+              "maxItems": 20,
+              "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,40}$" }
+            }
+          }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "adminPolicies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type"
+            ]
+          }
+        },
+        "specialistRedirects": {
+          "type": "boolean",
+          "description": "Enable before_tool_call redirect hints in policy-engine for non-owner calls to claimed exclusive tools (SC05). Default off."
+        }
+      }
+    },
+    "sidecar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "False until services/sidecar ships an image; the pod then runs as ServiceAccount/gateway with no API token."
+        },
+        "backupBucket": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$"
+        },
+        "backupSchedule": {
+          "type": "string"
+        },
+        "controlProxy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "resources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z-]+$"
+              }
+            }
+          }
+        },
+        "stripExclusiveTools": {
+          "type": "boolean",
+          "description": "Strip claimed exclusive specialist domain tools from main, pack personas, and non-owner sibling seats (Cohort Engine PRD F4). Default false."
+        },
+        "dropClaimedBaseClients": {
+          "type": "boolean",
+          "description": "Remove exclusive-all base MCP clients from mcp.local.json5 when claimed by an active specialist (Cohort Engine PRD F4). Default false."
+        },
+        "modelAuthChain": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Subscription model chains. keepAsWritten names planning seats whose chain the reconciler keeps exactly as written (default empty; passed to the sidecar only when non-empty). See pack.seatModelOverrides.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "xaiModel": {
+              "type": "string",
+              "pattern": "^xai/[A-Za-z0-9._:-]{1,120}$"
+            },
+            "openaiModel": {
+              "type": "string",
+              "pattern": "^openai/[A-Za-z0-9._:-]{1,120}$"
+            },
+            "xaiToolCap": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "xaiWhenToolCountUnknown": {
+              "type": "string",
+              "enum": [
+                "include",
+                "exclude"
+              ]
+            },
+            "keepAsWritten": {
+              "type": "array",
+              "description": "Planning seat ids whose model chain stays exactly as written. Empty names no seat.",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,30}$"
+              },
+              "default": []
+            }
+          }
+        }
+      }
+    },
+    "pulse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "hostname": {
+          "$ref": "#/$defs/hostname"
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "realm": {
+              "type": "string"
+            },
+            "featureFlags": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "boolean"
+              }
+            },
+            "serviceUrls": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^(https?://|/)"
+              }
+            },
+            "dashboardsBucket": {
+              "type": "string"
+            },
+            "datasetsBucket": {
+              "type": "string"
+            },
+            "docsBucket": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "wiki": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Spoke wiki upkeep (docs/runbooks/spoke-wiki.md): the tenant content repo's wiki/** kept current by the scribe persona and reviewed by the reviewer persona through the tenant-scoped Control API.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+          "description": "owner/repo of the tenant content repository (brightwire-ai/<slug>-content)."
+        },
+        "scribe": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,40}$",
+          "description": "Persona id that gathers the day and opens the wiki PR."
+        },
+        "reviewer": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,40}$",
+          "description": "Persona id that reviews and approves wiki PRs (a different persona than the scribe)."
+        }
+      }
+    },
+    "hubAgentIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "D4.3 per-spoke hub agent declaration (docs/runbooks/hub-agent-identity.md). state and killSwitch only. No credential. killSwitch true refuses spoke hub_conversation turns before transport. A new spoke is declared with the switch on.",
+      "required": ["state", "killSwitch"],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": ["declared", "ready", "disabled", "revoked"]
+        },
+        "killSwitch": {
+          "type": "boolean"
+        }
+      }
+    },
+    "documents": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Spoke documents (PRD D16): the governed document server the personas use (gdrive | sharepoint | none) and the human entry point; the tenant must also be listed with that server in hub/values.yaml governedGateway.tenants and hold its int--<provider>--<slug>--* credentials.",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "gdrive",
+            "sharepoint",
+            "none"
+          ]
+        },
+        "location": {
+          "type": "string",
+          "pattern": "^$|^https://[^\\s]+$",
+          "description": "Allowlisted Drive folder URL or SharePoint site URL shown to the personas."
+        }
+      }
+    },
+    "blockerLoop": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Spoke self-unblocking blocker loop (docs/plan/spoke-self-unblocking-plan.md). Read by Control API from spokes/<slug>/values.yaml to enable structured blocker wake and resume directives.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

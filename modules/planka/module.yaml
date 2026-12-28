@@ -1,0 +1,122 @@
+# Axle module manifest (schemas/module.schema.json). PRD 14.2 M1.
+apiVersion: axle.dev/v1alpha1
+kind: Module
+metadata:
+  name: planka
+  displayName: Boards (Planka)
+  category: boards
+  description: Kanban boards for the tenant; agents reach it through the governed gateway (mcp-planka).
+  upstream: https://github.com/plankanban/planka
+  license: >-
+    PLANKA Community License v1.1 (Fair Use License 1.1; unmodified upstream image; files marked
+    Pro/Enterprise excluded; permits personal, internal, limited private hosting, non-profit, and
+    education use; operating as a hosted service for third parties for commercial gain is
+    restricted; Planka Community 2.1.x — OIDC was removed from Community in 2.2, do not bump past
+    2.1.x without re-checking SSO)
+spec:
+  chart:
+    name: module-planka
+    path: chart
+  images:
+    - name: planka
+      version: "2.1.1"
+      ref: ghcr.io/plankanban/planka@sha256:19b507ae3ab5cb1855c3f6984249e4a4881ed0b912febdfd492139c29bf10f39
+      valuesKey: image
+    - name: module-tools
+      version: alpine-3.22/pg16
+      ref: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      valuesKey: tools.image
+  dataContract: data-contract.yaml
+  hostname:
+    prefix: boards
+  sso:
+    mode: native-oidc
+    clientId: planka
+    redirectPath: /oidc-callback
+    realm: client-{slug}
+    clientSecretHandoff: hub-realm-bootstrap
+  agentToolSurface:
+    type: mcp-server
+    server: planka
+    status: registered
+    upstreamPort: 1337
+    credential: int--planka--{slug}--API_KEY
+    notes: >-
+      mcp-planka (platform) resolves the tenant from the gateway-signed header and calls
+      http://planka.spoke-<slug>.svc:1337/api (PLANKA_URL_TEMPLATE). The tenant's Planka API key
+      is minted after install and written to the integration secret; the chart admits ingress
+      from mcp-planka pods only. Per-persona identities (PRD 5.5 / D9): with identities.enabled
+      the PostSync hook module-planka-identities (templates/hook-identities.yaml,
+      chart/scripts/identities.sh) creates one boardUser per pack persona plus coding-agent,
+      mints a user API key each and writes it as a version of
+      int--planka--{slug}--<PERSONA>_API_KEY (persona id upper-cased, '-' -> '_'), and seeds
+      the board-conventions lists and fixed labels as two hidden template boards; idempotent.
+      Containers and the tenant GSA grant (secretVersionAdder + viewer on the prefix) come from
+      Terraform tenant_planka_personas (needs-apply). Human admins: with humanAdmins.enabled the
+      PostSync hook module-planka-human-admins (wave 3, templates/hook-human-admins.yaml,
+      chart/scripts/human-admins.sh) makes the listed humans admins (from the SSO groups claim when
+      sso.ignoreRoles is false, as on the hub), manager personas project owners, the local admin's
+      visible private projects shared, and all of them managers and board members of every shared
+      project; idempotent. With humanAdmins.apiKeys (default off; needs Terraform secret
+      containers int--planka--{slug}--HUMAN_<LOCAL>_<HASH>_API_KEY; hub variable
+      hub_planka_human_keys, empty containers only) the same hook mints one API
+      key per human who already has a Planka user. The user who owns the tenant key is never
+      minted. Standing projects: with projects.enabled the PostSync hook
+      module-planka-projects (wave 2, templates/hook-projects.yaml, chart/scripts/projects.sh) creates
+      each listed project as a shared project when missing and makes its listed manager personas
+      project owners, managers of it and members of its boards; a private item is created by its
+      owner persona with that persona's own API key (read from Secret Manager; Terraform
+      tenant_planka_private_owners) and only its listed humans are added, to its boards, while
+      human-admins excludes it explicitly; a shared item may rename one legacy project (renameFrom); it never deletes or touches an unlisted
+      project; idempotent.
+  lifecycle:
+    install:
+      kind: fleet-pr
+      description: "Add {name: planka, enabled: true} to spokes/<slug>/modules.yaml; the spoke-modules ApplicationSet creates Application spoke-<slug>-planka."
+    upgrade:
+      migrationsReversible: false
+      requiresHubAdminApproval: true
+      preSyncBackup:
+        kind: argo-sync-job
+        description: "Sync hook wave -3 (before restore, migration and rollout; a PreSync hook has no ServiceAccount or Secret on the first install): pg_dump of planka_<slug> to gs://<backup bucket>/<slug>/modules/planka/pre-upgrade-<ts>.sql.gz"
+        template: templates/hook-backup.yaml
+        script: migrations/backup.sh
+      migration:
+        kind: argo-sync-job
+        description: Planka's own knex migrations and seeds (node db/init.js), idempotent; runs in wave -1 before the rollout with the new image.
+        template: templates/hook-migrate.yaml
+        script: migrations/migrate.md
+      postSyncVerify:
+        kind: argo-postsync-job
+        description: health, SSO issuer wiring, governed gateway tool surface; verify.forceFail=true fails it on purpose (drill).
+        template: templates/hook-verify.yaml
+        script: verify/verify.sh
+      rollback:
+        kind: fleet-pr
+        description: Argo cannot revert git. A failed PostSync marks the Application Failed; the hub agent or Control API reverts the fleet pin PR, Argo syncs the previous chart version, and the restore hook replays the PreSync backup if the migration was not reversible.
+    backup:
+      kind: argo-sync-job
+      description: Same Job as the pre-upgrade backup; the sidecar's scheduled tenant backup covers the PVC tree.
+      script: migrations/backup.sh
+    restore:
+      kind: argo-sync-job
+      description: Set restore.fromObject to a backup object; the restore Job replays it into planka_<slug> before the migration hook. Unset after the sync.
+      template: templates/hook-restore.yaml
+      script: migrations/restore.sh
+    disable:
+      kind: values
+      description: enabled=false scales the Deployment to zero and removes the HTTPRoute; PVC, database, Secret Manager entries and ExternalSecrets stay.
+    uninstall:
+      kind: platform-job
+      description: state=uninstall requires retainDataUntil (YYYY-MM-DD); the chart renders only the data resources and a retention marker. Deletion after the date is a platform Job (not implemented).
+  verification:
+    suite: verify/verify.sh
+    checks:
+      - http 200 from the Planka Service
+      - /api/bootstrap advertises the tenant realm authorization URL (SSO wired)
+      - governed gateway tools/list for server planka answers with the tenant token (agent tool surface)
+  compatibility:
+    axle: ">=0.0.0-dev"
+    kubernetes: ">=1.30.0"
+  profiles: [lite, standard, regulated]
+  channel: candidate

@@ -1,0 +1,15 @@
+# Mirrors `make lint`. Tool versions are pinned in ci/lint-versions.env.
+# `make lint` installs the tools into .tools/ on first run. Then:
+#   pre-commit install
+# The hook lints the whole tree, the same way CI does. It fails while
+# findings remain. The CI lint job fails on the same result.
+minimum_pre_commit_version: "3.5.0"
+repos:
+  - repo: local
+    hooks:
+      - id: lint
+        name: make lint
+        entry: make lint
+        language: system
+        pass_filenames: false
+        always_run: true

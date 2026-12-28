@@ -1,0 +1,218 @@
+# Tagged release (plan unit A6, PRD D4). A v* tag names the current release manifest:
+#   <dist>/releases:<tag> = the digest of <dist>/releases:main (or of the dispatch input `manifest`), so the KMS
+#   signature written by the publish workflows stays valid (nothing is re-signed here, and this workflow needs no
+#   cloud identity). The GitHub Release asset release.json is the public manifest, when one exists.
+# The manifest's commit must be the tagged commit or one of its ancestors: images and charts in it were built from
+# code the tag contains. Customers then run tools/release/import-release.sh <tag> <their registry>.
+#
+# The same run retags the fleet template digest recorded on the public manifest
+# (<dist>/charts/axle-fleet-template) and attaches that archive. The GitHub Release asset release.json is the
+# public manifest, not the private one.
+#
+# Requires AXLE_DIST_REGISTRY (empty fails loudly rather than silently skipping a tagged release).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing v* tag to (re)publish"
+        required: true
+        type: string
+      manifest:
+        description: "Release manifest version to name (default: the one tagged main)"
+        required: false
+        default: main
+        type: string
+      gcp_soaked:
+        description: "Confirm Brightwire GCP soak completed when GCP-specific paths changed"
+        required: false
+        default: false
+        type: boolean
+      break_glass_skip_testbed:
+        description: "Emergency bypass for testbed verification gate (audited)"
+        required: false
+        default: false
+        type: boolean
+      break_glass_reason:
+        description: "Required reason when break_glass_skip_testbed is true"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: axle-release-manifest
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      issues: read
+      packages: write
+    steps:
+      - name: require distribution registry
+        env:
+          DIST: ${{ vars.AXLE_DIST_REGISTRY }}
+        run: |
+          [ -n "$DIST" ] || { echo "::error::AXLE_DIST_REGISTRY is unset; refusing to skip release"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
+        with:
+          version: v0.22.1
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: 1.3.1
+      - name: resolve and check release manifest
+        id: manifest
+        env:
+          DIST: ${{ vars.AXLE_DIST_REGISTRY }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.manifest || 'main' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::tag must be vX.Y.Z[-pre], got $TAG"; exit 1; }
+          [[ "$SOURCE" =~ ^(main|0\.0\.0-dev\.[0-9]{14})$ ]] || { echo "::error::manifest must be main or 0.0.0-dev.<ts>, got $SOURCE"; exit 1; }
+          dist="${DIST%/}"
+          git rev-parse -q --verify "refs/tags/$TAG^{commit}" > /dev/null || { echo "::error::no tag $TAG"; exit 1; }
+          printf '%s' "$GH_TOKEN" | crane auth login "${dist%%/*}" -u "$GITHUB_ACTOR" --password-stdin
+          digest=$(crane digest "$dist/releases:$SOURCE")
+          work=$(mktemp -d); (cd "$work" && oras pull "$dist/releases@$digest" > /dev/null)
+          commit=$(jq -r .commit "$work/release.json")
+          git merge-base --is-ancestor "$commit" "refs/tags/$TAG" ||
+            { echo "::error::manifest $SOURCE was written at $commit, which $TAG does not contain; dispatch with an older manifest"; exit 1; }
+          cp "$work/release.json" "$RUNNER_TEMP/release.json"
+          printf '%s\n' "$digest" > "$RUNNER_TEMP/release.digest"
+          {
+            echo "digest=$digest"
+            echo "commit=$commit"
+            echo "version=$(jq -r .version "$work/release.json")"
+          } >> "$GITHUB_OUTPUT"
+      - name: verify testbed gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+          AXLE_TESTBED_ISSUE: ${{ vars.AXLE_TESTBED_ISSUE }}
+          AXLE_TESTBED_REPORTERS: ${{ vars.AXLE_TESTBED_REPORTERS }}
+          GCP_SOAKED: ${{ github.event_name == 'workflow_dispatch' && inputs.gcp_soaked || 'false' }}
+          BREAK_GLASS_SKIP_TESTBED: ${{ github.event_name == 'workflow_dispatch' && inputs.break_glass_skip_testbed || 'false' }}
+          BREAK_GLASS_REASON: ${{ github.event_name == 'workflow_dispatch' && inputs.break_glass_reason || '' }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/release_gate.py \
+            --manifest "$RUNNER_TEMP/release.json" \
+            --digest "$DIGEST" \
+            --tag "$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: name the manifest after the tag
+        env:
+          DIST: ${{ vars.AXLE_DIST_REGISTRY }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          SOURCE: ${{ github.event_name == 'workflow_dispatch' && inputs.manifest || 'main' }}
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+          VERSION: ${{ steps.manifest.outputs.version }}
+          COMMIT: ${{ steps.manifest.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dist="${DIST%/}"
+          printf '%s' "$GH_TOKEN" | crane auth login "${dist%%/*}" -u "$GITHUB_ACTOR" --password-stdin
+          crane tag "$dist/releases@$DIGEST" "$TAG"
+          echo "RELEASE $TAG = $dist/releases@$DIGEST (manifest $VERSION, commit $COMMIT)" | tee -a "$GITHUB_STEP_SUMMARY"
+          # The public package is separate so its visibility can change without publishing the private manifest.
+          # A tag cut before the first public-releases publish has nothing to name; that is not a failed release.
+          if err=$(crane digest "$dist/public-releases:$SOURCE" 2>&1 >/dev/null); then
+            public_digest=$(crane digest "$dist/public-releases:$SOURCE")
+            public_work=$(mktemp -d)
+            (cd "$public_work" && oras pull "$dist/public-releases@$public_digest" > /dev/null)
+            public_commit=$(jq -r .commit "$public_work/release.json")
+            git merge-base --is-ancestor "$public_commit" "refs/tags/$TAG" ||
+              { echo "::error::public manifest $SOURCE was written at $public_commit, which $TAG does not contain"; exit 1; }
+            crane tag "$dist/public-releases@$public_digest" "$TAG"
+            cp "$public_work/release.json" "$RUNNER_TEMP/public-release.json"
+            echo "PUBLIC_RELEASE $TAG = $dist/public-releases@$public_digest (commit $public_commit)" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif grep -qiE 'not found|NAME_UNKNOWN|MANIFEST_UNKNOWN|404' <<<"$err"; then
+            echo "no public manifest at $dist/public-releases:$SOURCE; private tag only" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::cannot read $dist/public-releases:$SOURCE: $err"; exit 1
+          fi
+      - name: GitHub Release asset
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
+              --notes "Release manifest: release.json is the public manifest when one was published (verify with keys/brightwire-release.pub; import with tools/release/import-release.sh --public)."
+          if [ -f "$RUNNER_TEMP/public-release.json" ]; then
+            stage=$(mktemp -d)
+            cp "$RUNNER_TEMP/public-release.json" "$stage/release.json"
+            gh release upload "$TAG" "$stage/release.json" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release upload "$TAG" "$RUNNER_TEMP/release.json" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
+      # Fleet template (plan unit A16): packed from the public manifest when that file exists, so the archive
+      # pins do not name a tenant pack. This job does not rewrite the already-signed manifest. It attaches a
+      # fragment for a later merge. publish-charts.yml records fleetTemplate on the signed manifest.
+      - name: fleet template artifact
+        env:
+          DIST: ${{ vars.AXLE_DIST_REGISTRY }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dist="${DIST%/}"
+          git checkout -q --detach "refs/tags/$TAG"
+          pins="$RUNNER_TEMP/release.json"
+          if [ -f "$RUNNER_TEMP/public-release.json" ]; then
+            pins="$RUNNER_TEMP/public-release.json"
+          fi
+          line=$(python3 tools/fleet/pack-template.py "$TAG" "$RUNNER_TEMP/fleet-template" --release-json "$pins")
+          tgz="$RUNNER_TEMP/fleet-template/axle-fleet-template-$TAG.tgz"
+          sha_file="$RUNNER_TEMP/fleet-template/axle-fleet-template-$TAG.tgz.sha256"
+          (cd "$RUNNER_TEMP/fleet-template" && sha256sum "axle-fleet-template-$TAG.tgz" > "$sha_file")
+          (cd "$RUNNER_TEMP/fleet-template" && oras push "$dist/charts/axle-fleet-template:$TAG" \
+            --artifact-type application/vnd.axle.fleet-template.v1 \
+            "axle-fleet-template-$TAG.tgz:application/vnd.axle.fleet-template.layer.v1.tar+gzip" > /dev/null)
+          digest=$(oras manifest fetch --descriptor "$dist/charts/axle-fleet-template:$TAG" | jq -r .digest)
+          python3 .github/scripts/release_manifest.py fleet-template \
+            --digest "$digest" --registry "$dist" --version "$TAG" --commit "$(git rev-parse HEAD)" \
+            > "$RUNNER_TEMP/fleet-template-fragment.json"
+          gh release upload "$TAG" "$tgz" "$sha_file" "$RUNNER_TEMP/fleet-template-fragment.json" --repo "$GITHUB_REPOSITORY" --clobber
+          echo "FLEET_TEMPLATE $dist/charts/axle-fleet-template:$TAG@$digest (archive ${line#* }; not in the signed manifest until a publish merges the fragment)" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Plan unit A7: post the tagged release manifest to hub intake (workflow-tag) with this run's OIDC token.
+      - name: release intake
+        if: vars.AXLE_RELEASES_INTAKE_URL != '' || vars.AXLE_RELEASES_INTAKE_URLS != ''
+        env:
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          AXLE_RELEASES_INTAKE_URL: ${{ vars.AXLE_RELEASES_INTAKE_URL }}
+          AXLE_RELEASES_INTAKE_URLS: ${{ vars.AXLE_RELEASES_INTAKE_URLS }}
+          AXLE_RELEASES_AUDIENCE: ${{ vars.AXLE_RELEASES_AUDIENCE }}
+        run: |
+          set -euo pipefail
+          jq \
+            --arg ver "$TAG" \
+            --arg sha "$GITHUB_SHA" \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg ref "$GITHUB_REF" \
+            --arg wf "$GITHUB_WORKFLOW_REF" \
+            --arg runId "$GITHUB_RUN_ID" \
+            --arg runAttempt "$GITHUB_RUN_ATTEMPT" \
+            --arg runUrl "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            '.version = $ver | .commit = $sha | .source = {repository: $repo, ref: $ref, workflow: $wf, runId: $runId, runAttempt: $runAttempt, runUrl: $runUrl}' \
+            "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/release-tag-intake.json"
+          AXLE_RELEASE_DIGEST="$(tr -d '[:space:]' < "$RUNNER_TEMP/release.digest")" \
+            bash .github/scripts/release_intake.sh "$RUNNER_TEMP/release-tag-intake.json"

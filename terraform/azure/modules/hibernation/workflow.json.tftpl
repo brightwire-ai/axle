@@ -1,0 +1,1066 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "pauseTargets": {
+      "type": "Array",
+      "defaultValue": ${pause_targets_json}
+    },
+    "resumeTargets": {
+      "type": "Array",
+      "defaultValue": ${resume_targets_json}
+    },
+    "databaseTargets": {
+      "type": "Array",
+      "defaultValue": ${database_targets_json}
+    },
+    "aksId": {
+      "type": "String",
+      "defaultValue": "${aks_id}"
+    },
+    "resumeWaitMinutes": {
+      "type": "Int",
+      "defaultValue": ${resume_wait_minutes}
+    },
+    "verifyTimeoutMinutes": {
+      "type": "Int",
+      "defaultValue": ${verify_timeout_minutes}
+    },
+    "blobUrl": {
+      "type": "String",
+      "defaultValue": "${blob_url}"
+    },
+    "runnerIdentityId": {
+      "type": "String",
+      "defaultValue": "${runner_identity_id}"
+    }
+  },
+  "triggers": {
+    "request": {
+      "type": "Request",
+      "kind": "Http",
+      "inputs": {
+        "schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "operation": { "type": "string" },
+            "planId": { "type": "string" },
+            "planHash": { "type": "string" }
+          },
+          "required": ["operation", "planId", "planHash"]
+        }
+      },
+      "operationOptions": "EnableSchemaValidation",
+      "correlation": {
+        "clientTrackingId": "@{concat(triggerBody()?['planHash'], '-', triggerBody()?['operation'])}"
+      },
+      "runtimeConfiguration": {
+        "concurrency": { "runs": 1 }
+      }
+    }
+  },
+  "actions": {
+    "init": {
+      "type": "InitializeVariable",
+      "inputs": {
+        "variables": [
+          { "name": "members", "type": "array", "value": [] },
+          { "name": "pending", "type": "array", "value": [] },
+          { "name": "dbChanged", "type": "boolean", "value": false },
+          { "name": "clusterOk", "type": "boolean", "value": false },
+          { "name": "acceptedCall", "type": "boolean", "value": false },
+          { "name": "itemState", "type": "string", "value": "" },
+          { "name": "desiredState", "type": "string", "value": "" },
+          { "name": "clusterState", "type": "string", "value": "" },
+          { "name": "foundOp", "type": "string", "value": "" },
+          { "name": "pageUrl", "type": "string", "value": "" },
+          { "name": "pages", "type": "integer", "value": 0 },
+          { "name": "pollState", "type": "string", "value": "" },
+          { "name": "polls", "type": "integer", "value": 0 },
+          { "name": "startedAt", "type": "string", "value": "@utcNow()" }
+        ]
+      },
+      "runAfter": {}
+    },
+    "known_operation": {
+      "type": "If",
+      "expression": "@or(equals(triggerBody()?['operation'], 'pause'), equals(triggerBody()?['operation'], 'resume'), equals(triggerBody()?['operation'], 'keep-paused'))",
+      "actions": {
+        "operation_ok": {
+          "type": "Compose",
+          "inputs": "@triggerBody()?['operation']"
+        }
+      },
+      "else": {
+        "actions": {
+          "reject": {
+            "type": "Response",
+            "operationOptions": "Asynchronous",
+            "kind": "Http",
+            "inputs": {
+              "statusCode": 400,
+              "headers": { "Content-Type": "application/json" },
+              "body": {
+                "outcome": "failed",
+                "error": "operation must be pause, resume, or keep-paused"
+              }
+            }
+          },
+          "reject_stop": {
+            "type": "Terminate",
+            "inputs": {
+              "runStatus": "Failed",
+              "runError": {
+                "code": "InvalidOperation",
+                "message": "operation must be pause, resume, or keep-paused"
+              }
+            },
+            "runAfter": { "reject": ["Succeeded"] }
+          }
+        }
+      },
+      "runAfter": { "init": ["Succeeded"] }
+    },
+    "find_prior": {
+      "type": "Http",
+      "inputs": {
+        "method": "GET",
+        "uri": "https://management.azure.com@{workflow()['id']}/runs",
+        "queries": {
+          "api-version": "2016-06-01",
+          "$top": "100",
+          "$filter": "ClientTrackingId eq '@{concat(triggerBody()?['planHash'], '-', triggerBody()?['operation'])}'"
+        },
+        "authentication": {
+          "type": "ManagedServiceIdentity",
+          "audience": "https://management.azure.com",
+          "identity": "@parameters('runnerIdentityId')"
+        }
+      },
+      "runAfter": { "known_operation": ["Succeeded"] }
+    },
+    "prior_list": {
+      "type": "Query",
+      "inputs": {
+        "from": "@coalesce(body('find_prior')?['value'], json('[]'))",
+        "where": "@and(not(equals(item()?['name'], workflow()?['run']?['name'])), not(equals(item()?['properties']?['status'], 'Waiting')))"
+      },
+      "runAfter": { "find_prior": ["Succeeded"] }
+    },
+    "has_prior": {
+      "type": "If",
+      "expression": "@greater(length(body('prior_list')), 0)",
+      "actions": {
+        "read_prior_result": {
+          "type": "Http",
+          "inputs": {
+            "method": "GET",
+            "uri": "@{concat('https://management.azure.com', workflow()['id'], '/runs/', last(body('prior_list'))?['name'], '/actions/result?api-version=2016-06-01')}",
+            "authentication": {
+              "type": "ManagedServiceIdentity",
+              "audience": "https://management.azure.com",
+              "identity": "@parameters('runnerIdentityId')"
+            },
+            "retryPolicy": { "type": "none" }
+          }
+        },
+        "prior_ok": {
+          "type": "If",
+          "expression": "@equals(actions('read_prior_result')?['status'], 'Succeeded')",
+          "actions": {
+            "read_prior_record": {
+              "type": "Http",
+              "inputs": {
+                "method": "GET",
+                "uri": "@body('read_prior_result')?['properties']?['outputsLink']?['uri']"
+              }
+            },
+            "return_saved": {
+              "type": "Response",
+              "operationOptions": "Asynchronous",
+              "kind": "Http",
+              "inputs": {
+                "statusCode": 200,
+                "headers": { "Content-Type": "application/json" },
+                "body": "@json(string(body('read_prior_record')))"
+              },
+              "runAfter": { "read_prior_record": ["Succeeded"] }
+            }
+          },
+          "else": {
+            "actions": {
+              "return_missing": {
+                "type": "Response",
+                "operationOptions": "Asynchronous",
+                "kind": "Http",
+                "inputs": {
+                  "statusCode": 200,
+                  "headers": { "Content-Type": "application/json" },
+                  "body": {
+                    "planId": "@triggerBody()?['planId']",
+                    "planHash": "@triggerBody()?['planHash']",
+                    "operation": "@triggerBody()?['operation']",
+                    "outcome": "unknown",
+                    "detail": "an earlier run with this plan hash has no result record",
+                    "priorRun": "@last(body('prior_list'))?['name']",
+                    "members": [],
+                    "resultBlob": { "written": false, "skipped": true }
+                  }
+                }
+              }
+            }
+          },
+          "runAfter": { "read_prior_result": ["Succeeded", "Failed", "TimedOut"] }
+        },
+        "stop_after_prior": {
+          "type": "Terminate",
+          "inputs": { "runStatus": "Cancelled" },
+          "runAfter": { "prior_ok": ["Succeeded"] }
+        }
+      },
+      "else": {
+        "actions": {
+          "no_prior": {
+            "type": "Compose",
+            "inputs": false
+          }
+        }
+      },
+      "runAfter": { "prior_list": ["Succeeded"] }
+    },
+    "accepted": {
+      "type": "Response",
+      "operationOptions": "Asynchronous",
+      "kind": "Http",
+      "inputs": {
+        "statusCode": 200,
+        "headers": { "Content-Type": "application/json" },
+        "body": {
+          "planId": "@triggerBody()?['planId']",
+          "planHash": "@triggerBody()?['planHash']",
+          "operation": "@triggerBody()?['operation']",
+          "runName": "@workflow()?['run']?['name']",
+          "outcome": "accepted"
+        }
+      },
+      "runAfter": { "has_prior": ["Succeeded"] }
+    },
+    "route": {
+      "type": "If",
+      "expression": "@equals(triggerBody()?['operation'], 'keep-paused')",
+      "actions": {
+        "keep_set_page": {
+          "type": "SetVariable",
+          "inputs": {
+            "name": "pageUrl",
+            "value": "@{concat('https://management.azure.com', workflow()['id'], '/runs?api-version=2016-06-01&$filter=Status%20eq%20''Succeeded''&$top=50')}"
+          }
+        },
+        "keep_scan": {
+          "type": "Until",
+          "expression": "@or(not(equals(variables('foundOp'), '')), equals(variables('pageUrl'), ''), greater(variables('pages'), 8))",
+          "limit": { "count": 8, "timeout": "PT15M" },
+          "actions": {
+            "keep_page": {
+              "type": "Http",
+              "inputs": {
+                "method": "GET",
+                "uri": "@variables('pageUrl')",
+                "authentication": {
+                  "type": "ManagedServiceIdentity",
+                  "audience": "https://management.azure.com",
+                  "identity": "@parameters('runnerIdentityId')"
+                }
+              }
+            },
+            "keep_matches": {
+              "type": "Query",
+              "inputs": {
+                "from": "@coalesce(body('keep_page')?['value'], json('[]'))",
+                "where": "@or(endsWith(coalesce(item()?['properties']?['correlation']?['clientTrackingId'], ''), '-pause'), endsWith(coalesce(item()?['properties']?['correlation']?['clientTrackingId'], ''), '-resume'))"
+              },
+              "runAfter": { "keep_page": ["Succeeded"] }
+            },
+            "keep_hit": {
+              "type": "Compose",
+              "inputs": "@coalesce(first(body('keep_matches'))?['properties']?['correlation']?['clientTrackingId'], '')",
+              "runAfter": { "keep_matches": ["Succeeded"] }
+            },
+            "keep_set_found": {
+              "type": "SetVariable",
+              "inputs": {
+                "name": "foundOp",
+                "value": "@if(endsWith(outputs('keep_hit'), '-resume'), 'resume', if(endsWith(outputs('keep_hit'), '-pause'), 'pause', ''))"
+              },
+              "runAfter": { "keep_hit": ["Succeeded"] }
+            },
+            "keep_set_next": {
+              "type": "SetVariable",
+              "inputs": {
+                "name": "pageUrl",
+                "value": "@if(equals(variables('foundOp'), ''), coalesce(body('keep_page')?['nextLink'], ''), '')"
+              },
+              "runAfter": { "keep_set_found": ["Succeeded"] }
+            },
+            "keep_count": {
+              "type": "IncrementVariable",
+              "inputs": { "name": "pages", "value": 1 },
+              "runAfter": { "keep_set_next": ["Succeeded"] }
+            }
+          },
+          "runAfter": { "keep_set_page": ["Succeeded"] }
+        },
+        "keep_read_cluster": {
+          "type": "Http",
+          "inputs": {
+            "method": "GET",
+            "uri": "@{concat('https://management.azure.com', parameters('aksId'), '?api-version=2024-01-01')}",
+            "authentication": {
+              "type": "ManagedServiceIdentity",
+              "audience": "https://management.azure.com",
+              "identity": "@parameters('runnerIdentityId')"
+            },
+            "retryPolicy": { "type": "none" }
+          },
+          "runAfter": { "keep_scan": ["Succeeded", "Failed", "TimedOut"] }
+        },
+        "keep_set_cluster": {
+          "type": "SetVariable",
+          "inputs": {
+            "name": "clusterState",
+            "value": "@if(equals(actions('keep_read_cluster')?['status'], 'Succeeded'), coalesce(body('keep_read_cluster')?['properties']?['powerState']?['code'], ''), 'Unknown')"
+          },
+          "runAfter": { "keep_read_cluster": ["Succeeded", "Failed", "TimedOut"] }
+        },
+        "keep_cluster_gate": {
+          "type": "If",
+          "expression": "@not(equals(variables('clusterState'), 'Stopped'))",
+          "actions": {
+            "keep_skip_running": {
+              "type": "Foreach",
+              "foreach": "@parameters('pauseTargets')",
+              "runtimeConfiguration": { "concurrency": { "repetitions": 1 } },
+              "actions": {
+                "keep_note_running": {
+                  "type": "AppendToArrayVariable",
+                  "inputs": {
+                    "name": "members",
+                    "value": {
+                      "resourceId": "@{item()['id']}",
+                      "operation": "none",
+                      "statusCode": 0,
+                      "state": "@if(equals(item()['boundary'], 'aks'), variables('clusterState'), '')",
+                      "verified": false,
+                      "outcome": "skipped",
+                      "detail": "cluster is running; keep-paused does nothing"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "actions": {
+              "keep_pause_gate": {
+                "type": "If",
+                "expression": "@equals(variables('foundOp'), 'pause')",
+                "actions": {
+                  "keep_note_cluster": {
+                    "type": "AppendToArrayVariable",
+                    "inputs": {
+                      "name": "members",
+                      "value": {
+                        "resourceId": "@parameters('aksId')",
+                        "operation": "none",
+                        "statusCode": "@coalesce(actions('keep_read_cluster')?['outputs']?['statusCode'], 0)",
+                        "state": "@variables('clusterState')",
+                        "verified": true,
+                        "outcome": "already-stopped",
+                        "detail": ""
+                      }
+                    }
+                  },
+                  "keep_databases": {
+                    "type": "Foreach",
+                    "foreach": "@parameters('databaseTargets')",
+                    "runtimeConfiguration": { "concurrency": { "repetitions": 1 } },
+                    "actions": {
+                      "keep_db_read": {
+                        "type": "Http",
+                        "inputs": {
+                          "method": "GET",
+                          "uri": "@{concat('https://management.azure.com', item()['id'], '?api-version=', item()['api'])}",
+                          "authentication": {
+                            "type": "ManagedServiceIdentity",
+                            "audience": "https://management.azure.com",
+                            "identity": "@parameters('runnerIdentityId')"
+                          },
+                          "retryPolicy": { "type": "none" }
+                        }
+                      },
+                      "keep_db_branch": {
+                        "type": "If",
+                        "expression": "@not(equals(actions('keep_db_read')?['status'], 'Succeeded'))",
+                        "actions": {
+                          "keep_note_db_read_failed": {
+                            "type": "AppendToArrayVariable",
+                            "inputs": {
+                              "name": "members",
+                              "value": {
+                                "resourceId": "@{item()['id']}",
+                                "operation": "none",
+                                "statusCode": "@coalesce(actions('keep_db_read')?['outputs']?['statusCode'], 0)",
+                                "state": "",
+                                "verified": false,
+                                "outcome": "failed",
+                                "detail": "could not read the member"
+                              }
+                            }
+                          }
+                        },
+                        "else": {
+                          "actions": {
+                            "keep_db_set_state": {
+                              "type": "SetVariable",
+                              "inputs": {
+                                "name": "itemState",
+                                "value": "@coalesce(body('keep_db_read')?['properties']?['state'], '')"
+                              }
+                            },
+                            "keep_db_decide": {
+                              "type": "If",
+                              "expression": "@equals(variables('itemState'), 'Stopped')",
+                              "actions": {
+                                "keep_note_db_already": {
+                                  "type": "AppendToArrayVariable",
+                                  "inputs": {
+                                    "name": "members",
+                                    "value": {
+                                      "resourceId": "@{item()['id']}",
+                                      "operation": "none",
+                                      "statusCode": "@coalesce(actions('keep_db_read')?['outputs']?['statusCode'], 0)",
+                                      "state": "@variables('itemState')",
+                                      "verified": true,
+                                      "outcome": "already-stopped",
+                                      "detail": ""
+                                    }
+                                  }
+                                }
+                              },
+                              "else": {
+                                "actions": {
+                                  "keep_call": {
+                                    "type": "Http",
+                                    "inputs": {
+                                      "method": "POST",
+                                      "uri": "@{concat('https://management.azure.com', item()['id'], '/stop?api-version=', item()['api'])}",
+                                      "authentication": {
+                                        "type": "ManagedServiceIdentity",
+                                        "audience": "https://management.azure.com",
+                                        "identity": "@parameters('runnerIdentityId')"
+                                      },
+                                      "retryPolicy": { "type": "none" }
+                                    },
+                                    "operationOptions": "DisableAsyncPattern"
+                                  },
+                                  "keep_call_branch": {
+                                    "type": "If",
+                                    "expression": "@or(equals(coalesce(actions('keep_call')?['outputs']?['statusCode'], 0), 200), equals(coalesce(actions('keep_call')?['outputs']?['statusCode'], 0), 202))",
+                                    "actions": {
+                                      "keep_set_accepted": {
+                                        "type": "SetVariable",
+                                        "inputs": { "name": "acceptedCall", "value": true }
+                                      },
+                                      "keep_queue": {
+                                        "type": "AppendToArrayVariable",
+                                        "inputs": {
+                                          "name": "pending",
+                                          "value": {
+                                            "resourceId": "@{item()['id']}",
+                                            "api": "@{item()['api']}",
+                                            "stateKind": "@{item()['stateKind']}",
+                                            "desired": "Stopped",
+                                            "operation": "@{item()['stop']}",
+                                            "statusCode": "@coalesce(actions('keep_call')?['outputs']?['statusCode'], 0)"
+                                          }
+                                        },
+                                        "runAfter": { "keep_set_accepted": ["Succeeded"] }
+                                      }
+                                    },
+                                    "else": {
+                                      "actions": {
+                                        "keep_note_db_rejected": {
+                                          "type": "AppendToArrayVariable",
+                                          "inputs": {
+                                            "name": "members",
+                                            "value": {
+                                              "resourceId": "@{item()['id']}",
+                                              "operation": "@{item()['stop']}",
+                                              "statusCode": "@coalesce(actions('keep_call')?['outputs']?['statusCode'], 0)",
+                                              "state": "@variables('itemState')",
+                                              "verified": false,
+                                              "outcome": "failed",
+                                              "detail": "stop/start was rejected"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    },
+                                    "runAfter": { "keep_call": ["Succeeded", "Failed", "TimedOut"] }
+                                  }
+                                }
+                              },
+                              "runAfter": { "keep_db_set_state": ["Succeeded"] }
+                            }
+                          }
+                        },
+                        "runAfter": { "keep_db_read": ["Succeeded", "Failed", "TimedOut"] }
+                      }
+                    },
+                    "runAfter": { "keep_note_cluster": ["Succeeded"] }
+                  }
+                },
+                "else": {
+                  "actions": {
+                    "keep_skip_idle": {
+                      "type": "Foreach",
+                      "foreach": "@parameters('pauseTargets')",
+                      "runtimeConfiguration": { "concurrency": { "repetitions": 1 } },
+                      "actions": {
+                        "keep_note_idle": {
+                          "type": "AppendToArrayVariable",
+                          "inputs": {
+                            "name": "members",
+                            "value": {
+                              "resourceId": "@{item()['id']}",
+                              "operation": "none",
+                              "statusCode": 0,
+                              "state": "@if(equals(item()['boundary'], 'aks'), variables('clusterState'), '')",
+                              "verified": false,
+                              "outcome": "skipped",
+                              "detail": "pause is not in force"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "runAfter": { "keep_set_cluster": ["Succeeded"] }
+        }
+      },
+      "else": {
+        "actions": {
+          "pick_targets": {
+            "type": "Compose",
+            "inputs": "@if(equals(triggerBody()?['operation'], 'resume'), parameters('resumeTargets'), parameters('pauseTargets'))"
+          },
+          "work": {
+            "type": "Foreach",
+            "foreach": "@outputs('pick_targets')",
+            "runtimeConfiguration": { "concurrency": { "repetitions": 1 } },
+            "actions": {
+              "skip_db": {
+                "type": "If",
+                "expression": "@and(equals(triggerBody()?['operation'], 'pause'), equals(item()?['boundary'], 'db'), not(variables('clusterOk')))",
+                "actions": {
+                  "note_skipped_db": {
+                    "type": "AppendToArrayVariable",
+                    "inputs": {
+                      "name": "members",
+                      "value": {
+                        "resourceId": "@{item()['id']}",
+                        "operation": "none",
+                        "statusCode": 0,
+                        "state": "",
+                        "verified": false,
+                        "outcome": "skipped",
+                        "detail": "cluster did not stop"
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "actions": {
+                    "wait_before": {
+                      "type": "If",
+                      "expression": "@and(equals(triggerBody()?['operation'], 'resume'), equals(item()?['boundary'], 'aks'), equals(variables('dbChanged'), true))",
+                      "actions": {
+                        "resume_delay": {
+                          "type": "Wait",
+                          "inputs": { "interval": { "count": ${resume_wait_minutes}, "unit": "Minute" } }
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "no_resume_delay": { "type": "Compose", "inputs": "skip" }
+                        }
+                      }
+                    },
+                    "read_item": {
+                      "type": "Http",
+                      "inputs": {
+                        "method": "GET",
+                        "uri": "@{concat('https://management.azure.com', item()['id'], '?api-version=', item()['api'])}",
+                        "authentication": {
+                          "type": "ManagedServiceIdentity",
+                          "audience": "https://management.azure.com",
+                          "identity": "@parameters('runnerIdentityId')"
+                        },
+                        "retryPolicy": { "type": "none" }
+                      },
+                      "runAfter": { "wait_before": ["Succeeded"] }
+                    },
+                    "read_branch": {
+                      "type": "If",
+                      "expression": "@not(equals(actions('read_item')?['status'], 'Succeeded'))",
+                      "actions": {
+                        "note_read_failed": {
+                          "type": "AppendToArrayVariable",
+                          "inputs": {
+                            "name": "members",
+                            "value": {
+                              "resourceId": "@{item()['id']}",
+                              "operation": "none",
+                              "statusCode": "@coalesce(actions('read_item')?['outputs']?['statusCode'], 0)",
+                              "state": "",
+                              "verified": false,
+                              "outcome": "failed",
+                              "detail": "could not read the member"
+                            }
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "set_state": {
+                            "type": "SetVariable",
+                            "inputs": {
+                              "name": "itemState",
+                              "value": "@if(equals(item()['stateKind'], 'power'), coalesce(body('read_item')?['properties']?['powerState']?['code'], ''), coalesce(body('read_item')?['properties']?['state'], ''))"
+                            }
+                          },
+                          "set_desired": {
+                            "type": "SetVariable",
+                            "inputs": {
+                              "name": "desiredState",
+                              "value": "@if(equals(triggerBody()?['operation'], 'resume'), item()['running'], item()['stopped'])"
+                            },
+                            "runAfter": { "set_state": ["Succeeded"] }
+                          },
+                          "decide": {
+                            "type": "If",
+                            "expression": "@equals(variables('itemState'), variables('desiredState'))",
+                            "actions": {
+                              "note_already": {
+                                "type": "AppendToArrayVariable",
+                                "inputs": {
+                                  "name": "members",
+                                  "value": {
+                                    "resourceId": "@{item()['id']}",
+                                    "operation": "none",
+                                    "statusCode": "@coalesce(actions('read_item')?['outputs']?['statusCode'], 0)",
+                                    "state": "@variables('itemState')",
+                                    "verified": true,
+                                    "outcome": "@if(equals(triggerBody()?['operation'], 'resume'), 'already-running', 'already-stopped')",
+                                    "detail": ""
+                                  }
+                                }
+                              },
+                              "mark_cluster_already": {
+                                "type": "If",
+                                "expression": "@and(equals(triggerBody()?['operation'], 'pause'), equals(item()?['boundary'], 'aks'))",
+                                "actions": {
+                                  "set_cluster_ok_already": {
+                                    "type": "SetVariable",
+                                    "inputs": { "name": "clusterOk", "value": true }
+                                  }
+                                },
+                                "else": {
+                                  "actions": {
+                                    "cluster_ok_not_needed": { "type": "Compose", "inputs": "skip" }
+                                  }
+                                },
+                                "runAfter": { "note_already": ["Succeeded"] }
+                              }
+                            },
+                            "else": {
+                              "actions": {
+                                "call_arm": {
+                                  "type": "Http",
+                                  "inputs": {
+                                    "method": "POST",
+                                    "uri": "@{concat('https://management.azure.com', item()['id'], if(equals(triggerBody()?['operation'], 'resume'), '/start', '/stop'), '?api-version=', item()['api'])}",
+                                    "authentication": {
+                                      "type": "ManagedServiceIdentity",
+                                      "audience": "https://management.azure.com",
+                                      "identity": "@parameters('runnerIdentityId')"
+                                    },
+                                    "retryPolicy": { "type": "none" }
+                                  },
+                                  "operationOptions": "DisableAsyncPattern"
+                                },
+                                "taken": {
+                                  "type": "If",
+                                  "expression": "@or(equals(coalesce(actions('call_arm')?['outputs']?['statusCode'], 0), 200), equals(coalesce(actions('call_arm')?['outputs']?['statusCode'], 0), 202))",
+                                  "actions": {
+                                    "set_accepted": {
+                                      "type": "SetVariable",
+                                      "inputs": { "name": "acceptedCall", "value": true }
+                                    },
+                                    "mark_db": {
+                                      "type": "If",
+                                      "expression": "@and(equals(triggerBody()?['operation'], 'resume'), equals(item()?['boundary'], 'db'))",
+                                      "actions": {
+                                        "set_db_changed": {
+                                          "type": "SetVariable",
+                                          "inputs": { "name": "dbChanged", "value": true }
+                                        }
+                                      },
+                                      "else": {
+                                        "actions": {
+                                          "db_not_changed": { "type": "Compose", "inputs": "skip" }
+                                        }
+                                      },
+                                      "runAfter": { "set_accepted": ["Succeeded"] }
+                                    },
+                                    "after_call": {
+                                      "type": "If",
+                                      "expression": "@and(equals(triggerBody()?['operation'], 'pause'), equals(item()?['boundary'], 'aks'))",
+                                      "actions": {
+                                        "aks_reset_state": {
+                                          "type": "SetVariable",
+                                          "inputs": { "name": "pollState", "value": "" }
+                                        },
+                                        "aks_reset_polls": {
+                                          "type": "SetVariable",
+                                          "inputs": { "name": "polls", "value": 0 },
+                                          "runAfter": { "aks_reset_state": ["Succeeded"] }
+                                        },
+                                        "aks_poll": {
+                                          "type": "Until",
+                                          "expression": "@or(equals(variables('pollState'), 'Stopped'), greaterOrEquals(variables('polls'), parameters('verifyTimeoutMinutes')))",
+                                          "limit": { "count": ${verify_timeout_minutes + 2}, "timeout": "PT${verify_timeout_minutes + 15}M" },
+                                          "actions": {
+                                            "aks_poll_delay": {
+                                              "type": "Wait",
+                                              "inputs": { "interval": { "count": 60, "unit": "Second" } }
+                                            },
+                                            "aks_poll_get": {
+                                              "type": "Http",
+                                              "inputs": {
+                                                "method": "GET",
+                                                "uri": "@{concat('https://management.azure.com', item()['id'], '?api-version=', item()['api'])}",
+                                                "authentication": {
+                                                  "type": "ManagedServiceIdentity",
+                                                  "audience": "https://management.azure.com",
+                                                  "identity": "@parameters('runnerIdentityId')"
+                                                },
+                                                "retryPolicy": { "type": "none" }
+                                              },
+                                              "runAfter": { "aks_poll_delay": ["Succeeded"] }
+                                            },
+                                            "aks_poll_state": {
+                                              "type": "SetVariable",
+                                              "inputs": {
+                                                "name": "pollState",
+                                                "value": "@if(equals(actions('aks_poll_get')?['status'], 'Succeeded'), coalesce(body('aks_poll_get')?['properties']?['powerState']?['code'], ''), '')"
+                                              },
+                                              "runAfter": { "aks_poll_get": ["Succeeded", "Failed", "TimedOut"] }
+                                            },
+                                            "aks_poll_count": {
+                                              "type": "IncrementVariable",
+                                              "inputs": { "name": "polls", "value": 1 },
+                                              "runAfter": { "aks_poll_state": ["Succeeded"] }
+                                            }
+                                          },
+                                          "runAfter": { "aks_reset_polls": ["Succeeded"] }
+                                        },
+                                        "aks_done": {
+                                          "type": "If",
+                                          "expression": "@equals(variables('pollState'), 'Stopped')",
+                                          "actions": {
+                                            "set_cluster_ok": {
+                                              "type": "SetVariable",
+                                              "inputs": { "name": "clusterOk", "value": true }
+                                            },
+                                            "note_aks_ok": {
+                                              "type": "AppendToArrayVariable",
+                                              "inputs": {
+                                                "name": "members",
+                                                "value": {
+                                                  "resourceId": "@{item()['id']}",
+                                                  "operation": "@{item()['stop']}",
+                                                  "statusCode": "@coalesce(actions('call_arm')?['outputs']?['statusCode'], 0)",
+                                                  "state": "@variables('pollState')",
+                                                  "verified": true,
+                                                  "outcome": "succeeded",
+                                                  "detail": ""
+                                                }
+                                              },
+                                              "runAfter": { "set_cluster_ok": ["Succeeded"] }
+                                            }
+                                          },
+                                          "else": {
+                                            "actions": {
+                                              "note_aks_late": {
+                                                "type": "AppendToArrayVariable",
+                                                "inputs": {
+                                                  "name": "members",
+                                                  "value": {
+                                                    "resourceId": "@{item()['id']}",
+                                                    "operation": "@{item()['stop']}",
+                                                    "statusCode": "@coalesce(actions('call_arm')?['outputs']?['statusCode'], 0)",
+                                                    "state": "@variables('pollState')",
+                                                    "verified": false,
+                                                    "outcome": "failed",
+                                                    "detail": "@concat('did not reach Stopped in ', string(parameters('verifyTimeoutMinutes')), ' minutes')"
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          },
+                                          "runAfter": { "aks_poll": ["Succeeded", "Failed", "TimedOut"] }
+                                        }
+                                      },
+                                      "else": {
+                                        "actions": {
+                                          "queue_pending": {
+                                            "type": "AppendToArrayVariable",
+                                            "inputs": {
+                                              "name": "pending",
+                                              "value": {
+                                                "resourceId": "@{item()['id']}",
+                                                "api": "@{item()['api']}",
+                                                "stateKind": "@{item()['stateKind']}",
+                                                "desired": "@variables('desiredState')",
+                                                "operation": "@if(equals(triggerBody()?['operation'], 'resume'), item()['start'], item()['stop'])",
+                                                "statusCode": "@coalesce(actions('call_arm')?['outputs']?['statusCode'], 0)"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "runAfter": { "mark_db": ["Succeeded"] }
+                                    }
+                                  },
+                                  "else": {
+                                    "actions": {
+                                      "note_rejected": {
+                                        "type": "AppendToArrayVariable",
+                                        "inputs": {
+                                          "name": "members",
+                                          "value": {
+                                            "resourceId": "@{item()['id']}",
+                                            "operation": "@if(equals(triggerBody()?['operation'], 'resume'), item()['start'], item()['stop'])",
+                                            "statusCode": "@coalesce(actions('call_arm')?['outputs']?['statusCode'], 0)",
+                                            "state": "@variables('itemState')",
+                                            "verified": false,
+                                            "outcome": "failed",
+                                            "detail": "stop/start was rejected"
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  "runAfter": { "call_arm": ["Succeeded", "Failed", "TimedOut"] }
+                                }
+                              }
+                            },
+                            "runAfter": { "set_desired": ["Succeeded"] }
+                          }
+                        }
+                      },
+                      "runAfter": { "read_item": ["Succeeded", "Failed", "TimedOut"] }
+                    }
+                  }
+                }
+              }
+            },
+            "runAfter": { "pick_targets": ["Succeeded"] }
+          }
+        }
+      },
+      "runAfter": { "accepted": ["Succeeded"] }
+    },
+    "verify": {
+      "type": "Foreach",
+      "foreach": "@variables('pending')",
+      "runtimeConfiguration": { "concurrency": { "repetitions": 1 } },
+      "actions": {
+        "verify_reset_state": {
+          "type": "SetVariable",
+          "inputs": { "name": "pollState", "value": "" }
+        },
+        "verify_reset_polls": {
+          "type": "SetVariable",
+          "inputs": { "name": "polls", "value": 0 },
+          "runAfter": { "verify_reset_state": ["Succeeded"] }
+        },
+        "verify_poll": {
+          "type": "Until",
+          "expression": "@or(equals(variables('pollState'), item()['desired']), greaterOrEquals(variables('polls'), parameters('verifyTimeoutMinutes')))",
+          "limit": { "count": ${verify_timeout_minutes + 2}, "timeout": "PT${verify_timeout_minutes + 15}M" },
+          "actions": {
+            "verify_delay": {
+              "type": "Wait",
+              "inputs": { "interval": { "count": 60, "unit": "Second" } }
+            },
+            "verify_get": {
+              "type": "Http",
+              "inputs": {
+                "method": "GET",
+                "uri": "@{concat('https://management.azure.com', item()['resourceId'], '?api-version=', item()['api'])}",
+                "authentication": {
+                  "type": "ManagedServiceIdentity",
+                  "audience": "https://management.azure.com",
+                  "identity": "@parameters('runnerIdentityId')"
+                },
+                "retryPolicy": { "type": "none" }
+              },
+              "runAfter": { "verify_delay": ["Succeeded"] }
+            },
+            "verify_state": {
+              "type": "SetVariable",
+              "inputs": {
+                "name": "pollState",
+                "value": "@if(equals(actions('verify_get')?['status'], 'Succeeded'), if(equals(item()['stateKind'], 'power'), coalesce(body('verify_get')?['properties']?['powerState']?['code'], ''), coalesce(body('verify_get')?['properties']?['state'], '')), '')"
+              },
+              "runAfter": { "verify_get": ["Succeeded", "Failed", "TimedOut"] }
+            },
+            "verify_count": {
+              "type": "IncrementVariable",
+              "inputs": { "name": "polls", "value": 1 },
+              "runAfter": { "verify_state": ["Succeeded"] }
+            }
+          },
+          "runAfter": { "verify_reset_polls": ["Succeeded"] }
+        },
+        "verify_note": {
+          "type": "AppendToArrayVariable",
+          "inputs": {
+            "name": "members",
+            "value": {
+              "resourceId": "@{item()['resourceId']}",
+              "operation": "@{item()['operation']}",
+              "statusCode": "@item()['statusCode']",
+              "state": "@variables('pollState')",
+              "verified": "@equals(variables('pollState'), item()['desired'])",
+              "outcome": "@if(equals(variables('pollState'), item()['desired']), 'succeeded', 'failed')",
+              "detail": "@if(equals(variables('pollState'), item()['desired']), '', concat('did not reach ', item()['desired'], ' in ', string(parameters('verifyTimeoutMinutes')), ' minutes'))"
+            }
+          },
+          "runAfter": { "verify_poll": ["Succeeded", "Failed", "TimedOut"] }
+        }
+      },
+      "runAfter": { "route": ["Succeeded"] }
+    },
+    "good_members": {
+      "type": "Query",
+      "inputs": {
+        "from": "@variables('members')",
+        "where": "@or(equals(item()?['outcome'], 'succeeded'), equals(item()?['outcome'], 'already-stopped'), equals(item()?['outcome'], 'already-running'))"
+      },
+      "runAfter": { "verify": ["Succeeded", "Failed", "TimedOut", "Skipped"] }
+    },
+    "good_count": {
+      "type": "Compose",
+      "inputs": "@length(body('good_members'))",
+      "runAfter": { "good_members": ["Succeeded"] }
+    },
+    "fail_members": {
+      "type": "Query",
+      "inputs": {
+        "from": "@variables('members')",
+        "where": "@equals(item()?['outcome'], 'failed')"
+      },
+      "runAfter": { "good_count": ["Succeeded"] }
+    },
+    "fail_count": {
+      "type": "Compose",
+      "inputs": "@length(body('fail_members'))",
+      "runAfter": { "fail_members": ["Succeeded"] }
+    },
+    "result_core": {
+      "type": "Compose",
+      "inputs": {
+        "planId": "@triggerBody()?['planId']",
+        "planHash": "@triggerBody()?['planHash']",
+        "operation": "@triggerBody()?['operation']",
+        "startedAt": "@variables('startedAt')",
+        "endedAt": "@utcNow()",
+        "runName": "@workflow()?['run']?['name']",
+        "outcome": "@if(equals(length(variables('members')), 0), 'failed', if(equals(outputs('fail_count'), 0), 'succeeded', if(and(equals(outputs('good_count'), 0), equals(variables('acceptedCall'), false)), 'failed', 'partial')))",
+        "members": "@variables('members')"
+      },
+      "runAfter": { "fail_count": ["Succeeded"] }
+    },
+    "blob_scope": {
+      "type": "Scope",
+      "actions": {
+        "blob_if": {
+          "type": "If",
+          "expression": "@not(empty(parameters('blobUrl')))",
+          "actions": {
+            "blob_put": {
+              "type": "Http",
+              "inputs": {
+                "method": "PUT",
+                "uri": "@{concat(parameters('blobUrl'), '/', triggerBody()?['operation'], '/', triggerBody()?['planHash'], '.json')}",
+                "headers": {
+                  "x-ms-blob-type": "BlockBlob",
+                  "x-ms-version": "2021-12-02",
+                  "Content-Type": "application/json"
+                },
+                "authentication": {
+                  "type": "ManagedServiceIdentity",
+                  "audience": "https://storage.azure.com",
+                  "identity": "@parameters('runnerIdentityId')"
+                },
+                "body": "@outputs('result_core')",
+                "retryPolicy": { "type": "none" }
+              }
+            }
+          },
+          "else": {
+            "actions": {
+              "blob_skipped": { "type": "Compose", "inputs": "skip" }
+            }
+          }
+        }
+      },
+      "runAfter": { "result_core": ["Succeeded"] }
+    },
+    "result": {
+      "type": "Compose",
+      "inputs": "@setProperty(outputs('result_core'), 'resultBlob', if(empty(parameters('blobUrl')), json('{\"written\":false,\"skipped\":true}'), if(equals(actions('blob_put')?['status'], 'Succeeded'), json('{\"written\":true,\"skipped\":false}'), json(concat('{\"written\":false,\"skipped\":false,\"statusCode\":', string(coalesce(actions('blob_put')?['outputs']?['statusCode'], 0)), '}')))))",
+      "runAfter": { "blob_scope": ["Succeeded", "Failed", "TimedOut", "Skipped"] }
+    },
+    "finish": {
+      "type": "If",
+      "expression": "@equals(outputs('result')?['outcome'], 'failed')",
+      "actions": {
+        "fail_run": {
+          "type": "Terminate",
+          "inputs": {
+            "runStatus": "Failed",
+            "runError": {
+              "code": "HibernationFailed",
+              "message": "See the result action."
+            }
+          }
+        }
+      },
+      "else": {
+        "actions": {
+          "done": { "type": "Compose", "inputs": "@outputs('result')?['outcome']" }
+        }
+      },
+      "runAfter": { "result": ["Succeeded"] }
+    }
+  }
+}

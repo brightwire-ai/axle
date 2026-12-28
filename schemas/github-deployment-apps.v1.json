@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "1",
+  "description": "Canonical permission and repository-scope contract for the two customer-owned deployment GitHub Apps (argocd fleet reader and control-api writer). Consumed by tools/customer/github-apps.py; downstream Control API and Pulse onboarding consume this same versioned contract.",
+  "apps": {
+    "argocd": {
+      "vault": "admin",
+      "secretPrefix": "admin--GITHUB-APP",
+      "repositorySelection": "selected",
+      "scope": "fleet-only",
+      "requiredPermissions": {
+        "contents": "read",
+        "metadata": "read"
+      },
+      "optionalPermissions": {},
+      "forbiddenPermissions": [
+        "administration",
+        "secrets",
+        "workflows",
+        "members",
+        "organization_secrets",
+        "organization_administration"
+      ],
+      "defaultEvents": []
+    },
+    "control-api": {
+      "vault": "platform",
+      "secretPrefix": "platform--control-api--GITHUB-APP",
+      "repositorySelection": "selected",
+      "scope": "fleet-and-content",
+      "requiredPermissions": {
+        "contents": "write",
+        "pull_requests": "write",
+        "metadata": "read",
+        "checks": "read",
+        "statuses": "read",
+        "issues": "read",
+        "actions": "write"
+      },
+      "optionalPermissions": {
+        "issues": "write"
+      },
+      "forbiddenPermissions": [
+        "administration",
+        "secrets",
+        "workflows",
+        "members",
+        "organization_secrets",
+        "organization_administration"
+      ],
+      "defaultEvents": [],
+      "webhookEvents": [
+        "issues",
+        "issue_comment",
+        "pull_request"
+      ]
+    }
+  }
+}

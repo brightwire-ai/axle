@@ -1,0 +1,35 @@
+{{- range .Values.namespaces }}
+{{- if .create }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "axle-platform.labels" $ | nindent 4 }}
+    {{- with $.Values.commonNamespaceLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+{{- else if .labelOnly }}
+---
+# {{ .name }} exists already and is owned elsewhere (Argo CD creates its own
+# namespace). This partial manifest is applied server-side, so Argo owns only
+# the labels listed here and never prunes or deletes the namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+{{- end }}
+{{- end }}

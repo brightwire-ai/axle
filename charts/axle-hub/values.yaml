@@ -1,0 +1,3032 @@
+# axle-hub values. Neutral defaults; the fleet repo's hub/values.yaml overrides
+# what it needs. Nothing in this file may name a tenant, a hostname, or a project.
+
+# Prefix for objects this chart renders that are not named by a contract elsewhere.
+namePrefix: axle
+
+platform:
+  namespace: platform
+
+# Spoke hub registration (docs/plan/spoke-onboard-class-b.md). enabled false, or
+# enabled with an empty documents map, does not change the render. A fleet turns
+# it on and passes spokes/<slug>/hub-registration.yaml as documents.<slug>.
+# The allowlist is files/hub-registration.v1.json.
+hubRegistration:
+  enabled: false
+  documents: {}
+
+# Shared-edge flavour (plan unit A4), the same value the spoke and module charts read: gke | agc | ngf.
+# Empty: gke on cloud.provider gcp, agc on azure. Selects the health-check and backend-timeout objects of the
+# routes this chart renders (templates/_edge.tpl).
+edge:
+  flavor: ""
+
+# Cloud provider of the secret store (plan unit A1, PRD D6): `gcp` = Secret Manager through GKE Workload
+# Identity (gcp.* below); `azure` = Key Vault through Entra Workload Identity. Logical secret names stay
+# platform--<group>--<KEY>, tenant--<slug>--<KEY>, int--<server>--<slug>--<KEY> everywhere; on Azure the
+# charts render in-vault names (axle-hub.remoteKey) and the Control API maps them (src/cloud/names.js).
+cloud:
+  provider: gcp
+  azure:
+    # Entra tenant id of the installation.
+    tenantId: ""
+    # Subscription id (plan unit A3): the Control API writes it, with clientIds.contentPublisher, as repository
+    # variables on a tenant content repo at site opt-in (azure/login in the generated publish steps). Empty = a
+    # human sets AZURE_SUBSCRIPTION_ID / AZURE_CONTENT_PUBLISHER_CLIENT_ID on the content repo.
+    subscriptionId: ""
+    # Optional VNet-attached publish runner label (docs/runbooks/azure-publish-runner.md). When set, the Control API
+    # writes AZURE_PUBLISH_RUNNER on tenant content repos at site opt-in so publish jobs run inside the VNet while
+    # storage stays defaultAction: Deny. PR checks (secrets/validate) remain on ubuntu-latest.
+    publishRunner: ""
+    # Power runner workflow resource id. Empty refuses cloud-power plans. The callback URL is not a value.
+    powerWorkflowId: ""
+    # https://<vault>.vault.azure.net of the platform vault (Terraform platform_key_vault_uri).
+    platformVaultUrl: ""
+    # Terraform name_prefix; vault names are kv-<prefix>-platform and kv-<prefix>-t-<hash of slug>.
+    keyVaultPrefix: ""
+    vaultDomain: vault.azure.net
+    # Client ids of the user-assigned identities (Terraform identities module outputs).
+    externalSecretsClientId: ""
+    controlApiClientId: ""
+    # Per MCP server client ids (mcp.servers.<name>) for the per-server SecretStores and pods.
+    mcpClientIds: {}
+    # Identity provider (plan unit A2): client ids of the user-assigned identities the other hub
+    # ServiceAccounts bind to on azure (azure.workload.identity annotations + the pod label
+    # azure.workload.identity/use; the webhook injects AZURE_* and the projected token).
+    clientIds:
+      llmProxy: ""
+      mailInbound: ""
+      governedGateway: ""
+      runners: ""
+      # GitHub OIDC content-publisher identity (Terraform identity_client_ids["content-publisher"]); not a
+      # workload identity: the Control API hands it to tenant content repos (plan unit A3).
+      contentPublisher: ""
+    # Microsoft Foundry reads (docs/design/foundry-control.md). Empty disables GET /api/foundry/*
+    # and keeps foundry_* off the Axle MCP tools/list. The same values are passed to mcp-axle.
+    # This chart does not grant a role. A human grants the read role on the control-api identity.
+    foundry:
+      resourceGroup: ""
+      account: ""
+      location: ""
+      project: ""
+
+# ---------------------------------------------------------------------------
+# Hub pack contract (plan 5.2: hub/values.yaml). Consumed here and by later
+# control-plane services (Control API, hub chat) as they join this chart.
+# ---------------------------------------------------------------------------
+pack:
+  name: hub
+  version: ""
+# Base domain of the hub; hostnames below default to <service>.<domain>.
+domain: ""
+admin:
+  # Keycloak groups whose members are hub admins (PRD 12.2). The first entry
+  # is created in the hub realm by the realm bootstrap.
+  groups:
+    - hub-admins
+  # First login in the hub realm must configure OTP (PRD 9.5).
+  mfaRequired: true
+chat:
+  provider: mattermost
+  namespace: hub
+  signup: closed
+  # Hub-side glue for the chat server (Phase 3 item 11). The server itself is
+  # the upstream mattermost/mattermost chart (fleet bootstrap/hub-chat.yaml);
+  # this chart renders what that chart cannot express for this cluster: the
+  # ExternalSecrets in chat.namespace, the namespace default-deny and its
+  # allows, the HTTPRoute and HealthCheckPolicy on the shared edge, the data
+  # PVC, and the token-less default ServiceAccount.
+  enabled: false
+  # Public hostname; defaults to hub-threads.<domain> (Mattermost slug-threads).
+  # legacyHostnames: temporary extra HTTPRoute hosts during a rename (e.g. chat.<domain>).
+  hostname: ""
+  legacyHostnames: []
+  podLabels:
+    app.kubernetes.io/name: mattermost
+  service:
+    name: mattermost
+    port: 8065
+  containerPort: 8065
+  # Secret Manager component: platform--<component>--<KEY>.
+  secretComponent: hub-chat
+  database:
+    # Hostname or IP; required when enabled. Azure: Flexible Server FQDN (Terraform output
+    # postgres_fqdn); GCP: Cloud SQL private IP (sql_private_ip).
+    host: ""
+    # Egress CIDRs for the chat server and its hooks; empty = <host>/32 (host must then be an IP).
+    # Azure: the delegated Postgres subnet (Terraform output postgres_subnet_cidr).
+    cidrs: []
+    port: 5432
+    name: mattermost
+    user: mattermost
+    # libpq sslmode (plan unit A5); empty = require on gcp, verify-full on azure. verify-* need sslCa.
+    sslMode: ""
+    # PEM CA bundle that signs the server certificate (Terraform output postgres_ca_bundle). Rendered
+    # into ConfigMap caConfigMap in chat.namespace; the DSN gains sslrootcert=<sslRootCertPath>, so the
+    # fleet mounts that ConfigMap into the upstream server at the same directory (the hooks mount it
+    # themselves).
+    sslCa: ""
+    caConfigMap: hub-chat-db-ca
+    sslRootCertPath: /etc/axle/db-ca/ca.crt
+    passwordRemoteKey: DB_PASSWORD
+    # Secret in chat.namespace with the full DSN under `key` (mattermost chart
+    # global.features.database.existingDatabaseSecret).
+    secretName: hub-chat-db
+    key: MM_CONFIG
+  # Random keys the server needs at boot; each `key` is an env var name.
+  keys:
+    secretName: hub-chat-keys
+    data:
+      - key: MM_SQLSETTINGS_ATRESTENCRYPTKEY
+        remoteKey: AT_REST_ENCRYPT_KEY
+      - key: MM_FILESETTINGS_PUBLICLINKSALT
+        remoteKey: PUBLIC_LINK_SALT
+  # OpenID client in the hub realm; the realm bootstrap writes its secret to
+  # Secret `secretName` in chat.namespace (keycloak.realmBootstrap.hubRealm.clients
+  # entry with namespace: <chat.namespace>).
+  oidc:
+    clientId: mattermost
+    secretName: keycloak-client-mattermost
+  # Local file store for v1 (GCS through S3 interop is a follow-up).
+  storage:
+    enabled: true
+    pvcName: mattermost-data
+    storageClassName: standard-rwo
+    size: 10Gi
+  serviceAccount:
+    # The upstream chart runs the server as the namespace `default`
+    # ServiceAccount; this asserts automountServiceAccountToken: false on it (S11).
+    patchDefaultAutomount: true
+  network:
+    enabled: true
+    # Everything in chat.namespace is default-deny; the allows below are scoped
+    # to chat.podLabels except DNS, which every pod needs.
+    defaultDeny: true
+    dns: true
+    dnsResolverIps: []
+    # Edge LB proxy and health-check ranges (ingress on containerPort).
+    edgeCidrs: []
+    # Keycloak is reached at its public hostname through the edge: the edge's
+    # static address(es) on 443.
+    keycloakCidrs: []
+    keycloakPort: 443
+    # In-cluster Keycloak (plan unit A9): the public hostname resolves to keycloak-http inside the cluster
+    # (split-horizon DNS), so the chat server's egress goes to the Keycloak pods on keycloak.httpsContainerPort
+    # and keycloakCidrs are not rendered. null: true on cloud.provider azure.
+    keycloakInCluster: null
+    # Hub agent gateway pods in chat.namespace (axle-spoke hub mode, label
+    # axle.dev/component: gateway) may reach the chat server on containerPort.
+    agentIngress:
+      enabled: false
+      podLabels:
+        axle.dev/component: gateway
+    # One-shot read-only jobs (default label app=ca0-psql) may reach the chat
+    # database on the same CIDRs and port as the Mattermost server. DNS stays
+    # the namespace-wide allow (chat.network.dns, podSelector {}); this policy
+    # does not open it again. Off until the fleet sets enabled.
+    databaseReadonlyJobs:
+      enabled: false
+      podLabels:
+        app: ca0-psql
+  healthCheckPolicy:
+    enabled: true
+    apiVersion: networking.gke.io/v1
+    requestPath: /api/v4/system/ping
+    checkIntervalSec: 15
+    timeoutSec: 5
+    healthyThreshold: 1
+    unhealthyThreshold: 3
+  # GKE backend policy for long-lived Mattermost requests and WebSockets.
+  # Off by default; fleet enables it only after review.
+  backendPolicy:
+    enabled: false
+    timeoutSec: 3600
+    drainingTimeoutSec: 60
+  httpRoute:
+    enabled: true
+    gateway:
+      name: axle-edge
+      namespace: platform
+      sectionName: https
+  # Data hooks for the chat database (axle docs/runbooks/tenant-migration.md, Mattermost restore
+  # and "OpenID linking at cutover"). The server is the upstream chart, so its module-chart hooks
+  # do not exist here; templates/chat/hooks.yaml renders the equivalent as Argo Sync hooks in
+  # chat.namespace with the module-tools image and byte-identical copies of the module's scripts
+  # (files/chat): restore (wave -2) replays restore.fromObject over the database behind a run-once
+  # guard (the database records the object it was restored from, so a re-sync with the same value
+  # is a no-op); authLink (wave -1) binds restored accounts to hub-realm OpenID identities. The
+  # operator rolls the server Deployment afterwards (the upstream chart has no shell to hook).
+  hooks:
+    image: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    # ServiceAccount in chat.namespace whose Workload Identity may read the restore object's
+    # bucket (fleet: the hub agents' gateway KSA). Required with restore.fromObject; empty =
+    # the namespace default (authLink needs no bucket).
+    serviceAccountName: ""
+    backoffLimit: 0
+    activeDeadlineSeconds: 900
+    # ttlSecondsAfterFinished is intentionally omitted on BeforeHookCreation
+    # Argo CD hook Jobs so Kubernetes TTL does not deadlock on hook-finalizer.
+    resources:
+      requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 512Mi }
+      limits: { cpu: 500m, memory: 512Mi, ephemeral-storage: 2Gi }
+    # Hook pod egress besides the database: the metadata server (Workload Identity token) and
+    # Google APIs (restricted VIP) for the restore object.
+    network:
+      metadataServerCidr: 169.254.169.254/32
+      metadataServerPorts: [80, 988]
+      googleApisCidrs:
+        - 199.36.153.4/30
+      googleApisPort: 443
+      # Azure (cloud.provider=azure, plan unit A3): the Entra token endpoint and the Blob endpoint of the restore
+      # object instead of googleApisCidrs (private-endpoint subnet + the path to login.microsoftonline.com).
+      azureApisCidrs: []
+  restore:
+    # gs://<bucket>/<object>: plain pg_dump (--no-owner --no-privileges), gzip. Replaces the
+    # chat database (drop + recreate public). Leave set until the restore has run once; unset
+    # afterwards (the guard makes the interval safe).
+    fromObject: ""
+  authLink:
+    enabled: false
+    # <e-mail>: <Keycloak user id in the hub realm = OIDC sub>
+    users: {}
+    # authservice values the link may replace: '' = e-mail/password, gitlab = the legacy realm.
+    fromServices: ["", "gitlab"]
+  # Daily pg_dump backup of the chat database (axle card 1904587618964735108) into
+  # the Terraform hub bucket chat-backups (365-day retention): plain-SQL gzip, the
+  # exact format files/chat/restore.sh (chat.restore.fromObject) reads, plus a
+  # .sha256 sidecar. The Job's GSA holds objectCreator only, so the script
+  # verifies the dump (non-empty gzip, the pg_dump header and completion footer,
+  # the same checks restore.sh applies) before uploading it. The datasource is
+  # Secret chat.database.secretName key chat.database.key (MM_CONFIG), the DSN
+  # the Mattermost Deployment uses, read through secretKeyRef only. Attachments
+  # on the local file store PVC are not in the dump (docs/runbooks/chat-module.md,
+  # known gap). Enable: docs/runbooks/chat-module.md "Hub chat database backup".
+  backup:
+    enabled: false
+    # Bucket (output hub_bucket_names of the installation's GCP environment root["chat-backups"]). Required when enabled.
+    bucket: ""
+    # The hub's slug in the object path: gs://<bucket>/chat/<hubSlug>/<timestamp>.sql.gz
+    # (UTC yyyymmddThhmmssZ).
+    hubSlug: hub
+    # UTC cron.
+    schedule: "30 3 * * *"
+    # KSA in chat.namespace whose Workload Identity is the Terraform GSA
+    # hub-chat-backup@ (objectCreator on the chat-backups bucket only). Required
+    # when enabled; the binding names KSA chat-backup.
+    serviceAccountName: ""
+    # iam.gke.io/gcp-service-account annotation (Terraform output
+    # hub_chat_backup_email).
+    gsaEmail: ""
+# Hub chat archive export (MemPalace plan unit MP19.2, PRD decision D14; runbook
+# docs/runbooks/agent-memory.md "Hub chat archive"). A daily CronJob in
+# chat.namespace runs the memory-archive image with `memory-archive hub-chat
+# export`: closed hub chat threads from the chat database (read-only, DSN through
+# secretKeyRef only), redacted and secret-scanned in the image, staged at
+# gs://<bucket>/<prefix>/<RUNID>/. The Job never touches a palace — PRD D14
+# allows one writer per palace, the `mempalace serve` container in the hub
+# gateway pod, and filing the staged runs into wing `hub-chat` is that pod's
+# filer container (axle-spoke hub mode, hubChatArchive values there). Needs
+# chat.enabled. Runbook: enable, first backfill, rollback.
+hubChatArchive:
+  enabled: false
+  # services/memory-archive image, pinned by digest (the fleet pins the digest
+  # build-images publishes). The chart ships no default. Required when enabled.
+  image: ""
+  # UTC cron for the export run. 04:00, before the filer's routine 05:30 pass.
+  schedule: "0 4 * * *"
+  # Bound on threads selected per run (memory-archive --max-threads). The first
+  # runs backfill from the oldest thread forward at this bound; see the runbook's
+  # first-backfill section.
+  maxThreads: 2000
+  # Usernames whose membership brings a D/G channel into scope (memory-archive
+  # --agent-users); the default is the hub-admin assistant's account.
+  agentUsers: hub-admin-assistant
+  # Staging bucket: the hub's existing backups bucket (Terraform
+  # hub_bucket_names["backups"]; the hub gateway GSA already holds objectAdmin
+  # there, so no Terraform change). NOT chat.backup.bucket: the chat-backups
+  # bucket's 365-day retention would pin every staged copy for a year, and its
+  # GSA is objectCreator only. Required when enabled.
+  bucket: ""
+  # Staging prefix under the bucket; run directories land at
+  # gs://<bucket>/<prefix>/<RUNID>/. Must match the axle-spoke chart's
+  # hubChatArchive.prefix (the filer reads the same prefix). Required when enabled.
+  prefix: chat-archive-staging/hub
+  # KSA in chat.namespace whose Workload Identity is the hub gateway GSA
+  # (objectAdmin on the backups bucket). Created by the hub agents app
+  # (axle-spoke hub mode, ServiceAccount gateway); this chart only references it.
+  # Required when enabled.
+  serviceAccountName: ""
+  activeDeadlineSeconds: 3600
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1Gi }
+  # The exporter stages a whole run locally (redaction, the gitleaks scan,
+  # hashing) before uploading it.
+  tmpSizeLimit: 4Gi
+budgets:
+  monthlyUsd: 0
+# ---------------------------------------------------------------------------
+# Control API v1 (Phase 3 item 8, PRD 12). Image digest, Cloud SQL host and the
+# GSA come from the fleet repo. Secrets: platform--control-api--DB_PASSWORD and
+# platform--control-api--HUB_TOKEN via platformSecrets below.
+# ---------------------------------------------------------------------------
+controlApi:
+  enabled: false
+  image: registry.example.com/axle/control-api@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  replicas: 1
+  port: 8080
+  logLevel: info
+  # RUN_TURN_AGENT_CHAIN. "1" issues card/sweep turns as the persona chain. "0" pins litellm/default.
+  runTurnAgentChain: "1"
+  # ADR-019. Off: a card-dispatched run never posts to chat. On: one RESULT
+  # run-turn may post into the requester session recorded for that run.
+  resultDelivery: false
+  serviceAccount:
+    name: control-api
+    # terraform output service_account_emails["control-api"]; WI binding platform/control-api.
+    gsaEmail: ""
+  gcp:
+    # Defaults to gcp.projectId.
+    projectId: ""
+  db:
+    # Hostname or IP: Flexible Server FQDN (Terraform output postgres_fqdn) or Cloud SQL private IP
+    # (sql_private_ip). TLS always; without sslCa the certificate is not verified (sslmode=require).
+    host: ""
+    port: 5432
+    name: control_api
+    # PEM CA bundle (Terraform output postgres_ca_bundle; plan unit A5): rendered into ConfigMap
+    # control-api-db-ca and passed as DB_SSL_CA, so node-postgres verifies chain and hostname.
+    # Required on azure.
+    sslCa: ""
+    # Kubernetes Secret with `username` and `password` (platformSecrets entry control-api-db).
+    secretName: control-api-db
+  hubTokenSecretName: control-api-hub-token
+  # Ingest-only gateway principal. Secret key token; provision separately from hub/roster tokens.
+  gatewayAudit:
+    enabled: false
+    tokenSecret: ""
+  # Repository-only internal service principal for mcp-github. Secret key token; provision
+  # separately from hubTokenSecretName and gatewayAudit.tokenSecret.
+  mcpGithub:
+    enabled: false
+    tokenSecret: ""
+  # Issue-ownership-only internal service principal for mcp-planka (#2575). Secret key token;
+  # provision separately from hubTokenSecretName, gatewayAudit.tokenSecret, and mcpGithub.tokenSecret.
+  mcpPlanka:
+    enabled: false
+    tokenSecret: ""
+  # Roster slug the hub's own agent gateway registers under (its namespace is
+  # chat.namespace; controlApi.tenants[] entries may carry `namespace` for it).
+  hubTenantSlug: hub
+  audit:
+    bucketPrefix: hub-audit
+    # Tenant audit prefix template; {slug} is replaced. An object URL (az://<account>/{slug}-audit on azure,
+    # gs://<bucket>) or a bare GCS bucket name. Defaults to <projectId>-{slug}-audit (plan unit A3).
+    bucketTemplate: ""
+    # The hub's own events (slug hub) when they do not follow bucketTemplate; empty = the template. Azure:
+    # az://<account>/audit (Terraform hub container `audit`; there is no hub-audit container).
+    hubBucket: ""
+  tokens:
+    # Secret Manager name for minted tenant tokens (PRD T5 naming).
+    secretTemplate: tenant--{slug}--CONTROL_API_TOKEN
+  # Hub seats the Control API addresses by role (#1194 follow-up): `triage` takes the ticket and blocker wakes,
+  # `deployment` is the seat-activation executor. The defaults are the Brightwire hub's seats (`hub` pack). A customer
+  # hub on the `hub-customer` pack (main, engineering, reviewer) sets both to main. A seat that is not among the hub's
+  # minted hub-agent tokens falls back to main at wake time.
+  hubSeats:
+    triage: sonya-support
+    deployment: diego-deployment
+  # Hub-admin Pulse render (MS11): urlTemplate defaults to https://{slug}-pulse.<domain>; enabled: false drops the env.
+  pulseRender:
+    enabled: true
+    urlTemplate: ""
+    hubPersona: pulse
+  # Read-only cloud cost reporting (GET /api/fleet/cloud-cost and HubPulse /spend). All values default empty so
+  # unconfigured hubs degrade cleanly to `unavailable.billingExport` without making cloud billing calls.
+  cloudCost:
+    gcp:
+      # One or more BigQuery billing export table refs (project.dataset.table); comma-joined into GCP_BILLING_EXPORT_TABLE_REFS.
+      billingExportTableRefs: []
+      # Optional BigQuery resource-level billing export table refs (project.dataset.table); comma-joined into GCP_BILLING_RESOURCE_EXPORT_TABLE_REFS.
+      billingResourceExportTableRefs: []
+      # Optional legacy project id still billed under the same export.
+      legacyProject: ""
+      # BigQuery label key used for Kubernetes namespace attribution.
+      namespaceLabel: ""
+      # Optional list of GCP service descriptions tracked under other_lines.
+      otherServices: []
+    azure:
+      # Optional ARM scope override (/subscriptions/<id>[/resourceGroups/<rg>]); defaults to /subscriptions/<cloud.azure.subscriptionId>.
+      scope: ""
+      # Optional Azure Cost Management Query API version override (default 2023-11-01).
+      apiVersion: ""
+      # Optional tag key for tenant/owner grouping (default axle-tenant; set ResourceGroupName to group by resource group).
+      tenantTag: ""
+      # Optional tag key for plane grouping (default axle-plane).
+      planeTag: ""
+      # Optional list of Azure ServiceName values tracked under other_lines.
+      otherServices: []
+    alerts:
+      # Optional anomaly/threshold overrides (defaults: 2.0x trailing median, +20% 7d WoW, +15% 30d delta).
+      dailySpikeMultiple: ""
+      wow7dPct: ""
+      delta30dPct: ""
+  # Read-only cloud power inventory (GET /api/fleet/cloud-power). Azure only.
+  # installation empty uses cloud.azure.keyVaultPrefix, the axle-installation tag value.
+  # runnerWorkflowId and runnerWorkflowName are Terraform outputs hibernation_workflow_id
+  # and hibernation_workflow_name. Empty means no power runner is installed.
+  cloudPower:
+    installation: ""
+    runnerWorkflowId: ""
+    runnerWorkflowName: ""
+  directives:
+    namespacePrefix: spoke-
+    configMapName: axle-directives
+    timeoutSeconds: 900
+    # Ceiling for a hub_conversation run-turn (RUN_TURN_MAX_TIMEOUT_SECONDS; unset = the code default 600).
+    # The sidecar refuses more than 900 and waits 30 s grace, so it must stay below timeoutSeconds - 30.
+    # runTurnMaxTimeoutSeconds: 840
+  network:
+    # GKE control-plane range(s) (masterIpv4CidrBlock); empty renders no policy
+    # and the API cannot reach the API server under the platform default-deny.
+    apiServerCidrs: []
+    apiServerPort: 443
+  # Tenant roster read-model seed; keep equal to roster.yaml in the fleet repo.
+  tenants: []
+  #  - slug: example
+  #    profile: standard
+  #    displayName: Example
+  #  - slug: hub            # the hub agent gateway (axle-spoke hub mode) in chat.namespace
+  #    namespace: hub
+  # Fleet PR application of approved requests (PRD 12.3). GitHub App credentials
+  # from Secret Manager platform--control-api--GITHUB_APP_{ID,INSTALL_ID,PRIVATE_KEY};
+  # repo is <org>/<fleet-repo> (fleet values). Off: approvals need a human and
+  # `applied` stays an explicit transition.
+  fleet:
+    enabled: false
+    repo: ""
+    baseBranch: main
+    delegationPath: policies/delegation.yaml
+    secretName: control-api-github
+    pollSeconds: 60
+    # Slug of this deployment's fleet GitHub App (GITHUB_APP_SLUG). Permission
+    # errors name this slug. The default is the App the chart shipped with.
+    # A deployment sets the slug of the App installed on its repositories.
+    appSlug: fleet-repo
+  # Hub Pulse admin deployment GitHub App onboarding & drift view (#1875): default-off.
+  # When enabled, exposes /api/hub/github/deployment-app/* for hub-admin human sessions.
+  githubDeploymentApp:
+    enabled: false
+    contentRepos: []
+  # Hub admin policy (axle PRD hub-admin-kit F7, F9): the fleet repo's policies/hub-admin.yaml on fleet.baseBranch,
+  # served on GET /api/hub/admin-policy (MCP operator_policy) and used for the `Decision needed:` reply check.
+  # Needs fleet.enabled (the GitHub App reads the file). repo: empty = fleet.repo. callers: non-human readers, the
+  # assistant's responder service accounts ({kind: service-account, clientId}) or a persona ({kind: hub-agent,
+  # persona}); a hub-realm hub-admin can always read. Off by default.
+  hubAdminPolicy:
+    enabled: false
+    repo: ""
+    path: policies/hub-admin.yaml
+    callers: []
+  # Shared edge as customers see it (azure only, plan unit A4): a site custom domain (module-optin site
+  # payload.domains) is added to axle-platform edge.siteCustomDomains once its DNS points here. hostname: the AGC
+  # frontend FQDN (Terraform edge_hostname); addresses: the edge IPv4s (ngf: edge_public_ip). Empty refuses
+  # custom domains. platformValuesPath: the fleet file holding the axle-platform values.
+  siteEdge:
+    hostname: ""
+    addresses: []
+    platformValuesPath: bootstrap/values/axle-platform.yaml
+  # Docs proxy (GET /api/docs, /api/docs/list): repositories beyond DIGEST_REPOS (= runners.allowedRepos)
+  # served read-only and limited to path globs (`owner/repo[:glob|glob]`), e.g. the product-wiki repo as `wiki/**`.
+  # The platform repo (issue allowlist, outside this org) is read through the platform hub, the same
+  # forward as repos_file. The local GitHub App is not asked.
+  # Hub skills are not an extraRepos entry. docs_read repo `platform` serves the docs/skills tree
+  # shipped in this image and refuses every other path.
+  docs:
+    extraRepos: []
+  # Repository access for hub personas (GET /api/repos reads, POST writes; scopes repos:read and
+  # repos:write, every hub-agent role). `allowlist` names repositories inside `org` (globs allowed:
+  # ghost-theme-*) or full owner/name entries; empty disables the routes. Files are size-capped and
+  # secret patterns are redacted on the way out (services/control-api/src/redact.js).
+  # `org` defaults to the fleet repo's owner.
+  # mergeHumanLogins: GitHub logins whose approval lets a hub token merge class b/core. Hub agents
+  # never merge those. mergeReviewerLogins adds to the reviewer App bot login for green and class a
+  # (yellow). Empty lists fail closed. Neither list widens auto-merge. A hub agent repairs an open
+  # pull request by passing pull on POST /api/runners; the Control API allows that only when the
+  # current head is entirely green or class a. That gate is not a values switch.
+  repos:
+    org: ""
+    allowlist: []
+    mergeHumanLogins: []
+    mergeReviewerLogins: []
+    # Issue creation (repos_issue_create on Axle MCP; POST /api/repos/<repo>/issues) is narrower
+    # than `allowlist`. Empty keeps the code default, brightwire-ai/axle, not "<org>/axle".
+    # The App installation needs Issues write on that repo. Hub agents and hub admin assistants
+    # can file with no per-spoke opt-in.
+    issueAllowlist: []
+    # Labels a caller may ask for on a new issue. `from:<caller>` is applied by the platform
+    # and is never accepted from a caller.
+    issueLabels: []
+    # from:<id> on hub-agent and hub-admin filings. hub files directly. A customer edge sets its
+    # own short id (for example acme); that also opens a hub support request for each issue.
+    # Not an opt-in. A customer edge does not call GitHub for the platform repo. It signs
+    # with its existing fleet App key and calls the platform hub (platformHubUrl).
+    issueFrom: hub
+    # Public name on Axle MCP issue and comment footers. A display name or chat
+    # handle. Empty uses "hub admin (<issueFrom>)". An email address is refused.
+    # The signed-in person's email stays on the audit row.
+    publicHandle: ""
+    # Origin of the platform hub's MCP edge (https, no path). Empty means a customer edge
+    # refuses platform-repo calls instead of using its own App. Ignored when issueFrom is hub.
+    platformHubUrl: ""
+    # Inbound allowlist on the platform hub only: "<github app id>:<issueFrom>" comma-separated.
+    # The app id is the customer edge's existing fleet App id, not a new secret. Empty refuses
+    # every delegated call. Customer edges leave this empty.
+    platformCallers: ""
+    # Status comments (repos_issue_comment) on an issue labeled from:<caller> or affects:<caller>.
+    # Opt-out by default: hub and every verified caller in platformCallers may comment unless
+    # issueCommentEnabled is false or the caller is listed in issueCommentOptOut. When
+    # issueCommentCallers is non-empty, it narrows comments to that explicit allowlist.
+    # A customer edge forwards the comment through the platform hub using its existing fleet App key.
+    issueCommentEnabled: true
+    issueCommentOptOut: []
+    issueCommentCallers: []
+    # Issues per hub caller per UTC day (repos_issue_create and platform-edge relays).
+    # Separate from spokeIssue.dailyCap so hub callers are not constrained by the per-spoke cap.
+    issueDailyCap: 50
+    # Comments per caller per UTC day. Separate from issueDailyCap and spokeIssue.dailyCap.
+    issueCommentDailyCap: 15
+    # Plain spoke agents (hub_issue_file / hub_issue_status and the hub_repo_* reads; sidecar
+    # resources hub-issue and hub-repo). On for every spoke. enabled false is the fleet kill
+    # switch. optOut lists slugs that cannot file. Reads stay available either way.
+    # repo is fixed for filing (inside issueAllowlist). readAllowlist is a deprecated optional
+    # override (SPOKE_REPO_READ_ALLOWLIST); per-spoke grants belong in spokeDefaults / spokePolicies
+    # and runners.tenantContentRepos.<slug>. dailyCap is per spoke per UTC day.
+    spokeIssue:
+      enabled: true
+      optOut: []
+      # Per-spoke defense-in-depth opt-out returning HTTP 410 for legacy tenant control_api_request
+      # /hub-repo/* and /hub-issue calls (SPOKE_LEGACY_GITHUB_ROUTE_OPT_OUT). Governed mcp-github
+      # calls (principal.kind === 'mcp-github') stay permanently enabled. Default empty.
+      legacyControlApiOptOut: []
+      repo: axle
+      dailyCap: 10
+      readAllowlist: []
+    # Product director bounded issue decisions (POST /api/tenants/<slug>/hub-issue/:number/decision).
+    # Off unless both tenant and persona are set. Uses a dedicated GitHub App (Issues R/W, Metadata R)
+    # from platform--control-api--PRODUCT_DECISION_GITHUB_APP_{ID,INSTALL_ID,PRIVATE_KEY}.
+    productDecision:
+      tenant: ""
+      persona: ""
+      dailyCap: 30
+      secretName: control-api-product-decision-github
+    # Per-spoke repository policy baseline (SPOKE_REPO_DEFAULTS). Core defaults admit only the
+    # platform repo (brightwire-ai/axle) plus each spoke's own content repositories from
+    # runners.tenantContentRepos.<slug> (hard-isolated from every other spoke).
+    spokeDefaults:
+      platformRepo: brightwire-ai/axle
+      platformAccess:
+        - read
+        - file-issue
+        - comment
+        - labels
+      includeOwnContentRepos: true
+      ownContentAccess:
+        - read
+        - comment
+        - labels
+    # Per-spoke repository overrides keyed by spoke slug (SPOKE_REPO_POLICIES).
+    # Fleet values only; core chart default stays empty.
+    spokePolicies: {}
+    # Allowlisted GitHub Actions workflows a hub-admin session may dispatch and inspect through
+    # Axle MCP (repos_workflow_dispatch / repos_workflow_runs). Empty fails closed (off by default).
+    # Each entry pins the target ref (default main) and optional server-enforced fixedInputs that
+    # callers cannot override (for example verify_only: "true" on install.yml for conformance runs
+    # without giving an unattended assistant raw cloud, cluster, or GitHub CLI credentials).
+    # Example:
+    #   workflowAllowlist:
+    #     - repo: example-fleet
+    #       workflow: install.yml
+    #       ref: main
+    #       fixedInputs:
+    #         verify_only: "true"
+    #       allowedInputs:
+    #         - conformance_checks
+    workflowAllowlist: []
+  # Opt-out deterministic poller for platform GitHub issues filed by or affecting this deployment
+  # (services/control-api/src/issue-watch.js). Automatically watches issues opened via
+  # repos_issue_create / hub_issue_file and discovers open from:<caller> / affects:<caller> issues,
+  # routing wakes back to the creator with metadata-only prompts. Set enabled: false to opt out.
+  issueWatch:
+    enabled: true
+    intervalSeconds: 600
+    coalesceSeconds: 600
+    maxWakesPerDay: 6
+    discoveryEnabled: true
+    optOutRepos: []
+  # Hub chat notifications through the `axle-control` bot
+  # (platform--control-api--MATTERMOST_BOT_TOKEN). url defaults to https://<hub Mattermost hostname>
+  # through the edge (platform internet:443 egress); team/channel from the fleet.
+  chat:
+    enabled: false
+    url: ""
+    team: ""
+    channel: town-square
+    # Gateway OOMKilled / restart notices. Empty disables the watcher.
+    # The axle-control bot must be a member of this channel. Town-square is unchanged.
+    alertsChannel: hub-alerts
+    alertsIntervalSeconds: 60
+    secretName: control-api-mattermost
+    # Hub chat transport (plan unit A11, PRD D9): mattermost (default; the fields above), teams (the hub bot
+    # through the Bot Framework) or none (no hub thread and no notices; hub_conversation refuses). teams needs
+    # chat.enabled, controlApi.chat.enabled, hubMattermost.enabled and mentionRouter.enabled all false: the hub
+    # gateway's msteams channel takes @mentions of the hub bot (docs/runbooks/spoke-teams-and-website.md, Hub on Teams).
+    provider: mattermost
+    teams:
+      # Bot Framework service URL for the hub's Microsoft 365 tenant (from the first activity the bot receives,
+      # e.g. https://smba.trafficmanager.net/emea/). Required with provider teams.
+      serviceUrl: ""
+      # Channel conversation ids (19:...@thread.tacv2, from "Copy link to channel"): briefs, persona relays and
+      # notices go to ops; gateway OOM / restart alerts go to alerts (empty leaves the alert watcher off).
+      opsConversationId: ""
+      alertsConversationId: ""
+      # The ops team's group id (groupId= in the channel link): the channels hub_chat_* may read and post in.
+      teamId: ""
+      # Hub hostname (the bot's messaging endpoint host, Terraform hub_hostname): validDomains of the hub
+      # Teams app package.
+      hubHostname: ""
+      # ExternalSecret from platform--hub-msteams--{APP_ID,APP_PASSWORD,TENANT_ID} (Terraform modules/entra).
+      secretName: control-api-hub-teams
+      # hub_chat_* tools on Axle MCP (control-api and mcp-axle). On Mattermost hubs they follow hubMattermost.
+      # Read-only by default on a Teams hub: the tools are advertised and writes stay a second switch.
+      # A generated Azure hub sets the same pair explicitly. Set enabled false to withhold them.
+      tools:
+        enabled: true
+        allowWrites: false
+  # IT operator `human` principal (ADR-010 (1); docs/plan/it-operator-plan.md OP03). Keycloak access tokens from
+  # the realms below become Control API principals: role from the token's group (groupRoles; no group maps to
+  # admin), binding from the issuing realm (`hub`, or `tenant:<slug>` for that tenant only), accepted only on the
+  # operator route list (services/control-api/src/app.js HUMAN_ROUTES). Off, or no realms: every human token is
+  # refused (the R1 rollback). Turn on once OP01 has created the `hub-admins` group, the `mcp-axle` audience and
+  # an `amr`/`acr` claim that shows the second factor.
+  #   realms[].binding  hub | tenant:<slug>
+  #   realms[].realm    defaults to keycloak.realmBootstrap.hubRealm.name (hub) or client-<slug> (tenant)
+  #   realms[].issuer   defaults to https://<keycloak hostname>/realms/<realm>; compared exactly with `iss`
+  #   realms[].jwksUrl  defaults to the in-cluster Keycloak (<keycloak url>/realms/<realm>/protocol/openid-connect/certs)
+  #   audience          one or more `aud` values a human token may carry (browser `mcp-axle` and the exchanged `control-api`)
+  #   mfa.required      claim check on (default); set false only for SSO-only hubs where the cloud IdP is the second factor
+  #   mfa.amr / mfa.acr claim values that count as a second factor when required (OP00 records which one Keycloak emits)
+  operator:
+    enabled: false
+    realms:
+      - binding: hub
+    audience:
+      - mcp-axle
+      - control-api
+    groupRoles:
+      hub-admins: hub-admin
+    mfa:
+      required: true
+      amr: [mfa, otp, hwk, swk]
+      acr: []
+  # Browser page /confirm starts a public PKCE login when both are set. No client secret.
+  confirmation:
+    issuer: ""
+    clientId: ""
+  # AX0/P7 read-only Keycloak hub-admin directory (view-users only) and chat_identities enrollment.
+  # Off by default (fail closed). When enabled, realm bootstrap creates a confidential client-credentials
+  # client with ONLY the realm-management `view-users` role (never manage-users) and mounts its secret
+  # into the Control API.
+  hubDirectory:
+    enabled: false
+    clientId: control-api-directory
+    secretName: keycloak-client-control-api-directory
+    hubAdminsGroup: hub-admins
+    entraAllowedTenantId: ""
+    # Fleet-declared hub-admin Mattermost bindings ({ subject, mattermostUserId }). Mattermost hides
+    # auth_service/auth_data from non-system-admin readers such as the control-api bot, so the SSO-link
+    # check cannot see them. A binding ties one immutable Mattermost user id to one hub-realm Keycloak
+    # subject; the SSO fields still win when visible, and Keycloak hub-admins is checked live every time.
+    mattermostBindings: []
+  # Tenant JWTs for the governed MCP gateway (platform--control-api--TENANT_JWT_SIGNING_KEY,
+  # Ed25519 PEM; the public half is platform--control-api--TENANT_JWT_PUBLIC_KEY for the gateway).
+  tenantJwt:
+    enabled: false
+    secretName: control-api-tenant-jwt
+    ttlSeconds: 3600
+  # Per-seat Planka identity for runtime specialists (runtime-specialists D13, website plan U13;
+  # docs/runbooks/specialist-planka-seats.md). Off by default. On, the Control API provisions one non-admin
+  # Planka user per runtime specialist only after a human approves `plankaSeat` on that seat, writes its key to
+  # int--planka--<slug>--SEAT_<ID>_API_KEY (write-only) and seats it as editor on the approved boards only.
+  # Each tenant listed needs its own provisioner key int--planka--<slug>--SEAT_ADMIN_API_KEY (a human mints it
+  # on a dedicated Planka admin user of that spoke), read through the mcp-planka SecretStore and mounted here
+  # only. Needs tenantJwt (board seating goes through the governed gateway) and mcp.servers.planka listing
+  # the tenant. The seat's own key reaches mcp-planka through mcp.servers.planka.specialistSeats.<slug>.
+  specialistPlankaSeats:
+    enabled: false
+    tenants: []
+    # Mailbox-less domain for seat users (seat_<id>.<slug>@<domain>). Required when enabled.
+    emailDomain: ""
+    # Planka API URL per tenant; empty = mcp.servers.planka.env.PLANKA_URL_TEMPLATE.
+    urlTemplate: ""
+    mountPath: /var/run/axle/planka-seat-admin
+    # Persona whose own Planka key adds the seat to boards through the governed gateway (fresh installs have
+    # persona keys and may have no tenant key). Empty = the legacy tenant key.
+    seatingPersona: main
+    # Planka module port in the spoke namespaces (egress allow to the listed tenants only; needs
+    # controlApi.network.apiServerCidrs, which renders the Control API egress policy).
+    plankaPort: 1337
+  # LiteLLM budget alerting webhook (/api/hooks/litellm). Shared secret
+  # platform--llm-proxy--WEBHOOK_SECRET; renders the ingress allow from llm-proxy pods.
+  litellmWebhook:
+    enabled: false
+    secretName: control-api-litellm-webhook
+  # Tenant window spend from LiteLLM spend logs (spoke project workflow, plan C23, PRD D7):
+  # `GET /api/tenants/<slug>/spend?since=&until=&persona=&correlation=` and the sweep's window-spend
+  # source (OVER_ESTIMATE / OVER_CAP). Needs an admin-level read key of the proxy in Secret Manager
+  # platform--control-api--LITELLM_SPEND_KEY (Casey mints it: `litellm key generate` with no models
+  # and `"permissions": {"get_spend_routes": true}`, or the master key as a stopgap). Off: the route
+  # answers 503 and the sweep's two spend rules stay quiet. Egress control-api -> llm-proxy is the
+  # reviewer's allow (rendered unconditionally in the egress policy).
+  spend:
+    enabled: false
+    secretName: control-api-litellm-spend
+    remoteKey: LITELLM_SPEND_KEY
+    # Defaults to http://<llmProxy.serviceAccount.name>.<platform.namespace>.svc.cluster.local:4000.
+    llmProxyUrl: ""
+    # /spend/logs/ui (paginated, datetime precision; LiteLLM >= 1.63) or /spend/logs (plain array).
+    logsPath: /spend/logs/ui
+    cacheSeconds: 60
+    maxWindowDays: 31
+    defaultWindowHours: 24
+  # Diagnostics lane for hub personas (docs/plan/hub-agent-capabilities-plan.md 4.2; PRD 9.2 Kubernetes row):
+  # GET /api/diagnostics/* serves pod summaries, capped and redacted pod logs (audited `diagnostics.logs`),
+  # events and Argo CD Application state; readable namespaces are every roster tenant's plus `platformNamespaces`.
+  # Renders the read-only ClusterRole `-diagnostics` (pods/log, events, argoproj.io applications). Enabled by
+  # default because the routes are the only cluster view personas have (ADR-006 (3): no kubectl).
+  # HC10 adds a separate Role in argocd with patch on Applications only; the Control API uses it solely
+  # to set the hard-refresh annotation on a named Application for an audited diagnostic request.
+  diagnostics:
+    enabled: true
+    platformNamespaces: [platform, argocd, runners]
+    argocdNamespace: argocd
+    logMaxBytes: 65536
+    logMaxTailLines: 1000
+  # LiteLLM management by the hub agents (docs/plan/llm-proxy-management-plan.md): GET /api/llm-proxy/{health,
+  # models,keys,allowlist}, POST /api/llm-proxy/{reconcile,probe}. The Control API reconciles the fleet's
+  # policies/model-allowlist.yaml tier onto the managed key aliases (never `reviewer`), replacing
+  # tools/llm-proxy-sync-keys.sh. Needs an admin-level LiteLLM key in Secret Manager
+  # platform--control-api--LITELLM_ADMIN_KEY (shared with runners.llm; ExternalSecret control-api-litellm-admin).
+  # syncMode: manual (routes only; first acceptance cycle) | auto (also a loop every syncSeconds) | off.
+  llmProxy:
+    enabled: false
+    secretName: control-api-litellm-admin
+    remoteKey: LITELLM_ADMIN_KEY
+    syncMode: manual
+    syncSeconds: 300
+    allowlistPath: policies/model-allowlist.yaml
+    tier: default
+    managedAliases: ["tenant-*", hub-agents]
+    excludeAliases: [reviewer]
+    probePerHour: 30
+    # Budget reconcile (docs/prd/budget-control-plane.md phase 1; control-api llmbudget.js): the fleet `budgets`
+    # blocks become one LiteLLM team per spoke (axle-tenant-<slug>, cap = monthlyUsd, keys under it with no key cap)
+    # and the hub team axle-hub (hub-agents without a key cap, hub-<persona> keys capped by
+    # budgets.principals.agents.<persona> / agentDefaultUsd in hubValuesPath); spoke-cap thresholds at alertPercent
+    # (or the spoke's first ladder rung / softAlertPercent) go to audit + hub chat. syncMode: off (GET
+    # /api/llm-proxy/budgets dry run only) | manual (POST .../budgets/reconcile) | auto (also every syncSeconds).
+    budgets:
+      syncMode: "off"
+      syncSeconds: 300
+      alertPercent: 80
+      hubValuesPath: hub/agents-values.yaml
+      hubSharedAliases: [hub-agents]
+      hubPersonaPrefix: hub-
+      # Hub service keys (e.g. reviewer, mcp-image-gen) reconciled under axle-hub independently of
+      # llmProxy.excludeAliases (which protects model-allowlist sync only). Runner keys (runner-*)
+      # are forbidden here and keep their own per-run hard caps (RUNNER_MAX_BUDGET_USD).
+      # Each entry is either a positive monthlyUsd number (inherits the hub budgets.hardStop and
+      # alertPercent policy from hubValuesPath) or an object:
+      #   reviewer: { monthlyUsd: 50, softAlertPercent: 80, hardStop: false }
+      #   mcp-image-gen: { monthlyUsd: 50, softAlertPercent: 80, hardStop: false }
+      hubServiceKeys: {}
+  # Second-opinion PR reviewer (plan Section 8). The Control API reviews fleet PRs
+  # it did not author with a distinct persona and a distinct model family, through
+  # LiteLLM with its own virtual key: platform--control-api--REVIEWER_LLM_KEY (key
+  # alias `reviewer`; the key's model alias maps `reviewer` -> the second-family
+  # model, gemini-2.5-pro on Vertex today). Egress control-api -> llm-proxy is the
+  # platform same-namespace allow (axle-egress-same-namespace); nothing to render.
+  # Tenant-user approval of site-publish (option B, services/control-api/src/sitepublish.js): per tenant slug,
+  #   {publishers: [{identity: <email>, msteamsAadObjectId: <Entra object id>}], dailyLimit: 10, windowHours: 48, frozen: false}.
+  # When a tenant files site-publish, the Control API reads the publisher's 1:1 chat with the tenant's Teams bot
+  # (Graph, the bot's own RSC ChatMessage.Read.Chat; credentials tenant--<slug>--TENANT_MSTEAMS_*) and approves as
+  # tenant-user on an explicit "publish" after the commit. Empty: only the hub-token human approval publishes.
+  sitePublish: {}
+  # Gate for tenant-filed site-publish (SITE_PUBLISH_GATE): `tenant-user` requires a human approval decided by
+  # Keycloak role (hub-admin for any spoke, spoke-admin for that spoke). The publishers email list is a transitional
+  # fallback only. `open` (ADR-006 (4) interim, Casey 2026-09-29) applies on the spoke persona's own attestation after
+  # the mechanical checks (sha on main, freeze, daily limit), approved as tenant-agent. Per tenant:
+  # controlApi.sitePublish.<slug>.gate. `tenant-user` is the approval-required switch (fleet PR your-org-fleet#770).
+  sitePublishGate: tenant-user
+  # Who may change a spoke's model subscriptions (MODEL_AUTH_SPOKE_WRITES). true: each spoke's own Pulse
+  # admin signs in, signs out and proposes a default model (MS04b), and hub admins can too. false: hub admins manage
+  # them from Hub Pulse -> Models & Subscriptions; the Control API then refuses those writes from a spoke, whose
+  # Pulse shows connection health and the effective model read-only. Set false only after a hub admin has taken one
+  # spoke through Connect, sign-in and Save end to end on this deployment.
+  modelAuthSpokeWrites: true
+  reviewer:
+    enabled: false
+    secretName: control-api-reviewer-llm
+    remoteKey: REVIEWER_LLM_KEY
+    # Separate GitHub App identity for posting the reviews (docs/runbooks/hub-agents.md,
+    # "Reviewer identity"): GitHub refuses APPROVE/REQUEST_CHANGES from the PR's own
+    # author and runner PRs are authored by the fleet App, so without this the verdict
+    # is posted as a comment. Credentials from Secret Manager
+    # platform--control-api--REVIEWER_GITHUB_APP_{ID,INSTALL_ID,PRIVATE_KEY}.
+    githubApp:
+      enabled: false
+      secretName: control-api-reviewer-github
+    model: reviewer
+    persona: governance
+    displayName: "Gabriela — Governance"
+    # Defaults to http://llm-proxy.<platform.namespace>.svc.cluster.local:4000.
+    llmProxyUrl: ""
+    # Paths a PR may touch and still be a routine change (auto-approve eligible). An entry
+    # `owner/repo:glob` applies to that repository only (the product-wiki repo's `wiki/**`).
+    routinePaths:
+      - docs/**
+      - spokes/*/values.yaml
+      - spokes/*/modules.yaml
+      - versions.yaml
+    # The one merge the Control API makes (ADR-006 (3), guide section 13): approved routine reviews
+    # of the listed repositories whose changed files all match `paths` are merged after the head
+    # commit's checks pass (REVIEW_AUTO_MERGE). Empty: nothing merges itself.
+    #   autoMerge:
+    #     owner/docs-repo: {paths: ["wiki/**"], method: squash, waitSeconds: 600}
+    autoMerge: {}
+    # Secure software factory phase 3 (F11). Off until a person turns it on.
+    # When true, REVIEW_AUTO_MERGE skips a pull request whose diff touches a
+    # core glob in the governance policy (fleet policies/merge-classes.yaml).
+    # The skip is review.merge-skipped. A reviewer approve is not the approval
+    # of record for that pull request, so it does not merge. A path that
+    # matches no core glob still auto-merges, including persona text and
+    # tenant content on the packs repository. The glob list is the policy's.
+    # The example a person merges is in docs/runbooks/hub-agents.md. Rollback
+    # is this value false. coreMergeSkipped on the runner report counts those
+    # skips. Does not change REVIEW_AUTO_MERGE path lists.
+    coreRequiresHuman: false
+    # Secure software factory phase 4 (F1). Off until a person turns it on.
+    # When true, a hub runner pull request merges through REVIEW_AUTO_MERGE or
+    # the person's merge route only when every check concluded success on the
+    # head sha (skipped, neutral, cancelled, and a missing list do not), the
+    # work-topology reviewer approved that same sha, and the approval of record
+    # the governance policy names for the changed paths exists. Otherwise the
+    # merge is skipped or refused and unverifiedMergeRefused counts it. On an
+    # approve, the reviewer posts the commit status axle/independent-review on
+    # that sha. markReady still only checks readyPaths. A tenant review and a
+    # site-preview push are unchanged. Rollback is this value false. Does not
+    # change GitHub branch protection. The contexts a person would require are
+    # in docs/runbooks/hub-agents.md.
+    requireIndependentVerification: false
+    # SSF F1 universal independent reviewer. Off until a person turns it on.
+    # When true alongside requireIndependentVerification, every non-tenant pull
+    # request (human, IDE agent, external fork, or runner) gets the commit status
+    # axle/independent-review=pending at creation and must pass independent
+    # verification before merge, not only runner-authored pull requests. Tenant
+    # reviews remain unchanged. Rollback is this value false.
+    reviewAllSources: false
+    # Tenant reviews (docs/runbooks/spoke-wiki.md; spoke project workflow, plan C61): a tenant runner's review is
+    # decided by the tenant's own reviewer persona through the tenant-scoped routes (the hub reviewer never reads
+    # tenant content). A review is routine when every changed file is under `tenantRoutinePaths`
+    # (REVIEW_TENANT_ROUTINE_PATHS); an approve outside them is posted as a comment and a human merges. A
+    # routine approve merges after green CI when every changed file is inside tenantAutoMerge `paths`
+    # (REVIEW_TENANT_AUTO_MERGE; defaults to tenantRoutinePaths). `enabled: false` renders `off`: tenant PRs
+    # then always wait for a human merge.
+    tenantRoutinePaths: ["wiki/**", "datasets/**", "dashboards/**", "content/**"]
+    tenantAutoMerge:
+      enabled: true
+      paths: ["wiki/**", "datasets/**", "dashboards/**", "content/**"]
+      method: squash
+      waitSeconds: 600
+  # Deterministic project-board sweep (spoke project workflow, plan C20, PRD 5.6): hourly, no
+  # model. Per tenant named here the Control API mints its own tenant JWT (tenantJwt.enabled), reads
+  # every active project board through the governed gateway (mcp-planka read tools) and evaluates
+  # the rule table. Empty `tenants` renders nothing (off). Modes: report (persist + audit only; the
+  # canary soak), comment (`## SWEEP <rule>` comments, window spend into the EPIC state block), act
+  # (also OWNS_OVERLAP / escalated cards moved to Human Review; a merged PR or a landed
+  # WIKI-*/GUIDE-* card moved to Done; @hub-admin-assistant mentioned, not the EPIC human).
+  # Thresholds are D11 placeholders: noReportHours, humanWaitBusinessDays, questionWaitHours,
+  # qaWaitHours, maxFindingsPerCard; per tenant under tenants.<slug>.thresholds, globally under
+  # `thresholds`. The governed gateway must list the tenant with `servers: [planka]`.
+  sweep:
+    intervalSeconds: 3600
+    mode: report
+    # Defaults to http://governed-gateway.<platform.namespace>.svc.cluster.local:<governedGateway.port>.
+    governedGatewayUrl: ""
+    thresholds: {}
+    tenants: {}
+    #  canary:
+    #    enabled: true
+    #    mode: report
+    #    thresholds: { noReportHours: 6 }
+    # Planka account -> gateway persona, per sweep tenant. The hub chief-of-staff is the
+    # gateway persona `main`. The hub tenant API key's Planka user stays `carlos`
+    # (do not mint a second user). People see Hub Ops. The control-api image applies
+    # this same map when the env is unset, and it also maps a spoke's `antonio-admin`
+    # to that spoke's `main`. An explicit value overrides that one key. The `carlos*`
+    # keys stay until the alias window closes.
+    personaAliases:
+      hub:
+        carlos: main
+        carlos-admin: main
+        "carlos hub admin": main
+        carlos-hub-admin: main
+        hub-ops: main
+        "hub ops": main
+    # GitHub issue follow for one hub board (the Axle Issues board). Off by default:
+    # the sweep does not read GitHub issues until a deployment sets enabled and the
+    # board id. Act mode then comments, wakes the hub admin assistant, and moves a
+    # closed issue's card to Done. See docs/guides/agent-escalation.md.
+    issueFollow:
+      enabled: false
+      boardId: ""
+      # inherit (default) uses the hub sweep mode; act runs issue-follow writes and wakes
+      # even while the hub's general project sweep stays in report mode.
+      mode: inherit
+  # Thread loop. Off by default, so a hub keeps one reply per mention, per-card stall
+  # wakes, and the mentions webhook. Set enabled true to bind a Mattermost thread
+  # to the Planka card a reply or a card names, post one follow-up in that thread
+  # when the card changes list or state, its pull request merges or closes, its job
+  # finishes or fails, or it goes stale, and replace parked HUMAN_HANDOFF re-fires
+  # with one weekday digest per human. followup post writes that note as the
+  # control-api bot (outside the one-reply rule). followup wake enqueues
+  # axle.work.v1 with the thread root instead. Bot and responder comments do not
+  # count as activity.
+  # threadLoop:
+  #   enabled: true
+  #   followup: post
+  #   staleHours: 24
+  #   digest: { hour: 8, timezone: America/Chicago, weekdays: true, channel: hub-ops }
+  threadLoop:
+    enabled: false
+    followup: post
+    staleHours: 24
+    digest:
+      hour: 8
+      timezone: America/Chicago
+      weekdays: true
+      channel: hub-ops
+  # Fast path (plan C22, PRD 5.6 (3)): the 5-minute no-model mention / `## REPORT` / human-comment
+  # check over the sweep's tenants and modes; act mode wakes the mentioned or owning persona with one
+  # bounded run-turn per card (C21 caps), never inside cooldownSeconds or while a turn is in flight.
+  # Rendered only with sweep tenants; `enabled: false` turns the poll off (the webhook still pokes).
+  fastPath:
+    # Assistant card routing: off, shadow (audit plus legacy wake), live.
+    assistantRoute: "off"
+    # Public Planka base URL for the F29 missed-event card link. Required before live.
+    cardBaseUrl: ""
+    enabled: true
+    intervalSeconds: 300
+    cooldownSeconds: 900
+  # Planka webhook receiver (POST /api/tenants/<slug>/hooks/planka): the shared secret Planka presents
+  # as `Authorization: Bearer <accessToken>` (Secret Manager platform--control-api--PLANKA_WEBHOOK_SECRET).
+  # Per-tenant secrets are PLANKA_WEBHOOK_SECRETS (JSON) on the Deployment, not rendered here. Off: 503.
+  # The module does not configure the webhook yet (docs/runbooks/project-fast-path.md section 4).
+  plankaWebhook:
+    enabled: false
+    secretName: control-api-planka-webhook
+  # Optional GitHub webhook fast-path (POST /api/github/webhooks and POST /api/hooks/github).
+  # Off by default (503); the opt-out issueWatch poller handles every deployment without webhooks.
+  # When enabled: true on a hub reachable by GitHub, Secret Manager
+  # platform--control-api--GITHUB_WEBHOOK_SECRET holds the HMAC-SHA256 shared secret for instant
+  # metadata-only wakeups on issues, issue_comment, and pull_request events.
+  # enabled "auto" mounts the secret optional and does not create an ExternalSecret.
+  # secretSource "existing" references a pre-created operator-managed cluster Secret (no ExternalSecret or Helm Secret).
+  # prWakesEnabled stays false: pull_request wakes are opt-in and also require a non-empty repos allowlist.
+  # repairOnStart stays false: hook repair runs only when a hub admin calls it.
+  # ingress publishes only /api/github/webhooks and /api/hooks/github.
+  githubWebhook:
+    enabled: false
+    secretSource: external
+    secretName: control-api-github-webhook
+    botLogin: ""
+    repos: ""
+    prWakesEnabled: false
+    repairOnStart: false
+    replayWindowSeconds: 3600
+    ingress:
+      enabled: false
+      hostname: ""
+      gateway:
+        name: axle-edge
+        namespace: platform
+        sectionName: https
+      edgeCidrs: []
+    # Opt-in GitHub App event routing to scoped maintenance-spoke personas (#2580).
+    # Off by default (enabled: false) and dry-run by default (dryRun: true).
+    # Reuses the existing raw-body HMAC-SHA256 webhook receiver with explicit per-binding
+    # (installationId, immutable repositoryId, repository full_name, tenantSlug) matching,
+    # durable delivery/semantic deduplication, live GitHub state re-reads, and role-specific
+    # read-only tool allowlists. Zero public delivery, runner, scheduler, or GitHub writes by default.
+    spokeRouting:
+      enabled: false
+      dryRun: true
+      replayWindowSeconds: 86400
+      turnTimeoutSeconds: 300
+      bindings: []
+  # Hub admin routine scheduler (axle PRD hub-admin-kit 6.3, ADR-015). A minute loop in the Control API that fires
+  # the cron routines in docs/routines/hub-admin through the mention responders ladder (mentionRouter rule `rule`).
+  # Needs controlApi.hubAdminPolicy.enabled (schedules, time zone, disabled routines) and the docs proxy (digest
+  # repos). mode shadow audits routine.scheduled and wakes nothing; live enqueues a routine run. missNotice: one
+  # control-bot line in the ops channel per run nobody took. repo: empty = the first digest repo. Off by default.
+  assistantScheduler:
+    enabled: false
+    mode: shadow
+    rule: hub-admin-assistant
+    repo: ""
+    missAfterSeconds: 1800
+    missNotice: true
+  # Stale-draft PR sweeper. Stays off unless a hub sets enabled true and an explicit non-empty
+  # repos list (STALE_DRAFT_REPOS never falls back to digest/runner/fleet repos). dryRun defaults
+  # true so operators confirm candidates before explicitly setting dryRun false to enable writes.
+  # Mandatory human holds (human-review, needs-human, human-gated, needs-casey, hold, on-hold,
+  # keep-open, do-not-close) are always preserved even when exemptLabels is customized.
+  staleDrafts:
+    enabled: false
+    dryRun: true
+    repos: []
+    exemptLabels: []
+    # warnDays: 7
+    # closeDays: 14
+    # intervalSeconds: 86400
+  # Hub ticket loop (docs/plan/hub-ticket-loop-plan.md). ticketEscalation "assistant" routes ticket
+  # Decision needed handoffs to the hub-admin-assistant queue even under assistantKit.humanEscalation.
+  ticketEscalation: ""
+  # Follow-up timer for quiet tickets: a bounded follow-up wake for the triage seat after idleHours,
+  # then one assistant escalation; quiet needs-human rows get at most maxReminders assistant reminders.
+  ticketFollowup:
+    enabled: false
+    # idleHours: 4
+    # maxFollowups: 3
+    # needsHumanIdleHours: 2
+    # maxReminders: 2
+    # maxPerRun: 5
+    # lookbackDays: 30
+    # excludeIds: []
+    # excludeSlugs: []
+  # Agent liveness alarm (services/control-api/src/agent-heartbeat.js). On for every
+  # roster tenant. The Control API calls the sidecar's /agent-liveness (a gateway
+  # state-database read, no model turn) every intervalSeconds. failureThreshold
+  # consecutive failures, or a probe that stops reporting for staleAfterSeconds,
+  # posts one root in `channel` and queues one axle.work.v1 agent.unavailable
+  # event on `rule`. A reminder follows every reminderSeconds and does not queue
+  # again. Recovery posts in the same thread; it queues agent.recovered only when
+  # wakeOnRecovery is true. mentions is who the post names. [] tags nobody (the
+  # key has to be present; Helm's default treats an empty list as unset). The
+  # @mention is not a second assistant wake: the post is from the control-api
+  # bot, and the mention router classifies that author as a loop.
+  # tenants.<slug>.enabled: false opts that tenant out; tenants.<slug>.agent
+  # overrides the persona id. An old sidecar that 404s the path is skipped, not alarmed.
+  agentHeartbeat:
+    enabled: true
+    intervalSeconds: 180
+    failureThreshold: 2
+    reminderSeconds: 1800
+    staleAfterSeconds: 480
+    agent: main
+    channel: hub-ops
+    mentions:
+      - casey
+      - hub-admin-assistant
+    rule: hub-admin-assistant
+    wakeOnRecovery: false
+    tenants: {}
+  # Hub admin assistant memory (axle PRD hub-admin-kit 6.10.2, phase 10g): the hub_memory_note queue on
+  # POST /api/hub/memory/notes (MCP hub_memory_note). Notes queue in the Control API database until the MemPalace W2
+  # job files them; nothing writes the palace from here. Callers are the hubAdminPolicy readers (a hub-realm hub-admin
+  # and hubAdminPolicy.callers). Daily cap: memoryArchive.hubAdminAssistant.notesPerDay. Off: the routes answer 503.
+  hubMemory:
+    enabled: false
+  # Secret provision for the hub personas (axle docs/plan/control-api-provision-plan.md 4.2): renders
+  # SECRET_PROVISION_POLICY. Names outside tenant--<slug>--, int--<server>--<slug>-- (server from mcp.servers)
+  # and the platformNames prefixes are refused by the API; admin--, platform--control-api--, platform--hub--,
+  # platform--llm-proxy-- and platform--governed-gateway-- are denied whatever is listed here. Off: routes 503.
+  secretProvision:
+    enabled: false
+    # platform--<group>--* prefixes the hub route may provision (random, platform-owned), e.g. platform--hub-agents--*.
+    platformNames: []
+    # Extra denied name prefixes (each ending in --) beyond the built-in list.
+    deny: []
+    ratePerHour: 10
+  # Release catalog (plan 4.3, plan unit A7). `ingest` picks the build-event path: `pubsub` (default) pulls Cloud
+  # Build events from `subscription` on the project's cloud-builds topic (Terraform module cloudbuild-events, output
+  # release_subscription_name; empty = ingest off), `github` accepts the release manifests the `github.workflows`
+  # post to POST /api/releases/intake with their OIDC tokens (Azure hubs), `both` runs the two (transition). Every
+  # hub also records imported releases (tools/release/import-release.sh --intake) and manual rows.
+  releases:
+    ingest: pubsub
+    subscription: ""
+    pollSeconds: 60
+    # Build identity whose SUCCESS builds count; default cloud-build@<gcp.projectId>.iam.gserviceaccount.com.
+    buildServiceAccount: ""
+    # kind -> owner/repo of the source, for the "is this sha on main" check: {pack: org/agent-packs, image: org/axle}.
+    sources: {}
+    # kind -> Cloud Build trigger ids whose builds are graded trigger-main (P1.5): {pack: [id, ...]}. Also the
+    # triggers POST /api/releases/build runs where `workflows` is empty (deprecated, one release).
+    triggers: {}
+    # kind -> workflow files of sources[kind] that POST /api/releases/build dispatches at main through the hub's
+    # GitHub App (needs Actions write there): {image: [build-images.yml]}. Leave empty on customer hubs.
+    workflows: {}
+    # GitHub Actions intake (ingest github | both).
+    github:
+      # owner/repo whose workflows post release manifests; empty = sources.image. Must be one of the sources.
+      repository: ""
+      # Workflow files in that repository whose OIDC tokens (job_workflow_ref) the intake accepts.
+      workflows: [build-images.yml, publish-charts.yml]
+      jwksUrl: https://token.actions.githubusercontent.com/.well-known/jwks
+      # `aud` the workflow requests (curl ... ACTIONS_ID_TOKEN_REQUEST_URL&audience=<this>).
+      audience: axle-releases
+    # image-pin targets: release name -> dotted path of the image: key in the fleet hub/values.yaml a pin PR may edit,
+    # e.g. {control-api: controlApi.image, mcp-serpapi: mcp.servers.serpapi.image}.
+    targets: {}
+  # Scoped GitHub Actions OIDC -> single-repo contents:write token exchange (#2052).
+  # Empty grant list by default (fail closed).
+  workflowTokens:
+    audience: axle-workflow-token
+    # Empty falls back to RELEASES_GITHUB_JWKS_URL (or GitHub's default JWKS URL).
+    jwksUrl: ""
+    grants: []
+  # Governed self-service scheduled automations for hub and spoke personas (#2404).
+  # Off by default (fail closed). Enabling requires explicit opt-in and preserves
+  # spending, approval, and destructive action gates.
+  automations:
+    enabled: false
+    allowedTenants: []
+    maxJobsPerPersona: 5
+    maxJobsPerTenant: 25
+    allowExternalSend: false
+    allowDestructive: false
+    maxEstimatedMonthlyUsd: 25
+    minIntervalSeconds: 300
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+      ephemeral-storage: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+      ephemeral-storage: 512Mi
+# ---------------------------------------------------------------------------
+# Coding runners (PRD 9.3/9.4, plan Section 8). A runner is a batch/v1 Job in
+# the `runners` namespace (created by axle-platform, label axle.dev/plane:
+# runners) that the Control API spawns from the Job template rendered here
+# (ConfigMap control-api-runner-job in the platform namespace). Runners have
+# no Kubernetes API token; egress is DNS, the Control API (claim/result), the
+# LLM proxy and the public internet on 443 (GitHub, package registries).
+# ---------------------------------------------------------------------------
+runners:
+  enabled: false
+  # Git author of runner commits (RUNNER_AUTHOR_NAME, RUNNER_AUTHOR_EMAIL).
+  # The Control API checks both when it starts. The default name is the
+  # axle-runner GitHub App. The default email is not a mailbox. GitHub links
+  # the commit to that App only when the email is the App's noreply address.
+  # GitHub assigns the App's user id when the App is created, so the id is not
+  # known here. After it exists, set:
+  #   author:
+  #     name: "axle-runner[bot]"
+  #     email: "<bot-user-id>+axle-runner[bot]@users.noreply.github.com"
+  # A deployment that wants a different identity sets both fields. The commit
+  # Signed-off-by trailer uses this same name and email.
+  author:
+    name: "axle-runner[bot]"
+    email: "axle-runner@noreply.invalid"
+  namespace: runners
+  serviceAccount:
+    name: runner
+    # terraform output service_account_emails["runner"]; WI binding runners/runner
+    # (annotation only; the IAM binding is Terraform).
+    gsaEmail: ""
+  # Digest required when enabled; the fleet supplies it.
+  image: registry.example.com/axle/runner@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  # owner/repo the Control API may run against; empty -> controlApi.fleet.repo.
+  allowedRepos: []
+  # Per-repository op policy (RUNNER_REPO_POLICIES): a listed repo accepts only these ops on these
+  # paths (the product-wiki repo: `write` on `wiki/**`); unlisted repos accept every op. `principals`
+  # narrows who the policy binds (default every kind; `[hub-agent]` leaves the hub token unrestricted),
+  # `draft: true` opens the PR as a draft, `requireSources: true` refuses a brief whose body cites no
+  # source: the planning-PR class hub personas may open against the platform repo (ADR-006 Stage 1).
+  #   repoPolicies:
+  #     owner/docs-repo: {paths: ["wiki/**"], ops: [write]}
+  #     owner/platform-repo: {paths: ["docs/plan/**", "docs/prd/**", "docs/status/**"], ops: [write], principals: [hub-agent], draft: true, requireSources: true}
+  repoPolicies: {}
+  # Shape copied onto each content repo (fleet hub/values.yaml names the repos; site provision
+  # writes runners.allowedRepos and runners.repoPolicies from this object). No owner/repo key
+  # (ADR-005). Principals human, hub-agent, and hub are all named: a missing kind is unrestricted,
+  # not refused. The second path glob is what claim uses to mint workflows:write; `**` alone does not.
+  # No readyPaths: a persona cannot mark a workflow draft ready. fetch stays opt-in. Tenant runner
+  # paths stay tenantPaths / tenantContentRepos and do not gain workflow globs.
+  hubPolicyDefaults:
+    paths:
+      - "**"
+      - ".github/workflows/**"
+    ops:
+      - write
+      - replace
+      - append-line
+    principals:
+      - human
+      - hub-agent
+      - hub
+    draft: true
+    requireSources: true
+  # Tenant runner briefs (docs/runbooks/spoke-wiki.md; spoke project workflow, plan C60): the repositories each
+  # tenant's own token may brief runners against (RUNNER_TENANT_REPOS). Per slug either one repo (its content
+  # repository; ops are `tenantOps` on `tenantPaths`, RUNNER_TENANT_OPS / RUNNER_TENANT_PATHS) or a list of
+  # {repo, paths, ops} whose first entry is the content repository (the fleet renders it from
+  # spokes/<slug>/runners.yaml). A tenant absent here gets 403 on POST /api/tenants/<slug>/runners.
+  #   tenantContentRepos:
+  #     canary: owner/canary-content
+  #     brightwire:
+  #       - repo: owner/your-org-content
+  #         paths: ["wiki/**", "datasets/**", "dashboards/**", "content/**"]
+  #         ops: [write, replace]
+  #         fetchSources: [sharepoint]   # optional; absent means SharePoint fetch stays off
+  #         sourcePaths: ["site/**", ".github/CODEOWNERS"]  # optional; first entry defaults to site/** and .github/CODEOWNERS; secondary/app entries default-deny until set
+  #         autoMerge: ["wiki/**", "dashboards/**"]         # optional (lane Q13); overrides controlApi.reviewer.tenantAutoMerge ("off", [globs], or {paths, method?, waitSeconds?})
+  #         wikiReviewer: product-lead                      # optional (issue #2419); spoke wiki.reviewer persona permitted on wiki/**-only PRs in this repo (still enforces no self-approval and model-family independence)
+  #         runnerProfile: python-chromium                  # optional (#2606); requires runners.profiles.pythonChromium.enabled: true
+  #       - repo: owner/brightwire-site
+  #         paths: ["content/**"]
+  tenantContentRepos: {}
+  tenantPaths: ["wiki/**"]
+  tenantOps: [write]
+  # Opt-in hardened runner profiles (#2606). Default off so existing hubs keep rendering only job.json.
+  profiles:
+    pythonChromium:
+      enabled: false
+      # Digest required when enabled (axle-runner-python image).
+      image: ""
+      shmSizeLimit: 256Mi
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+          ephemeral-storage: 1Gi
+        limits:
+          cpu: "2"
+          memory: 2Gi
+          ephemeral-storage: 4Gi
+  job:
+    ttlSecondsAfterFinished: 3600
+    activeDeadlineSeconds: 3600
+    backoffLimit: 0
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+        ephemeral-storage: 2Gi
+    workSizeLimit: 1Gi
+    tmpSizeLimit: 256Mi
+  # The Control API marks queued/running runners timed-out after this. A card's
+  # timeout_seconds may only be shorter. Coding cards that omit it take this
+  # ceiling, capped at 3600. Fleet hub/values.yaml must set the same number on
+  # runners.timeoutSeconds and runners.job.activeDeadlineSeconds or the live
+  # hub keeps the old 1800s coder window (the 1710s timeout).
+  timeoutSeconds: 3600
+  # Heartbeat lease TTL in seconds for active coding runners
+  # (RUNNER_HEARTBEAT_LEASE_SECONDS, SF Phase 6 / S602). Optional positive
+  # integer >= 60; null leaves the Control API default (300 s). Only active
+  # when softwareFactory.enabled and softwareFactory.readyQueue are both true.
+  # Rollback is null.
+  heartbeatLeaseSeconds: null
+  # Write-time canonical GitHub issue ownership guard (#2408, #2461, #2575).
+  # Off by default so ordinary boards, non-issue cards, and multi-card workflows
+  # remain unaffected until opted in. claimTtlSeconds aligns with the 4-hour
+  # maintainer claim rule (14400 s). Rollback is enabled: false.
+  issueOwnership:
+    enabled: false
+    claimTtlSeconds: 14400
+    reservationTtlSeconds: 300
+    # Optional tenant slugs and board IDs/names to guard; empty covers all
+    # issue-backed cards when enabled.
+    tenants: []
+    boards: []
+  # Secure software factory phase 1 (F10). Off until a person turns it on.
+  # When true, every llm task on POST /api/runners, POST /api/tenants/<slug>/runners,
+  # and runners_create carries draft: true whatever the repo policy's draft value.
+  # pullRequest: false stays a preview push and is not drafted. An existing pull
+  # request keeps the draft state it already has; the claim still carries draft
+  # true and the job does not mark it ready. Rollback is this value false. The
+  # runner report's forcedDraft count is the new pull requests this flag drafted
+  # (a policy that already says draft: true is not counted). Does not widen
+  # repoPolicies or the GitHub token.
+  forceDraft: false
+  # Secure software factory phase 2 (F9). Off until a person turns it on, and
+  # only after that person has added hub-agent to the deployment's repository
+  # policies for the paths those runners already use. When true, an llm task on
+  # POST /api/runners and POST /api/tenants/<slug>/runners is 403 before a row
+  # or a Job when no policy binds the caller's principal kind. paths null is
+  # not stored on that task. Card OWNS must sit inside the binding policy and
+  # can only narrow it. pullRequest false stays a preview. runners_create
+  # already fails closed for principal human and is unchanged. The runner
+  # report's policyRefused count is those unbound refusals. Rollback is this
+  # value false. Does not widen repoPolicies or the GitHub token.
+  policyFailClosed: false
+  # Secure software factory phase 5 (F2). Off until a person turns it on.
+  # When true, a runner: subagent card dispatched by a caller that is working
+  # a card gets a parent from that caller, a budget no higher than the
+  # parent's remainder on the child's own model key, and the child turn's
+  # tool list omits runner dispatch. A child of a child and a runner
+  # dispatch from a child turn are 403 before a job or a directive. The
+  # coder config in the job sets child depth 1 on the job's model key.
+  # Spoke gateway profiles keep subagentsMaxSpawnDepth (the chart default,
+  # 3). Rollback is this value false. The runner report's childScopeRefused
+  # count is those refusals. Does not widen a token or a policy.
+  childScope: false
+  # Secure software factory phase 6 (F3). Off until a person turns it on.
+  # When true, a second ## SCOPE, ## VERIFY, ## BUDGET, or ## OWNS heading
+  # anywhere outside a fenced code block refuses the dispatch with 400 and
+  # names the heading. ## OWNS is honored once, as a section. A heading inside
+  # a fence is text. The run stores provenance (chat, issue, web, or
+  # unattributed) and a source id when the dispatcher has one. The dispatcher
+  # sets both from the channel that created the brief, never from brief text.
+  # Provenance does not make the text trusted. Rollback is this value false.
+  # While it is false, the first heading wins and a fence does not hide a
+  # heading. The runner report's briefRefused count is those refusals.
+  briefIsData: false
+  # Secure software factory phase 7 (F4). Off until a person turns it on.
+  # When true, runner pods stay default-deny and reach the public network only
+  # through the egress proxy, which allows DNS's companions already covered
+  # above plus the source host and packageMirrors by name. internetCidrs is
+  # not rendered for runner pods. The Azure workload identity label is omitted
+  # on those pods (the runner does not use the token). Rollback is this value
+  # false, which restores today's internet CIDR and the identity label.
+  # egressDenied on the runner report counts unlisted connections the job refused.
+  egressAllowlist: false
+  # Secure software factory phase 7 (F4). Off until a person turns it on.
+  # When true, the per-run model key keeps soft_budget at budget_usd (warn and
+  # keep serving) and gains max_budget = min(2 x budget_usd, maxBudgetUsd).
+  # Reaching the ceiling checkpoints in-scope work and ends the job.
+  # ceilingStopped on the runner report counts those runs. Rollback is false,
+  # which mints no max_budget.
+  spendCeiling: false
+  # Secure software factory phase 8 (F5). Off until a person turns it on.
+  # When true together with egressAllowlist, the runner Job points npm, yarn,
+  # and pip at runners.network.packageMirrors. Either flag alone leaves that
+  # Job env unset, so package clients keep today's registries. An npm-class
+  # mirror is required when both are on. mirrorBypassDenied on the runner
+  # report counts a package host that is not one of those mirrors. Rollback
+  # is this value false.
+  packageMirrorOnly: false
+  # Secure software factory phase 9 (F6, F12). Off until a person turns it on.
+  # When true, a coding run writes one append-only audit record before the Job
+  # starts. The object write is ifNoneMatch. A failed write starts no Job.
+  # The pull request body names the run id. The record stores token scopes,
+  # the image digest, and the policy digest. It does not store the GitHub
+  # token, the model key, or the brief. auditRecorded on the runner report
+  # counts opening records. Rollback is this value false.
+  auditRecord: false
+  # Coder version stored on that record. Matches services/runner/Dockerfile
+  # CODER_NPM_PACKAGE. Changing the image pin should change this too.
+  coderVersion: "2.1.278"
+  # Deployment cap for a card budget and, when spendCeiling is on, for the
+  # hard ceiling (RUNNER_MAX_BUDGET_USD). A card cannot ask for more than this.
+  maxBudgetUsd: 500
+  # Cap on queued and running coding runs on this hub (RUNNER_MAX_ACTIVE_CODING).
+  # null means none. A dispatch over it is 429 with the audit event
+  # runner.cap-refused. Rollback is null.
+  maxActiveCoding: null
+  # Runner -> card reports (spoke project workflow, plan C63): on every state change the Control API posts a
+  # `## REPORT coding-agent` comment on the card named by the brief, through the governed gateway (the sweep's
+  # path, controlApi.tenantJwt) with `persona` signed into X-Axle-Persona. The governed gateway policy must
+  # list that persona for the tenant and mcp-planka must hold its key (module-planka identities hook, C15).
+  # Off: RUNNER_CARD_REPORTS=false; the owner's v1 mirror at check-in is unaffected either way.
+  cardReports:
+    enabled: true
+    persona: coding-agent
+  # `llm` task kind (spoke project workflow, plan C62): a coder CLI inside the runner image works against the LLM
+  # proxy with a virtual key the Control API mints per run (soft_budget = the brief's budget_usd, an alert not a stop; lifetime = the run's
+  # timeout + grace) and revokes on result or timeout. The key travels only in the claim response: the Job spec
+  # carries no secret. `secretName` is the Control API's LiteLLM admin key (Secret Manager
+  # platform--control-api--LITELLM_ADMIN_KEY) for /key/generate and /key/delete. `model` is the LiteLLM alias the
+  # runner is told to use; `coderCommand` is the argv (no shell) the runner spawns, {brief-file} = the prompt file.
+  # `maxTurns` (RUNNER_MAX_TURNS) overrides the Claude turn budget. Unset, the runner uses
+  # max(120, ceil(timeoutSeconds / 2)), at most 4000: a 3600s job gets 1800 turns. It replaces
+  # a lower `--max-turns` in coderCommand, so a stale 120 cannot end the job before the timeout.
+  llm:
+    enabled: false
+    secretName: control-api-litellm-admin
+    remoteKey: LITELLM_ADMIN_KEY
+    model: coder
+    keyGraceSeconds: 300
+    coderCommand: ""
+    # Optional RUNNER_CODER_ENGINE (claude or openclaw). Unset, and with no
+    # coderCommand, the Control API and the runner both use claude.
+    coderEngine: ""
+    # maxTurns: 1800
+  # Agent runner work topology (docs/plan/agent-runner-work-topology-plan.md, unit 1; PRD
+  # agent-runner-work-topology): the atomic lease, the generations and the cancel seam are live
+  # from unit 1 in the Control API, with the kind allowlist in src/admission.js (RUNNER_KINDS).
+  # The chart keys unit 1's plan names under `runners.topology` (kinds, checkFixRounds,
+  # continuations, maxActiveRunners, scout/review job template paths) are NOT landed here:
+  # values.schema.json forbids unknown runners.* keys (additionalProperties: false) and is
+  # outside unit 1's OWNS, so the keys land with their schema entry in the unit that first
+  # wires its env (unit 12's wiring), not ahead of it.
+  network:
+    # Resolver addresses outside kube-dns (NodeLocal DNSCache), like chat.network.dnsResolverIps.
+    dnsResolverIps: []
+    # Egress to platform llm-proxy pods :4000 (label app.kubernetes.io/name: llmProxy.serviceAccount.name).
+    llmProxy: true
+    # Egress to platform control-api pods :controlApi.port (claim/result).
+    controlApi: true
+    # GitHub and package registries on 443, minus the ranges below.
+    # runners.egressAllowlist replaces this with the name allowlist. While that
+    # flag is off, this CIDR is what renders. Every internetExcept entry must
+    # lie within each internetCidrs entry.
+    internetCidrs:
+      - 0.0.0.0/0
+    internetExcept:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 169.254.0.0/16
+      - 100.64.0.0/10
+    # F4 name allowlist. Used when runners.egressAllowlist is true. sourceHost
+    # is rendered as a leading-dot Squid rule, so github.com also admits
+    # api.github.com and codeload.github.com. packageMirrors are exact names.
+    # Empty sourceHost, empty mirrors, or llmProxy/controlApi false fails the render.
+    sourceHost: github.com
+    packageMirrors:
+      - registry.npmjs.org
+      - registry.yarnpkg.org
+      - pypi.org
+      - files.pythonhosted.org
+    egressProxy:
+      image: docker.io/ubuntu/squid@sha256:8a3baed477e2c282ab8aa5edad442f69873246964f225c5c2ae8364b6610963c
+      port: 3128
+      ports: [80, 443]
+      deniedCidrs:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 100.64.0.0/10
+        - 169.254.0.0/16
+        - 127.0.0.0/8
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+          ephemeral-storage: 64Mi
+        limits:
+          cpu: 250m
+          memory: 256Mi
+          ephemeral-storage: 256Mi
+# Software factory (docs/plan/software-factory-and-build-lane-plan.md). Off
+# until a person turns it on. Every key defaults false; every phase key stays
+# inactive unless softwareFactory.enabled is also true. Rollback is these
+# values false.
+softwareFactory:
+  # Master switch for Software Factory features (SF_ENABLED). Off by default.
+  # Rollback is this value false.
+  enabled: false
+  # Software factory phase 1 (SF_EVIDENCE_LOG). Off until a person turns it on
+  # alongside softwareFactory.enabled. When true, coding runs record structured
+  # VERIFY evidence in the append-only audit stream (runner.evidence-recorded /
+  # runner.evidence-missing); evidenceRecorded and evidenceMissing on the runner
+  # report count those events. Never stores tokens, model keys, briefs, or raw
+  # VERIFY command output. Rollback is this value false.
+  evidenceLog: false
+  # Software factory phase 2 (SF_EVAL_GATE). Off until a person turns it on
+  # alongside softwareFactory.enabled. When true, POST /api/runners/evals
+  # appends bounded eval-run records (sf.eval-recorded,
+  # sf.eval-regression-flagged, sf.eval-budget-stopped) counted by evalRuns,
+  # evalRegressionFlagged, and evalBudgetStopped. Rollback is this value false.
+  evalGate: false
+  # Software factory phase 3 (SF_PLAYBOOKS). Off until a person turns it on
+  # alongside softwareFactory.enabled. When true, runner Jobs receive
+  # SF_PLAYBOOKS=true so the coding prompt appends bounded playbook guidance
+  # (repro-first, runtime verify, blast radius, handoff note). Rollback is this
+  # value false.
+  playbooks: false
+  # Software factory phase 4 (SF_SIGNALS). Off until a person turns it on
+  # alongside softwareFactory.enabled. When true, the Control API records
+  # hub-only allowlisted, deduplicated production signals (sf.signal-accepted /
+  # sf.signal-dropped) counted by signalsAccepted and signalsDropped. Rollback
+  # is this value false.
+  signals: false
+  # Software factory phase 6 (SF_READY_QUEUE). Off until a person turns it on
+  # alongside softwareFactory.enabled. When true, stale running coding leases
+  # past runners.heartbeatLeaseSeconds are reclaimed (runner.claim-reclaimed,
+  # counted by claimReclaimed). Rollback is this value false.
+  readyQueue: false
+  # Software factory phase 7 (SF_REMEDIATION). Off until a person turns it on
+  # alongside softwareFactory.enabled. When true, the project sweep files
+  # bounded remediation lessons for missed failed/timed-out runs
+  # (sf.remediation-lesson-filed, counted by remediationLessonsFiled) without
+  # auto-dispatching a runner. Rollback is this value false.
+  remediation: false
+# Hub render service (fleet-rendering PRD phase 1; services/render, docs/runbooks/hub-render-service.md): one
+# Deployment in its own namespace with render-api (Mermaid -> SVG/PNG with geometry checks; the HTML front) and the
+# pinned upstream Gotenberg 8 (HTML -> PDF) on loopback. Stateless, no egress at all, ingress from the Control API
+# only. The Control API calls it per render with a token signed by its tenant JWT key, so controlApi.tenantJwt must
+# be enabled; mcp-axle advertises diagram_render / html_render only while this is on.
+# Phase 2 (docs/plan/fleet-rendering-plan.md unit P2-1): `tenants` admits tenant tokens on the Control API's
+# render/diagram route (own slug only); `dailyCap` bounds those renders per tenant per UTC day (429 quota).
+render:
+  enabled: false
+  # Phase 2 tenant admission (plan unit P2-1, finding C6): the only slugs whose tenant tokens the Control API
+  # admits on POST /api/tenants/<own slug>/render/diagram. Own slug only, diagram only (render/html stays
+  # hub-only for tenant tokens, decision D-B), and the audit actor carries the persona. Empty (the default)
+  # keeps the phase-1 behaviour: every tenant token is 403. The canary is one value (ADR-006); clearing the
+  # list is the rollback.
+  tenants: []
+  # Per-tenant daily cap on those tenant-token renders (UTC day, counted per successful render, 429 quota over
+  # the cap; hub-side renders are internal and uncapped). 0 disables the cap.
+  dailyCap: 100
+  # The namespace must exist (axle-platform `namespaces`) and be a hub AppProject destination (axle-argocd-bootstrap
+  # hubProject.destinations); both charts list `render` by default.
+  namespace: render
+  replicas: 1
+  # Digest required when enabled; the fleet supplies it (image `render`, services/render/build.yaml).
+  image: registry.example.com/axle/render@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  # Public half of the Control API tenant JWT key (Secret Manager platform--control-api--TENANT_JWT_PUBLIC_KEY), PEM.
+  # Not a secret; rendered into a ConfigMap. Two PEM blocks during a key rotation.
+  jwtPublicKey: ""
+  # Instead of jwtPublicKey: an ExternalSecret in the render namespace reads platform--control-api--TENANT_JWT_PUBLIC_KEY
+  # through the platform store (which then serves the render namespace too). The Azure hub uses this: its key pair is
+  # minted by the install after the fleet values are written.
+  jwtPublicKeyFromStore: false
+  port: 8080
+  # Fair queue (PRD N4): renders at once per pod, per tenant, slots kept free of module (batch) callers, queue
+  # bounds and the longest wait before `busy`.
+  concurrency: 2
+  tenantConcurrency: 1
+  reserveInteractive: 1
+  queueMax: 32
+  tenantQueueMax: 8
+  queueWaitMs: 30000
+  mermaidTimeoutMs: 30000
+  htmlTimeoutMs: 60000
+  previewMaxPages: 10
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1536Mi }
+  # Browser profile and preview scratch (emptyDir), and Chromium's shared memory (memory-backed emptyDir).
+  tmpSizeLimit: 512Mi
+  shmSizeLimit: 256Mi
+  gotenberg:
+    # Off: Mermaid only, /v1/html answers 503 engine_unavailable.
+    enabled: true
+    # Upstream gotenberg/gotenberg 8.39.0-chromium (multi-arch index; the variant without LibreOffice), pinned by
+    # digest. Bumps are a reviewed values change.
+    image: docker.io/gotenberg/gotenberg@sha256:558943677cf9092df83ff654c2645856dcb9ddf777f359243789688e74f3bcdd
+    # Chromium conversions at once inside Gotenberg, and its own queue.
+    maxConcurrency: 2
+    maxQueueSize: 16
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "1", memory: 1Gi }
+    tmpSizeLimit: 512Mi
+  # HPA on CPU within a small ceiling (PRD N4). Off: `replicas` pods.
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 3
+    targetCPUUtilizationPercentage: 70
+  # Supported path: Cloud Run, scale to zero (docs/runbooks/hub-render-service.md). Mutually exclusive with
+  # `enabled` above, which stays the in-cluster fallback and stays off. url is output render_service_uri of the installation's GCP environment root.
+  # The public key is Secret Manager platform--control-api--TENANT_JWT_PUBLIC_KEY, not a chart value.
+  cloudRun:
+    enabled: false
+    url: ""
+    # Empty: the audience is url. Set only if Cloud Run's custom audience differs.
+    audience: ""
+    # Covers a cold start plus one render. The service's own request timeout is 300s.
+    timeoutMs: 180000
+    coldStartRetries: 1
+llmProxy:
+  promptLogging: false
+  # Budget alerting webhook to the Control API (PRD 17 budget guardrails). Renders
+  # Secret llm-proxy-webhook with WEBHOOK_URL = <control api>/api/hooks/litellm?secret=<WEBHOOK_SECRET>
+  # assembled by the ESO template from platform--llm-proxy--WEBHOOK_SECRET (the fleet adds the
+  # Secret to litellm-helm environmentSecrets and sets general_settings.alerting: [webhook]).
+  webhook:
+    enabled: false
+    secretName: llm-proxy-webhook
+  # Axle router hook for LiteLLM's Auto Router v2 (docs/prd/auto-router-prd.md 4.4): renders
+  # ConfigMap llm-proxy-hooks from files/llm-proxy-hooks/axle_router.py. The fleet mounts it at
+  # /etc/litellm/hooks (litellm-helm volumes/volumeMounts), sets PYTHONPATH and the ROUTER_* env
+  # (ROUTER_MODE off|shadow|live) and lists axle_router.instance in litellm_settings.callbacks.
+  hooks:
+    enabled: false
+    configMapName: llm-proxy-hooks
+  # KSA for the upstream LiteLLM chart (fleet bootstrap/llm-proxy.yaml sets
+  # serviceAccount.create: false and the same name). gsaEmail is the Terraform
+  # output for the llm-proxy GSA; the WI binding itself is Terraform.
+  serviceAccount:
+    create: true
+    name: llm-proxy
+    gsaEmail: ""
+
+# GCP project and GKE cluster the platform SecretStore authenticates against
+# (Terraform outputs). Required when platformSecrets.enabled.
+gcp:
+  projectId: ""
+  cluster:
+    name: ""
+    location: ""
+    projectId: ""
+
+# ---------------------------------------------------------------------------
+# Platform secrets (Phase 3 item 3, platform side). One ClusterSecretStore
+# bound by Workload Identity to the External Secrets Operator's own KSA, which
+# IAM restricts to platform--* secrets, and restricted by `conditions` to the
+# platform namespace. Tenant namespaces use per-namespace SecretStores (spoke
+# chart); axle-platform rejects ClusterSecretStore references there.
+# ---------------------------------------------------------------------------
+platformSecrets:
+  enabled: true
+  storeName: axle-platform
+  externalSecretsServiceAccount:
+    name: external-secrets
+    namespace: external-secrets
+  refreshInterval: 1h
+  # Secret Manager names are <prefix><component>--<KEY>.
+  prefix: platform--
+  # Namespaces other than platform.namespace the store may serve. chat.namespace
+  # is added automatically when chat.enabled, render.namespace when render.enabled
+  # with render.jwtPublicKeyFromStore. A Teams hub (chat off) lists `hub`
+  # here so the hub gateway's secrets.extra (platform--hub-msteams--*) sync.
+  # Never a spoke tenant namespace.
+  extraNamespaces: []
+  # Kubernetes Secrets synced into platform.namespace (or `namespace`). `data`
+  # maps a Secret key to a Secret Manager KEY under the component; `literals`
+  # are fixed keys merged in by the ESO template (usernames, never secret values).
+  secrets:
+    - name: keycloak-db
+      component: keycloak
+      data:
+        - key: password
+          remoteKey: DB_PASSWORD
+      literals:
+        username: keycloak
+    - name: keycloak-admin
+      component: keycloak
+      data:
+        - key: password
+          remoteKey: ADMIN_PASSWORD
+      literals:
+        username: admin
+    - name: llm-proxy-db
+      component: llm-proxy
+      data:
+        - key: password
+          remoteKey: DB_PASSWORD
+      literals:
+        username: litellm
+    - name: llm-proxy-keys
+      component: llm-proxy
+      data:
+        - key: LITELLM_MASTER_KEY
+          remoteKey: MASTER_KEY
+        - key: LITELLM_SALT_KEY
+          remoteKey: SALT_KEY
+      literals: {}
+    # Provider API keys for the LiteLLM catalog (PRD 16: providers are reached only through
+    # LiteLLM; the keys live on the proxy in the platform namespace and nowhere else). The fleet
+    # lists this Secret in litellm-helm `environmentSecrets`; model entries reference
+    # `os.environ/<KEY>`. Vertex needs no key (Workload Identity on the llm-proxy KSA).
+    - name: llm-proxy-providers
+      component: llm-proxy
+      data:
+        - key: XAI_API_KEY
+          remoteKey: XAI_API_KEY
+        - key: OPENAI_API_KEY
+          remoteKey: OPENAI_API_KEY
+        - key: ANTHROPIC_API_KEY
+          remoteKey: ANTHROPIC_API_KEY
+        - key: FIREWORKS_API_KEY
+          remoteKey: FIREWORKS_API_KEY
+      literals: {}
+    # Governed gateway: hashed tenant MCP tokens and the tenant-header signing key.
+    - name: governed-gateway-tenant-tokens
+      component: governed-gateway
+      data:
+        - key: tokens.json
+          remoteKey: TENANT_TOKENS
+      literals: {}
+    - name: governed-gateway-signing-key
+      component: governed-gateway
+      data:
+        - key: signing-key.pem
+          remoteKey: signing-key
+    - name: control-api-db
+      component: control-api
+      data:
+        - key: password
+          remoteKey: DB_PASSWORD
+      literals:
+        username: control_api
+    - name: control-api-hub-token
+      component: control-api
+      data:
+        - key: HUB_TOKEN
+          remoteKey: HUB_TOKEN
+      literals: {}
+
+# ---------------------------------------------------------------------------
+# Platform outbound mail (docs/runbooks/platform-mail.md). One relay for the
+# fleet: Keycloak (password reset, invitations) and the tenant modules send
+# through it. Coordinates and credential live in Secret Manager as
+# platform--<component>--{SMTP_HOST,SMTP_PORT,SMTP_USERNAME,SMTP_PASSWORD,SMTP_FROM}
+# and are synced to Secret `secretName` in the platform namespace. For every
+# tenantRealms[] entry with a slug a copy named tenant--<slug>--mail is rendered
+# next to it and Role/tenant-client-secrets-<slug> lets that tenant's ESO
+# ServiceAccount read it: the module charts pull it through their hub hand-off
+# SecretStore exactly like the OIDC client secrets. Nothing here is a value.
+# ---------------------------------------------------------------------------
+mail:
+  enabled: false
+  component: mail
+  secretName: platform-mail
+  # Display name on the From header (Keycloak fromDisplayName). Empty = none.
+  fromDisplayName: ""
+  # Transport as the relay requires: submission port 587 with STARTTLS (default)
+  # or implicit TLS on 465 (ssl: true, starttls: false). Auth is always on.
+  starttls: true
+  ssl: false
+  # Relay address(es) for the Keycloak egress NetworkPolicy (the platform
+  # baseline allows the internet on 443 only). Resolve SMTP_HOST; empty renders
+  # no rule and sends fail closed.
+  relay:
+    cidrs: []
+    port: 587
+  keycloak:
+    # Realm login settings converged together with smtpServer on every realm.
+    resetPasswordAllowed: true
+    verifyEmail: false
+  # Per-tenant hand-off copies (tenant--<slug>--mail) for tenantRealms[] slugs.
+  tenantHandoff: true
+  # Inbound: the standard spoke email channel receiver (docs/prd/spoke-email-channel.md,
+  # services/mail-inbound). Provider receiving routes for agents@<slug>.<domainSuffix> POST to
+  # https://<hostname><path>/<slug>; the receiver verifies the provider webhook signature
+  # (platform--mail--<signingKeyRemoteKey>), guards loops/spam/allowlists/rates, stores attachments in
+  # the tenant docs bucket and posts the normalized message to the tenant gateway's hooks endpoint
+  # with the tenant's hooks token (tenant--<slug>--<hooksTokenKey>, spoke chart gateway.hooks).
+  # Independent of mail.enabled (the relay): a fleet may run either alone.
+  inbound:
+    enabled: false
+    image: ""
+    replicas: 1
+    port: 8080
+    # Public hostname; defaults to mail.<domain>. Path prefix the provider posts to (+ /<slug>).
+    hostname: ""
+    path: /inbound
+    localpart: agents
+    # Tenant receiving domains are <slug>.<domainSuffix>; defaults to <domain>.
+    domainSuffix: ""
+    # Tenants with a hooks token (tenant--<slug>--<hooksTokenKey>); keep equal to the spokes with
+    # gateway.hooks.enabled. Optional per tenant: tenant--<slug>--<allowedSendersKey> (CSV of
+    # addresses or @domains that may write to the tenant's agents address).
+    tenants: []
+    hooksTokenKey: GATEWAY_HOOKS_TOKEN
+    allowedSendersKey: MAIL_ALLOWED_SENDERS
+    signingKeyRemoteKey: MAILGUN_WEBHOOK_SIGNING_KEY
+    gatewayHookUrlTemplate: http://gateway.spoke-{slug}.svc.cluster.local:3737/hooks/email
+    attachments:
+      # e.g. <project>-{slug}-docs (gcp: output tenant_bucket_names of the GCP environment root), az://<account>/{slug}-docs (azure: Terraform
+      # storage_account_name and tenant_container_names). Empty: attachment metadata only.
+      bucketTemplate: ""
+      prefix: inbound-mail/
+    serviceAccount:
+      # Workload Identity (objectCreator on the tenant docs buckets when attachments are stored).
+      gsaEmail: ""
+    # Extra receiver environment (MAIL_INBOUND_MAX_PER_SENDER_HOUR, MAIL_INBOUND_ALLOWED_SENDERS, ...).
+    env: {}
+    httpRoute:
+      enabled: true
+      gateway:
+        name: axle-edge
+        namespace: platform
+        sectionName: https
+    network:
+      # Edge LB proxy and health-check ranges; empty renders no ingress rule (fail closed).
+      edgeCidrs: []
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+        ephemeral-storage: 100Mi
+      limits:
+        cpu: 500m
+        memory: 384Mi
+        ephemeral-storage: 200Mi
+
+# ---------------------------------------------------------------------------
+# Keycloak (Phase 3 item 5). The server is the upstream codecentric/keycloakx
+# chart (fleet bootstrap/keycloak.yaml) with fullnameOverride `keycloak`; this
+# chart adds what the upstream chart cannot express for this cluster: the
+# ingress NetworkPolicy under the platform default-deny, the load-balancer
+# HealthCheckPolicy, and the realm bootstrap Job (realm per tenant, hub-admins).
+# ---------------------------------------------------------------------------
+keycloak:
+  enabled: true
+  # Public hostname; defaults to auth.<domain>. Used as the OIDC issuer base.
+  hostname: ""
+  podLabels:
+    app.kubernetes.io/name: keycloak
+  # Service and ports rendered by the upstream chart.
+  service:
+    name: keycloak-http
+    httpPort: 80
+    managementPort: 9000
+  containerPort: 8080
+  managementContainerPort: 9000
+  # HTTPS container port of the upstream chart (keycloakx `https`, 8443). Served once the keycloakx values set
+  # KC_HTTPS_CERTIFICATE_FILE/KEY_FILE from the keycloak.tls Secret (azure, plan unit A9).
+  httpsContainerPort: 8443
+  # Database TLS (plan unit A9, the A5 pattern). sslCa: PEM bundle that verifies the database server (azure:
+  # Terraform output postgres_ca_bundle). Non-empty renders ConfigMap keycloak-db-ca (key ca.crt) in
+  # platform.namespace; the keycloakx values mount it at /etc/axle/db-ca and set
+  # KC_DB_URL_PROPERTIES=?sslmode=verify-full&sslrootcert=/etc/axle/db-ca/ca.crt
+  # (docs/templates/fleet/bootstrap/values/keycloak-azure.yaml). Empty (gcp: Cloud SQL, sslmode=require) renders nothing.
+  database:
+    sslCa: ""
+  # In-cluster TLS back-channel (plan unit A9). A cert-manager Certificate for the public hostname
+  # (keycloak.hostname, else auth.<domain>) into Secret secretName in platform.namespace; keycloakx serves it on
+  # httpsContainerPort behind Service port 443, and the platform chart's split-horizon DNS (axle-platform
+  # edge.splitHorizon.hosts) points that hostname at the Service inside the cluster. Every OIDC client keeps its
+  # public issuer URL and verifies a certificate for that name, while its traffic never leaves the cluster.
+  # enabled null: on when cloud.provider is azure. issuerRef: the shared edge's ClusterIssuer (axle-platform
+  # edge.certManager.issuerName, DNS-01 in the platform zone). Keycloak 26 re-reads the files every
+  # https-certificates-reload-period (default 1h), so a renewal needs no restart.
+  tls:
+    enabled: null
+    secretName: keycloak-tls
+    issuerRef:
+      group: cert-manager.io
+      kind: ClusterIssuer
+      name: axle-letsencrypt
+  network:
+    enabled: true
+    # Load-balancer proxy and health-check source ranges of the shared edge
+    # (container-native NEGs deliver straight to the pod). GCP: 130.211.0.0/22
+    # and 35.191.0.0/16. Empty renders no ipBlock, i.e. no ingress from the edge.
+    edgeCidrs: []
+    # Same-namespace callers: the realm bootstrap Job, later the oauth2-proxy.
+    fromSameNamespace: true
+    # With keycloak.tls on: namespaces with these labels reach httpsContainerPort (the in-cluster back-channel of
+    # Pulse, hub chat, the modules and Argo CD). Default: every namespace admitted to the shared edge
+    # (axle-platform edge.routeNamespaceLabel).
+    httpsFromNamespaceLabels:
+      axle.dev/edge: "true"
+  # GKE Gateway health check against the management port; without it the LB
+  # probes `/` on the serving port and Keycloak's 302 marks the backend unhealthy.
+  healthCheckPolicy:
+    enabled: true
+    apiVersion: networking.gke.io/v1
+    requestPath: /health/ready
+    checkIntervalSec: 15
+    timeoutSec: 5
+    healthyThreshold: 1
+    unhealthyThreshold: 3
+  # Argo PostSync hook that converges realm state through the admin REST API.
+  # Idempotent: creates what is missing, re-applies settings, never rotates a
+  # client secret. Client secrets are written to Kubernetes Secrets in the
+  # platform namespace; the Control API takes over client provisioning in
+  # Phase 3 item 8 (see README).
+  realmBootstrap:
+    enabled: true
+    # Platform IdP OAuth credentials (Secret Manager → ExternalSecret → Job env).
+    # Never embed client secrets in realms.json. Fleet enables IdPs per tenant realm
+    # via tenantRealms[].identityProviders (see plan keycloak-idp-sso).
+    identityProviderCredentials:
+      google:
+        # keys: clientId, clientSecret ← platform--keycloak--GOOGLE_IDP_CLIENT_{ID,SECRET}
+        secretName: keycloak-google-idp
+      microsoft:
+        # keys: clientId, clientSecret ← platform--keycloak--MICROSOFT_IDP_CLIENT_{ID,SECRET}
+        # (one platform multi-tenant Entra app registration). The ExternalSecret and the Job
+        # env render only while some tenant realm lists providerId microsoft without
+        # dedicatedApp, so a hub whose every microsoft realm has its own app never waits
+        # on these Secret Manager entries. Create them before the first shared entry.
+        # A tenant realm with dedicatedApp: true uses ExternalSecret
+        # keycloak-microsoft-idp-<slug> ← platform--keycloak--<slug>--MICROSOFT_IDP_CLIENT_{ID,SECRET}
+        # instead, mounted read-only at /idp/keycloak-microsoft-idp-<slug>/.
+        secretName: keycloak-microsoft-idp
+    # The Job writes client secrets through the Kubernetes API, which the platform
+    # default-deny blocks. Control-plane endpoint range(s) of the cluster
+    # (GKE: privateClusterConfig.masterIpv4CidrBlock; AKS: <Terraform output
+    # aks_api_server_service_ip>/32, the kubernetes Service address); empty renders no policy.
+    network:
+      apiServerCidrs: []
+      apiServerPort: 443
+    image: docker.io/alpine/k8s:1.37.0@sha256:b421c2e9419edb98db39b6ab641669f4db7bb2acf354f22450c6b7e7176d1ff4
+    serviceAccountName: keycloak-realm-bootstrap
+    # Secret with `username` and `password` of the Keycloak bootstrap admin
+    # (synced by platformSecrets above).
+    adminSecret: keycloak-admin
+    # In-cluster base URLs; derived from keycloak.service when empty.
+    url: ""
+    managementUrl: ""
+    activeDeadlineSeconds: 1800
+    backoffLimit: 4
+    # ttlSecondsAfterFinished is intentionally omitted on BeforeHookCreation
+    # Argo CD hook Jobs so Kubernetes TTL does not deadlock on hook-finalizer.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 250m
+        memory: 256Mi
+    hubRealm:
+      name: hub
+      displayName: Axle hub
+      # Defaults to admin.groups[0] / admin.mfaRequired when empty or null.
+      adminGroup: ""
+      # Additional human groups converged in the hub realm. Membership is declared
+      # on users[]; the Control API maps these groups to scoped human roles.
+      # When assistantQueue.enabled and assistantQueue.doors.openwebui.enabled are
+      # true, the realm bootstrap also converges managed group `hub-chat-admins`
+      # (mapped to Open WebUI's admin role so admin status persists across OIDC
+      # sign-ins; docs/runbooks/hub-chat.md).
+      groups: []
+      mfaRequired: null
+      # From address for this realm's mail; empty = the platform SMTP_FROM
+      # (mail.* above). Tenant realm entries take the same key.
+      smtpFrom: ""
+      # SSO session for interactive login (Argo, Pulse, MCP OAuth public clients).
+      # Keycloak's built-in defaults are ssoSessionIdleTimeout 1800 (30 minutes)
+      # and ssoSessionMaxLifespan 36000 (10 hours). This chart used to leave both
+      # unset, so the hub realm kept that 30-minute idle: an MCP client's refresh
+      # token dies with the user session, and a quiet half-hour means signing in
+      # again. 12h idle and 24h max cover a work day. accessTokenLifespan stays
+      # 300 seconds (at most 900): clients refresh the short access token.
+      # Cursor needsGrant is the product's MCP grant prompt, not this TTL.
+      # offline_access is not added as a default scope.
+      # Tenant realms omit these keys unless that tenant's entry sets them, and
+      # then keep whatever Keycloak already has. See docs/runbooks/keycloak-sso-session.md.
+      ssoSessionIdleTimeout: 43200
+      ssoSessionMaxLifespan: 86400
+      accessTokenLifespan: 300
+      # OIDC clients. Confidential clients write `secretName`; native public clients
+      # set publicClient=true, PKCE S256 and may use Keycloak's special
+      # http://127.0.0.1 redirect (any loopback port), a loopback path such as http://localhost/callback (Keycloak
+      # matches any port on localhost and 127.0.0.1), or a fixed loopback callback such as http://localhost:8787/callback.
+      # A bare http://localhost is refused: with a path-bearing callback it would never match anyway.
+      # `deviceFlow: true` (optional, off by default) enables Keycloak's RFC 8628 OAuth 2.0 Device
+      # Authorization Grant (`attributes["oauth2.device.authorization.grant.enabled"] = "true"`) so
+      # future CLI MCP clients can sign in without loopback port relays.
+      # `namespace` (optional) places the Secret in another namespace the
+      # Job is granted (a Role/RoleBinding is rendered there).
+      clients:
+        - clientId: argocd
+          secretName: keycloak-client-argocd
+          redirectUris: []
+          webOrigins: []
+        - clientId: pulse
+          secretName: keycloak-client-pulse
+          redirectUris: []
+          webOrigins: []
+      # Optional hub Chat client (HAA phase 4a, docs/runbooks/hub-chat.md). Carries
+      # the Open WebUI door's own audience (customAudiences, never control-api, PRD N13)
+      # and includeAmr: true so MFA-enforcing Control API accepts its token. Add the
+      # entry here with namespace: hub so realm-bootstrap-rbac grants Secret writes in
+      # namespace hub; when assistantQueue.doors.openwebui.enabled is true, the realm
+      # bootstrap enforces the door audience, includeAmr, and the hub-chat-admins group.
+      #  - clientId: hub-chat
+      #    secretName: keycloak-client-hub-chat
+      #    namespace: hub
+      #    customAudiences: [assistant-openwebui]
+      #    includeAmr: true
+      #    redirectUris:
+      #      - https://chat.example.test/oauth/oidc/callback
+      #    webOrigins:
+      #      - https://chat.example.test
+      # Confidential client-credentials clients for mention-responder pollers.
+      # Empty (the default) creates none. Fleet enables one by listing it.
+      # The service account is added to `group` (default hub-admins). The
+      # access token audience is `audiences` (default mcp-axle) so the MCP
+      # edge can exchange it. The Job writes Secret `secretName` in the
+      # platform namespace (keys clientId, clientSecret, issuer) and does not
+      # log the secret. It is not copied to Secret Manager. Fetch steps:
+      # tools/axle-assistant/guides/claude-code.md.
+      #  - clientId: axle-responder-claude-code
+      #    secretName: keycloak-client-axle-responder-claude-code
+      #    group: hub-admins
+      #    audiences: [mcp-axle]
+      responderClients: []
+      # Bootstrap users (hub admins before the Control API owns identities).
+      # Created once with a temporary password read from Secret Manager
+      # (platform--keycloak--<initialPasswordRemoteKey>) and the listed required
+      # actions; on re-runs only group membership is converged. Names come from
+      # the fleet repo.
+      users: []
+      #  - username: admin-example
+      #    email: admin@example.test
+      #    firstName: Example
+      #    lastName: Admin
+      #    groups: [hub-admins]
+      #    requiredActions: [UPDATE_PASSWORD, CONFIGURE_TOTP]
+      #    initialPasswordRemoteKey: ADMIN_EXAMPLE_TEMP_PASSWORD
+      # Brokers on the hub realm, same shape as tenantRealms[].identityProviders
+      # (credentials from identityProviderCredentials.*; broker redirect URI
+      # https://<keycloak host>/realms/<hubRealm.name>/broker/<alias>/endpoint).
+      # firstBrokerLogin existing-users-only links a brokered identity only to a
+      # user declared above (matched by e-mail) and refuses any other account;
+      # postBrokerLogin otp keeps the realm's OTP behind the broker; mfa accepts a passkey, OTP or a
+      # recovery code and enrolls OTP plus recovery codes for a user with none (docs/runbooks/hub-admin-mfa.md).
+      # Entra hub realm (plan unit A9, azure): providerId microsoft reads platform--keycloak--MICROSOFT_IDP_*
+      # (identityProviderCredentials.microsoft; on azure the hub-broker app of terraform modules/entra, a
+      # single-tenant app, which is what dedicatedApp: true records here; there is no per-slug Secret on the hub
+      # realm). firstBrokerLogin auto-create (hub realm only) creates a realm user for a new identity, or links the
+      # existing user with the same e-mail, with no form; it cannot be combined with exclusiveUsers.
+      # groupClaim {claim, value, group} adds an Advanced Claim to Group mapper (syncMode FORCE): a token whose
+      # `claim` (default groups) contains `value` (the axle-hub-admins object id, Terraform output
+      # entra_hub_admins_group_object_id) puts the user in `group` (adminGroup or a groups[] entry) on every sign-in,
+      # and a token without it takes the user out. A token claim needs an ID token, so an entry with groupClaim is
+      # brokered as OpenID Connect against https://login.microsoftonline.com/<tenantId>/v2.0 (signature and
+      # issuer checked, e-mail from preferred_username) rather than through Keycloak's Graph-profile
+      # Microsoft provider, which never sees token claims. README "Entra hub realm".
+      identityProviders: []
+      #  - alias: google
+      #    providerId: google
+      #    hostedDomain: example.test
+      #    firstBrokerLogin: existing-users-only
+      #    postBrokerLogin: mfa
+      #  - alias: microsoft
+      #    providerId: microsoft
+      #    tenantId: "<Entra tenant id, a GUID>"
+      #    dedicatedApp: true
+      #    firstBrokerLogin: auto-create
+      #    groupClaim:
+      #      claim: groups
+      #      value: "<axle-hub-admins object id>"
+      #      group: hub-admins
+      # Browser sign-in of the hub realm. password (default) is Keycloak's built-in
+      # flow. sso-only binds the realm to a cookie-then-redirect flow to
+      # identityProvider (an enabled alias above): no password form, no realm
+      # password signs anyone in; the master realm admin stays the break-glass path.
+      # Register the broker redirect URI and prove a brokered sign-in before
+      # switching, the Job cannot tell a missing redirect URI from a working one.
+      browserLogin:
+        mode: password
+        identityProvider: ""
+      # true: every human account of the hub realm that users[] does not declare is
+      # disabled on each run (never deleted; declaring it again re-enables it).
+      # Keep false with an auto-create broker (Entra): membership is the Entra group, not users[].
+      exclusiveUsers: false
+      # Anonymous OIDC client registration (dynamic client registration) for MCP
+      # clients that register themselves (Claude Desktop / claude.ai connectors,
+      # and CLIs on a loopback redirect). Hub realm only. User self-registration
+      # stays closed. enabled false is the kill switch: the bootstrap Job puts
+      # Keycloak's locked Trusted Hosts policy back. An empty host or pattern
+      # list is replaced by the lists below; it does not mean "allow none".
+      # Hosts are names only (Trusted Hosts matches the redirect host, not the
+      # path). redirectPatterns are anchored and applied by a client policy to
+      # redirect URIs. Other client URI fields (jwks, logo, sector identifier,
+      # web origin, logout) are rejected when set. Consent stays required.
+      # Anonymous clients cannot attach protocol mappers. allowedScopes is what
+      # a registration request may name. offline_access is in it so an MCP
+      # client (Claude) that asks for it can register and keep a refresh token
+      # past the hub SSO session; drop it here to go back to online-only
+      # refresh. The bootstrap Job always adds basic (Keycloak 26 gives every
+      # registration that names a scope the default scope basic). The
+      # audience scope itself is axle-mcp and is not a values field. While open,
+      # every other OpenID Connect scope is left out of discovery scopes_supported
+      # (include.in.openid.provider.metadata=false), because clients such as Codex
+      # register with every listed scope. See docs/runbooks/axle-mcp-oauth.md.
+      dynamicClientRegistration:
+        enabled: true
+        audienceClientId: mcp-axle
+        maxClients: 200
+        trustedHosts:
+          - claude.ai
+          - claude.com
+          - localhost
+          - 127.0.0.1
+        redirectPatterns:
+          - '^https://claude\.ai/api/mcp/auth_callback$'
+          - '^https://claude\.com/api/mcp/auth_callback$'
+          - '^http://localhost(:[0-9]{1,5})?(/.*)?$'
+          - '^http://127\.0\.0\.1(:[0-9]{1,5})?(/.*)?$'
+        allowedScopes:
+          - openid
+          - profile
+          - email
+          - offline_access
+          - groups
+          - axle-mcp
+    # One realm per tenant (PRD 7.2). Names come from the fleet repo. An entry
+    # is a realm name (empty realm) or an object that also carries the module
+    # OIDC clients (PRD 14.2 M1): {slug, name?: client-<slug>, displayName?,
+    # clients: [{clientId, redirectUris, webOrigins, secretName?}],
+    # identityProviders?: [{alias, providerId, enabled, trustEmail, hostedDomain?, tenantId?, dedicatedApp?}]}.
+    # identityProviders converge Google/Microsoft brokers via ensure_idp; credentials
+    # from identityProviderCredentials.* secrets (env) or, with dedicatedApp, from the
+    # realm's own Secret, never from this JSON.
+    # providerId google: hostedDomain (optional) limits the Google account domain.
+    # providerId microsoft: tenantId (required, the Entra tenant GUID) pins sign-in to
+    # that tenant's accounts; without it the platform's multi-tenant app would admit any
+    # Microsoft account, so the render fails. dedicatedApp: true (tenant realms only)
+    # uses that realm's own single-tenant Entra app (keycloak-microsoft-idp-<slug>);
+    # omit it to keep the shared app. The Job makes the realm's user-profile e-mail
+    # admin-only and takes the e-mail from userPrincipalName, never Graph `mail` (README
+    # "Identity providers"). Keep trustEmail true: brokered users are then
+    # emailVerified, which the oauth2-proxy gated modules require. Broker redirect URI to
+    # register on the provider app: https://<keycloak host>/realms/<realm>/broker/<alias>/endpoint.
+    # To revoke a provider set enabled: false and keep the entry until the Job has run: a
+    # removed entry is never converged, so its IdP stays as it was (enabled).
+    # Optional on an object entry, same keys as hubRealm: ssoSessionIdleTimeout,
+    # ssoSessionMaxLifespan, accessTokenLifespan. Omit them (the default) and the
+    # Job does not send those fields, so the tenant realm keeps Keycloak's current
+    # values (server defaults 1800 / 36000 / 300 until something else sets them).
+    # The hub realm's 12h idle / 24h max do not apply to tenants.
+    # Module client secrets are written to Secret tenant--<slug>--keycloak-client-<clientId>
+    # in the platform namespace; a Role lets the tenant's ESO ServiceAccount
+    # (tenantSecretStoreServiceAccount in <tenantNamespacePrefix><slug>) read
+    # exactly those, and the module chart's hub SecretStore pulls them in.
+    tenantRealms: []
+    #  - slug: example
+    #    groupMembers:            # pulse-admins, pulse-viewers, spoke-admins, spoke-users always exist;
+    #      spoke-admins: [owner@example.com]   # production publish/rollback for this spoke only
+    #      spoke-users: [staff@example.com]    # may request a publish; cannot approve
+    #      pulse-admins: [owner@example.com]   # members add-only, by e-mail
+    #    identityProviders:
+    #      - alias: google
+    #        providerId: google
+    #        enabled: true
+    #        trustEmail: true
+    #        hostedDomain: ""
+    #      - alias: microsoft
+    #        providerId: microsoft
+    #        tenantId: "<Entra tenant id, a GUID>"
+    #        dedicatedApp: true   # optional; this realm's own Entra app, not the shared one
+    #        enabled: true
+    #        trustEmail: true
+    #    clients:
+    #      - clientId: planka
+    #        redirectUris: [https://boards.example.test/*]
+    #        webOrigins: [https://boards.example.test]
+    #      # Spoke secret entry: the tenant Pulse client's tokens carry aud control-api (the Control API accepts a
+    #      # spoke admin for this slug only; controlApi.operator.realms lists binding tenant:<slug>). The audience
+    #      # client must exist in the realm, hence the control-api client (no redirect, never used to sign in).
+    #      - clientId: pulse
+    #        audiences: [control-api]
+    #        redirectUris: [https://pulse.example.test/*]
+    #      - clientId: control-api
+    tenantNamespacePrefix: spoke-
+    tenantSecretStoreServiceAccount: external-secrets
+
+# ---------------------------------------------------------------------------
+# Governed MCP gateway (Phase 3 item 7, PRD 15/17). The only path from a spoke
+# to any MCP server. Tenant identity comes from the bearer token (hash map in
+# Secret governed-gateway-tenant-tokens); policy from the ConfigMap rendered
+# below out of files/mcp/<server>/tools.yaml (risk tiers), policySets (fleet
+# policies/tool-policies/*.yaml) and tenants (fleet hub/values.yaml).
+# ---------------------------------------------------------------------------
+governedGateway:
+  # Off until the fleet supplies the image digest and tenants (hub/values.yaml).
+  enabled: false
+  name: governed-gateway
+  image: registry.example.com/axle/governed-gateway@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  replicas: 1
+  port: 8080
+  podLabels:
+    app.kubernetes.io/name: governed-gateway
+  serviceAccount:
+    name: governed-gateway
+    # output service_account_emails of the installation's GCP environment root["governed-gateway"]; WI binding platform/governed-gateway.
+    gsaEmail: ""
+  # Kubernetes Secret (key tokens.json) with { "<slug>": { "sha256": "<hex>" } }.
+  # v1: synced by platformSecrets from platform--governed-gateway--TENANT_TOKENS;
+  # the Control API takes over writing it (Phase 3 item 8).
+  tokensSecret: governed-gateway-tenant-tokens
+  # Ed25519 signature on X-Axle-Tenant (and persona, actor, human headers) so MCP servers can verify the gateway set
+  # it. Private key: Secret secretName key signing-key.pem (platform--governed-gateway--signing-key). Every MCP server
+  # gets the public half and then refuses unsigned headers (/healthz verifyingGatewaySignature: true). Its source is
+  # one of: publicKey (PEM, distributed by ConfigMap; the GKE hub), or publicKeyFromStore: an ExternalSecret writes
+  # Secret publicKeySecretName (public.pem) from platform--governed-gateway--PUBLIC_KEY, which the Azure install mints
+  # next to the private key (tools/migrate/mint-platform-secrets.sh). enabled with neither is refused: the gateway
+  # would sign and every server would still trust unsigned headers (#1210).
+  signing:
+    enabled: false
+    secretName: governed-gateway-signing-key
+    publicKey: ""
+    publicKeyFromStore: false
+    publicKeySecretName: governed-gateway-public-key
+  # Legacy generic raw-record HTTP sink; empty = stdout only.
+  auditSinkUrl: ""
+  # Independent metadata-only transport. Dedicated ingest-only Secret, key token.
+  specialistAudit:
+    enabled: false
+    url: ""
+    tokenSecret: ""
+  # Dual-mode tenant auth: accept Control API tenant JWTs (EdDSA) next to the
+  # hashed tokens. Public key from Secret secretName (ESO <- platform--control-api--TENANT_JWT_PUBLIC_KEY).
+  tenantJwt:
+    enabled: false
+    secretName: governed-gateway-tenant-jwt-public-key
+  # Runtime specialists. Off until a fleet pin sets the control-api URL and a hub token
+  # Secret (key `token`). The gateway GETs <url>/api/tenants/<slug>/specialists?status=active
+  # and treats those ids as roster personas for X-Axle-Persona. Fleet personas are unchanged.
+  specialistRoster:
+    enabled: false
+    url: ""
+    tokenSecret: ""
+  # Base-client specialist ownership enforcement (Cohort Engine PRD F10, SC07).
+  # Default off. When enabled (globally here or per tenant via tenants.<slug>.specialistEnforcement),
+  # non-owner personas and header-less v1 callers receive HTTP 403 persona_server_denied on claimed
+  # exclusive scopes, and cold-start Control API outages fail closed with HTTP 503 roster_unavailable.
+  specialistEnforcement:
+    enabled: false
+  # Rolling-upgrade opt-in for emitting signed h2 actor headers to mcp-planka (default false).
+  # Keep false until mcp-planka pods are upgraded to verify h2; legacy h1 hub-admin auth stays h1.
+  plankaH2Enabled: false
+  defaultRateLimitPerMinute: 120
+  # Policy sets by name (PRD 14.1 defaults). The fleet overrides/extends via
+  # policies/tool-policies/<set>.yaml (hubApplication.extraValueFiles).
+  policySets:
+    default:
+      defaultDecision: deny
+      tiers:
+        read:
+          decision: allow
+        write:
+          decision: allow
+          audit: true
+        destructive:
+          decision: require-approval
+        # The only financial-tier tools are Akaunting ledger writes (Casey 2026-10-16).
+        financial:
+          decision: allow
+          audit: true
+        identity:
+          decision: require-approval
+        exec:
+          decision: deny
+      tools:
+        allow: []
+        deny: []
+  # A set may add argument guards (D7; services/governed-gateway/README.md "Argument guards")
+  # over the effects tools declare in files/mcp/<server>/tools.yaml. No guards: no argument is
+  # inspected. Start in shadow (log would-deny), then enforce (403 guard_denied).
+  #  internal:
+  #    guards:
+  #      mode: shadow
+  #      rules:
+  #        - id: internal-recipients
+  #          type: recipients-in-tenant-domains   # also principals-/sender-in-tenant-domains
+  #        - id: no-anonymous-links
+  #          type: sharing-scope-not-anonymous
+  # Tenants allowed through the gateway: slug -> policy set, servers, rate limit.
+  # Supplied by the fleet repo; a tenant not listed is denied after auth.
+  tenants: {}
+  #  example:
+  #    policySet: default
+  #    servers: [planka]
+  #    rateLimitPerMinute: 120
+  #    orgDomains: [example.com]              # without it a *-in-tenant-domains guard allows no address
+  #    actorPassthrough: false                # P10/D12: a runtime specialist's Teams actor on its own turn only; default off
+  #    specialistEnforcement: false           # F10/SC07: enforce claimed exclusive specialist domains per tenant; default off
+  #    guardExceptions:                       # until at most 30 days ahead; ignored after `until`
+  #      - {guard: internal-recipients, allowDomains: [client.example], until: "2026-10-03T00:00:00Z", reason: "...", ticket: "..."}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+      ephemeral-storage: 100Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+      ephemeral-storage: 100Mi
+
+# ---------------------------------------------------------------------------
+# Hub Planka tools for hub-admin assistants on Axle MCP. Off until Casey enables
+# them after review (docs/runbooks/axle-mcp-hub-planka.md). Writes are a second
+# switch. Destructive tools are not forwarded. Spoke tenants are not reachable
+# through this edge. Do not install a local Planka MCP on workstations.
+# ---------------------------------------------------------------------------
+hubPlanka:
+  enabled: false
+  allowWrites: false
+  # Per-person writes. Off until mcp-planka from this release is running and
+  # each admin below has a HUMAN_* API key in Secret Manager. On, the Control
+  # API mints a human-audience token. Off, writes fail closed.
+  humanWrites: false
+  projects:
+    - Axle platform
+    - Hub operations
+  # Keycloak subject + verified email. Empty: every write fails closed.
+  # The chart also mounts int--planka--hub--HUMAN_<LOCAL>_<HASH>_API_KEY into
+  # mcp-planka when this list is non-empty and hub is a planka tenant.
+  # plankaUserId (optional, quoted string) lets planka_list_mentions with
+  # unanswered: true see that admin's own later comments.
+  admins: []
+  #  - email: person@example.test
+  #    subject: <keycloak-sub>
+  #    plankaUserId: "<planka user id>"
+
+# ---------------------------------------------------------------------------
+# Hub runners for hub-admin assistants on Axle MCP (runners_create / _get /
+# _list; docs/runbooks/axle-mcp-hub-runners.md). Read-only by default: list
+# and get are advertised, create is not. Writes are a second switch
+# (allowWrites). A brief is refused unless runners.repoPolicies has an entry
+# for the repo whose principals include human. The output is a draft PR with
+# review on; nothing merges.
+# The controller is separate (runners.enabled, default false). With this flag
+# on and the controller off, runners_list returns 503. An Azure install records
+# that choice in install.yaml runners.controller.
+# ---------------------------------------------------------------------------
+hubRunners:
+  enabled: true
+  allowWrites: false
+
+# ---------------------------------------------------------------------------
+# Hub Firecrawl (card FIRECRAWL-HUB). Off by default. The chart only wires the
+# proxy flags. It does not deploy Firecrawl. The server is the unmodified
+# upstream image, run as its own service. See docs/runbooks/hub-firecrawl.md
+# for the fleet sketch (API, workers, Playwright, scale to zero).
+# enabled requires url. apiKeySecretName is optional; the key is not created here.
+# ---------------------------------------------------------------------------
+hubFirecrawl:
+  enabled: false
+  url: ""
+  # Firecrawl API prefix. Default /v2 (verified with self-hosted Firecrawl v2.8.x-v2.11.x).
+  # Upstream Firecrawl sunset /v1 on 2026-12-10; remove or update any fleet override pinning /v1.
+  apiPrefix: /v2
+  cacheTtlSeconds: 3600
+  ratePerMinute: 20
+  pagesPerDay: 200
+  maxCrawlPages: 25
+  # Scheduled crawls in flight for one spoke. The page budget still applies.
+  scheduleConcurrency: 1
+  apiKeySecretName: ""
+  apiKeySecretKey: firecrawl-api-key
+
+# ---------------------------------------------------------------------------
+# Hub admin assistant memory archive (axle PRD hub-admin-kit 6.10, phase 10). notesPerDay is the cap on
+# POST /api/hub/memory/notes (controlApi.hubMemory.enabled); the next note is refused 429 and audited. The filer
+# that drains the queue is the hub gateway pod's hub-notes-filer container (axle-spoke chart,
+# memoryArchive.hubAdminAssistant.enabled, default off). It is not a CronJob in this chart: mempalace serve
+# binds 127.0.0.1 in that pod, and PRD D14 allows only that writer. Enabling it is a hub agents values change,
+# not a change to this file's enabled flags.
+# ---------------------------------------------------------------------------
+memoryArchive:
+  hubAdminAssistant:
+    notesPerDay: 50
+
+# ---------------------------------------------------------------------------
+# Hub Mattermost tools for hub-admin assistants on Axle MCP. Off until Casey
+# enables them after review (docs/runbooks/axle-mcp-hub-mattermost.md). Writes
+# are a second switch. Writes use HUB_MATTERMOST_ASSISTANT_TOKEN when
+# assistantTokenSecretName points at an existing secret, and fail closed
+# when that name is empty. Reads use that token when set, otherwise
+# hub_chat_credentials PATs. The shared MATTERMOST_BOT_TOKEN is not this identity.
+# Spoke mcp-mattermost RAG is not this edge. Chart wires env into control-api
+# and mcp-axle; defaults stay false. Do not enable production fleet flags from
+# the implementation PR. This chart does not create a Secret Manager entry.
+# ---------------------------------------------------------------------------
+hubMattermost:
+  enabled: false
+  allowWrites: false
+  # Gate for mattermost_post and mattermost_reply. Off, those writes fail
+  # closed and do not call Mattermost. It does not select the credential.
+  # Writes still require this flag when the assistant token is set.
+  # hub_conversation does not use this flag.
+  humanWrites: false
+  # Not an access gate. control-api admits every public and private channel on
+  # the hub team where the acting Mattermost account is a member. Direct and
+  # group messages are excluded. This list is still rendered as
+  # HUB_MATTERMOST_CHANNELS so an older control-api image keeps its previous
+  # behavior until that image is pinned. Current control-api ignores it.
+  channels:
+    - hub-ops
+    - hub-gates
+  # Required for writes. When name is set, control-api reads
+  # HUB_MATTERMOST_ASSISTANT_TOKEN from that existing Secret key and
+  # mattermost_post, mattermost_reply, and hub_conversation authenticate as
+  # that Mattermost user (the Hub Admin Assistant account). Empty: those
+  # writes fail closed. Reads still use per-person PATs from
+  # hub_chat_credentials. Point this at a secret Casey already syncs; do not
+  # commit the token.
+  assistantTokenSecretName: ""
+  assistantTokenSecretKey: HUB_MATTERMOST_ASSISTANT_TOKEN
+  # Hub personas that post hub_conversation replies as their own hub Mattermost
+  # account. Empty: every reply is an attributed relay by the Hub Admin
+  # Assistant. A spoke persona is never an entry here, even when its id matches
+  # a hub persona (hub main and a spoke main are different accounts). Each
+  # entry syncs an existing Secret Manager key platform--<secretComponent>--<secretKey>
+  # into Secret control-api-mm-<persona>. This chart does not create that key.
+  # When channelAutoJoin is enabled, username is added to the CronJob user list.
+  personaAccounts: []
+  # Membership reconciler for channels created after a user joined the team.
+  # Mattermost's default-channel list applies only at team join. Off: the
+  # chart renders nothing (same manifests as with the key omitted). On: a
+  # CronJob in chat.namespace adds each user to every non-archived public
+  # channel, and to private channels when includePrivate is true. It never
+  # removes members and never touches direct or group messages.
+  #
+  # Auth is mmctl --local via kubectl exec, using keycloak.realmBootstrap.image
+  # (the digest-pinned alpine/k8s image already in this chart). Not the
+  # control-api bot token and not the assistant PAT: those cannot join a
+  # private channel they are not in unless the account is system_admin, and
+  # this chart does not grant that. No new secret.
+  channelAutoJoin:
+    enabled: false
+    # Mattermost usernames or user ids. Empty while disabled.
+    users: []
+    schedule: "*/10 * * * *"
+    includePrivate: true
+    # Chat namespace is default-deny. The CronJob's only non-DNS egress is
+    # the Kubernetes API (GKE masterIpv4CidrBlock), the same range as
+    # keycloak.realmBootstrap.network.apiServerCidrs. Required when enabled.
+    network:
+      apiServerCidrs: []
+      apiServerPort: 443
+    # GKE Autopilot admits CronJob pods with at least 50m CPU and an ephemeral-storage limit equal to the request.
+    # Asking for anything else makes Autopilot rewrite the spec, so Argo sees permanent drift and self-heal re-syncs
+    # the hub app (and reruns every hook Job) every few minutes.
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+        ephemeral-storage: 32Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+        ephemeral-storage: 32Mi
+
+# ---------------------------------------------------------------------------
+# Hub Admin Assistant Kit feature flags (hub admin assistant kit PRD 14, AX3).
+# Every flag is off by default so existing fleets keep legacy behaviour until
+# they opt in.
+# ---------------------------------------------------------------------------
+# Read-only observer MCP tokens (axo_...): when true, hub admins can mint revocable read-only
+# Axle MCP tokens from Hub Pulse Admin -> Integrations for auditing, monitoring, or verification.
+# Off by default (fail closed) on every deployment.
+# Deployment tier (PRD remote-mcp-integrations, U7): production by default (fail closed).
+# Only a hub explicitly marked `testbed` with `observerTokens.testbedAutoVerify: true` may mint
+# or honor the bounded `testbed:verify` observer scope.
+hub:
+  deploymentTier: production
+
+# Opt-in hub-native testbed verification lane: runs a single serialized Hub Admin Agent
+# lane on hubs with hub.deploymentTier: testbed. Off by default (fail closed). When active
+# on a testbed hub, legacy observerTokens auto-verify, workflow-dispatch, and repo-write
+# env vars are omitted.
+testbedVerification:
+  enabled: false
+  intervalSeconds: 300
+  webhookWakeEnabled: false
+  # Inbound allowlist on the platform hub for authorized testbed edges
+  # ("<github app id>:<caller>" comma-separated). Empty refuses delegated testbed calls.
+  platformTestbedCallers: ""
+
+observerTokens:
+  enabled: false
+  # Opt-in cross-hub async handoff lane (#2263): requires both enabled and handoffEnabled.
+  handoffEnabled: false
+  # Target for handoff wakes: `assistant` (fail-closed 503 if assistantQueue is off) or `hub-agent`.
+  handoffTarget: assistant
+  handoffMaxExchanges: 2
+  handoffDailyPerToken: 10
+  handoffHourlyPerHub: 20
+  handoffRetentionDays: 30
+  # Opt-in bounded testbed verification scope (`testbed:verify`, U7): requires BOTH
+  # hub.deploymentTier == "testbed" AND observerTokens.testbedAutoVerify == true. Off by default.
+  testbedAutoVerify: false
+  # Opt-in fail-closed testbed verification lease API and MCP tools (#2529): requires BOTH
+  # hub.deploymentTier == "testbed" AND observerTokens.testbedLeaseEnabled == true. Off by default.
+  testbedLeaseEnabled: false
+  # Opt-in allowlisted fleet workflow dispatch scope (`repos:workflow-dispatch`): requires BOTH
+  # hub.deploymentTier == "testbed" AND observerTokens.allowWorkflowDispatch == true. Off by default.
+  allowWorkflowDispatch: false
+  # Opt-in allowlisted fleet repository write & non-core merge scope (`repos:write`): requires BOTH
+  # hub.deploymentTier == "testbed" AND observerTokens.allowRepoWrites == true. Off by default.
+  allowRepoWrites: false
+  # Optional explicit Hub Pulse Observer Consent URL advertised in /.well-known/oauth-protected-resource.
+  consentUrl: ""
+
+# Opt-in partner telemetry MCP tokens (axp_...): strictly isolated from observerTokens
+# (telemetry:read only; no repos:*, no handoffs, no testbed:verify). Off by default (fail closed).
+partnerTelemetry:
+  enabled: false
+
+# Hub-mediated cross-spoke async handoff broker (#2266): off by default (fail closed).
+# When enabled on a management hub, Control API mediates typed handoffs only between
+# explicitly listed directed (from -> to) spoke pairs. Direct spoke-to-spoke traffic stays forbidden.
+spokeHandoffs:
+  enabled: false
+  # Directed allowlist entries: { from: "<source-slug>", to: ["<target-slug>"], targetPersona: "main" }
+  routes: []
+  maxExchanges: 2
+  dailyPerSource: 20
+  hourlyPerHub: 30
+  retentionDays: 30
+  notifySource: true
+  plankaMirror:
+    enabled: false
+    boardId: ""
+    listId: ""
+    doneListId: ""
+
+remoteMcp:
+  enabled: false
+  # Hub-level host allowlist for spoke-admin self-service read-only remote MCP servers (e.g. "api.githubcopilot.com", "*.axle.example.com").
+  allowedHosts: []
+  # Write-capable remote MCP tools stay disabled by default; enabling still requires hub-admin approval.
+  allowWriteTools: false
+
+# Governed local CLI coding-agent & independent-auditor profiles + branch-scoped git push tokens (#2328, #2285).
+# Off by default (fail closed). Only Keycloak service accounts listed in `clients` map to `coding-agent` or `auditor`.
+agentProfiles:
+  enabled: false
+  gitPushEnabled: false
+  allowedRepos: []
+  maxMintsPerHour: 20
+  # Entries: { clientId: "axle-coder-claude-code", lane: "coding-agent" | "auditor", tool: "claude-code" | "antigravity" | "grok-bot" }
+  clients: []
+
+# Opt-in Phase 3 GitHub Platform Extensions (#2493): Projects v2, Sub-Issues, Check Runs,
+# Deployments, and Discussions on Control API & MCP edge. Off by default (fail closed).
+githubPlatformExtensions:
+  enabled: false
+  # Opt-in sub-issue linking within the same allowlisted repository (requires enabled: true).
+  subIssuesLinkEnabled: false
+
+# Opt-in maintenance-spoke Antigravity external coding harness bridge (#2495 / #2323).
+# Off by default (fail closed). Webhook signing secrets live in Kubernetes Secrets only.
+antigravityDispatch:
+  enabled: false
+  maintenanceSpokeSlug: axle-maint
+  allowedRepos: []
+  # Delivery transport: "webhook" (requires webhookUrl + webhookSecretName) or "queue".
+  transport: webhook
+  webhookUrl: ""
+  webhookSecretName: ""
+  webhookSecretKey: ANTIGRAVITY_BRIDGE_WEBHOOK_SECRET
+
+# Opt-in Hub Pulse GitHub Governance dashboard & owner-gated policy PR controls (#2497 / #2325).
+# Off by default (fail closed).
+githubGovernance:
+  enabled: false
+  trackedRepos: []
+  policyRepo: ""
+  policyPath: .github/maintainer-policy.yml
+  ownerEmails: []
+  spokeOptInSlugs: []
+  stalledHours: 4
+
+assistantKit:
+  # AX7 (PRD 9.11, compatibility matrix): when true, serves skills_list/skill_get/action_get
+  # over MCP and reads scheduled routines from baked /kit/hub-admin-assistant/routines/ instead
+  # of the platform repo (off by default).
+  enabled: false
+  # When true, removes the #1275 synthetic `Decision needed:` mention-queue row
+  # and the sweep's admin-gate-inventory / human-review assistant wakes so
+  # human escalations go directly to humans instead of waking the assistant.
+  humanEscalation: false
+  # AX6 (PRD 7, 9.8, 9.9): enable typed assistant plans, kit-authz.v1 envelopes,
+  # transactional outbox, and server-side executors (off by default).
+  plansEnabled: false
+  # AX9 (PRD 9.9): GitHub Actions OIDC audience for POST /api/hub/plans/:id/envelope.
+  workflowOidcAudience: axle-plan-envelopes
+  # AX8 (PRD 9.12): optional write-only external audit sink URL for durable plan outbox
+  # export (customer log workspace or independent bucket endpoint). Empty = disabled.
+  independentAuditSinkUrl: ""
+
+# ---------------------------------------------------------------------------
+# AX5 Teams admin intake (PRD hub-admin-assistant-kit 9.3, A13). Off by default.
+# Secret values for TEAMS_ADMIN_BOT_APP_ID and TEAMS_ADMIN_BOT_SECRET live only
+# in the Kubernetes Secret named by secretName (never in values files).
+# ---------------------------------------------------------------------------
+teamsAdminIntake:
+  enabled: false
+  secretName: control-api-teams-admin-bot
+  tenantId: ""
+  allow: []
+  rule: hub-admin-assistant
+
+# ---------------------------------------------------------------------------
+# Assistant work queue without a Mattermost intake (hub admin kit PRD 9.3,
+# chat front door plan phase 1). Off by default. With enabled true the queue
+# calls (wait, heartbeat, ack, release, list) work on any hub chat provider,
+# and each enabled door is a rule with its own responder ladder, in the shape
+# mentionRouter.rules[].responders has. A responder is given a row of kind
+# turn only when it asks: a poller names the kind on its wait, a webhook entry
+# lists it under kinds. When the mention router is also on, the router's queue
+# limits and callers stay in force and the queue block here is not read.
+# ---------------------------------------------------------------------------
+assistantQueue:
+  enabled: false
+  # A door is a place a hub admin can start a turn from. Each entry is
+  # <name>: {enabled, clientId, audience, responders, hubAgents?}. clientId is the realm
+  # client the person's token must be issued to, and audience is the audience
+  # that token must carry. An enabled door with either one empty refuses every
+  # turn. The create route is POST /api/hub/assistant/turns.
+  # Optional hubAgents: {enabled: false, personas: [{id, name?, description?}], limits?: {...}}
+  # lets Hub Chat (openwebui door) broker direct SSE turns to allowlisted in-cluster
+  # hub personas via the hub sidecar (:9090); off by default.
+  doors: {}
+  # Accounts that may not start a turn, as human:<email>. List the hub's own
+  # assistant account here: it is a hub admin, and only a person starts a turn.
+  assistantAccounts: []
+  # Per-person and per-turn limits. Defaults stay conservative (900s queue wait
+  # and 900s active turn). A deployment may lower any limit; maxQueueSeconds
+  # supports an opt-in bounded pending queue wait up to 1800s (coordinate with
+  # Open WebUI hub.pipes.maxQueueSeconds), and maxTurnSeconds supports an opt-in
+  # bounded active turn limit up to 3600s (coordinate with Open WebUI
+  # hub.pipes.maxTurnSeconds). Other limits fail the chart render above their
+  # default ceilings. The daily count
+  # is stored, so a restart does not reset it. maxFiles and maxFileBytes are read
+  # by a later phase.
+  limits:
+    turnsPerMinute: 6
+    turnsPerDay: 100
+    maxQueueSeconds: 900
+    maxTurnSeconds: 900
+    conversationMessages: 20
+    conversationCharacters: 32000
+    maxFiles: 5
+    maxFileBytes: 26214400
+  queue:
+    rootGuardMaxAgeHours: 24
+    retentionHours: 168
+    maxPending: 500
+    maxWaitSeconds: 25
+    claimTimeoutSeconds: 600
+    callers:
+      - kind: human
+        role: hub-admin
+        scopes: [mentions:read, mentions:ack]
+      - kind: hub-agent
+        persona: hub-admin-assistant
+        scopes: [mentions:read, mentions:ack]
+
+# ---------------------------------------------------------------------------
+# Hub Mattermost mention router (ADR-011). Off until the fleet sets enabled
+# after the Secret Manager keys exist. Mattermost outgoing webhooks POST
+# here for one public channel each. A bot websocket (listener) delivers
+# public and private team channels the bot has joined. A rule names an
+# optional channel, an @username, and an author allowlist, and fans out to
+# one or more routes: a hub persona turn, an HMAC-signed harness webhook, a
+# queue a pull harness claims, or ignore. Omit channel, or set *, to match
+# every channel that intake delivered. The webhook token, the signing
+# secret, a secret webhook URL, and a webhook auth header are not in this
+# file. Queue callers are server-side: the hub-admin human role scopes and
+# this list. The MCP client cannot add itself.
+# ---------------------------------------------------------------------------
+mentionRouter:
+  enabled: false
+  # Websocket as MATTERMOST_BOT_TOKEN. Off only when enabled is false.
+  # botUsername is added to channelAutoJoin while that CronJob is on, which
+  # is what lets the bot see private channels. Direct messages are not joined.
+  listener:
+    enabled: true
+    botUsername: ""
+  secretName: control-api-mention-router
+  # Secret Manager key names to keep in the mention-router ExternalSecret after
+  # the routes that named them are gone, for example a retired webhook URL and
+  # auth header during a queue-only rollback soak. Key names only, never
+  # values. The control API does not mount them as env vars. An absent key or
+  # [] omits retained keys; leave it unset in defaults so an explicit null
+  # override is preserved by Helm and rejected by schema and template checks.
+  # retainedSecretKeys: []
+  replayWindowSeconds: 600
+  rateLimit:
+    perAuthorPerMinute: 6
+    perChannelPerMinute: 30
+  queue:
+    # Handled and pending rows older than this are deleted.
+    retentionHours: 168
+    maxPending: 500
+    # Long-poll cap for mention_queue_list. The control API clamps to this.
+    maxWaitSeconds: 25
+    callers:
+      - kind: human
+        role: hub-admin
+        scopes: [mentions:read, mentions:ack]
+      - kind: hub-agent
+        persona: hub-admin-assistant
+        scopes: [mentions:read, mentions:ack]
+  # Authors whose posts never route. Reply accounts go here so a persona cannot
+  # mention itself into another turn. The control-api bot's own user id is
+  # ignored as well, once the bot token is set. An account in assistantUsernames
+  # is routed even when it is listed here (older images still drop it).
+  # `carlos-admin` stays while that is the username the hub gateway posts as.
+  # After that Mattermost user is renamed to `hub-ops` (same user id), follow
+  # the new username here and route `carlos-admin` instead. Do not route the
+  # username the gateway is posting as: that starts a second turn.
+  ignoreUsernames:
+    - hub-admin-assistant
+    - carlos-admin
+  # Accounts that act for the hub admin. Their @mention of a hub agent wakes it
+  # the same way a hub admin's mention does (same rule match, thread, and
+  # route). A mention of the account itself is `self` and does not route. A rule
+  # with an `authors` list must name the account to admit it.
+  assistantUsernames:
+    - hub-admin-assistant
+  # Hub agent accounts (bot users or ignoreUsernames entries) whose @mention of
+  # an assistant routes to that assistant's rule, under the loop guard. Their
+  # other mentions stay `loop`. The rule's `authors` must name them too.
+  # Casey, 2026-10-28: carlos-admin mentioning @hub-admin-assistant wakes the
+  # assistant. The fleet rule authors must include carlos-admin. The Mac
+  # runner does not also list that author, or the mention is answered twice.
+  agentAuthors:
+    - carlos-admin
+  # Agent/assistant mentions in one thread, counted back to the last human post
+  # (any post by a non-bot account that is not listed above). Over
+  # maxExchanges, or the same author repeating a message in that run, the wake
+  # is skipped: the router posts one note in the thread as the control-api bot
+  # and audits mention.loop_guarded. An assistant reply through mattermost_reply
+  # posts the agent handle without @ and appends the note instead.
+  loopGuard:
+    maxExchanges: 6
+  # First matching rule wins. A rule has `route` or `routes`, not both.
+  # channel omitted or "*" matches every channel the intake delivered.
+  # Leave empty until rollout. Examples:
+  # - name: hub-admin-assistant
+  #   channel: "*"
+  #   mention: hub-admin-assistant
+  #   authors: [casey, carlos]
+  #   routes:
+  #     - type: queue
+  #     - type: webhook
+  #       urlSecretKey: MENTION_ROUTER_HUB_ADMIN_ASSISTANT_URL
+  #       authHeader:
+  #         name: Authorization
+  #         secretKey: MENTION_ROUTER_HUB_ADMIN_ASSISTANT_AUTHORIZATION
+  #   responders:
+  #     - name: grok-bot
+  #       route: webhook
+  #       priority: 1
+  #       urlSecretKey: MENTION_ROUTER_HUB_ADMIN_ASSISTANT_URL
+  #       authHeader:
+  #         name: Authorization
+  #         secretKey: MENTION_ROUTER_HUB_ADMIN_ASSISTANT_AUTHORIZATION
+  #       # Optional. axle.work.v1 goes here; axle.mention.v1 stays on urlSecretKey.
+  #       # Omit both and work events keep using the primary webhook.
+  #       workUrlSecretKey: MENTION_ROUTER_RESPONDER_GROK_BOT_WORK_URL
+  #       workSecretKey: MENTION_ROUTER_RESPONDER_GROK_BOT_WORK_SECRET
+  #       workAuthHeader:
+  #         name: Authorization
+  #         secretKey: MENTION_ROUTER_RESPONDER_GROK_BOT_WORK_AUTHORIZATION
+  #     - name: claude-code
+  #       route: queue
+  #       priority: 2
+  #       after: 120s
+  # - name: hub-ops
+  #   mention: hub-ops
+  #   route:
+  #     type: persona
+  #     persona: main
+  #     slug: hub
+  # While the gateway username is still carlos-admin, route hub-ops only.
+  # Do not add a carlos-admin persona rule beside it. After the rename, delete
+  # the hub-ops rule and route carlos-admin instead, with no author narrower
+  # than the gateway (omit authors).
+  # - name: drop-noise
+  #   channel: hub-ops
+  #   mention: noisy-bot
+  #   route:
+  #     type: ignore
+  rules: []
+
+# ---------------------------------------------------------------------------
+# Operator MCP edge (OP04, ADR-010). HTTP MCP server on the shared edge.
+# Exchanges the caller's mcp-axle audience token for a control-api audience and
+# forwards only that to the Control API. Control API stays ClusterIP. Hub Planka
+# tools are added to the catalog only when hubPlanka.enabled /
+# hubMattermost.enabled is true. Off until the fleet pins an image and sets
+# hostname + edgeCidrs.
+# ---------------------------------------------------------------------------
+mcpAxle:
+  enabled: false
+  image: registry.example.com/axle/mcp-axle@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  replicas: 1
+  port: 8080
+  # Public hostname; defaults to mcp.<domain>.
+  hostname: ""
+  # RFC 9728 resource identifier advertised at /.well-known/oauth-protected-resource.
+  # Defaults to https://<hostname>/mcp.
+  resource: ""
+  # Authorization server (= hub realm issuer). Defaults to https://<keycloak hostname>/realms/<hubRealm>.
+  issuer: ""
+  # In-cluster Control API base. Defaults to http://control-api.<platform.namespace>.svc:8080.
+  controlApiBase: ""
+  # RFC 9728 scopes_supported on /.well-known/oauth-protected-resource. An MCP client
+  # that registers itself (Claude) asks for exactly these at registration and at
+  # sign-in; without the list it asks for every realm client scope (roles,
+  # service_account, ...) and anonymous registration refuses it. While
+  # keycloak.realmBootstrap.hubRealm.dynamicClientRegistration is enabled, an entry
+  # its allowedScopes does not list is dropped from what the edge advertises.
+  # axle-mcp is the audience scope the token exchange needs on the caller's token.
+  # groups and roles are not needed: the Control API reads groups from the
+  # exchanged token, whose claims come from the mcp-axle client's own scopes.
+  # See docs/runbooks/axle-mcp-oauth.md.
+  scopesSupported:
+    - openid
+    - profile
+    - email
+    - offline_access
+    - axle-mcp
+  # Audience requested from Keycloak token exchange (must exist as a realm client).
+  audience: control-api
+  # Confidential exchange client (keycloak.realmBootstrap.hubRealm.clients entry).
+  clientId: mcp-axle
+  clientSecretName: keycloak-client-mcp-axle
+  clientSecretKey: clientSecret
+  # Dedicated hub-admin assistant client-credentials client IDs (AX2, PRD hub-admin-assistant-kit 9.6).
+  # Listed clients map to kind `assistant`, role `hub-admin-assistant` (never `hub-admin`), and may mint
+  # row-scoped restricted session JWTs via POST /api/hub/work/:rowId/session. Empty by default (fail closed).
+  assistantClients: []
+  httpRoute:
+    enabled: true
+    gateway:
+      name: axle-edge
+      namespace: platform
+      sectionName: https
+  network:
+    # Edge LB proxy and health-check ranges; empty renders no ingress rule (fail closed).
+    edgeCidrs: []
+    # NGINX Gateway Fabric (Azure): the edge data plane is a pod in this namespace, admitted by its
+    # Gateway label (the generator sets gateway.networking.k8s.io/gateway-name: axle-edge). Empty
+    # renders no rule. Either list (or both) renders the ingress policy.
+    edgePodLabels: {}
+  # GKE Gateway probes the serving port; point them at /healthz (default / would 404).
+  healthCheckPolicy:
+    enabled: true
+    apiVersion: networking.gke.io/v1
+    requestPath: /healthz
+    checkIntervalSec: 15
+    timeoutSec: 5
+    healthyThreshold: 1
+    unhealthyThreshold: 3
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+      ephemeral-storage: 100Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+      ephemeral-storage: 100Mi
+
+# ---------------------------------------------------------------------------
+# MCP server packages (PRD 14). One entry per server; the manifest with tool
+# risk tiers is files/mcp/<name>/tools.yaml (identical to services/mcp/<name>/
+# tools.yaml). Each server: KSA mcp-<name> (WI -> mcp-<name>@), a per-server
+# SecretStore authenticated as that KSA (IAM: int--<name>--* only), an
+# ExternalSecret with int--<name>--<slug>--<KEY> for each listed tenant, a
+# Deployment labelled axle.dev/component=mcp-server (axle-platform admits
+# ingress only from the governed gateway), a Service, and its own ingress
+# NetworkPolicy.
+# ---------------------------------------------------------------------------
+mcp:
+  refreshInterval: 1h
+  credentialsMountPath: /etc/mcp/tenants
+  # Where mcp.servers.<name>.tenantPolicy is mounted (one <slug>.json per tenant; MCP_TENANT_POLICY_DIR).
+  tenantPolicyMountPath: /etc/mcp/tenant-policy
+  # Casey 2026-10-16: enabling Books keeps the three Akaunting switches on.
+  # enabled stays false until a hub opts in and supplies tenants (fleet hub/values.yaml).
+  # Azure installs override the default image with the same digest imported into their ACR.
+  servers:
+    akaunting:
+      enabled: false
+      # 0.4.4 / b914ced: amount 0 prevents double totals on document writes.
+      # No public default image (row #17 decision): set the digest-pinned image from your own registry.
+      # Rendering fails with "mcp.servers.akaunting.image is required" when the server is enabled and this is empty.
+      image: ""
+      env:
+        MCP_AKAUNTING_ALLOW_WRITES: "true"
+        MCP_AKAUNTING_ALLOW_LEDGER_WRITES: "true"
+        MCP_AKAUNTING_ALLOW_SETTINGS: "true"
+  #  drawio:
+  #    enabled: true
+  #    image: registry.example.com/axle/mcp-drawio@sha256:...
+  #    tenants: []
+  #    env:
+  #      DRAWIO_ICON_SERVICE_URL: "off"
+  #  planka:
+  #    enabled: true
+  #    image: registry.example.com/axle/mcp-planka@sha256:...
+  #    gsaEmail: mcp-planka@<project>.iam.gserviceaccount.com
+  #    tenants: [example]
+  #    # Runtime specialist seats with their own Planka user (D13): one optional
+  #    # int--planka--<slug>--SEAT_<ID>_API_KEY per seat id listed, mounted as <slug>__SEAT_<ID>_API_KEY.
+  #    # Add a seat after its Control API identity is active (plankaSeat.status active).
+  #    specialistSeats:
+  #      example: [marketing]
+  #    # Per-persona keys (manifest spec.credentials.personaKeys, plan C13): one optional
+  #    # int--planka--<slug>--<PERSONA>_API_KEY per persona of governedGateway.tenants.<slug>.personas
+  #    # (the gateway allow-list is the only persona list). personaKeyAliases points a persona at
+  #    # another credential of the same tenant instead, e.g. a persona that keeps an existing user's key:
+  #    personaKeyAliases:
+  #      hub: { main: API_KEY }
+  #    env:
+  #      PLANKA_URL_TEMPLATE: http://planka.spoke-{slug}.svc.cluster.local:1337/api
+  #    resources: {}
+  #  outlook:
+  #    enabled: true
+  #    image: registry.example.com/axle/mcp-outlook@sha256:...
+  #    gsaEmail: mcp-outlook@<project>.iam.gserviceaccount.com
+  #    tenants: [example]
+  #    env:   # platform-wide kill switches: a write needs the env flag AND the tenant policy
+  #      OUTLOOK_CALENDAR_WRITES_ENABLED: "true"
+  #      OUTLOOK_MAIL_WRITES_ENABLED: "true"
+  #    # Non-secret per-tenant policy, rendered into ConfigMap mcp-<name>-tenant-policy and read per
+  #    # request (services/mcp/outlook/README.md). Once any tenant has an entry, every write and mail read
+  #    # is a per-tenant opt-in: a tenant without an entry gets none (no entries at all = env behaviour).
+  #    tenantPolicy:
+  #      example:
+  #        mailRead: true                        # mail read tools (default off)
+  #        mailWrites: true                      # send_mail / create_draft / update_draft (default off)
+  #        mailDrafts: true                      # drafts only, never send_mail (default off)
+  #        draftMailboxes: [assistant@example.com]  # optional: only these mailboxes may hold drafts (narrows; never enables drafts or send)
+  #        calendarWrites: true                  # create/update/cancel event (default off)
+  #        calendarMailboxes: [assistant@example.com]  # required once any tenant has a policy; the only calendars writes may change
+  #        allowExternalAttendees: false         # calendar invites outside allowedRecipientDomains (default off; mail unchanged)
+  #        sendAs: [assistant@example.com]       # replaces OUTLOOK_MAIL_SEND_ALLOWLIST for this tenant
+  #        allowedRecipientDomains: [example.com]  # to/cc/bcc and, unless allowExternalAttendees, attendees
+  #        mailReadMailboxes: [agent@example.com, intake@example.com]  # optional: the only mailboxes mail read may touch
+  #  gmail:   # Gmail read + drafts + opt-in persona/allowlist-scoped send via keyless DWD (services/mcp/gmail/README.md)
+  #    enabled: true
+  #    image: registry.example.com/axle/mcp-gmail@sha256:...
+  #    gsaEmail: mcp-gmail@<project>.iam.gserviceaccount.com   # needs signJwt on each tenant gmail-<slug>@ DWD account
+  #    tenants: [example]   # int--gmail--<slug>--{DWD_GSA_EMAIL,MAILBOXES}
+  #    # Automatic draft/send signatures additionally need gmail.settings.basic on the DWD client.
+  #    # Drafts and scoped send are per-tenant opt-ins using the existing gmail.compose delegation scope.
+  #    tenantPolicy:
+  #      example:
+  #        mailDrafts: true                       # gmail_create_draft / gmail_update_draft (default off)
+  #        draftMailboxes: [assistant@example.com]  # optional: narrows MAILBOXES for drafts
+  #        # mailSend:                            # optional: opt-in gmail_send (default off; never a boolean)
+  #        #   persona: sales                     # exactly one lowercase X-Axle-Persona id
+  #        #   mailbox: assistant@example.com     # single from-mailbox (must also be in MAILBOXES)
+  #        #   allowedRecipients: [alice@example.com, bob@example.com]  # exact addresses only
+  #  gdrive:   # Google Drive / Docs inside an allowlisted folder (spoke project workflow D16, docs/runbooks/spoke-documents.md)
+  #    enabled: true
+  #    image: registry.example.com/axle/mcp-gdrive@sha256:...
+  #    gsaEmail: mcp-gdrive@<project>.iam.gserviceaccount.com   # keyless mode: needs iam.serviceAccounts.signJwt on each tenant DWD_GSA_EMAIL
+  #    tenants: [example]   # int--gdrive--<slug>--{SERVICE_ACCOUNT_JSON | DWD_GSA_EMAIL}[, DWD_SUBJECT][, DEFAULT_SHARE_DOMAIN, DEFAULT_SHARE_ROLE, MEET_ORGANIZERS], FOLDER_ALLOWLIST
+  #    env:
+  #      GDRIVE_WRITES_ENABLED: "true"
+  #      # GDRIVE_DEFAULT_SHARE_DOMAIN: "example.com"   # optional server fallback; tenant DEFAULT_SHARE_DOMAIN wins, and the domain must be internal
+  #      # GDRIVE_DEFAULT_SHARE_ROLE: "writer"          # reader | commenter | writer; default writer
+  #  sharepoint:  # sites, files, and (opt-in) site provisioning. See services/mcp/sharepoint/README.md.
+  #    enabled: true
+  #    image: registry.example.com/axle/mcp-sharepoint@sha256:...
+  #    tenants: [example]
+  #    env:
+  #      SHAREPOINT_WRITES_ENABLED: "true"          # file writes; does not by itself enable site creation
+  #      SHAREPOINT_SITE_CREATE_ENABLED: "true"     # hub kill switch, default off
+  #      SHAREPOINT_SITE_TEMPLATES: "group,communication,sts"  # ceiling; default is group only
+  #    tenantPolicy:
+  #      example:
+  #        siteCreate: true                         # per-tenant opt-in, default off. Does not enable deletion.
+  #        siteNamePrefix: ec                       # URL leaf must already start with this; it is not rewritten
+  #        siteTemplates: [group, communication]    # group = M365-group team site; communication needs sharePointHost
+  #        sharePointHost: contoso.sharepoint.com   # tenant host; status poll may GET it and its -admin twin
+  #        siteOwners: [owner@example.com]          # allowlist; communication/sts primary owner must be a UPN
+  #        siteMembers: [member@example.com]        # omit or [] to refuse every member
+  #  github:   # Governed GitHub reads/coordination/reviews via Control API + optional customer-owned orgs (services/mcp/github/README.md)
+  #    enabled: true
+  #    image: registry.example.com/axle/mcp-github@sha256:...
+  #    gsaEmail: mcp-github@<project>.iam.gserviceaccount.com   # required only when tenants is non-empty on GCP (int--github--* IAM)
+  #    tenants: []   # list tenant slugs with customer-owned GitHub creds (int--github--<slug>--{GITHUB_TOKEN | APP_ID, INSTALLATION_ID, PRIVATE_KEY}, ORGS, REPOS)
+  #    env:
+  #      CONTROL_API_URL: http://control-api.platform.svc.cluster.local:8080
+  #      MCP_GITHUB_WRITES_ENABLED: "false"         # set "true" to allow write-tier tools
+  #      MCP_GITHUB_DESTRUCTIVE_ENABLED: "false"    # set "true" (with writes) to allow destructive tools
+  #      MCP_GITHUB_CUSTOMER_ORGS_ENABLED: "false"  # set "true" to enable direct customer-owned org routing for listed tenants
+  #    platformSecrets:
+  #      - env: CONTROL_API_TOKEN
+  #        key: control-api--MCP_GITHUB_TOKEN
+  #    tenantPolicy:   # optional per-tenant narrowing guardrails (every slug must be in tenants)
+  #      example:
+  #        customerOrgEnabled: true                 # set false to disable customer-org routing for this tenant
+  #        writesEnabled: false                     # narrows global MCP_GITHUB_WRITES_ENABLED (never widens)
+  #        destructiveEnabled: false                # narrows global MCP_GITHUB_DESTRUCTIVE_ENABLED (never widens)
+  #        allowPullMerge: false                    # opt-in for github_pull_merge on customer-owned repos (default false)
+  #        orgs: [customer-org]                     # optional: narrows secret ORGS/REPOS (never widens)
+  #        repos: [customer-org/app]                # optional: narrows secret ORGS/REPOS (never widens)
+  defaults:
+    replicas: 1
+    port: 8080
+    env: {}
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+        ephemeral-storage: 100Mi
+      limits:
+        cpu: 500m
+        memory: 384Mi
+        ephemeral-storage: 100Mi

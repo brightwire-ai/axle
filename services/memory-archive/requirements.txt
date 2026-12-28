@@ -1,0 +1,5 @@
+# Image/runtime dependencies (installed into /opt/py by the Dockerfile). Tests
+# need neither: the DB layer is psycopg-free until a real connection is opened,
+# and gs:// support imports google.cloud.storage only when that prefix is used.
+psycopg[binary]==3.3.10
+google-cloud-storage==3.18.2

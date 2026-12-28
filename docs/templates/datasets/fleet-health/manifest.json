@@ -1,0 +1,148 @@
+{
+  "schema": "pulse.dataset.v1",
+  "name": "fleet-health",
+  "title": "Fleet health: tenants and hub components",
+  "source": "fleet-health dataset producer (hub Pulse plan 4.5, HP05): hourly copy of the Control API fleet status read model in rows shape (GET /api/fleet/status?shape=rows, hub token with fleet:read); one row per tenant and one per hub component (amendment G2)",
+  "format": "parquet",
+  "latestVersion": "2026-01-01T00-00-00Z",
+  "columns": [
+    {
+      "name": "kind",
+      "type": "varchar",
+      "description": "tenant or hub: one row per tenant, one per hub component"
+    },
+    {
+      "name": "slug",
+      "type": "varchar",
+      "description": "Tenant slug on tenant rows; null on hub rows"
+    },
+    {
+      "name": "component",
+      "type": "varchar",
+      "description": "Hub component (Argo Application no spoke claims) on hub rows; null on tenant rows"
+    },
+    {
+      "name": "profile",
+      "type": "varchar",
+      "description": "Tenant profile from the registry; null on hub rows"
+    },
+    {
+      "name": "status",
+      "type": "varchar",
+      "description": "Registry status of the tenant (active, suspended, ...); null on hub rows"
+    },
+    {
+      "name": "pack_name",
+      "type": "varchar",
+      "description": "Agent pack the tenant runs, from telemetry"
+    },
+    {
+      "name": "pack_version",
+      "type": "varchar",
+      "description": "Pack version reported by telemetry"
+    },
+    {
+      "name": "pack_desired",
+      "type": "varchar",
+      "description": "Pack version the tenant should run (registry or overlay)"
+    },
+    {
+      "name": "pack_pin",
+      "type": "varchar",
+      "description": "Pack pin from the fleet versions file"
+    },
+    {
+      "name": "pack_drift",
+      "type": "boolean",
+      "description": "True when the running pack differs from the pin; null when either side is unknown"
+    },
+    {
+      "name": "chart_version",
+      "type": "varchar",
+      "description": "Spoke chart version Argo deployed"
+    },
+    {
+      "name": "chart_pin",
+      "type": "varchar",
+      "description": "Spoke chart pin from the fleet versions file"
+    },
+    {
+      "name": "chart_drift",
+      "type": "boolean",
+      "description": "True when the deployed chart differs from the pin; null when either side is unknown"
+    },
+    {
+      "name": "openclaw_version",
+      "type": "varchar",
+      "description": "Gateway (OpenClaw) version reported by telemetry"
+    },
+    {
+      "name": "sidecar_version",
+      "type": "varchar",
+      "description": "Sidecar version reported by telemetry"
+    },
+    {
+      "name": "telemetry_at",
+      "type": "timestamp",
+      "description": "When the latest telemetry heartbeat arrived; null when none"
+    },
+    {
+      "name": "telemetry_age_seconds",
+      "type": "bigint",
+      "description": "Seconds between telemetry_at and the snapshot; null when no telemetry"
+    },
+    {
+      "name": "health",
+      "type": "varchar",
+      "description": "Overall health the read model derives (ok, degraded, down, unknown)"
+    },
+    {
+      "name": "drift",
+      "type": "boolean",
+      "description": "Sidecar drift or expected-hash drift reported by telemetry"
+    },
+    {
+      "name": "drift_layers",
+      "type": "varchar",
+      "description": "Comma-separated layers that drifted; null when none"
+    },
+    {
+      "name": "argo_apps",
+      "type": "integer",
+      "description": "Argo Applications counted for the tenant or component"
+    },
+    {
+      "name": "argo_sync",
+      "type": "varchar",
+      "description": "Worst Argo sync status across those Applications (Synced, OutOfSync, Unknown)"
+    },
+    {
+      "name": "argo_health",
+      "type": "varchar",
+      "description": "Worst Argo health across those Applications (Healthy, Progressing, Degraded, Missing, Unknown)"
+    },
+    {
+      "name": "argo_error",
+      "type": "varchar",
+      "description": "First Argo condition or operation error, truncated; null when none"
+    },
+    {
+      "name": "probe_ok",
+      "type": "boolean",
+      "description": "Readiness probe result for hub components (llm-proxy readiness and similar); null when not probed"
+    },
+    {
+      "name": "snapshot_at",
+      "type": "timestamp",
+      "description": "When the Control API built this snapshot"
+    }
+  ],
+  "rowCount": 0,
+  "refresh": {
+    "cadence": "hourly",
+    "lastUpdated": "2026-01-01T00:00:00Z"
+  },
+  "publicSafe": false,
+  "createdAt": "2026-01-01T00:00:00Z",
+  "updatedAt": "2026-01-01T00:00:00Z"
+}

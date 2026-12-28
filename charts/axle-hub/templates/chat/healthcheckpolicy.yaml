@@ -1,0 +1,10 @@
+{{- if and .Values.chat.enabled .Values.chat.healthCheckPolicy.enabled }}
+{{- $c := .Values.chat }}
+{{- $h := $c.healthCheckPolicy }}
+{{- with include "axle.edge.healthCheckPolicy" (dict "root" . "name" $c.service.name "namespace" $c.namespace "service" $c.service.name
+  "port" $c.containerPort "path" $h.requestPath "apiVersion" $h.apiVersion
+  "labels" (printf "%s\naxle.dev/component: %s" (include "axle-hub.labels" .) $c.secretComponent)
+  "checkIntervalSec" $h.checkIntervalSec "timeoutSec" $h.timeoutSec "healthyThreshold" $h.healthyThreshold "unhealthyThreshold" $h.unhealthyThreshold) }}
+{{ . }}
+{{- end }}
+{{- end }}

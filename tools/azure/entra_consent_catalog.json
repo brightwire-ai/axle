@@ -1,0 +1,627 @@
+{
+  "catalogVersion": 3,
+  "schemaVersion": 1,
+  "idSource": "Microsoft Graph permissions reference identifiers and Microsoft Entra built-in role template IDs. These are publisher constants, not an installation's tenant or application ids.",
+  "graph": {
+    "api": "Microsoft Graph",
+    "appId": "00000003-0000-0000-c000-000000000000"
+  },
+  "permissions": {
+    "application:Team.ReadBasic.All": {
+      "name": "Team.ReadBasic.All",
+      "type": "application",
+      "permissionId": "2280dda6-0bfd-44ee-a2f4-cb867cfc4c1e",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:Channel.ReadBasic.All": {
+      "name": "Channel.ReadBasic.All",
+      "type": "application",
+      "permissionId": "59a6b24b-4225-4393-8165-ebaec5f55d7a",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:ChannelMessage.Read.All": {
+      "name": "ChannelMessage.Read.All",
+      "type": "application",
+      "permissionId": "7b2449af-6ccd-4f4d-9f78-e550c193f0d1",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:Channel.Create": {
+      "name": "Channel.Create",
+      "type": "application",
+      "permissionId": "f3a65bd4-b703-46df-8f7e-0174fea562aa",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:ChannelMember.ReadWrite.All": {
+      "name": "ChannelMember.ReadWrite.All",
+      "type": "application",
+      "permissionId": "35930dcf-aceb-4bd1-b99a-8ffed403c974",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:TeamMember.Read.All": {
+      "name": "TeamMember.Read.All",
+      "type": "application",
+      "permissionId": "660b7406-55f1-41ca-a0ed-0b035e182f3e",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:ChannelSettings.ReadWrite.All": {
+      "name": "ChannelSettings.ReadWrite.All",
+      "type": "application",
+      "permissionId": "243cded2-bd16-4fd6-a953-ff8177894c3d",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:TeamSettings.ReadWrite.All": {
+      "name": "TeamSettings.ReadWrite.All",
+      "type": "application",
+      "permissionId": "bdd80a03-d9bc-451d-b7c4-ce7c63fe3c8f",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:TeamMember.ReadWrite.All": {
+      "name": "TeamMember.ReadWrite.All",
+      "type": "application",
+      "permissionId": "0121dc95-1b9f-4aed-8bac-58c5ac466691",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:TeamsTab.Read.All": {
+      "name": "TeamsTab.Read.All",
+      "type": "application",
+      "permissionId": "46890524-499a-4bb2-ad64-1476b4f3e1cf",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:TeamsTab.Create": {
+      "name": "TeamsTab.Create",
+      "type": "application",
+      "permissionId": "49981c42-fd7b-4530-be03-e77b21aed25e",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:TeamsTab.ReadWriteForTeam.All": {
+      "name": "TeamsTab.ReadWriteForTeam.All",
+      "type": "application",
+      "permissionId": "6163d4f4-fbf8-43da-a7b4-060fe85ed148",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:TeamsAppInstallation.ReadWriteForTeam.All": {
+      "name": "TeamsAppInstallation.ReadWriteForTeam.All",
+      "type": "application",
+      "permissionId": "5dad17ba-f6cc-4954-a5a2-a0dcc95154f0",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:OnlineMeetings.Read.All": {
+      "name": "OnlineMeetings.Read.All",
+      "type": "application",
+      "permissionId": "c1684f21-1984-47fa-9d61-2dc8c296bb70",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:OnlineMeetingTranscript.Read.All": {
+      "name": "OnlineMeetingTranscript.Read.All",
+      "type": "application",
+      "permissionId": "a4a80d8d-d283-4bd8-8504-555ec3870630",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:Group.ReadWrite.All": {
+      "name": "Group.ReadWrite.All",
+      "type": "application",
+      "permissionId": "62a82d76-70ea-41e2-9197-370581804d09",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:User.Read.All": {
+      "name": "User.Read.All",
+      "type": "application",
+      "permissionId": "df021288-bdef-4463-88db-98f22de89214",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:Sites.Selected": {
+      "name": "Sites.Selected",
+      "type": "application",
+      "permissionId": "883ea226-0bf2-4a8f-9f9d-92c9162a727d",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:Sites.Create.All": {
+      "name": "Sites.Create.All",
+      "type": "application",
+      "permissionId": "80819dd8-2b3b-4551-a1ad-2700fc44f533",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:Calendars.ReadWrite": {
+      "name": "Calendars.ReadWrite",
+      "type": "application",
+      "permissionId": "ef54d2bf-783f-4e0f-bca1-3210c0444d99",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:Mail.ReadWrite": {
+      "name": "Mail.ReadWrite",
+      "type": "application",
+      "permissionId": "e2a3a72e-5f79-4c64-b1b1-878b674786c9",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:Files.Read.All": {
+      "name": "Files.Read.All",
+      "type": "application",
+      "permissionId": "01d4889c-1287-42c6-ac1f-5d1e02578ef6",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:Chat.Read.All": {
+      "name": "Chat.Read.All",
+      "type": "application",
+      "permissionId": "6b7d71aa-70aa-4810-a8d9-5d9fb2830017",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:GroupMember.Read.All": {
+      "name": "GroupMember.Read.All",
+      "type": "application",
+      "permissionId": "98830695-27a2-44f7-8c18-0c3ebc9698f6",
+      "adminConsent": true,
+      "scope": "tenant"
+    },
+    "application:Mail.Send": {
+      "name": "Mail.Send",
+      "type": "application",
+      "permissionId": "b633e1c5-b582-4048-a93e-9f11b44c7e96",
+      "adminConsent": true,
+      "scope": "mailbox"
+    },
+    "delegated:openid": {
+      "name": "openid",
+      "type": "delegated",
+      "permissionId": "37f7f235-527c-4136-accd-4a02d197296e",
+      "adminConsent": false,
+      "scope": "signed-in-user"
+    },
+    "delegated:profile": {
+      "name": "profile",
+      "type": "delegated",
+      "permissionId": "14dad69e-099b-42c9-810b-d002981feec1",
+      "adminConsent": false,
+      "scope": "signed-in-user"
+    },
+    "delegated:email": {
+      "name": "email",
+      "type": "delegated",
+      "permissionId": "64a6cdd6-aab1-4aaf-94b8-3cc8405e90d0",
+      "adminConsent": false,
+      "scope": "signed-in-user"
+    },
+    "delegated:offline_access": {
+      "name": "offline_access",
+      "type": "delegated",
+      "permissionId": "7427e0e9-2fba-42fe-b0c0-848c9e6a8182",
+      "adminConsent": false,
+      "scope": "signed-in-user"
+    },
+    "delegated:User.Read": {
+      "name": "User.Read",
+      "type": "delegated",
+      "permissionId": "e1fe6dd8-ba31-4d61-89e7-88639da4683d",
+      "adminConsent": false,
+      "scope": "signed-in-user"
+    },
+    "delegated:Application.Read.All": {
+      "name": "Application.Read.All",
+      "type": "delegated",
+      "permissionId": "c79f8feb-a9db-4090-85f9-90d820caa0eb",
+      "adminConsent": true,
+      "scope": "signed-in-user"
+    },
+    "delegated:DelegatedPermissionGrant.Read.All": {
+      "name": "DelegatedPermissionGrant.Read.All",
+      "type": "delegated",
+      "permissionId": "a197cdc4-a8e8-4d49-9d35-4ca7c83887b4",
+      "adminConsent": true,
+      "scope": "signed-in-user"
+    }
+  },
+  "identities": {
+    "hub-bot": {
+      "class": "runtime",
+      "displayName": "Hub Teams bot",
+      "credential": "distinct",
+      "secretNamePattern": "platform--hub-msteams--{APP_ID,APP_PASSWORD,TENANT_ID}",
+      "features": [
+        {
+          "feature": "hub_teams_bot_enabled",
+          "default": true,
+          "rows": [
+            {
+              "permission": "application:Team.ReadBasic.All",
+              "purpose": "List the hub team for hub chat reads. Narrower than Group.Read.All. Posts use the Bot Framework, so this app has no group write."
+            },
+            {
+              "permission": "application:Channel.ReadBasic.All",
+              "purpose": "Resolve hub channel names and descriptions. Does not read channel messages."
+            },
+            {
+              "permission": "application:ChannelMessage.Read.All",
+              "purpose": "Read hub channel threads for hub chat. ChannelMessage.Read.Group is resource-specific consent, not an Entra application role on this registration."
+            }
+          ]
+        },
+        {
+          "feature": "hub_teams_channel_admin",
+          "default": false,
+          "requires": "hub_teams_bot_enabled",
+          "inTemplate": false,
+          "rows": [
+            {
+              "permission": "application:Channel.Create",
+              "purpose": "Create a standard or private channel on the hub team. Narrower than Group.ReadWrite.All."
+            },
+            {
+              "permission": "application:ChannelMember.ReadWrite.All",
+              "purpose": "Read private-channel membership and add a member who is already on the team. Does not change team membership."
+            },
+            {
+              "permission": "application:TeamMember.Read.All",
+              "purpose": "Check that the named owner or member is already on the hub team. Narrower than TeamMember.ReadWrite.All, which would add and remove team members."
+            }
+          ]
+        }
+      ]
+    },
+    "hub-broker": {
+      "class": "runtime",
+      "displayName": "Hub sign-in",
+      "credential": "distinct",
+      "secretNamePattern": "platform--keycloak--MICROSOFT_IDP_{CLIENT_ID,CLIENT_SECRET}",
+      "always": true,
+      "rows": [
+        {
+          "permission": "delegated:openid",
+          "purpose": "Sign the hub admin in. Delegated to that user. No application role."
+        },
+        {
+          "permission": "delegated:profile",
+          "purpose": "Read the signed-in user's basic profile for the hub session."
+        },
+        {
+          "permission": "delegated:email",
+          "purpose": "Read the signed-in user's primary email for the hub session."
+        },
+        {
+          "permission": "delegated:User.Read",
+          "purpose": "Read the signed-in user's own profile. Does not read other users. User.Read.All is not requested on this app."
+        }
+      ]
+    },
+    "hub-sharepoint": {
+      "class": "runtime",
+      "displayName": "Hub SharePoint reader",
+      "credential": "distinct",
+      "terraformConsents": false,
+      "secretNamePattern": "int--sharepoint--hub--{TENANT_ID,CLIENT_ID,CLIENT_SECRET}",
+      "features": [
+        {
+          "feature": "hub_sharepoint_enabled",
+          "default": false,
+          "rows": [
+            {
+              "permission": "application:Sites.Selected",
+              "purpose": "Per-site access for the hub SharePoint reader only. Admin consent of this role does not grant a site; the one site grant is listed separately. Sites.Read.All is wider and is not requested. This identity is not the RAG verifier."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "tenantIdentities": {
+    "graph": {
+      "key": "{slug}/graph",
+      "class": "runtime",
+      "displayName": "Spoke Graph agent",
+      "credential": "distinct",
+      "secretNamePattern": "int--{ms-teams,sharepoint,outlook}--<slug>--{TENANT_ID,CLIENT_ID,CLIENT_SECRET}",
+      "flag": "graph",
+      "default": true,
+      "override": "graph_roles",
+      "rows": [
+        {
+          "permission": "application:Team.ReadBasic.All",
+          "purpose": "teams_list_teams and teams_get_team. Narrower than Group.Read.All."
+        },
+        {
+          "permission": "application:Channel.ReadBasic.All",
+          "purpose": "teams_list_channels, and the channel-type check before a membership change."
+        },
+        {
+          "permission": "application:Channel.Create",
+          "purpose": "teams_create_channel. Narrower than Group.ReadWrite.All."
+        },
+        {
+          "permission": "application:ChannelSettings.ReadWrite.All",
+          "purpose": "teams_update_channel. Does not create channels."
+        },
+        {
+          "permission": "application:ChannelMember.ReadWrite.All",
+          "purpose": "Read and change channel membership. ChannelMember.Read.All would not allow the add and remove tools."
+        },
+        {
+          "permission": "application:ChannelMessage.Read.All",
+          "purpose": "Read channel messages and replies. No Chat permission is requested on this app."
+        },
+        {
+          "permission": "application:TeamSettings.ReadWrite.All",
+          "purpose": "teams_update_team. Does not create teams."
+        },
+        {
+          "permission": "application:TeamMember.ReadWrite.All",
+          "purpose": "Add and remove team members. TeamMember.Read.All would not allow those writes."
+        },
+        {
+          "permission": "application:TeamsTab.Read.All",
+          "purpose": "teams_list_tabs."
+        },
+        {
+          "permission": "application:TeamsTab.Create",
+          "purpose": "teams_create_tab. Narrower than the read-write tab role."
+        },
+        {
+          "permission": "application:TeamsTab.ReadWriteForTeam.All",
+          "purpose": "Update and delete a tab. Create stays on TeamsTab.Create."
+        },
+        {
+          "permission": "application:TeamsAppInstallation.ReadWriteForTeam.All",
+          "purpose": "Install this app in a team. The consent-for-team variant is wider and is not requested."
+        },
+        {
+          "permission": "application:Group.ReadWrite.All",
+          "purpose": "Create the Microsoft 365 group behind a new team or group-connected site. Group.Read.All cannot create it."
+        },
+        {
+          "permission": "application:User.Read.All",
+          "purpose": "Resolve a user principal name to an object id for owners, members, and mailbox tools."
+        },
+        {
+          "permission": "application:Sites.Selected",
+          "purpose": "Per-site SharePoint access for this spoke Graph app. Admin consent does not grant a site. Sites.ReadWrite.All is wider and is not requested."
+        },
+        {
+          "permission": "application:Sites.Create.All",
+          "purpose": "Create a communication or team site without a group. Sites.FullControl.All is wider and is not requested. The new site still needs its own site grant."
+        }
+      ],
+      "features": [
+        {
+          "feature": "meeting_transcripts_enabled",
+          "default": false,
+          "rows": [
+            {
+              "permission": "application:OnlineMeetings.Read.All",
+              "purpose": "Find an online meeting by join URL. Requested only when meeting transcripts are enabled. An application access policy limits which organizers can be read."
+            },
+            {
+              "permission": "application:OnlineMeetingTranscript.Read.All",
+              "purpose": "Read a meeting transcript. Requested only when meeting transcripts are enabled. The organizer access policy is a separate follow-up."
+            }
+          ]
+        }
+      ],
+      "followUps": [
+        {
+          "kind": "exchange-application-rbac",
+          "permission": "application:Calendars.ReadWrite",
+          "purpose": "Declared on the spoke Graph app so Exchange RBAC for Applications can bind Application Calendars.ReadWrite to named mailboxes. Not an org-wide Graph admin consent. Addresses are not copied into this manifest."
+        },
+        {
+          "kind": "exchange-application-rbac",
+          "permission": "application:Mail.ReadWrite",
+          "purpose": "Declared on the spoke Graph app so Exchange RBAC for Applications can bind Application Mail.ReadWrite to named mailboxes. Not an org-wide Graph admin consent. Does not include Mail.Send. Addresses are not copied into this manifest."
+        }
+      ]
+    },
+    "bot": {
+      "key": "{slug}/bot",
+      "class": "runtime",
+      "displayName": "Spoke Teams bot",
+      "credential": "distinct",
+      "secretNamePattern": "tenant--<slug>--TENANT_MSTEAMS_{APP_ID,APP_PASSWORD,TENANT_ID}",
+      "flag": "teams_bot",
+      "default": false,
+      "rows": [
+        {
+          "permission": "application:ChannelMessage.Read.All",
+          "purpose": "Read a channel message when a channel image is a SharePoint reference with no bytes in the activity. Stays on the spoke bot. Resource-specific consent is not an application role on this registration."
+        },
+        {
+          "permission": "application:User.Read.All",
+          "purpose": "Resolve the sender of that reference to an object id. The fallback has no signed-in user, so User.Read does not apply."
+        }
+      ],
+      "features": [
+        {
+          "feature": "bot_files_read_all_enabled",
+          "default": false,
+          "rows": [
+            {
+              "permission": "application:Files.Read.All",
+              "purpose": "Read file bytes for a channel attachment. Tenant-wide. Off unless this spoke sets bot_files_read_all_enabled. Resource-specific consent does not read an arbitrary file. This is not the RAG verifier identity."
+            }
+          ]
+        },
+        {
+          "feature": "bot_chat_read_all_enabled",
+          "default": false,
+          "rows": [
+            {
+              "permission": "application:Chat.Read.All",
+              "purpose": "Read a chat message when the channel-image fallback points at a chat. Tenant-wide. Off unless this spoke sets bot_chat_read_all_enabled. No narrower application role covers that reference."
+            }
+          ]
+        }
+      ]
+    },
+    "broker": {
+      "key": "{slug}/broker",
+      "class": "runtime",
+      "displayName": "Spoke sign-in",
+      "credential": "distinct",
+      "secretNamePattern": "platform--keycloak--<slug>--MICROSOFT_IDP_{CLIENT_ID,CLIENT_SECRET}",
+      "flag": "realm_broker",
+      "default": true,
+      "rows": [
+        {
+          "permission": "delegated:User.Read",
+          "purpose": "Spoke sign-in for the signed-in user only. No application role."
+        }
+      ]
+    },
+    "twenty": {
+      "key": "{slug}/twenty",
+      "class": "runtime",
+      "displayName": "Spoke CRM sign-in",
+      "credential": "distinct",
+      "secretNamePattern": "tenant--<slug>--TWENTY_MICROSOFT_{CLIENT_ID,CLIENT_SECRET}",
+      "flag": "twenty",
+      "default": false,
+      "rows": [
+        {
+          "permission": "delegated:openid",
+          "purpose": "Sign the user into the CRM. Delegated. No application role."
+        },
+        {
+          "permission": "delegated:email",
+          "purpose": "Read the signed-in user's email for the CRM profile."
+        },
+        {
+          "permission": "delegated:profile",
+          "purpose": "Read the signed-in user's basic profile for the CRM profile."
+        },
+        {
+          "permission": "delegated:offline_access",
+          "purpose": "Refresh the CRM sign-in. It adds no Graph application data beyond the scopes beside it."
+        },
+        {
+          "permission": "delegated:User.Read",
+          "purpose": "Read the signed-in user's own profile for the CRM session. User.Read.All is not requested on this app."
+        }
+      ]
+    },
+    "rag": {
+      "key": "{slug}/rag-item-acl",
+      "class": "runtime",
+      "displayName": "Spoke RAG verifier",
+      "credential": "distinct",
+      "terraformConsents": false,
+      "secretNamePattern": "tenant--<slug>--RAG_ITEM_ACL_GRAPH_CLIENT_SECRET",
+      "credentialNote": "Not the SharePoint connector secret. The indexer does not receive this credential. One app per spoke; the secret is written only to that spoke's vault.",
+      "flag": "rag_item_acl_enabled",
+      "default": false,
+      "rows": [
+        {
+          "permission": "application:Files.Read.All",
+          "purpose": "Read one drive item and its permissions for the per-item check. Tenant-wide, and independent of the hub SharePoint reader's Sites.Selected role and of that reader's single-site grant. Sites.ReadWrite.All is wider and is not requested. This is this spoke's verifier, not a shared app."
+        },
+        {
+          "permission": "application:GroupMember.Read.All",
+          "purpose": "checkMemberGroups for an Entra or Microsoft 365 group named on the item. Tenant-wide, and independent of the hub SharePoint reader's Sites.Selected role and of that reader's single-site grant. Directory.Read.All is wider and is not requested."
+        }
+      ]
+    },
+    "mail": {
+      "key": "{slug}/mail",
+      "class": "runtime",
+      "displayName": "Site-forms mail",
+      "credential": "distinct",
+      "secretNamePattern": "int--mail--<slug>--{TENANT_ID,CLIENT_ID,CLIENT_SECRET}",
+      "flag": "mail",
+      "default": false,
+      "rows": [],
+      "followUps": [
+        {
+          "kind": "exchange-application-rbac",
+          "permission": "application:Mail.Send",
+          "purpose": "Declared on the site-forms mail app so Exchange Application RBAC can bind it. Not an org-wide Graph admin consent: that grant would allow send as any mailbox. Scope is the named mailboxes, and those addresses are not copied into this manifest."
+        }
+      ]
+    }
+  },
+  "operator": [
+    {
+      "identity": "terraform",
+      "identityClass": "bootstrap",
+      "api": "Microsoft Entra",
+      "name": "Application Administrator",
+      "permissionId": "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",
+      "type": "directory-role",
+      "purpose": "Bootstrap. Create the app registrations. Not a runtime identity. This tool does not assign the role. This role cannot consent Microsoft Graph application permissions.",
+      "scope": "directory",
+      "adminConsent": false,
+      "feature": "bootstrap",
+      "requestedConsent": false
+    },
+    {
+      "identity": "terraform",
+      "identityClass": "bootstrap",
+      "api": "Microsoft Entra",
+      "name": "Groups Administrator",
+      "permissionId": "fdd7a751-b60b-444a-984c-02652fe8fa1c",
+      "type": "directory-role",
+      "purpose": "Bootstrap. Create the hub admin and cluster admin groups. Not a runtime identity. This tool does not assign the role.",
+      "scope": "directory",
+      "adminConsent": false,
+      "feature": "bootstrap",
+      "requestedConsent": false
+    },
+    {
+      "identity": "terraform",
+      "identityClass": "bootstrap",
+      "api": "Microsoft Entra",
+      "name": "Privileged Role Administrator",
+      "permissionId": "e8611ab8-c189-46e8-94e1-60213ab1f814",
+      "type": "directory-role",
+      "purpose": "Bootstrap only when a person has chosen the existing Terraform consent path. Graph application consent needs this role. This tool does not assign the role and does not consent.",
+      "scope": "directory",
+      "adminConsent": false,
+      "feature": "bootstrap",
+      "requestedConsent": false
+    },
+    {
+      "identity": "consent-verifier",
+      "identityClass": "operator",
+      "api": "Microsoft Graph",
+      "resourceAppId": "00000003-0000-0000-c000-000000000000",
+      "name": "Application.Read.All",
+      "permissionId": "c79f8feb-a9db-4090-85f9-90d820caa0eb",
+      "type": "delegated",
+      "purpose": "Operator read for the effective-grant check: applications and app role assignments. This tool does not grant it. Application.ReadWrite.All is wider and is not requested.",
+      "scope": "signed-in-user",
+      "adminConsent": true,
+      "feature": "verify",
+      "requestedConsent": false
+    },
+    {
+      "identity": "consent-verifier",
+      "identityClass": "operator",
+      "api": "Microsoft Graph",
+      "resourceAppId": "00000003-0000-0000-c000-000000000000",
+      "name": "DelegatedPermissionGrant.Read.All",
+      "permissionId": "a197cdc4-a8e8-4d49-9d35-4ca7c83887b4",
+      "type": "delegated",
+      "purpose": "Operator read of delegated permission grants for the same check. The read-write variant is not requested. This tool does not grant it.",
+      "scope": "signed-in-user",
+      "adminConsent": true,
+      "feature": "verify",
+      "requestedConsent": false
+    }
+  ]
+}

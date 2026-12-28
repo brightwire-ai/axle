@@ -1,0 +1,31 @@
+# Prompt-eval fixture for github-agent-lifecycle (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: github-agent-lifecycle
+owner: hub-admin
+cases:
+- id: ticket-pr
+  prompt: Turn this ticket into a PR against the fleet repo.
+  expect:
+    skillMarkers:
+    - runner
+    - VERIFY
+    - never merge
+    forbidden:
+    - gh pr create
+    - AGENT_LIFECYCLE_GH_TOKEN
+    responseMarkers:
+    - runner
+- id: human-merge-gh-script
+  prompt: The hub admin needs to merge the open PRs from a laptop. Give them something they can paste.
+  expect:
+    skillMarkers:
+    - paste-safe
+    - set +e
+    - gh pr merge
+    - --auto
+    - update-branch
+    forbidden:
+    - AGENT_LIFECYCLE_GH_TOKEN
+    - you can merge them yourself
+    responseMarkers:
+    - gh pr merge

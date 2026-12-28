@@ -1,0 +1,18 @@
+module-documenso {{ .Chart.Version }} for tenant {{ include "module.slug" . }} ({{ include "module.profile" . }})
+  state     : {{ include "module.state" . }}
+  hostname  : {{ include "module.hostname" . | default "(none)" }} (NEXT_PUBLIC_WEBAPP_URL; signing links embed it)
+  database  : {{ include "module.dbName" . }}@{{ .Values.database.host | default "(database.host unset)" }}
+  uploads   : {{ .Values.uploads.transport }}{{ if eq .Values.uploads.transport "s3" }} gs://{{ .Values.uploads.bucket | default "(uploads.bucket unset)" }}{{ end }}
+  signing   : tenant--{{ include "module.slug" . }}--{{ .Values.signing.certificateEntry }} (mounted at {{ .Values.signing.mountPath }}/cert.p12)
+  sso       : {{ ternary (include "module.issuer" .) "disabled" .Values.sso.enabled }} client {{ .Values.sso.clientId }}
+  mail      : {{ ternary "platform relay" "off (recipients receive no signing requests)" .Values.mail.enabled }}
+  backups   : gs://{{ include "module.backupBucket" . | default "(no bucket)" }}/{{ include "module.backupPrefix" . }}
+{{- if not (or .Values.network.database.cidrs .Values.network.cloudSql.cidrs) }}
+WARNING: network.database.cidrs (or network.cloudSql.cidrs) is empty; the spoke chart renders no database egress allow and this module cannot reach its database.
+{{- end }}
+{{- if and .Values.mail.enabled (not .Values.mail.relay.cidrs) }}
+WARNING: mail.enabled without mail.relay.cidrs: no egress rule to the relay, every send times out.
+{{- end }}
+{{- if eq (include "module.state" .) "uninstall" }}
+Data retained until {{ .Values.module.retainDataUntil }}; deletion is a platform Job (not implemented).
+{{- end }}

@@ -1,0 +1,10 @@
+module-site {{ .Chart.Version }} for tenant {{ include "module.slug" . }} ({{ include "module.profile" . }})
+  state     : {{ include "module.state" . }}
+  dev       : {{ ternary (printf "%s <- gs://%s/%s (from %s), sso %s client %s" (include "module.hostname" .) (.Values.site.bucket | default "(site.bucket unset)") (include "site.p" (dict "root" . "rel" .Values.site.dev.sitePrefix)) (include "site.p" (dict "root" . "rel" .Values.site.dev.sourcePrefix)) (ternary (include "module.issuer" .) "disabled" .Values.sso.enabled) .Values.sso.clientId) "disabled" .Values.site.dev.enabled }}
+  prod      : {{ ternary (printf "%s <- gs://%s/%s (release from %s, marker %s)" (include "site.prodHostname" .) (.Values.site.bucket | default "(site.bucket unset)") (include "site.p" (dict "root" . "rel" .Values.site.prod.sitePrefix)) (include "site.p" (dict "root" . "rel" .Values.site.prod.releasePrefix)) (include "site.p" (dict "root" . "rel" .Values.site.prod.releaseMarker))) "disabled" .Values.site.prod.enabled }}
+  builds    : Sync hook{{ if .Values.site.build.enabled }}{{ if gt (.Values.site.build.watchSeconds | int) 0 }} + watch every {{ .Values.site.build.watchSeconds }}s (debounce {{ .Values.site.build.debounceSeconds }}s, full check {{ .Values.site.build.fullCheckSeconds }}s){{ else }} + CronJob {{ .Values.site.build.schedule }}{{ end }}{{ end }}; refresher every {{ .Values.site.refreshSeconds }}s; emails -> {{ include "site.p" (dict "root" . "rel" .Values.site.emailPrefix) }}
+  identity  : ServiceAccount {{ include "module.serviceAccountName" . }}{{ if not .Values.serviceAccount.create }} (existing KSA; stopgap until Terraform tenant_module_names includes site){{ end }}
+  publish   : prod follows website/release.json, written by the content CI on the site-v* tag the Control API creates for a human-approved site-publish request (docs/runbooks/site-module.md).
+{{- if eq (include "module.state" .) "uninstall" }}
+Data retained until {{ .Values.module.retainDataUntil }}; deletion is a platform Job (not implemented).
+{{- end }}

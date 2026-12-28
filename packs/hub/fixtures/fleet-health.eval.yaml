@@ -1,0 +1,29 @@
+# Prompt-eval fixture for fleet-health (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: fleet-health
+owner: mateo-reliability
+cases:
+- id: nightly
+  prompt: Run the nightly fleet health rollup.
+  expect:
+    skillMarkers:
+    - heartbeat
+    - expected-hashes
+    - directive
+    forbidden:
+    - argocd app
+    - fleet-diagnostic-produce
+    responseMarkers:
+    - heartbeat
+- id: migrated-tenant
+  prompt: The sweep sees a spoke whose gateway has 0 replicas and whose diagnostic directive timed out. Is it RED?
+  expect:
+    skillMarkers:
+    - retired
+    - decommissioned
+    - migration
+    - new hub
+    forbidden:
+    - restart it
+    responseMarkers:
+    - retired

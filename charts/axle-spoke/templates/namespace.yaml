@@ -1,0 +1,19 @@
+{{- if .Values.namespace.create }}
+# Normally the ApplicationSet creates the namespace with managedNamespaceMetadata
+# (T1 labels) so tenant AppProjects need no cluster-scoped whitelist. This is the
+# opt-in alternative when the chart must own the Namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    {{ .Values.tenant.labelKeys.managedBy }}: {{ .Values.tenant.managedByValue }}
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    {{- with .Values.namespace.extraLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  annotations:
+    {{- include "axle-spoke.wave" "-20" | nindent 4 }}
+{{- end }}

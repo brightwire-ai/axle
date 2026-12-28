@@ -1,0 +1,31 @@
+# Sample composed pack manifest for tests/test_pack_crons.sh (only the keys the applier reads).
+apiVersion: axle.dev/v1
+kind: AgentPack
+name: example
+version: 0.3.0
+personas:
+  - id: main
+crons:
+  - name: nightly-review
+    declarationKey: axle.example.nightly
+    agent: main
+    cron: '0 2 * * *'
+    tz: UTC
+    session: isolated
+    lightContext: true
+    timeoutSeconds: 600
+    tools: [control_api_request, rag/*]
+    model: litellm/default
+    necessity: review
+    description: Nightly review of yesterday's cards.
+    message: |-
+      Run the nightly review skill for the last 24 hours and post one summary comment
+      on the EPIC card.
+  - name: tick
+    declarationKey: axle.example.tick
+    agent: main
+    every: 30m
+    session: isolated
+    lightContext: true
+    timeoutSeconds: 300
+    message: Check the board for cards without a report in the last hour.

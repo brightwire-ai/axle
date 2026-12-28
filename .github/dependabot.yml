@@ -1,0 +1,263 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "npm"
+    directories:
+      - "/modules/docs/image/site"
+      - "/plugins/artifact-outbox"
+      - "/plugins/deployment-profile"
+      - "/plugins/litellm-end-user"
+      - "/plugins/outbound-identity-guard"
+      - "/plugins/policy-engine"
+      - "/plugins/user-cron"
+      - "/services/control-api"
+      - "/services/governed-gateway"
+      - "/services/mail-inbound"
+      - "/services/mail-service"
+      - "/services/mcp-axle"
+      - "/services/mcp/akaunting"
+      - "/services/mcp/aws"
+      - "/services/mcp/cloudflare"
+      - "/services/mcp/fireflies"
+      - "/services/mcp/gdrive"
+      - "/services/mcp/github"
+      - "/services/mcp/gmail"
+      - "/services/mcp/image-gen"
+      - "/services/mcp/mail"
+      - "/services/mcp/mattermost"
+      - "/services/mcp/mercury"
+      - "/services/mcp/ms-teams"
+      - "/services/mcp/outlook"
+      - "/services/mcp/planka"
+      - "/services/mcp/serpapi"
+      - "/services/mcp/sharepoint"
+      - "/services/mcp/sign"
+      - "/services/mcp/youtube"
+      - "/services/rag-indexer"
+      - "/services/rag-indexer/src/objects"
+      - "/services/render"
+      - "/services/runner"
+      - "/services/sidecar"
+      - "/services/site-builder/kit"
+      - "/services/site-forms"
+      - "/tools/objects/node"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      npm-dependencies:
+        # Keep grouped weekly PRs to minor/patch so breaking majors (e.g.
+        # puppeteer@26 vs @mermaid-js/mermaid-cli peer ^25, @types/express)
+        # cannot poison the entire group (#2617).
+        update-types:
+          - "minor"
+          - "patch"
+        patterns:
+          - "*"
+      # Majors are excluded from npm-dependencies (#2680); without a group each
+      # major opens one PR per directory (68 PRs on 2026-12-21). Group known
+      # majors by package across directories. Leave other majors ungrouped so
+      # unrelated breaking upgrades stay in separate PRs.
+      npm-major-zod:
+        patterns: ["zod"]
+        update-types: ["major"]
+      npm-major-typescript:
+        patterns: ["typescript"]
+        update-types: ["major"]
+      npm-major-types-node:
+        patterns: ["@types/node"]
+        update-types: ["major"]
+    ignore:
+      # @mermaid-js/mermaid-cli declares peer puppeteer@^25.0.0; bump both together.
+      - dependency-name: "puppeteer"
+        versions:
+          - ">= 26.0.0"
+
+  # Split from the shared npm entry so the TypeScript 7 ignore stays scoped to
+  # the directory whose lint stack cannot take that major (#2748).
+  - package-ecosystem: "npm"
+    directory: "/services/pulse"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      npm-dependencies:
+        update-types:
+          - "minor"
+          - "patch"
+        patterns:
+          - "*"
+      npm-major-zod:
+        patterns: ["zod"]
+        update-types: ["major"]
+      npm-major-typescript:
+        patterns: ["typescript"]
+        update-types: ["major"]
+      npm-major-types-node:
+        patterns: ["@types/node"]
+        update-types: ["major"]
+    ignore:
+      - dependency-name: "puppeteer"
+        versions:
+          - ">= 26.0.0"
+      # typescript-eslint / eslint-config-next do not support TS 7 (#2748).
+      - dependency-name: "typescript"
+        versions: [">= 7.0.0"]
+      # vitest 5 requires peer @vitest/coverage-v8@5 and excludes Node 25 while
+      # package.json declares >=24 (#2817); upgrade both together intentionally.
+      - dependency-name: "vitest"
+        versions: [">= 5.0.0"]
+      - dependency-name: "@vitest/coverage-v8"
+        versions: [">= 5.0.0"]
+      # eslint-config-next@16.2.6 plugins only support ESLint <= 9 (#2854).
+      - dependency-name: "eslint"
+        versions: [">= 10.0.0"]
+      # @google-cloud/storage 9 removes Storage.authClient used in lib/objects/gcs.ts (#2855).
+      - dependency-name: "@google-cloud/storage"
+        versions: [">= 8.0.0"]
+      # jsdom 31 breaks lib/brand/cascade.test.ts CSS custom property cascade (#2856).
+      - dependency-name: "jsdom"
+        versions: [">= 31.0.0"]
+      # Keep @types/node aligned with node:24-bookworm-slim runtime (#2814).
+      - dependency-name: "@types/node"
+        versions: [">= 25.0.0"]
+
+  # Split from the shared npm entry so @openclaw/* loader dependencies stay
+  # pinned to services/gateway-image/Dockerfile OPENCLAW_VERSION (#2820).
+  - package-ecosystem: "npm"
+    directory: "/tools/isolation"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      npm-dependencies:
+        update-types:
+          - "minor"
+          - "patch"
+        patterns:
+          - "*"
+      npm-major-zod:
+        patterns: ["zod"]
+        update-types: ["major"]
+      npm-major-typescript:
+        patterns: ["typescript"]
+        update-types: ["major"]
+      npm-major-types-node:
+        patterns: ["@types/node"]
+        update-types: ["major"]
+    ignore:
+      - dependency-name: "puppeteer"
+        versions:
+          - ">= 26.0.0"
+      # Loader packages are paired with OPENCLAW_VERSION in services/gateway-image/Dockerfile (#2820).
+      - dependency-name: "@openclaw/*"
+
+  # Split from the shared npm entry so the Zod 4 ignore stays scoped to the
+  # directory that still uses z.record(z.any()) (#2700).
+  - package-ecosystem: "npm"
+    directory: "/services/mcp/crm"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      npm-dependencies:
+        update-types:
+          - "minor"
+          - "patch"
+        patterns:
+          - "*"
+      npm-major-zod:
+        patterns: ["zod"]
+        update-types: ["major"]
+      npm-major-typescript:
+        patterns: ["typescript"]
+        update-types: ["major"]
+      npm-major-types-node:
+        patterns: ["@types/node"]
+        update-types: ["major"]
+    ignore:
+      - dependency-name: "puppeteer"
+        versions:
+          - ">= 26.0.0"
+      # zod 4 breaks z.record(z.any()) in this package (#2700).
+      - dependency-name: "zod"
+        versions: [">= 4.0.0"]
+      # Keep @types/node aligned with node:24-bookworm-slim runtime (#2810, #2849).
+      - dependency-name: "@types/node"
+        versions: [">= 25.0.0"]
+
+  - package-ecosystem: "pip"
+    directories:
+      - "/docs/templates/google-workspace"
+      - "/services/memory-archive"
+      - "/services/parse"
+      - "/services/rag-api"
+      - "/tools/modeleval"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      pip-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "docker"
+    directories:
+      - "/modules/docs/image"
+      - "/services/browser-image"
+      - "/services/control-api"
+      - "/services/gateway-image"
+      - "/services/governed-gateway"
+      - "/services/mail-inbound"
+      - "/services/mail-service"
+      - "/services/mcp-axle"
+      - "/services/mcp/akaunting"
+      - "/services/mcp/aws"
+      - "/services/mcp/cloudflare"
+      - "/services/mcp/crm"
+      - "/services/mcp/fireflies"
+      - "/services/mcp/gdrive"
+      - "/services/mcp/github"
+      - "/services/mcp/gmail"
+      - "/services/mcp/image-gen"
+      - "/services/mcp/mail"
+      - "/services/mcp/mattermost"
+      - "/services/mcp/mercury"
+      - "/services/mcp/ms-teams"
+      - "/services/mcp/outlook"
+      - "/services/mcp/planka"
+      - "/services/mcp/serpapi"
+      - "/services/mcp/sharepoint"
+      - "/services/mcp/sign"
+      - "/services/mcp/youtube"
+      - "/services/memory-archive"
+      - "/services/module-tools"
+      - "/services/parse"
+      - "/services/pulse"
+      - "/services/rag-api"
+      - "/services/rag-indexer"
+      - "/services/rag-mcp"
+      # Excluded: Gotenberg's digest must stay paired with charts/axle-hub/values.yaml
+      # (#2640, guarded by charts/axle-hub/tests/test_render_service.sh and
+      # services/render-gotenberg/build.yaml).
+      - "/services/render"
+      - "/services/runner"
+      - "/services/sidecar"
+      - "/services/site-builder"
+      - "/services/site-forms"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      docker-images:
+        patterns:
+          - "*"

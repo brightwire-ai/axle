@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/module.schema.json",
+  "title": "Axle module manifest (modules/<name>/module.yaml)",
+  "description": "A module is a tenant-scoped application (PRD 14.2, M1). The manifest declares the chart, digest-pinned images, the data contract, SSO wiring, the agent tool surface, lifecycle hooks, compatibility and profile eligibility. Validated in CI; the catalog entry is generated from it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "metadata", "spec"],
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}$" },
+    "digestImage": { "type": "string", "pattern": "^[a-z0-9.:/-]+@sha256:[a-f0-9]{64}$" },
+    "semverish": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?$" },
+    "hook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "description"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["argo-presync-job", "argo-sync-job", "argo-postsync-job", "values", "fleet-pr", "platform-job", "none"] },
+        "description": { "type": "string" },
+        "template": { "type": "string", "description": "Chart template that renders the hook" },
+        "script": { "type": "string", "description": "Path under modules/<name>/ of the script the hook runs" }
+      }
+    }
+  },
+  "properties": {
+    "apiVersion": { "const": "axle.dev/v1alpha1" },
+    "kind": { "const": "Module" },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "displayName", "category"],
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "displayName": { "type": "string" },
+        "category": { "type": "string", "enum": ["boards", "crm", "books", "cms", "documents", "esign", "files", "other"] },
+        "description": { "type": "string" },
+        "upstream": { "type": "string", "format": "uri" },
+        "license": { "type": "string" }
+      }
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chart", "images", "dataContract", "hostname", "sso", "agentToolSurface", "lifecycle", "verification", "compatibility", "profiles"],
+      "properties": {
+        "chart": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "path"],
+          "properties": {
+            "name": { "type": "string", "pattern": "^module-[a-z][a-z0-9-]{0,30}$" },
+            "path": { "const": "chart" }
+          }
+        },
+        "images": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "ref", "version"],
+            "properties": {
+              "name": { "type": "string" },
+              "ref": { "$ref": "#/$defs/digestImage" },
+              "version": { "type": "string", "description": "Human-readable upstream version the digest was resolved from" },
+              "valuesKey": { "type": "string", "description": "Chart values path holding this image" }
+            }
+          }
+        },
+        "dataContract": { "const": "data-contract.yaml" },
+        "hostname": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["prefix"],
+          "properties": {
+            "prefix": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,20}$", "description": "Default public hostname is <prefix>.<tenant hostname>; the fleet may override module.hostname" }
+          }
+        },
+        "sso": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "clientId", "redirectPath"],
+          "properties": {
+            "mode": { "type": "string", "enum": ["native-oidc", "oauth2-proxy", "none"] },
+            "clientId": { "type": "string" },
+            "redirectPath": { "type": "string", "pattern": "^/" },
+            "realm": { "type": "string", "description": "Realm name template; {slug} is replaced", "default": "client-{slug}" },
+            "clientSecretHandoff": { "type": "string", "enum": ["hub-realm-bootstrap"], "description": "How the client secret reaches the tenant namespace" }
+          }
+        },
+        "agentToolSurface": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "status"],
+          "properties": {
+            "type": { "type": "string", "enum": ["mcp-server", "skill-pack", "none"] },
+            "server": { "type": "string", "description": "services/mcp/<server> package registered with the governed gateway" },
+            "status": { "type": "string", "enum": ["registered", "pending-port", "none"] },
+            "upstreamPort": { "type": "integer" },
+            "credential": { "type": "string", "description": "Integration secret pattern the MCP server reads" },
+            "notes": { "type": "string" }
+          }
+        },
+        "lifecycle": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["install", "upgrade", "backup", "restore", "disable", "uninstall"],
+          "properties": {
+            "install": { "$ref": "#/$defs/hook" },
+            "upgrade": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["preSyncBackup", "migration", "postSyncVerify", "rollback", "migrationsReversible"],
+              "properties": {
+                "preSyncBackup": { "$ref": "#/$defs/hook" },
+                "migration": { "$ref": "#/$defs/hook" },
+                "postSyncVerify": { "$ref": "#/$defs/hook" },
+                "rollback": { "$ref": "#/$defs/hook" },
+                "migrationsReversible": { "type": "boolean" },
+                "requiresHubAdminApproval": { "type": "boolean" }
+              }
+            },
+            "backup": { "$ref": "#/$defs/hook" },
+            "restore": { "$ref": "#/$defs/hook" },
+            "disable": { "$ref": "#/$defs/hook" },
+            "uninstall": { "$ref": "#/$defs/hook" }
+          }
+        },
+        "verification": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["suite", "checks"],
+          "properties": {
+            "suite": { "type": "string" },
+            "checks": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "compatibility": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["axle"],
+          "properties": {
+            "axle": { "type": "string", "description": "Semver range of the Axle release (spoke chart) this module was verified against" },
+            "kubernetes": { "type": "string" }
+          }
+        },
+        "profiles": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "enum": ["lite", "standard", "regulated"] }
+        },
+        "channel": { "type": "string", "enum": ["candidate", "stable"] }
+      }
+    }
+  }
+}

@@ -1,0 +1,117 @@
+name: delegation eval live
+
+# Specialist Cohort Engine (SC06, PRD F9).
+# Credentialed live 3-run routing evaluation (plan + litellm/default, <= USD 5/run
+# hard cap, >= 95% accuracy, 0 false "no tool" refusals).
+# Intentionally separated from pull_request triggers so fork PRs can never touch secrets.
+on:
+  schedule:
+    - cron: '0 8 * * 1'
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Model lane for live run (e.g. litellm/default or plan)'
+        required: false
+        default: 'litellm/default'
+        type: string
+      repeats:
+        description: 'Runs per prompt (default 3)'
+        required: false
+        default: '3'
+        type: string
+      max_budget_usd:
+        description: 'Hard per-run USD cap (default 5.0)'
+        required: false
+        default: '5.0'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delegation-eval-live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  delegation-eval-live:
+    name: delegation routing eval (live)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Run live delegation routing eval
+        working-directory: tools/delegation-eval
+        env:
+          DELEGATION_EVAL_BASE_URL: ${{ secrets.DELEGATION_EVAL_BASE_URL }}
+          DELEGATION_EVAL_API_KEY: ${{ secrets.DELEGATION_EVAL_API_KEY }}
+          EVAL_MODEL: ${{ inputs.model || 'litellm/default' }}
+          EVAL_REPEATS: ${{ inputs.repeats || '3' }}
+          EVAL_MAX_BUDGET: ${{ inputs.max_budget_usd || '5.0' }}
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          python3 -m delegation_eval check
+          if [ -z "${DELEGATION_EVAL_BASE_URL}" ] || [ -z "${DELEGATION_EVAL_API_KEY}" ]; then
+            echo "Live credentials not configured; running offline dry-run fallback."
+            python3 -m delegation_eval dry-run \
+              --repeats "${EVAL_REPEATS}" \
+              --max-budget-usd "${EVAL_MAX_BUDGET}" \
+              --out reports/live.json
+            exit 0
+          fi
+          python3 -m delegation_eval run \
+            --model "${EVAL_MODEL}" \
+            --repeats "${EVAL_REPEATS}" \
+            --max-budget-usd "${EVAL_MAX_BUDGET}" \
+            --out reports/live.json
+
+      - name: Publish step summary
+        if: always()
+        working-directory: tools/delegation-eval
+        run: |
+          python3 - <<'PY' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          import json
+          from pathlib import Path
+
+          report_path = Path("reports/live.json")
+          if not report_path.exists():
+              print("## Delegation Routing Eval (Live)\n\nNo report produced.")
+              raise SystemExit(0)
+
+          r = json.loads(report_path.read_text(encoding="utf-8"))
+          print("## Delegation Routing Eval (`SC06` / PRD `F9` — live)\n")
+          print("| Field | Value |")
+          print("|---|---|")
+          print(f"| Mode | `{r.get('mode')}` |")
+          print(f"| Model | `{r.get('model')}` |")
+          print(f"| Suite | `{r.get('suite')}` (`{str(r.get('suite_sha256', ''))[:12]}`) |")
+          print(f"| Runs | {r.get('total_runs')} / {r.get('expected_runs')} ({r.get('prompt_count')} prompts x {r.get('repeats')} repeats) |")
+          print(f"| Overall Accuracy | `{r.get('overall_accuracy')}` (gate >= `{r.get('accuracy_threshold')}`) |")
+          print(f"| False Refusals | `{r.get('false_refusal_count')}` (gate == `{r.get('max_false_refusals')}`) |")
+          print(f"| Total Cost USD | `${r.get('total_cost_usd')}` (cap `${r.get('max_budget_usd')}`) |")
+          print(f"| Stop Reason | `{r.get('stop_reason')}` |")
+          print(f"| Passed | `{r.get('passed')}` |")
+          print("\n### Per-Category Accuracy\n")
+          print("| Category | Correct / Total | Accuracy | False Refusals |")
+          print("|---|---:|---:|---:|")
+          for cat, stats in sorted((r.get("categories") or {}).items()):
+              print(f"| `{cat}` | {stats['correct']} / {stats['total']} | `{stats['accuracy']}` | {stats['false_refusals']} |")
+          PY
+
+      - name: Upload live eval report artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delegation-eval-live-reports
+          path: tools/delegation-eval/reports/*.json
+          if-no-files-found: ignore
+          retention-days: 30

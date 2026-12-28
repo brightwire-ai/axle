@@ -1,0 +1,12 @@
+[Unit]
+Description=Axle mention responder poller
+After=network-online.target
+
+[Service]
+WorkingDirectory=AXLE_ASSISTANT_DIR
+ExecStart=AXLE_PYTHON3 AXLE_ASSISTANT_PY --config AXLE_ASSISTANT_CONFIG run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

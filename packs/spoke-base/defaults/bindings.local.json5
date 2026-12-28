@@ -1,0 +1,17 @@
+// Account to persona routing (overlay). Tenant-owned. Empty: every chat message goes to `main`, the chief of staff
+// (ADR-009: one fronted seat per gateway; Teams admits one bot per gateway anyway).
+//
+// Specialist channel opt-in (gateway templates PRD F10). A tenant may route one channel to a department persona
+// under the same bot with a peer route, added through a Control API channel request (spoke-admin-provision), never
+// by hand:
+//   { type: "route", agentId: "<department-persona-id>",
+//     match: { channel: "msteams", peer: { kind: "channel", id: "<Teams conversation id>" } } }
+//   { type: "route", agentId: "<department-persona-id>",
+//     match: { channel: "mattermost", peer: { kind: "group", id: "<Mattermost channel id>" } } }
+// peer.kind is what the channel plugin reports for that conversation. Mattermost (OpenClaw 2026.9.5): a public channel
+// is `channel`, a private channel or group DM is `group`, a DM is `direct` (verified on the hub, gateway templates
+// GT14). Confirm the route with `openclaw agents list --bindings` after the request applies.
+// Replies still come from the gateway's one bot identity, so the specialist signs them: its IDENTITY.md carries a
+// line such as "In a routed channel, end every reply with — <display name>, <department>". Everything else keeps
+// reaching `main`, and the specialist is still backplane for the rest of the tenant.
+[]

@@ -1,0 +1,38 @@
+name: sf-evidence
+
+# SF-P1 Proof-of-Done verification evidence gate on pull requests.
+# pull_request_target runs this file from the base branch. The job checks out
+# the base commit only and reads pull request metadata (body, draft, labels)
+# from the GitHub API with read-only permissions. It never checks out the PR
+# head, so a fork cannot run its own code with this token.
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: sf-evidence-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  evidence:
+    name: proof of done (SF-P1)
+    if: "!github.event.pull_request.draft"
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Check PR verification evidence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          SF_EVIDENCE_MODE: ${{ vars.SF_EVIDENCE_MODE || 'advisory' }}
+        run: python3 .github/scripts/sf_evidence.py check

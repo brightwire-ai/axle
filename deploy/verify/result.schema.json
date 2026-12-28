@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/deploy-verify-result.v1.json",
+  "title": "DeployVerifyResult",
+  "description": "One deploy-verify check. Evidence is links and log excerpts. It must not contain secret values.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["checkId", "status", "timestamp", "evidence", "cardKey"],
+  "properties": {
+    "checkId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "status": { "type": "string", "enum": ["pass", "fail", "skip"] },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "evidence": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "text"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["link", "log", "note"] },
+          "text": { "type": "string", "minLength": 1, "maxLength": 2000 }
+        }
+      }
+    },
+    "cardKey": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "reason": { "type": "string", "minLength": 1, "maxLength": 500 }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "status": { "enum": ["fail", "skip"] } },
+        "required": ["status"]
+      },
+      "then": { "required": ["reason"] }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+---
+// One image, one point. `flip` swaps sides on wide screens. Copy stays first on small screens.
+import './sections.css';
+
+const { id, eyebrow, title, body, image, imageAlt = '', flip = false } = Astro.props;
+const split = Boolean(image);
+---
+
+{(title || body) && (
+  <section class:list={['ax-section ax-band--low', { 'ax-split': split, 'ax-split--flip': split && flip }]} id={id}>
+    <div class:list={['ax-wrap', { 'ax-split__grid': split }]}>
+      {image && (
+        <figure class="ax-split__media">
+          <img src={image} alt={imageAlt} width="1500" height="1000" />
+        </figure>
+      )}
+      <div>
+        {eyebrow && <p class="ax-kicker">{eyebrow}</p>}
+        {title && <h2 class="ax-h2">{title}</h2>}
+        {body && <p class="ax-intro">{body}</p>}
+      </div>
+    </div>
+  </section>
+)}

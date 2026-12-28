@@ -1,0 +1,11 @@
+# Identity, secrets, network, release pins and the hub require a hub admin.
+/hub/            ${CODEOWNERS}
+/policies/       ${CODEOWNERS}
+/bootstrap/      ${CODEOWNERS}
+/versions.yaml   ${CODEOWNERS}
+/roster.yaml     ${CODEOWNERS}
+/.github/        ${CODEOWNERS}
+/tools/          ${CODEOWNERS}
+/.axle-fleet.yaml ${CODEOWNERS}
+# Spoke directories may be owned by that spoke's admin; default to the hub admins.
+/spokes/         ${CODEOWNERS}

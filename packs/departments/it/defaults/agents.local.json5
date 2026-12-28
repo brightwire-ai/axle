@@ -1,0 +1,6 @@
+// it department personas (overlay seed). Seeded on first boot only; the Control API edits it afterwards.
+{
+  entries: {
+    "tomas-it": { name: "Tomas — IT" },
+  },
+}

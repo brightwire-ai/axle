@@ -1,0 +1,36 @@
+# LiteLLM (upstream berriai/litellm-helm, pinned in versions.yaml upstream.litellm-helm): the single LLM path for the
+# hub and the spokes. Azure OpenAI deployments of the Foundry resource through the llm-proxy managed identity (no
+# provider API key); the catalog is llm/models.yaml. Master key, salt and database password come from the axle-hub
+# chart's platform secrets.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: llm-proxy
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  # >>> axle-generated: sources
+  # <<< axle-generated: sources
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 10m
+    syncOptions:
+      - ServerSideApply=true
+      # First wave on an empty cluster: some objects need CRDs that a sibling Application installs in the same sync
+      # (Gateway API, cert-manager); skip their dry run and let the retry apply them once the CRDs exist (U17).
+      - SkipDryRunOnMissingResource=true
+      - CreateNamespace=false

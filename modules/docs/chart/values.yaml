@@ -1,0 +1,224 @@
+# module-docs values. Same contract as module-planka: the spoke-modules
+# ApplicationSet loads spokes/<slug>/values.yaml plus the module entry's
+# `values`, and injects tenant.slug, module.enabled, module.state and
+# module.retainDataUntil. Nothing here names a tenant, hostname, project or
+# secret value.
+profile: ""
+# Cloud provider (plan unit A2): empty follows secrets.provider (shared spoke values), else gcp.
+# azure: Entra Workload Identity annotations on the module ServiceAccount (tenant.azure.clientId,
+# secrets.azure.tenantId), the webhook pod label, AXLE_CLOUD_PROVIDER on the hook containers and
+# no metadata-server egress.
+cloud:
+  provider: ""
+tenant:
+  slug: example
+  displayName: ""
+  profile: ""
+  hostname: ""
+  gsaEmail: ""
+  # Client id of the tenant user-assigned identity (Azure); the module ServiceAccount binds to it.
+  azure:
+    clientId: ""
+  namespacePrefix: spoke-
+  labelKeys:
+    tenant: axle.dev/tenant
+    profile: axle.dev/profile
+platform:
+  namespace: platform
+  keycloak:
+    url: https://auth.example.com
+edge:
+  # Edge flavour (plan unit A4): gke | agc | ngf. Empty: gke on cloud.provider gcp, agc (Application Gateway
+  # for Containers) on azure; ngf (NGINX Gateway Fabric) for the azure `small` sizing profile. Selects the
+  # health-check and backend-timeout objects beside each route (templates/_edge.tpl); on agc/ngf a route names
+  # no sectionName because the Gateway has one https listener per hostname (axle-platform edge.*).
+  flavor: ""
+  gateway:
+    name: axle-edge
+    namespace: platform
+    sectionName: https
+  gatewayPodLabels: {}
+  healthCheckCidrs: []
+network:
+  # Optional NodeLocal or other resolver IPs; rendered as /32 DNS peers.
+  # Cluster kube-dns is always selected by namespace/pod labels.
+  dnsResolverIps: []
+  googleApis:
+    cidrs:
+      - 199.36.153.4/30
+    ports: [443]
+  # Azure (cloud.provider=azure) counterpart of googleApis (plan unit A3): the Entra token endpoint and the
+  # Blob endpoint (backups, restore, sync, builders). NetworkPolicy takes no hostnames: the private-endpoint
+  # subnet (Terraform output subnet_cidrs.private_endpoints) and the path to login.microsoftonline.com.
+  azureApis:
+    cidrs: []
+    ports: [443]
+  keycloak:
+    cidrs: []
+    port: 443
+    # In-cluster Keycloak (plan unit A9): with split-horizon DNS the public hostname resolves to the Keycloak Service,
+    # so module pods reach the Keycloak pods (podLabels in namespace) on httpsPort and cidrs are not rendered.
+    # null: true on cloud.provider azure.
+    inCluster: null
+    namespace: platform
+    podLabels:
+      app.kubernetes.io/name: keycloak
+    httpsPort: 8443
+  metadataServer:
+    cidr: 169.254.169.254/32
+    ports: [80, 988]
+secrets:
+  # gcp | azure (shared with axle-spoke); cloud.provider wins when set.
+  provider: ""
+  azure:
+    # Entra tenant id of the installation.
+    tenantId: ""
+    # Same keys as axle-spoke secrets.azure (the fleet renders a module with its spoke's values file): the tenant
+    # vault and the client id of the tenant external-secrets identity. They configure the store this chart reads
+    # (storeName: the spoke's SecretStore, azurekv on azure); the module renders no Key Vault store of its own. On
+    # azure every remoteRef key is the in-vault name (module.secretRef: slug dropped, KEY with dashes).
+    vaultUrl: ""
+    clientId: ""
+  storeName: gcp-secret-manager
+  refreshInterval: 1h
+  hubHandoff:
+    enabled: true
+    hubNamespace: platform
+    serviceAccount: external-secrets
+    caConfigMap: kube-root-ca.crt
+sidecar:
+  backupBucket: ""
+
+# ---------------------------------------------------------------------------
+# Module contract (PRD 14.2)
+# ---------------------------------------------------------------------------
+module:
+  name: docs
+  enabled: true
+  state: ""
+  retainDataUntil: ""
+  # Private site hostname; empty = <hostnamePrefix>.<tenant.hostname>.
+  hostname: ""
+  hostnamePrefix: docs
+
+# Digest-pinned images (module.yaml spec.images).
+nginx:
+  image: docker.io/nginxinc/nginx-unprivileged@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8
+  port: 8080
+  runAsUser: 101
+  resources:
+    requests: { cpu: 25m, memory: 32Mi, ephemeral-storage: 64Mi }
+    limits: { cpu: 200m, memory: 128Mi, ephemeral-storage: 256Mi }
+builder:
+  # The registry host is a placeholder; the fleet sets builder.image to its own registry (same digest).
+  image: registry.example.com/axle/docs-builder@sha256:9d228a837382efa361b2e05b833b064901e6e6070f5b59c4ee6cf0e26e5ead5e
+  nodeOptions: --max-old-space-size=1536
+  resources:
+    requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 1Gi }
+    limits: { cpu: "2", memory: 2Gi, ephemeral-storage: 3Gi }
+  activeDeadlineSeconds: 1500
+tools:
+  image: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  # Sync containers (init + refresher) run module-tools sync.sh.
+  resources:
+    requests: { cpu: 25m, memory: 32Mi, ephemeral-storage: 64Mi }
+    limits: { cpu: 200m, memory: 128Mi, ephemeral-storage: 512Mi }
+
+serviceAccount:
+  create: true
+  name: ""
+
+# Private site (SSO-gated): built from <bucket>/<sourcePrefix> into <bucket>/<sitePrefix>.
+docs:
+  # Tenant docs bucket (gcp: the storage module output tenant_bucket_names[slug].docs; azure: az://<storage_account_name>/
+  # <tenant_container_names[slug].docs>). Required.
+  bucket: ""
+  sourcePrefix: documents/
+  sitePrefix: site/
+  title: ""
+  # Optional brand kit (content repo brand/brand.json published to the dashboards bucket).
+  brand:
+    bucket: ""
+    object: brand/brand.json
+  # Refresher sidecar: poll the site manifest and swap the served tree.
+  refreshSeconds: 60
+  # Init container waits for the first build (Sync hook) to publish a manifest.
+  waitForManifestSeconds: 900
+  forceBuild: false
+  replicas: 1
+  # Rebuild schedule (content merges publish documents/; the build notices changes).
+  build:
+    enabled: true
+    schedule: "*/15 * * * *"
+    hookOnSync: true
+
+# docs-public variant: no gate, separate prefixes and hostname.
+public:
+  enabled: false
+  hostname: ""
+  sourcePrefix: documents-public/
+  sitePrefix: site-public/
+  title: ""
+  replicas: 1
+
+# oauth2-proxy gate for the private site (module.yaml sso.mode: oauth2-proxy).
+oauth2Proxy:
+  image: quay.io/oauth2-proxy/oauth2-proxy@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+  port: 4180
+  runAsUser: 65532
+  cookieSecretKey: DOCS_OAUTH2_COOKIE_SECRET
+  cookieName: _axle_docs
+  emailDomains: ["*"]
+  skipAuthRoutes:
+    - "^/healthz$"
+  resources:
+    requests: { cpu: 25m, memory: 32Mi, ephemeral-storage: 64Mi }
+    limits: { cpu: 200m, memory: 128Mi, ephemeral-storage: 128Mi }
+
+sso:
+  enabled: true
+  clientId: docs
+  realm: ""
+  issuer: ""
+  handoffSecretName: ""
+  scopes: openid email profile
+
+agentTools:
+  mcpServer: ""
+  ingressFrom:
+    podLabels: {}
+
+backup:
+  enabled: false
+  bucket: ""
+  prefix: ""
+verify:
+  enabled: true
+  forceFail: false
+hooks:
+  activeDeadlineSeconds: 900
+  backoffLimit: 0
+  # ttlSecondsAfterFinished is intentionally omitted on BeforeHookCreation
+  # Argo CD hook Jobs so Kubernetes TTL does not deadlock on hook-finalizer.
+  resources:
+    requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 256Mi }
+    limits: { cpu: 500m, memory: 512Mi, ephemeral-storage: 1Gi }
+
+profiles:
+  lite:
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  standard:
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  regulated:
+    runtimeClassName: gvisor
+    nodeSelector:
+      axle.dev/pool: regulated
+    tolerations:
+      - key: axle.dev/pool
+        operator: Equal
+        value: regulated
+        effect: NoSchedule

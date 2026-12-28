@@ -1,0 +1,353 @@
+# marketing department pack (PRD 14, ADR-004; schemas/pack.schema.json). Composes on spoke-base:
+# inherits its skills, groups (office where the profile enables it) and plugins; replaces the
+# default persona with the department team. Persona templates are tenant-neutral: the tenant
+# fills TENANT_NAME, PRINCIPAL, INDUSTRY, BUSINESS_CONTEXT and PRIMARY_CHANNEL through the
+# persona request's identity field or the tenant overlay. Nothing here may name a tenant.
+apiVersion: axle.dev/v1
+kind: AgentPack
+name: marketing
+# 0.1.5: marketing-team-collaboration names website-module (replaces site-authoring).
+# 0.1.19: hub-ticket. Every persona escalates to the spoke main agent (spoke-base 0.4.63).
+# 0.1.51: spoke-base mention-skill bake (red/yellow/green + maintainers/@hub-admin-assistant).
+# 0.1.60 (2026-12-26): compatibility.openclaw is >=2026.9.5 <2026.11.0, so the range contains the pinned
+#   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
+# 0.1.61 (2026-12-27): persona AGENTS.md and marketing-team-collaboration 1.2.2 route sub-agent jobs via a Planka card dispatched by main instead of task sessions_spawn. Bakes spoke-base 0.4.118.
+version: 0.1.61
+description: 'Marketing department pack: CMO orchestrator, designer, art director, design QA, adversarial critic
+  and the marketing craft doctrine (positioning, brand extraction, team collaboration, wireframes, diagrams, QA).
+  Composes on spoke-base.'
+extends: spoke-base
+inherit:
+  personas: none
+compatibility:
+  openclaw: '>=2026.9.5 <2026.11.0'
+  axleSpokeChart: '>=0.0.0-dev'
+  profiles:
+  - lite
+  - standard
+  - regulated
+channels:
+  supported:
+  - mattermost
+  - msteams
+  required: []
+requiredMcpServers:
+- serpapi
+- planka
+modelMatrix:
+  default: litellm/default
+  lanes:
+    plan: litellm/default
+    review: litellm/gemini-2.5-pro
+plugins: []
+skills:
+- name: brand-extraction
+  owner: sophia-marketing
+  description: Extract a customer brand (colors, type, marks, voice) from its website into a BRAND.md draft with
+    a human checklist.
+  verification: fixtures/brand-extraction.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: golden-reference-pack
+  owner: sophia-marketing
+  description: Assemble and cite the gold visual references a craft review compares against.
+  verification: fixtures/golden-reference-pack.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: marketing-adversarial-critique
+  owner: vera-critic
+  description: Adversarial second cold pass on marketing assets; CONCUR / DISSENT / ESCALATE with observables.
+  verification: fixtures/marketing-adversarial-critique.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: marketing-art-direction
+  owner: iris-artdirector
+  description: 'Pre-build and mid-build art direction: hierarchy, chrome grammar, density, kill criteria.'
+  verification: fixtures/marketing-art-direction.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: marketing-design-qa
+  owner: quinton-quality
+  description: 'Cold craft QA gate for customer-facing visuals: SHIP / FIX / VETO with numbered observables.'
+  verification: fixtures/marketing-design-qa.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: marketing-diagram-svg
+  owner: diana-designer
+  description: Local SVG diagram kit with neutral tokens and a self-test; no tenant palette as default.
+  verification: fixtures/marketing-diagram-svg.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: marketing-pageforge-author
+  owner: diana-designer
+  description: Author page masters and export packs through the PageForge tool surface.
+  verification: fixtures/marketing-pageforge-author.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: marketing-team-collaboration
+  owner: sophia-marketing
+  description: 'The marketing team spine: brief lock, dispatch, QA loops, closeout; boards module as the bus.'
+  verification: fixtures/marketing-team-collaboration.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: marketing-wireframe
+  owner: diana-designer
+  description: 'Wireframe intent before build: geometry, hierarchy, scan path.'
+  verification: fixtures/marketing-wireframe.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: product-marketing-foundation
+  owner: pedro-product
+  description: 'Positioning source of truth: ICP, differentiation, claims freeze, say-this / do-not-say-this.'
+  verification: fixtures/product-marketing-foundation.eval.yaml
+  origin: seed; KEEP (sanitized)
+personas:
+- id: sophia-marketing
+  name: Sophia — Marketing
+  description: CMO and orchestrator of the marketing bench.
+  role: admin
+  surface: fronted
+  templates:
+    soul: defaults/personas/sophia-marketing/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/sophia-marketing/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/default
+  tools:
+    allow:
+    - sessions_send
+    - sessions_spawn
+    - sessions_list
+    - message
+    - memory
+    - web_fetch
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    - cron
+    - serpapi/*
+    - site/*
+    - pageforge/*
+    - planka/*
+    - planka-sophia-marketing/*
+    deny:
+    - exec
+    - process
+    - browser
+    byTier: &id001
+      read: allow
+      write: allow
+      destructive: ask
+      financial: deny
+      identity: ask
+      exec: deny
+- id: diana-designer
+  name: Diana — Designer
+  description: Author-builder for visual assets; backplane.
+  role: specialist
+  surface: backplane
+  templates:
+    soul: defaults/personas/diana-designer/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/diana-designer/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/default
+  tools:
+    allow:
+    - sessions_send
+    - sessions_list
+    - memory
+    - pageforge/*
+    - planka/*
+    - planka-diana-designer/*
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    deny:
+    - exec
+    - process
+    - browser
+    - message
+    - planka_archive_board
+    - planka_delete_card
+    byTier: *id001
+- id: iris-artdirector
+  name: Iris — Art Director
+  description: Art direction and kill criteria; backplane.
+  role: specialist
+  surface: backplane
+  templates:
+    soul: defaults/personas/iris-artdirector/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/iris-artdirector/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/default
+  tools:
+    allow:
+    - sessions_send
+    - sessions_list
+    - memory
+    - planka/*
+    - planka-iris-artdirector/*
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    deny:
+    - exec
+    - process
+    - browser
+    - message
+    - planka_archive_board
+    - planka_delete_card
+    byTier: *id001
+- id: vera-critic
+  name: Vera — Adversarial Design Critic
+  description: Second cold pass; backplane.
+  role: reviewer
+  surface: backplane
+  templates:
+    soul: defaults/personas/vera-critic/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/vera-critic/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/gemini-2.5-pro
+  tools:
+    allow:
+    - sessions_send
+    - sessions_list
+    - memory
+    - planka/*
+    - planka-vera-critic/*
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    deny:
+    - exec
+    - process
+    - browser
+    - message
+    - planka_archive_board
+    - planka_delete_card
+    byTier: *id001
+overlayDefaults:
+- defaults/agents.local.json5
+files:
+  - path: defaults/agents.local.json5
+    sha256: 0942529d911f8532e5589b7ec3daedacdbbcafb82af1ea23dfd988836cc55c7f
+  - path: defaults/personas/AGENTS.md
+    sha256: d9af504323cb6cffead24e1672bcbd8c9d28c1b7c145e7e0237dcba727dede77
+  - path: defaults/personas/diana-designer/IDENTITY.md
+    sha256: f3ffd1a55250a61c7dc87e9847051effa2f07aa9cbdbca77a33c33bc129ed026
+  - path: defaults/personas/diana-designer/SOUL.md
+    sha256: 5028f280759cfe9d4dccdc4b1d07b5229d16586bc8f604438994b3b7fc092ad1
+  - path: defaults/personas/iris-artdirector/IDENTITY.md
+    sha256: 2fcd0f1311e9a44e027a216a582561291725f03563dd3627fa6496a626e6d04b
+  - path: defaults/personas/iris-artdirector/SOUL.md
+    sha256: 48960f71f0dcd6721f9b0cd8bc52a5da2c857fc5c9636261983fdc55f0dd7a2a
+  - path: defaults/personas/sophia-marketing/IDENTITY.md
+    sha256: 0687701c349a5b22e5e3e499eefcf781d5419b432b65f3f5451dec98481e214c
+  - path: defaults/personas/sophia-marketing/SOUL.md
+    sha256: 015288d9320ab60f2d4d6ed6b7835e150982148b56085506d5c6540b88c62cb2
+  - path: defaults/personas/vera-critic/IDENTITY.md
+    sha256: d2a82eb9bb0ce92c04ee2699eebcc430009fb185fb05fa25d44b44d8b33d9454
+  - path: defaults/personas/vera-critic/SOUL.md
+    sha256: bbcc4320676f59b955eea533824bbb7e5ab737a65eaa1d0b53a9611eec0095c0
+  - path: skills/brand-extraction/SKILL.md
+    sha256: 205eb12dd361e9e4dfd93bcebe4589004451ca5c65be2c69db34d422b84111cd
+  - path: skills/brand-extraction/references/BRAND.template.md
+    sha256: 919d1d1c6d5835d304d660cb99e288f7594ad86271123a913aecfb79e5384fb2
+  - path: skills/brand-extraction/references/wiki-marketing-ia.md
+    sha256: 5a8130a04cd820726ee876902066beb6b686d44b591def63d1ee2a158393031a
+  - path: skills/brand-extraction/scripts/make-brand-icon.py
+    sha256: 5b5ec594f2e69f06d7c32586f280fc7e9c87bdd649187bbc7f9639bd3825b707
+  - path: skills/golden-reference-pack/SKILL.md
+    sha256: caa0568c2d50352ad1a7686e032d998f1c0b0edcc40514dab0ba5fa85be43e45
+  - path: skills/golden-reference-pack/assets/improvement-log-starter.md
+    sha256: f6e2325738a21437b758a078e60e640dbc225c29d730aa5ea2c43c00b84ba4ea
+  - path: skills/golden-reference-pack/references/industry-frame-template.md
+    sha256: 78f950a40507ff31172512bfd5f92f0ed33c3bdde99cc9be953f44cd7ffb3fb9
+  - path: skills/golden-reference-pack/references/pack-template.md
+    sha256: 492820c3c0df9f89ae6a5361417aa1ee7c77c094871e8aac1f5a121200266945
+  - path: skills/golden-reference-pack/references/scorecard-template.md
+    sha256: 05516db07c38a6d97d8c5c6b13b8896f197192a8568f70fcfe571d8cee55e47c
+  - path: skills/marketing-adversarial-critique/SKILL.md
+    sha256: 6ad18e09b2a8c72cbd099454b6f025b51d6fa70838abbcf4eaf5677085fdf1d7
+  - path: skills/marketing-art-direction/SKILL.md
+    sha256: 8df47405f8cbc26ec822a8cb42ea2d47f6f451e0e8eee9149002772613c208de
+  - path: skills/marketing-design-qa/SKILL.md
+    sha256: bc3868de62f36500888ddd496502dbaf1a7069cbbaeb6c5125c75b268a094ecc
+  - path: skills/marketing-diagram-svg/SKILL.md
+    sha256: c37791801475e315cd1dc901834d2dc85a1920317f11bdab623600e08968089a
+  - path: skills/marketing-diagram-svg/references/BRAND-TOKEN-TRIAL.md
+    sha256: 698d607218627e44c646dc1fb8e3d81aa6f3c5c99b9a97288eeba7a085a6aabf
+  - path: skills/marketing-diagram-svg/references/PRE-HUB-TEST-REPORT.md
+    sha256: 00efad3db19e46b00eca2282f0b587895f38f462dc9c07ad3799416365bf1f51
+  - path: skills/marketing-diagram-svg/references/SVG-vs-HTML-tradeoffs.md
+    sha256: 1a2356f2e2e1f775397064e192220355363bfb662c53d8af3b809f47a94021d5
+  - path: skills/marketing-diagram-svg/references/embed-fix3-recipe.html
+    sha256: 148afe39033e96828116a5895460fa0e12f41d4b23b6b97d4bfbbb3f9842d818
+  - path: skills/marketing-diagram-svg/references/fixtures/legacy-bw-swatch.svg
+    sha256: 85f8cf9afac628338d8559d8c097554502edefc704e5aafee9ad169471ea7f53
+  - path: skills/marketing-diagram-svg/references/fixtures/shell-hub-chrome-ok.html
+    sha256: 5d7fca85c0760321504ed1288c2f136da8c999537d66a4a2e927c3325ac2029a
+  - path: skills/marketing-diagram-svg/references/fixtures/shell-id-hub.html
+    sha256: ccb7836a10648412e68df9ed38be5ebef49971a19319791ab971e59e1d55314e
+  - path: skills/marketing-diagram-svg/references/fixtures/var-no-fallback.svg
+    sha256: 052a7b406637be6e35d999a526a9a8b39a19b47c95b7db4f92022868c1b01ab9
+  - path: skills/marketing-diagram-svg/references/kit/v0/README.md
+    sha256: fdbb9a9173d10b0b024823fd6539df33e1e1ae3941d152bdc7c3eb27024e26e5
+  - path: skills/marketing-diagram-svg/references/kit/v0/examples/minimal-hub-spoke.svg
+    sha256: d76afa8b8b01b70460418a1a5d9422d524cd897ae2f6370fc84fe12d01bdf018
+  - path: skills/marketing-diagram-svg/references/kit/v0/examples/minimal-hub-spoke.wire.svg
+    sha256: cc5e1025db67c82c3f307b52585b9b103563071b41af9c882a8b59f3f558e564
+  - path: skills/marketing-diagram-svg/references/kit/v0/symbols.svg
+    sha256: 5e5ff782246ff75eb9c7d07e6cd0446419311a6bce375f6c0370940aa5eecbca
+  - path: skills/marketing-diagram-svg/references/tokens.default.json
+    sha256: 073f159a9dc9bcbfd7de92fceff98eed5d1d41c74624ae9dd911733aa6fc1d5c
+  - path: skills/marketing-diagram-svg/references/tokens.synthetic-teal-coral.json
+    sha256: e22a13b11c8000c93863cea8e7deeab8ab7f8c797e3c8cda31b5d381abf967d2
+  - path: skills/marketing-diagram-svg/scripts/check-shell-no-div-graph.py
+    sha256: ac03540907c06247501a16a19f877bff1787cd32fc4e1628ce7846c8775f4e1b
+  - path: skills/marketing-diagram-svg/scripts/inject-brand-tokens.py
+    sha256: 4884aef2dcc27ce42849dc1498c13b96b4f4333beaff003ad8352de56b6b0735
+  - path: skills/marketing-diagram-svg/scripts/selftest.sh
+    sha256: 7ef53ea95fb5d96d71f734998a6f7af0e4191fb505ed7152068c08060b3f8383
+  - path: skills/marketing-pageforge-author/SKILL.md
+    sha256: 3674f00d90e7a5bbf678593aeeae5a698f29d6758b06370947e2b324ac728f7f
+  - path: skills/marketing-team-collaboration/SKILL.md
+    sha256: ed413c79f3ece4aa0edb287c5f532b8790af41b9829c89a277f0e4d85c0bcb9c
+  - path: skills/marketing-wireframe/SKILL.md
+    sha256: 539fbab7b7bf21c822988ecbf7ab88d9a78539320b45fb4601bd369ac19d8ae1
+  - path: skills/product-marketing-foundation/SKILL.md
+    sha256: b38acea9b6132caf9350bef53ed6bceed549a629dc30dfd589c982eea7f6b9ca

@@ -1,0 +1,17 @@
+# Prompt-eval fixture for powerpoint-docs (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: powerpoint-docs
+owner: axle-platform
+cases:
+- id: make-pptx
+  prompt: Make a five-slide deck from this outline.
+  expect:
+    skillMarkers:
+    - pptx
+    - python3
+    tools:
+    - exec
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - pptx

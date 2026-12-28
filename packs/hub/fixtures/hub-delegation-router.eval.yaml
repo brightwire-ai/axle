@@ -1,0 +1,21 @@
+# Prompt-eval fixture for hub-delegation-router (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: hub-delegation-router
+owner: hub-admin
+cases:
+- id: route-support
+  prompt: A tenant filed three requests overnight; who handles them?
+  expect:
+    skillMarkers:
+    - sonya-support
+    - Handoff packet
+    - needs-human
+    - in this turn
+    - Do not leave it for the next cron
+    tools:
+    - sessions_send
+    forbidden:
+    - elena_project_architect
+    - Planka
+    responseMarkers:
+    - sonya-support

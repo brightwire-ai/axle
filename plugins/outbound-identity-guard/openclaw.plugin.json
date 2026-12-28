@@ -1,0 +1,42 @@
+{
+  "id": "outbound-identity-guard",
+  "name": "Outbound identity guard",
+  "description": "Fail-closed multi-account outbound identity for the message tool. Blocks unbound agents from falling back to channels.<ch>.defaultAccount / accounts.default; injects bound accountId when omitted.",
+  "activation": { "onStartup": true },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": true,
+        "description": "Master switch. When false, the hook is a no-op."
+      },
+      "channels": {
+        "type": "array",
+        "default": ["mattermost"],
+        "description": "Multi-account channels to enforce. Empty = enforce for any channel present in config with accounts.",
+        "items": { "type": "string" }
+      },
+      "configPath": {
+        "type": "string",
+        "description": "Optional absolute path to openclaw.json (tests / overrides)."
+      },
+      "configTtlMs": {
+        "type": "integer",
+        "default": 5000,
+        "description": "How long to cache gateway config reads (ms)."
+      },
+      "strictAccountOwnership": {
+        "type": "boolean",
+        "default": true,
+        "description": "When true, params.accountId must match an account bound to this agent."
+      },
+      "allowDefaultAgentPassthrough": {
+        "type": "boolean",
+        "default": false,
+        "description": "When true, the configured default agent may use channel defaultAccount. Prefer false (fail-closed)."
+      }
+    }
+  }
+}

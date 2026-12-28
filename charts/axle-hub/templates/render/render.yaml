@@ -1,0 +1,332 @@
+{{- include "axle-hub.renderClientCheck" . -}}
+{{- if .Values.render.enabled }}
+{{- $r := .Values.render }}
+{{- $g := $r.gotenberg }}
+{{- $ns := $r.namespace }}
+{{- $name := include "axle-hub.name" . }}
+{{- $labels := dict "app.kubernetes.io/name" "render" "axle.dev/component" "render" }}
+{{- if not (and .Values.controlApi.enabled .Values.controlApi.tenantJwt.enabled) }}
+{{- fail "render.enabled needs controlApi.enabled and controlApi.tenantJwt.enabled: the Control API signs every render token with its tenant JWT key" }}
+{{- end }}
+{{- $fromStore := $r.jwtPublicKeyFromStore | default false }}
+{{- if and $fromStore $r.jwtPublicKey }}
+{{- fail "render: set jwtPublicKey or jwtPublicKeyFromStore, not both" }}
+{{- end }}
+{{- if and (not $fromStore) (not (contains "BEGIN PUBLIC KEY" ($r.jwtPublicKey | default ""))) }}
+{{- fail "render.jwtPublicKey is required when render.enabled (PEM of platform--control-api--TENANT_JWT_PUBLIC_KEY), or set render.jwtPublicKeyFromStore" }}
+{{- end }}
+{{- if eq $ns .Values.platform.namespace }}
+{{- fail "render.namespace must not be the platform namespace: the platform egress baseline would give the renderer internet access" }}
+{{- end }}
+---
+# Hub render service (fleet-rendering PRD phase 1, services/render). No cloud identity, no API token, no Kubernetes
+# API access: the only configuration is the Control API's public JWT key below (a value, or the platform store).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: render
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: render
+  annotations:
+    argocd.argoproj.io/sync-wave: "-8"
+automountServiceAccountToken: false
+---
+{{- if $fromStore }}
+{{- $ps := .Values.platformSecrets }}
+# The Control API's tenant-JWT public key from the platform store (axle-hub.storeNamespaces adds this namespace).
+# The External Secrets controller does the read; nothing in this namespace has egress.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: render-jwt-public-key
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: render
+  annotations:
+    argocd.argoproj.io/sync-wave: "-7"
+spec:
+  refreshInterval: {{ $ps.refreshInterval }}
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $ps.storeName }}
+  target:
+    name: render-jwt-public-key
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    - secretKey: public.pem
+      remoteRef:
+        key: {{ include "axle-hub.remoteKey" (dict "root" $ "name" (printf "%scontrol-api--TENANT_JWT_PUBLIC_KEY" $ps.prefix)) | quote }}
+{{- else }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: render-jwt-public-key
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: render
+  annotations:
+    argocd.argoproj.io/sync-wave: "-7"
+data:
+  public.pem: |
+    {{- $r.jwtPublicKey | trim | nindent 4 }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: render
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: render
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  {{- if not $r.autoscaling.enabled }}
+  replicas: {{ $r.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- if not $fromStore }}
+      annotations:
+        checksum/jwt-public-key: {{ $r.jwtPublicKey | trim | sha256sum }}
+      {{- end }}
+    spec:
+      serviceAccountName: render
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "axle-hub.restrictedPodSecurityContext" . | nindent 8 }}
+      containers:
+        - name: render-api
+          image: {{ $r.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "axle-hub.restrictedContainerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $r.port }}
+              protocol: TCP
+          env:
+            - name: PORT
+              value: {{ $r.port | quote }}
+            - name: RENDER_JWT_PUBLIC_KEYS_FILE
+              value: /etc/render/keys/public.pem
+            {{- if $g.enabled }}
+            - name: GOTENBERG_URL
+              value: http://127.0.0.1:3000
+            {{- else }}
+            - name: RENDER_HTML_DISABLED
+              value: "1"
+            {{- end }}
+            - name: RENDER_CONCURRENCY
+              value: {{ $r.concurrency | quote }}
+            - name: RENDER_TENANT_CONCURRENCY
+              value: {{ $r.tenantConcurrency | quote }}
+            - name: RENDER_RESERVE_INTERACTIVE
+              value: {{ $r.reserveInteractive | quote }}
+            - name: RENDER_QUEUE_MAX
+              value: {{ $r.queueMax | quote }}
+            - name: RENDER_TENANT_QUEUE_MAX
+              value: {{ $r.tenantQueueMax | quote }}
+            - name: RENDER_QUEUE_WAIT_MS
+              value: {{ $r.queueWaitMs | quote }}
+            - name: RENDER_MERMAID_TIMEOUT_MS
+              value: {{ $r.mermaidTimeoutMs | quote }}
+            - name: RENDER_HTML_TIMEOUT_MS
+              value: {{ $r.htmlTimeoutMs | quote }}
+            - name: RENDER_PREVIEW_MAX_PAGES
+              value: {{ $r.previewMaxPages | quote }}
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml $r.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: shm, mountPath: /dev/shm }
+            - { name: jwt-public-key, mountPath: /etc/render/keys, readOnly: true }
+        {{- if $g.enabled }}
+        # HTML -> PDF only (the -chromium image has no LibreOffice), on loopback (render-api is its only client). Page
+        # JavaScript off; Chromium may load file:///tmp (the uploaded document) and nothing else; remote downloads,
+        # webhooks and metrics off. A fresh browser context per conversion is Gotenberg 8's default. The image's own
+        # user (1001).
+        - name: gotenberg
+          image: {{ $g.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - gotenberg
+            - --api-bind-ip=127.0.0.1
+            - --api-port=3000
+            - --api-timeout={{ div $r.htmlTimeoutMs 1000 }}s
+            - --api-disable-download-from=true
+            - --chromium-disable-javascript=true
+            - --chromium-allow-list=^file:///tmp/.*
+            - --chromium-deny-list=^(?!file:///tmp/).*
+            - --chromium-max-concurrency={{ $g.maxConcurrency }}
+            - --chromium-max-queue-size={{ $g.maxQueueSize }}
+            - --chromium-auto-start=true
+            - --webhook-disable=true
+            - --prometheus-disable-collect=true
+            - --log-format=json
+          securityContext:
+            {{- include "axle-hub.restrictedContainerSecurityContext" . | nindent 12 }}
+            runAsUser: 1001
+            runAsGroup: 1001
+          resources:
+            {{- toYaml $g.resources | nindent 12 }}
+          volumeMounts:
+            - { name: gotenberg-tmp, mountPath: /tmp }
+            - { name: gotenberg-home, mountPath: /home/gotenberg }
+            - { name: shm, mountPath: /dev/shm }
+        {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: {{ $r.tmpSizeLimit }} }
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: {{ $r.shmSizeLimit }} }
+        - name: jwt-public-key
+          {{- if $fromStore }}
+          secret:
+            secretName: render-jwt-public-key
+          {{- else }}
+          configMap:
+            name: render-jwt-public-key
+          {{- end }}
+        {{- if $g.enabled }}
+        - name: gotenberg-tmp
+          emptyDir: { sizeLimit: {{ $g.tmpSizeLimit }} }
+        - name: gotenberg-home
+          emptyDir: { sizeLimit: 64Mi }
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: render
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: render
+spec:
+  selector:
+    {{- toYaml $labels | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $r.port }}
+      targetPort: http
+      protocol: TCP
+{{- if $r.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: render
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: render
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: render
+  minReplicas: {{ $r.autoscaling.minReplicas }}
+  maxReplicas: {{ $r.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $r.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}
+---
+# No-egress sandbox (PRD N1): nothing in the render namespace may open a connection, not even DNS (render-api and
+# Gotenberg talk over loopback, which NetworkPolicy does not touch). Ingress is the allow below only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-render-default-deny
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: render
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-render-ingress-control-api
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: render
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.platform.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: control-api
+      ports:
+        - port: {{ $r.port }}
+          protocol: TCP
+---
+# Control API -> render-api. The platform egress baseline does not reach other namespaces.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-control-api-render
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ns }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $labels | nindent 14 }}
+      ports:
+        - port: {{ $r.port }}
+          protocol: TCP
+{{- end }}

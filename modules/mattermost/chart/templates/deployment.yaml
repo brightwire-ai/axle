@@ -1,0 +1,316 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- include "module.requireDigest" (dict "name" "image" "image" .Values.image) }}
+{{- $ns := include "module.namespace" . }}
+{{- $full := include "module.fullname" . }}
+{{- $p := include "module.profileValues" . | fromYaml }}
+{{/* Only requests/limits reach the container: the spoke values.yaml is loaded unchanged and its
+     profiles.<p>.resources may carry spoke-chart keys (tenant-c gateway memory:
+     "resources.gateway: field not declared in schema"). */}}
+{{- $mm := .Values.mattermost }}
+{{- $sel := include "module.selector" (dict "root" . "component" "mattermost") }}
+{{- $baseUrl := required "module.hostname or tenant.hostname is required" (include "module.baseUrl" .) }}
+{{- $sslMode := include "module.dbSslMode" . }}
+{{- $dsn := printf "postgres://%s:$(PGPASSWORD)@%s:%v/%s?sslmode=%s&connect_timeout=%v" (include "module.dbUser" .) (include "module.dbHost" .) .Values.database.port (include "module.dbName" .) $sslMode .Values.database.connectTimeoutSeconds }}
+{{- with include "module.dbCaPath" . }}{{ $dsn = printf "%s&sslrootcert=%s" $dsn . }}{{ end }}
+# Tenant Mattermost (module.yaml spec.images[mattermost]). replicas 0 when the
+# module is disabled (M6): the PVC, database and secrets stay. Single replica:
+# the file store PVC is ReadWriteOnce and there is no cluster licence.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mattermost
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: mattermost
+  annotations:
+    {{- include "module.wave" "0" | nindent 4 }}
+    {{- if .Values.restore.fromObject }}
+    # Argo keeps hooks out of the sync diff, so setting restore.fromObject alone left the
+    # Application "Synced" and the restore hook never ran (wave 2, 2026-09-21). Stamping the
+    # object on the Deployment metadata (not the pod template: no rollout) makes the
+    # Application OutOfSync, auto-sync runs restore -> migrate -> verify, and unsetting it
+    # afterwards syncs once more without a hook.
+    axle.dev/restore-from: {{ .Values.restore.fromObject | quote }}
+    {{- end }}
+spec:
+  replicas: {{ ternary $mm.replicas 0 (eq $state "active") }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        axle.dev/component: mattermost
+        axle.dev/cloudsql-client: "true"
+      {{- $authStamp := include "module.authLinkStamp" . }}
+      {{- if or .Values.restore.fromObject $authStamp }}
+      annotations:
+        {{- with .Values.restore.fromObject }}
+        # A restore (Sync hook, wave -2) replays the database under the running server. The pod
+        # template changes with the object so the Recreate rollout starts the server (and its own
+        # schema migrations) against the restored data; unsetting restore.fromObject rolls once more.
+        axle.dev/restore-object: {{ . | sha256sum | trunc 16 | quote }}
+        {{- end }}
+        {{- with $authStamp }}
+        # The auth-link hook (Sync wave -1) rewrites users.authservice/authdata under the running
+        # server, which caches users; the stamp of the map rolls the server after the hook so the
+        # next OpenID login sees the linked account.
+        axle.dev/auth-link: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $full }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        {{- include "module.podSecurityContextAs" (dict "uid" $mm.runAsUser) | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: mattermost
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" $mm.readOnlyRootFilesystem "uid" $mm.runAsUser) | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $mm.port }}
+              protocol: TCP
+          env:
+            - name: HOME
+              value: /tmp
+            # --- database (Cloud SQL, TLS); config store in the same database
+            {{- include "module.dbEnvWith" (dict "root" . "sslMode" $sslMode) | nindent 12 }}
+            - name: MM_SQLSETTINGS_DRIVERNAME
+              value: postgres
+            - name: MM_SQLSETTINGS_DATASOURCE
+              value: {{ $dsn | quote }}
+            {{- if $mm.configInDatabase }}
+            - name: MM_CONFIG
+              value: {{ $dsn | quote }}
+            {{- end }}
+            - name: MM_SQLSETTINGS_ATRESTENCRYPTKEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $mm.atRestKeyKey }}
+            - name: MM_FILESETTINGS_PUBLICLINKSALT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $mm.publicLinkSaltKey }}
+            # --- server
+            - name: MM_SERVICESETTINGS_SITEURL
+              value: {{ $baseUrl | quote }}
+            - name: MM_SERVICESETTINGS_LISTENADDRESS
+              value: {{ printf ":%v" $mm.port | quote }}
+            - name: MM_FILESETTINGS_DRIVERNAME
+              value: local
+            - name: MM_FILESETTINGS_DIRECTORY
+              value: {{ printf "%s/" .Values.storage.mountPath | quote }}
+            - name: MM_FILESETTINGS_ENABLEPUBLICLINK
+              value: "false"
+            # --- PRD S7: closed registration, domain restriction, MFA
+            - name: MM_TEAMSETTINGS_ENABLEUSERCREATION
+              value: {{ $mm.userCreation | quote }}
+            - name: MM_TEAMSETTINGS_RESTRICTCREATIONTODOMAINS
+              value: {{ $mm.restrictCreationToDomains | quote }}
+            - name: MM_TEAMSETTINGS_ENABLEOPENSERVER
+              value: {{ $mm.openServer | quote }}
+            - name: MM_EMAILSETTINGS_ENABLESIGNUPWITHEMAIL
+              value: "false"
+            - name: MM_EMAILSETTINGS_ENABLESIGNINWITHEMAIL
+              value: "false"
+            - name: MM_EMAILSETTINGS_ENABLESIGNINWITHUSERNAME
+              value: "false"
+            - name: MM_EMAILSETTINGS_REQUIREEMAILVERIFICATION
+              value: {{ $mm.requireEmailVerification | quote }}
+            - name: MM_SERVICESETTINGS_ENABLEMULTIFACTORAUTHENTICATION
+              value: "true"
+            - name: MM_SERVICESETTINGS_ENFORCEMULTIFACTORAUTHENTICATION
+              value: {{ $mm.mfaEnforced | quote }}
+            - name: MM_SERVICESETTINGS_ENABLEEMAILINVITATIONS
+              value: {{ and .Values.mail.enabled .Values.mail.invitations | quote }}
+            - name: MM_GUESTACCOUNTSSETTINGS_ENABLE
+              value: {{ $mm.guestAccounts | quote }}
+            {{- if .Values.sso.enabled }}
+            # --- OpenID Connect against the tenant realm (client <sso.clientId>)
+            - name: MM_OPENIDSETTINGS_ENABLE
+              value: "true"
+            - name: MM_OPENIDSETTINGS_DISCOVERYENDPOINT
+              value: {{ printf "%s/.well-known/openid-configuration" (include "module.issuer" .) | quote }}
+            - name: MM_OPENIDSETTINGS_ID
+              value: {{ .Values.sso.clientId | quote }}
+            - name: MM_OPENIDSETTINGS_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-oidc
+                  key: clientSecret
+            - name: MM_OPENIDSETTINGS_BUTTONTEXT
+              value: {{ .Values.sso.buttonText | quote }}
+            - name: MM_OPENIDSETTINGS_BUTTONCOLOR
+              value: {{ .Values.sso.buttonColor | quote }}
+            {{- end }}
+            # --- agents
+            - name: MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION
+              value: {{ $mm.botAccounts | quote }}
+            - name: MM_SERVICESETTINGS_DISABLEBOTSWHENOWNERISDEACTIVATED
+              value: "true"
+            - name: MM_SERVICESETTINGS_ENABLELOCALMODE
+              value: {{ $mm.localMode | quote }}
+            - name: MM_SERVICESETTINGS_LOCALMODESOCKETLOCATION
+              value: {{ $mm.localModeSocket | quote }}
+            - name: MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS
+              value: {{ $mm.personalAccessTokens.enabled | quote }}
+            # --- plugins: prepackaged only
+            - name: MM_PLUGINSETTINGS_ENABLE
+              value: "true"
+            - name: MM_PLUGINSETTINGS_ENABLEMARKETPLACE
+              value: "false"
+            - name: MM_PLUGINSETTINGS_ENABLEREMOTEMARKETPLACE
+              value: "false"
+            - name: MM_PLUGINSETTINGS_ENABLEUPLOADS
+              value: "false"
+            - name: MM_PLUGINSETTINGS_AUTOMATICPREPACKAGEDPLUGINS
+              value: "true"
+            - name: MM_PLUGINSETTINGS_PLUGINSTATES
+              value: {{ $mm.pluginStates | quote }}
+            - name: MM_PLUGINSETTINGS_DIRECTORY
+              value: ./plugins
+            - name: MM_PLUGINSETTINGS_CLIENTDIRECTORY
+              value: ./client/plugins
+            {{- if .Values.mail.enabled }}
+            # --- outbound mail through the platform relay (Secret module-mattermost-mail)
+            - name: MM_EMAILSETTINGS_SMTPSERVER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-mail
+                  key: SMTP_HOST
+            - name: MM_EMAILSETTINGS_SMTPPORT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-mail
+                  key: SMTP_PORT
+            - name: MM_EMAILSETTINGS_ENABLESMTPAUTH
+              value: "true"
+            - name: MM_EMAILSETTINGS_SMTPUSERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-mail
+                  key: SMTP_USERNAME
+            - name: MM_EMAILSETTINGS_SMTPPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-mail
+                  key: SMTP_PASSWORD
+            - name: MM_EMAILSETTINGS_CONNECTIONSECURITY
+              value: {{ .Values.mail.connectionSecurity | quote }}
+            - name: MM_EMAILSETTINGS_SKIPSERVERCERTIFICATEVERIFICATION
+              value: "false"
+            - name: MM_EMAILSETTINGS_FEEDBACKEMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-mail
+                  key: SMTP_FROM
+            - name: MM_EMAILSETTINGS_REPLYTOADDRESS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-mail
+                  key: SMTP_FROM
+            - name: MM_EMAILSETTINGS_FEEDBACKNAME
+              value: {{ .Values.mail.fromName | default .Values.tenant.displayName | default "Threads" | quote }}
+            - name: MM_EMAILSETTINGS_SENDEMAILNOTIFICATIONS
+              value: "true"
+            {{- end }}
+            # --- no phoning home, no previews{{ if not .Values.mail.enabled }}, no e-mail{{ end }}
+            - name: MM_LOGSETTINGS_ENABLEDIAGNOSTICS
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLESECURITYFIXALERT
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLELINKPREVIEWS
+              value: "false"
+            - name: MM_SERVICESETTINGS_ENABLEOUTGOINGWEBHOOKS
+              value: "false"
+            {{- if not .Values.mail.enabled }}
+            - name: MM_EMAILSETTINGS_SENDEMAILNOTIFICATIONS
+              value: "false"
+            {{- end }}
+            - name: MM_EMAILSETTINGS_ENABLEPREVIEWMODEBANNER
+              value: "false"
+            - name: MM_ANNOUNCEMENTSETTINGS_ADMINNOTICESENABLED
+              value: "false"
+            - name: MM_ANNOUNCEMENTSETTINGS_USERNOTICESENABLED
+              value: "false"
+            - name: MM_LOGSETTINGS_CONSOLEJSON
+              value: "true"
+            - name: MM_LOGSETTINGS_ENABLEFILE
+              value: "false"
+            {{- with $mm.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /api/v4/system/ping
+              port: http
+            periodSeconds: 5
+            failureThreshold: {{ $mm.probes.startupFailureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /api/v4/system/ping
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /api/v4/system/ping
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml (pick $p.resources "requests" "limits") | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: {{ .Values.storage.mountPath }}
+            - name: config
+              mountPath: /mattermost/config
+            - name: logs
+              mountPath: /mattermost/logs
+            - name: plugins
+              mountPath: /mattermost/plugins
+            - name: client-plugins
+              mountPath: /mattermost/client/plugins
+            - name: tmp
+              mountPath: /tmp
+            - name: var-tmp
+              mountPath: /var/tmp
+            {{- with include "module.dbCaVolumeMount" . }}{{ . | nindent 12 }}{{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: mattermost-data
+        - name: config
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: logs
+          emptyDir:
+            sizeLimit: {{ $mm.scratch.logsSizeLimit }}
+        - name: plugins
+          emptyDir:
+            sizeLimit: {{ $mm.scratch.pluginsSizeLimit }}
+        - name: client-plugins
+          emptyDir:
+            sizeLimit: {{ $mm.scratch.clientPluginsSizeLimit }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ $mm.scratch.tmpSizeLimit }}
+        - name: var-tmp
+          emptyDir:
+            sizeLimit: 16Mi
+        {{- with include "module.dbCaVolume" . }}{{ . | nindent 8 }}{{- end }}
+{{- end }}

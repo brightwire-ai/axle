@@ -1,0 +1,15 @@
+# Prompt-eval fixture for memory-topology (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: memory-topology
+owner: axle-platform
+cases:
+- id: where-to-store
+  prompt: Where should I keep the decision we just made about the pricing model?
+  expect:
+    skillMarkers:
+    - MEMORY
+    - topology
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - MEMORY

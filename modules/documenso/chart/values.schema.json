@@ -1,0 +1,494 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "module-documenso values",
+  "description": "Strict for the module's own keys; the keys shared with axle-spoke (tenant, platform, edge, network, secrets, sidecar, profile, profiles) stay open because the fleet loads spokes/<slug>/values.yaml unchanged and it carries spoke-chart keys.",
+  "type": "object",
+  "required": [
+    "tenant",
+    "module",
+    "image",
+    "tools",
+    "database",
+    "documenso",
+    "signing",
+    "uploads",
+    "mail",
+    "sso"
+  ],
+  "definitions": {
+    "digestImage": {
+      "type": "string",
+      "pattern": "@sha256:[a-f0-9]{64}$"
+    },
+    "cidrs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9.]+/[0-9]{1,2}$"
+      }
+    },
+    "ports": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+      }
+    },
+    "secretKey": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$"
+    }
+  },
+  "properties": {
+    "tenant": {
+      "type": "object",
+      "required": [
+        "slug"
+      ],
+      "properties": {
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,22}$"
+        },
+        "hostname": {
+          "type": "string"
+        },
+        "gsaEmail": {
+          "type": "string"
+        },
+        "azure": {
+          "type": "object",
+          "properties": {
+            "clientId": {
+              "type": "string",
+              "description": "Client id of the tenant user-assigned identity (cloud.provider=azure)."
+            }
+          }
+        }
+      }
+    },
+    "module": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "enabled"
+      ],
+      "properties": {
+        "name": {
+          "const": "documenso"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "",
+            "uninstall"
+          ]
+        },
+        "retainDataUntil": {
+          "type": "string",
+          "pattern": "^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "hostname": {
+          "type": "string",
+          "pattern": "^$|^[a-z0-9.-]+$"
+        },
+        "hostnamePrefix": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,20}$"
+        }
+      }
+    },
+    "image": {
+      "$ref": "#/definitions/digestImage"
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "$ref": "#/definitions/digestImage"
+        }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)?$"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        },
+        "passwordKey": {
+          "$ref": "#/definitions/secretKey"
+        },
+        "sslMode": {
+          "type": "string",
+          "enum": [
+            "",
+            "require",
+            "prefer",
+            "disable",
+            "verify-ca",
+            "verify-full"
+          ]
+        },
+        "sslCa": {
+          "type": "string"
+        }
+      }
+    },
+    "documenso": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "One writer: migrations run at start."
+        },
+        "nextauthSecretKey": {
+          "$ref": "#/definitions/secretKey"
+        },
+        "encryptionKeyKey": {
+          "$ref": "#/definitions/secretKey"
+        },
+        "encryptionSecondaryKeyKey": {
+          "$ref": "#/definitions/secretKey"
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "disableEmailPasswordSignup": {
+              "type": "boolean"
+            },
+            "allowedSignupDomains": {
+              "type": "string"
+            }
+          }
+        },
+        "supportEmail": {
+          "type": "string"
+        },
+        "webhookSsrfBypassHosts": {
+          "type": "string"
+        },
+        "readOnlyRootFilesystem": {
+          "type": "boolean"
+        },
+        "backendTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 3600
+        },
+        "extraEnv": {
+          "type": "array"
+        },
+        "probes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "startupFailureThreshold": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
+    },
+    "signing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "certificateEntry",
+        "passphraseEntry",
+        "mountPath"
+      ],
+      "properties": {
+        "certificateEntry": {
+          "$ref": "#/definitions/secretKey"
+        },
+        "passphraseEntry": {
+          "$ref": "#/definitions/secretKey"
+        },
+        "mountPath": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "contactInfo": {
+          "type": "string"
+        }
+      }
+    },
+    "uploads": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "transport"
+      ],
+      "properties": {
+        "transport": {
+          "type": "string",
+          "enum": [
+            "s3",
+            "database"
+          ]
+        },
+        "bucket": {
+          "type": "string",
+          "pattern": "^$|^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$"
+        },
+        "endpoint": {
+          "type": "string",
+          "pattern": "^https?://"
+        },
+        "region": {
+          "type": "string"
+        },
+        "forcePathStyle": {
+          "type": "boolean"
+        },
+        "accessKeyIdKey": {
+          "$ref": "#/definitions/secretKey"
+        },
+        "secretAccessKeyKey": {
+          "$ref": "#/definitions/secretKey"
+        }
+      }
+    },
+    "mail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "handoffSecretName": {
+          "type": "string"
+        },
+        "fromKey": {
+          "type": "string",
+          "pattern": "^$|^[A-Z][A-Z0-9_]*$"
+        },
+        "fromName": {
+          "type": "string"
+        },
+        "secure": {
+          "type": "boolean"
+        },
+        "relay": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cidrs": {
+              "$ref": "#/definitions/cidrs"
+            },
+            "port": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "sso": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "clientId": {
+          "type": "string"
+        },
+        "realm": {
+          "type": "string"
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "handoffSecretName": {
+          "type": "string"
+        },
+        "providerLabel": {
+          "type": "string"
+        },
+        "allowSignup": {
+          "type": "boolean"
+        },
+        "prompt": {
+          "type": "string",
+          "enum": [
+            "",
+            "login",
+            "consent",
+            "select_account",
+            "none"
+          ]
+        },
+        "redirectPath": {
+          "type": "string",
+          "pattern": "^/"
+        }
+      }
+    },
+    "webhooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "egress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cidrs": {
+              "$ref": "#/definitions/cidrs"
+            },
+            "ports": {
+              "$ref": "#/definitions/ports"
+            }
+          }
+        }
+      }
+    },
+    "agentTools": {
+      "type": "object",
+      "properties": {
+        "draftPdf": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "image",
+            "port",
+            "gatewayPublicKeyPem"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "image": {
+              "type": "string"
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 65535
+            },
+            "gatewayPublicKeyPem": {
+              "type": "string",
+              "minLength": 0
+            }
+          }
+        }
+      }
+    },
+    "backup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "bucket": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        }
+      }
+    },
+    "verify": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "checkStorage": {
+          "type": "boolean"
+        },
+        "checkSso": {
+          "type": "boolean"
+        },
+        "forceFail": {
+          "type": "boolean"
+        }
+      }
+    },
+    "restore": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fromObject": {
+          "type": "string",
+          "pattern": "^$|^gs://[a-z0-9._-]+/.+|^az://[a-z0-9]{3,24}/[a-z0-9-]{3,63}/.+"
+        }
+      }
+    },
+    "hooks": {
+      "type": "object"
+    },
+    "cloud": {
+      "type": "object",
+      "description": "Cloud provider (plan unit A2): empty follows secrets.provider, else gcp.",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "",
+            "gcp",
+            "azure"
+          ]
+        }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "",
+            "gcp",
+            "azure"
+          ]
+        },
+        "azure": {
+          "type": "object",
+          "properties": {
+            "tenantId": {
+              "type": "string"
+            },
+            "vaultUrl": {
+              "type": "string",
+              "pattern": "^(https://[a-z0-9-]{3,24}\\.[a-z0-9.-]+/?)?$"
+            },
+            "clientId": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

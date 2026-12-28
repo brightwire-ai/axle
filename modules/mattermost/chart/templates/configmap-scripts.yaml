@@ -1,0 +1,27 @@
+{{- if ne (include "module.state" .) "uninstall" }}
+# Hook scripts shipped in the module package (migrations/, verify/; chart/files
+# holds identical copies, checked by the chart test). Mounted read-only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "module.fullname" . }}-hooks
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hooks
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  backup.sh: |
+    {{- .Files.Get "files/backup.sh" | nindent 4 }}
+  axle-objects.sh: |
+    {{- .Files.Get "files/axle-objects.sh" | nindent 4 }}
+  identity-token.sh: |
+    {{- .Files.Get "files/identity-token.sh" | nindent 4 }}
+  restore.sh: |
+    {{- .Files.Get "files/restore.sh" | nindent 4 }}
+  verify.sh: |
+    {{- .Files.Get "files/verify.sh" | nindent 4 }}
+  authlink.sh: |
+    {{- .Files.Get "files/authlink.sh" | nindent 4 }}
+{{- end }}

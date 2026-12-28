@@ -1,0 +1,208 @@
+{{- if ne (include "module.state" .) "uninstall" }}
+{{- $ns := include "module.namespace" . }}
+{{- $sel := include "module.selector" (dict "root" . "component" "open-webui") }}
+{{- $n := .Values.network }}
+{{- /* Cloud APIs (identity token, backups, object storage): network.googleApis on gcp, network.azureApis
+     (Entra token endpoint + Blob endpoint CIDRs) on azure (plan unit A3). */}}
+{{- $cloudApis := ternary $n.azureApis $n.googleApis (eq (include "module.cloudProvider" .) "azure") }}
+{{- $llm := .Values.platform.llmProxy }}
+{{- $ag := .Values.agents }}
+# Module network (M3), on top of the spoke baseline (default deny, DNS,
+# Cloud SQL for axle.dev/cloudsql-client pods). Open WebUI is reached by the
+# shared edge and by the module's own hook Jobs; it reaches LiteLLM in the
+# platform namespace, Keycloak through the edge address, its database and, with
+# agents.enabled, the spoke gateway's OpenAI-compatible server in this namespace
+# (axle-spoke admits it: gateway.openaiCompat). Nothing else: no internet, no
+# other tenant.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-open-webui-ingress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- include "module.nsPeer" (dict "namespace" .Values.edge.gateway.namespace "podLabels" .Values.edge.gatewayPodLabels) | nindent 8 }}
+        {{- range .Values.edge.healthCheckCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.openWebui.port }}
+          protocol: TCP
+    - from:
+        - podSelector:
+            matchLabels:
+              axle.dev/module: {{ .Values.module.name }}
+              axle.dev/module-hook: "true"
+      ports:
+        - port: {{ .Values.openWebui.port }}
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-open-webui-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    {{- if .Values.hub.enabled }}
+    {{- $ca := .Values.hub.controlApi }}
+    # Hub Chat Pipe -> Control API assistant turns (only rendered in the hub profile).
+    - to:
+        {{- include "module.nsPeer" (dict "namespace" ($ca.namespace | default .Values.platform.namespace) "podLabels" $ca.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ $ca.port }}
+          protocol: TCP
+    {{- else }}
+    - to:
+        {{- include "module.nsPeer" (dict "namespace" .Values.platform.namespace "podLabels" $llm.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ $llm.port }}
+          protocol: TCP
+    {{- if .Values.rag.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              axle.dev/module: rag-api
+              axle.dev/component: rag-api
+      ports:
+        - port: 8100
+          protocol: TCP
+    {{- end }}
+    {{- if $ag.enabled }}
+    # Spoke gateway (agents connection), same namespace, gateway port only.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $ag.podLabels | nindent 14 }}
+      ports:
+        - port: {{ $ag.port }}
+          protocol: TCP
+    {{- end }}
+    {{- end }}
+    {{- if and .Values.sso.enabled (include "module.keycloakOn" $) }}
+    {{- include "module.keycloakEgress" $ | nindent 4 }}
+    {{- end }}
+---
+# Hook Jobs: metadata server (Workload Identity token), Google APIs (backup
+# bucket), LiteLLM (model-list check with the tenant key), the module itself and,
+# with agents.enabled, the spoke gateway (model-list check with its token).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-open-webui-hooks-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/module: {{ .Values.module.name }}
+      axle.dev/module-hook: "true"
+  policyTypes: [Egress]
+  egress:
+    {{- if ne (include "module.cloudProvider" $) "azure" }}
+    - to:
+        - ipBlock:
+            cidr: {{ $n.metadataServer.cidr }}
+      ports:
+        {{- range $n.metadataServer.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- if $cloudApis.cidrs }}
+    - to:
+        {{- range $cloudApis.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $cloudApis.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- if not .Values.hub.enabled }}
+    - to:
+        {{- include "module.nsPeer" (dict "namespace" .Values.platform.namespace "podLabels" $llm.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ $llm.port }}
+          protocol: TCP
+    {{- end }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+      ports:
+        - port: {{ .Values.openWebui.port }}
+          protocol: TCP
+    {{- if and (not .Values.hub.enabled) $ag.enabled }}
+    # Spoke gateway (verify: /v1/models with the gateway token), same namespace, gateway port only.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $ag.podLabels | nindent 14 }}
+      ports:
+        - port: {{ $ag.port }}
+          protocol: TCP
+    {{- end }}
+    {{- if and .Values.sso.enabled (include "module.keycloakOn" $) }}
+    {{- include "module.keycloakEgress" $ | nindent 4 }}
+    {{- end }}
+{{- $dbCidrs := $n.database.cidrs | default $n.cloudSql.cidrs }}
+{{- $dbPorts := $n.database.ports | default $n.cloudSql.ports }}
+{{- if and (or $n.database.egress $n.cloudSql.egress) $dbCidrs }}
+---
+# Database egress for hub installs (the hub namespace has no spoke allow-cloudsql-clients baseline).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-open-webui-cloudsql-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/module: {{ .Values.module.name }}
+      axle.dev/cloudsql-client: "true"
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range $dbCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $dbPorts }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+{{- end }}
+{{- end }}

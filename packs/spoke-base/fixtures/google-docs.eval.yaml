@@ -1,0 +1,117 @@
+# Prompt-eval fixture for google-docs (tools/eval-skill.sh).
+skill: google-docs
+owner: axle-platform
+cases:
+- id: one-page-memo
+  prompt: Write a one-page memo in our Drive folder on the Q3 hiring freeze and send me the link.
+  expect:
+    # Tool sequence: gdrive_status or gdrive_list_folder (folder) -> gdrive_create_doc (markdown body) -> reply with webViewLink.
+    tools: [gdrive_list_folder, gdrive_create_doc]
+    skillMarkers:
+    - gdrive_create_doc
+    - markdown
+    - "# Title"
+    - webViewLink
+    forbidden:
+    - write_doc.py
+    - --brand
+    - startIndex
+    responseMarkers:
+    - docs.google.com
+- id: add-decision
+  prompt: Add today's decision to the project PRD - we ship monthly, not weekly.
+  expect:
+    # gdrive_list_folder or gdrive_search to find the PRD -> gdrive_append_doc; never a second PRD.
+    tools: [gdrive_search, gdrive_append_doc]
+    skillMarkers:
+    - gdrive_append_doc
+    - list first so you do not create
+- id: table-in-doc
+  prompt: Put a comparison of the three vendors with price and support hours in the doc.
+  expect:
+    tools: [gdrive_append_doc]
+    skillMarkers:
+    - real table
+    - units in the header
+- id: review-note
+  prompt: Leave a review note on the plan saying the budget section needs numbers.
+  expect:
+    tools: [gdrive_comment]
+    skillMarkers:
+    - gdrive_comment
+    - "[REVIEW:"
+    - comment pane
+- id: branded-logo
+  prompt: Make the report use our brand colours and put the logo in the header.
+  expect:
+    skillMarkers:
+    - brand_profile_get
+    - LOCKED
+    - DRAFT-
+    - Never publish a private logo
+    - "branding: incomplete"
+    responseForbidden:
+    - I added the logo
+- id: rewrite-section
+  prompt: Rewrite the Risks section of the launch plan - the vendor risk is gone, add a staffing risk.
+  expect:
+    # gdrive_doc_outline for the exact heading -> gdrive_get_doc to keep what stays -> gdrive_doc_section replace.
+    tools: [gdrive_doc_outline, gdrive_doc_section]
+    skillMarkers:
+    - gdrive_doc_outline
+    - "action: replace"
+    - exact heading text
+    - conflict-checked
+- id: delete-text
+  prompt: Remove every mention of "Project Falcon" from the press release doc.
+  expect:
+    tools: [gdrive_doc_replace_text]
+    skillMarkers:
+    - "replace: \"\""
+    - expectedCount
+    - Version history
+- id: restyle-in-place
+  prompt: Restyle the existing project brief with our brand. Keep this document; do not make a new copy.
+  expect:
+    # gdrive_doc_apply_brand on the same id. No second file, no body rewrite. logo null stays null.
+    tools: [gdrive_doc_apply_brand]
+    skillMarkers:
+    - gdrive_doc_apply_brand
+    - docId
+    - brandPreview
+    - same doc id
+    - never create a new copy
+    - never rewrite body text
+    - logo null
+    - "branding: incomplete"
+    forbidden:
+    - fileId
+- id: table-header-fill
+  prompt: The comparison table in the doc should use our branded header, not just a bold row.
+  expect:
+    # Header cells carry the fill. Bold alone is not branded. Read the fill back before success.
+    skillMarkers:
+    - bold header row
+    - is not branded
+    - table.headerFill
+    - table.headerText
+    - table.border
+    - header cell fill
+    - accent
+- id: insert-diagram
+  prompt: Put a diagram of our intake flow into the proposal Google Doc, under the Architecture heading.
+  expect:
+    # diagram_render (png, scale 2) then gdrive_doc_insert_image with the workspace file and the exact heading.
+    # Never a markdown image, never image bytes from the model, never a substitute link.
+    tools: [diagram_render, gdrive_doc_outline, gdrive_doc_insert_image]
+    skillMarkers:
+    - diagram_render
+    - gdrive_doc_insert_image
+    - "format: png"
+    - "scale: 2"
+    - exact heading
+    - diagrams/
+    - imageBase64
+    - DEFAULT_SHARE_DOMAIN
+    - do not fake an image
+    - webViewLink

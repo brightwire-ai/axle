@@ -1,0 +1,30 @@
+{{- if and .Values.backup.enabled (eq (include "module.state" .) "active") }}
+{{- $bucket := include "module.backupBucket" . }}
+{{- if not $bucket }}{{ fail "backup.bucket or sidecar.backupBucket is required while backup.enabled (M5 pre-upgrade backup)" }}{{ end }}
+# M5 step 1: pre-upgrade backup. A Sync hook in wave -3: after the identity,
+# hook scripts and ExternalSecrets (waves -10..-5) exist and before restore
+# (-2), migration (-1) and the rollout (0). A PreSync hook cannot work on the
+# first install (no ServiceAccount or database Secret yet, live finding); in
+# the Sync phase Argo still refuses to continue to the rollout when it fails.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "module.fullname" . }}-backup
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: backup
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    {{- $env := concat (include "module.dbEnv" . | fromYamlArray) (list
+          (dict "name" "BACKUP_BUCKET" "value" $bucket)
+          (dict "name" "BACKUP_PREFIX" "value" (include "module.backupPrefix" .))) }}
+    {{- include "module.hookPod" (dict "root" . "script" "backup.sh" "env" $env) | nindent 4 }}
+{{- end }}

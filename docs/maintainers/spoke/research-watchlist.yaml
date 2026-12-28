@@ -1,0 +1,88 @@
+# Tenant-neutral watchlist for the Axle Maintenance Spoke `researcher` specialist.
+# Edit via pull request to add or prune upstream modules, frontier topics, or triggers.
+# Never add customer names, tenant hostnames, secrets, or internal fleet identifiers here.
+version: 1
+
+intakeTrigger:
+  label: research:analyze
+  outputLabel: research-proposal
+  reviewCadence: weekly
+  maxWeeklyPromotions: 2
+
+upstreamModules:
+  - id: openclaw
+    name: OpenClaw
+    cadence: weekly
+    focus:
+      - release notes and breaking config/runtime changes
+      - native agent loop, tool-calling, routing, and gateway primitives
+      - custom Axle workarounds that can be deleted after upstream adoption
+  - id: twenty-crm
+    name: Twenty CRM
+    cadence: biweekly
+    focus:
+      - release notes, API/GraphQL schema changes, and migration impacts
+      - auth/SSO integration updates and webhook capabilities
+  - id: planka
+    name: Planka
+    cadence: biweekly
+    focus:
+      - release notes, REST API changes, and board/card webhook support
+      - permission model updates relevant to hub vs. spoke board isolation
+  - id: mattermost
+    name: Mattermost
+    cadence: biweekly
+    focus:
+      - plugin/bot API changes, thread/webhook reliability, and auth updates
+  - id: argocd
+    name: Argo CD
+    cadence: monthly
+    focus:
+      - sync/health semantics, OCI Helm handling, and security advisories
+  - id: keycloak
+    name: Keycloak
+    cadence: monthly
+    focus:
+      - OIDC/OAuth 2.1 updates, service-account hardening, and realm bootstrap changes
+  - id: open-webui
+    name: Open WebUI
+    cadence: biweekly
+    focus:
+      - function/filter hook APIs, OIDC integration, and security advisories
+  - id: litellm
+    name: LiteLLM
+    cadence: biweekly
+    focus:
+      - routing, spend/budget accounting, failover, and provider compatibility
+
+frontierTopics:
+  - id: agent-harnesses
+    topic: Agent harnesses and execution sandboxes
+    sources: [github, blogs, youtube-transcripts, forums]
+    focus:
+      - credential isolation, tool sandboxing, and resumable multi-turn runs
+  - id: software-factories
+    topic: Autonomous software factories
+    sources: [github, blogs, youtube-transcripts, x]
+    focus:
+      - PR verification loops, deterministic evidence, and automated rollback patterns
+  - id: agent-loops
+    topic: Agent loops and failure recovery
+    sources: [github, blogs, youtube-transcripts, x]
+    focus:
+      - planning-vs-execution splits, loop detection, and bounded retries
+  - id: work-topologies
+    topic: Multi-agent work topologies and coordination
+    sources: [github, blogs, youtube-transcripts, forums]
+    focus:
+      - ownership locks, specialist routing, and cross-model review topologies
+  - id: knowledge-graphs-and-memory
+    topic: Knowledge graphs, context curation, and memory
+    sources: [github, blogs, youtube-transcripts, forums]
+    focus:
+      - grounding agent memory in repo/graph truth and preventing stale-context drift
+  - id: evals-and-verification
+    topic: Automated evaluation and adversarial verification
+    sources: [github, blogs, youtube-transcripts]
+    focus:
+      - low-cost repro generation, mutation/regression testing, and cross-model grading

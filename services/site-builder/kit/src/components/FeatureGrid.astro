@@ -1,0 +1,40 @@
+---
+/** FeatureGrid: heading + cells with inline SVG icons (keys: hub, govern, os, bolt, chart, lock). */
+interface Feature { icon?: string; title: string; description: string }
+interface Props { heading?: string; subheading?: string; items: Feature[] }
+const { heading, subheading, items = [] } = Astro.props;
+const icons: Record<string, string> = {
+  hub: '<svg width="28" height="28" viewBox="0 0 28 28" fill="none"><circle cx="14" cy="14" r="4" fill="currentColor"/><circle cx="14" cy="4" r="2.5" fill="currentColor" opacity="0.7"/><circle cx="14" cy="24" r="2.5" fill="currentColor" opacity="0.7"/><circle cx="4" cy="14" r="2.5" fill="currentColor" opacity="0.7"/><circle cx="24" cy="14" r="2.5" fill="currentColor" opacity="0.7"/></svg>',
+  govern: '<svg width="28" height="28" viewBox="0 0 28 28" fill="none"><path d="M14 3L4 7V14C4 19.5 8.5 23.5 14 25C19.5 23.5 24 19.5 24 14V7L14 3Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M10 14L13 17L18 11" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  os: '<svg width="28" height="28" viewBox="0 0 28 28" fill="none"><rect x="4" y="5" width="20" height="14" rx="2" stroke="currentColor" stroke-width="2"/><line x1="4" y1="10" x2="24" y2="10" stroke="currentColor" stroke-width="1.5" opacity="0.5"/><rect x="10" y="22" width="8" height="2" rx="1" fill="currentColor" opacity="0.5"/></svg>',
+  bolt: '<svg width="28" height="28" viewBox="0 0 28 28" fill="none"><path d="M15 3L6 16H13L12 25L22 11H15L15 3Z" fill="currentColor"/></svg>',
+  chart: '<svg width="28" height="28" viewBox="0 0 28 28" fill="none"><line x1="5" y1="23" x2="23" y2="23" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="7" y="15" width="4" height="8" fill="currentColor" rx="1"/><rect x="13" y="10" width="4" height="13" fill="currentColor" rx="1" opacity="0.7"/><rect x="19" y="5" width="4" height="18" fill="currentColor" rx="1" opacity="0.5"/></svg>',
+  lock: '<svg width="28" height="28" viewBox="0 0 28 28" fill="none"><rect x="6" y="13" width="16" height="11" rx="2" stroke="currentColor" stroke-width="2"/><path d="M9 13V10C9 7.2 11.2 5 14 5C16.8 5 19 7.2 19 10V13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="14" cy="18" r="2" fill="currentColor"/></svg>',
+};
+---
+{(heading || subheading) && (
+  <div class="feature-head">
+    {heading && <h2 class="feature-head__title">{heading}</h2>}
+    {subheading && <p class="feature-head__sub">{subheading}</p>}
+  </div>
+)}
+<div class="feature-grid">
+  {items.map((f) => (
+    <div class="feature-cell">
+      <div class="feature-cell__icon" set:html={icons[f.icon || 'bolt'] ?? icons.bolt} />
+      <h3 class="feature-cell__title">{f.title}</h3>
+      <p class="feature-cell__desc">{f.description}</p>
+    </div>
+  ))}
+</div>
+<style>
+  .feature-head { text-align: center; margin-bottom: var(--space-2xl); }
+  .feature-head__title { font-size: var(--text-h2); font-weight: var(--fw-bold); margin: 0 0 var(--space-sm); }
+  .feature-head__sub { font-size: var(--text-body); color: var(--brand-text-secondary); max-width: 56ch; margin: 0 auto; }
+  .feature-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-lg); }
+  .feature-cell { background: var(--brand-white); border: 1px solid var(--brand-border); border-radius: var(--radius-lg); padding: var(--space-xl); transition: all var(--transition-base); }
+  .feature-cell:hover { border-color: var(--brand-border-strong); box-shadow: var(--shadow-md); transform: translateY(-2px); }
+  .feature-cell__icon { width: 52px; height: 52px; display: flex; align-items: center; justify-content: center; background: var(--brand-primary-light); color: var(--brand-primary); border-radius: var(--radius-md); margin-bottom: var(--space-md); }
+  .feature-cell__title { font-size: var(--text-h3); font-weight: var(--fw-bold); margin: 0 0 var(--space-xs); }
+  .feature-cell__desc { font-size: var(--text-body-sm); color: var(--brand-text-secondary); margin: 0; }
+</style>

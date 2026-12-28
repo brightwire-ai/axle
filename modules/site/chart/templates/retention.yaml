@@ -1,0 +1,22 @@
+{{- if eq (include "module.state" .) "uninstall" }}
+# Uninstall guard (M6). The site module owns no database or PVC: the built trees are a derived
+# cache in the tenant docs bucket (website/dev/, website/prod/, website/email/) and the sources are tenant content.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "module.fullname" . }}-retention
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: retention
+  annotations:
+    axle.dev/retain-data-until: {{ .Values.module.retainDataUntil | quote }}
+data:
+  state: uninstall
+  retainDataUntil: {{ .Values.module.retainDataUntil | quote }}
+  moduleVersion: {{ .Chart.Version | quote }}
+  bucket: {{ .Values.site.bucket | quote }}
+  derivedPrefixes: {{ printf "%s,%s,%s" (include "site.p" (dict "root" . "rel" .Values.site.dev.sitePrefix)) (include "site.p" (dict "root" . "rel" .Values.site.prod.sitePrefix)) (include "site.p" (dict "root" . "rel" .Values.site.emailPrefix)) | quote }}
+  secretManagerPrefix: {{ printf "tenant--%s--SITE_" (include "module.slug" .) | quote }}
+  deletion: "platform Job after retainDataUntil: delete the derived prefixes (dev/, prod/, email/); website/src/ and release.json stay with the tenant content. Not implemented in this release."
+{{- end }}

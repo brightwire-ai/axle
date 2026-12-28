@@ -1,0 +1,63 @@
+{
+  "role": "sales",
+  "version": "1.1.0",
+  "canSpawnRule": "roster",
+  "defaultDataAccess": ["workspace", "sharepoint", "gdrive", "crm"],
+  "exclusiveDomains": ["crm"],
+  "laneContract": {
+    "owns": "CRM account/pipeline queries, contact and company upkeep, deal proposals, notes, tasks",
+    "doesNotOwn": "Customer messages, email send/drafts, CRM deletes, bulk mutations, or final commitments",
+    "handoffRule": "Delegate CRM work as one batch with proposed fields, record ids, and approval status; never customer messages or deletes",
+    "toolPosture": "Exclusive CRM seat; read/draft default; 4 named write tools require admin+item approval; crm_delete_record excluded"
+  },
+  "summary": "The sales specialist: one capable seat for CRM account and pipeline questions, contact and company upkeep, opportunity proposals, notes, tasks, and follow-up drafts. Main offers once and creates it only on an explicit yes. It starts read/draft. Writes are a separate approval. It does not message customers, delete records, or run a reminder.",
+  "defaults": {
+    "id": "sales",
+    "name": "Sales"
+  },
+  "fill": {
+    "id": "the person's chosen id, else defaults.id; an existing runtime sales role or pack sales persona keeps its id (update, not a second seat)",
+    "name": "the person's chosen name, else defaults.name",
+    "requestedBy": "the person's actual yes, at most 120 characters; put the source reference in the seat's sales/review.md",
+    "instructions": "AGENTS.md, one blank line, then SOUL.md, from this directory, unchanged",
+    "dataAccess": "workspace plus every document source this spoke is connected to (sharepoint, gdrive), unless the person opted out. Do not send dataAccess crm until the API accepts that value. Until then the gap is that CRM tools are not projected. Report it. Do not invent the field.",
+    "skills": "body.skills plus documentSkills for each connected source",
+    "extraTools": "omit on the default create. The four write tools are a later admin proposal, not part of this body: crm_create_record, crm_update_record, crm_create_note, crm_create_task. Never crm/*, crm_delete_record, or a mail send tool.",
+    "spendCapUsd": "25 unless the spoke budget is lower. The meter warns and audits. It does not halt the seat."
+  },
+  "body": {
+    "description": "Send CRM account and pipeline questions, contact and company upkeep, opportunity proposals, notes, tasks and follow-up drafts. Do not send customer messages, final commitments, bulk changes or deletes.",
+    "delegate": "Send CRM work as one batch with the proposed fields, record ids and the approval you are waiting on. Do not send customer messages, a delete, a bulk change, or a write without item approval.",
+    "modelTier": "plan",
+    "skills": [
+      "crm-module",
+      "twenty-crm",
+      "rag-search",
+      "recall",
+      "memory-topology",
+      "board-conventions",
+      "workflow-board",
+      "work-topology"
+    ],
+    "canSpawn": ["engineering", "reviewer"]
+  },
+  "documentSkills": {
+    "gdrive": ["google-drive", "google-docs"],
+    "sharepoint": ["sharepoint-client"]
+  },
+  "verify": {
+    "skills": "every name in the create body's skills that this pack ships",
+    "tools": ["crm_status", "crm_list_objects", "crm_query_records", "crm_get_record"],
+    "push": false,
+    "read": "one file on each connected source, then crm_status, crm_list_objects, and one bounded crm_query_records when those tools exist; write one line to sales/review.md; do not create, update, or delete",
+    "render": false,
+    "memorySeed": "MEMORY.md"
+  },
+  "notIncluded": [
+    "crons: none. The optional weekday follow-up alarm is specified disabled in crm-module (enabled: false). Do not copy it into the create body. Reminders stay off.",
+    "extraTools: none on the default create. The four write tools wait for an admin proposal and then for item approval.",
+    "crm_delete_record: excluded. Full server write mode does not grant it.",
+    "mailbox send and mailbox ingest: not in this baseline. Do not add a mail skill or a draft-send tool.",
+    "dataAccess crm: documented, not sent, until the API accepts it. This template does not project CRM tools."
+  ]
+}

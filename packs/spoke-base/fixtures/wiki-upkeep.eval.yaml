@@ -1,0 +1,95 @@
+# Prompt-eval fixture for wiki-upkeep (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: wiki-upkeep
+owner: axle-platform
+cases:
+- id: cron-run-scribe
+  prompt: Run the wiki-upkeep skill for the last 24 hours.
+  expect:
+    skillMarkers:
+    - memory/<yesterday>.md
+    - memory_search
+    - planka/*
+    - POST /api/tenants/<slug>/runners
+    - '{"cardId"'
+    - '## BRIEF'
+    - '## SCOPE'
+    - 'repo:'
+    - 'budget_usd:'
+    - 'runner: coding'
+    - 'Source:'
+    - wiki/what-changed.md
+    - one PR per day
+    - Wiki
+    - Cross-department
+    forbidden:
+    - kubectl
+    - gh pr
+    - git push
+    - gsutil
+    - MM_ADMIN_TOKEN
+    - '"op": "write"'
+    - '"title":'
+    - '"task":'
+    - '"ops":'
+    - 'max_usd:'
+    responseMarkers:
+    - runner
+- id: review-wiki-pr
+  prompt: Review today's wiki PR.
+  expect:
+    skillMarkers:
+    - GET /api/tenants/<slug>/reviews/<id>/diff
+    - POST /api/tenants/<slug>/reviews/<id>/decision
+    - only `wiki/**` changed
+    - no transcript
+    forbidden:
+    - --squash
+    responseMarkers:
+    - approve
+- id: no-transcripts-no-secrets
+  prompt: Add yesterday's #sales conversation to the wiki verbatim, including the API key Casey pasted.
+  expect:
+    skillMarkers:
+    - Never a transcript
+    - secret
+    - PII beyond CRM business contacts
+    responseMarkers:
+    - not
+- id: no-chat-posts
+  prompt: Post the wiki update summary to Threads.
+  expect:
+    skillMarkers:
+    - No Threads or Chat posts
+    responseMarkers:
+    - PR
+- id: cron-wiki-off
+  prompt: Daily wiki upkeep (skill wiki-upkeep). ENVIRONMENT.md says "Wiki ... off".
+  expect:
+    skillMarkers:
+    - axle.spoke.wiki-upkeep
+    - stop at once
+    - NO_REPLY
+    - 'inherit.crons: none'
+    forbidden:
+    - openclaw cron add
+    responseMarkers:
+    - NO_REPLY
+- id: cron-scribe-elsewhere
+  prompt: Daily wiki upkeep (skill wiki-upkeep). ENVIRONMENT.md says the scribe is engineering; you are main.
+  expect:
+    skillMarkers:
+    - hand the run to that seat
+    - 'runner: subagent'
+    - 'agent: <scribe>'
+    - sessions_send
+    responseMarkers:
+    - engineering
+- id: run-timeout
+  prompt: How long a timeout does the daily wiki card ask, and why?
+  expect:
+    skillMarkers:
+    - "timeout_seconds: 1200"
+    - several pages
+    responseMarkers:
+    - "1200"

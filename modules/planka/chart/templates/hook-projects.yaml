@@ -1,0 +1,209 @@
+{{- if and .Values.projects.enabled (eq (include "module.state" .) "active") }}
+{{- $full := include "module.fullname" . }}
+{{- $ns := include "module.namespace" . }}
+{{- $pk := .Values.planka }}
+{{- $pr := .Values.projects }}
+{{- include "module.requireDigest" (dict "name" "tools.image" "image" .Values.tools.image) }}
+{{- if not $pr.items }}{{ fail "projects.enabled needs projects.items (one {name, managers} per standing project)" }}{{- end }}
+{{- $seen := dict }}
+{{- $idre := "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$" }}
+{{- $shared := list }}
+{{- $aliases := dict }}
+{{- range $pr.items }}
+{{- range (.renameFrom | default list) }}
+{{- if not . }}{{ fail "projects.items[].renameFrom: empty name" }}{{- end }}
+{{- if hasKey $aliases (toString .) }}{{ fail (printf "projects.items: renameFrom %q is listed twice" .) }}{{- end }}
+{{- $_ := set $aliases (toString .) true }}
+{{- end }}
+{{- end }}
+{{- $private := list }}
+{{- $privateNames := dict }}
+{{- range $pr.items }}
+{{- if not .name }}{{ fail "projects.items[]: every entry needs a name" }}{{- end }}
+{{- if hasKey $seen .name }}{{ fail (printf "projects.items: %q is listed twice" .name) }}{{- end }}
+{{- if hasKey $aliases .name }}{{ fail (printf "projects.items: %q is both an item name and a renameFrom name" .name) }}{{- end }}
+{{- $_ := set $seen .name true }}
+{{- if .private }}
+{{- if .renameFrom }}{{ fail (printf "projects.items %q: renameFrom is for shared projects (private and hidden projects are never renamed)" .name) }}{{- end }}
+{{- if .managers }}{{ fail (printf "projects.items %q: a private project has one owner and no managers (Planka 2.1: exactly one manager on a private project)" .name) }}{{- end }}
+{{- if .boardMembers }}{{ fail (printf "projects.items %q: boardMembers is for shared projects (private projects use humans)" .name) }}{{- end }}
+{{- if not (and .owner (regexMatch $idre (toString .owner))) }}{{ fail (printf "projects.items %q: private needs owner, a persona id (lowercase letters, digits, '-')" .name) }}{{- end }}
+{{- if not (has .owner ($.Values.identities.personas | default list)) }}{{ fail (printf "projects.items %q: owner %q must be in identities.personas (the hook acts with that persona's API key)" .name .owner) }}{{- end }}
+{{- range (.humans | default list) }}
+{{- if not (regexMatch "^[^@ ]+@[^@ ]+$" (toString .)) }}{{ fail (printf "projects.items[].humans: %q is not an e-mail address" .) }}{{- end }}
+{{- end }}
+{{- if not (has (.humanRole | default "editor") (list "editor" "viewer")) }}{{ fail (printf "projects.items %q: humanRole is editor or viewer" .name) }}{{- end }}
+{{- $_ := set $privateNames .name true }}
+{{- $private = append $private (dict "name" .name "owner" .owner "humans" (.humans | default list) "humanRole" (.humanRole | default "editor")) }}
+{{- else }}
+{{- if or .owner .humans }}{{ fail (printf "projects.items %q: owner and humans are for private projects (private: true)" .name) }}{{- end }}
+{{- $itemName := .name }}
+{{- $itemMgrs := dict }}
+{{- range (.managers | default list) }}
+{{- if not (regexMatch $idre (toString .)) }}{{ fail (printf "projects.items[].managers: %q is not a persona id (lowercase letters, digits, '-')" .) }}{{- end }}
+{{- $_ := set $itemMgrs (toString .) true }}
+{{- end }}
+{{- $itemBoardMembers := list }}
+{{- $seenBM := dict }}
+{{- range (.boardMembers | default list) }}
+{{- if not (and .persona (regexMatch $idre (toString .persona))) }}{{ fail (printf "projects.items %q boardMembers: persona %q is not a persona id (lowercase letters, digits, '-')" $itemName .persona) }}{{- end }}
+{{- if hasKey $itemMgrs (toString .persona) }}{{ fail (printf "projects.items %q boardMembers: persona %q is already in managers" $itemName .persona) }}{{- end }}
+{{- if hasKey $seenBM (toString .persona) }}{{ fail (printf "projects.items %q boardMembers: persona %q is listed twice" $itemName .persona) }}{{- end }}
+{{- if not (has (toString .role) (list "editor" "viewer")) }}{{ fail (printf "projects.items %q boardMembers %q: role must be editor or viewer" $itemName .persona) }}{{- end }}
+{{- $_ := set $seenBM (toString .persona) true }}
+{{- $itemBoardMembers = append $itemBoardMembers (dict "persona" .persona "role" .role) }}
+{{- end }}
+{{- $item := dict "name" .name "managers" (.managers | default list) "renameFrom" (.renameFrom | default list) }}
+{{- if $itemBoardMembers }}{{- $_ := set $item "boardMembers" $itemBoardMembers }}{{- end }}
+{{- $shared = append $shared $item }}
+{{- end }}
+{{- end }}
+{{- $expectedBoardRoles := list }}
+{{- range ($pr.expectedBoardRoles | default list) }}
+{{- if not .project }}{{ fail "projects.expectedBoardRoles[]: every entry needs a project" }}{{- end }}
+{{- if hasKey $privateNames .project }}{{ fail (printf "projects.expectedBoardRoles: %q is a private project (not visible to local admin verification)" .project) }}{{- end }}
+{{- if not (and .persona (regexMatch $idre (toString .persona))) }}{{ fail (printf "projects.expectedBoardRoles %q: persona %q is not a persona id (lowercase letters, digits, '-')" .project .persona) }}{{- end }}
+{{- if not (has (toString (.role | default "")) (list "editor" "viewer")) }}{{ fail (printf "projects.expectedBoardRoles %q (%s): role must be editor or viewer" .project .persona) }}{{- end }}
+{{- $ebr := dict "project" .project "persona" .persona "role" .role }}
+{{- if .board }}{{- $_ := set $ebr "board" .board }}{{- end }}
+{{- $expectedBoardRoles = append $expectedBoardRoles $ebr }}
+{{- end }}
+{{- if $private }}
+{{- if not .Values.identities.enabled }}{{ fail "projects.items with private: true need identities.enabled (the owner persona's API key comes from the identities hook)" }}{{- end }}
+{{- if ne (include "module.cloudProvider" .) "azure" }}{{ $_ := required "secrets.projectId is required for private projects (the hook reads the owner persona's key from int--planka--<slug>--<PERSONA>_API_KEY)" .Values.secrets.projectId }}{{ end }}
+{{- end }}
+# Projects hook: config and script for the PostSync Job below. One standing Planka project per
+# listed item (on a spoke: one per pack department plus Cross-department; on the hub: the platform
+# areas), each managed by its listed personas; a private item is created and owned by its persona
+# with its own API key, and only its humans are added (as board members).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-projects
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hooks
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  config.json: |
+    {{- $cfg := dict "projects" $shared "privateProjects" $private "boardRole" ($pr.boardRole | default "") "emailDomain" (.Values.identities.emailDomain | default (include "module.hostname" .)) }}
+    {{- if $expectedBoardRoles }}{{- $_ := set $cfg "expectedBoardRoles" $expectedBoardRoles }}{{- end }}
+    {{- if $pr.strictExpectedBoardRoles }}{{- $_ := set $cfg "strictExpectedBoardRoles" true }}{{- end }}
+    {{- if and .Values.identities.enabled .Values.identities.sweepIdentity .Values.identities.sweepIdentity.enabled }}
+    {{- $sweepUser := .Values.identities.sweepIdentity.username | default "axle_sweep" | toString }}
+    {{- if not (regexMatch `^[a-zA-Z0-9]+((_|\.)?[a-zA-Z0-9])*$` $sweepUser) }}{{ fail (printf "identities.sweepIdentity.username: %q is not a valid Planka username" $sweepUser) }}{{ end }}
+    {{- $_ := set $cfg "sweepUsername" $sweepUser }}
+    {{- end }}
+    {{- $cfg | toPrettyJson | nindent 4 }}
+  projects.sh: |
+    {{- .Files.Get "scripts/projects.sh" | nindent 4 }}
+  identity-token.sh: |
+    {{- .Files.Get "scripts/identity-token.sh" | nindent 4 }}
+  secret-store.sh: |
+    {{- .Files.Get "scripts/secret-store.sh" | nindent 4 }}
+---
+# Standing projects: created shared by the local admin when missing, manager personas -> project
+# owners and managers of their project, board members of its boards. PostSync in wave 2: after the
+# identities hook (wave 1) has created the persona users, before human-admins (wave 3) shares every
+# shared project with the human admins. Private items: the owner persona creates its own private
+# project and adds its humans to the boards in it, with its own API key; neither the local admin nor
+# anyone else becomes a manager. Runs as the module KSA (on a spoke Workload Identity to the tenant
+# GSA, used only for private items). Never deletes; renames only a renameFrom legacy project; never touches an unlisted project;
+# idempotent; re-run by any sync.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-projects
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: projects
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        {{- include "module.hookLabels" . | nindent 8 }}
+        axle.dev/component: hook
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ .Values.identities.serviceAccount.name | default $full }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "module.podSecurityContext" . | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: hook
+          image: {{ .Values.tools.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/bash, /scripts/projects.sh]
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" true) | nindent 12 }}
+          env:
+            - name: HOME
+              value: /tmp
+            {{- with include "module.identityEnv" . }}{{ . | nindent 12 }}{{- end }}
+            - name: PLANKA_URL
+              value: {{ printf "http://planka.%s.svc.cluster.local:%v" $ns $pk.port | quote }}
+            - name: PLANKA_ADMIN_EMAIL
+              value: {{ $pk.admin.email | default (printf "%s@%s" $pk.admin.username (include "module.hostname" .)) | quote }}
+            - name: PLANKA_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $pk.admin.passwordKey }}
+            - name: CONFIG_FILE
+              value: /config/config.json
+            {{- if $private }}
+            # Private projects: the owner persona's key, read from Secret Manager through the module
+            # KSA (Workload Identity to the tenant GSA; secretAccessor on exactly those keys comes from
+            # Terraform tenant_planka_private_owners, needs-apply).
+            - name: TENANT_SLUG
+              value: {{ include "module.slug" . | quote }}
+            {{- include "module.secretStoreEnv" (dict "root" . "what" "private projects") | nindent 12 }}
+            - name: SECRET_PREFIX
+              value: {{ .Values.identities.secretPrefix | default (printf "int--planka--%s--" (include "module.slug" .)) | quote }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.hooks.resources | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ $full }}-projects
+            items:
+              - key: projects.sh
+                path: projects.sh
+              - key: identity-token.sh
+                path: identity-token.sh
+              - key: secret-store.sh
+                path: secret-store.sh
+            defaultMode: 0555
+        - name: config
+          configMap:
+            name: {{ $full }}-projects
+            items:
+              - key: config.json
+                path: config.json
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+{{- end }}

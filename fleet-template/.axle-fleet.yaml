@@ -1,0 +1,18 @@
+# Fleet template metadata (plan unit A16). The generated block records what tools/fleet/new-fleet.py rendered this
+# repository from: the template and release versions and the sha256 of its inputs, so `install` and `adopt-release`
+# can tell a stale render from a current one. Do not edit it by hand.
+schemaVersion: 1
+template:
+  # Stamped by tools/fleet/pack-template.sh when a release packs the template (axle-fleet-template:<version>).
+  version: 0.0.0-dev
+# Template-owned paths: rewritten from the template on every generator run (local edits are lost; change them in
+# axle fleet-template/ instead). Every other file is seeded once and afterwards only its generated blocks change.
+owned:
+  - .github/workflows/**
+  - ci/**
+  - tools/**
+  - .yamllint.yaml
+  - .gitleaks.toml
+  - docs/NEW_HUB.md
+# >>> axle-generated: generated
+# <<< axle-generated: generated

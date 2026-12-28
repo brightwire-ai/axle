@@ -1,0 +1,105 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/akaunting/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: akaunting
+spec:
+  description: Akaunting books (invoices, bills, contacts, accounts, transactions, settings) for the tenant's Books module.
+  port: 8080
+  # Tenant credentials: Secret Manager int--akaunting--<slug>--<KEY>, mounted only into this
+  # server (never a spoke). An Akaunting user with the read-api permission; Basic auth downstream.
+  credentials:
+    secretPattern: int--akaunting--<slug>--<KEY>
+    keys:
+      - EMAIL
+      - PASS
+      - COMPANY
+  egress:
+    - description: The tenant's Akaunting module inside its spoke namespace (akaunting-api:8080; platformNetwork.egress.toTenantNamespaces once the module exists).
+      hosts: []
+  defaults:
+    rateLimitPerMinute: 120
+  tools:
+    - name: akaunting_list_invoices
+      tier: read
+    - name: akaunting_list_bills
+      tier: read
+    - name: akaunting_list_contacts
+      tier: read
+    - name: akaunting_list_transactions
+      tier: read
+    - name: akaunting_list_accounts
+      tier: read
+    - name: akaunting_get_document
+      tier: read
+      description: Get the invoice or bill summary and amount audit followed by full pretty JSON for recovery.
+    - name: akaunting_get_contact
+      tier: read
+      description: Get the full contact as pretty JSON for recovery.
+    - name: akaunting_get_account
+      tier: read
+      description: Get the full account as pretty JSON for recovery.
+    - name: akaunting_get_category
+      tier: read
+      description: Get the full category as pretty JSON for recovery.
+    - name: akaunting_get_transaction
+      tier: read
+      description: Get the full transaction as pretty JSON for recovery.
+    - name: akaunting_get_payment
+      tier: read
+      description: Get the full payment (top-level transaction) as pretty JSON for recovery.
+    - name: akaunting_create_contact
+      tier: write
+    - name: akaunting_mark_invoice_sent
+      tier: write
+    - name: akaunting_create_invoice
+      tier: write
+    - name: akaunting_list_categories
+      tier: read
+    - name: akaunting_get_report
+      tier: read
+    - name: akaunting_create_account
+      tier: write
+    - name: akaunting_create_bill
+      tier: write
+    - name: akaunting_create_transaction
+      tier: financial
+    - name: akaunting_record_payment
+      tier: financial
+    - name: akaunting_update_invoice
+      tier: write
+    - name: akaunting_delete_invoice
+      tier: destructive
+    - name: akaunting_update_bill
+      tier: write
+    - name: akaunting_delete_bill
+      tier: destructive
+    - name: akaunting_update_contact
+      tier: write
+    - name: akaunting_delete_contact
+      tier: destructive
+    - name: akaunting_update_account
+      tier: write
+    - name: akaunting_delete_account
+      tier: destructive
+    - name: akaunting_create_category
+      tier: write
+    - name: akaunting_update_category
+      tier: write
+    - name: akaunting_delete_category
+      tier: destructive
+    - name: akaunting_update_transaction
+      tier: financial
+    - name: akaunting_delete_transaction
+      tier: destructive
+    - name: akaunting_delete_payment
+      tier: destructive
+    - name: akaunting_get_settings
+      tier: read
+    - name: akaunting_update_setting
+      tier: write
+    - name: akaunting_status
+      tier: read

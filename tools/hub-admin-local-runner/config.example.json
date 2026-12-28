@@ -1,0 +1,21 @@
+{
+  "allowed_authors": [
+    "casey"
+  ],
+  "allowed_kinds": [
+    "mention-assistant"
+  ],
+  "max_turns_per_hour": 6,
+  "max_hit_age_minutes": 30,
+  "claude_bin": "/opt/homebrew/bin/claude",
+  "turn_timeout_seconds": 300,
+  "max_budget_usd": 1.0,
+  "mm_base": null,
+  "team": null,
+  "channels": [],
+  "ping_user": "casey",
+  "ping_from": [
+    "carlos-admin"
+  ],
+  "planka": "read_write"
+}

@@ -1,0 +1,37 @@
+{
+  "id": "policy-engine",
+  "name": "Policy engine",
+  "description": "Enterprise meta-harness Phase 1 policy-as-code engine. Ordered DENY/ASK/ALLOW composition with tier stacking and numeric min-merge.",
+  "activation": { "onStartup": true },
+  "contracts": { "tools": ["policy_engine_status"] },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": true,
+        "description": "Master switch for the policy engine. When false, evaluate is a no-op ALLOW."
+      },
+      "adminPolicies": {
+        "type": "array",
+        "default": [],
+        "description": "Hub/IT (Tier-0) declarative policies. Items are policy objects (type + params).",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "specialistRedirects": {
+        "type": "boolean",
+        "default": false,
+        "description": "When true, before_tool_call blocks non-owner calls to claimed exclusive tools with an actionable redirect naming the owning specialist and delegate_to_specialist."
+      },
+      "specialistsPath": {
+        "type": "string",
+        "default": "/home/node/.openclaw/overlay/specialists.local.json5",
+        "description": "Path to the sidecar-managed specialists.local.json5 index."
+      }
+    }
+  }
+}

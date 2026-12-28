@@ -1,0 +1,48 @@
+{{- if and .Values.keycloak.enabled .Values.keycloak.network.enabled }}
+{{- $k := .Values.keycloak }}
+# Ingress to Keycloak under the platform default-deny (axle-platform): the
+# shared edge's load-balancer ranges (HTTPRoute traffic and health checks) and
+# same-namespace callers (realm bootstrap Job, oauth2-proxy). Egress to Cloud
+# SQL is the namespace-wide extraCidrs rule in axle-platform.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-ingress-keycloak
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: keycloak
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $k.podLabels | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- if $k.network.fromSameNamespace }}
+        - podSelector: {}
+        {{- end }}
+        {{- range $k.network.edgeCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $k.containerPort }}
+          protocol: TCP
+        - port: {{ $k.managementContainerPort }}
+          protocol: TCP
+    {{- if include "axle-hub.keycloakTls" . }}
+    {{- /* keycloak.tls (azure, plan unit A9): the in-cluster back-channel on the https port from this namespace and
+         every namespace admitted to the shared edge (split-horizon DNS). */}}
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml $k.network.httpsFromNamespaceLabels | nindent 14 }}
+      ports:
+        - port: {{ $k.httpsContainerPort }}
+          protocol: TCP
+    {{- end }}
+{{- end }}

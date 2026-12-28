@@ -1,0 +1,18 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# Ported from services/mcp/ms-teams/cloudbuild.yaml, which stays for break-glass hand builds.
+# No test block: the Dockerfile's builder stage runs `npm run build && npm test`, so every PR that
+# touches this service runs the whole suite, including src/test/no-chats.test.ts.
+# The context is services/mcp, not this package, so teams_read_attachment can import
+# the mcp-sharepoint document extractor (../../sharepoint/src/document.js) instead of
+# copying it; extraPaths below make every change to that extractor rebuild this image.
+version: 1
+image: mcp-ms-teams
+context: services/mcp
+dockerfile: services/mcp/ms-teams/Dockerfile
+extraPaths:
+  - services/mcp/sharepoint/src/**
+smoke:
+  - name: non-root read-only entrypoint present no test code
+    entrypoint: sh
+    args: ["-c", 'test "$(id -u)" = 1000 && test -f /app/ms-teams/dist/ms-teams/src/server.js && test ! -d /app/ms-teams/dist/ms-teams/src/test && test ! -w /app/ms-teams/dist/ms-teams/src/server.js && node --input-type=module -e "import { accessSync } from \"node:fs\"; accessSync(\"/app/ms-teams/dist/ms-teams/src/server.js\")"']

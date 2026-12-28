@@ -1,0 +1,13 @@
+# Fleet shape for tenant-f. Not a live read and not a secret value.
+# The live Drive connector on 2026-10-01 was the shared-drive reader.
+# This file records the writer baseline flags. The reader account stays the reader.
+# Identifiers, including Drive ids, live in the named secret and are not in this file.
+version: 1
+spoke: tenant-f
+baseline: 1
+secret: int--workspace-grant--tenant-f--CONFIG
+capabilities:
+  driveWrite: true
+  gmailCompose: false
+  gmailRead: false
+  calendarRead: false

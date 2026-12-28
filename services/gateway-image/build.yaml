@@ -1,0 +1,55 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# Ported from services/gateway-image/cloudbuild.yaml, which stays for break-glass hand builds.
+# There is no Cloud Build trigger on main, so a gateway change does not publish until this manifest
+# selects the service. Publish signs with AXLE_COSIGN_KEY (KMS axle/cosign), the same key as the
+# pinned hub digest.
+version: 1
+image: gateway
+context: services/gateway-image
+timeoutMinutes: 45
+buildArgs:
+  NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  OPENCLAW_VERSION: "2026.10.35"
+  MEMPALACE_VERSION: "3.12.0"
+extraPaths:
+  - plugins/policy-engine/**
+  - plugins/user-cron/**
+  - plugins/artifact-outbox/**
+  - plugins/specialist-router/**
+test:
+  image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  dir: .
+  # cloudbuild.yaml stages policy-engine, user-cron, artifact-outbox and specialist-router into the context before docker build. This
+  # mount is the repo, so the copy lands on the runner and the following docker build sees it. The
+  # failover unit test stays in ci.yml: this image has no python3, and the patch script is python.
+  run: |
+    set -e
+    mkdir -p services/gateway-image/plugins-builtin
+    for id in policy-engine user-cron artifact-outbox specialist-router; do
+      rm -rf "services/gateway-image/plugins-builtin/${id}"
+      cp -a "plugins/${id}" "services/gateway-image/plugins-builtin/${id}"
+      rm -rf "services/gateway-image/plugins-builtin/${id}/test"
+      test -f "services/gateway-image/plugins-builtin/${id}/dist/index.js"
+    done
+smoke:
+  - name: xai usage failover marker
+    entrypoint: sh
+    args:
+      - -c
+      - |
+        set -e
+        test "$(id -u)" = 1000
+        grep -F '/* axle xai-usage-failover */' /opt/openclaw/lib/node_modules/openclaw/dist/extensions/xai/index.js
+        grep -F 'axle xai-usage-failover' /opt/openclaw/lib/node_modules/openclaw/dist/assistant-message-failures-*.mjs
+        grep -F 'axle session-pin-fallback' /opt/openclaw/lib/node_modules/openclaw/dist/agent-scope-*.mjs
+        grep -F 'axle session-pin-fallback' /opt/openclaw/lib/node_modules/openclaw/dist/embedded-agent-*.mjs
+        grep -F 'axle session-pin-fallback' /opt/openclaw/lib/node_modules/openclaw/dist/model-fallback-runner-*.mjs
+        grep -F 'axle session-pin-fallback' /opt/openclaw/lib/node_modules/openclaw/dist/model-fallback-attempt-*.mjs
+        grep -F 'axle model-probe-serving-attribution' /opt/openclaw/lib/node_modules/openclaw/dist/embedded-agent-*.mjs
+        grep -F 'callKind: "compaction"' /opt/openclaw/lib/node_modules/openclaw/dist/compact-*.mjs
+        grep -F 'axle durable async peer admission' /opt/openclaw/lib/node_modules/openclaw/dist/sessions-spawn-tool-*.mjs
+        grep -F 'axle durable async peer drain' /opt/openclaw/lib/node_modules/openclaw/dist/server-restart-sentinel-*.mjs
+        test -f /opt/openclaw/lib/node_modules/openclaw/dist/axle-async-session-reply.mjs
+        grep -F 'axle async reply receipt retention' /opt/openclaw/lib/node_modules/openclaw/dist/server-instance-runtime-*.mjs
+        openclaw --version | grep -F 2026.10.35

@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "description": "Canonical model subscription provider registry shared across sidecar, control-api, Pulse, and charts/axle-spoke. Copies at services/control-api/src/schemas/model-providers.v1.json, services/sidecar/src/model-providers.v1.json, and services/pulse/lib/model-providers.v1.json must stay byte-identical (verified by tools/ci/check-model-providers.mjs and unit tests).",
+  "gatewayFailoverOrder": ["xai", "openai"],
+  "assistantFailoverOrder": ["cursor", "claude", "codex", "antigravity"],
+  "providers": [
+    {
+      "id": "xai",
+      "displayName": "xAI (Grok)",
+      "gateway": {
+        "showOnModelsPage": true,
+        "supported": true,
+        "family": "xai",
+        "label": "SuperGrok (xAI)",
+        "shortName": "xAI",
+        "spokeName": "SuperGrok",
+        "pluginId": "xai",
+        "authChoice": "xai/xai-oauth",
+        "defaultModelKey": "xaiModel",
+        "defaultModel": "xai/grok-4.7",
+        "verificationHosts": ["x.ai"],
+        "egressClass": "xai-subscription",
+        "egressApex": ["x.ai"],
+        "probeHosts": ["accounts.x.ai", "api.x.ai"],
+        "aliases": ["xai"],
+        "unavailableReason": null
+      },
+      "assistant": {
+        "showOnModelsPage": true,
+        "supported": false,
+        "unavailableReason": "No xAI subscription CLI harness is wired on the Hub Admin VM yet. Use xAI (SuperGrok) on OpenClaw gateways or as an independent cloud repo maintainer."
+      },
+      "maintainer": {
+        "supported": true
+      }
+    },
+    {
+      "id": "openai",
+      "displayName": "OpenAI (ChatGPT / Codex)",
+      "gateway": {
+        "showOnModelsPage": true,
+        "supported": true,
+        "family": "openai",
+        "label": "ChatGPT (OpenAI)",
+        "shortName": "OpenAI",
+        "spokeName": "ChatGPT",
+        "pluginId": "openai",
+        "authChoice": "openai/openai-device-code",
+        "defaultModelKey": "openaiModel",
+        "defaultModel": "openai/gpt-5.6-sol",
+        "verificationHosts": ["openai.com", "chatgpt.com"],
+        "egressClass": "openai-subscription",
+        "egressApex": ["openai.com", "chatgpt.com"],
+        "probeHosts": ["auth.openai.com", "chatgpt.com"],
+        "aliases": ["openai", "openai-codex", "codex"],
+        "unavailableReason": null
+      },
+      "assistant": {
+        "showOnModelsPage": true,
+        "supported": true,
+        "providerId": "codex",
+        "kind": "openai",
+        "label": "OpenAI Codex",
+        "authChoice": "openai/openai-device-code",
+        "verificationHosts": ["openai.com", "chatgpt.com"],
+        "aliases": ["codex", "openai", "openai-codex"],
+        "unavailableReason": null
+      },
+      "maintainer": {
+        "supported": true
+      }
+    },
+    {
+      "id": "anthropic",
+      "displayName": "Anthropic (Claude)",
+      "gateway": {
+        "showOnModelsPage": true,
+        "supported": false,
+        "family": "anthropic",
+        "label": "Anthropic (Claude)",
+        "shortName": "Claude",
+        "unavailableReason": "Not available on OpenClaw gateways. Anthropic's terms prohibit subscription credentials in third-party software, and the gateway's Anthropic plugin has no subscription OAuth. Claude Code can be used as a Hub Admin Assistant (HAA) or repo maintainer; Claude models remain available via API key or LiteLLM."
+      },
+      "assistant": {
+        "showOnModelsPage": true,
+        "supported": true,
+        "providerId": "claude",
+        "kind": "claude",
+        "label": "Claude Code",
+        "authChoice": "claude/claude-code-oauth",
+        "verificationHosts": ["claude.ai", "claude.com", "anthropic.com"],
+        "aliases": ["claude", "claude-code", "anthropic"],
+        "unavailableReason": null
+      },
+      "maintainer": {
+        "supported": true
+      }
+    },
+    {
+      "id": "google",
+      "displayName": "Google (Gemini / Antigravity)",
+      "gateway": {
+        "showOnModelsPage": true,
+        "supported": false,
+        "family": "google",
+        "label": "Google (Gemini / Antigravity)",
+        "shortName": "Google",
+        "unavailableReason": "Not available on OpenClaw gateways. Google Antigravity's terms (§6(a)) prohibit using its OAuth tokens in third-party software, and the gateway's Google plugin has no Antigravity OAuth. Antigravity can be used as a Hub Admin Assistant (HAA) or repo maintainer; Gemini models remain available via API key or LiteLLM."
+      },
+      "assistant": {
+        "showOnModelsPage": true,
+        "supported": true,
+        "providerId": "antigravity",
+        "kind": "antigravity",
+        "label": "Google Antigravity",
+        "authChoice": "antigravity/antigravity-oauth",
+        "verificationHosts": ["accounts.google.com"],
+        "aliases": ["antigravity", "agy", "google-antigravity"],
+        "unavailableReason": null
+      },
+      "maintainer": {
+        "supported": true
+      }
+    },
+    {
+      "id": "cursor",
+      "displayName": "Cursor Agent",
+      "gateway": {
+        "showOnModelsPage": false,
+        "supported": false,
+        "unavailableReason": "Cursor Agent is a Hub Admin Assistant / coding harness, not an OpenClaw gateway model provider."
+      },
+      "assistant": {
+        "showOnModelsPage": true,
+        "supported": true,
+        "providerId": "cursor",
+        "kind": "cursor",
+        "label": "Cursor Agent",
+        "authChoice": "cursor/cursor-browser-link",
+        "verificationHosts": ["cursor.com"],
+        "aliases": ["cursor", "cursor-agent"],
+        "unavailableReason": null
+      },
+      "maintainer": {
+        "supported": true
+      }
+    }
+  ]
+}

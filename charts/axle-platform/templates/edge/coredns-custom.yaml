@@ -1,0 +1,25 @@
+{{- $sh := .Values.edge.splitHorizon }}
+{{- if and (eq (.Values.cloud.provider | default "gcp") "azure") $sh.hosts }}
+# Split-horizon DNS on AKS (plan unit A9): each public hostname below resolves to the in-cluster Service named next to
+# it, for every pod in the cluster. Keycloak serves a certificate for its public name on that Service (axle-hub
+# keycloak.tls), so OIDC clients keep their public issuer URL while the back-channel stays inside the cluster. AKS
+# merges *.override keys of this ConfigMap into the cluster's server block; restart CoreDNS after a change
+# (docs/runbooks/azure-foundation.md "Keycloak").
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $sh.configMapName }}
+  namespace: {{ $sh.configMapNamespace }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+    axle.dev/component: edge
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+data:
+  axle-split-horizon.override: |
+    {{- range $sh.hosts }}
+    {{- if not (regexMatch "^([a-z0-9]([-a-z0-9]*[a-z0-9])?\\.)+[a-z]{2,63}$" (toString .name)) }}{{ fail (printf "edge.splitHorizon.hosts: name %q is not a hostname" .name) }}{{ end }}
+    {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.svc\\.cluster\\.local$" (toString .target)) }}{{ fail (printf "edge.splitHorizon.hosts: target %q must be <service>.<namespace>.svc.cluster.local" .target) }}{{ end }}
+    rewrite stop name exact {{ .name }} {{ .target }}
+    {{- end }}
+{{- end }}

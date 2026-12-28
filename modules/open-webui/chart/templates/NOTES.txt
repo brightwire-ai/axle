@@ -1,0 +1,13 @@
+module-open-webui {{ .Chart.Version }} for tenant {{ include "module.slug" . }} ({{ include "module.profile" . }})
+  state     : {{ include "module.state" . }}
+  hostname  : {{ include "module.hostname" . | default "(none)" }}
+  database  : {{ include "module.dbName" . }}@{{ .Values.database.host | default "(database.host unset)" }}
+  sso       : {{ ternary (include "module.issuer" .) "disabled" .Values.sso.enabled }} client {{ .Values.sso.clientId }}
+  models    : {{ .Values.platform.llmProxy.url }}/v1 with tenant key {{ .Values.openWebui.llmKeyKey }}
+  backups   : gs://{{ include "module.backupBucket" . | default "(no bucket)" }}/{{ include "module.backupPrefix" . }}
+{{- if not (or .Values.network.database.cidrs .Values.network.cloudSql.cidrs) }}
+WARNING: network.database.cidrs (or network.cloudSql.cidrs) is empty; the spoke chart renders no database egress allow and this module cannot reach its database.
+{{- end }}
+{{- if eq (include "module.state" .) "uninstall" }}
+Data retained until {{ .Values.module.retainDataUntil }}; deletion is a platform Job (not implemented).
+{{- end }}

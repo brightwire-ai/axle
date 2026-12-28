@@ -1,0 +1,18 @@
+---
+/** Button: primary (accent fill) | secondary (outline) | ghost (on dark). */
+interface Props { variant?: 'primary' | 'secondary' | 'ghost'; size?: 'md' | 'lg'; href?: string; type?: 'button' | 'submit'; class?: string }
+const { variant = 'primary', size = 'md', href, type = 'button', class: className = '' } = Astro.props;
+const Tag = href ? 'a' : 'button';
+---
+<Tag class={`btn btn--${variant} btn--${size} ${className}`} href={href} type={href ? undefined : type}><slot /></Tag>
+<style>
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2xs); font-family: var(--font-sans); font-weight: var(--fw-semibold); text-decoration: none; border: none; cursor: pointer; border-radius: var(--radius-md); transition: all var(--transition-base); white-space: nowrap; letter-spacing: var(--ls-tight); }
+  .btn--md { padding: 0.625rem 1.25rem; font-size: var(--text-body-sm); }
+  .btn--lg { padding: 0.875rem 1.75rem; font-size: var(--text-body); }
+  .btn--primary { background: var(--brand-accent); color: var(--brand-primary-dark); }
+  .btn--primary:hover { background: var(--brand-accent-dark); color: var(--brand-white); transform: translateY(-1px); box-shadow: var(--shadow-md); }
+  .btn--secondary { background: transparent; color: var(--brand-primary); border: 1.5px solid var(--brand-border-strong); }
+  .btn--secondary:hover { border-color: var(--brand-primary); background: var(--brand-primary-light); }
+  .btn--ghost { background: transparent; color: var(--brand-white); border: 1.5px solid rgba(255, 255, 255, 0.35); }
+  .btn--ghost:hover { border-color: var(--brand-accent); color: var(--brand-accent); }
+</style>

@@ -1,0 +1,87 @@
+# Hub values (fixture for the module-optin site fleet PR golden; shape of your-org-fleet hub/values.yaml).
+domain: axle.example.test
+controlApi:
+  fleet:
+    enabled: true
+  # Tenant-user site-publish (runbook site-module.md 4a).
+  sitePublish:
+    other:
+      publishers:
+        - identity: owner@other.example
+      dailyLimit: 10
+    # acme: first publisher from module-optin site request 0f1e2d3c (verified tenant-realm ID token (Pulse sign-in)).
+    acme:
+      publishers:
+        - identity: pat@acme.example
+          keycloakSub: 5a8e2c1d-0000-4000-8000-000000000001
+      dailyLimit: 10
+      pulse:
+        issuer: https://auth.axle.example.test/realms/client-acme
+        clientId: pulse
+        maxAuthAgeMinutes: 10
+  reviewer:
+    enabled: true
+runners:
+  # Spoke wiki: each tenant's own token may brief runners against its own content repository.
+  tenantContentRepos:
+    other: example-org/other-content
+    listed:
+      - repo: example-org/listed-content
+        paths: ["wiki/**", "site/**"]
+    acme: example-org/acme-content
+  tenantPaths:
+    - "wiki/**"
+    - "site/**"
+  tenantOps:
+    - write
+  # Hub personas may brief this content repo (runners.hubPolicyDefaults). Tenant paths above are unchanged.
+  allowedRepos:
+    - example-org/acme-content
+  repoPolicies:
+    example-org/acme-content:
+      paths: ["**", ".github/workflows/**"]
+      ops: [write, replace, append-line]
+      principals: [human, hub-agent, hub]
+      draft: true
+      requireSources: true
+gcp:
+  projectId: example-project
+  cluster:
+    name: axle
+keycloak:
+  hostname: auth.axle.example.test
+  realmBootstrap:
+    enabled: true
+    tenantRealms:
+      - slug: other
+        clients:
+          - clientId: pulse
+            redirectUris:
+              - https://other-pulse.axle.example.test/*
+      # Acme (fixture tenant without a website).
+      - slug: acme
+        displayName: Acme Energy
+        clients:
+          - clientId: pulse
+            redirectUris:
+              - https://acme-pulse.axle.example.test/*
+            webOrigins:
+              - https://acme-pulse.axle.example.test
+          - clientId: planka
+            redirectUris:
+              - https://acme-boards.axle.example.test/oidc-callback
+          # Site module (axle modules/site): oauth2-proxy gate in front of the dev target (request 0f1e2d3c).
+          - clientId: site
+            redirectUris:
+              - https://site-dev.acme.axle.example.test/oauth2/callback
+            webOrigins:
+              - https://site-dev.acme.axle.example.test
+      # Next tenant (its comment must stay with it).
+      - slug: third
+        clients:
+          - clientId: pulse
+            redirectUris:
+              - https://third-pulse.axle.example.test/*
+
+governedGateway:
+  enabled: true

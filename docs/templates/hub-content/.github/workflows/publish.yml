@@ -1,0 +1,163 @@
+# hub-content publish (axle docs/plan/hub-pulse-plan.md 4.4; card HP05). Adapted from the tenant
+# <slug>-content workflow with slug `hub`: same gitleaks and schema gates, publishing to the hub buckets.
+# Copy of axle docs/templates/hub-content/.github/workflows/publish.yml; edit it there first.
+#
+# HUMAN SETUP (before the first merge to main; see the README "Human steps"):
+#   - repo your-org/content-repo (private), branch protection on main: required checks
+#     `secrets (gitleaks)` and `schema validation`, one approving review, no self-merge (human merge).
+#   - Workload Identity: the github-actions pool admits this repository through
+#     roles/iam.workloadIdentityUser on content-publisher@ for attribute.repository your-org/content-repo
+# (axle terraform content_publisher_extra_repositories, applied with an earlier change) and content-publisher@
+#     holds objectAdmin on both hub buckets (content_publisher_extra_buckets). Verify the binding exists
+#     before relying on the publish job; the two values marked WIF below must match it.
+#   - Azure hub (axle plan unit A3) instead of the Workload Identity step: repository variable
+#     AXLE_CLOUD_PROVIDER=azure selects the azure steps below; AZURE_CONTENT_PUBLISHER_CLIENT_ID,
+#     AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID are the Terraform identities module's content-publisher identity
+#     (output identity_client_ids["content-publisher"]), with this repository in content_publisher_repositories
+#     and its OIDC subject template set to the `repo` claim (modules/identities/README.md). DASHBOARDS_BUCKET is
+#     then the object URL az://<account>/dashboards. Optional AZURE_PUBLISH_RUNNER routes the publish job onto a
+#     VNet-attached runner (docs/runbooks/azure-publish-runner.md) while keeping secrets/validate on ubuntu-latest.
+#     Without AXLE_CLOUD_PROVIDER=azure nothing below changes for GCP.
+name: content
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  id-token: write
+env:
+  PROJECT_ID: example-project-b
+  SLUG: hub
+  DASHBOARDS_BUCKET: example-project-b-hub-dashboards
+  # Written by the hub dataset producers (fleet hub/pulse-values.yaml datasets.producers), never by this
+  # workflow; named here so reviewers see both buckets the publisher identity can reach.
+  DATASETS_BUCKET: example-project-b-hub-datasets
+  AXLE_SCHEMAS: https://raw.githubusercontent.com/brightwire-ai/axle/main/schemas
+jobs:
+  secrets:
+    name: secrets (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: gitleaks (full history)
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 \
+            detect --source /repo --config /repo/.gitleaks.toml --redact --verbose --exit-code 1
+  validate:
+    name: schema validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch the published Axle schemas
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/schemas
+          for s in pulse-dashboard.v1 pulse-dashboard.v2 pulse-dataset.v1; do
+            curl -fsSL "$AXLE_SCHEMAS/$s.json" -o "/tmp/schemas/$s.json" || cp "schemas/$s.json" "/tmp/schemas/$s.json"
+          done
+      - name: validate dashboards and dataset manifests
+        run: |
+          set -euo pipefail
+          npm init -y >/dev/null && npm install --no-audit --no-fund ajv@8 ajv-formats@3 >/dev/null
+          node - <<'JS'
+          const Ajv = require('ajv/dist/2020'); const addFormats = require('ajv-formats');
+          const fs = require('fs'); const path = require('path');
+          const ajv = new Ajv({ allErrors: true, strict: false, allowUnionTypes: true }); addFormats(ajv);
+          const load = (s) => ajv.compile(JSON.parse(fs.readFileSync(`/tmp/schemas/${s}.json`, 'utf8')));
+          const validators = { 'pulse.dashboard.v1': load('pulse-dashboard.v1'), 'pulse.dashboard.v2': load('pulse-dashboard.v2') };
+          const datasetSchema = load('pulse-dataset.v1');
+          const walk = (d) => fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]) : [];
+          const blocks = (bs) => (bs || []).flatMap((b) => [b, ...blocks(b.blocks)]);
+          let failed = 0; const ids = new Set();
+          const err = (f, m) => { failed++; console.error(`::error file=${f}::${m}`); };
+          // dashboards/shared/<section>/<id>.json: the path is the bucket key, so it must agree with the document.
+          for (const f of walk('dashboards').filter((n) => n.endsWith('.json'))) {
+            const doc = JSON.parse(fs.readFileSync(f, 'utf8'));
+            const validate = validators[doc.schema];
+            if (!validate) { err(f, `unknown schema ${JSON.stringify(doc.schema)}`); continue; }
+            if (!validate(doc)) { err(f, ajv.errorsText(validate.errors, { separator: '; ' })); continue; }
+            if (doc.visibility !== 'shared') err(f, 'content repo dashboards must be visibility=shared');
+            const key = `${doc.section}/${doc.id}`;
+            if (f !== `dashboards/shared/${key}.json`) err(f, `must live at dashboards/shared/${key}.json`);
+            if (ids.has(key)) err(f, `duplicate ${key}`); ids.add(key);
+            if (doc.schema === 'pulse.dashboard.v2') for (const b of blocks(doc.blocks)) if (b.type === 'vega') err(f, `block ${b.id}: hub documents render natively (no vega fallback)`);
+            console.log(`ok ${f} -> dashboards/shared/${key}.json`);
+          }
+          // Optional manifests under datasets/<name>/manifest.json (reference copies; producers publish the live ones).
+          for (const f of walk('datasets').filter((n) => n.endsWith('manifest.json'))) {
+            const m = JSON.parse(fs.readFileSync(f, 'utf8'));
+            if (!datasetSchema(m)) err(f, ajv.errorsText(datasetSchema.errors, { separator: '; ' }));
+            else if (m.publicSafe !== false) err(f, 'hub datasets are never publicSafe');
+            else console.log(`ok ${f}`);
+          }
+          if (fs.existsSync('brand/brand.json')) {
+            const brand = JSON.parse(fs.readFileSync('brand/brand.json', 'utf8'));
+            for (const [k, v] of Object.entries(brand.colors || {})) if (!/^#[0-9a-fA-F]{6}$/.test(v)) err('brand/brand.json', `colors.${k} is not a 6-digit hex`);
+          }
+          if (failed) process.exit(1);
+          JS
+      - name: structure (content only)
+        run: |
+          set -euo pipefail
+          if git ls-files | grep -E '\.(ts|js|mjs|py|go|sh|rb|rs|java)$|(^|/)Dockerfile|\.(parquet|csv)$'; then
+            echo "::error::hub-content holds documents and manifests only (no code, no data objects)"; exit 1; fi
+          if git ls-files -z | xargs -0 grep -lE '^(apiVersion|kind):' 2>/dev/null | grep -v '^\.github/'; then
+            echo "::error::Kubernetes manifests belong in your-org-fleet (hub/pulse-values.yaml), not here"; exit 1; fi
+          echo "structure ok"
+  publish:
+    name: publish to hub buckets
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [secrets, validate]
+    runs-on: ${{ vars.AZURE_PUBLISH_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      # GitHub OIDC -> Workload Identity Federation (pool github-actions, provider github-oidc). The federated
+      # identity of THIS repository impersonates content-publisher@ (objectAdmin on the hub dashboards and
+      # datasets buckets). Both values are the platform's, the same as the tenant content repos.
+      - uses: google-github-actions/auth@v2
+        if: vars.AXLE_CLOUD_PROVIDER != 'azure'
+        with:
+          workload_identity_provider: projects/1051538150892/locations/global/workloadIdentityPools/github-actions/providers/github-oidc  # WIF: provider (human-created, terraform identities module)
+          service_account: content-publisher@example-project-b.iam.gserviceaccount.com  # WIF: needs roles/iam.workloadIdentityUser for attribute.repository/your-org/content-repo
+      - uses: google-github-actions/setup-gcloud@v2
+        if: vars.AXLE_CLOUD_PROVIDER != 'azure'
+      - name: publish brand kit
+        if: vars.AXLE_CLOUD_PROVIDER != 'azure'
+        run: |
+          set -euo pipefail
+          [ -f brand/brand.json ] || { echo "no brand/ (hub uses the framework default)"; exit 0; }
+          gcloud storage rsync brand "gs://$DASHBOARDS_BUCKET/brand" --delete-unmatched-destination-objects --exclude 'README\.md'
+      - name: publish dashboards
+        if: vars.AXLE_CLOUD_PROVIDER != 'azure'
+        run: |
+          set -euo pipefail
+          find dashboards -name '*.json' -print0 | while IFS= read -r -d '' f; do
+            section=$(jq -r .section "$f"); id=$(jq -r .id "$f")
+            gcloud storage cp "$f" "gs://$DASHBOARDS_BUCKET/dashboards/shared/$section/$id.json" --content-type=application/json
+          done
+      # Azure hub (plan unit A3): GitHub OIDC -> Entra federated credential on the content-publisher identity
+      # (Storage Blob Data Contributor on the hub dashboards and docs containers). Repository variables, no secret.
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        if: vars.AXLE_CLOUD_PROVIDER == 'azure'
+        with:
+          client-id: ${{ vars.AZURE_CONTENT_PUBLISHER_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: publish brand kit (azure)
+        if: vars.AXLE_CLOUD_PROVIDER == 'azure'
+        run: |
+          set -euo pipefail
+          [ -f brand/brand.json ] || { echo "no brand/ (hub uses the framework default)"; exit 0; }
+          acct=${DASHBOARDS_BUCKET#az://}; cont=${acct#*/}; acct=${acct%%/*}; cont=${cont%%/*}
+          az storage blob sync --auth-mode login --account-name "$acct" --container "$cont" --source brand --destination brand --delete-destination true --exclude-path README.md --only-show-errors
+      - name: publish dashboards (azure)
+        if: vars.AXLE_CLOUD_PROVIDER == 'azure'
+        run: |
+          set -euo pipefail
+          acct=${DASHBOARDS_BUCKET#az://}; cont=${acct#*/}; acct=${acct%%/*}; cont=${cont%%/*}
+          find dashboards -name '*.json' -print0 | while IFS= read -r -d '' f; do
+            section=$(jq -r .section "$f"); id=$(jq -r .id "$f")
+            az storage blob upload --auth-mode login --account-name "$acct" --container-name "$cont" --name "dashboards/shared/$section/$id.json" --file "$f" --content-type application/json --overwrite --only-show-errors
+          done

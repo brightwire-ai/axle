@@ -1,0 +1,15 @@
+# gitleaks configuration of the fleet repository: the default rules, plus allowlists for what a fleet legitimately
+# carries. Nothing here is ever a credential; credentials live in Key Vault.
+title = "axle fleet"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "fleet placeholders, digests and Entra / Azure object ids"
+regexes = [
+  # image digests and OCI references by digest
+  '''sha256:[0-9a-f]{64}''',
+  # Entra and Azure GUIDs (client ids, tenant ids, object ids, subscription ids): identifiers, not secrets
+  '''[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}''',
+]

@@ -1,0 +1,19 @@
+{{- if and .Values.chat.enabled .Values.chat.database.sslCa }}
+{{- $db := .Values.chat.database }}
+# Chat database CA bundle (public certificates, plan unit A5). The DSN in the hub chat DB Secret carries
+# sslrootcert=<chat.database.sslRootCertPath>; the fleet mounts this ConfigMap into the upstream
+# Mattermost server at that directory. The chat data hooks mount it themselves (PGSSLROOTCERT).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $db.caConfigMap }}
+  namespace: {{ .Values.chat.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ .Values.chat.secretComponent }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+data:
+  ca.crt: |
+    {{- $db.sslCa | nindent 4 }}
+{{- end }}

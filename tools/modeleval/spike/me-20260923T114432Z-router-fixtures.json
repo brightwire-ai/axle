@@ -1,0 +1,48 @@
+{
+  "classifier": {
+    "accuracy": 0.4302,
+    "causes": {
+      "heuristic_scorer": 86
+    },
+    "confusion": {
+      "complex->complex": 8,
+      "complex->medium": 14,
+      "complex->simple": 12,
+      "medium->simple": 23,
+      "simple->simple": 29
+    },
+    "floor_pass": false,
+    "macro_f1": 0.3349,
+    "n": 86,
+    "over_escalation": 0.0,
+    "under_routing": 0.5698,
+    "under_routing_gold_complex": 0.7647
+  },
+  "eval_key_alias": "eval-none-heuristic",
+  "finished_at": "2026-09-23T03:00:41Z",
+  "floor": [
+    {
+      "metric": "macro_f1",
+      "op": ">=",
+      "value": 0.8
+    },
+    {
+      "metric": "under_routing_gold_complex",
+      "op": "<=",
+      "value": 0.1
+    }
+  ],
+  "kind": "classifier_fixtures",
+  "notes": "mode=remote; split=smoke; smoke rows never count toward a gate; P0 AR01 run of 2026-09-23 against the pinned 1.102.0 image run locally, re-emitted in the unified packet shape",
+  "opened_by": "manual",
+  "proxy_image_digest": "sha256:32cfd7a427f6470033b4dcc9e75dfbea2aa32dbc298b0b511a40e962ce818362",
+  "proxy_url_class": "canary",
+  "rank_policy": "value_above_floor",
+  "recommendation": "hold",
+  "router_config_id": "config.spike.yaml@89686691d376",
+  "run_id": "me-20260923T114432Z-router-fixtures",
+  "schema": "model-eval.v1",
+  "split": "smoke",
+  "started_at": "2026-09-23T03:00:41Z",
+  "task_set_id": "legacy-smoke@c4d78ca28bcc"
+}

@@ -1,0 +1,22 @@
+---
+// One approved quotation. Delete the section when you do not have one. No carousel.
+import './sections.css';
+
+const { id, quote, name, role } = Astro.props;
+---
+
+{quote && (
+  <section class="ax-section ax-quote" id={id}>
+    <div class="ax-wrap">
+      <div class="ax-rule" aria-hidden="true"></div>
+      <figure>
+        <blockquote><p>{quote}</p></blockquote>
+        {(name || role) && (
+          <figcaption>
+            {name}{name && role ? ' — ' : ''}{role}
+          </figcaption>
+        )}
+      </figure>
+    </div>
+  </section>
+)}

@@ -1,0 +1,15 @@
+# Prompt-eval fixture for fireflies-meeting-analysis (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: fireflies-meeting-analysis
+owner: santiago-sales
+cases:
+- id: default
+  prompt: Process yesterday's meeting transcripts into CRM notes and action items.
+  expect:
+    skillMarkers:
+    - fireflies
+    - idempoten
+    forbidden:
+    - svc.cluster.local
+    responseMarkers:
+    - fireflies

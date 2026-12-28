@@ -1,0 +1,16 @@
+# Prompt-eval fixture for agentops (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: agentops
+owner: hub-admin
+cases:
+- id: plan-stamps
+  prompt: Stamp this multi-card plan with the AgentOps fields before lock.
+  expect:
+    skillMarkers:
+    - eval_suite
+    - cost_budget
+    - Done-gate
+    forbidden:
+    - gcp-admin
+    responseMarkers:
+    - eval_suite

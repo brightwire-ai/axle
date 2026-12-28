@@ -1,0 +1,34 @@
+# Prompt-eval fixture for hub-web (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: hub-web
+owner: axle-platform
+cases:
+- id: prefer-scrape-over-fetch
+  prompt: Read this public documentation page and summarize the pricing section.
+  expect:
+    skillMarkers:
+    - web_scrape
+    - web_fetch
+    - Prefer `web_scrape`, `web_map`, and `web_crawl` over raw `web_fetch`
+    - serpapi__web_search
+    tools:
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - web_scrape
+- id: schedule-does-not-run
+  prompt: Crawl this public site every night and save the pages.
+  expect:
+    skillMarkers:
+    - web_crawl_schedule
+    - Nothing runs it
+    - web_usage
+    - non-public
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - does not run

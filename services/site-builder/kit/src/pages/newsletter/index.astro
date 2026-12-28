@@ -1,0 +1,34 @@
+---
+import { getCollection } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Section from '../../components/Section.astro';
+import { site, isPublished, fmtDate, target } from '../../lib/site';
+const issues = (await getCollection('newsletter', ({ data }) => isPublished(data))).sort((a, b) => b.data.issueDate.getTime() - a.data.issueDate.getTime());
+---
+<BaseLayout title={site.newsletter.title} description={site.newsletter.description} activeNav="/newsletter/" canonicalPath="/newsletter/">
+  <Section tone="light">
+    <h1 class="nl__title">{site.newsletter.title}</h1>
+    {site.newsletter.description && <p class="nl__desc">{site.newsletter.description}</p>}
+    {issues.length === 0 && <p>No issues yet.</p>}
+    <ul class="issues">
+      {issues.map((i) => (
+        <li class="issue">
+          <p class="issue__meta"><time datetime={i.data.issueDate.toISOString()}>{fmtDate(i.data.issueDate)}</time>{i.data.issueNumber != null && <> · Issue #{i.data.issueNumber}</>}</p>
+          <h2 class="issue__title"><a href={`/newsletter/${i.id}/`}>{i.data.title}</a></h2>
+          {i.data.description && <p class="issue__desc">{i.data.description}</p>}
+          {target === 'dev' && <p class="issue__email"><a href={`/email/${i.id}/`}>Email preview</a> (dev only)</p>}
+        </li>
+      ))}
+    </ul>
+  </Section>
+</BaseLayout>
+<style>
+  .nl__title { font-size: var(--text-h1); margin: 0 0 var(--space-sm); }
+  .nl__desc { color: var(--brand-text-secondary); margin: 0 0 var(--space-lg); }
+  .issues { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-lg); }
+  .issue { background: var(--brand-white); border: 1px solid var(--brand-border); border-radius: var(--radius-lg); padding: var(--space-lg); }
+  .issue__meta { font-size: var(--text-caption); color: var(--brand-muted); margin: 0 0 var(--space-2xs); }
+  .issue__title { font-size: var(--text-h3); margin: 0 0 var(--space-xs); }
+  .issue__desc { color: var(--brand-text-secondary); margin: 0; }
+  .issue__email { font-size: var(--text-caption); margin: var(--space-xs) 0 0; }
+</style>

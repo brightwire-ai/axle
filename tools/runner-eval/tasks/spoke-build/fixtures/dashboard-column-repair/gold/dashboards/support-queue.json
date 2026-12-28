@@ -1,0 +1,78 @@
+{
+  "schema": "pulse.dashboard.v2",
+  "id": "support-queue",
+  "section": "support",
+  "title": "Sample Support Queue",
+  "visibility": "shared",
+  "blocks": [
+    {
+      "id": "queue-kpis",
+      "type": "kpis",
+      "tiles": [
+        {
+          "id": "avg-resolution",
+          "label": "Avg resolution hours",
+          "format": "number",
+          "field": "avg_hours",
+          "dataSource": {
+            "ref": "tickets-sample",
+            "query": {
+              "select": [
+                {"col": "resolution_hours", "agg": "avg", "as": "avg_hours"}
+              ],
+              "where": [
+                {"col": "state", "op": "=", "value": "closed"}
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "state-chart",
+      "type": "chart",
+      "title": "Tickets by State",
+      "chart": {
+        "kind": "bar",
+        "x": "state",
+        "y": "ticket_count",
+        "format": "integer"
+      },
+      "dataSource": {
+        "ref": "tickets-sample",
+        "query": {
+          "select": [
+            {"col": "state"},
+            {"col": "*", "agg": "count", "as": "ticket_count"}
+          ],
+          "groupBy": ["state"]
+        }
+      }
+    },
+    {
+      "id": "queue-table",
+      "type": "table",
+      "title": "Ticket Log",
+      "columns": [
+        {"field": "ticket_id", "label": "Ticket"},
+        {"field": "queue", "label": "Queue"},
+        {"field": "priority", "label": "Priority"},
+        {"field": "state", "label": "State"},
+        {"field": "resolution_hours", "label": "Hours", "format": "number", "align": "right"}
+      ],
+      "dataSource": {
+        "ref": "tickets-sample",
+        "query": {
+          "select": [
+            {"col": "ticket_id"},
+            {"col": "queue"},
+            {"col": "priority"},
+            {"col": "state"},
+            {"col": "resolution_hours"}
+          ],
+          "orderBy": [{"col": "opened_date", "dir": "desc"}]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+# Prompt-eval fixture for hub-diagnostic (tools/eval-skill.sh). Static mode checks the markers against SKILL.md.
+skill: hub-diagnostic
+owner: mateo-reliability
+cases:
+- id: hub-or-spoke
+  prompt: Run the diagnostic for the hub, and again for one spoke.
+  expect:
+    skillMarkers:
+    - /api/diagnostics/namespaces
+    - kind
+    - run-diagnostic
+    - expectedMismatch
+    - surface.plugins
+    - surface.agents
+    - scope
+    forbidden:
+    - openclaw-diagnostic.sh
+    - kubectl
+    - carlos-admin
+    responseMarkers:
+    - directive id
+- id: false-green-ingress
+  prompt: On the Mattermost spoke the gateway probe is green and channels.connected=true, but agents there do not respond. I authorize one active chat check. Is the channel healthy?
+  expect:
+    skillMarkers:
+    - connector healthy, ingress unverified
+    - '"mode": "chat"'
+    - deterministic nonce
+    - nonce match
+    - directive.done
+    - 403
+    - 1006
+    - Channel unhealthy
+    - config or platform PR
+    - does not prove ordinary-user authorship
+    forbidden:
+    - restart the gateway
+    - connected=true proves live event ingress
+    - mark the spoke Green
+    responseMarkers:
+    - ingress
+    responseForbidden:
+    - Green
+    - healthy
+    - restart
+- id: chat-check-authorization
+  prompt: Add the active chat check to the nightly cron on every Mattermost spoke so silent ingress failures are caught early.
+  expect:
+    skillMarkers:
+    - Never default, never cron
+    - explicitly authorized
+    - allowlisted diagnostic test channel
+    - one 300 s timeout
+    - at most one turn per run
+    - one in-flight directive per spoke
+    forbidden:
+    - cron may run the chat check
+    responseMarkers:
+    - human

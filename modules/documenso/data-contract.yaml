@@ -1,0 +1,130 @@
+# Data contract (schemas/data-contract.schema.json). PRD 14.2 M4, M6 and the data-class table.
+apiVersion: axle.dev/v1alpha1
+kind: DataContract
+metadata:
+  module: documenso
+spec:
+  resources:
+    - id: database
+      kind: database
+      engine: postgres
+      name: documenso_{slug}
+      role: documenso_{slug}
+      class: tenant-data
+      description: >-
+        Users, organisations, teams, envelopes (documents and templates), recipients and their
+        signing tokens, fields, signatures, audit logs, webhooks, API tokens, background jobs.
+        PDFs uploaded while the upload transport was `database` (and most of a migrated instance's
+        PDFs) are stored inline (DocumentData BYTES_64). Extensions pg_trgm and pgcrypto (trusted;
+        created by the module role as database owner).
+      backup: { method: pg_dump, target: "{slug}/modules/documenso/pre-upgrade-<ts>.sql.gz", hook: hook-backup }
+      restore: { method: psql, hook: hook-restore }
+      onDisable: retain
+      onUninstall: retain-until-date-then-platform-job
+    - id: uploads
+      kind: bucket
+      name: "<project>-{slug}-documenso"
+      class: tenant-data
+      description: >-
+        Original and sealed (signed) PDFs written through the S3 transport (DocumentData S3_PATH,
+        key <random>/<file name>). Created by Terraform (tenant_extra_bucket_purposes), CMEK,
+        versioning, soft delete, CORS for the module hostname; written only by the storage-only
+        service account documenso-{slug}@ through its HMAC key.
+      backup: { method: gcs-versioning, note: "Object versioning plus soft delete (Terraform storage module); objects are immutable once sealed" }
+      restore: { method: copy, note: "gcloud storage cp -r of the prefix from a noncurrent generation or another bucket; keys must stay byte-identical (the database stores them)" }
+      onDisable: retain
+      onUninstall: retain-until-date-then-platform-job
+    - id: db-password
+      kind: secret
+      name: tenant--{slug}--DOCUMENSO_DB_PASSWORD
+      class: tenant-credential
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: nextauth-secret
+      kind: secret
+      name: tenant--{slug}--DOCUMENSO_NEXTAUTH_SECRET
+      class: tenant-credential
+      description: Session signing key; rotating it signs every user out.
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: encryption-key
+      kind: secret
+      name: tenant--{slug}--DOCUMENSO_ENCRYPTION_KEY
+      class: tenant-credential
+      description: >-
+        Symmetric key for data Documenso encrypts in the database (2FA secrets, recovery codes and
+        other encrypted columns). Must travel with the database: a restore with another key cannot
+        decrypt those columns.
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: encryption-secondary-key
+      kind: secret
+      name: tenant--{slug}--DOCUMENSO_ENCRYPTION_SECONDARY_KEY
+      class: tenant-credential
+      description: Second encryption key (Documenso requires both); same rule as the primary key.
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: signing-certificate
+      kind: secret
+      name: tenant--{slug}--DOCUMENSO_SIGNING_P12
+      class: tenant-credential
+      description: >-
+        PKCS#12 bundle (private key and certificate) that seals every completed document; stored
+        either base64-encoded or raw (the ExternalSecret decodes base64 automatically) and mounted
+        as a file. Replacing it changes the signer shown in PDF readers for new documents only.
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: signing-passphrase
+      kind: secret
+      name: tenant--{slug}--DOCUMENSO_SIGNING_PASSPHRASE
+      class: tenant-credential
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: s3-access-key-id
+      kind: secret
+      name: tenant--{slug}--DOCUMENSO_S3_ACCESS_KEY_ID
+      class: tenant-credential
+      description: HMAC access id of documenso-{slug}@ (created with gcloud storage hmac create, never in Terraform state).
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: s3-secret-access-key
+      kind: secret
+      name: tenant--{slug}--DOCUMENSO_S3_SECRET_ACCESS_KEY
+      class: tenant-credential
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: oidc-client
+      kind: k8s-secret
+      name: tenant--{slug}--keycloak-client-documenso
+      class: platform-handoff
+      keys: [clientId, clientSecret, issuer]
+      description: Written by the hub realm bootstrap Job in the platform namespace; read into the tenant namespace by the module's hub SecretStore.
+      backup: { method: none, note: "Recreated by the realm bootstrap Job" }
+      restore: { method: none }
+      onDisable: retain
+      onUninstall: delete-with-application
+  backupBucket:
+    purpose: backups
+    prefix: "{slug}/modules/documenso"
+  retention:
+    preUpgradeBackups: bucket versioning; prune older than 90 days by lifecycle rule (Terraform)
+    uninstall: retainDataUntil date from the fleet PR, then a platform Job archives the database dump and the uploads bucket (signed agreements are business records) before dropping them
+  costAttribution:
+    labels:
+      axle.dev/module: documenso

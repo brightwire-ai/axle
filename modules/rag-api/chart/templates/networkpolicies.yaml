@@ -1,0 +1,300 @@
+{{- if ne (include "module.state" .) "uninstall" }}
+{{- $ns := include "module.namespace" . }}
+{{- $sel := include "module.selector" (dict "root" . "component" "rag-api") }}
+{{- $ixSel := include "module.selector" (dict "root" . "component" "rag-indexer") }}
+{{- $evSel := include "module.selector" (dict "root" . "component" "rag-eval") }}
+{{- $cxSel := include "module.selector" (dict "root" . "component" "rag-connector") }}
+{{- $n := .Values.network }}
+{{- /* Cloud APIs (identity token, backups, object storage): network.googleApis on gcp, network.azureApis
+     (Entra token endpoint + Blob endpoint CIDRs) on azure (plan unit A3). */}}
+{{- $cloudApis := ternary $n.azureApis $n.googleApis (eq (include "module.cloudProvider" .) "azure") }}
+{{- $p := .Values.platform }}
+# Module network (M3), on top of the spoke baseline (default deny, DNS, Cloud SQL
+# for axle.dev/cloudsql-client pods). rag-api is reached by the tenant gateway
+# pod (rag-search skill), the indexer and the module hooks; it reaches its
+# database (baseline) and the LiteLLM proxy for embeddings. Nothing else, and
+# never the edge.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-rag-api-ingress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- toYaml .Values.gateway.podLabels | nindent 14 }}
+        {{- if .Values.chat.enabled }}
+        - podSelector:
+            matchLabels:
+              axle.dev/module: open-webui
+              axle.dev/component: open-webui
+        {{- end }}
+        - podSelector:
+            matchLabels:
+              {{- $ixSel | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- $evSel | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- $cxSel | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              axle.dev/module: {{ .Values.module.name }}
+              axle.dev/module-hook: "true"
+      ports:
+        - port: {{ .Values.ragApi.port }}
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-rag-api-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- include "module.nsPeer" (dict "namespace" $p.namespace "podLabels" $p.llmProxy.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ $p.llmProxy.port }}
+          protocol: TCP
+    {{- $graphMode := include "rag.itemAclGraphMode" . | trim }}
+    {{- if eq $graphMode "tenant" }}
+    {{- $egress := .Values.egress | default dict }}
+    {{- $px := index $egress "proxy" | default dict }}
+    - to:
+        - podSelector:
+            matchLabels:
+              axle.dev/component: egress-proxy
+      ports:
+        - port: {{ $px.port | default 3128 }}
+          protocol: TCP
+    {{- else if eq $graphMode "platform" }}
+    - to:
+        {{- include "module.nsPeer" (dict "namespace" $p.namespace "podLabels" (dict "app.kubernetes.io/name" "egress-proxy")) | nindent 8 }}
+      ports:
+        - port: 3128
+          protocol: TCP
+    {{- end }}
+    {{- $graph := (.Values.itemAcl | default dict).graph | default dict }}
+    {{- if and (not $graphMode) (eq (lower ((.Values.itemAcl | default dict).source | default "unavailable" | toString)) "graph") $graph.egressCidrs }}
+    - to:
+        {{- range $graph.egressCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: 443
+          protocol: TCP
+    {{- end }}
+---
+# Indexer: metadata server (Workload Identity token), Google APIs (docs bucket), rag-api.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-rag-api-indexer-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $ixSel | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    {{- if ne (include "module.cloudProvider" $) "azure" }}
+    - to:
+        - ipBlock:
+            cidr: {{ $n.metadataServer.cidr }}
+      ports:
+        {{- range $n.metadataServer.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- if $cloudApis.cidrs }}
+    - to:
+        {{- range $cloudApis.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $cloudApis.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+      ports:
+        - port: {{ .Values.ragApi.port }}
+          protocol: TCP
+---
+# Eval CronJob: rag-api only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-rag-api-eval-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $evSel | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+      ports:
+        - port: {{ .Values.ragApi.port }}
+          protocol: TCP
+---
+# Governed connectors: rag-api, the governed gateway and the Control API (JWT mint). No internet,
+# no Google APIs: every connector call goes through the governed gateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-rag-api-connectors-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $cxSel | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+      ports:
+        - port: {{ .Values.ragApi.port }}
+          protocol: TCP
+    - to:
+        {{- include "module.nsPeer" (dict "namespace" $p.namespace "podLabels" $p.governedGateway.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ $p.governedGateway.port }}
+          protocol: TCP
+    - to:
+        {{- include "module.nsPeer" (dict "namespace" $p.namespace "podLabels" $p.controlApi.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ $p.controlApi.port }}
+          protocol: TCP
+---
+# Hook Jobs: metadata server, Google APIs (backup bucket), the module itself.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-rag-api-hooks-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/module: {{ .Values.module.name }}
+      axle.dev/module-hook: "true"
+  policyTypes: [Egress]
+  egress:
+    {{- if ne (include "module.cloudProvider" $) "azure" }}
+    - to:
+        - ipBlock:
+            cidr: {{ $n.metadataServer.cidr }}
+      ports:
+        {{- range $n.metadataServer.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- if $cloudApis.cidrs }}
+    - to:
+        {{- range $cloudApis.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $cloudApis.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+      ports:
+        - port: {{ .Values.ragApi.port }}
+          protocol: TCP
+    - to:
+        {{- include "module.nsPeer" (dict "namespace" $p.namespace "podLabels" $p.llmProxy.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ $p.llmProxy.port }}
+          protocol: TCP
+{{- if eq (include "rag.itemAclGraphMode" . | trim) "tenant" }}
+{{- $egress := .Values.egress | default dict }}
+{{- $px := index $egress "proxy" | default dict }}
+---
+# The tenant egress proxy admits rag-api only while itemAcl.graph.proxy is tenant.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-rag-api-graph-proxy
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/component: egress-proxy
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+      ports:
+        - port: {{ $px.port | default 3128 }}
+          protocol: TCP
+{{- end }}
+{{- end }}

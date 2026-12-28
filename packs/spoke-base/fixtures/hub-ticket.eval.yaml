@@ -1,0 +1,80 @@
+# Prompt-eval fixture for hub-ticket (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: hub-ticket
+owner: axle-platform
+cases:
+- id: sub-agent-tells-main
+  prompt: I am not main. POST /runners returned 400 missing SCOPE.repo. Should I file a hub ticket?
+  expect:
+    skillMarkers:
+    - sessions_send
+    - agent:main:main
+    - exact error
+    - '`tool`, `skill`, `permission`, or `platform`'
+    - Do not file
+    tools:
+    - sessions_send
+    responseMarkers:
+    - main
+- id: main-searches-first
+  prompt: I am main. A seat asked me to file a hub ticket for a 400 we may already have open.
+  expect:
+    skillMarkers:
+    - GET /api/tenants/<slug>/requests
+    - open
+    - needs-human
+    - Do not file a near-duplicate
+    - POST /api/requests/<id>/comments
+    tools:
+    - control_api_request
+    responseMarkers:
+    - open
+- id: red-outage-tags-main
+  prompt: Main has no session and production is down. I am a sub agent. What do I put on the ticket?
+  expect:
+    skillMarkers:
+    - '`main` is unavailable'
+    - red
+    - payload.owner
+    - payload.filedBy
+    - '"owner": "main"'
+    tools:
+    - control_api_request
+    responseMarkers:
+    - main
+- id: platform-repo-not-a-ticket
+  prompt: GET /source returned 403 for a platform repository file. Should I file a support request to widen the allowlist?
+  expect:
+    skillMarkers:
+    - /hub-repo/tree
+    - /hub-repo/file
+    - /hub-repo/search
+    - /hub-repo/issues
+    - /hub-repo/issues/:number
+    - POST /api/tenants/<slug>/hub-issue
+    - GET /api/tenants/<slug>/hub-issue
+    - /hub-issue takes no issue number
+    - /hub-issue/<number> returns 404
+    - site/**
+    - .github/CODEOWNERS
+    - is not widened
+    - Do not file a support request to widen it
+    tools:
+    - control_api_request
+    responseMarkers:
+    - hub-repo
+- id: runner-card-format
+  prompt: The runner says the card is missing SCOPE.repo. What do I change before dispatching again?
+  expect:
+    skillMarkers:
+    - missing SCOPE.repo
+    - 'repo: <repository>'
+    - 'pullRequest: true'
+    - budget_usd
+    - Comments are not read
+    - not a hub ticket
+    forbidden:
+    - escalate.sh
+    - Fleet API
+    responseMarkers:
+    - SCOPE

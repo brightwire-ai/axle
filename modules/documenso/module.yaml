@@ -1,0 +1,100 @@
+# Axle module manifest (schemas/module.schema.json). PRD 14.2 M1.
+apiVersion: axle.dev/v1alpha1
+kind: Module
+metadata:
+  name: documenso
+  displayName: Sign (Documenso)
+  category: esign
+  description: >-
+    E-signature for the tenant: documents are prepared by the tenant's people (SSO through the
+    tenant realm, or the local e-mail/password accounts a migrated instance already has) and
+    signed by external recipients through tokenised links sent by e-mail. PDFs are sealed with
+    the tenant's own PKCS#12 signing certificate (Secret Manager, never in git). Uploads live in
+    a dedicated tenant bucket reached over the GCS XML (S3-compatible) API with an HMAC key of a
+    storage-only service account; the database is a Cloud SQL database like every other module.
+  upstream: https://github.com/documenso/documenso
+  license: AGPL-3.0 (Documenso community edition; the module runs the upstream image unmodified)
+spec:
+  chart:
+    name: module-documenso
+    path: chart
+  images:
+    - name: documenso
+      version: v2.22.0
+      ref: docker.io/documenso/documenso@sha256:f9976d2142d34ee89506e161b0a5ec859a0c327f3fe0a398b46d3941fc8dd35e
+      valuesKey: image
+    - name: module-tools
+      version: alpine-3.22/pg16
+      ref: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      valuesKey: tools.image
+  dataContract: data-contract.yaml
+  hostname:
+    prefix: sign
+  sso:
+    mode: native-oidc
+    clientId: documenso
+    redirectPath: /api/auth/callback/oidc
+    realm: client-{slug}
+    clientSecretHandoff: hub-realm-bootstrap
+  agentToolSurface:
+    type: mcp-server
+    server: sign
+    status: registered
+    upstreamPort: 3000
+    credential: tenant--{slug}--DOCUMENSO_API_TOKEN
+    notes: >-
+      mcp-sign resolves tenant/persona from governed-gateway headers and calls Documenso v2.
+      Supports one uploaded PDF, recipients, signature fields, readback, distribution and status.
+      Human confirmation is required by the sign-module skill; NONE is the no-email default.
+      Tokens and signing URLs are never returned. Only platform mcp-sign pods may reach the API.
+  lifecycle:
+    install:
+      kind: fleet-pr
+      description: "Add {name: documenso, enabled: true} to spokes/<slug>/modules.yaml; the spoke-modules ApplicationSet creates Application spoke-<slug>-documenso."
+    upgrade:
+      migrationsReversible: false
+      requiresHubAdminApproval: true
+      preSyncBackup:
+        kind: argo-sync-job
+        description: "Sync hook wave -3 (before restore and rollout): pg_dump of documenso_<slug> to gs://<backup bucket>/<slug>/modules/documenso/pre-upgrade-<ts>.sql.gz"
+        template: templates/hook-backup.yaml
+        script: migrations/backup.sh
+      migration:
+        kind: none
+        description: The image's start script runs `prisma migrate deploy` before the server starts; the Deployment uses Recreate so exactly one process migrates, and the startup probe waits for it. See migrations/migrate.md.
+        script: migrations/migrate.md
+      postSyncVerify:
+        kind: argo-postsync-job
+        description: health (database and signing certificate), SSO authorize URL for the tenant realm client, S3 access to the uploads bucket with the module HMAC key; verify.forceFail=true fails it on purpose (drill).
+        template: templates/hook-verify.yaml
+        script: verify/verify.sh
+      rollback:
+        kind: fleet-pr
+        description: Argo cannot revert git. A failed PostSync marks the Application Failed; the fleet pin PR is reverted, Argo syncs the previous chart version, and the restore hook replays the pre-upgrade backup when the new image migrated the schema (Prisma migrations are forward-only).
+    backup:
+      kind: argo-sync-job
+      description: Same Job as the pre-upgrade backup. The uploads bucket is versioned with soft delete (Terraform); a migrated instance keeps most PDFs in the database itself (DocumentData BYTES_64), which the dump covers.
+      script: migrations/backup.sh
+    restore:
+      kind: argo-sync-job
+      description: Set restore.fromObject to a backup object (or a sanitized legacy dump); the restore Job replays it into documenso_<slug> before the rollout, and the server's own migrations bring an older dump forward. Unset after the sync.
+      template: templates/hook-restore.yaml
+      script: migrations/restore.sh
+    disable:
+      kind: values
+      description: enabled=false scales the Deployment to zero and removes the HTTPRoute; database, uploads bucket, Secret Manager entries and ExternalSecrets stay. Signing links in sent e-mails answer 404 while disabled.
+    uninstall:
+      kind: platform-job
+      description: state=uninstall requires retainDataUntil (YYYY-MM-DD); the chart renders only the tenant ExternalSecrets and a retention marker. Signed agreements are records with legal retention needs; the platform deletion Job (not implemented) must archive the database and bucket first.
+  verification:
+    suite: verify/verify.sh
+    checks:
+      - http 200 from /api/health with database ok and certificate ok (schema migrated, signing certificate loaded)
+      - /api/certificate-status reports isAvailable true
+      - POST /api/auth/oauth/authorize/oidc returns a redirect to the tenant realm authorization endpoint with client_id documenso and the module callback (SSO wired)
+      - S3 ListObjectsV2 on the uploads bucket with the module HMAC key answers 200 (uploads path)
+  compatibility:
+    axle: ">=0.0.0-dev"
+    kubernetes: ">=1.30.0"
+  profiles: [lite, standard, regulated]
+  channel: candidate

@@ -1,0 +1,29 @@
+# Hub Admin Assistant kit defaults (PRD hub-admin-assistant-kit 8.1, 8.2).
+# Merged beneath the deployment overlay (fleet policies/hub-admin.yaml):
+# maps merge key by key, lists replace, scalars override.
+# Nothing here grants execute authority; auto_run and routines.authority default empty (AK-D4).
+version: "1.0.0"
+plans:
+  ttl_seconds: 86400
+  max_open_per_thread: 10
+actions:
+  allow: []
+  auto_run: []
+  cooldown_seconds: 1800
+  targets: {}
+wake:
+  per_thread_per_hour: 10
+  per_author_per_hour: 30
+  per_card_per_hour: 10
+  plans_per_thread: 10
+  writes_per_run: 10
+  writes_per_hour: 120
+assistant_merge:
+  class_a: never
+  class_b: never
+  core: never
+  protected_paths: []
+routines:
+  authority: {}
+issues:
+  create: auto

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/code-task.v1.json",
+  "title": "Coding evaluation task (code-task.v1)",
+  "description": "One JSON line per task for the coder-budget / coder-premium evaluation (docs/plan/model-eval-plan.md Section 4.2). Built from a merged pull request: the parent commit is sealed into an orphan worktree, the PR's test files are the hidden tests, the card brief or the PR's defect statement is the prompt. The manifest carries provenance only; repository content is fetched at run time.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "repo", "base_sha", "solution_sha", "brief", "owns", "hidden_tests", "test_runner", "test_command", "difficulty", "difficulty_source", "merged_at", "week", "split", "budget_usd"],
+  "properties": {
+    "schema": { "const": "code-task.v1" },
+    "id": { "type": "string", "pattern": "^ct-[a-z0-9-]+-[0-9]+$", "description": "ct-<repo slug>-<pr number>." },
+    "repo": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
+    "pr_number": { "type": "integer", "minimum": 1 },
+    "base_sha": { "type": "string", "pattern": "^[a-f0-9]{40}$", "description": "Parent of the merge (pre-solution). Sealed; never the merge commit." },
+    "solution_sha": { "type": "string", "pattern": "^[a-f0-9]{40}$", "description": "Merge commit; used only to extract hidden tests and to verify the seal." },
+    "brief": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["goal"],
+      "properties": {
+        "goal": { "type": "string", "minLength": 20 },
+        "acceptance": { "type": "array", "items": { "type": "string" } },
+        "constraints": { "type": "array", "items": { "type": "string" } },
+        "source": { "type": "string", "enum": ["card", "pr_body"], "description": "card: GOAL/ACCEPTANCE from the Planka brief; pr_body: PR body up to the first solution section." }
+      }
+    },
+    "owns": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Paths the coder may change; a diff outside them is a scope violation." },
+    "hidden_tests": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Test files taken from solution_sha and applied on top of the candidate's tree at grading time." },
+    "pre_existing_tests": { "type": "array", "items": { "type": "string" } },
+    "test_runner": { "type": "string", "enum": ["pytest", "node-test", "vitest", "chart-sh", "custom"] },
+    "test_command": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "argv run in the workspace root (or in cwd) after the hidden tests are applied." },
+    "cwd": { "type": "string", "description": "Relative directory the test command runs in (services/control-api, charts/axle-spoke ...)." },
+    "difficulty": { "type": "string", "enum": ["l1", "l2", "l3"] },
+    "difficulty_source": { "type": "string", "enum": ["card_tier", "dry_run", "hand"], "description": "card_tier: tier label on the card; dry_run: 3-seed pass count of the runner default (3/3 l1, 1-2 l2, 0/3 l3); hand: assigned by a person." },
+    "lane": { "type": "string", "enum": ["budget", "premium"], "description": "Derived: l1 budget, l2/l3 premium." },
+    "merged_at": { "type": "string", "format": "date-time" },
+    "week": { "type": "string", "pattern": "^[0-9]{4}-W[0-9]{2}$" },
+    "split": { "type": "string", "enum": ["decide", "tune", "smoke"] },
+    "budget_usd": { "type": "number", "exclusiveMinimum": 0, "description": "max_budget on the per-attempt eval key." },
+    "timeout_seconds": { "type": "integer", "minimum": 60 },
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "files_changed": { "type": "integer", "minimum": 0 },
+        "nontest_lines": { "type": "integer", "minimum": 0 },
+        "hidden_test_count": { "type": "integer", "minimum": 0 },
+        "services": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "contamination": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "waves_used": { "type": "integer", "minimum": 0, "description": "Retire after three." },
+        "release_dates_checked": { "type": "boolean" }
+      }
+    },
+    "notes": { "type": "string" }
+  }
+}

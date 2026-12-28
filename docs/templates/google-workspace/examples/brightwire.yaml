@@ -1,0 +1,15 @@
+# Fleet shape for the brightwire spoke. Not a live read and not a secret value.
+# The domain, customer id, service-account emails, client ids, Drive targets,
+# mailbox, exceptions, and unknowns are the JSON value of the secret named below.
+# That value is not in this file. --check refuses this file until a merged manifest exists.
+version: 1
+spoke: brightwire
+baseline: 1
+secret: int--workspace-grant--brightwire--CONFIG
+capabilities:
+  driveWrite: true
+  gmailCompose: true
+  # gmailRead and calendarRead stay false until the pack grant is confirmed.
+  # The grant record lists those two names in unknowns, which blocks --check.
+  gmailRead: false
+  calendarRead: false

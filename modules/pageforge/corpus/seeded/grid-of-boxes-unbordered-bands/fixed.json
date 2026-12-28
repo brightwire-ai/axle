@@ -1,0 +1,51 @@
+{
+  "spec": "collateral-spec.v1",
+  "asset": "brochure",
+  "template": "brochure/spread",
+  "template_version": "corpus-1",
+  "pages": 2,
+  "regions": [
+    {
+      "id": "hero",
+      "kind": "entry",
+      "box": {"x": 15, "y": 63.5, "w": 85, "h": 84.667, "page": 1},
+      "text": "One control plane for every spoke",
+      "placeholder": true
+    },
+    {
+      "id": "support",
+      "kind": "support",
+      "box": {"x": 15, "y": 169.333, "w": 85, "h": 42.333, "page": 1},
+      "text": "Brightwire runs each spoke with the same audited controls, and every render of a customer-facing asset is measured before a person sees it.",
+      "placeholder": true
+    },
+    {
+      "id": "lead",
+      "kind": "entry",
+      "box": {"x": 15, "y": 63.5, "w": 180, "h": 84.667, "page": 2},
+      "text": "The trail is the product",
+      "placeholder": true
+    },
+    {
+      "id": "band-a",
+      "kind": "support",
+      "box": {"x": 15, "y": 148.167, "w": 180, "h": 42.333, "page": 2},
+      "text": "Requests arrive at the gateway and are checked against spoke policy before anything executes.",
+      "placeholder": true
+    },
+    {
+      "id": "band-b",
+      "kind": "support",
+      "box": {"x": 15, "y": 190.5, "w": 180, "h": 42.333, "page": 2},
+      "text": "Approvals are recorded with their reason, and the runner executes inside the tenant boundary.",
+      "placeholder": true
+    },
+    {
+      "id": "band-c",
+      "kind": "support",
+      "box": {"x": 15, "y": 232.833, "w": 180, "h": 21.167, "page": 2},
+      "text": "Records land signed and searchable within seconds, the same trail auditors read.",
+      "placeholder": true
+    }
+  ]
+}

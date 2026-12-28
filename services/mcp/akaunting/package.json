@@ -1,0 +1,26 @@
+{
+  "name": "@axle/mcp-akaunting",
+  "version": "0.4.4",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "Axle MCP server package for Akaunting books (per tenant): gateway-resolved tenant, credentials from int--akaunting--<slug>--*, risk-tiered tools (tools.yaml).",
+  "main": "dist/server.js",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "pretest": "tsc -p tsconfig.json",
+    "test": "node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "express": "4.22.2",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.20.0",
+    "typescript": "^5.9.3"
+  }
+}

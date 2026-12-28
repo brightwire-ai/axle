@@ -1,0 +1,26 @@
+apiVersion: v2
+name: module-planka
+description: >-
+  Axle module: Planka boards for one tenant (modules/planka). Deploys entirely
+  inside spoke-<slug>: Deployment, Service, PVC, ExternalSecrets from the
+  tenant SecretStore, the hub OIDC client hand-off, HTTPRoute on the shared
+  edge, NetworkPolicies, and the Argo lifecycle hooks (PreSync backup, Sync
+  migration, PostSync verify, restore). Values follow the axle-spoke contract
+  so the fleet's spokes/<slug>/values.yaml is loaded unchanged.
+type: application
+version: 0.0.0-dev
+appVersion: "2.1.1"
+kubeVersion: ">=1.30.0-0"
+keywords: [axle, module, planka, boards]
+home: https://github.com/brightwire-ai/axle
+sources:
+  - https://github.com/brightwire-ai/axle/tree/main/modules/planka
+maintainers:
+  - name: Axle maintainers
+annotations:
+  axle.dev/layer: module
+  axle.dev/module: planka
+  axle.dev/requires-crds: external-secrets.io/v1,gateway.networking.k8s.io/v1
+  # Edge policy CRDs by edge.flavor (plan unit A4, templates/_edge.tpl).
+  axle.dev/requires-crds-gke: networking.gke.io/v1
+  axle.dev/requires-crds-agc: alb.networking.azure.io/v1

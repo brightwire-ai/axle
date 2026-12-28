@@ -1,0 +1,165 @@
+{{- if .Values.runners.enabled }}
+{{- include "axle-hub.runnerEgressGuard" . }}
+{{- $r := .Values.runners }}
+{{- $n := $r.network }}
+{{- $name := include "axle-hub.name" . }}
+---
+# Default deny for the runners namespace (PRD 9.3: egress to GitHub, package
+# registries and LiteLLM only; no cluster API access). Runner pods get no
+# ingress at all; every allow below is egress and explicit.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-default-deny
+  namespace: {{ $r.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: runner
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-dns
+  namespace: {{ $r.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: runner
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        {{- range $n.dnsResolverIps }}
+        - ipBlock:
+            cidr: {{ . }}/32
+        {{- end }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+{{- if or $n.controlApi $n.llmProxy }}
+---
+# Runner -> platform services: the Control API (claim the job, post the result)
+# and the LLM proxy. Pod-selected on both ends; the platform side admits the
+# runners namespace through the axle-platform `control-api` / `llm-proxy`
+# ingress allows (fleet: add `runners` to their `from.namespaces`).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-runner-platform
+  namespace: {{ $r.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: runner
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/component: runner
+  policyTypes: [Egress]
+  egress:
+    {{- if $n.controlApi }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.platform.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: control-api
+      ports:
+        - port: {{ .Values.controlApi.port }}
+          protocol: TCP
+    {{- end }}
+    {{- if $n.llmProxy }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.platform.namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Values.llmProxy.serviceAccount.name }}
+      ports:
+        - port: 4000
+          protocol: TCP
+    {{- end }}
+{{- end }}
+{{- if and $n.internetCidrs (not $r.egressAllowlist) }}
+---
+# Runner -> GitHub and package registries on 443, minus private, link-local and
+# CGNAT ranges (no path back into the VPC, the metadata server or other pods).
+# F4 replaces this with the egress proxy when runners.egressAllowlist is on.
+# FQDN pinning through an egress proxy is that flag.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-runner-internet
+  namespace: {{ $r.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: runner
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/component: runner
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range $n.internetCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+            {{- with $n.internetExcept }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+        {{- end }}
+      ports:
+        - port: 443
+          protocol: TCP
+{{- end }}
+{{- if $r.egressAllowlist }}
+---
+# Runner pods reach the egress proxy and nothing on the public internet.
+# DNS, the Control API, and the model proxy stay the allows above.
+# internetCidrs is not rendered for runner pods while the allowlist is on.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-runner-proxy
+  namespace: {{ $r.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: runner
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/component: runner
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              axle.dev/component: egress-proxy
+      ports:
+        - port: {{ $n.egressProxy.port }}
+          protocol: TCP
+{{- end }}
+{{- end }}

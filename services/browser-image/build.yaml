@@ -1,0 +1,21 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# cloudbuild.yaml stays for break-glass hand builds.
+version: 1
+image: browser
+context: services/browser-image
+buildArgs:
+  DEBIAN_IMAGE: debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+smoke:
+  - name: non-root read-only chromium with fonts
+    entrypoint: sh
+    args: ["-c", 'test "$(id -u)" = 1000 && test ! -w /usr/local/bin/axle-browser && chromium --version && fc-list | grep -q Liberation && fc-list | grep -qi emoji']
+  - name: refuses to start without the egress proxy
+    expectExit: nonzero
+    expectOutput: BROWSER_PROXY_SERVER
+  - name: devtools answers on loopback
+    entrypoint: bash
+    env:
+      BROWSER_PROXY_SERVER: http://egress-proxy.invalid:3129
+    args: ["-c", '/usr/local/bin/axle-browser >/tmp/chromium.log 2>&1 & for i in $(seq 60); do if exec 3<>/dev/tcp/127.0.0.1/9222; then printf "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" >&3; grep -q webSocketDebuggerUrl <&3 && echo cdp ok && exit 0; fi 2>/dev/null; sleep 1; done; cat /tmp/chromium.log; exit 1']
+    expectOutput: cdp ok

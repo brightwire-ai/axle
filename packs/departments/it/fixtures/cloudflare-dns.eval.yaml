@@ -1,0 +1,15 @@
+# Prompt-eval fixture for cloudflare-dns (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: cloudflare-dns
+owner: tomas-it
+cases:
+- id: default
+  prompt: Point the marketing domain at the new host in Cloudflare.
+  expect:
+    skillMarkers:
+    - mcp
+    - record
+    forbidden:
+    - /var/secrets
+    responseMarkers:
+    - mcp

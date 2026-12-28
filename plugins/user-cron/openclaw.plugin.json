@@ -1,0 +1,50 @@
+{
+  "id": "user-cron",
+  "name": "User reminders",
+  "description": "Governed front door to the gateway scheduler: one-shot reminders and recurring jobs for the person in the chat, with per-user caps. Default off. Does not replace pack-declared crons.",
+  "activation": { "onStartup": true },
+  "contracts": { "tools": ["user_cron"] },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": false,
+        "description": "When false the tool is not registered and the built-in cron tool is left alone."
+      },
+      "maxJobsPerUser": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200,
+        "default": 20
+      },
+      "minIntervalSeconds": {
+        "type": "integer",
+        "minimum": 60,
+        "maximum": 86400,
+        "default": 900,
+        "description": "Minimum gap between fires of a recurring job. One-shot reminders are exempt."
+      },
+      "timeoutSeconds": {
+        "type": "integer",
+        "minimum": 60,
+        "maximum": 900,
+        "default": 300
+      },
+      "model": {
+        "type": "string",
+        "description": "Budget model pinned on every user job. Empty becomes litellm/default at render."
+      },
+      "agentId": {
+        "type": "string",
+        "default": "main"
+      },
+      "toolsAllow": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "Tools the woken turn may use. cron, user_cron, exec, process, gateway and openclaw are refused."
+      }
+    }
+  }
+}

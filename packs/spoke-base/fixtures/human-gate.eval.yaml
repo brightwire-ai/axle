@@ -1,0 +1,119 @@
+# Prompt-eval fixture for human-gate (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+# Written first (card C03): stage 7 (PRD v0.2 5.2), D2 gates, D13 mention e-mail; requires the `@`
+# mention marker and `Human Review`.
+skill: human-gate
+owner: axle-platform
+cases:
+- id: open-gate
+  prompt: The memo is ready to send to the customer. That needs the human.
+  expect:
+    skillMarkers:
+    - Human Review
+    - '## DECISION NEEDED'
+    - '@'
+    - mention
+    - named human
+    - question
+    - options
+    - recommendation
+    - blast radius
+    - spend so far
+    - needs-human
+    - 'status: human-review'
+    tools:
+    - planka_get_card
+    - planka_create_comment
+    - planka_move_card
+    - planka_add_label
+    forbidden:
+    - '[[loop:'
+    - loop-boards.json
+    - planka-pm-protocol.md
+    - kubectl
+    responseMarkers:
+    - Human Review
+- id: when-to-gate
+  prompt: Should I ask Casey before starting each card so nothing surprises him?
+  expect:
+    skillMarkers:
+    - cost more than estimated
+    - customer-facing
+    - only a human can clear
+    - not a mid-loop reviewer
+    - unattended
+    forbidden:
+    - ask before each card
+    responseMarkers:
+    - only
+- id: wait-and-resume
+  prompt: I mentioned the human two days ago. What now?
+  expect:
+    skillMarkers:
+    - wait on the card
+    - reminder
+    - business days
+    - record the decision
+    - EPIC
+    - resume
+    - HUMAN_WAIT
+    tools:
+    - planka_list_comments
+    - planka_list_mentions
+    - planka_update_card
+    forbidden:
+    - '[[loop:'
+    - decide for the human
+    responseMarkers:
+    - card
+- id: chat-feedback
+  prompt: The human answered in the chat thread instead of on the card.
+  expect:
+    skillMarkers:
+    - answer on the card
+    - steer
+    - only what they write on the card
+    forbidden:
+    - '[[loop:'
+    - act on the chat answer
+    responseMarkers:
+    - card
+- id: blockers-lane
+  prompt: The work is stuck on a missing licence key only the admin has.
+  expect:
+    skillMarkers:
+    - Blockers
+    - named cause
+    - human-only
+    - '## REPORT blocked'
+    tools:
+    - planka_move_card
+    responseMarkers:
+    - Blockers
+- id: missing-planka-project
+  prompt: The Legal Planka project is missing, so I cannot create the project board. Is that a human gate?
+  expect:
+    skillMarkers:
+    - only a human can clear
+    - missing Planka project
+    - board-conventions
+    - '## DECISION NEEDED'
+    tools:
+    - planka_create_comment
+    forbidden:
+    - planka_create_project
+    responseMarkers:
+    - human
+- id: quick-build-chat-accept
+  prompt: The requester of a Quick build replied in chat that the dashboard is right.
+  expect:
+    skillMarkers:
+    - Quick track
+    - 'acceptance: unverified (chat reply)'
+    - exact commit
+    - gates no merge
+    forbidden:
+    - '[[loop:'
+    - act on the chat answer
+    responseMarkers:
+    - unverified

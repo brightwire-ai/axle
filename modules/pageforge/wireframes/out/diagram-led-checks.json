@@ -1,0 +1,132 @@
+{
+  "candidate": "diagram-led",
+  "structure_hash": "099f73e0e64a8a4a53d0416943da020a59a7991380eef2022507cfeaa3d4e8b4",
+  "rows": [
+    {
+      "id": "arrow-direction",
+      "page": 1,
+      "region": "diagram-hero",
+      "status": "pass",
+      "measured": "4 edges checked; failures: []"
+    },
+    {
+      "id": "pages",
+      "page": 0,
+      "region": "*",
+      "status": "pass",
+      "measured": "pdfinfo Pages=2, expected 2"
+    },
+    {
+      "id": "fonts-embedded",
+      "page": 0,
+      "region": "*",
+      "status": "pass",
+      "measured": "QKXTJI+Manrope-Bold                  CID TrueType      Identity-H       yes yes yes     28  0; YLURHK+Manrope-Regular               CID TrueType      Identity-H       yes yes yes     31  0; ZHAFDN+Manrope-SemiBold              CID TrueType      Identity-H       yes yes yes     34  0"
+    },
+    {
+      "id": "pdf-meta",
+      "page": 0,
+      "region": "*",
+      "status": "pass",
+      "measured": "Title='brochure/spread wireframe \u2014 Brightwire' (language declared in source; PDF/UA deferred per PRD)"
+    },
+    {
+      "id": "collision",
+      "page": 0,
+      "region": "*",
+      "status": "pass",
+      "measured": "max declared intersection 0.0pt^2 (glyph-level clause is C06)"
+    },
+    {
+      "id": "alignment",
+      "page": 0,
+      "region": "*",
+      "status": "pass",
+      "measured": "all region edges within 0.75pt of the template grid"
+    },
+    {
+      "id": "grid-of-boxes",
+      "page": 0,
+      "region": "*",
+      "status": "pass",
+      "measured": "no 3+ near-equal regions share a row or column"
+    },
+    {
+      "id": "dominant-entry",
+      "page": 1,
+      "region": "diagram-hero",
+      "status": "pass",
+      "measured": "largest/next 4.06x; entry share 17%"
+    },
+    {
+      "id": "dominant-entry",
+      "page": 2,
+      "region": "support-reading",
+      "status": "pass",
+      "measured": "largest/next 2.25x; entry share 0%"
+    },
+    {
+      "id": "contrast-tokens",
+      "page": 0,
+      "region": "*",
+      "status": "pass",
+      "measured": "all declared pairs meet WCAG 2.2 and avoid forbidden pairs"
+    },
+    {
+      "id": "type-size",
+      "page": 0,
+      "region": "*",
+      "status": "pass",
+      "measured": "all resolved sizes meet the kit floors"
+    },
+    {
+      "id": "overflow",
+      "page": 0,
+      "region": "*",
+      "status": "unmeasured",
+      "measured": "requires the C06 PDF/raster checker"
+    },
+    {
+      "id": "ink-outside-regions",
+      "page": 0,
+      "region": "*",
+      "status": "unmeasured",
+      "measured": "requires the C06 PDF/raster checker"
+    },
+    {
+      "id": "contrast-raster",
+      "page": 0,
+      "region": "*",
+      "status": "unmeasured",
+      "measured": "requires the C06 PDF/raster checker"
+    },
+    {
+      "id": "chrome",
+      "page": 0,
+      "region": "*",
+      "status": "unmeasured",
+      "measured": "requires the C06 PDF/raster checker"
+    },
+    {
+      "id": "edge-label-collision",
+      "page": 0,
+      "region": "*",
+      "status": "unmeasured",
+      "measured": "requires the C06 PDF/raster checker"
+    },
+    {
+      "id": "widow-orphan",
+      "page": 0,
+      "region": "*",
+      "status": "unmeasured",
+      "measured": "requires the C06 PDF/raster checker"
+    },
+    {
+      "id": "claims",
+      "page": 0,
+      "region": "*",
+      "status": "unmeasured",
+      "measured": "requires the C06 PDF/raster checker"
+    }
+  ]
+}

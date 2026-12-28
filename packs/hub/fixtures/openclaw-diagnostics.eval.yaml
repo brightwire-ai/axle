@@ -1,0 +1,16 @@
+# Prompt-eval fixture for openclaw-diagnostics (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: openclaw-diagnostics
+owner: mateo-reliability
+cases:
+- id: feels-wrong
+  prompt: The spoke is Ready but agents behave oddly; check the gateway.
+  expect:
+    skillMarkers:
+    - policy-engine
+    - Skills loaded
+    - diagnostic
+    forbidden:
+    - openclaw-diagnostic.sh
+    responseMarkers:
+    - policy-engine

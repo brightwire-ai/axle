@@ -1,0 +1,15 @@
+# Egress allowlist of the tenant's egress proxy (hostnames by class). Hub admin review; add classes as integrations
+# are connected.
+egress:
+  allowlist:
+    - class: microsoft-graph
+      hosts:
+        - graph.microsoft.com
+        - login.microsoftonline.com
+    - class: source-control
+      hosts:
+        - .github.com
+        - .githubusercontent.com
+    # Bot Framework hosts when the tenant answers teams: true (tools/fleet/new-fleet.py; empty otherwise).
+    # >>> axle-generated: teams
+    # <<< axle-generated: teams

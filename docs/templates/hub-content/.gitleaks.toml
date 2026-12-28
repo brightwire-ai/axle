@@ -1,0 +1,3 @@
+title = "hub-content"
+[extend]
+useDefault = true

@@ -1,0 +1,60 @@
+# Prompt-eval fixture for hub-fleet-comms (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: hub-fleet-comms
+owner: hub-admin
+cases:
+- id: ops-target
+  prompt: Post this week's cost rollup to the hub ops channel; the hub runs on Teams.
+  expect:
+    skillMarkers:
+    - HUB_CHAT_URL
+    - one hub bot
+    - '(hub):'
+    tools:
+    - message
+    forbidden:
+    - '#hub-ops'
+    responseMarkers:
+    - msteams
+- id: notify
+  prompt: Tell the canary spoke that its persona request was applied.
+  expect:
+    skillMarkers:
+    - directive
+    - in-thread
+    - spoke <-> spoke
+    tools:
+    - message
+    forbidden:
+    - kubectl exec
+    - collab-dialogue
+    responseMarkers:
+    - directive
+- id: status-shape
+  prompt: Post a hub chat notice about a runner that is still going. What does the person see?
+  expect:
+    skillMarkers:
+    - America/Chicago
+    - who acts next
+    - raw id
+    - mattermost-comms
+    tools:
+    - message
+    responseMarkers:
+    - America/Chicago
+- id: which-spokes
+  prompt: Which spokes do you see?
+  expect:
+    skillMarkers:
+    - GET /api/tenants
+    - GET /api/fleet/status
+    - Slug `hub` is
+    - do not list them as spokes
+    - Never fill the gap with the seat roster
+    tools:
+    - control_api_request
+    responseMarkers:
+    - America/Chicago
+    responseForbidden:
+    - engineering
+    - reviewer

@@ -1,0 +1,32 @@
+/* Neutral defaults; tenants override colours through brand.json (build.js writes brand.css). */
+:root {
+  --ifm-color-primary: #2e6f9e;
+  --ifm-color-primary-dark: #29638e;
+  --ifm-color-primary-darker: #275e86;
+  --ifm-color-primary-darkest: #204d6e;
+  --ifm-color-primary-light: #337bae;
+  --ifm-color-primary-lighter: #3580b6;
+  --ifm-color-primary-lightest: #4b90c2;
+  --ifm-code-font-size: 95%;
+}
+[data-theme='dark'] {
+  --ifm-color-primary: #6db3e0;
+  --ifm-color-primary-dark: #55a7db;
+  --ifm-color-primary-darker: #49a1d8;
+  --ifm-color-primary-darkest: #2a89c4;
+  --ifm-color-primary-light: #85bfe5;
+  --ifm-color-primary-lighter: #91c5e8;
+  --ifm-color-primary-lightest: #b5d8f0;
+}
+@import './brand.css';
+
+.theme-doc-freshness {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0 0 1rem;
+}
+.theme-doc-freshness .badge {
+  font-weight: 600;
+}

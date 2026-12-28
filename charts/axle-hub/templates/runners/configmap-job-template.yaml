@@ -1,0 +1,27 @@
+{{- if .Values.runners.enabled }}
+{{- $r := .Values.runners }}
+{{- if not (regexMatch "@sha256:[a-fA-F0-9]{64}$" $r.image) }}{{ fail (printf "runners.image must be pinned by digest, got %q" $r.image) }}{{ end }}
+# Runner Job template (PRD 9.3, plan Section 8). The Control API reads job.json,
+# sets metadata.name (runner-<id>) and the job labels, and appends the env
+# AXLE_CONTROL_API_URL, RUNNER_JOB_ID, RUNNER_BOOTSTRAP_TOKEN and RUNNER_REPO to
+# the `runner` container. It never changes the image, the ServiceAccount, the
+# security contexts, the volumes or the resources: those are hub policy, fixed
+# here and enforced by axle-platform admission on the runners namespace.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: control-api-runner-job
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: runner
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+data:
+  job.json: |-
+    {{- include "axle-hub.runnerJob" . | nindent 4 }}
+  {{- if and $r.profiles $r.profiles.pythonChromium $r.profiles.pythonChromium.enabled }}
+  job-python-chromium.json: |-
+    {{- include "axle-hub.runnerPythonChromiumJob" . | nindent 4 }}
+  {{- end }}
+{{- end }}

@@ -1,0 +1,83 @@
+---
+title: "[Practice name]"
+description: "[Who it helps, and the outcome, in one sentence.]"
+draft: false
+---
+
+import PageHero from '@kit/components/sections/PageHero.astro';
+import ServiceList from '@kit/components/sections/ServiceList.astro';
+import SplitBand from '@kit/components/sections/SplitBand.astro';
+import ProofRow from '@kit/components/sections/ProofRow.astro';
+import QuoteBand from '@kit/components/sections/QuoteBand.astro';
+import FaqList from '@kit/components/sections/FaqList.astro';
+import CtaBand from '@kit/components/sections/CtaBand.astro';
+
+{/*
+  One example composition, not a required section order. PageHero also takes
+  variant statement, split, band, or compact. FeatureBand, CaseStudy,
+  TestimonialRow, Callout, and PullQuote are in the same directory. Use one
+  only when the brief has something true to put in it. Adapt or replace it
+  for the spoke design brief. Use a band only when the brief gives you something
+  true to put in it. Ships with site/pages/index.astro when you choose this shell.
+  Replace every bracket before the preview push. Do not ship this file with
+  brackets. Delete ProofRow and QuoteBand when the figure or the quotation is
+  not an approved claim. Do not set hero: a boolean hero fails the build.
+  Omit the image props when you have no approved photograph.
+*/}
+
+<PageHero
+  eyebrow="[Who it is for]"
+  title="[Outcome in a few words]"
+  lede="[What changes for the reader. One sentence.]"
+  primary={{ label: "[Primary action]", href: "/contact/" }}
+  secondary={{ label: "[Secondary action]", href: "/work/" }}
+/>
+
+<ServiceList
+  id="work"
+  heading="[What you do]"
+  intro="[Three to six offerings. Each one is a different job.]"
+  items={[
+    { title: "[Offering]", body: "[Who it is for and what they leave with.]", href: "/work/first/" },
+    { title: "[Offering]", body: "[A second job, not a restatement of the first.]" },
+    { title: "[Offering]", body: "[A third job.]" },
+  ]}
+/>
+
+<SplitBand
+  eyebrow="[How the work goes]"
+  title="[A concrete step]"
+  body="[Two or three sentences on how an engagement actually moves.]"
+  image="/media/practice.jpg"
+  imageAlt="[What the photograph shows]"
+/>
+
+<ProofRow
+  heading="[Approved figures only]"
+  items={[
+    { value: "[12]", label: "[What the number measures]" },
+    { value: "[4]", label: "[What the number measures]" },
+    { value: "[1]", label: "[What the number measures]" },
+  ]}
+/>
+
+<QuoteBand
+  quote="[One approved sentence. Delete this component if you do not have one.]"
+  name="[Name]"
+  role="[Role]"
+/>
+
+<FaqList
+  heading="[Questions readers ask]"
+  items={[
+    { q: "[Question]", a: "[Answer in plain language.]" },
+    { q: "[Question]", a: "[Answer.]" },
+    { q: "[Question]", a: "[Answer.]" },
+  ]}
+/>
+
+<CtaBand
+  title="[The next step]"
+  body="[What happens after they act. One path.]"
+  cta={{ label: "[Action]", href: "/contact/" }}
+/>

@@ -1,0 +1,50 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+#
+# No workflow entry is needed for this service: the workflow's plan step discovers every
+# services/**/build.yaml, so this manifest is the service's whole registration, and a change under
+# services/memory-archive/** (or the redaction libs below) starts the build.
+#
+# The Dockerfile needs the repository root as its context: it copies
+# tools/migrate/lib/redact.py and gitleaks-sweep.toml into the image (the export run scans with
+# exactly those rules), which is also why both are extraPaths. It reinstalls the gateway image's
+# pinned OpenClaw and MemPalace versions instead of FROM-ing the published gateway image: the build
+# job holds no registry credential (ADR-008 (3)); see the Dockerfile header.
+version: 1
+image: memory-archive
+context: .
+dockerfile: services/memory-archive/Dockerfile
+timeoutMinutes: 45
+buildArgs:
+  NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  PY_IMAGE: python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+  OPENCLAW_VERSION: "2026.9.5"
+  MEMPALACE_VERSION: "3.11.0"
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055
+extraPaths:
+  - tools/migrate/lib/redact.py
+  - tools/migrate/lib/gitleaks-sweep.toml
+test:
+  image: python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+  dir: .
+  # No DB and no gitleaks binary in the test container: the fixtures carry an
+  # in-memory repo and a no-findings scanner stand-in (tests/conftest.py); the
+  # image build verifies the real gitleaks in its smoke checks.
+  run: >-
+    pip install --quiet --disable-pip-version-check pytest==8.3.4 "psycopg[binary]==3.3.10" &&
+    cd services/memory-archive && python -m pytest tests -q
+smoke:
+  - name: cli help under tini as uid 1000 read-only
+    expectOutput: "usage: memory-archive"
+  - name: redaction libs gitleaks and gateway pins present
+    entrypoint: sh
+    args:
+      - -c
+      - >-
+        test -f /opt/memory-archive/redact.py &&
+        test -f /opt/memory-archive/gitleaks-sweep.toml &&
+        test ! -w /opt/memory-archive/redact.py &&
+        gitleaks version &&
+        openclaw --version | grep -F 2026.9.5 &&
+        test -x /opt/mempalace/bin/mempalace-mcp &&
+        /opt/mempalace/bin/mempalace --version | grep -F 3.11.0

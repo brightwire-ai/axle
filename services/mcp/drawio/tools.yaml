@@ -1,0 +1,18 @@
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: drawio
+spec:
+  description: Offline draw.io reference, shape lookup, and N6-hardened XML validation/repair. Zero egress, no external icon fetches.
+  port: 8080
+  credentials:
+    keys: []
+  defaults:
+    rateLimitPerMinute: 30
+  tools:
+    - name: drawio_get_reference
+      tier: read
+    - name: drawio_search_shapes
+      tier: read
+    - name: drawio_validate_and_repair
+      tier: read

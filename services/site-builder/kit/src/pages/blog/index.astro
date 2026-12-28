@@ -1,0 +1,31 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Section from '../../components/Section.astro';
+import PostList from '../../components/PostList.astro';
+import { site } from '../../lib/site';
+import { publishedPosts, authorNames, tagsOf } from '../../lib/blog';
+const all = await publishedPosts();
+const posts = all.slice(0, site.blog.pageSize);
+const pages = Math.max(1, Math.ceil(all.length / site.blog.pageSize));
+const authors = await authorNames();
+const tags = tagsOf(all);
+---
+<BaseLayout title={site.blog.title} description={site.blog.description} activeNav="/blog/" canonicalPath="/blog/">
+  <Section tone="light">
+    <h1 class="blog__title">{site.blog.title}</h1>
+    {site.blog.description && <p class="blog__desc">{site.blog.description}</p>}
+    {tags.length > 0 && <p class="blog__tags">{tags.map((t) => <a class="tag" href={`/blog/tag/${t}/`}>#{t}</a>)}</p>}
+    {posts.length === 0 && <p>No posts yet.</p>}
+    <PostList posts={posts} authors={authors} />
+    {pages > 1 && <nav class="pager" aria-label="Pagination"><span>Page 1 of {pages}</span> <a href="/blog/page/2/">Older posts</a></nav>}
+    <p class="blog__rss"><a href="/rss.xml">RSS feed</a></p>
+  </Section>
+</BaseLayout>
+<style>
+  .blog__title { font-size: var(--text-h1); margin: 0 0 var(--space-sm); }
+  .blog__desc { color: var(--brand-text-secondary); margin: 0 0 var(--space-lg); }
+  .blog__tags { display: flex; gap: var(--space-2xs); flex-wrap: wrap; margin: 0 0 var(--space-lg); }
+  .tag { font-size: var(--text-caption); background: var(--brand-primary-light); padding: 0.125rem 0.5rem; border-radius: var(--radius-full); }
+  .pager { margin-top: var(--space-lg); display: flex; gap: var(--space-md); font-size: var(--text-body-sm); }
+  .blog__rss { margin-top: var(--space-lg); font-size: var(--text-caption); }
+</style>

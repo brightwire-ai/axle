@@ -1,0 +1,23 @@
+{
+  "name": "@axle/docs-site",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "description": "Axle docs module: Docusaurus scaffold that renders a tenant's content repo docs/ into a static site (modules/docs/image).",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "docusaurus build",
+    "start": "docusaurus start --host 0.0.0.0 --port 3000"
+  },
+  "dependencies": {
+    "@cmfcmf/docusaurus-search-local": "2.0.1",
+    "@docusaurus/core": "3.10.1",
+    "@docusaurus/preset-classic": "3.10.1",
+    "@docusaurus/theme-mermaid": "3.10.1",
+    "@mdx-js/react": "^3.1.0",
+    "prism-react-renderer": "^2.4.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "browserslist": { "production": [">0.5%", "not dead", "not op_mini all"] }
+}

@@ -1,0 +1,31 @@
+{{- if and .Values.verify.enabled (eq (include "module.state" .) "active") }}
+{{- $ns := include "module.namespace" . }}
+{{- $webPort := ternary .Values.oauth2Proxy.port .Values.twenty.port .Values.sso.enabled }}
+# M5 step 4 / M10: verification suite after the rollout.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "module.fullname" . }}-verify
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: verify
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    {{- $env := list
+          (dict "name" "API_URL" "value" (printf "http://twenty-api.%s.svc.cluster.local:%v" $ns .Values.twenty.port))
+          (dict "name" "WEB_URL" "value" (printf "http://twenty.%s.svc.cluster.local:%v" $ns $webPort))
+          (dict "name" "OIDC_ISSUER" "value" (include "module.issuer" .))
+          (dict "name" "CHECK_TOOLS" "value" (ternary "true" "false" .Values.verify.checkToolSurface))
+          (dict "name" "VERIFY_FORCE_FAIL" "value" (ternary "true" "false" .Values.verify.forceFail))
+          (dict "name" "GATEWAY_URL" "value" .Values.platform.governedGateway.url)
+          (dict "name" "MCP_SERVER" "value" .Values.agentTools.mcpServer)
+          (dict "name" "MCP_TOKEN" "valueFrom" (dict "secretKeyRef" (dict "name" .Values.agentTools.tokenSecret.name "key" .Values.agentTools.tokenSecret.key))) }}
+    {{- include "module.hookPod" (dict "root" . "script" "verify.sh" "env" $env "tmpSize" "64Mi") | nindent 4 }}
+{{- end }}

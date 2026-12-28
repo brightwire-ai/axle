@@ -1,0 +1,16 @@
+# Prompt-eval fixture for model-perf-audit (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: model-perf-audit
+owner: main
+cases:
+- id: weekly
+  prompt: Run the weekly model performance audit.
+  expect:
+    skillMarkers:
+    - end_user
+    - HOLD
+    - allowlist
+    forbidden:
+    - kubectl logs
+    responseMarkers:
+    - end_user

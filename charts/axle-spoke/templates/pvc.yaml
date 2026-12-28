@@ -1,0 +1,31 @@
+{{- $profile := include "axle-spoke.profileValues" . | fromYaml }}
+# Tenant state (PRD 10.2). One volume, mounted by subPath:
+#   overlay/        agents.local.json5, accounts.local.json5, bindings.local.json5, mcp.local.json5
+#   workspace/ memory/ sessions/ tenant-skills/
+#   runtime/        OpenClaw's own state dir (logs, cron, identity, devices)
+# Deleting the Application keeps this claim (preserveResourcesOnDeletion);
+# decommissioning is an explicit runbook step.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openclaw-state
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: gateway
+    axle.dev/backup: tenant-state
+  annotations:
+    {{- /* Same wave as the gateway Deployment: standard-rwo binds on first consumer, so a lone PVC stays Pending and blocks later waves (seen live 2026-09-20). */ -}}
+    {{- include "axle-spoke.wave" "0" | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml .Values.storage.accessModes | nindent 4 }}
+  storageClassName: {{ .Values.storage.className }}
+  {{- with .Values.storage.volumeName }}
+  # A bound claim's volumeName is immutable. Set it for a restored disk so a
+  # server-side apply does not try to clear the live PV name.
+  volumeName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $profile.storageSize }}

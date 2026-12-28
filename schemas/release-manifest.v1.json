@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brightwire-ai/axle/schemas/release-manifest.v1.json",
+  "title": "Axle release manifest v1",
+  "description": "What one Axle release is, by digest, in the distribution registry (plan unit A6, PRD D4). Written by .github/scripts/release_manifest.py in the publish workflows (images and charts they build, plus packs and Cloud Build images copied by the distribute job of build-images.yml), pushed as the OCI artifact <dist>/releases:<version> and attached to the GitHub Release of a v* tag. tools/release/import-release.sh copies every image, chart and shared pack listed here into a customer registry, plus the tenant packs of the tenants that installation declares, and verifies each; the Control API release ingest (plan unit A7) reads the same document. Refs follow <host>/<path>@sha256:<64 hex>; the manifest is cumulative, so an entry keeps the commit it was built from.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "version", "commit", "createdAt", "source", "registry", "images", "charts", "packs"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "version": { "$ref": "#/$defs/version" },
+    "commit": { "$ref": "#/$defs/commit", "description": "Commit of the run that wrote this manifest." },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "ref", "workflow", "runId", "runUrl"],
+      "properties": {
+        "repository": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" },
+        "ref": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "workflow": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "runId": { "type": "string", "pattern": "^[0-9]+$" },
+        "runAttempt": { "type": "string", "pattern": "^[0-9]+$" },
+        "runUrl": { "type": "string", "pattern": "^https://" }
+      }
+    },
+    "registry": {
+      "$ref": "#/$defs/repository",
+      "description": "Distribution registry base: images at <registry>/<name>, charts at <registry>/charts/<name>, packs at <registry>/packs/<name>."
+    },
+    "images": { "type": "array", "items": { "$ref": "#/$defs/image" } },
+    "charts": { "type": "array", "items": { "$ref": "#/$defs/chart" } },
+    "packs": { "type": "array", "items": { "$ref": "#/$defs/pack" } },
+    "fleetTemplate": {
+      "description": "The fleet template artifact (axle-fleet-template) whose digest this signed manifest names. adopt-release runs that generator only when the pulled bytes match this digest, or when the artifact's own cosign signature verifies with the release key. Absent on manifests published before the field existed.",
+      "allOf": [{ "$ref": "#/$defs/fleetTemplate" }]
+    }
+  },
+  "$defs": {
+    "version": {
+      "type": "string",
+      "pattern": "^(0\\.0\\.0-dev\\.[0-9]{14}|v?[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?)$"
+    },
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "name": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?){0,3}$", "maxLength": 100 },
+    "repository": {
+      "description": "<host>/<path> with at least one path segment, no scheme, tag or digest.",
+      "type": "string",
+      "pattern": "^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)+$",
+      "maxLength": 300
+    },
+    "bundle": {
+      "description": "<repository>@sha256:<hex> of the cosign v3 sigstore bundle attached to the entry's digest as an OCI referrer (signature or attestation), in the entry's own repository.",
+      "type": "string",
+      "pattern": "^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)+@sha256:[0-9a-f]{64}$"
+    },
+    "attestation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["predicateType", "ref"],
+      "properties": {
+        "predicateType": { "type": "string", "minLength": 1 },
+        "ref": { "$ref": "#/$defs/bundle" }
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "repository", "digest", "commit", "signature", "provenance"],
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "service": { "type": "string", "maxLength": 100 },
+        "repository": { "$ref": "#/$defs/repository" },
+        "digest": { "$ref": "#/$defs/digest" },
+        "tag": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$" },
+        "commit": { "$ref": "#/$defs/commit" },
+        "signature": { "$ref": "#/$defs/bundle" },
+        "provenance": { "$ref": "#/$defs/attestation" },
+        "sbom": { "$ref": "#/$defs/attestation" }
+      }
+    },
+    "chart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "repository", "digest", "commit", "signature"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "maxLength": 100 },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" },
+        "repository": { "$ref": "#/$defs/repository" },
+        "digest": { "$ref": "#/$defs/digest" },
+        "commit": { "$ref": "#/$defs/commit" },
+        "signature": { "$ref": "#/$defs/bundle" },
+        "provenance": { "$ref": "#/$defs/attestation" },
+        "sbom": { "$ref": "#/$defs/attestation" }
+      }
+    },
+    "fleetTemplate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "repository", "digest", "commit", "version"],
+      "properties": {
+        "name": { "const": "axle-fleet-template" },
+        "repository": { "$ref": "#/$defs/repository" },
+        "digest": { "$ref": "#/$defs/digest" },
+        "commit": { "$ref": "#/$defs/commit" },
+        "version": { "$ref": "#/$defs/version" },
+        "signature": { "$ref": "#/$defs/bundle" }
+      }
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "repository", "digest", "commit", "signature"],
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$" },
+        "repository": { "$ref": "#/$defs/repository" },
+        "digest": { "$ref": "#/$defs/digest" },
+        "commit": { "$ref": "#/$defs/commit", "description": "agent-packs commit the pack was built from (its org.opencontainers.image.revision label)." },
+        "signature": { "$ref": "#/$defs/bundle" },
+        "provenance": { "$ref": "#/$defs/attestation" },
+        "sbom": { "$ref": "#/$defs/attestation" },
+        "kind": {
+          "description": "Who may receive the pack: shared (hub, spoke-base: every installation) or tenant (one customer's persona pack: only an installation that declares that tenant). Set by release_manifest.py from the name (tenants/<slug> is a tenant pack). A manifest without it is read the same way by tools/release/import-release.sh.",
+          "enum": ["shared", "tenant"]
+        },
+        "tenant": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", "maxLength": 63, "description": "The tenant slug of a tenant pack." }
+      },
+      "if": { "properties": { "kind": { "const": "tenant" } }, "required": ["kind"] },
+      "then": { "required": ["tenant"] },
+      "else": { "not": { "required": ["tenant"] } }
+    }
+  }
+}

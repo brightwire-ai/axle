@@ -1,0 +1,94 @@
+{{- if and .Values.edge.enabled .Values.platformNetwork.enabled (ne (include "axle.edge.flavor" .) "gke") }}
+{{- $e := .Values.edge }}
+{{- $flavor := include "axle.edge.flavor" . }}
+{{- $name := include "axle-platform.name" . }}
+{{- $dataPlane := dict "gateway.networking.k8s.io/gateway-name" $e.name }}
+{{- if $e.certManager.enabled }}
+---
+# ACME HTTP-01 (plan unit A4): cert-manager runs its solver pods in edge.namespace beside the
+# Gateway; the edge fetches /.well-known/acme-challenge/ from them on 8089. On agc the requests come
+# from the AGC subnet (edge.healthCheckCidrs), on ngf from the nginx data-plane pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-ingress-acme-http01
+  namespace: {{ $e.namespace }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+    axle.dev/component: edge
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- if eq $flavor "ngf" }}
+        - podSelector:
+            matchLabels:
+              {{- toYaml $dataPlane | nindent 14 }}
+        {{- else }}
+        {{- range required "edge.healthCheckCidrs (Terraform agc_subnet_cidr) is required when edge.flavor is agc" $e.healthCheckCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+        {{- end }}
+      ports:
+        - port: 8089
+          protocol: TCP
+{{- end }}
+{{- if eq $flavor "ngf" }}
+---
+# NGINX Gateway Fabric data plane (plan unit A4). NGF 2.x runs nginx in the Gateway's namespace, which
+# the platform default-deny closes: admit the internet on the listener ports (externalTrafficPolicy
+# Local keeps client addresses), and let nginx reach every namespace that may attach routes and the
+# NGF control plane (agent connection on 443).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-edge-data-plane
+  namespace: {{ $e.namespace }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+    axle.dev/component: edge
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $dataPlane | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        {{- range $e.ngf.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{ $e.routeNamespaceLabel.key }}: {{ $e.routeNamespaceLabel.value | quote }}
+      ports:
+        - port: {{ $e.listeners.https.port }}
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              {{ $e.routeNamespaceLabel.key }}: {{ $e.routeNamespaceLabel.value | quote }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $e.ngf.controlPlaneNamespace }}
+      ports:
+        {{- range $e.ngf.controlPlanePorts }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+{{- end }}
+{{- end }}

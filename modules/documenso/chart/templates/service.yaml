@@ -1,0 +1,85 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- $ns := include "module.namespace" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: documenso
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: documenso
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "module.selector" (dict "root" . "component" "documenso") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.documenso.port }}
+      targetPort: http
+      protocol: TCP
+    {{- if .Values.agentTools.draftPdf.enabled }}
+    - name: draft-pdf
+      port: {{ .Values.agentTools.draftPdf.port }}
+      targetPort: draft-pdf
+      protocol: TCP
+    {{- end }}
+{{- if and (eq $state "active") (include "module.hostname" .) }}
+---
+# Tenant module hostname on the shared Gateway. Removed when the module is disabled so the
+# hostname answers 404 instead of 503. A pre-Axle hostname is an axle-spoke edge.redirects
+# entry (302, path and query preserved), so signing links in e-mails already sent keep working.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: documenso
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: documenso
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ .Values.edge.gateway.name }}
+      namespace: {{ .Values.edge.gateway.namespace }}
+      {{- with include "axle.edge.sectionName" (dict "root" . "sectionName" .Values.edge.gateway.sectionName "namespace" $ns "gatewayNamespace" .Values.edge.gateway.namespace) }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ include "module.hostname" . | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: documenso
+          port: {{ .Values.documenso.port }}
+          weight: 1
+{{- with include "axle.edge.healthCheckPolicy" (dict "root" . "name" "documenso" "namespace" $ns "service" "documenso"
+  "port" .Values.documenso.port "path" "/api/health"
+  "labels" (printf "%s\naxle.dev/component: %s" (include "module.labels" .) "documenso") "annotations" (include "module.wave" "5")
+  "checkIntervalSec" 15 "timeoutSec" 5 "healthyThreshold" 1 "unhealthyThreshold" 3) }}
+---
+# GKE Gateway health check: /api/health answers 200 once the schema is migrated and the
+# database and signing certificate are usable.
+{{ . }}
+{{- end }}
+{{- with include "axle.edge.backendPolicy" (dict "root" . "name" "documenso" "namespace" $ns "service" "documenso" "route" "documenso"
+  "timeoutSec" .Values.documenso.backendTimeoutSeconds "drainingTimeoutSec" 30
+  "labels" (printf "%s\naxle.dev/component: %s" (include "module.labels" .) "documenso") "annotations" (include "module.wave" "5")) }}
+---
+# Backend timeout: PDF uploads (up to the upload size limit) and the synchronous
+# completion of the last signature (sealing) outlast the load balancer default of 30 s
+# on slow links.
+{{ . }}
+{{- end }}
+{{- end }}
+{{- end }}

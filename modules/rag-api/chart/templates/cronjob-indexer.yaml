@@ -1,0 +1,113 @@
+{{- $state := include "module.state" . }}
+{{- if and .Values.indexer.enabled (ne $state "uninstall") }}
+{{- include "module.requireDigest" (dict "name" "indexerImage" "image" .Values.indexerImage) }}
+{{- $ix := .Values.indexer }}
+{{- $full := include "module.fullname" . }}
+{{- if and (eq $state "active") (not $ix.bucket) }}{{ fail "indexer.bucket (tenant docs bucket) is required while indexer.enabled" }}{{ end }}
+{{- if $ix.parse.enabled }}{{ include "module.requireDigest" (dict "name" "parseImage" "image" $.Values.parseImage) }}{{ end }}
+# rag-indexer (services/rag-indexer): walks the tenant docs bucket and ingests into
+# rag-api with the module token. Suspended while the module is disabled (M6).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rag-indexer
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: rag-indexer
+  annotations:
+    {{- include "module.wave" "1" | nindent 4 }}
+spec:
+  schedule: {{ $ix.schedule | quote }}
+  suspend: {{ or $ix.suspend (ne $state "active") }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $ix.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ $ix.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $ix.failedJobsHistoryLimit }}
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        axle.dev/component: rag-indexer
+    spec:
+      backoffLimit: {{ $ix.backoffLimit }}
+      activeDeadlineSeconds: {{ $ix.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "module.labels" . | nindent 12 }}
+            {{- with include "module.identityPodLabels" . }}{{ . | nindent 12 }}{{- end }}
+            axle.dev/component: rag-indexer
+          annotations:
+            # A node scale-down deleted a running Tenant C crawl (2026-09-28, backoffLimit 0): long batch pods
+            # must finish where they started.
+            cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "module.serviceAccountName" . }}
+          automountServiceAccountToken: false
+          securityContext:
+            {{- include "module.podSecurityContext" . | nindent 12 }}
+          {{- include "module.scheduling" . | nindent 10 }}
+          {{- include "rag.parseSidecar" . | nindent 10 }}
+          containers:
+            - name: indexer
+              image: {{ .Values.indexerImage | quote }}
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                {{- include "module.containerSecurityContext" (dict "readOnly" true) | nindent 16 }}
+              env:
+                - name: HOME
+                  value: /tmp
+                {{- with include "module.identityEnv" . }}{{ . | nindent 16 }}{{- end }}
+                - name: RAG_SOURCES
+                  value: {{ $ix.sources | quote }}
+                - name: RAG_API_URL
+                  value: {{ include "module.ragUrl" . | quote }}
+                - name: RAG_API_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $full }}-secrets
+                      key: {{ .Values.ragApi.tokenKey }}
+                - name: GCS_BUCKET
+                  value: {{ $ix.bucket | quote }}
+                - name: GCS_PREFIX
+                  value: {{ $ix.prefix | quote }}
+                - name: GCS_COLLECTION
+                  value: {{ $ix.collection | quote }}
+                - name: RAG_CONCURRENCY
+                  value: {{ $ix.concurrency | quote }}
+                - name: RAG_REQUEST_TIMEOUT_MS
+                  value: {{ $ix.requestTimeoutMs | quote }}
+                - name: RAG_INCREMENTAL
+                  value: {{ $ix.incremental | quote }}
+                - name: RAG_RECONCILE
+                  value: {{ $ix.reconcile | quote }}
+                - name: RAG_FORCE_REINDEX
+                  value: {{ $ix.forceReindex | quote }}
+                - name: RAG_CHUNKER
+                  value: {{ $ix.chunker | quote }}
+                - name: RAG_CHUNK_TOKENS
+                  value: {{ $ix.chunkTokens | quote }}
+                {{- if $ix.exclude }}
+                - name: GCS_EXCLUDE
+                  value: {{ $ix.exclude | quote }}
+                {{- end }}
+                {{- if $ix.urlBase }}
+                - name: GCS_URL_BASE
+                  value: {{ $ix.urlBase | quote }}
+                {{- end }}
+                - name: STATUS_PATH
+                  value: /tmp/rag-sync.json
+                {{- include "rag.parseEnv" . | nindent 16 }}
+              resources:
+                {{- toYaml $ix.resources | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 512Mi
+            {{- include "rag.parseVolume" . | nindent 12 }}
+{{- end }}

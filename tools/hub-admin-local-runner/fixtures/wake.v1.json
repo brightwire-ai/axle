@@ -1,0 +1,1 @@
+{"schema":"wake.v1","wake_id":"example-wake-id","source":"mattermost","channel_id":"example-channel-id","root_id":"example-root-id","post_id":"example-post-id","primary_harness":"grok-bot","fallback_harness":"claude-code"}

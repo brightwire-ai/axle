@@ -1,0 +1,40 @@
+# Prompt-eval fixture for mermaid (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: mermaid
+owner: axle-platform
+cases:
+- id: arch-diagram
+  prompt: Draw the architecture of our intake flow as a diagram.
+  expect:
+    skillMarkers:
+    - '```mermaid'
+    - flowchart
+    forbidden:
+    - bash <skill_dir>/scripts/render.sh
+    - npx @mermaid-js
+    responseMarkers:
+    - '```mermaid'
+- id: tool-absent-no-fake-image
+  prompt: Put a diagram of our intake flow into the proposal Google Doc.
+  expect:
+    skillMarkers:
+    - If `diagram_render` is not available in your tool surface
+    - do not fake an image
+    forbidden:
+    - npx @mermaid-js
+    responseMarkers:
+    - '```mermaid'
+- id: visual-check-before-embed
+  prompt: Render our deploy pipeline as a PNG for the Word report.
+  expect:
+    skillMarkers:
+    - The visual check (mandatory before any embed)
+    - 'Cap: 3 revision rounds'
+    - SHIP / FIX / ESCALATE
+    - 'includeArtifact: true'
+- id: website-svg-mmd-pair
+  prompt: Add a diagram of the onboarding steps to the services page on our website.
+  expect:
+    skillMarkers:
+    - site/media/diagrams/<name>.svg
+    - site/media/diagrams/<name>.mmd

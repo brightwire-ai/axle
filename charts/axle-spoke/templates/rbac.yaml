@@ -1,0 +1,51 @@
+# The only Role in a tenant namespace (PRD 9.1: the agent has none). Named
+# `sidecar` and bound only to ServiceAccount/sidecar, as axle-platform's
+# rolebinding-subjects policy requires. No secrets, deployments, or
+# externalsecrets verbs of any kind: the sidecar reports and receives
+# directives; Argo and ESO write.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sidecar
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: sidecar
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    {{- if eq .Values.sidecar.restart.mode "pod-delete" }}
+    # restart.mode=pod-delete: the sidecar deletes its own pod; the Deployment recreates it.
+    verbs: ["get", "list", "watch", "delete"]
+    {{- else }}
+    verbs: ["get", "list", "watch"]
+    {{- end }}
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ .Values.sidecar.directivesConfigMap | quote }}]
+    verbs: ["get", "watch", "patch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sidecar
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: sidecar
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sidecar
+subjects:
+  - kind: ServiceAccount
+    # The pod's ServiceAccount: `sidecar` on a spoke, `gateway` in hub mode.
+    name: {{ include "axle-spoke.podServiceAccount" . }}
+    namespace: {{ include "axle-spoke.namespace" . }}

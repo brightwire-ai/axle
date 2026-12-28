@@ -1,0 +1,173 @@
+{{- $state := include "module.state" . }}
+{{- if and .Values.indexer.enabled (ne $state "uninstall") }}
+{{- $root := . }}
+{{- $cx := .Values.connectors }}
+{{- if lt (int $cx.backoffLimit) 0 }}{{ fail "connectors.backoffLimit must be >= 0" }}{{- end }}
+{{- $full := include "module.fullname" . }}
+{{- $p := .Values.platform }}
+{{- range $name := list "fireflies" "sharepoint" "gdrive" "teams" "mattermost" }}
+{{- $c := index $cx $name }}
+{{- if $c.enabled }}
+{{- if eq $name "mattermost" }}
+{{- if ne (toString $c.fullAudienceApproved) "true" }}{{ fail "Mattermost ingestion requires fullAudienceApproved=true" }}{{- end }}
+{{- if or (not $c.channels) (gt (len $c.channels) 40) }}{{ fail "Mattermost ingestion requires 1-40 exact public channel ids" }}{{- end }}
+{{- range $channel := $c.channels }}
+{{- if not (regexMatch "^[a-z0-9]{26}$" (toString $channel)) }}{{ fail "Mattermost requires exact channel ids" }}{{- end }}
+{{- end }}
+{{- end }}
+{{- if eq $name "teams" }}
+{{- if ne (toString $c.fullAudienceApproved) "true" }}{{ fail "Teams ingestion requires connectors.teams.fullAudienceApproved=true" }}{{- end }}
+{{- if or (not $c.channels) (gt (len $c.channels) 40) }}{{ fail "Teams ingestion requires 1-40 explicit channels" }}{{- end }}
+{{- range $channel := $c.channels }}
+{{- if or (not (regexMatch "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$" (toString $channel.team_id))) (not (regexMatch "^19:[^[:space:]/]+@thread[.](tacv2|skype)$" (toString $channel.channel_id))) }}{{ fail "Teams ingestion requires exact team_id and channel_id pairs" }}{{- end }}
+{{- end }}
+{{- end }}
+{{- include "module.requireDigest" (dict "name" "indexerImage" "image" $root.Values.indexerImage) }}
+---
+# rag-connector-{{ $name }}: governed connector (plan v0.3 RP-D6). Suspended while the module is disabled.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rag-connector-{{ $name }}
+  namespace: {{ include "module.namespace" $root }}
+  labels:
+    {{- include "module.labels" $root | nindent 4 }}
+    axle.dev/component: rag-connector
+    axle.dev/connector: {{ $name }}
+  annotations:
+    {{- include "module.wave" "1" | nindent 4 }}
+spec:
+  schedule: {{ $c.schedule | quote }}
+  suspend: {{ ne $state "active" }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "module.labels" $root | nindent 8 }}
+        axle.dev/component: rag-connector
+        axle.dev/connector: {{ $name }}
+    spec:
+      backoffLimit: {{ int $cx.backoffLimit }}
+      activeDeadlineSeconds: {{ $cx.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "module.labels" $root | nindent 12 }}
+            {{- with include "module.identityPodLabels" $root }}{{ . | nindent 12 }}{{- end }}
+            axle.dev/component: rag-connector
+            axle.dev/connector: {{ $name }}
+          annotations:
+            # A node scale-down deleted a running Tenant C crawl (2026-09-28, backoffLimit 0): long batch pods
+            # must finish where they started.
+            cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "module.serviceAccountName" $root }}
+          automountServiceAccountToken: false
+          securityContext:
+            {{- include "module.podSecurityContext" $root | nindent 12 }}
+          {{- include "module.scheduling" $root | nindent 10 }}
+          {{- include "rag.parseSidecar" $root | nindent 10 }}
+          containers:
+            - name: connector
+              image: {{ $root.Values.indexerImage | quote }}
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                {{- include "module.containerSecurityContext" (dict "readOnly" true) | nindent 16 }}
+              env:
+                - name: HOME
+                  value: /tmp
+                {{- with include "module.identityEnv" $root }}{{ . | nindent 16 }}{{- end }}
+                - name: RAG_SOURCES
+                  value: {{ $name | quote }}
+                - name: RAG_API_URL
+                  value: {{ include "module.ragUrl" $root | quote }}
+                - name: RAG_API_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $full }}-secrets
+                      key: {{ $root.Values.ragApi.tokenKey }}
+                - name: AXLE_TENANT_SLUG
+                  value: {{ include "module.slug" $root | quote }}
+                - name: AXLE_GOVERNED_GATEWAY_URL
+                  value: {{ $p.governedGateway.url | quote }}
+                - name: AXLE_CONTROL_API_URL
+                  value: {{ $p.controlApi.url | quote }}
+                - name: CONTROL_API_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $full }}-connectors
+                      key: {{ $cx.controlApiTokenKey }}
+                - name: RAG_CHUNKER
+                  value: {{ $root.Values.indexer.chunker | quote }}
+                - name: RAG_CHUNK_TOKENS
+                  value: {{ $root.Values.indexer.chunkTokens | quote }}
+                - name: RAG_MAX_DOC_CHUNKS
+                  value: {{ $cx.maxDocChunks | quote }}
+                {{- with $cx.excludePathRegex }}
+                - name: RAG_EXCLUDE_PATH_REGEX
+                  value: {{ . | quote }}
+                {{- end }}
+                {{- if eq $name "mattermost" }}
+                - name: MATTERMOST_FULL_AUDIENCE_APPROVED
+                  value: "true"
+                - name: MATTERMOST_CHANNELS_JSON
+                  value: {{ $c.channels | toJson | quote }}
+                - name: MATTERMOST_MAX_PAGES
+                  value: {{ $c.maxPages | quote }}
+                - name: MATTERMOST_MAX_THREADS
+                  value: {{ $c.maxThreads | quote }}
+                {{- else if eq $name "teams" }}
+                - name: TEAMS_FULL_AUDIENCE_APPROVED
+                  value: "true"
+                - name: TEAMS_CHANNELS_JSON
+                  value: {{ $c.channels | toJson | quote }}
+                - name: TEAMS_MAX_PAGES
+                  value: {{ $c.maxPages | quote }}
+                - name: TEAMS_MAX_THREADS
+                  value: {{ $c.maxThreads | quote }}
+                - name: TEAMS_MAX_REPLIES
+                  value: {{ $c.maxReplies | quote }}
+                {{- else if eq $name "fireflies" }}
+                - name: FIREFLIES_SINCE_DAYS
+                  value: {{ $c.sinceDays | quote }}
+                - name: FIREFLIES_LIMIT
+                  value: {{ $c.limit | quote }}
+                - name: FIREFLIES_COLLECTION
+                  value: {{ $c.collection | quote }}
+                {{- else if eq $name "sharepoint" }}
+                - name: SHAREPOINT_SITES
+                  value: {{ $c.sites | quote }}
+                - name: SHAREPOINT_MAX_DEPTH
+                  value: {{ $c.maxDepth | quote }}
+                - name: SHAREPOINT_MAX_FILES
+                  value: {{ $c.maxFiles | quote }}
+                - name: SHAREPOINT_COLLECTION
+                  value: {{ $c.collection | quote }}
+                {{- else if eq $name "gdrive" }}
+                - name: GDRIVE_MAX_DEPTH
+                  value: {{ $c.maxDepth | quote }}
+                - name: GDRIVE_MAX_FILES
+                  value: {{ $c.maxFiles | quote }}
+                - name: GDRIVE_COLLECTION
+                  value: {{ $c.collection | quote }}
+                {{- end }}
+                - name: STATUS_PATH
+                  value: /tmp/rag-sync.json
+                {{- include "rag.parseEnv" $root | nindent 16 }}
+              resources:
+                {{- toYaml $cx.resources | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 512Mi
+            {{- include "rag.parseVolume" $root | nindent 12 }}
+{{- end }}
+{{- end }}
+{{- end }}

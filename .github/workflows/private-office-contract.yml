@@ -1,0 +1,27 @@
+name: private Office contract
+on:
+  pull_request:
+    paths:
+      - 'services/mcp/sharepoint/**'
+      - 'services/governed-gateway/**'
+      - 'services/sidecar/**'
+      - 'plugins/litellm-end-user/**'
+      - '.github/workflows/private-office-contract.yml'
+permissions:
+  contents: read
+jobs:
+  contract:
+    # Security boundary tests run on drafts too; no publishing or deployment.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: '22' }
+      - run: npm ci --prefix services/mcp/sharepoint
+      - run: npm run build --prefix services/mcp/sharepoint
+      - run: npm test --prefix services/mcp/sharepoint
+      - run: npm ci --prefix services/governed-gateway
+      - run: npm run build --prefix services/governed-gateway
+      - run: npm test --prefix services/governed-gateway
+      - run: node --test services/sidecar/test/handlers_run_turn.test.js services/sidecar/test/hubagentstamp.test.js services/sidecar/test/handlers_chat_turn.test.js services/sidecar/test/verifyturn.test.js services/sidecar/test/mcpjwt.test.js
+      - run: node --test plugins/litellm-end-user/test/*.test.js

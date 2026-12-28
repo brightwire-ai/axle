@@ -1,0 +1,42 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/mercury/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: mercury
+spec:
+  description: Mercury banking (accounts, transactions, recipients, cards, statements), read-only, with the tenant's own Mercury API token.
+  port: 8080
+  # Tenant credentials: Secret Manager int--mercury--<slug>--<KEY>, mounted only into
+  # this server (never a spoke). MERCURY_BANK_TOKEN is the tenant's Mercury API token (legacy platform--<slug>--MERCURY_BANK_TOKEN); MERCURY_API_TOKEN is accepted as an alias.
+  credentials:
+    secretPattern: int--mercury--<slug>--<KEY>
+    keys:
+      - MERCURY_BANK_TOKEN
+      - MERCURY_API_TOKEN
+  egress:
+    - description: Mercury API (platform internet:443 baseline).
+      hosts:
+        - api.mercury.com
+  defaults:
+    rateLimitPerMinute: 60
+  # Legacy tool names kept so migrated personas and toolFilters keep working.
+  tools:
+    - name: mercury_status
+      tier: read
+    - name: mercury_list_accounts
+      tier: read
+    - name: mercury_get_account
+      tier: read
+    - name: mercury_list_transactions
+      tier: read
+    - name: mercury_get_transaction
+      tier: read
+    - name: mercury_list_recipients
+      tier: read
+    - name: mercury_list_cards
+      tier: read
+    - name: mercury_get_statement
+      tier: read

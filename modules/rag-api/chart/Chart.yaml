@@ -1,0 +1,24 @@
+apiVersion: v2
+name: module-rag-api
+description: >-
+  Axle module: the tenant's RAG service (modules/rag-api). Deploys entirely
+  inside spoke-<slug>: rag-api Deployment and Service (bearer-authenticated,
+  reachable from the tenant gateway pod only), the rag-indexer CronJob over
+  the tenant docs bucket, the nightly rag-eval CronJob, ExternalSecrets from the tenant SecretStore,
+  NetworkPolicies (Cloud SQL, llm-proxy, Google APIs) and the Argo lifecycle
+  hooks (backup, migration, verify, restore). Values follow the axle-spoke
+  contract so the fleet's spokes/<slug>/values.yaml is loaded unchanged.
+type: application
+version: 0.0.0-dev
+appVersion: "0.4.1"
+kubeVersion: ">=1.30.0-0"
+keywords: [axle, module, rag, pgvector]
+home: https://github.com/brightwire-ai/axle
+sources:
+  - https://github.com/brightwire-ai/axle/tree/main/modules/rag-api
+maintainers:
+  - name: Axle maintainers
+annotations:
+  axle.dev/layer: module
+  axle.dev/module: rag-api
+  axle.dev/requires-crds: external-secrets.io/v1

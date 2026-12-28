@@ -1,0 +1,77 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- $ns := include "module.namespace" . }}
+{{- $active := eq $state "active" }}
+# Edge-facing Service: oauth2-proxy (private site). The GKE load balancer health check
+# reaches the proxy's /ping.
+apiVersion: v1
+kind: Service
+metadata:
+  name: docs
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: docs
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "module.selector" (dict "root" . "component" "docs") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ ternary .Values.oauth2Proxy.port .Values.nginx.port .Values.sso.enabled }}
+      targetPort: {{ ternary "proxy" "http" .Values.sso.enabled }}
+      protocol: TCP
+---
+# nginx behind the gate (verify hook, in-namespace consumers such as Pulse).
+apiVersion: v1
+kind: Service
+metadata:
+  name: docs-nginx
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: docs
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "module.selector" (dict "root" . "component" "docs") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.nginx.port }}
+      targetPort: http
+      protocol: TCP
+{{- if and $active (include "module.hostname" .) }}
+---
+{{ include "docs.route" (dict "root" . "name" "docs" "hostname" (include "module.hostname" .) "port" (ternary .Values.oauth2Proxy.port .Values.nginx.port .Values.sso.enabled) "healthPath" (ternary "/ping" "/healthz" .Values.sso.enabled)) }}
+{{- end }}
+{{- if .Values.public.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: docs-public
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: docs-public
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "module.selector" (dict "root" . "component" "docs-public") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.nginx.port }}
+      targetPort: http
+      protocol: TCP
+{{- if and $active (include "module.publicHostname" .) }}
+---
+{{ include "docs.route" (dict "root" . "name" "docs-public" "hostname" (include "module.publicHostname" .) "port" .Values.nginx.port "healthPath" "/healthz") }}
+{{- end }}
+{{- end }}
+{{- end }}

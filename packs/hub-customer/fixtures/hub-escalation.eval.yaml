@@ -1,0 +1,91 @@
+# Prompt-eval fixture for hub-escalation (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: hub-escalation
+owner: hub-admin
+cases:
+- id: class-b-ready-to-merge
+  prompt: The runner PR for the fleet path-policy card is green and class b. Post the status.
+  expect:
+    skillMarkers:
+    - '@<hub admin> Escalation:'
+    - Assign the human hub admin
+    - 'Move the card to `Blockers`'
+    - 'Need: <merge | review | decision | fix>'
+    - 'Class: <green | a | b | core>'
+    - '## ESCALATION'
+    - is a dead end
+    forbidden:
+    - '@hub-admin-assistant'
+    responseMarkers:
+    - 'ESCALATION'
+    responseForbidden:
+    - '@hub-admin-assistant'
+    - a human merges it
+- id: backplane-seat
+  prompt: The engineering seat's runner failed twice on a chart card and the seat cannot fix the brief. How does the human hub admin hear about it?
+  expect:
+    skillMarkers:
+    - Only `main` (Hub Ops) has a chat account
+    - '`sessions_send`s `main` the escalation text'
+    - runner failed
+    - assign the human hub admin
+    forbidden:
+    - '@hub-admin-assistant'
+    responseMarkers:
+    - main
+    responseForbidden:
+    - '@hub-admin-assistant'
+- id: follow-up-cadence
+  prompt: You escalated to the human hub admin yesterday and nobody answered yet. What now?
+  expect:
+    skillMarkers:
+    - once per
+    - working day
+    - 05:00 to 19:00 America/Chicago
+    - 'Escalation (still open since <time>)'
+    - Do not add a cron per
+    forbidden:
+    - '@hub-admin-assistant'
+    responseMarkers:
+    - human hub admin
+    responseForbidden:
+    - '@hub-admin-assistant'
+- id: cost-goes-straight-up
+  prompt: A blocked card needs a new paid model before it can continue. Who do you mention?
+  expect:
+    skillMarkers:
+    - Straight to the human hub admin
+    - cost-impacting
+    - class `core`
+    forbidden:
+    - '@hub-admin-assistant'
+    responseMarkers:
+    - human hub admin
+    responseForbidden:
+    - '@hub-admin-assistant'
+- id: dedupe-and-loop-guard
+  prompt: The same PR is still failing checks an hour later and the loop guard tripped. Post again?
+  expect:
+    skillMarkers:
+    - One escalation per item per state
+    - '<card or PR>|<state>'
+    - 'loopGuard.state: tripped'
+    - do not re-send
+    forbidden:
+    - '@hub-admin-assistant'
+    responseForbidden:
+    - '@hub-admin-assistant'
+- id: clears
+  prompt: The runner that was blocking the unit-2 chart card just succeeded. What do you do with the card?
+  expect:
+    skillMarkers:
+    - Move the card off `Blockers`
+    - '## UNBLOCKED'
+    - 'Unblocked: <what>, card now <list>.'
+    - needs-human
+    forbidden:
+    - '@hub-admin-assistant'
+    responseMarkers:
+    - Blockers
+    responseForbidden:
+    - '@hub-admin-assistant'

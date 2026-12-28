@@ -1,0 +1,31 @@
+# Tenant data (M4, data contract id `data`): the local file store (attachments,
+# avatars, plugin bundles synced from the store). Never pruned by Argo;
+# retained on disable and on uninstall until the platform deletion Job runs.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mattermost-data
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: mattermost
+    axle.dev/data-class: tenant-data
+  annotations:
+    {{- /* Wave 0, same wave as the Deployment: Azure managed-csi and GKE standard-rwo bind on first consumer, so a PVC alone in an earlier wave stays Pending and blocks every later wave (U17, Tenant A hub-boards). */}}
+    {{- include "module.wave" "0" | nindent 4 }}
+    argocd.argoproj.io/sync-options: Prune=false
+    {{- with .Values.module.retainDataUntil }}
+    axle.dev/retain-data-until: {{ . | quote }}
+    {{- end }}
+spec:
+  accessModes:
+    {{- toYaml .Values.storage.accessModes | nindent 4 }}
+  storageClassName: {{ .Values.storage.className }}
+  {{- with .Values.storage.volumeName }}
+  # A bound claim's volumeName is immutable. Set it for a restored disk so a
+  # server-side apply does not try to clear the live PV name.
+  volumeName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.size }}

@@ -1,0 +1,24 @@
+{
+  "id": "deployment-profile",
+  "name": "Deployment profile",
+  "description": "Enterprise meta-harness deployment profile gate. Default managed-cloud; enterprise-only features must call assertEnterpriseFeature.",
+  "activation": { "onStartup": true },
+  "contracts": { "tools": ["deployment_profile_status"] },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "profile": {
+        "type": "string",
+        "enum": ["managed-cloud", "enterprise-single-tenant"],
+        "default": "managed-cloud",
+        "description": "Deployment shape. managed-cloud = multi-tenant SaaS isolation (default). enterprise-single-tenant = one company, departments as spokes, IT-gated composition."
+      },
+      "signedAdoptionRelease": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+/@-]{0,127}$",
+        "description": "Active signed-adoption release identifier (for example v1.2.3 or 0.0.0-dev.20261219000000). Falls back to AXLE_SIGNED_ADOPTION_RELEASE when omitted."
+      }
+    }
+  }
+}

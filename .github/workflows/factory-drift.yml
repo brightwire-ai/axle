@@ -1,0 +1,32 @@
+name: factory drift
+# F13. Not a pull-request check. Runs where a person points FACTORY_DRIFT_VALUES
+# at the deployment values (fleet hub/values.yaml). Fails loudly when no GitHub App
+# read-only Administration token is available (#1695). Prefer minting a short-lived
+# token per run via AXLE_FACTORY_DRIFT_APP_ID (var) + AXLE_FACTORY_DRIFT_APP_PRIVATE_KEY
+# (secret) using docs/maintainers/factory-drift-app-manifest.json; falls back to
+# secrets.AXLE_ADMINISTRATION_READ if set. Never uses a personal access token or GITHUB_TOKEN.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  drift:
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Mint read-only Administration App token
+        id: app-token
+        if: vars.AXLE_FACTORY_DRIFT_APP_ID != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ vars.AXLE_FACTORY_DRIFT_APP_ID }}
+          private-key: ${{ secrets.AXLE_FACTORY_DRIFT_APP_PRIVATE_KEY }}
+          permission-administration: read
+      - name: Report drift (fail loudly if secret unset)
+        env:
+          AXLE_ADMINISTRATION_READ: ${{ steps.app-token.outputs.token || secrets.AXLE_ADMINISTRATION_READ }}
+          FACTORY_DRIFT_REPO: brightwire-ai/axle
+          FACTORY_DRIFT_VALUES: hub/values.yaml
+        run: node .github/scripts/factory-drift.mjs

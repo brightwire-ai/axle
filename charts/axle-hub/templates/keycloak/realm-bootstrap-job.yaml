@@ -1,0 +1,156 @@
+{{- if and .Values.keycloak.enabled .Values.keycloak.realmBootstrap.enabled }}
+{{- $rb := .Values.keycloak.realmBootstrap }}
+{{- $host := include "axle-hub.keycloakHostname" . }}
+# Runs on every sync of this Application and converges realm state (idempotent).
+# The previous run is deleted before a new one is created. A Sync-phase hook in wave 4
+# rather than PostSync: the tenant credential ExternalSecrets (mcp/servers.yaml, wave 5)
+# are allowed to stay SecretSyncedError for tenants whose optional integration secret is
+# absent, and Argo's sync engine marks such a Degraded task Failed regardless of
+# ignore-healthcheck, so a PostSync hook would never run again once any tenant lacks a
+# credential (seen 2026-09-21: no realm created for six migrated tenants). Wave 4 runs
+# after Keycloak (wave 0) is healthy and before those ExternalSecrets are applied.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $rb.serviceAccountName }}
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: keycloak
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "4"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    # Hash of the bootstrap ConfigMap. A timeout or script change alters the Job
+    # spec, so the next sync deletes this hook and runs the new desired state.
+    checksum/realm-bootstrap: {{ include (print $.Template.BasePath "/keycloak/realm-bootstrap-configmap.yaml") . | sha256sum }}
+spec:
+  backoffLimit: {{ $rb.backoffLimit }}
+  activeDeadlineSeconds: {{ $rb.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: keycloak-realm-bootstrap
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/managed-by: {{ .Release.Service }}
+        axle.dev/layer: core
+        axle.dev/component: keycloak
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $rb.serviceAccountName }}
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: {{ $rb.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [bash, /scripts/bootstrap.sh]
+          env:
+            - name: HOME
+              value: /tmp
+            - name: KC_URL
+              value: {{ include "axle-hub.keycloakUrl" . | quote }}
+            - name: KC_MGMT_URL
+              value: {{ include "axle-hub.keycloakManagementUrl" . | quote }}
+            - name: KC_PUBLIC_URL
+              value: {{ printf "https://%s" (required "keycloak.hostname or domain is required" $host) | quote }}
+            - name: TARGET_NAMESPACE
+              value: {{ .Values.platform.namespace }}
+            - name: KC_ADMIN_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $rb.adminSecret }}
+                  key: username
+            - name: KC_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $rb.adminSecret }}
+                  key: password
+            {{- if .Values.mail.enabled }}
+            # Platform mail relay (mail.*): smtpServer on every realm.
+            {{- range list "SMTP_HOST" "SMTP_PORT" "SMTP_USERNAME" "SMTP_PASSWORD" "SMTP_FROM" }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.mail.secretName }}
+                  key: {{ . }}
+            {{- end }}
+            {{- end }}
+            {{- $gSecret := dig "identityProviderCredentials" "google" "secretName" "" $rb }}
+            {{- if $gSecret }}
+            # Platform Google IdP broker credentials (never logged; ensure_idp only).
+            - name: GOOGLE_IDP_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $gSecret }}
+                  key: clientId
+            - name: GOOGLE_IDP_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $gSecret }}
+                  key: clientSecret
+            {{- end }}
+            {{- $mSecret := dig "identityProviderCredentials" "microsoft" "secretName" "" $rb }}
+            {{- if and $mSecret (include "axle-hub.microsoftIdpInUse" .) }}
+            # Platform Microsoft IdP broker credentials (never logged; ensure_idp only).
+            - name: MICROSOFT_IDP_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $mSecret }}
+                  key: clientId
+            - name: MICROSOFT_IDP_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $mSecret }}
+                  key: clientSecret
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml $rb.resources | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: config
+              mountPath: /config
+              readOnly: true
+            {{- range $d := include "axle-hub.microsoftDedicatedIdps" $ | fromJsonArray }}
+            - name: {{ $d.secretName }}
+              mountPath: /idp/{{ $d.secretName }}
+              readOnly: true
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ $rb.serviceAccountName }}
+            items:
+              - key: bootstrap.sh
+                path: bootstrap.sh
+                mode: 0555
+        - name: config
+          configMap:
+            name: {{ $rb.serviceAccountName }}
+            items:
+              - key: realms.json
+                path: realms.json
+        {{- range $d := include "axle-hub.microsoftDedicatedIdps" $ | fromJsonArray }}
+        - name: {{ $d.secretName }}
+          secret:
+            secretName: {{ $d.secretName }}
+        {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+{{- end }}

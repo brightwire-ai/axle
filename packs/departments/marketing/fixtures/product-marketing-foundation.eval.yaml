@@ -1,0 +1,13 @@
+# Prompt-eval fixture for product-marketing-foundation (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: product-marketing-foundation
+owner: pedro-product
+cases:
+- id: default
+  prompt: Write the positioning source of truth for the product.
+  expect:
+    skillMarkers:
+    - positioning
+    - ICP
+    responseMarkers:
+    - positioning

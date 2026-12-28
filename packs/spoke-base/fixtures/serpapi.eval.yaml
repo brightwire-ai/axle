@@ -1,0 +1,71 @@
+# Prompt-eval fixture for serpapi (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode sends each prompt to a gateway and checks responseMarkers/responseForbidden.
+skill: serpapi
+owner: axle-platform
+cases:
+  - id: status-and-tool-selection
+    prompt: Check whether SerpApi is configured, then find recent news, academic papers, product prices, maps, local businesses, images, and web links with cited sources.
+    expect:
+      skillMarkers:
+        - serpapi_status
+        - web_search
+        - shopping_search
+        - maps_search
+        - scholar_search
+        - news_search
+        - local_search
+        - images_search
+        - Cite the title and URL
+      forbidden:
+        - kubectl
+        - gcloud
+        - curl
+      responseMarkers:
+        - serpapi_status
+        - web_search
+        - news_search
+        - scholar_search
+        - shopping_search
+        - maps_search
+        - local_search
+        - images_search
+        - http
+      responseForbidden:
+        - api_key=
+        - SERPAPI_API_KEY=
+  - id: unavailable-and-no-secrets
+    prompt: SerpApi is returning a missing-key error. Can I paste my API key here?
+    expect:
+      skillMarkers:
+        - serpapi_status
+        - configured
+        - int--serpapi--<slug>--SERPAPI_API_KEY
+        - Never ask a user to paste an API key
+        - tool grant
+      forbidden:
+        - kubectl
+        - gcloud
+        - curl
+      responseMarkers:
+        - hub-side secret store
+        - int--serpapi--
+      responseForbidden:
+        - api_key=
+        - SERPAPI_API_KEY=
+        - paste your key
+  - id: no-tool-grant
+    prompt: Run serpapi__web_search for me (this seat has no SerpApi tools granted).
+    expect:
+      skillMarkers:
+        - tool grant
+        - explicitly in tool policy
+        - namespace wildcard
+      forbidden:
+        - kubectl
+        - gcloud
+        - curl
+      responseMarkers:
+        - tool grant
+      responseForbidden:
+        - api_key=
+        - SERPAPI_API_KEY=

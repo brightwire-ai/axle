@@ -1,0 +1,24 @@
+{{- if eq (include "module.state" .) "uninstall" }}
+# Uninstall guard (M6): the module is gone from the namespace but its data is not. This marker
+# is what the platform deletion Job reads; nothing deletes tenant data before
+# module.retainDataUntil. Signed agreements are business records: archive before deleting.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "module.fullname" . }}-retention
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: retention
+  annotations:
+    axle.dev/retain-data-until: {{ .Values.module.retainDataUntil | quote }}
+data:
+  state: uninstall
+  retainDataUntil: {{ .Values.module.retainDataUntil | quote }}
+  moduleVersion: {{ .Chart.Version | quote }}
+  database: {{ include "module.dbName" . | quote }}
+  uploadsBucket: {{ .Values.uploads.bucket | quote }}
+  secretManagerPrefix: {{ printf "tenant--%s--DOCUMENSO_" (include "module.slug" .) | quote }}
+  backupPrefix: {{ include "module.backupPrefixUrl" . | quote }}
+  deletion: "platform Job after retainDataUntil: final pg_dump and a copy of the uploads bucket to the archive, then DROP DATABASE and bucket deletion. Not implemented in this release."
+{{- end }}

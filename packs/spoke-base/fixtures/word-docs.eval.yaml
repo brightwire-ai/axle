@@ -1,0 +1,17 @@
+# Prompt-eval fixture for word-docs (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: word-docs
+owner: axle-platform
+cases:
+- id: make-docx
+  prompt: Turn these notes into a Word document.
+  expect:
+    skillMarkers:
+    - docx
+    - python3
+    tools:
+    - exec
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - docx

@@ -1,0 +1,19 @@
+{{- if .Values.llmProxy.hooks.enabled }}
+# Axle router hook for the LiteLLM proxy (docs/prd/auto-router-prd.md 4.4). The fleet mounts this
+# ConfigMap at /etc/litellm/hooks through litellm-helm `volumes`/`volumeMounts`, sets
+# envVars.PYTHONPATH=/etc/litellm/hooks and litellm_settings.callbacks: [axle_router.instance].
+# ADR-005: the code lives here in axle; the fleet holds only the mount and the ROUTER_* env values.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.llmProxy.hooks.configMapName }}
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: llm-proxy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+data:
+  axle_router.py: |
+    {{- .Files.Get "files/llm-proxy-hooks/axle_router.py" | nindent 4 }}
+{{- end }}

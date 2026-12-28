@@ -1,0 +1,103 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- include "module.requireDigest" (dict "name" "image" "image" .Values.image) }}
+{{- $ns := include "module.namespace" . }}
+{{- $full := include "module.fullname" . }}
+{{- $p := include "module.profileValues" . | fromYaml }}
+{{/* Only requests/limits reach the container: the spoke values.yaml is loaded unchanged and its
+     profiles.<p>.resources may carry spoke-chart keys (tenant-c gateway memory:
+     "resources.gateway: field not declared in schema"). */}}
+{{- $ra := .Values.ragApi }}
+{{- $sel := include "module.selector" (dict "root" . "component" "rag-api") }}
+# rag-api (module.yaml spec.images[rag-api]). replicas 0 when the module is
+# disabled (M6): the database and secrets stay.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rag-api
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: rag-api
+  annotations:
+    {{- include "module.wave" "0" | nindent 4 }}
+    {{- if .Values.restore.fromObject }}
+    # Argo keeps hooks out of the sync diff, so setting restore.fromObject alone left the
+    # Application "Synced" and the restore hook never ran (wave 2, 2026-09-21). Stamping the
+    # object on the Deployment metadata (not the pod template: no rollout) makes the
+    # Application OutOfSync, auto-sync runs restore -> migrate -> verify, and unsetting it
+    # afterwards syncs once more without a hook.
+    axle.dev/restore-from: {{ .Values.restore.fromObject | quote }}
+    {{- end }}
+spec:
+  replicas: {{ ternary $ra.replicas 0 (eq $state "active") }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        axle.dev/component: rag-api
+        axle.dev/cloudsql-client: "true"
+      {{- with .Values.restore.fromObject }}
+      annotations:
+        # A restore (Sync hook, wave -2) replays the database under the running server. The pod
+        # template changes with the object so the Recreate rollout starts the server (and its own
+        # schema migrations) against the restored data; unsetting restore.fromObject rolls once more.
+        axle.dev/restore-object: {{ . | sha256sum | trunc 16 | quote }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "module.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- include "module.podSecurityContext" . | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: rag-api
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" true) | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $ra.port }}
+              protocol: TCP
+          env:
+            {{- include "rag.appEnv" . | nindent 12 }}
+            {{- include "rag.itemAclGraphEnv" . | nindent 12 }}
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: {{ $ra.probes.startupFailureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml (pick $p.resources "requests" "limits") | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- with include "module.dbCaVolumeMount" . }}{{ . | nindent 12 }}{{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        {{- with include "module.dbCaVolume" . }}{{ . | nindent 8 }}{{- end }}
+{{- end }}

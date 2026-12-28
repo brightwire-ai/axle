@@ -1,0 +1,274 @@
+# Hub Admin Assistant access (#2199).
+# One file. Every deployment reads this copy from the Control API image.
+# A change to what the assistant may have is a pull request against this file.
+#
+# The least tier is always on. read-only, operate, and deploy are opt-in.
+# The Cloud Shell script only adds roles from the enabled tiers. It never removes.
+#
+# Spoke sign-in is brokered by the platform realm. This file does not register
+# a Google OAuth client or its redirect URIs.
+version: 1
+entries:
+  # --- GCP, least (default) ---
+  - id: gcp.browser
+    cloud: gcp
+    tier: least
+    kind: gcp-iam
+    role: roles/browser
+    scope: project
+    reason: Confirm the project and list resource names. Does not change resources or read secret values.
+
+  - id: gcp.cluster-viewer
+    cloud: gcp
+    tier: least
+    kind: gcp-iam
+    role: roles/container.clusterViewer
+    scope: project
+    reason: List clusters and workloads. Does not read Kubernetes Secret objects.
+
+  - id: gcp.secret-names
+    cloud: gcp
+    tier: least
+    kind: gcp-iam
+    role: roles/secretmanager.viewer
+    scope: project
+    reason: List secret names. Does not read secret payloads.
+
+  # --- GCP, opt-in read-only ---
+  - id: gcp.logs
+    cloud: gcp
+    tier: read-only
+    kind: gcp-iam
+    role: roles/logging.viewer
+    scope: project
+    reason: Read operational logs when the hub opts into the read-only tier.
+
+  - id: gcp.metrics
+    cloud: gcp
+    tier: read-only
+    kind: gcp-iam
+    role: roles/monitoring.viewer
+    scope: project
+    reason: Read metrics when the hub opts into the read-only tier.
+
+  # --- GCP, opt-in deploy ---
+  # No built-in role can update workloads without also reading Kubernetes Secrets.
+  # That role stays in deploy, off until the hub opts in.
+  - id: gcp.images
+    cloud: gcp
+    tier: deploy
+    kind: gcp-iam
+    role: roles/artifactregistry.reader
+    scope: project
+    reason: Pull container images when the hub opts into deploy. Does not push images or read secret values.
+
+  - id: gcp.workloads
+    cloud: gcp
+    tier: deploy
+    kind: gcp-iam
+    role: roles/container.developer
+    scope: project
+    reason: >-
+      Update workloads when the hub opts into deploy. This predefined role can also read
+      Kubernetes Secret objects. It is not project owner, editor, or cluster admin.
+
+  # --- Azure, least (default) ---
+  - id: azure.reader
+    cloud: azure
+    tier: least
+    kind: azure-rbac
+    role: Reader
+    roleDefinitionId: acdd72a7-3385-48ef-bd42-f606fba81ae7
+    scope: subscription
+    reason: List resources in the subscription. Does not change them or read secret values.
+
+  - id: azure.cluster-user
+    cloud: azure
+    tier: least
+    kind: azure-rbac
+    role: Azure Kubernetes Service Cluster User Role
+    roleDefinitionId: 4abbcc35-e782-43d8-92c5-2d3f1bd2253f
+    scope: subscription
+    narrowToCluster: true
+    reason: >-
+      Let kubectl authenticate as the assistant. The script does not fetch or print a kubeconfig.
+      When the hub names a cluster resource, the grant is that cluster instead of the subscription.
+
+  - id: azure.cluster-reader
+    cloud: azure
+    tier: least
+    kind: azure-rbac
+    role: Azure Kubernetes Service RBAC Reader
+    roleDefinitionId: 7f6c6a51-bcf8-42ba-9220-52d62157d7db
+    scope: subscription
+    narrowToCluster: true
+    reason: >-
+      Read most cluster objects. Does not read Secrets, roles, or role bindings.
+      When the hub names a cluster resource, the grant is that cluster instead of the subscription.
+
+  - id: azure.vault-names
+    cloud: azure
+    tier: least
+    kind: azure-rbac
+    role: Key Vault Reader
+    roleDefinitionId: 21090545-7ca7-4776-b22c-e363652d74d2
+    scope: subscription
+    reason: Read vault and secret metadata. Does not read secret contents.
+
+  # --- Azure, opt-in read-only ---
+  - id: azure.logs
+    cloud: azure
+    tier: read-only
+    kind: azure-rbac
+    role: Log Analytics Reader
+    roleDefinitionId: 73c42c96-874c-492b-b04d-ab87d138a893
+    scope: subscription
+    reason: Read monitoring logs when the hub opts into the read-only tier.
+
+  - id: azure.metrics
+    cloud: azure
+    tier: read-only
+    kind: azure-rbac
+    role: Monitoring Reader
+    roleDefinitionId: 43d0d8ad-25c7-4714-9337-8ba259a9fe05
+    scope: subscription
+    reason: Read metrics when the hub opts into the read-only tier.
+
+  # --- Azure, opt-in deploy ---
+  - id: azure.images
+    cloud: azure
+    tier: deploy
+    kind: azure-rbac
+    role: AcrPull
+    roleDefinitionId: 7f951dda-4ed3-4680-a7ca-43fe172d538d
+    scope: subscription
+    reason: Pull container images when the hub opts into deploy. Does not push images or read registry admin credentials.
+
+  - id: azure.workloads
+    cloud: azure
+    tier: deploy
+    kind: azure-rbac
+    role: Azure Kubernetes Service RBAC Writer
+    roleDefinitionId: a7ffa36f-339b-4b5c-8bdf-e2c188b2c0eb
+    scope: cluster
+    reason: >-
+      Update workloads on the named cluster when the hub opts into deploy. This role can read
+      Kubernetes Secrets. It is never granted on the whole subscription. Off until deploy is
+      enabled and the hub names the cluster resource.
+
+  # --- GitHub App. Not a gcloud or az grant. ---
+  - id: github.metadata.read
+    cloud: any
+    tier: least
+    kind: checklist
+    surface: github-app
+    name: metadata
+    level: read
+    reason: Call the GitHub API for the hub admin assistant App.
+    steps:
+      - Open the hub admin assistant GitHub App as an organization owner.
+      - Set metadata to read.
+      - Do not grant administration, secrets, or workflows.
+
+  - id: github.contents.read
+    cloud: any
+    tier: least
+    kind: checklist
+    surface: github-app
+    name: contents
+    level: read
+    reason: Read the fleet repository.
+    steps:
+      - On the hub admin assistant GitHub App, set contents to read.
+      - Install the App only on the fleet repository and its content repository.
+
+  - id: github.pulls.read
+    cloud: any
+    tier: least
+    kind: checklist
+    surface: github-app
+    name: pull_requests
+    level: read
+    reason: Read pull requests on the repositories the assistant works in.
+    steps:
+      - On the hub admin assistant GitHub App, set pull requests to read.
+
+  - id: github.checks.read
+    cloud: any
+    tier: least
+    kind: checklist
+    surface: github-app
+    name: checks
+    level: read
+    reason: Read check runs so the assistant can see CI without a personal access token.
+    steps:
+      - On the hub admin assistant GitHub App, set checks to read.
+
+  - id: github.statuses.read
+    cloud: any
+    tier: least
+    kind: checklist
+    surface: github-app
+    name: statuses
+    level: read
+    reason: Read commit statuses so the assistant can see CI without a personal access token.
+    steps:
+      - On the hub admin assistant GitHub App, set commit statuses to read.
+
+  - id: github.contents.write
+    cloud: any
+    tier: operate
+    kind: checklist
+    surface: github-app
+    name: contents
+    level: write
+    reason: Push branches when the hub opts into operate. Off by default.
+    steps:
+      - On the hub admin assistant GitHub App, set contents to write only after operate is enabled for this hub.
+
+  - id: github.pulls.write
+    cloud: any
+    tier: operate
+    kind: checklist
+    surface: github-app
+    name: pull_requests
+    level: write
+    reason: Open pull requests when the hub opts into operate. Off by default.
+    steps:
+      - On the hub admin assistant GitHub App, set pull requests to write only after operate is enabled for this hub.
+
+  - id: github.issues.write
+    cloud: any
+    tier: operate
+    kind: checklist
+    surface: github-app
+    name: issues
+    level: write
+    reason: Comment on issues when the hub opts into operate. Off by default.
+    steps:
+      - On the hub admin assistant GitHub App, set issues to write only after operate is enabled for this hub.
+
+  - id: github.actions.read
+    cloud: any
+    tier: deploy
+    kind: checklist
+    surface: github-app
+    name: actions
+    level: read
+    reason: Read workflow runs when the hub opts into deploy. Workflows write is not in this template.
+    steps:
+      - On the hub admin assistant GitHub App, set actions to read only after deploy is enabled.
+      - Leave workflows unset. Do not grant administration or secrets.
+
+  # --- Argo CD. Not a gcloud or az grant. ---
+  - id: argocd.applications.read
+    cloud: any
+    tier: least
+    kind: checklist
+    surface: argocd
+    name: applications
+    level: read
+    reason: Read Argo CD Application status. Argo CD has no cloud IAM API for this binding.
+    steps:
+      - Grant the assistant read-only access to Argo CD Applications.
+      - Do not grant sync, override, or admin.

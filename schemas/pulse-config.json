@@ -1,0 +1,293 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/pulse-config.json",
+  "title": "Pulse tenant runtime configuration",
+  "description": "The configuration one Pulse framework pod receives from the fleet repo (spokes/<slug>/pulse-values.yaml rendered by charts/axle-spoke into ConfigMap pulse-config plus the pulse-secrets Secret). The framework assembles this object from its environment at startup and validates it against this schema; a failing document stops the process (fail closed). Layer ownership per PRD 22.1: runtime config is the hub admin's, brand and kiosk bundles come from the tenant content repo through the tenant buckets, dashboards and datasets live in the tenant buckets.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mode",
+    "tenant",
+    "auth",
+    "controlApi",
+    "buckets",
+    "features",
+    "modules"
+  ],
+  "properties": {
+    "mode": {
+      "enum": ["spoke", "hub"],
+      "description": "Runtime profile for the shared Pulse image."
+    },
+    "tenant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "displayName",
+        "profile"
+      ],
+      "properties": {
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,30}[a-z0-9]$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "profile": {
+          "type": "string",
+          "enum": [
+            "lite",
+            "standard",
+            "regulated",
+            "hub"
+          ]
+        },
+        "publicUrl": {
+          "type": "string",
+          "pattern": "^https://[a-z0-9.-]+$",
+          "description": "Canonical https origin of this Pulse; also the OIDC redirect base. Convention: https://<slug>-pulse.<domain>."
+        }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "keycloakUrl",
+        "realm",
+        "clientId"
+      ],
+      "properties": {
+        "keycloakUrl": {
+          "type": "string",
+          "pattern": "^https://[a-z0-9.-]+(:[0-9]+)?$"
+        },
+        "realm": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "description": "Tenant realm, convention client-<slug>"
+        },
+        "clientId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        },
+        "adminGroup": {
+          "type": "string",
+          "default": "pulse-admins"
+        },
+        "viewerGroup": {
+          "type": "string",
+          "default": "pulse-viewers"
+        }
+      }
+    },
+    "controlApi": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "pattern": "^https?://[a-z0-9.-]+(:[0-9]+)?$"
+        },
+        "tokenPresent": {
+          "type": "boolean",
+          "description": "Whether CONTROL_API_TOKEN was supplied. Without it the console is read-only for tenant state and every Control API action reports 'not configured'."
+        }
+      }
+    },
+    "buckets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dashboards",
+        "datasets"
+      ],
+      "properties": {
+        "dashboards": {
+          "$ref": "#/$defs/bucket"
+        },
+        "datasets": {
+          "$ref": "#/$defs/bucket"
+        },
+        "docs": {
+          "$ref": "#/$defs/bucket"
+        },
+        "assets": {
+          "$ref": "#/$defs/bucket"
+        }
+      }
+    },
+    "features": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "properties": {
+        "dashboards": {
+          "type": "boolean"
+        },
+        "publicDashboards": {
+          "type": "boolean"
+        },
+        "pageforge": {
+          "type": "boolean"
+        },
+        "websiteReview": {
+          "type": "boolean"
+        },
+        "githubGovernance": {
+          "type": "boolean"
+        },
+        "wiki": {
+          "type": "boolean"
+        }
+      }
+    },
+    "modules": {
+      "type": "array",
+      "description": "Modules the spoke opted into (modules.yaml); Pulse shows a card per module that has a service URL.",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+      },
+      "uniqueItems": true
+    },
+    "serviceUrls": {
+      "type": "object",
+      "description": "Per-module or per-app URLs the console links to. The primary menu is fixed to chat, threads, boards, crm, books, sign (in that order); an item without a URL is hidden. Module names (open-webui, mattermost, planka, twenty, akaunting, documenso) are accepted as aliases. Other keys (cms, documents, esign, files, wiki, ...) render under More. Values are https origins or paths.",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^(https://[A-Za-z0-9./:_-]+|/[A-Za-z0-9./_-]*)$"
+      },
+      "properties": {
+        "chat": {
+          "type": "string",
+          "pattern": "^(https://[A-Za-z0-9./:_-]+|/[A-Za-z0-9./_-]*)$",
+          "description": "Chat (Open WebUI module)"
+        },
+        "threads": {
+          "type": "string",
+          "pattern": "^(https://[A-Za-z0-9./:_-]+|/[A-Za-z0-9./_-]*)$",
+          "description": "Threads (tenant Mattermost module)"
+        },
+        "boards": {
+          "type": "string",
+          "pattern": "^(https://[A-Za-z0-9./:_-]+|/[A-Za-z0-9./_-]*)$",
+          "description": "Boards (Planka module)"
+        },
+        "crm": {
+          "type": "string",
+          "pattern": "^(https://[A-Za-z0-9./:_-]+|/[A-Za-z0-9./_-]*)$",
+          "description": "CRM (Twenty module)"
+        },
+        "books": {
+          "type": "string",
+          "pattern": "^(https://[A-Za-z0-9./:_-]+|/[A-Za-z0-9./_-]*)$",
+          "description": "Books (Akaunting module)"
+        },
+        "sign": {
+          "type": "string",
+          "pattern": "^(https://[A-Za-z0-9./:_-]+|/[A-Za-z0-9./_-]*)$",
+          "description": "Sign (Documenso module)"
+        },
+        "documenso": {
+          "type": "string",
+          "pattern": "^(https://[A-Za-z0-9./:_-]+|/[A-Za-z0-9./_-]*)$",
+          "description": "Alias for Sign"
+        }
+      }
+    },
+    "website": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pageGroups"
+      ],
+      "description": "Website review (docs/plan/pulse-website-review-plan.md 2.4). pageGroups come from pulse.config.website.pageGroups (WEBSITE_PAGE_GROUPS, JSON) and become extra inventory tabs, e.g. Brightwire's Learning Hub = site/pages/learn/**.",
+      "properties": {
+        "pageGroups": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label",
+              "glob"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,30}$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "glob": {
+                "type": "string",
+                "pattern": "^site/[A-Za-z0-9._*/-]+$",
+                "not": {
+                  "pattern": "\\.\\."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "tenantLinks": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Hub only (HP16.1): URL templates for each tenant's own Pulse, boards (Planka) and threads (Mattermost), from pulse.config.tenantLinks (PULSE_TENANT_LINKS, JSON). Each is an https URL with exactly one {slug} placeholder, e.g. https://{slug}-pulse.example.com. The tenant detail page and the fleet Projects page link through them; an unset key gives no link. Not service URLs: they never become nav link-outs.",
+      "properties": {
+        "pulse": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^https://[A-Za-z0-9.:/_-]*\\{slug\\}[A-Za-z0-9.:/_-]*$"
+        },
+        "boards": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^https://[A-Za-z0-9.:/_-]*\\{slug\\}[A-Za-z0-9.:/_-]*$"
+        },
+        "threads": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^https://[A-Za-z0-9.:/_-]*\\{slug\\}[A-Za-z0-9.:/_-]*$"
+        }
+      }
+    },
+    "pageforge": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "PageForge 2.0 runtime settings (optional). drawioEditorUrl must be a separate origin from Pulse; never rendered as a nav link-out.",
+      "properties": {
+        "prefix": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9/_-]{0,80}$"
+        },
+        "drawioEditorUrl": {
+          "type": "string",
+          "pattern": "^https?://[A-Za-z0-9.:_-]+(/.*)?$"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "bucket": {
+      "type": "string",
+      "description": "A bare GCS bucket name, gs://<bucket>, or az://<account>[.blob.core.windows.net]/<container> (Azure; U17: the fleet renders az:// and Pulse's object and dataset code reads it).",
+      "pattern": "^([a-z0-9][a-z0-9._-]{1,221}[a-z0-9]|gs://[a-z0-9][a-z0-9._-]{1,221}[a-z0-9]|az://[a-z0-9]{3,24}(\\.blob\\.core\\.windows\\.net)?/[a-z0-9]([a-z0-9-]{1,61}[a-z0-9])?)$"
+    }
+  }
+}

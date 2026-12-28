@@ -1,0 +1,99 @@
+# Values for the upstream Argo CD chart (argo/argo-cd), pinned in Chart.yaml
+# annotations (axle.dev/argocd-chart-version). Install:
+#
+#   helm repo add argo https://argoproj.github.io/argo-helm
+#   helm upgrade --install argocd argo/argo-cd --version <pin> \
+#     --namespace argocd --create-namespace -f argocd-values.yaml
+#
+# Placeholders (argocd.example.com, auth.example.com) are replaced by a fleet
+# override file; nothing in here is a secret.
+global:
+  domain: argocd.example.com
+  # Chart 10.0.0+ defaults this to true, creating Ingress NetworkPolicies that
+  # restrict argocd-repo-server and argocd-redis to Argo CD pods (with metrics
+  # open) while leaving argocd-server open for the shared Gateway. Fleets that
+  # manage custom Cilium/mesh policies may override to false in argocd-overrides.yaml.
+  networkPolicy:
+    create: true
+
+configs:
+  cm:
+    create: true
+    # Tracked by annotation so the hub can adopt pre-existing objects and Argo
+    # never fights the label set chosen by the charts.
+    application.resourceTrackingMethod: annotation
+    # Local admin stays on until Keycloak (Phase 3 item 5) is live; then set
+    # admin.enabled: "false" in the fleet override.
+    admin.enabled: "true"
+    exec.enabled: "false"
+    statusbadge.enabled: "false"
+    timeout.reconciliation: 180s
+    # Dex is disabled; Argo CD talks to Keycloak directly. Realm and client are
+    # created by the Control API realm provisioner. The client secret lives in
+    # argocd-secret under key oidc.keycloak.clientSecret, synced by ESO.
+    oidc.config: |
+      name: Keycloak
+      issuer: https://auth.example.com/realms/hub
+      clientID: argocd
+      clientSecret: $oidc.keycloak.clientSecret
+      requestedScopes:
+        - openid
+        - profile
+        - email
+        - groups
+      requestedIDTokenClaims:
+        groups:
+          essential: true
+  params:
+    # TLS terminates at the Gateway; the server listens on plain HTTP in-cluster.
+    server.insecure: true
+    applicationsetcontroller.enable.progressive.syncs: true
+  rbac:
+    create: true
+    policy.default: role:readonly
+    policy.csv: |
+      g, hub-admins, role:admin
+    scopes: "[groups, email]"
+  # Repository credentials are Secrets created out of band (GitHub App for the
+  # fleet repo, registry token for the chart registry). See the runbook.
+  repositories: {}
+
+dex:
+  enabled: false
+
+notifications:
+  enabled: false
+
+applicationSet:
+  enabled: true
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+
+controller:
+  replicas: 1
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {cpu: "1", memory: 1Gi}
+
+repoServer:
+  replicas: 1
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
+
+server:
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+  # No Ingress: an HTTPRoute from the edge (Phase 3 item 4) fronts the Service.
+  ingress:
+    enabled: false
+  service:
+    type: ClusterIP
+
+redis:
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 250m, memory: 256Mi}

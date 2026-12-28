@@ -1,0 +1,96 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- $ns := include "module.namespace" . }}
+{{- $active := eq $state "active" }}
+{{- if .Values.site.dev.enabled }}
+{{- $devPort := ternary .Values.oauth2Proxy.port .Values.nginx.port .Values.sso.enabled }}
+{{- $devPortName := ternary "proxy" "nginx" .Values.sso.enabled }}
+# dev: edge-facing Service on the gate when sso.enabled (oauth2-proxy /ping is the load-balancer health
+# check), else on nginx directly (dev is public and noindex by default).
+# The port name is the mode (proxy | nginx), not a shared "http". Apply merges Service ports by port
+# number, so a true→false flip that kept the name http is rejected with
+# spec.ports[1].name: Duplicate value: "http" once a client-side Service is server-side applied.
+# Sync wave -2 is before Deployment/site-dev (wave 0): the GKE NEG readiness gate follows this port,
+# and a later wave never runs while that gate holds the new pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: site-dev
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: site-dev
+  annotations:
+    {{- include "module.wave" "-2" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "module.selector" (dict "root" . "component" "site-dev") | nindent 4 }}
+  ports:
+    - name: {{ $devPortName }}
+      port: {{ $devPort }}
+      targetPort: {{ ternary "proxy" "http" .Values.sso.enabled }}
+      protocol: TCP
+---
+# dev nginx (verify hook, in-namespace personas: screenshots, link checks; the edge-facing Service
+# above reaches it directly when sso.enabled is false).
+apiVersion: v1
+kind: Service
+metadata:
+  name: site-dev-nginx
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: site-dev
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "module.selector" (dict "root" . "component" "site-dev") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.nginx.port }}
+      targetPort: http
+      protocol: TCP
+{{- if and $active (include "module.hostname" .) }}
+---
+{{ include "site.route" (dict "root" . "name" "site-dev" "hostnames" (list (include "module.hostname" .)) "port" $devPort "healthPath" (ternary "/ping" "/healthz" .Values.sso.enabled) "healthWave" "-1") }}
+{{- end }}
+{{- end }}
+{{- if .Values.site.prod.enabled }}
+---
+# prod: public site, nginx straight behind the edge.
+apiVersion: v1
+kind: Service
+metadata:
+  name: site-prod
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: site-prod
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "module.selector" (dict "root" . "component" "site-prod") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.nginx.port }}
+      targetPort: http
+      protocol: TCP
+{{- if and $active (include "site.canonicalHostname" .) }}
+---
+{{ include "site.route" (dict "root" . "name" "site-prod" "hostnames" (include "site.prodServeHostnames" . | fromJsonArray) "port" .Values.nginx.port "healthPath" "/healthz") }}
+{{- with include "site.redirectRoute" . }}
+---
+{{ . }}
+{{- end }}
+{{- with include "site.pathRedirectRoute" . }}
+---
+{{ . }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

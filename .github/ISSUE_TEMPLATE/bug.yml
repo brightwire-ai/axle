@@ -1,0 +1,81 @@
+name: Bug
+description: A defect in Axle. File a security report privately, not here.
+labels:
+  - bug
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Anyone who can read `brightwire-ai/axle` can read this issue. Remove secrets, tokens, private keys, connection strings, and customer data (messages, documents, prompts, mail, customer records) before you submit.
+
+        Security vulnerabilities go to [private vulnerability reporting](https://github.com/brightwire-ai/axle/security/advisories/new), not this form.
+
+        The Axle Maintenance Spoke triages this issue once filed. Filing does not guarantee an immediate fix.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The failure, the error string, and when it started.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps a maintainer can run. Do not paste a script and ask us to execute it.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What the docs or the previous version do.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Axle version or image digest
+      description: Release tag, chart version, or `name@sha256:…`. A floating tag is not a pin.
+      placeholder: "v0.0.0 or axle-spoke@sha256:…"
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Installation, spoke, and cluster or namespace. No secret values.
+      placeholder: brightwire / tenant-c
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Optional. Remove secrets, tokens, private keys, certificates, kubeconfigs, connection strings, and Authorization headers. Record JWT claim names (`iss`, `aud`, `azp` or `appid`, `tid`, `oid` or `sub`, `roles` or `groups`, `exp`) and never the token. Leave out customer data: messages, documents, prompts, mail, and customer records. Replace a printed secret with `[redacted]`.
+
+  - type: textarea
+    id: what-changed-for-users
+    attributes:
+      label: What changed for users
+      description: |
+        One to three plain sentences about the behavior change, or "none". State the problem and the behavior only. Leave out customer names, deployment names, and internal identifiers. Required when the change alters behavior, setup, or docs an operator or end user sees.
+      value: "none"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Redaction
+      options:
+        - label: I removed secrets, tokens, and customer data from this report.
+          required: true

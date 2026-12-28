@@ -1,0 +1,29 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# services/rag-api/cloudbuild.yaml stays for break-glass hand builds.
+#
+# The test step runs the whole suite, including tests/test_integration_pg.py against a throwaway
+# Postgres 16 + pgvector started inside the test container (same major version as Cloud SQL).
+version: 1
+image: rag-api
+context: services/rag-api
+timeoutMinutes: 20
+test:
+  image: pgvector/pgvector:pg16
+  run: >-
+    apt-get update -qq && apt-get install -y -qq --no-install-recommends python3-venv >/dev/null &&
+    mkdir -p /tmp/pg && chown postgres /tmp/pg &&
+    su postgres -c "/usr/lib/postgresql/16/bin/initdb -D /tmp/pg/data -A trust -U postgres >/dev/null &&
+    /usr/lib/postgresql/16/bin/pg_ctl -D /tmp/pg/data -o '-c listen_addresses=127.0.0.1 -k /tmp/pg' -w start >/dev/null" &&
+    python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q --disable-pip-version-check -r requirements-dev.txt &&
+    RAG_TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres /tmp/venv/bin/python -m pytest -q -p no:cacheprovider tests
+smoke:
+  - name: non-root read-only immutable app without tests
+    entrypoint: sh
+    args: ["-c", 'test "$(id -u)" = 1000 && test -f /app/app/main.py && test ! -d /app/tests && test ! -w /app/app/main.py && python -c "import app.main, app.migrate, app.search, app.rerank, app.eval"']
+  - name: refuses to start without a bearer token
+    env:
+      DATABASE_URL: postgresql://x:y@127.0.0.1:1/z
+      EMBEDDING_API_KEY: x
+    expectExit: nonzero
+    expectOutput: RAG_API_TOKEN is empty

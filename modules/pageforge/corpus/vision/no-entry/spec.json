@@ -1,0 +1,44 @@
+{
+  "spec": "collateral-spec.v1",
+  "asset": "brochure",
+  "template": "brochure/spread",
+  "template_version": "corpus-1",
+  "pages": 2,
+  "regions": [
+    {
+      "id": "block-a",
+      "kind": "support",
+      "box": {"x": 15, "y": 63.5, "w": 85, "h": 84.667, "page": 1},
+      "text": "Requests arrive at the gateway and are checked against spoke policy before anything executes.",
+      "placeholder": true
+    },
+    {
+      "id": "block-b",
+      "kind": "proof",
+      "box": {"x": 110, "y": 63.5, "w": 85, "h": 84.667, "page": 1},
+      "text": "Approvals are recorded with their reason, and the runner executes inside the tenant boundary.",
+      "placeholder": true
+    },
+    {
+      "id": "block-c",
+      "kind": "support",
+      "box": {"x": 15, "y": 169.333, "w": 180, "h": 21.167, "page": 1},
+      "text": "Records land signed and searchable within seconds.",
+      "placeholder": true
+    },
+    {
+      "id": "flow",
+      "kind": "diagram",
+      "box": {"x": 15, "y": 63.5, "w": 180, "h": 127.0, "page": 2},
+      "text": "",
+      "placeholder": true
+    },
+    {
+      "id": "ask",
+      "kind": "cta",
+      "box": {"x": 15, "y": 232.833, "w": 180, "h": 21.167, "page": 2},
+      "text": "Book the walkthrough",
+      "placeholder": true
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{{- if .Values.platformNetwork.enabled }}
+{{- $pn := .Values.platformNetwork }}
+# Default deny for the platform namespace. Everything that is allowed is an
+# explicit rule in platform-egress-baseline.yaml or platform-ingress-allows.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-platform.name" . }}-default-deny
+  namespace: {{ $pn.namespace }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector: {}
+  policyTypes:
+    {{- if $pn.defaultDeny.ingress }}
+    - Ingress
+    {{- end }}
+    {{- if $pn.defaultDeny.egress }}
+    - Egress
+    {{- end }}
+{{- end }}

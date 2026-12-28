@@ -1,0 +1,18 @@
+{
+  "name": "<org>-factory-drift",
+  "description": "Read-only Administration GitHub App for .github/workflows/factory-drift.yml. Mints short-lived installation tokens with administration:read only.",
+  "url": "https://github.com/<org>/<repo>",
+  "public": false,
+  "request_oauth_on_install": false,
+  "setup_on_update": false,
+  "hook_attributes": {
+    "url": "https://example.com/factory-drift/webhook",
+    "active": false
+  },
+  "redirect_url": "http://127.0.0.1:8754/callback",
+  "default_events": [],
+  "default_permissions": {
+    "administration": "read",
+    "metadata": "read"
+  }
+}

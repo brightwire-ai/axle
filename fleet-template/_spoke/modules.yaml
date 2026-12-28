@@ -1,0 +1,9 @@
+# Modules of ${TENANT_SLUG} (PRD 14.2): one Application spoke-${TENANT_SLUG}-<module> per entry. The module chart
+# version is versions.yaml modules.<name> unless the entry sets its own `version` (a candidate pin). To tune a
+# generated entry, adopt the block (delete its markers) or change the tenant's modules in install.yaml.
+# Blocks between axle-generated markers are rendered by tools/fleet/new-fleet.py from the Terraform outputs, the
+# install answers and the release pins, and rewritten on every re-run. Everything outside them is yours. Change a
+# generated value through its input (terraform/azure/envs/_template, install.yaml, adopt-release), or delete the two
+# marker lines to adopt the block (the generator then leaves it alone).
+# >>> axle-generated: modules
+# <<< axle-generated: modules

@@ -1,0 +1,21 @@
+---
+// One closing action on the dark brand field. Not a second hero.
+import Button from '@kit/components/Button.astro';
+import './sections.css';
+
+const { id, title, body, cta } = Astro.props;
+---
+
+{title && (
+  <section class="ax-section ax-cta" id={id}>
+    <div class="ax-wrap">
+      <h2 class="ax-h2">{title}</h2>
+      {body && <p class="ax-intro">{body}</p>}
+      {cta && (
+        <div class="ax-actions">
+          <Button variant="primary" size="lg" href={cta.href}>{cta.label}</Button>
+        </div>
+      )}
+    </div>
+  </section>
+)}

@@ -1,0 +1,13 @@
+# Prompt-eval fixture for golden-reference-pack (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: golden-reference-pack
+owner: sophia-marketing
+cases:
+- id: default
+  prompt: Assemble the visual QA reference pack for the brochure.
+  expect:
+    skillMarkers:
+    - gold
+    - reference
+    responseMarkers:
+    - gold

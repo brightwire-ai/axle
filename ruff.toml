@@ -1,0 +1,28 @@
+# Python lint and format for the whole checkout. Report-only until the baseline
+# is cleared: do not reformat the tree just to satisfy this file.
+# Versions: ci/lint-versions.env. Entry point: make lint.
+
+target-version = "py311"
+line-length = 88
+
+extend-exclude = [
+  ".tools",
+  # Patch scripts embed upstream JavaScript as double-quoted Python string
+  # literals. The patch tests extract those literals from the source text.
+  # The formatter rewrites a string that contains `"` to single quotes, which
+  # drops the literal from the extractor. Leave this tree unformatted.
+  "services/gateway-image/patches",
+]
+
+[lint]
+# E501 is the formatter's job (ruff format --check). The rest is a general
+# bug-and-style set: pycodestyle, pyflakes, isort, pyupgrade, bugbear.
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[lint.per-file-ignores]
+# FastAPI injects Depends and Query from the signature, and the three body
+# defaults (PurgeRequest, EvalSeedRequest, EvalRunRequest) are the framework's
+# "missing body means this model" form. Moving those calls into the function
+# would stop injection or change the published body schema.
+"services/rag-api/app/main.py" = ["B008"]

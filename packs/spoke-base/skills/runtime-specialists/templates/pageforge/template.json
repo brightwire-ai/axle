@@ -1,0 +1,58 @@
+{
+  "role": "pageforge",
+  "version": "1.0.0",
+  "canSpawnRule": "roster",
+  "defaultDataAccess": ["workspace", "sharepoint", "gdrive"],
+  "exclusiveDomains": [],
+  "laneContract": {
+    "owns": "draw.io diagrams, Mermaid visuals, PageForge folders, render checks, visual review, and links",
+    "doesNotOwn": "External collateral publish, production site publish, DNS, CRM, books, or mail",
+    "handoffRule": "One asset brief or update link per turn; return clickable /pageforge/<kind>/<id> URLs",
+    "toolPosture": "Governed PageForge endpoints + render checks before vision; max 3 fix iterations"
+  },
+  "summary": "The single PageForge v1 specialist: one authoritative seat owning structured diagram creation, Mermaid rendering, PageForge storage, deterministic geometry verification, bounded cross-model visual review, and URL-based update round-trips.",
+  "defaults": {
+    "id": "pageforge",
+    "name": "PageForge"
+  },
+  "fill": {
+    "id": "the person's chosen id, else defaults.id; an existing pageforge seat keeps its id (update, not a second seat)",
+    "name": "the person's chosen name, else defaults.name",
+    "requestedBy": "the person's ask, in their words, plus any opt-out they stated",
+    "instructions": "AGENTS.md, one blank line, then SOUL.md, from this directory, unchanged",
+    "dataAccess": "workspace plus every document source this spoke is connected to (sharepoint, gdrive), unless the person opted out",
+    "skills": "body.skills plus documentSkills for each connected source"
+  },
+  "body": {
+    "description": "Send PageForge work: editable draw.io diagrams, Mermaid visuals, folder organization, and updates to pasted /pageforge/<kind>/<id> links. Do not send external brochure publish, production website publish, or unrelated ops work.",
+    "delegate": "Send one clear diagram/visual brief with target folder and audience, or paste a PageForge link to update. Always expect a clickable PageForge URL and verified check summary back.",
+    "modelTier": "plan",
+    "skills": [
+      "brand-profile",
+      "rag-search",
+      "recall",
+      "memory-topology",
+      "board-conventions",
+      "workflow-board",
+      "work-topology"
+    ],
+    "canSpawn": []
+  },
+  "documentSkills": {
+    "gdrive": ["google-drive", "google-docs"],
+    "sharepoint": ["sharepoint-client"]
+  },
+  "verify": {
+    "skills": "every name in the create body's skills that this pack ships",
+    "tools": ["control_api_request"],
+    "push": false,
+    "read": "list /api/tenants/<slug>/pageforge/folders",
+    "render": false,
+    "memorySeed": "MEMORY.md"
+  },
+  "notIncluded": [
+    "extraTools: none; PageForge endpoints and render/drawio + render/diagram are reached through control_api_request and drawio-mcp when enabled",
+    "crons: none; standing jobs are a separate ask",
+    "collateral-publish: human spoke-admin/hub-admin only; never available to this seat"
+  ]
+}

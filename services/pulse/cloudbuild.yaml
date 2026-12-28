@@ -1,0 +1,122 @@
+# Cloud Build: test, build the Pulse framework image, push, resolve the digest, sign with cosign (KMS).
+# Build context is the repository root (the Dockerfile copies schemas/pulse-*.json):
+#
+#   gcloud builds submit --project <project> --config services/pulse/cloudbuild.yaml \
+#     --substitutions=_TAG=dev-$(git rev-parse --short HEAD),_REVISION=$(git rev-parse HEAD),_KMS_KEY=gcpkms://projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k> .
+#
+# Defaults are placeholders; none names a real project or key.
+substitutions:
+  _REGION: us-central1
+  _REPOSITORY: axle-images
+  _IMAGE: pulse-spoke
+  _NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  _TAG: dev
+  _REVISION: ""
+  _SIGN: "true"
+  _KMS_KEY: gcpkms://projects/PROJECT_ID/locations/global/keyRings/axle-signing/cryptoKeys/images
+  _COSIGN_VERSION: v2.4.1
+  _COSIGN_SHA256: 8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+  dynamicSubstitutions: true
+timeout: 2400s
+steps:
+  # Unit tests, type check and lint run against the checkout; schemas resolve from ../../schemas.
+  - id: test
+    name: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+    entrypoint: bash
+    dir: services/pulse
+    args:
+      - -ec
+      - |
+        npm ci --no-audit --no-fund
+        npm test
+        npx tsc --noEmit
+        npx eslint . --max-warnings 9999
+  # Layering law for the image: no tenant material and no cluster/secret writers.
+  - id: layering
+    name: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        cd services/pulse
+        for p in public/kiosk lib/fleet-topology.ts lib/hub-topology.ts lib/k8s-client.ts lib/secret-store.ts lib/spoke-models-config.ts app/api/secrets app/api/k8s; do
+          test ! -e "$p" || { echo "forbidden path in framework image: $p" >&2; exit 1; }
+        done
+        ! grep -rEn '@kubernetes/client-node|@google-cloud/secret-manager' package.json app lib components || { echo "forbidden dependency" >&2; exit 1; }
+        echo "layering ok"
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --pull
+      - --build-arg=NODE_IMAGE=${_NODE_IMAGE}
+      - --label=org.opencontainers.image.revision=${_REVISION}
+      - --label=org.opencontainers.image.version=${_TAG}
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}:${_TAG}
+      - --file=services/pulse/Dockerfile
+      - .
+  # Smoke: non-root, read-only root, schemas present, no kiosk bundles, server boots and /api/healthz answers.
+  - id: smoke
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        img=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}:${_TAG}
+        docker run --rm --read-only --tmpfs /tmp --user 1000:1000 --entrypoint sh "$img" -c '
+          set -e
+          test "$(id -u)" = 1000
+          test -f /app/schemas/pulse-dashboard.v1.json
+          test -f /app/schemas/pulse-dashboard.v2.json
+          test -f /app/schemas/pulse-config.json
+          test ! -e /app/public/kiosk
+          test ! -w /app/server.js
+          node --version'
+        cid=$(docker run -d --read-only --tmpfs /tmp --tmpfs /app/.next/cache --user 1000:1000 -p 3000:3000 \
+          -e PULSE_TENANT_SLUG=smoke -e PULSE_CLIENT_NAME=Smoke -e KEYCLOAK_URL=https://auth.example.test -e KEYCLOAK_REALM=client-smoke \
+          -e CONTROL_API_URL=http://control-api.example.test:8080 -e PULSE_DASHBOARDS_BUCKET=smoke-dashboards -e PULSE_DATASETS_BUCKET=smoke-datasets \
+          -e PULSE_AUTH_SECRET=smoke-only-not-a-real-secret-value -e PULSE_OIDC_CLIENT_SECRET=smoke "$img")
+        for i in $(seq 1 30); do
+          if docker exec "$cid" node -e 'fetch("http://127.0.0.1:3000/api/healthz").then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))'; then ok=1; break; fi
+          sleep 2
+        done
+        docker exec "$cid" node -e 'fetch("http://127.0.0.1:3000/api/readyz").then(async r=>{console.log(r.status, await r.text()); process.exit(r.status===200?0:1)})'
+        docker logs "$cid" | tail -n 20
+        docker rm -f "$cid" >/dev/null
+        test "${ok:-0}" = 1
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        img=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}
+        docker push "$img:${_TAG}"
+        digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$img:${_TAG}" | sed 's/.*@//')
+        test -n "$digest"
+        echo "$img@$digest" > /workspace/image-digest.txt
+        echo "IMAGE_DIGEST $(cat /workspace/image-digest.txt)"
+  - id: sign
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        ref=$(cat /workspace/image-digest.txt)
+        if [ "${_SIGN}" != "true" ]; then echo "UNSIGNED: skipping cosign for $ref"; exit 0; fi
+        curl -fsSL -o /tmp/cosign "https://github.com/sigstore/cosign/releases/download/${_COSIGN_VERSION}/cosign-linux-amd64"
+        echo "${_COSIGN_SHA256}  /tmp/cosign" | sha256sum -c -
+        chmod 0755 /tmp/cosign
+        gcloud auth configure-docker ${_REGION}-docker.pkg.dev -q
+        /tmp/cosign sign --yes --key "${_KMS_KEY}" -a repo=${REPO_NAME} -a commit=${_REVISION} "$ref"
+        /tmp/cosign verify --key "${_KMS_KEY}" "$ref" >/dev/null
+        echo "signed $ref"
+
+# Declared so Cloud Build records results.images (name + digest) and the Control API release catalog
+# picks the build up from the cloud-builds topic (docs/plan/control-api-provision-plan.md 4.3). The push
+# step above already pushed this tag, so the final push is a no-op.
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}:${_TAG}

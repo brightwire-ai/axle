@@ -1,0 +1,62 @@
+{
+  "id": "control-api",
+  "name": "Axle Control API tool",
+  "description": "control_api_request: GET/POST the Axle Control API as the calling hub persona; repo_list / repo_tree / repo_read / repo_search / repo_pulls: read-only repository access through the Control API (GET /api/repos, scope repos:read). The token is AXLE_CONTROL_API_TOKEN_<PERSONA> from the gateway environment, chosen by the session's agent id; it never appears in tool output.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "control_api_request",
+      "repo_list",
+      "repo_tree",
+      "repo_read",
+      "repo_search",
+      "repo_pulls"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "baseUrl": {
+        "type": "string",
+        "description": "Control API base URL. Default: AXLE_CONTROL_API_URL from the environment."
+      },
+      "timeoutMs": {
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 120000,
+        "default": 30000
+      },
+      "methods": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "GET",
+            "POST"
+          ]
+        },
+        "default": [
+          "GET",
+          "POST"
+        ],
+        "description": "HTTP methods the tool may use. Hub-only routes (tokens, break-glass, PUT expected-hashes, request reject/needs-human/applied) are refused by the Control API's scopes regardless."
+      },
+      "denyPaths": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "default": [
+          "^/api/tokens",
+          "^/api/tenants/[^/]+/tokens",
+          "/breakglass",
+          "^/api/hooks/"
+        ],
+        "description": "Regexes of paths the tool refuses before calling (defence in depth; the API denies them anyway)."
+      }
+    }
+  }
+}

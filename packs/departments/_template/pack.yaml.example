@@ -1,0 +1,44 @@
+apiVersion: axle.dev/v1
+kind: AgentPack
+name: <department>
+version: 0.1.0
+description: <what this department team does; at least 20 characters>
+extends: spoke-base
+inherit:
+  personas: none
+compatibility:
+  openclaw: ">=2026.9.5 <2026.11.0"
+  axleSpokeChart: ">=0.0.0-dev"
+  profiles: [lite, standard, regulated]
+channels:
+  supported: [mattermost, msteams]
+  required: []
+requiredMcpServers: []
+modelMatrix:
+  default: litellm/default
+  lanes: { plan: litellm/default, review: litellm/default }
+plugins: []
+skills:
+  - name: <skill>
+    owner: <persona id>
+    description: <what and when>
+    verification: fixtures/<skill>.eval.yaml
+personas:
+  - id: <persona-id>
+    name: <Firstname — Title>
+    description: <one line>
+    role: specialist
+    surface: fronted
+    templates:
+      soul: defaults/personas/<persona-id>/SOUL.md
+      agents: defaults/personas/AGENTS.md
+      identity: defaults/personas/<persona-id>/IDENTITY.md
+    placeholders: [TENANT_NAME, PRINCIPAL, INDUSTRY, BUSINESS_CONTEXT, PRIMARY_CHANNEL]
+    model: { primary: litellm/default }
+    tools:
+      allow: [sessions_send, sessions_list, message, memory, web_fetch]
+      deny: [exec, process, browser]
+      byTier: { read: allow, write: allow, destructive: ask, financial: deny, identity: ask, exec: deny }
+overlayDefaults:
+  - defaults/agents.local.json5
+files: []

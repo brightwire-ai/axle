@@ -1,0 +1,186 @@
+# Path rules for the pull-request tier label, and the signals for the source label.
+# Cite: MAINTAINER.md, section "Merge policy" (#merge-policy).
+#
+# The highest colour wins: red, then yellow, then green. A pull request is
+# green only when every changed path is green. One red path makes it red.
+# Any other path is yellow (the default below).
+#
+# Standing policy and rationale live in .github/maintainer-policy.yml and
+# docs/maintainers/policy.md alongside MAINTAINER.md. An ambiguous path is red.
+#
+# The merge policy names some red and green classes that are not paths. This
+# file does not encode them:
+# - a patch-level dependency bump is green, a minor bump is yellow, and a
+#   major bump is red
+# - a security fix, a cut-over, and a visibility change are red
+# - an untriaged pull request from an outside contributor is red
+# - a scrub batch is green only when it applies rows already listed in
+#   oss/SCRUB.md and passes tools/oss/scan.sh. The branch sets src:scrub.
+#   The tier still comes from the paths.
+#
+# Where the manual names a class and not a path, the globs below are the
+# reading this file uses:
+# - "Release and signing code" is tools/release/**, keys/**, and
+#   schemas/release-manifest.v1.json. Release workflows already sit under
+#   .github/**.
+# - "CI and governance enforcement scripts" is ci/**, tools/ci/**, and
+#   tools/maintainers/** (scripts executed by ci required or used to bootstrap
+#   repository governance).
+# - "Cluster admission, bootstrap, and security chart templates" is
+#   charts/axle-platform/**, charts/axle-argocd-bootstrap/**, runner isolation
+#   and secrets templates under charts/axle-hub/templates/{runners,secrets}/**,
+#   Keycloak realm bootstrap templates, and every hub/spoke chart template that
+#   renders RBAC, NetworkPolicy, egress, ExternalSecret, SecretStore, or
+#   gateway policy manifests. Ordinary chart values, workloads, and module
+#   charts under modules/*/chart/** are yellow.
+# - "Control plane and gateway security enforcement" is policies/** plus the
+#   auth, OIDC, route-guard, admission, review, runner, secrets, grant, and
+#   policy source files under services/control-api/src/ and
+#   services/governed-gateway/src/. Ordinary service endpoints, UI, and metrics
+#   code are yellow.
+# - "Anything under .github/" is the repository-root .github/** directory.
+#   fleet-template/.github/ is the fleet template, and the manual's bullet
+#   does not name it.
+# - A docs-only fix is docs/** and no other changed path. The policy files
+#   named in the green bullet (MAINTAINER.md, AGENTS.md, SECURITY.md,
+#   docs/maintainers/policy.md, .github/CODEOWNERS) are red above, so a pull
+#   request that also touches one of them is red.
+# - A path the bullets do not list stays yellow: a feature, a bug fix, a
+#   refactor, or any other pull request outside the Red TCB. An ambiguous path
+#   is red.
+version: 1
+cite: MAINTAINER.md#merge-policy
+default: yellow
+
+red:
+  - .github/**
+  - MAINTAINER.md
+  - AGENTS.md
+  - SECURITY.md
+  - LICENSE
+  - NOTICE
+  - docs/maintainers/policy.md
+  # Hub Admin Assistant kit, schemas, skills/routines, MCP edge, poller, and fleet template.
+  - kit/**
+  - schemas/**
+  - docs/skills/**
+  - docs/routines/**
+  - fleet-template/**
+  - services/mcp-axle/**
+  - tools/axle-assistant/**
+  # CI, lint, and governance bootstrap scripts executed by required gates.
+  - ci/**
+  - tools/ci/**
+  - tools/maintainers/**
+  # Cluster-wide admission, edge, network baseline, and Argo CD bootstrap.
+  - charts/axle-platform/**
+  - charts/axle-argocd-bootstrap/**
+  # Hub runner isolation, secrets, RBAC, network/egress policy, auth bootstrap, and gateway policy templates.
+  - charts/axle-hub/templates/runners/**
+  - charts/axle-hub/templates/secrets/**
+  - charts/axle-hub/templates/*/rbac.yaml
+  - charts/axle-hub/templates/*/*-rbac.yaml
+  - charts/axle-hub/templates/*/networkpolicy*.yaml
+  - charts/axle-hub/templates/*/networkpolicies.yaml
+  - charts/axle-hub/templates/*/*-networkpolicy.yaml
+  - charts/axle-hub/templates/*/*-network.yaml
+  - charts/axle-hub/templates/*/*-egress.yaml
+  - charts/axle-hub/templates/*/externalsecret*.yaml
+  - charts/axle-hub/templates/*/*-externalsecrets.yaml
+  - charts/axle-hub/templates/governed-gateway/configmap-policy.yaml
+  - charts/axle-hub/templates/chat/channel-autojoin.yaml
+  - charts/axle-hub/templates/chat/hooks.yaml
+  - charts/axle-hub/templates/keycloak/realm-bootstrap-configmap.yaml
+  - charts/axle-hub/templates/keycloak/realm-bootstrap-job.yaml
+  - charts/axle-hub/templates/mail/inbound.yaml
+  - charts/axle-hub/templates/mcp-axle/edge.yaml
+  - charts/axle-hub/templates/mcp/servers.yaml
+  - charts/axle-hub/templates/render/render.yaml
+  # Spoke RBAC, network policy, egress proxy, SecretStore/ExternalSecret, and secrets templates.
+  - charts/axle-spoke/templates/_helpers.tpl
+  - charts/axle-spoke/templates/cronjob-dataset-producer.yaml
+  - charts/axle-spoke/templates/egress-proxy.yaml
+  - charts/axle-spoke/templates/networkpolicies.yaml
+  - charts/axle-spoke/templates/pulse.yaml
+  - charts/axle-spoke/templates/rbac.yaml
+  - charts/axle-spoke/templates/secrets.yaml
+  # Control API security, auth, route guards, policy, grants, runner, and merge-gate enforcement.
+  - services/control-api/src/admission.js
+  - services/control-api/src/app.js
+  - services/control-api/src/assistant-rate.js
+  - services/control-api/src/assistant-session-contract.js
+  - services/control-api/src/assistant-sessions.js
+  - services/control-api/src/audit.js
+  - services/control-api/src/auth.js
+  - services/control-api/src/automerge.js
+  - services/control-api/src/breakglass.js
+  - services/control-api/src/chat-identities.js
+  - services/control-api/src/child-scope.js
+  - services/control-api/src/dispatch-grants.js
+  - services/control-api/src/github-oidc.js
+  - services/control-api/src/hub-admin-policy.js
+  - services/control-api/src/hub-admins.js
+  - services/control-api/src/hub-policy-defaults.js
+  - services/control-api/src/independent-review.js
+  - services/control-api/src/jwt.js
+  - services/control-api/src/mention-listener.js
+  - services/control-api/src/mention-loop-guard.js
+  - services/control-api/src/mention-queue-contract.js
+  - services/control-api/src/mention-queue.js
+  - services/control-api/src/mention-responders.js
+  - services/control-api/src/mention-router.js
+  - services/control-api/src/mergeclasses.js
+  - services/control-api/src/oidc.js
+  - services/control-api/src/packguard.js
+  - services/control-api/src/plans-contract.js
+  - services/control-api/src/plans.js
+  - services/control-api/src/repomerge.js
+  - services/control-api/src/repos.js
+  - services/control-api/src/reviews.js
+  - services/control-api/src/runner-audit.js
+  - services/control-api/src/runners.js
+  - services/control-api/src/scopes.js
+  - services/control-api/src/secrets.js
+  - services/control-api/src/server.js
+  - services/control-api/src/site-roles.js
+  - services/control-api/src/tokens.js
+  - services/control-api/src/toolgrant.js
+  # Governed gateway auth, policy, guards, JWT, passthrough, private-office, and signing.
+  - services/governed-gateway/src/auth.ts
+  - services/governed-gateway/src/guards.ts
+  - services/governed-gateway/src/jwt.ts
+  - services/governed-gateway/src/passthrough.ts
+  - services/governed-gateway/src/policy.ts
+  - services/governed-gateway/src/private-office.ts
+  - services/governed-gateway/src/signing.ts
+  - terraform/**
+  - tools/release/**
+  - keys/**
+
+green:
+  - docs/**
+
+# First matching row wins. Exactly one source label.
+# src:hub assumption: the hub admin assistant has no GitHub App of its own on
+# this repository yet (issue 1785). Open pull requests it files use the haa/
+# prefix and a personal login. A card/* head is src:factory first. An haa/
+# head is src:hub when a person still opens it. The hub runner's neutral App,
+# axle-runner[bot], is not listed under src:hub logins here. Its login comes
+# from the slot in .github/runner-bot-identity.yml, which this check reads.
+# While that slot's bot_user_id is empty, a pull request from that App on
+# another prefix is src:human.
+source:
+  - label: src:factory
+    head_prefixes:
+      - card/
+  - label: src:scrub
+    head_prefixes:
+      - cursor/scrub-batch-
+  - label: src:agent
+    head_prefixes:
+      - cursor/
+  - label: src:hub
+    head_prefixes:
+      - haa/
+  - label: src:human
+    default: true

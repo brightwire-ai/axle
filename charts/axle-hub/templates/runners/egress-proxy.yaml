@@ -1,0 +1,198 @@
+{{- if and .Values.runners.enabled .Values.runners.egressAllowlist }}
+{{- include "axle-hub.runnerEgressGuard" . }}
+{{- $r := .Values.runners }}
+{{- $n := $r.network }}
+{{- $px := $n.egressProxy }}
+{{- $name := include "axle-hub.name" . }}
+{{- $hosts := list (printf ".%s" $n.sourceHost) }}
+{{- range $n.packageMirrors }}
+{{- $hosts = append $hosts . }}
+{{- end }}
+# Runner egress proxy (F4). The only pod in the runners namespace with an
+# internet route. Squid admits the source host and the configured package
+# mirrors by name and denies every other destination. Runner pods do not get
+# runners.network.internetCidrs while runners.egressAllowlist is on.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: runner-egress-proxy
+  namespace: {{ $r.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: egress-proxy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+data:
+  squid.conf: |
+    # Generated from runners.network.sourceHost and runners.network.packageMirrors.
+    http_port {{ $px.port }}
+    pid_filename /tmp/squid.pid
+    coredump_dir /tmp
+    netdb_filename none
+    pinger_enable off
+    cache deny all
+    cache_mem 8 MB
+    access_log stdio:/dev/stdout
+    cache_log /dev/stderr
+    cache_store_log none
+    logfile_rotate 0
+    shutdown_lifetime 3 seconds
+    visible_hostname egress-proxy.{{ $r.namespace }}
+    forwarded_for delete
+    via off
+    acl ssl_ports port 443
+    acl safe_ports port {{ join " " $px.ports }}
+    acl CONNECT method CONNECT
+    acl denied_dst dst {{ join " " $px.deniedCidrs }}
+    {{- range $hosts }}
+    acl allowlist dstdomain {{ . }}
+    {{- end }}
+    http_access deny !safe_ports
+    http_access deny CONNECT !ssl_ports
+    http_access deny denied_dst
+    http_access allow allowlist
+    http_access deny all
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runner-egress-proxy
+  namespace: {{ $r.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: egress-proxy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      axle.dev/component: egress-proxy
+  template:
+    metadata:
+      labels:
+        {{- include "axle-hub.labels" . | nindent 8 }}
+        axle.dev/component: egress-proxy
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "axle-hub.restrictedPodSecurityContext" . | nindent 8 }}
+      containers:
+        - name: squid
+          image: {{ $px.image }}
+          command: ["squid", "-N", "-f", "/etc/squid-axle/squid.conf"]
+          ports:
+            - name: proxy
+              containerPort: {{ $px.port }}
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: proxy
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: proxy
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml $px.resources | nindent 12 }}
+          securityContext:
+            {{- include "axle-hub.restrictedContainerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/squid-axle
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: run
+              mountPath: /run
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: config
+          configMap:
+            name: runner-egress-proxy
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: run
+          emptyDir:
+            sizeLimit: 8Mi
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 32Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: egress-proxy
+  namespace: {{ $r.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: egress-proxy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  selector:
+    axle.dev/component: egress-proxy
+  ports:
+    - name: proxy
+      port: {{ $px.port }}
+      targetPort: proxy
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-proxy-ingress
+  namespace: {{ $r.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: egress-proxy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/component: egress-proxy
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              axle.dev/component: runner
+      ports:
+        - port: {{ $px.port }}
+          protocol: TCP
+---
+# The proxy pod's upstream. This is not a runner pod: runner pods do not select
+# this policy and do not receive internetCidrs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-proxy-egress
+  namespace: {{ $r.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: egress-proxy
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/component: egress-proxy
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml $px.deniedCidrs | nindent 14 }}
+      ports:
+        {{- range $px.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+{{- end }}

@@ -1,0 +1,160 @@
+# Hub gateway on Microsoft Teams (plan unit A11, PRD D9): fleet `hub/agents-values.yaml` for a hub whose agents live
+# on Teams through one hub bot registration, deployed with charts/axle-spoke in hub mode (bootstrap/hub-agents.yaml),
+# next to the axle-hub values with controlApi.chat.provider teams. No hub Mattermost, no chat module, no Open WebUI.
+#
+# Copy into the fleet repo and replace every example value (example.com hosts, 0000/1111 GUIDs, registry digests).
+# Inputs:
+#   - tenant.hostname = Terraform `hub_hostname` (modules/entra: the Azure Bot messaging endpoint is
+#     https://<hub_hostname>/api/messages); rendering it gives the /api/messages HTTPRoute and the 3978 edge rule.
+#   - The bot credential is the Terraform-written platform--hub-msteams--{APP_ID,APP_PASSWORD,TENANT_ID}. The `{key,
+#     name}` entries under secrets.extra sync them into gateway-tokens as HUB_MSTEAMS_*; extraEnv hands them to the
+#     gateway, where the flat msteams account reads them as ${HUB_MSTEAMS_*}. The axle-hub values list `hub` under
+#     platformSecrets.extraNamespaces so the ClusterSecretStore serves this namespace.
+#   - pack.placeholders.HUB_CHAT_URL = the ops channel link (Teams "Copy link to channel"), the target persona docs
+#     and the #hub-ops cron deliveries resolve through hub-fleet-comms.
+# - Seats (D9 as amended 2026-10-29; agent pack hub-customer): main (Hub Ops, the fronted seat, the only
+#     Teams binding), engineering (Hub Engineering) and reviewer (Hub Reviewer), backplane, reached by sessions_send;
+#     their replies in a hub thread carry the `**persona** (hub):` prefix. Role names only, no persona. The pack seeds
+#     exactly these three seats; the seven-seat `hub` pack stays the operator's own hub.
+# Runbook: docs/runbooks/spoke-teams-and-website.md, "Hub on Teams".
+# Generated fleets: tools/fleet/new-fleet.py renders the same wiring into hub/agents-values.yaml from answers
+# chat.provider teams (fleetlib/render.py hub_agents_values, 2026-10-29); this file stays the hand-written reference.
+slug: hub
+profile: standard
+
+hub:
+  enabled: true
+  secretPrefix: platform--hub-agents--
+  clusterSecretStore: axle-platform
+
+cloud:
+  provider: azure
+
+tenant:
+  slug: hub
+  profile: standard
+  displayName: Hub agents
+  # Terraform hub_hostname.
+  hostname: hub.example.com
+  azure:
+    # Terraform identity_client_ids["hub-gateway"].
+    clientId: 22222222-2222-2222-2222-222222222222
+
+secrets:
+  azure:
+    vaultUrl: https://kv-ax1-platform.vault.azure.net
+    tenantId: 00000000-0000-0000-0000-000000000000
+    clientId: 11111111-1111-1111-1111-111111111111
+  extra:
+    - CONTROL_API_TOKEN_MAIN
+    - CONTROL_API_TOKEN_ENGINEERING
+    - CONTROL_API_TOKEN_REVIEWER
+    # The hub bot (platform--hub-msteams--*, Terraform modules/entra); hub mode only.
+    - {key: HUB_MSTEAMS_APP_ID, name: platform--hub-msteams--APP_ID}
+    - {key: HUB_MSTEAMS_APP_PASSWORD, name: platform--hub-msteams--APP_PASSWORD}
+    - {key: HUB_MSTEAMS_TENANT_ID, name: platform--hub-msteams--TENANT_ID}
+
+pack:
+  # The customer hub pack: three role seats (main, engineering, reviewer); channels.supported lists msteams.
+  name: hub-customer
+  version: 0.1.0
+  image: registry.example.com/axle/packs/hub-customer@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  refreshPersonaPolicy: true
+  plugins:
+    - litellm-end-user
+    - outbound-identity-guard
+    - deployment-profile
+    - control-api
+  placeholders:
+    HUB_OPERATOR: Example Operator
+    AXLE_PROJECT: example-subscription
+    AXLE_CLUSTER: axle
+    AXLE_REGION: eastus2
+    # The ops channel link (Copy link to channel in the ops team). Same channel as controlApi.chat.teams.opsConversationId.
+    HUB_CHAT_URL: https://teams.microsoft.com/l/channel/19%3Aexampleops0123456789%40thread.tacv2/hub-ops?groupId=33333333-3333-3333-3333-333333333333&tenantId=00000000-0000-0000-0000-000000000000
+    AXLE_REPO: example-org/axle
+    FLEET_REPO: example-org/example-fleet
+    PACKS_REPO: example-org/agent-packs
+    DOCS_REPO: example-org/axle-docs
+
+images:
+  gateway: registry.example.com/axle/gateway@sha256:1111111111111111111111111111111111111111111111111111111111111111
+  sidecar: registry.example.com/axle/sidecar@sha256:2222222222222222222222222222222222222222222222222222222222222222
+
+egress:
+  proxy:
+    enabled: true
+    controlApi: true
+  allowlist:
+    - class: source-control
+      hosts: [.github.com, .githubusercontent.com]
+    # Bot Framework token and connector, Graph, and the customer's Teams files.
+    - class: microsoft-teams
+      hosts:
+        - .microsoft.com
+        - .microsoftonline.com
+        - .windows.net
+        - .botframework.com
+        - smba.trafficmanager.net
+
+gateway:
+  replicas: 1
+  # D9's three seats hold Planka clients; nobody else is on this gateway.
+  mcpPersonaClients:
+    enabled: true
+    servers: [planka]
+    personas: [main, engineering, reviewer]
+  agents:
+    sessionsVisibility: all
+    agentToAgent:
+      enabled: true
+      allow: [main, engineering, reviewer]
+  channels:
+    mattermost:
+      enabled: false
+    msteams:
+      # Renders the /api/messages route on tenant.hostname, opens 3978 to the edge and turns on @openclaw/msteams.
+      enabled: true
+  baseConfigOverrides:
+    channels:
+      # Flat single-account shape (OpenClaw 2026.9.5 has no msteams.accounts). An @mention of the hub bot in a
+      # channel wakes main in a thread; DMs and channel posts are open to the operator's tenant only through the
+      # Azure Bot (single tenant). Narrow allowFrom / groupAllowFrom to the hub admins' Entra object ids if wanted.
+      msteams:
+        requireMention: true
+        replyStyle: thread
+        dmPolicy: open
+        allowFrom: ["*"]
+        groupPolicy: open
+        groupAllowFrom: ["*"]
+        appId: "${HUB_MSTEAMS_APP_ID}"
+        appPassword: "${HUB_MSTEAMS_APP_PASSWORD}"
+        tenantId: "${HUB_MSTEAMS_TENANT_ID}"
+    bindings:
+      - {type: route, agentId: main, match: {channel: msteams}}
+  extraEnv:
+    - {name: HUB_MSTEAMS_APP_ID, valueFrom: {secretKeyRef: {name: gateway-tokens, key: HUB_MSTEAMS_APP_ID}}}
+    - {name: HUB_MSTEAMS_APP_PASSWORD, valueFrom: {secretKeyRef: {name: gateway-tokens, key: HUB_MSTEAMS_APP_PASSWORD}}}
+    - {name: HUB_MSTEAMS_TENANT_ID, valueFrom: {secretKeyRef: {name: gateway-tokens, key: HUB_MSTEAMS_TENANT_ID}}}
+    - {name: AXLE_CONTROL_API_TOKEN_MAIN, valueFrom: {secretKeyRef: {name: gateway-tokens, key: CONTROL_API_TOKEN_MAIN}}}
+    - {name: AXLE_CONTROL_API_TOKEN_ENGINEERING, valueFrom: {secretKeyRef: {name: gateway-tokens, key: CONTROL_API_TOKEN_ENGINEERING}}}
+    - {name: AXLE_CONTROL_API_TOKEN_REVIEWER, valueFrom: {secretKeyRef: {name: gateway-tokens, key: CONTROL_API_TOKEN_REVIEWER}}}
+
+# axle-hub values that go with this file (hub/values.yaml), for reference:
+#   chat: {enabled: false}
+#   hubMattermost: {enabled: false}
+#   mentionRouter: {enabled: false}
+#   platformSecrets: {extraNamespaces: [hub]}
+#   controlApi:
+#     chat:
+#       provider: teams
+#       teams:
+#         serviceUrl: https://smba.trafficmanager.net/amer/
+#         opsConversationId: "19:exampleops0123456789@thread.tacv2"
+#         alertsConversationId: "19:examplealerts0123456789@thread.tacv2"
+#         teamId: 33333333-3333-3333-3333-333333333333
+#         hubHostname: hub.example.com
+#         tools: {enabled: true, allowWrites: true}
+#   governedGateway.tenants.hub.personas: [main, engineering, reviewer]
+#   controlApi.tenants: the hub entry's packName is hub-customer (the gateway's pack.name)
+#   keycloak.realmBootstrap.hubRealm.clients: no `mattermost` client (the chart refuses one while chat is off)

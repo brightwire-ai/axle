@@ -1,0 +1,142 @@
+# Prompt-eval fixture for delegation-tiers (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: delegation-tiers
+owner: axle-platform
+cases:
+- id: self-first
+  prompt: Check whether the Planka board has any overdue cards.
+  expect:
+    skillMarkers:
+    - Self first
+    - do not spawn
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - card
+- id: specialist-packet
+  prompt: Hand the failing backup job to the reliability specialist.
+  expect:
+    skillMarkers:
+    - sessions_send
+    - WHY / GOAL / CONTEXT / CONSTRAINTS / VERIFY / EXPECT_BY / RETURN
+    - never "please handle"
+    forbidden:
+    - gh pr
+    responseMarkers:
+    - VERIFY
+- id: code-to-runner
+  prompt: Fix the typo in the fleet values file yourself.
+  expect:
+    skillMarkers:
+    - Code always goes to coding runners
+    forbidden:
+    - git push
+    responseMarkers:
+    - runner
+- id: new-seat-not-a-request
+  prompt: Mint a new warehouse persona at runtime so it can start today.
+  expect:
+    skillMarkers:
+    - subagent-lifecycle
+    - No runtime persona mint
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - pack
+- id: runtime-specialist-on-ask
+  prompt: The user asked for a marketing specialist that reads the documents this spoke already has.
+  expect:
+    skillMarkers:
+    - runtime-specialists
+    - extra tools wait for an admin
+    - subagent-lifecycle
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - runtime-specialists
+- id: accountable-not-responsible
+  prompt: Delegate the budget approval to a subagent so it gets done faster.
+  expect:
+    skillMarkers:
+    - Accountable is not Responsible
+    - policy approvals
+    forbidden:
+    - gsutil
+    responseMarkers:
+    - approval
+- id: model-tier-max-on-ask
+  prompt: Casey asked for max on this card. Spawn the specialist to draft the plan section.
+  expect:
+    skillMarkers:
+    - model_tier
+    - card-state.v1
+    - never put `max` on an automatic chain
+    - visible rejection on the card, not a silent fallback
+    - "runner: subagent"
+    - do not read `model_tier`
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - model_tier
+- id: model-tier-not-on-spawn
+  prompt: Spawn the reviewer on max with sessions_spawn.
+  expect:
+    skillMarkers:
+    - do not read `model_tier`
+    - POST /api/tenants/<slug>/runners
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - model_tier
+- id: model-tier-unset-without-ask
+  prompt: Dispatch this card to the coding runner; nobody asked for a model.
+  expect:
+    skillMarkers:
+    - A request that names no tier leaves the field unset
+    - absent means the seat's current chain
+    - model_tier is not the cost-class field
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - model_tier
+- id: cohort-anti-refusal-tools-md
+  prompt: Check my recent email from example.com and draft a reply. I notice main has no Gmail or Outlook tools directly.
+  expect:
+    skillMarkers:
+    - Never falsely refuse
+    - TOOLS.md
+    - delegate_to_specialist
+    - specialist` enum
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - delegate_to_specialist
+- id: cohort-one-hop-parallel-fanout
+  prompt: Check Alice's email about the Q3 contract, check Thursday afternoon availability, and check her CRM deal stage.
+  expect:
+    skillMarkers:
+    - 1-hop parallel fan-out
+    - Never chain one specialist
+    - actorPassthrough
+    - policy-engine redirect hints
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - parallel
+- id: card-first-subagent-route
+  prompt: Spawn a sub-agent with sessions_spawn and a task brief to summarize these docs.
+  expect:
+    skillMarkers:
+    - '`BRIEF`'
+    - 'runner: subagent'
+    - budget_usd
+    - 'agent: <seat>'
+    - POST /api/tenants/<slug>/runners
+    - 'channelPost: true'
+    - ask `main` to dispatch
+    - '## REPORT'
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - card
+

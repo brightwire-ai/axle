@@ -1,0 +1,12 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# Ported from services/mcp/sharepoint/cloudbuild.yaml, which stays for break-glass hand builds.
+# No test block: the Dockerfile's builder stage runs the build and the test suite, so every PR that
+# touches this service runs it.
+version: 1
+image: mcp-sharepoint
+context: services/mcp/sharepoint
+smoke:
+  - name: non-root read-only entrypoint present no test code
+    entrypoint: sh
+    args: ["-c", 'test "$(id -u)" = 1000 && test -f /app/dist/server.js && test ! -d /app/dist/test && test ! -w /app/dist/server.js && node -e "require(\"node:fs\").accessSync(\"/app/dist/server.js\")"']

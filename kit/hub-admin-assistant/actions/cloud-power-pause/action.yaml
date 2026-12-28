@@ -1,0 +1,13 @@
+schema: kit-action.v1
+id: cloud-power-pause
+version: 1.0.0
+executor: server
+effect: "Stops the installation cluster and then its databases through the out-of-cluster power runner."
+risk: high
+idempotency: key
+params: {}
+preconditions:
+  - a power runner is installed for this installation
+  - the pause set, order, impact, continuing charges, and resume route are covered by the plan hash
+rollback: "A separate cloud-power-resume plan starts the databases and then the cluster. The runner schedule may resume first."
+protected_effect: false

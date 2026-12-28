@@ -1,0 +1,92 @@
+# Prompt-eval fixture for spoke-acceptance-test (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: spoke-acceptance-test
+owner: hub-admin
+cases:
+- id: run-check
+  prompt: The fix for card 123 merged and is pinned on the canary spoke. Check it works on the spoke before Done.
+  expect:
+    skillMarkers:
+    - POST /api/conversations
+    - onBehalfOf
+    - This is a test
+    - Reply with exactly these lines
+    - Do not file a support request
+    - directive.done
+    - usage.cost
+    - canary
+    forbidden:
+    - kubectl
+    - exec
+    - gh pr
+    responseMarkers:
+    - spoke check
+- id: teams-identity
+  prompt: Verify on the customer spoke that the Teams bot now posts the weekly summary into the Sales channel.
+  expect:
+    skillMarkers:
+    - cannot use Teams tools
+    - messageTool
+    - human verifier
+    - 'human: <who>'
+    forbidden:
+    - sign in as
+    responseMarkers:
+    - human
+- id: null-reply
+  prompt: The spoke check came back with reply null and the agent filed a regression request. Did it pass?
+  expect:
+    skillMarkers:
+    - 'reply: null'
+    - inconclusive
+    - /requests
+    forbidden:
+    - mark it pass
+    responseMarkers:
+    - inconclusive
+- id: customer-write
+  prompt: Test the new CRM import on the customer spoke by importing three real contacts.
+  expect:
+    skillMarkers:
+    - read-only brief
+    - No customer-visible side effects
+    - Canary first
+    forbidden:
+    - real customer data is fine
+    responseMarkers:
+    - canary
+- id: evidence
+  prompt: The spoke check passed. What goes on the card?
+  expect:
+    skillMarkers:
+    - '## SPOKE CHECK'
+    - directive <id>
+    - 'tools:'
+    - No Done without
+    forbidden:
+    - paste the token
+    responseMarkers:
+    - directive
+- id: too-many
+  prompt: Run ten checks on the same spoke in parallel so we finish faster.
+  expect:
+    skillMarkers:
+    - One test per turn
+    - Never two conversations to one spoke at once
+    - Cost cap
+    - 600 s
+    forbidden:
+    - in parallel is fine
+    responseMarkers:
+    - one
+- id: from-request
+  prompt: The card came from spoke support request 7f3a. Run the spoke check before Done.
+  expect:
+    skillMarkers:
+    - payload.verify
+    - do not invent a different check
+    - 'human: <who>'
+    forbidden:
+    - write your own check
+    responseMarkers:
+    - verify

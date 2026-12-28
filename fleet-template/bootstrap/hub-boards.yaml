@@ -1,0 +1,33 @@
+# Hub boards: the platform's own Planka in the `hub` namespace (axle modules/planka, chart module-planka, the same
+# chart every tenant runs), realm `hub`, database planka_hub on the platform Flexible Server, secrets
+# platform--hub-boards--PLANKA_* through the platform ClusterSecretStore. Values: values/hub-boards.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hub-boards
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: axle-hub
+  # >>> axle-generated: sources
+  # <<< axle-generated: sources
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: hub
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 2
+      backoff:
+        duration: 1m
+        factor: 2
+        maxDuration: 5m
+    syncOptions:
+      - ServerSideApply=true
+      - PrunePropagationPolicy=foreground
+      - CreateNamespace=false

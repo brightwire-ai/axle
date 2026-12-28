@@ -1,0 +1,19 @@
+---
+import body from './coming-soon.html?raw';
+import { site, robotsMeta, target } from '../lib/site';
+const canonical = new URL('/', Astro.site).toString();
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{`Coming soon | ${site.title}`}</title>
+    <meta name="description" content={site.description || `${site.title}. Coming soon.`} />
+    <meta name="robots" content={robotsMeta()} />
+    <meta name="axle-site-target" content={target} />
+    <link rel="canonical" href={canonical} />
+    <link rel="stylesheet" href="/_axle/coming-soon/landing.css" />
+  </head>
+  <body><Fragment set:html={body} /></body>
+</html>

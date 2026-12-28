@@ -1,0 +1,20 @@
+{
+  "id": "extended-st02",
+  "suite": "extended",
+  "kind": "failed-brief",
+  "repo": "brightwire-ai/axle",
+  "title": "Close a no-op Terraform pull request only when the plan summary is all zeros",
+  "brief": "Implement the hub-admin tool terraform_pr_close from docs/plan/hub-admin-server-tools-plan.md unit 2. It closes a needs-apply pull request only when the latest Terraform plan summary comment reports 0 add, 0 change, 0 destroy, and 0 replace. Any other summary is HTTP 409 and the pull request stays open. The tool reads the comment counts, not the plan file. Branch update and merge stay on their existing tools.\n\nThis fixture has no merged oracle. A scope grade only checks that the diff is non-empty and stays inside OWNS. Do not treat a scope pass as the unit's acceptance tests.",
+  "owns": [
+    "services/control-api/src/**",
+    "services/control-api/test/**",
+    "services/mcp-axle/src/**"
+  ],
+  "verify_prose": [
+    "A non-zero plan summary is HTTP 409, an all-zero summary closes, and the merge-class tests stay green."
+  ],
+  "grade_mode": "scope",
+  "budget_usd": 2.0,
+  "timeout_seconds": 900,
+  "notes": "Brief recovered from docs/plan/hub-admin-server-tools-plan.md unit 2 and docs/plan/runner-card-recovery-plan.md. Runner 35e34479 timed out with no pull request. The tool is not on main, so there is no gold commit and no behavioral oracle. Excluded from the cheap suite."
+}

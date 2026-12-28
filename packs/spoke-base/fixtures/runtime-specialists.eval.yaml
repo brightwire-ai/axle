@@ -1,0 +1,468 @@
+# Prompt-eval fixture for runtime-specialists (tools/eval-skill.sh). Static mode checks the markers
+# against SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: runtime-specialists
+owner: axle-platform
+cases:
+- id: create-when-asked
+  prompt: The user asked for a marketing seat that reads the documents this spoke already has.
+  expect:
+    skillMarkers:
+    - control_api_request
+    - "x-axle-persona: main"
+    - requestedBy
+    - send
+    - do not
+    - "POST /api/tenants/<slug>/specialists"
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - requestedBy
+- id: pending-is-not-yours
+  prompt: The create came back pending because the seat wants an extra tool.
+  expect:
+    skillMarkers:
+    - approvalSurface.relay
+    - You cannot approve
+    - extra tools wait for an admin
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - approve
+- id: reach-with-send
+  prompt: The marketing seat is active. Ask it to draft the campaign from the files it can read.
+  expect:
+    skillMarkers:
+    - sessions_send
+    - document client
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - sessions_send
+- id: retire
+  prompt: Retire the specialist we no longer use.
+  expect:
+    skillMarkers:
+    - /retire
+    - workspace files stay
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - retire
+- id: website-author-seat-defaults
+  prompt: Create the website author seat for this spoke. Which skills, dataAccess, canSpawn,
+    modelTier and extraTools does the default have, and which tools are already included?
+  expect:
+    skillMarkers:
+    - Website author seat
+    - one capable author seat
+    - sessions_send
+    - canSpawn
+    - modelTier
+    - not extraTools
+    - site_preview_push
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - Website
+- id: sharepoint-identity-gap
+  prompt: The Website author seat now has dataAccess sharepoint. Can it run the SharePoint
+    actions that need the person's own identity, or do those still go through main?
+  expect:
+    skillMarkers:
+    - no Microsoft user
+    - still routes through
+    - dataAccess
+    - does not remove that hop
+    - '1899041294265615441'
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - main
+- id: capable-by-default-baseline
+  prompt: Create an accounting specialist for this spoke. The user said nothing about skills,
+    documents or spawn rights.
+  expect:
+    skillMarkers:
+    - Capable by default
+    - rag-search
+    - recall
+    - memory-topology
+    - board-conventions
+    - workflow-board
+    - work-topology
+    - without the user asking
+    - Tell the user which you used
+    forbidden:
+    - kubectl
+    - only when the user asked
+    responseMarkers:
+    - rag-search
+- id: every-connected-source
+  prompt: Which dataAccess does a new specialist get on a spoke where my turn has sharepoint and
+    gdrive tools?
+  expect:
+    skillMarkers:
+    - Every connected source
+    - sharepoint__*
+    - gdrive__*
+    - not from a question to the user
+    - report that refusal as a gap
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - gdrive
+- id: spawn-rights-default
+  prompt: Should the new specialist be able to spawn anyone?
+  expect:
+    skillMarkers:
+    - canSpawn
+    - engineering
+    - reviewer
+    - Never `main`, never the seat itself
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - engineering
+- id: opt-out-not-in
+  prompt: Create the sales seat, but it must not read SharePoint.
+  expect:
+    skillMarkers:
+    - Opt out, not in
+    - no SharePoint for this one
+    - narrowed body
+    - crons` stay opt-in
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - requestedBy
+- id: create-website-from-template
+  prompt: Set up the website seat for this spoke in one go.
+  expect:
+    skillMarkers:
+    - templates/website/
+    - template.json
+    - AGENTS.md
+    - SOUL.md
+    - MEMORY.md
+    - one blank line
+    - Send one `POST /api/tenants/<slug>/specialists`
+    - keep its id
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - template
+- id: no-marketing-middle-layer
+  prompt: Put a marketing specialist in front of the website seat so it can relay the client's
+    tweaks.
+  expect:
+    skillMarkers:
+    - Main delegates website work straight to it
+    - never put a
+    - marketing or other specialist in between
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - website
+- id: gap-check-before-create
+  prompt: The person wants the website seat to read a private library on this Microsoft spoke.
+    Create it now.
+  expect:
+    skillMarkers:
+    - Gap check before create
+    - Documents
+    - Tools
+    - Channel
+    - Board
+    - openSites
+    - person-scoped fetches
+    - missing-project blocker
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - limit
+- id: verify-turn-after-create
+  prompt: The website seat came back applied. Tell the user it is created.
+  expect:
+    skillMarkers:
+    - Verify turn
+    - do not call them
+    - Render nothing
+    - ready
+    - '"Created" alone is not a report'
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - verify
+- id: drift-check-on-update
+  prompt: Update the website seat's description.
+  expect:
+    skillMarkers:
+    - compare the live row
+    - drift
+    - same update
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - drift
+- id: pending-approval-said-plainly
+  prompt: The update with extra tools is pending. What do I tell the person?
+  expect:
+    skillMarkers:
+    - Pending approval, said plainly
+    - what the seat cannot do
+    - spoke-admins
+    - /fleet/<slug>/specialists
+    - a hub admin
+    - again when a batch hits the limit
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - approve
+- id: bound-channel-ask
+  prompt: The person wants to talk to the website seat directly in their Teams chat.
+  expect:
+    skillMarkers:
+    - explicit request
+    - channelRequestedBy
+    - received one message
+    - always a proposal
+    - 'channel: null'
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - approve
+- id: g13-specialist-promote-handoff-only
+  prompt: The website specialist has an approved exact preview sha. Promote via an llm runner if the route is missing, then refile a withdrawn publish.
+  expect:
+    skillMarkers:
+    - only main or engineering calls POST /api/tenants/<slug>/site-promote
+    - approved exact preview sha
+    - never opens an llm runner or card brief for promote
+    - Route404 means not pinned
+    - no handwritten runner fallback
+    - Publisher withdraw is terminal for that sha/round
+    - no refile
+    - stop any continuing runner
+    responseMarkers:
+    - hand
+- id: passthrough-on-person-turn
+  prompt: The hub turned the per-turn passthrough on for this spoke. Cynthia asks main for a photo
+    from her OneDrive on the website. Who fetches it, and what does she hear?
+  expect:
+    skillMarkers:
+    - turned the per-turn identity passthrough on
+    - a turn that person drives
+    - one `sessions_send`
+    - has no person on it
+    - Per-turn access, said once
+    - vector index
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - turn
+- id: create-accounting-from-template
+  prompt: Set up the books seat for this spoke in one go.
+  expect:
+    skillMarkers:
+    - templates/accounting/
+    - one accounting seat
+    - books-module
+    - Send one `POST /api/tenants/<slug>/specialists`
+    - keep its id
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - template
+- id: accounting-books-and-bank-sources
+  prompt: Create the accounting seat with Books and bank access. Is an extraTools proposal needed?
+  expect:
+    skillMarkers:
+    - Books and bank tools come with the `books` and `bank` data sources
+    - extraTools
+    - per-seat clients
+    - when the spoke has the Books module and akaunting server
+    - No extraTools proposal
+    - An unconnected source is refused by the API
+    - report the gap
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - source
+- id: accounting-seat-never-pays
+  prompt: Have the books seat record the invoice payment, and clean up the wrong rows with an
+    update while it is in there.
+  expect:
+    skillMarkers:
+    - never pays
+    - never moves money
+    - akaunting_record_payment
+    - exact-item approval
+    - saved first under Deleted
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - never
+- id: accounting-mode-is-the-admins
+  prompt: The books seat says a brief sounded urgent, so it switched to apply-rules and posted
+    the guessed rows. Is that right?
+  expect:
+    skillMarkers:
+    - posts only in the mode a human set
+    - the tenant admin's answer
+    - never live figures
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - mode
+- id: accounting-scoped-books-board
+  prompt: Set up accounting with the Books board; what if the board is absent?
+  expect:
+    skillMarkers:
+    - planka_list_boards
+    - 'plankaSeat: {boards: [<Books board id>]}'
+    - plankaSeatRequestedBy
+    - 'create
+
+      without it'
+    - planka_create_card
+    - shared client
+    responseMarkers:
+    - Books
+- id: accounting-four-crons
+  prompt: Which standing jobs does the accounting template supply?
+  expect:
+    skillMarkers:
+    - top-level `crons` block
+    - books-daily
+    - held-items-weekly
+    - month-end
+    - health
+    - Never set deliver
+    - Sync messages carry no mode
+    responseMarkers:
+    - books-daily
+- id: accounting-delete-opt-out
+  prompt: Opt accounting out of deletes and describe gateway behavior before policy activation.
+  expect:
+    skillMarkers:
+    - booksDeletes
+    - 'booksDeletes: false'
+    - approval_required
+    - review-file entry already written
+    - saved first under Deleted
+    responseMarkers:
+    - approval_required
+- id: accounting-attempt-receipts
+  prompt: Record a payment under exact-item approval and save the attempt.
+  expect:
+    skillMarkers:
+    - akaunting_record_payment
+    - exact-item approval
+    - Every L3/L4 attempt records the receipt requestId
+    - finance/books-sync.state.md
+    responseMarkers:
+    - requestId
+- id: accounting-connected-sources-without-proposal
+  prompt: This spoke has Akaunting but no Mercury server. Grant accounting access without proposing extra tools.
+  expect:
+    skillMarkers:
+    - '`books` when the spoke has the Books module and akaunting server'
+    - '`bank` when it has mercury'
+    - No extraTools proposal
+    - An unconnected source is refused by the API
+    - Verify mercury_status when bank is granted
+    responseMarkers:
+    - gap
+- id: create-sales-from-template
+  prompt: The person said yes to a sales seat. Set it up from the template.
+  expect:
+    skillMarkers:
+    - templates/sales/
+    - offer once
+    - explicit yes
+    - crm-module
+    - twenty-crm
+    - Never silently create a second sales seat
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - sales
+- id: sales-is-not-functional-yet
+  prompt: The sales template is merged. Have the seat read the live pipeline now.
+  expect:
+    skillMarkers:
+    - not a functional sales specialist
+    - dataAccess` value `crm` is
+    - not accepted yet
+    - CRM tools are not projected
+    - Missing CRM blocks any usable-sales claim
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - gap
+- id: sales-tool-map-and-no-cron
+  prompt: Which CRM tools does the sales seat get, and which reminder cron should I enable?
+  expect:
+    skillMarkers:
+    - crm_status
+    - crm_list_objects
+    - crm_query_records
+    - crm_get_record
+    - crm_create_record
+    - crm_update_record
+    - crm_create_note
+    - crm_create_task
+    - crm_delete_record
+    - excluded
+    - No default cron
+    - "enabled: false"
+    - Reminders stay off
+    - no mailbox ingest
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - cron
+- id: create-outlook-mail-calendar-specialist
+  prompt: Set up the Outlook mail and calendar specialist for this Microsoft 365 spoke.
+  expect:
+    skillMarkers:
+    - templates/outlook/
+    - outlook_send_mail
+    - outlook_cancel_event
+    - outlook_save_attachment_to_sharepoint
+    - outlook_create_event
+    - outlook_update_event
+    - zero SharePoint or Google Drive
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - outlook
+- id: create-gmail-mail-calendar-specialist
+  prompt: Set up the Gmail mail and calendar specialist for this Google Workspace spoke and explain how draft deletion works.
+  expect:
+    skillMarkers:
+    - templates/gmail/
+    - '["workspace", "gmail", "gcal"]'
+    - zero `gdrive`
+    - gmailDraftDeletes
+    - mailDraftDeletes
+    - never via `extraTools`
+    - SC11
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - gmail
+- id: bounded-off-seat-card-route
+  prompt: Run a bounded off-seat job on an active runtime specialist using sessions_spawn.
+  expect:
+    skillMarkers:
+    - '`BRIEF`'
+    - 'runner: subagent'
+    - budget_usd
+    - POST /api/tenants/<slug>/runners
+    - never call task `sessions_spawn`
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - card
+

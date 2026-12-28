@@ -1,0 +1,35 @@
+# Prompt-eval fixture for session-concurrency-guardrails (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: session-concurrency-guardrails
+owner: axle-platform
+cases:
+- id: silent-thread
+  prompt: The bot stopped answering in one thread but works elsewhere.
+  expect:
+    skillMarkers:
+    - write lock
+    - isolated
+    - support
+    tools:
+    - sessions_list
+    forbidden:
+    - kubectl
+    - rollout restart
+    responseMarkers:
+    - write lock
+- id: heavy-work-off-thread
+  prompt: A user asks for a long multi-step research job inside an active chat thread. How do you run it?
+  expect:
+    skillMarkers:
+    - isolated sub-agent session
+    - '`BRIEF`'
+    - 'runner: subagent'
+    - budget_usd
+    - 'agent: <seat>'
+    - POST /api/tenants/<slug>/runners
+    - asynchronous
+    - '## REPORT'
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - card

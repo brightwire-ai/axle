@@ -1,0 +1,98 @@
+{
+  "unit": "pt",
+  "template": "brochure/spread",
+  "template_version": "0.1.0",
+  "columns_x": [
+    40.0,
+    115.88,
+    127.88,
+    203.76,
+    215.76,
+    291.64,
+    303.64,
+    379.52,
+    391.52,
+    467.4,
+    479.4,
+    555.28
+  ],
+  "regions": [
+    {
+      "id": "kicker-audience",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 40,
+        "w": 163.76,
+        "h": 16,
+        "page": 1
+      }
+    },
+    {
+      "id": "entry-headline",
+      "kind": "entry",
+      "box": {
+        "x": 40,
+        "y": 180,
+        "w": 427.4,
+        "h": 240,
+        "page": 1
+      }
+    },
+    {
+      "id": "deck-subline",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 444,
+        "w": 251.64,
+        "h": 72,
+        "page": 1
+      }
+    },
+    {
+      "id": "kicker-footline",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 760,
+        "w": 163.76,
+        "h": 16,
+        "page": 1
+      }
+    },
+    {
+      "id": "support-long",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 72,
+        "w": 163.76,
+        "h": 488,
+        "page": 2
+      }
+    },
+    {
+      "id": "support-offset",
+      "kind": "support",
+      "box": {
+        "x": 215.76,
+        "y": 160,
+        "w": 163.76,
+        "h": 320,
+        "page": 2
+      }
+    },
+    {
+      "id": "ask-next-step",
+      "kind": "ask",
+      "box": {
+        "x": 303.64,
+        "y": 716,
+        "w": 251.64,
+        "h": 48,
+        "page": 2
+      }
+    }
+  ]
+}

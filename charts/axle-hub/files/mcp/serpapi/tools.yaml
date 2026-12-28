@@ -1,0 +1,43 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/serpapi/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: serpapi
+spec:
+  description: SerpApi web, shopping, maps, scholar, news, local and image search with the tenant's own SerpApi key.
+  port: 8080
+  # Tenant credentials: Secret Manager int--serpapi--<slug>--<KEY>, mounted only
+  # into this server (never a spoke). One SerpApi key per tenant (PRD 15); the
+  # legacy hub shared one fleet-wide key, Axle bills per tenant.
+  credentials:
+    secretPattern: int--serpapi--<slug>--<KEY>
+    keys:
+      - SERPAPI_API_KEY
+  egress:
+    - description: SerpApi (platform internet:443 baseline).
+      hosts:
+        - serpapi.com
+  defaults:
+    rateLimitPerMinute: 60
+  # Legacy tool names kept so migrated personas and toolFilters keep working.
+  # Every tool is a read: SerpApi holds no tenant data and nothing is mutated.
+  tools:
+    - name: serpapi_status
+      tier: read
+    - name: web_search
+      tier: read
+    - name: shopping_search
+      tier: read
+    - name: maps_search
+      tier: read
+    - name: scholar_search
+      tier: read
+    - name: news_search
+      tier: read
+    - name: local_search
+      tier: read
+    - name: images_search
+      tier: read

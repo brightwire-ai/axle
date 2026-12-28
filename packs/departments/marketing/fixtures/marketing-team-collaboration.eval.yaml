@@ -1,0 +1,30 @@
+# Prompt-eval fixture for marketing-team-collaboration (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: marketing-team-collaboration
+owner: sophia-marketing
+cases:
+- id: default
+  prompt: Run the marketing team routine for a new brochure.
+  expect:
+    skillMarkers:
+    - brief
+    - QA
+    - Done
+    - '## REPORT'
+    - board-conventions
+    tools:
+    - sessions_send
+    forbidden:
+    - Fleet API
+    - '@brightwire-admin'
+    # Retired loop machinery (spoke-base 0.2.0, card C04/C04.1): the sweep and the
+    # `## REPORT` / `## REVIEW` comment shapes replace watchdog markers and registries.
+    - '[[loop:'
+    - loop-boards.json
+    - register-loop-board
+    - planka-pm-protocol
+    - agent-loop-hardening
+    - multi-agent-orchestration
+    - project-planning
+    responseMarkers:
+    - brief

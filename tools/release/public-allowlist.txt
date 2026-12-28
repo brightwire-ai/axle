@@ -1,0 +1,65 @@
+# Public release allowlist (#1654).
+#
+# A path is the repository path under the distribution registry:
+#   image  <name>            (services/*/build.yaml `image:`)
+#   chart  charts/<name>
+#   pack   packs/<name>
+#
+# The public manifest (<dist>/public-releases) may name only these paths.
+# Tenant packs (packs/tenants/*), the distribution exclusion list, and every
+# other path are refused. Images with no public decision (mcp-aws,
+# mcp-cloudflare, mcp-crm, mcp-fireflies, mcp-mail, mcp-mercury, mcp-serpapi,
+# mail-inbound, module-tools) are intentionally absent.
+
+# Platform images built from services/*/build.yaml.
+browser
+control-api
+docs-builder
+drawio-editor
+gateway
+governed-gateway
+mcp-axle
+mcp-drawio
+mcp-gdrive
+mcp-github
+mcp-gmail
+mcp-image-gen
+mcp-mattermost
+mcp-ms-teams
+mcp-outlook
+mcp-planka
+mcp-sharepoint
+mcp-sign
+mcp-youtube
+memory-archive
+parse
+publish-runner
+pulse-spoke
+rag-api
+rag-indexer
+rag-mcp
+render
+render-gotenberg
+runner
+runner-python
+sidecar
+site-builder
+site-forms
+
+# Platform MCP servers whose distribution path is mcp/<name>.
+# The hyphenated image names above are what build-images.yml publishes.
+mcp/mattermost
+mcp/planka
+
+# Platform charts. Charts of excluded upstream modules are not listed.
+charts/axle-argocd-bootstrap
+charts/axle-hub
+charts/axle-platform
+charts/axle-spoke
+charts/module-docs
+charts/module-rag-api
+charts/module-site
+
+# Generic packs. Tenant packs stay on private per-deployment manifests.
+packs/hub
+packs/spoke-base

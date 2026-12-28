@@ -1,0 +1,177 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- include "module.requireDigest" (dict "name" "image" "image" .Values.image) }}
+{{- $ns := include "module.namespace" . }}
+{{- $full := include "module.fullname" . }}
+{{- $p := include "module.profileValues" . | fromYaml }}
+{{/* Only requests/limits reach the container: the spoke values.yaml is loaded unchanged and its
+     profiles.<p>.resources may carry spoke-chart keys (tenant-c gateway memory:
+     "resources.gateway: field not declared in schema"). */}}
+{{- $pk := .Values.planka }}
+{{- $sel := include "module.selector" (dict "root" . "component" "planka") }}
+# Planka (module.yaml spec.images[planka]). replicas 0 when the module is
+# disabled (M6): the PVC, database and secrets stay.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: planka
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: planka
+  annotations:
+    {{- include "module.wave" "0" | nindent 4 }}
+    {{- if .Values.restore.fromObject }}
+    # Argo keeps hooks out of the sync diff, so setting restore.fromObject alone left the
+    # Application "Synced" and the restore hook never ran (wave 2, 2026-09-21). Stamping the
+    # object on the Deployment metadata (not the pod template: no rollout) makes the
+    # Application OutOfSync, auto-sync runs restore -> migrate -> verify, and unsetting it
+    # afterwards syncs once more without a hook.
+    axle.dev/restore-from: {{ .Values.restore.fromObject | quote }}
+    {{- end }}
+spec:
+  replicas: {{ ternary $pk.replicas 0 (eq $state "active") }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        axle.dev/component: planka
+        axle.dev/cloudsql-client: "true"
+      {{- with .Values.restore.fromObject }}
+      annotations:
+        # A restore (Sync hook, wave -2) replays the database under the running server. The pod
+        # template changes with the object so the Recreate rollout starts the server (and its own
+        # schema migrations) against the restored data; unsetting restore.fromObject rolls once more.
+        axle.dev/restore-object: {{ . | sha256sum | trunc 16 | quote }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $full }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- include "module.podSecurityContext" . | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: planka
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" $pk.readOnlyRootFilesystem) | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $pk.port }}
+              protocol: TCP
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: {{ $pk.port | quote }}
+            - name: BASE_URL
+              value: {{ required "module.hostname or tenant.hostname is required" (include "module.baseUrl" .) | quote }}
+            - name: TRUST_PROXY
+              value: {{ $pk.trustProxy | quote }}
+            {{- include "module.dbEnvWith" (dict "root" . "sslMode" (include "planka.appSslMode" .)) | nindent 12 }}
+            {{- with include "module.dbNodeCaEnv" . }}{{ . | nindent 12 }}{{- end }}
+            - name: DATABASE_URL
+              value: {{ include "planka.databaseUrl" . | quote }}
+            - name: KNEX_REJECT_UNAUTHORIZED_SSL_CERTIFICATE
+              value: {{ include "planka.rejectUnauthorizedTls" . | quote }}
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $pk.secretKeyKey }}
+            - name: DEFAULT_ADMIN_EMAIL
+              value: {{ $pk.admin.email | default (printf "%s@%s" $pk.admin.username (include "module.hostname" .)) | quote }}
+            - name: DEFAULT_ADMIN_USERNAME
+              value: {{ $pk.admin.username | quote }}
+            - name: DEFAULT_ADMIN_NAME
+              value: {{ $pk.admin.name | quote }}
+            - name: DEFAULT_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $pk.admin.passwordKey }}
+            {{- if $pk.disableOutgoingProxy }}
+            - name: OUTGOING_BLOCKED_HOSTS
+              value: ""
+            {{- end }}
+            {{- if .Values.sso.enabled }}
+            - name: OIDC_ISSUER
+              value: {{ include "module.issuer" . | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ .Values.sso.clientId | quote }}
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "module.oidcSecretName" . }}
+                  key: clientSecret
+            - name: OIDC_SCOPES
+              value: {{ .Values.sso.scopes | quote }}
+            - name: OIDC_ROLES_ATTRIBUTE
+              value: {{ .Values.sso.rolesAttribute | quote }}
+            - name: OIDC_ADMIN_ROLES
+              value: {{ .Values.sso.adminRoles | quote }}
+            - name: OIDC_IGNORE_ROLES
+              value: {{ .Values.sso.ignoreRoles | quote }}
+            - name: OIDC_ENFORCED
+              value: {{ .Values.sso.enforced | quote }}
+            - name: OIDC_IGNORE_USERNAME
+              value: {{ .Values.sso.ignoreUsername | quote }}
+            {{- end }}
+            {{- include "module.mailEnv" . | nindent 12 }}
+            {{- with $pk.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+            failureThreshold: {{ $pk.probes.startupFailureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml (pick $p.resources "requests" "limits") | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+            - name: app-tmp
+              mountPath: /app/.tmp
+            - name: app-logs
+              mountPath: /app/logs
+            - name: tmp
+              mountPath: /tmp
+            {{- with include "module.dbCaVolumeMount" . }}{{ . | nindent 12 }}{{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: planka-data
+        - name: app-tmp
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: app-logs
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- with include "module.dbCaVolume" . }}{{ . | nindent 8 }}{{- end }}
+{{- end }}

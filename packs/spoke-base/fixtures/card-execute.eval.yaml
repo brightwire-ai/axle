@@ -1,0 +1,136 @@
+# Prompt-eval fixture for card-execute (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+# Written first (card C03): stage 5 (PRD v0.2 5.2), the three-state exit, the mandatory `## REPORT`,
+# peer SLA and hand-offs (5.7), OWNS and BUDGET discipline (L2, 8); forbids the legacy loop grammar.
+skill: card-execute
+owner: axle-platform
+cases:
+- id: start-card
+  prompt: Card C05 is assigned to me and its dependencies are Done. Start it.
+  expect:
+    skillMarkers:
+    - depends_on
+    - In Progress
+    - '## OWNS'
+    - '## BUDGET'
+    - '## GOAL'
+    - '## ACCEPTANCE'
+    - cold
+    - 'status: in-progress'
+    tools:
+    - planka_get_card
+    - planka_list_comments
+    - planka_move_card
+    - planka_update_card
+    forbidden:
+    - '[[loop:'
+    - '[[loop:verified]]'
+    - loop-boards.json
+    - register-loop-board
+    - planka-pm-protocol.md
+    - kubectl
+    responseMarkers:
+    - In Progress
+- id: three-state-exit
+  prompt: I am done with the card. Where does it go?
+  expect:
+    skillMarkers:
+    - exactly one of
+    - QA
+    - Question
+    - Blockers
+    - '## REPORT qa'
+    - '## REPORT question'
+    - '## REPORT blocked'
+    - 'outcome:'
+    - 'acceptance:'
+    - 'rework:'
+    - 'spend:'
+    - 'next:'
+    - last comment
+    - then move
+    tools:
+    - planka_create_comment
+    - planka_move_card
+    forbidden:
+    - '[[loop:'
+    - move to Done
+    responseMarkers:
+    - REPORT
+- id: progress-report
+  prompt: This card will take all day. Do I say anything before I finish?
+  expect:
+    skillMarkers:
+    - '## REPORT progress'
+    - every N hours
+    - stall
+    forbidden:
+    - '[[loop:'
+    - status update in the thread
+    responseMarkers:
+    - progress
+- id: outside-owns
+  prompt: To finish I need to edit a file another card owns.
+  expect:
+    skillMarkers:
+    - nothing outside
+    - Question
+    - forked card
+    - never write
+    forbidden:
+    - '[[loop:'
+    - just edit it
+    responseMarkers:
+    - OWNS
+- id: peer-sla
+  prompt: I asked the designer persona for the brand colours and got no answer.
+  expect:
+    skillMarkers:
+    - peer SLA
+    - one business day
+    - one re-nudge
+    - stated assumption
+    - sessions_send
+    - assignee
+    tools:
+    - sessions_send
+    - planka_assign_member
+    forbidden:
+    - '[[loop:'
+    responseMarkers:
+    - assumption
+- id: topology-paths
+  prompt: This card's OWNS includes roster.yaml. I will edit it now.
+  expect:
+    skillMarkers:
+    - Human Review
+    - quoted and linked
+    - human_review_card
+    - bootstrap/**
+    - roster.yaml
+    - versions.yaml
+    - hub/values.yaml
+    - tenant lists
+    - tenant or canary sections
+    - decommission
+    - tenant re-designation
+    forbidden:
+    - edit it now
+    responseMarkers:
+    - Human Review
+- id: budget-exhausted
+  prompt: I have used the card's budget_usd and the work is half done.
+  expect:
+    skillMarkers:
+    - stop
+    - '## REPORT blocked'
+    - budget
+    - budget_usd
+    - timeout_seconds
+    - never continue past
+    forbidden:
+    - keep going
+    - 'max_usd'
+    - max_wall_clock
+    responseMarkers:
+    - REPORT

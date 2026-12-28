@@ -1,0 +1,664 @@
+name: ci
+# merge_group checks_requested so a merge queue reports these required checks on
+# its synthetic commit. The destroyed activity does not re-run the suite.
+# This workflow only checks. It does not publish or deploy.
+# GitHub Code Quality (Analyze (javascript-typescript), Analyze (python)) is the
+# managed workflow dynamic/github-code-quality/codeql. It is not a file here, so
+# this repository cannot add merge_group to it. Those checks are not required.
+# Draft pull requests request every non-lint job as skipped (a skipped required
+# check counts as success) and ready_for_review re-requests the suite. Superseded
+# pull_request and merge_group runs are cancelled; scheduled/manual runs on main
+# are never cancelled.
+on:
+  pull_request:
+    # ready_for_review is not one of the default activity types: without it, marking
+    # a draft ready would never run the suite.
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+  # Merge Queue already tests every commit before squash-merging to main; a
+  # nightly schedule plus manual dispatch keeps main coverage without running
+  # the full suite a third time on every post-merge push.
+  schedule:
+    - cron: '37 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  # One group per pull request (else the ref), so a newer check run cancels the
+  # superseded one. cancel-in-progress is pull_request/merge_group only, so a
+  # scheduled or manual run on main is never cancelled.
+  group: ${{ format('{0}-{1}', github.workflow, github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+jobs:
+  changes:
+    name: scope (docs-only check)
+    # Draft skip (job-level if so the required check still reports skipped).
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        name: classify changed paths
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/ci_scope.py --event "$EVENT" --base "$BASE_SHA" --head "$HEAD_SHA"
+  secrets:
+    name: secrets (gitleaks)
+    # Draft skip (job-level if so the required check still reports skipped).
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      # The gitleaks GitHub Action requires a paid license for organizations; the CLI does not.
+      # Scope: only the commits under review, never the whole history. Without a --log-opts range
+      # gitleaks runs `git log --all`, and actions/checkout with fetch-depth 0 brings every remote
+      # branch along, so one stale branch with test fixtures blocked every PR; the previous
+      # full-history scan of HEAD walked all of history on every run instead.
+      - name: gitleaks (commits under review)
+        env:
+          # merge_group exposes base_sha and head_sha. pull_request exposes base.sha and head.sha.
+          BASE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_EVENT_NAME" in
+            pull_request|merge_group)
+              if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ]; then
+                echo "::error::missing diff base for $GITHUB_EVENT_NAME"; exit 1
+              fi
+              log_opts="${BASE_SHA}..${HEAD_SHA}"
+              ;;
+            push)
+              if [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+                log_opts="${BEFORE}..HEAD"
+              else
+                log_opts="HEAD"
+              fi
+              ;;
+            schedule|workflow_dispatch)
+              if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+                log_opts="HEAD~1..HEAD"
+              else
+                log_opts="HEAD"
+              fi
+              ;;
+            *)
+              echo "::error::unexpected event: $GITHUB_EVENT_NAME"; exit 1
+              ;;
+          esac
+          echo "gitleaks scanning: $log_opts"
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 \
+            detect --source /repo --config /repo/.gitleaks.toml --redact --verbose --exit-code 1 \
+            --log-opts="$log_opts"
+  layering:
+    name: layering law and fast unit checks
+    # Draft skip (job-level if so the required check still reports skipped).
+    # Consolidates fast unit/doc/governance/export checks into one runner to avoid
+    # per-job whole-minute rounding overhead; runs on all non-draft runs including docs-only.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: no tenant slugs, tenant hostnames, or legacy project ids in core
+        run: |
+          set -euo pipefail
+          PATTERN='client-(sample-tenant-a-energy|brightwire|sample-tenant-b|sample-tenant-c|sample-tenant-d|sample-tenant-e|sample-tenant-f)|[a-z0-9-]+\.brightwire\.ai'
+          # Customer domain declarations are environment input, not reusable core code.
+          # This exact file already holds site_custom_domains for the deployed customer sites.
+          if git grep -nE "$PATTERN" -- ':!docs/**' ':!.github/workflows/ci.yml' ':!packs/tools/lint-skill.sh' ; then
+            echo "::error::tenant or environment identifiers found in core paths"; exit 1; fi
+          echo "layering ok"
+      - name: docs present and linked
+        run: |
+          test -f docs/prd/axle-platform-prd.md
+          test -f docs/plan/axle-implementation-plan.md
+          # Count ADR files without ls (actionlint/shellcheck SC2012). -print0
+          # keeps the count at one per file if a name ever contains a newline.
+          adr_count=$(find docs/adr -maxdepth 1 -type f -name 'ADR-0*.md' -print0 | tr -cd '\0' | wc -c)
+          test "$adr_count" -ge 6
+          test -f docs/operations/fleet-operations-guide.md
+          test -f docs/runbooks/terraform-ci.md
+          test -f docs/runbooks/azure-hub-install.md
+      - name: install python test deps and gitleaks
+        run: |
+          set -euo pipefail
+          pip install -q "pytest>=8,<10" "pyyaml>=6,<7" "jsonschema>=4.18,<5" -r tools/modeleval/requirements.txt
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+      # Plan unit A13: the install runbook, the Terraform reference and the fleet template README name only Terraform
+      # outputs that exist in terraform/azure/envs/_template/outputs.tf and chart values that exist in the charts'
+      # values.schema.json or values.yaml; the runbook's paths and the install docs' links resolve; chart comments name
+      # real outputs (ci/doc_lint.py).
+      - name: doc lint and hub-admin kit lint
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s ci -p 'test_doc_lint.py'
+          python3 ci/doc_lint.py
+          python3 -m unittest discover -s ci -p 'test_hub_admin_kit_lint.py'
+          python3 ci/hub_admin_kit_lint.py
+          python3 -m unittest discover -s ci -p 'test_doc_accuracy.py'
+      # Unit tests for the live check in dco.yml. They cover an allowlisted
+      # author on an in-repo pull request, the same author on a fork, a person
+      # on an in-repo branch, and merge_group and push (same allowlist; a named
+      # fork is not exempt). This job does not scan the pull request range:
+      # the checkout is shallow, and dco.yml fetches the history.
+      - name: python (llm-proxy hooks, DCO, license metadata)
+        run: |
+          set -euo pipefail
+          python -m pytest -q services/llm-proxy-hooks/tests
+          python3 -m unittest discover -s ci -p 'test_dco_check.py'
+          python3 -m unittest discover -s ci -p 'test_license_metadata.py'
+          python3 -m unittest discover -s ci -p 'test_module_licenses.py'
+          python3 -m unittest discover -s ci -p 'test_node_base_images.py'
+      - name: workflow, governance, and CI contract tests
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s .github/scripts -p 'test_terraform_ci.py'
+          python3 -m unittest discover -s .github/scripts -p 'test_pr_labels.py'
+          python3 -m unittest discover -s .github/scripts -p 'test_ci_scope.py'
+          python3 -m unittest discover -s .github/scripts -p 'test_cosign_retry.py' -v
+          python3 -m unittest discover -s .github/scripts -p 'test_sf_evidence.py' -v
+          python3 -m unittest discover -s tools/ci -p 'test_kind_smoke.py' -v
+          python3 -m unittest discover -s tools/maintainers -p 'test_configure_github_governance.py' -v
+      - name: hub-admin local runner, axle-assistant, and customer bootstrap
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tools/hub-admin-local-runner/tests -v
+          python3 -m unittest discover -s tools/axle-assistant/tests -v
+          node --test tools/hub-admin-vm/guest/render-claude-settings.test.mjs
+          shellcheck tools/customer/*.sh
+          python3 -m unittest discover -s tools/customer/tests -v
+          python3 -m unittest discover -s tools/azure/tests -v
+      - name: deploy verify, objects, modeleval, and runner eval
+        run: |
+          set -euo pipefail
+          node --test deploy/verify/test/*.test.mjs
+          bash tools/objects/test.sh
+          (
+            cd tools/modeleval
+            python -c "from modeleval.schemas import load_schema, _validator; [ _validator(n) for n in ('model-eval.v1','orch-task.v1','code-task.v1','router-fixture.v1','tier-eval.v1') ]; print('schemas ok')"
+            python -m pytest -q
+          )
+          (
+            cd tools/runner-eval
+            python3 -m runner_eval check
+            python3 -m unittest discover -s tests -v
+          )
+      - name: oss snapshot export tests
+        run: bash tools/oss/test_export.sh
+  gateway-and-isolation:
+    name: gateway patches, stream index, and isolation (node 24)
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: tools/isolation/package-lock.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - name: gateway patch unit tests
+        run: |
+          set -euo pipefail
+          node --test plugins/user-cron/test/guard.test.js
+          node --test plugins/artifact-outbox/test/handoff.test.js
+          node --test plugins/specialist-router/test/specialist-router.test.js
+          node --test plugins/deployment-profile/test/*.test.js
+          node --test plugins/policy-engine/test/*.test.js
+          node --test services/gateway-image/patches/model-probe-serving-attribution/attribution.test.mjs
+          node --test plugins/litellm-end-user/test/*.test.js
+          node --test services/gateway-image/patches/xai-usage-failover/classify.test.mjs
+          node --test services/gateway-image/patches/session-pin-fallback/pin-fallback.test.mjs
+          node --test services/gateway-image/patches/subscription-quota-cooldown/reset.test.mjs
+          node --test services/gateway-image/patches/preflight-compaction-fallback/preflight-fallback.test.mjs
+          node --test services/gateway-image/patches/channel-new-root/new-root.test.mjs
+          node --test services/gateway-image/patches/async-session-reply/*.test.mjs
+          node --test services/gateway-image/patches/session-list-catalog/catalog.test.mjs
+          node --test services/gateway-image/patches/session-list-catalog/reap.test.mjs
+          node --test services/gateway-image/patches/mcp-child-bounds/bounds.test.mjs
+      - name: fetch openclaw 2026.10.35 packages once
+        # One npm pack and one extract per package (openclaw, @openclaw/msteams,
+        # @openclaw/mattermost at 2026.10.35, unchanged versions). Keep a pristine
+        # tree for stream-index and isolation tests, and copy for mutable patch tests.
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/openclaw-pkgs \
+            /tmp/openclaw-pristine/dist/extensions/msteams \
+            /tmp/openclaw-pristine/dist/extensions/mattermost
+          npm pack --pack-destination /tmp/openclaw-pkgs \
+            "openclaw@2026.10.35" "@openclaw/msteams@2026.10.35" "@openclaw/mattermost@2026.10.35" >/dev/null
+          tar xzf /tmp/openclaw-pkgs/openclaw-2026.10.35.tgz -C /tmp/openclaw-pristine --strip-components=1
+          tar xzf /tmp/openclaw-pkgs/openclaw-msteams-2026.10.35.tgz -C /tmp/openclaw-pristine/dist/extensions/msteams --strip-components=1
+          tar xzf /tmp/openclaw-pkgs/openclaw-mattermost-2026.10.35.tgz -C /tmp/openclaw-pristine/dist/extensions/mattermost --strip-components=1
+          cp -a /tmp/openclaw-pristine /tmp/openclaw-2026.10.35
+      - name: session list catalog and stdio reap anchors (openclaw 2026.10.35)
+        run: |
+          set -euo pipefail
+          python3 services/gateway-image/patches/session-list-catalog/patch.py --dist /tmp/openclaw-2026.10.35/dist --root /tmp/openclaw-2026.10.35 --mode check
+      - name: session MCP child idle timeout and cap anchors (openclaw 2026.10.35)
+        run: |
+          set -euo pipefail
+          python3 services/gateway-image/patches/mcp-child-bounds/patch.py --dist /tmp/openclaw-2026.10.35/dist --root /tmp/openclaw-2026.10.35 --mode check
+      - name: inbound docx paragraph text beside PDF and plain text
+        run: OPENCLAW_DIST=/tmp/openclaw-2026.10.35/dist node --test services/gateway-image/patches/docx-inbound-text/docx-inbound-text.test.mjs
+      - name: async session reply admission and SQLite restart (pinned upstream)
+        run: OPENCLAW_DIST=/tmp/openclaw-2026.10.35/dist node --test services/gateway-image/patches/async-session-reply/upstream.test.mjs
+      - name: Teams proactive send to an unseen channel (patched @openclaw/msteams 2026.10.35)
+        run: |
+          set -euo pipefail
+          python3 services/gateway-image/patches/msteams-channel-reference/patch.py --dist /tmp/openclaw-2026.10.35/dist --mode apply
+          OPENCLAW_DIST=/tmp/openclaw-2026.10.35/dist node --test services/gateway-image/patches/msteams-channel-reference/channel-reference.test.mjs
+      - name: Teams sendPayload honors newRoot (patched @openclaw/msteams 2026.10.35)
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/services/gateway-image/patches"
+          python3 -c "import importlib.util,sys; sys.path.insert(0,'.'); s=importlib.util.spec_from_file_location('p','channel-new-root/patch.py'); p=importlib.util.module_from_spec(s); s.loader.exec_module(p); p._patch_teams_payload('/tmp/openclaw-2026.10.35/dist','apply')"
+          OPENCLAW_DIST=/tmp/openclaw-2026.10.35/dist node --test channel-new-root/teams-payload.test.mjs
+      - name: team-qualified Mattermost channel targets (patched @openclaw/mattermost 2026.10.35)
+        run: |
+          set -euo pipefail
+          python3 services/gateway-image/patches/mattermost-team-channels/patch.py --dist /tmp/openclaw-2026.10.35/dist --mode apply
+          OPENCLAW_DIST=/tmp/openclaw-2026.10.35/dist node --test services/gateway-image/patches/mattermost-team-channels/team-channels.test.mjs
+      - name: subagent settle wake backoff, cap and reaper (upstream openclaw 2026.10.35)
+        run: |
+          set -euo pipefail
+          node --test services/gateway-image/patches/subagent-settle-retry-backoff/settle-retry.test.mjs
+          node --check /tmp/openclaw-2026.10.35/dist/subagent-registry-*.mjs
+          node --check /tmp/openclaw-2026.10.35/dist/subagent-completion-mutation.kernel-*.mjs
+          OPENCLAW_DIST=/tmp/openclaw-2026.10.35/dist node --test services/gateway-image/patches/subagent-settle-retry-backoff/settle-wake.test.mjs
+      - name: OAuth expired-token 401 refresh (patched openclaw 2026.10.35)
+        run: |
+          set -euo pipefail
+          cp -a /tmp/openclaw-2026.10.35 /tmp/oauth-refresh
+          OPENCLAW_DIST=/tmp/oauth-refresh/dist node --test services/gateway-image/patches/oauth-expired-refresh/refresh.test.mjs
+          cp -a /tmp/oauth-refresh /tmp/oauth-refresh-applied
+          OPENCLAW_DIST=/tmp/oauth-refresh-applied/dist OPENCLAW_ROOT=/tmp/oauth-refresh-applied services/gateway-image/patches/apply.sh
+          node --check /tmp/oauth-refresh-applied/dist/axle-oauth-expired-refresh.mjs
+          node --check /tmp/oauth-refresh-applied/dist/embedded-agent-*.mjs
+          OPENCLAW_DIST=/tmp/oauth-refresh-applied/dist node --test services/gateway-image/patches/auth-status-health/health.test.mjs
+          OPENCLAW_DIST=/tmp/oauth-refresh-applied/dist node --test services/gateway-image/patches/sessions-send-provenance-run/provenance-run.test.mjs
+      - name: stream index and native publication
+        run: |
+          set -euo pipefail
+          export OPENCLAW_DIST_PRISTINE=/tmp/openclaw-pristine/dist
+          node --test --test-concurrency=1 services/gateway-image/patches/session-stream-index/stream-index.test.mjs
+          node --test --test-concurrency=1 services/gateway-image/patches/session-stream-index/native-publication.test.mjs
+          node --test --test-concurrency=1 services/gateway-image/patches/session-stream-index/native-index-only.test.mjs
+      - name: memory and session tool isolation (native five-user fixtures)
+        run: |
+          set -euo pipefail
+          npm ci --prefix tools/isolation --no-audit --no-fund
+          cp -a /tmp/openclaw-pristine /tmp/isolation-openclaw
+          OPENCLAW_DIST=/tmp/isolation-openclaw/dist node --test services/gateway-image/patches/memory-session-isolation/isolation.test.mjs
+          OPENCLAW_PRISTINE=/tmp/isolation-openclaw/dist node tools/isolation/run-five-user-profile.mjs
+          cp -a /tmp/openclaw-pristine /tmp/session-tool-openclaw
+          OPENCLAW_DIST=/tmp/session-tool-openclaw/dist node --test services/gateway-image/patches/session-tool-isolation/isolation.test.mjs
+      - name: patched modules declare every identifier they use (all enabled patches, openclaw 2026.10.35)
+        # A missing import parses (node --check passes) but throws ReferenceError at runtime:
+        # brightwire restart-sentinel loadGatewaySessionEntry, 2026-12-14. Needs acorn from tools/isolation.
+        run: |
+          set -euo pipefail
+          node --test services/gateway-image/patches/check-undeclared.test.mjs
+          cp -a /tmp/openclaw-pristine /tmp/undeclared-openclaw
+          OPENCLAW_DIST=/tmp/undeclared-openclaw/dist OPENCLAW_ROOT=/tmp/undeclared-openclaw services/gateway-image/patches/apply.sh >/dev/null
+          node services/gateway-image/patches/check-undeclared.mjs /tmp/openclaw-pristine/dist /tmp/undeclared-openclaw/dist
+  control-api-and-firecrawl:
+    name: control-api and firecrawl eval (unit tests)
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: services/control-api/package-lock.json
+      - working-directory: services/control-api
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - working-directory: services/control-api
+        run: npm test
+      - name: offline eval (no model, no Firecrawl)
+        run: node services/control-api/scripts/firecrawl-eval.mjs --offline
+      - name: schedule, eval, and spoke-path smoke tests
+        run: |
+          node --test services/control-api/test/firecrawl.test.js services/control-api/test/firecrawl-schedule.test.js services/control-api/test/firecrawl-eval.test.js
+          node --test services/sidecar/test/web-smoke.test.js services/sidecar/test/controlproxy.test.js ci/github-seat-policy.test.js
+          node --test services/mcp-axle/test/firecrawl.test.js
+  charts:
+    # Required-check candidate: an earlier change merged a runner PR that replaced charts/axle-spoke/values.yaml
+    # with the word PLACEHOLDER; this suite fails on that (helm lint, digest-pinned defaults) and nothing ran it.
+    name: charts (chart test suites)
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with: { version: v4.3.0 }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      # ubuntu-latest ships bash 5, GNU grep (test_static.sh uses grep -P), GNU sed and jq. The optional
+      # tools below turn the suites' "skipped" notes (schema validation, kubeconform) into real checks.
+      - name: install kubeconform and python test deps
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin kubeconform
+          # cel-python evaluates the admission CEL in charts/axle-platform/tests/test_admission_registries.sh.
+          pip install -q "pyyaml>=6,<7" "jsonschema>=4,<5" "cel-python>=0.5,<0.6"
+          bash --version | head -1; helm version --short; kubeconform -v
+      - name: chart publish plan
+        run: python3 -m unittest discover -s ci -p 'test_chart_publish_plan.py'
+      - name: charts/*/tests and modules/*/chart/tests
+        run: |
+          set -uo pipefail
+          rc=0; failed=()
+          for run in charts/*/tests/run.sh modules/*/chart/tests/run.sh; do
+            dir="${run%/tests/run.sh}"
+            echo "::group::${dir}"
+            if (cd "$dir" && bash tests/run.sh); then echo "ok ${dir}"; else rc=1; failed+=("$dir"); fi
+            echo "::endgroup::"
+          done
+          if [ "$rc" -ne 0 ]; then
+            for d in "${failed[@]}"; do echo "::error::chart tests failed: ${d}"; done
+          fi
+          exit "$rc"
+  fleet-and-release:
+    # Plan units A6, A15, A16: conformance, release publish/import against local registry:2,
+    # and fleet-template generator + generated fleet CI proof in one shared toolchain job.
+    name: fleet template, release tooling, and conformance
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with: { version: v4.3.0 }
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
+        with: { version: v0.22.1 }
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with: { version: 1.3.1 }
+      - name: install yamllint, kubeconform, gitleaks, and python deps
+        run: |
+          set -euo pipefail
+          pip install --quiet --disable-pip-version-check yamllint==1.35.1 "jsonschema>=4,<5" "pyyaml>=6,<7"
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin kubeconform
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin gitleaks
+      - name: conformance suite and canonical state migration
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tools/conformance/tests -v
+          python3 -m unittest discover -s tools/migrate/tests -p 'test_canonical_state.py' -v
+          node --test tools/migrate/tests/workspace-archive.test.mjs
+          shellcheck -x -P SCRIPTDIR modules/planka/migrations/restore.sh modules/planka/migrations/backup.sh tools/migrate/test-spoke.sh
+      - name: release manifest, gate, public guards, publish and import (registry:2)
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s .github/scripts -p 'test_release_*.py' -v
+          python3 -m unittest discover -s .github/scripts -p 'test_build_plan.py' -v
+          python3 -m unittest discover -s .github/scripts -p 'test_public_release_guards.py' -v
+          bash tools/release/tests/test_import_release.sh
+          IMPORT_TEST_MODE=mock bash tools/release/tests/test_import_release.sh
+          bash tools/release/tests/test_distribute.sh
+          bash tools/release/tests/test_publish_dist.sh
+      - name: fleet generator, secrets minting, and generated fleet proof
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tools/fleet/tests -v
+          python3 -m unittest discover -s tools/migrate/tests -p 'test_mint_platform.py' -v
+          python3 -m unittest discover -s tools/migrate/tests -p 'test_mint_azure.py' -v
+          python3 -m unittest discover -s tools/migrate/tests -p 'test_gen_sql_prepare.py' -v
+          bash tools/fleet/tests/test_generated_fleet.sh
+  db-fixtures:
+    # Combines twenty-workspace-rows (native PG16 service) and module-row-delta (private PG16 + MySQL 8 service).
+    name: db fixtures (twenty-workspace-rows + module-row-delta)
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.docs_only != 'true'
+    # Ubuntu 24.04 ships the PG16 server/client required by the module-row-delta native fixture.
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres@sha256:a2f7e20374cd8fd8ed4a588b79549e10589bea7b1686e77922f5ac741b80b8a1
+        env:
+          POSTGRES_USER: twr_fixture
+          POSTGRES_PASSWORD: fixture_only_not_a_secret
+          POSTGRES_DB: twr_fixture_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U twr_fixture -d twr_fixture_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      mysql:
+        image: mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+        env:
+          MYSQL_ROOT_PASSWORD: fixture_only_not_a_secret
+          MYSQL_DATABASE: mrd_books
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pfixture_only_not_a_secret --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "22" }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - name: twenty-workspace-rows (unit + native PG16)
+        env:
+          TWENTY_ROWS_FIXTURE_OPT_IN: "1"
+          TWENTY_ROWS_PG_URL: postgres://twr_fixture:fixture_only_not_a_secret@localhost:5432/twr_fixture_db
+        run: python3 -m unittest discover -s tools/migrate/tests -p 'test_twenty_workspace_rows.py' -v
+      - name: PostgreSQL 16, MySQL client, and PHP PDO
+        run: sudo apt-get update && sudo apt-get install -y postgresql-16 postgresql-client-16 mysql-client php-cli php-mysql
+      - name: PostgreSQL 16 tools
+        run: echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+      - name: native Planka and Books fixtures
+        env:
+          MODULE_DELTA_REQUIRE_NATIVE: "1"
+          BOOKS_DATABASE_URL: mysql://root:fixture_only_not_a_secret@127.0.0.1:3306/mrd_books
+        run: python3 -m unittest discover -s tools/migrate/tests -p 'test_module_row_delta*.py' -v
+  kind-smoke:
+    name: kind smoke (live VAP admission + chart dry-run)
+    # Zero cloud credentials; safe for public fork pull requests.
+    # Draft skip (job-level if so the required check still reports skipped).
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with: { version: v4.3.0 }
+      - name: install pinned kind and kubectl
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.27.0/kind-linux-amd64
+          echo "a6875aaea358acf0ac07786b1a6755d08fd640f4c79b7a2e46681cc13f49a04b  /tmp/kind" | sha256sum -c -
+          chmod +x /tmp/kind
+          sudo mv /tmp/kind /usr/local/bin/kind
+          curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v1.32.2/bin/linux/amd64/kubectl
+          echo "4f6a959dcc5b702135f8354cc7109b542a2933c46b808b248a214c1f69f817ea  /tmp/kubectl" | sha256sum -c -
+          chmod +x /tmp/kubectl
+          sudo mv /tmp/kubectl /usr/local/bin/kubectl
+          kind version
+          kubectl version --client
+      - name: run ephemeral kind admission and chart smoke test
+        run: bash tools/ci/kind-smoke.sh
+  dependency-review:
+    name: dependency review
+    # F5. The check context is the job name: "dependency review".
+    # Drafts skip. ready_for_review is a workflow type, so marking a draft
+    # ready runs this job. merge_group runs it too, so a merge queue can
+    # require the same context. Non-PR events do not. fail-on-severity high fails
+    # the job when the diff introduces a high or critical advisory.
+    # A 403 from the compare API means GitHub refused dependency review for
+    # this private repository. That is not an advisory, so the job warns and
+    # stays green until a person enables the dependency graph.
+    # Branch protection is not changed here.
+    if: (github.event_name == 'pull_request' && github.event.pull_request.draft == false) || github.event_name == 'merge_group'
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: review
+        continue-on-error: true
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          base-ref: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          head-ref: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+      - name: fail on a blocked advisory
+        if: steps.review.outcome == 'failure'
+        env:
+          BASE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          REVIEW_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          code="$(curl -sS -o "${RUNNER_TEMP}/dependency-review.json" -w '%{http_code}' \
+            -H "Authorization: Bearer ${REVIEW_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/dependency-graph/compare/${BASE_SHA}...${HEAD_SHA}")"
+          if [ "${code}" = "403" ]; then
+            echo "::warning::Dependency review compare returned 403. GitHub refused the API for this private repository, so this run cannot see advisories. fail-on-severity stays high. A person enables the dependency graph before this check can fail a blocked advisory."
+            exit 0
+          fi
+          echo "::error::Dependency review failed (HTTP ${code}). A high or critical advisory fails this job."
+          exit 1
+  ci-required:
+    name: ci required
+    # Single stable check context for the main branch ruleset and merge queue.
+    # Skips only on draft pull requests; runs on ready PRs, merge_group, schedule, and dispatch.
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false))
+    needs:
+      - changes
+      - secrets
+      - layering
+      - gateway-and-isolation
+      - control-api-and-firecrawl
+      - charts
+      - fleet-and-release
+      - db-fixtures
+      - kind-smoke
+      - dependency-review
+      - lint
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Verify all required CI jobs passed
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          event = os.environ["EVENT_NAME"]
+          docs_only = os.environ.get("DOCS_ONLY") == "true"
+          docs_skippable = {
+              "gateway-and-isolation",
+              "control-api-and-firecrawl",
+              "charts",
+              "fleet-and-release",
+              "db-fixtures",
+              "kind-smoke",
+          }
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          failed = []
+          for name, info in sorted(needs.items()):
+              result = info.get("result")
+              if result == "success":
+                  continue
+              if (
+                  name == "dependency-review"
+                  and event not in ("pull_request", "merge_group")
+                  and result == "skipped"
+              ):
+                  continue
+              if docs_only and name in docs_skippable and result == "skipped":
+                  continue
+              failed.append(f"{name}={result}")
+          if failed:
+              print("ci required failed:", ", ".join(failed), file=sys.stderr)
+              sys.exit(1)
+          scope = "docs-only" if docs_only else "full"
+          print(f"ci required ok ({len(needs)} jobs verified, scope={scope})")
+          PY
+  lint:
+    name: lint
+    # axle-lint
+    # Blocking: make lint must pass. No draft skip, so a draft pull request
+    # runs this job. Branch protection is unchanged.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: cache pinned lint tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .tools
+            ~/.tflint.d/plugins
+          key: ${{ runner.os }}-lint-tools-${{ hashFiles('ci/lint-versions.env') }}
+      - name: install pinned lint tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: make lint-tools
+      - name: lint
+        run: make lint

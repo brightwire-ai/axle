@@ -1,0 +1,147 @@
+# leadership department pack (PRD 14, ADR-004; schemas/pack.schema.json). Composes on spoke-base:
+# inherits its skills, groups (office where the profile enables it) and plugins; replaces the
+# default persona with the department team. Persona templates are tenant-neutral: the tenant
+# fills TENANT_NAME, PRINCIPAL, INDUSTRY, BUSINESS_CONTEXT and PRIMARY_CHANNEL through the
+# persona request's identity field or the tenant overlay. Nothing here may name a tenant.
+# 0.1.2: both coaches hold the Planka read and write tools (planka/*, write tier allow) for their private coaching
+# board, including their own per-persona client planka-<id>/* (plan C13); planka_archive_board and planka_delete_card
+# are denied by name. The privacy denies are unchanged.
+# 0.1.3: each coach keeps its boards in its own private Planka project (board-conventions section 0 private-persona rule).
+apiVersion: axle.dev/v1
+kind: AgentPack
+name: leadership
+# 0.1.17: hub-ticket. Every persona escalates to the spoke main agent (spoke-base 0.4.63).
+# 0.1.48: spoke-base mention-skill bake (red/yellow/green + maintainers/@hub-admin-assistant).
+# 0.1.57 (2026-12-26): compatibility.openclaw is >=2026.9.5 <2026.11.0, so the range contains the pinned
+#   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
+# 0.1.58 (2026-12-27): persona AGENTS.md routes sub-agent jobs via a Planka card dispatched by main instead of task sessions_spawn. Bakes spoke-base 0.4.118.
+version: 0.1.58
+description: 'Leadership department pack: two executive-coach personas with private memory; their only operational
+  tools are Planka read and write, each in its own private project. Minimal: persona-only.'
+extends: spoke-base
+inherit:
+  personas: none
+compatibility:
+  openclaw: '>=2026.9.5 <2026.11.0'
+  axleSpokeChart: '>=0.0.0-dev'
+  profiles:
+  - lite
+  - standard
+  - regulated
+channels:
+  supported:
+  - mattermost
+  - msteams
+  required: []
+requiredMcpServers: []
+modelMatrix:
+  default: litellm/default
+  lanes:
+    plan: litellm/default
+    review: litellm/gemini-2.5-pro
+plugins: []
+skills: []
+personas:
+- id: luciano-leadership
+  name: Luciano — Leadership Coach
+  description: Executive coach; private memory only.
+  role: specialist
+  surface: fronted
+  templates:
+    soul: defaults/personas/luciano-leadership/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/luciano-leadership/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/default
+  tools:
+    allow:
+    - message
+    - memory
+    - planka/*
+    - planka-luciano-leadership/*
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    deny:
+    - exec
+    - process
+    - browser
+    - sessions_send
+    - sessions_spawn
+    - web_fetch
+    - planka_archive_board
+    - planka_delete_card
+    byTier: &id001
+      read: allow
+      write: allow
+      destructive: deny
+      financial: deny
+      identity: deny
+      exec: deny
+- id: baruch-leadership
+  name: Baruch — Leadership Coach
+  description: Leadership coach in the wisdom tradition; private memory only.
+  role: specialist
+  surface: fronted
+  templates:
+    soul: defaults/personas/baruch-leadership/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/baruch-leadership/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/default
+  tools:
+    allow:
+    - message
+    - memory
+    - planka/*
+    - planka-baruch-leadership/*
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    deny:
+    - exec
+    - process
+    - browser
+    - sessions_send
+    - sessions_spawn
+    - web_fetch
+    - planka_archive_board
+    - planka_delete_card
+    byTier: *id001
+overlayDefaults:
+- defaults/agents.local.json5
+files:
+  - path: defaults/agents.local.json5
+    sha256: b7211ef093224c953a31e9c77e62b6c6ed2c5451911ff3aaa41d95dd8673c638
+  - path: defaults/personas/AGENTS.md
+    sha256: b9a92ed2b7360741fe3be74f65a4b7c402e2d7eb2f815cdd471171bb0f7c3986
+  - path: defaults/personas/baruch-leadership/IDENTITY.md
+    sha256: 889edba61cf101b945945935a712842b793ab6542904500d625bcecee1a9f515
+  - path: defaults/personas/baruch-leadership/SOUL.md
+    sha256: 01c86d3985f593c343427d7473acb58a99d5c04d7aed8c0ae5eaefe87358fcef
+  - path: defaults/personas/luciano-leadership/IDENTITY.md
+    sha256: 2265cdd66dae1a4f6047c8c84dc6a2f85d21ed951c4bc3fa97692b36f61212d7
+  - path: defaults/personas/luciano-leadership/SOUL.md
+    sha256: 27909b0713daecd9eb917aef6bacf61b2802be13ca5b874c4e14bffcb54fc4fd
+  - path: skills/.gitkeep
+    sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855

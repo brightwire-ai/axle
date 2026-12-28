@@ -1,0 +1,17 @@
+{
+  "card": "C03",
+  "status": "in-progress",
+  "phase": "R1",
+  "owner_type": "coder",
+  "risk_class": "R0",
+  "tier": "premium",
+  "archetype": "code",
+  "estimate_usd": 15,
+  "cap_usd": 22.5,
+  "hours": 3,
+  "depends_on": ["C01", "C02"],
+  "parent": "EPIC",
+  "fix_cycle": 0,
+  "plan": "axle:docs/plan/finance-runway-plan.md#5-work-breakdown",
+  "owner": "francisco-finance"
+}

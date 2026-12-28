@@ -1,0 +1,38 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Hardened non-root GitHub Actions runner with Azure CLI for VNet-attached content publishing
+# (docs/runbooks/azure-publish-runner.md).
+version: 1
+image: publish-runner
+context: services/publish-runner
+timeoutMinutes: 30
+buildArgs:
+  RUNNER_IMAGE: "ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f"
+smoke:
+  - name: non-root runner with az cli and jq
+    user: "1001:1001"
+    readOnly: true
+    tmpfs:
+      - /tmp
+    env:
+      HOME: /tmp
+      AZURE_CONFIG_DIR: /tmp/.azure
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        test "$(id -u)" = 1001
+        az version >/dev/null
+        az cloud show --name AzureCloud >/dev/null
+        az login --help >/dev/null
+        az account set --help >/dev/null
+        az storage blob sync --help >/dev/null
+        az storage blob upload --help >/dev/null
+        jq --version >/dev/null
+        git --version >/dev/null
+        curl --version >/dev/null
+        test -x /home/runner/run.sh
+        test ! -w /home/runner/run.sh
+        test ! -e /var/lib/dpkg/info/azure-cli.list
+        mgmt_count=$(find /opt/az -maxdepth 5 -type d -name 'azure_mgmt_*.dist-info' | wc -l)
+        test "$mgmt_count" -le 6

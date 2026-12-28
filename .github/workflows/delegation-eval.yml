@@ -1,0 +1,101 @@
+name: delegation eval
+
+# Specialist Cohort Engine (SC06, PRD F9).
+# Strictly fork-safe, zero-secret pull-request check running unit tests,
+# sealed suite validation, and 192-run offline dry-run. Credentialed live
+# runs live in .github/workflows/delegation-eval-live.yml (schedule /
+# workflow_dispatch only, never pull_request).
+on:
+  workflow_dispatch:
+    inputs:
+      repeats:
+        description: 'Runs per prompt (default 3)'
+        required: false
+        default: '3'
+        type: string
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'tools/delegation-eval/**'
+      - 'plugins/specialist-router/**'
+      - 'plugins/policy-engine/**'
+      - 'services/sidecar/src/specialists.js'
+      - '.github/workflows/delegation-eval.yml'
+      - '.github/workflows/delegation-eval-live.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: delegation-eval-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  delegation-eval:
+    name: delegation routing eval (fork-safe check)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Run delegation-eval unit tests, suite check, and dry-run
+        working-directory: tools/delegation-eval
+        env:
+          EVAL_REPEATS: ${{ inputs.repeats || '3' }}
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          python3 -m unittest discover -s tests -v
+          python3 -m delegation_eval check
+          python3 -m delegation_eval dry-run \
+            --repeats "${EVAL_REPEATS}" \
+            --max-budget-usd 5.0 \
+            --out reports/dry-run.json
+
+      - name: Publish step summary
+        if: always()
+        working-directory: tools/delegation-eval
+        run: |
+          python3 - <<'PY' >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          import json
+          from pathlib import Path
+
+          report_path = Path("reports/dry-run.json")
+          if not report_path.exists():
+              print("## Delegation Routing Eval\n\nNo report produced.")
+              raise SystemExit(0)
+
+          r = json.loads(report_path.read_text(encoding="utf-8"))
+          print("## Delegation Routing Eval (`SC06` / PRD `F9` — fork-safe check)\n")
+          print("| Field | Value |")
+          print("|---|---|")
+          print(f"| Mode | `{r.get('mode')}` |")
+          print(f"| Suite | `{r.get('suite')}` (`{str(r.get('suite_sha256', ''))[:12]}`) |")
+          print(f"| Runs | {r.get('total_runs')} / {r.get('expected_runs')} ({r.get('prompt_count')} prompts x {r.get('repeats')} repeats) |")
+          print(f"| Overall Accuracy | `{r.get('overall_accuracy')}` (gate >= `{r.get('accuracy_threshold')}`) |")
+          print(f"| False Refusals | `{r.get('false_refusal_count')}` (gate == `{r.get('max_false_refusals')}`) |")
+          print(f"| Passed | `{r.get('passed')}` |")
+          print("\n### Per-Category Summary\n")
+          print("| Category | Correct / Total | Accuracy | False Refusals |")
+          print("|---|---:|---:|---:|")
+          for cat, stats in sorted((r.get("categories") or {}).items()):
+              print(f"| `{cat}` | {stats['correct']} / {stats['total']} | `{stats['accuracy']}` | {stats['false_refusals']} |")
+          PY
+
+      - name: Upload eval report artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delegation-eval-dry-run
+          path: tools/delegation-eval/reports/*.json
+          if-no-files-found: ignore
+          retention-days: 30

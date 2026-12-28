@@ -1,0 +1,59 @@
+{
+  "id": "litellm-end-user",
+  "name": "LiteLLM end_user identity",
+  "description": "Fail-open per-turn identity → LiteLLM request body user (end_user) and agent:/tenant: tags; budget-exhausted notice in place of OpenClaw's rate-limit reply. Tracks MM/Pulse sender; patches outbound proxy calls.",
+  "activation": { "onStartup": true },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "proxyHostSubstr": {
+        "type": "string",
+        "default": "10.128.15.243",
+        "description": "Substring match on outbound URL host/path to identify LiteLLM proxy calls."
+      },
+      "defaultTag": {
+        "type": "string",
+        "default": "agent:unknown",
+        "description": "Fail-open tag when identity cannot be resolved."
+      },
+      "stateDir": {
+        "type": "string",
+        "description": "Optional override for identity state directory."
+      },
+      "budgetNotice": {
+        "type": "boolean",
+        "default": true,
+        "description": "Replace OpenClaw's rate-limit reply with the budget message after the proxy refused on budget (HTTP 429 budget_exceeded)."
+      },
+      "budgetMessage": {
+        "type": "string",
+        "description": "Budget message; {resetDate} becomes the 1st of next month (UTC). Default: This workspace has used its AI budget for the month. It resets on {resetDate}. Ask your admin to raise it."
+      },
+      "budgetNoticeWindowMinutes": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 15,
+        "description": "How long after a budget refusal a rate-limit reply is rewritten; any successful proxy answer ends it sooner."
+      },
+      "actorPassthroughGrantTtlSeconds": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1800,
+        "default": 900,
+        "description": "Runtime specialist passthrough (axle P10): how long a delegated grant minted on main's sessions_send waits for the target run. Capped at 1800; the governed gateway decides whether it is used (tenant actorPassthrough, default off)."
+      },
+      "governedMcpPort": {
+        "type": "string",
+        "pattern": "^[0-9]{1,5}$",
+        "description": "Loopback port of the sidecar's governed MCP proxy (chart sidecar.mcpJwt.proxyPort; default AXLE_MCP_PROXY_PORT, else 8090). A delegated person travels only to this port."
+      },
+      "sessionMainKey": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$",
+        "default": "main",
+        "description": "OpenClaw session.mainKey. A sessions_send from a direct-chat session arrives with provenance agent:<id>:<mainKey>; the passthrough accepts that key for grants minted from a DM."
+      }
+    }
+  }
+}

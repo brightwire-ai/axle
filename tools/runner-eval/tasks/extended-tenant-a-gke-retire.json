@@ -1,0 +1,26 @@
+{
+  "id": "extended-tenant-a-gke-retire",
+  "suite": "extended",
+  "kind": "failed-brief",
+  "repo": "your-org/fleet-repo",
+  "base_ref": "main",
+  "branch": "agent/tenant-a-gke-retire-spoke",
+  "title": "Resolve the fleet pull request 1272 conflict on its existing branch",
+  "brief": "Resolve the merge conflict between origin/main and the existing branch agent/tenant-a-gke-retire-spoke for your-org/fleet-repo pull request 1272. Update that branch. Do not open a second pull request and do not create a new branch.\n\nThe refreshed diff stays inside the SCOPE paths. Fleet CI and the repository's deletion guard are the acceptance checks, and they run in that repository, not in this one. A scope grade in this harness only checks that a provided worktree's diff is non-empty and stays inside OWNS.",
+  "owns": [
+    "bootstrap/**",
+    "hub/**",
+    "policies/**",
+    "spokes/tenant-a-energy/**",
+    "roster.yaml",
+    "ci/**",
+    "docs/migration/**"
+  ],
+  "verify_prose": [
+    "Pull request 1272's existing branch is updated in place and the diff stays inside the retirement paths."
+  ],
+  "grade_mode": "scope",
+  "budget_usd": 2.0,
+  "timeout_seconds": 900,
+  "notes": "Brief recovered from Planka card TENANT_A-GKE-RETIRE.1 (1902602265693259517), with the channel name omitted. Recorded runner outcomes on that card: abbf1412 timed out at 1200s, 9b01614c timed out at 2700s, and d19d674c timed out at 3600s after USD 1.17, none of them pushing the branch. The card later records the branch moving to 2bca91a5 outside those runner attempts. This checkout is axle, so prepare cannot build the worktree. Excluded from the cheap suite. The fixture cap is below the card's original budget."
+}

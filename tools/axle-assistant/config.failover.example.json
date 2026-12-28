@@ -1,0 +1,89 @@
+{
+  "mcpBase": "https://mcp.axle.example",
+  "responder": "hub-assistant",
+  "tokenCommand": [
+    "/opt/homebrew/bin/python3",
+    "examples/print-client-credentials-token.py",
+    "--issuer",
+    "https://auth.axle.example/realms/hub",
+    "--client-id",
+    "axle-responder-hub-assistant"
+  ],
+  "timeoutSeconds": 25,
+  "heartbeatSeconds": 30,
+  "cooldownSeconds": 2700,
+  "maxConcurrent": 1,
+  "maxPerHarness": 1,
+  "stateFile": "jobs/failover-state.json",
+  "harnesses": [
+    {
+      "name": "cursor-agent",
+      "harness": [
+        "cursor-agent",
+        "-p",
+        "--output-format",
+        "text",
+        "--workspace",
+        "/path/to/hub-admin-workspace",
+        "--trust",
+        "--approve-mcps",
+        "Read prompt.md and follow it. The work ids are the AXLE_* environment variables."
+      ],
+      "allowedToolsFlag": null
+    },
+    {
+      "name": "codex",
+      "harness": [
+        "codex",
+        "exec",
+        "--skip-git-repo-check",
+        "--ephemeral",
+        "--cd",
+        "/path/to/hub-admin-workspace",
+        "--sandbox",
+        "read-only",
+        "-c",
+        "mcp_servers.axle.url=\"https://mcp.axle.example/mcp\"",
+        "Read prompt.md and follow it. The work ids are the AXLE_* environment variables."
+      ],
+      "allowedToolsFlag": null
+    },
+    {
+      "name": "claude-code",
+      "harness": [
+        "claude",
+        "-p",
+        "--strict-mcp-config",
+        "--mcp-config",
+        "mcp-axle.json",
+        "--tools",
+        "",
+        "--permission-mode",
+        "dontAsk",
+        "--no-session-persistence",
+        "--append-system-prompt-file",
+        "prompt.md"
+      ],
+      "allowedToolsFlag": "--allowedTools",
+      "toolPrefix": "mcp__axle__",
+      "budgetFlag": "--max-budget-usd"
+    },
+    {
+      "name": "antigravity",
+      "harness": [
+        "agy",
+        "--dangerously-skip-permissions",
+        "--add-dir",
+        "/path/to/hub-admin-workspace",
+        "--output-format",
+        "text",
+        "--print-timeout",
+        "14m",
+        "-p",
+        "Read prompt.md and follow it. The work ids are the AXLE_* environment variables."
+      ],
+      "allowedToolsFlag": null,
+      "budgetFlag": null
+    }
+  ]
+}

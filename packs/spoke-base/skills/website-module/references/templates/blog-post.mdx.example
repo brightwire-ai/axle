@@ -1,0 +1,20 @@
+---
+title: "Example post title"
+description: "One-line summary for listings and SEO."
+pubDate: 2026-09-26
+# updatedDate: 2026-09-27
+draft: true
+tags:
+  - example
+author: jane
+# heroImage: /media/blog/example-hero.jpg
+# canonical: https://www.example.com/blog/example-post/
+---
+
+Opening paragraph. Keep the body in the tenant voice; no secrets or other tenants' data.
+
+Long-form asides and quotations, when you have an approved note or sentence, are Callout and PullQuote from `@kit/components/sections/`. They stay in the column. They are not a card grid.
+
+## Section
+
+More MDX as needed.

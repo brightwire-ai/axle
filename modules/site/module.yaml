@@ -1,0 +1,101 @@
+# Axle module manifest (schemas/module.schema.json). PRD 14.2 M1; docs/plan/site-module-plan.md 3.
+apiVersion: axle.dev/v1alpha1
+kind: Module
+metadata:
+  name: site
+  displayName: Site (tenant public website)
+  category: documents
+  description: >-
+    Per-tenant public website built inside the spoke from the tenant content repo's site/ overlay
+    (MDX pages, blog, newsletter issues, authors, media, site.yaml, redirects.yaml; published to the
+    tenant docs bucket under website/src/) with the platform Astro + MDX kit (services/site-builder),
+    served by read-only nginx in two targets: dev (site-dev.<slug>.<domain>, public and noindex by
+    default; the oauth2-proxy gate on the tenant Keycloak realm renders only when sso.enabled is
+    true; built from main) and prod (www.<slug>.<domain>, indexable,
+    built from the release snapshot a human-approved site-publish request creates). Newsletter
+    issues are also rendered as email HTML/text files in the bucket; nothing is sent.
+  upstream: https://github.com/withastro/astro
+  license: MIT (Astro, kit); nginx (BSD-2); oauth2-proxy (MIT)
+spec:
+  chart:
+    name: module-site
+    path: chart
+  images:
+    - name: nginx-unprivileged
+      version: 1.28-alpine
+      ref: docker.io/nginxinc/nginx-unprivileged@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8
+      valuesKey: nginx.image
+    - name: site-builder
+      version: "0.1.0 (astro 7.3.3, node 24)"
+      ref: registry.example.com/axle/site-builder@sha256:c1afb2ae29f208cc8f6052d9bb86a6dd04bea9cc1167e79f3a28971023e5703f
+      valuesKey: builder.image
+    - name: oauth2-proxy
+      version: v7.15.6
+      ref: quay.io/oauth2-proxy/oauth2-proxy@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+      valuesKey: oauth2Proxy.image
+    - name: module-tools
+      version: alpine-3.22/pg16
+      ref: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      valuesKey: tools.image
+  dataContract: data-contract.yaml
+  hostname:
+    prefix: site-dev
+  sso:
+    mode: oauth2-proxy
+    clientId: site
+    redirectPath: /oauth2/callback
+    realm: client-{slug}
+    clientSecretHandoff: hub-realm-bootstrap
+  agentToolSurface:
+    type: none
+    status: none
+    notes: >-
+      v1 has no MCP server. Personas author through tenant-scoped runner PRs to <slug>-content site/**
+      (RUNNER_TENANT_PATHS) and request production through a site-publish request that only a human
+      approver may approve (fleet policies/delegation.yaml excludes it). mcp-site (read-only) is v1.1.
+  lifecycle:
+    install:
+      kind: fleet-pr
+      description: "Add {name: site, enabled: true, values: {site.bucket, site.brand.bucket, network.keycloak.cidrs, tools.image, ...}} to spokes/<slug>/modules.yaml; the hub realm gains client `site`; the content repo publishes site/ to the bucket."
+    upgrade:
+      migrationsReversible: true
+      requiresHubAdminApproval: false
+      preSyncBackup:
+        kind: none
+        description: Nothing to back up; the served trees are a derived cache of the sources (content repo + versioned bucket).
+      migration:
+        kind: argo-sync-job
+        description: Site builds (site-builder) in wave -1 for dev (website/src/main/ -> website/dev/) and prod (website/src/release/<tag>/ -> website/prod/, placeholder before the first publish), manifests with the source hash.
+        template: templates/hook-build.yaml
+        script: migrations/migrate.md
+      postSyncVerify:
+        kind: argo-postsync-job
+        description: dev serves 200 with noindex meta, X-Robots-Tag and robots.txt Disallow (public by default; the gate 302 to the tenant realm only when sso.enabled is true); prod serves 200 with canonical, robots.txt sitemap, sitemap URLs and RSS on the prod hostname (placeholder accepted before the first publish).
+        template: templates/hook-verify.yaml
+        script: verify/verify.sh
+      rollback:
+        kind: fleet-pr
+        description: Revert the fleet pin; the previous chart rebuilds from the same sources. The sync never swaps in a tree without index.html. A publish is rolled back by a new site-publish for the previous sha.
+    backup:
+      kind: none
+      description: Derived content; the sources are the content repo's and the bucket is versioned by Terraform.
+    restore:
+      kind: none
+      description: Re-run the build (site.forceBuild=true for one sync, or the site-build watch) to regenerate the trees.
+    disable:
+      kind: values
+      description: enabled=false scales the site and build-watch Deployments to zero, removes the HTTPRoutes and, when site.build.watchSeconds is 0, suspends the build CronJobs; bucket content and secrets stay.
+    uninstall:
+      kind: platform-job
+      description: state=uninstall requires retainDataUntil; the chart renders only the ExternalSecrets and a retention marker naming the derived prefixes to delete later.
+  verification:
+    suite: verify/verify.sh
+    checks:
+      - dev nginx /healthz and / answer 200 with noindex meta, X-Robots-Tag and robots.txt Disallow (not a 302) unless sso.enabled is true
+      - with sso.enabled=true the dev oauth2-proxy front door answers 302 to <issuer>/protocol/openid-connect/auth and /healthz passes the gate
+      - prod answers 200; after a release the canonical, robots.txt Sitemap, sitemap URLs and RSS are on the prod hostname and HSTS is set
+  compatibility:
+    axle: ">=0.0.0-dev"
+    kubernetes: ">=1.30.0"
+  profiles: [lite, standard, regulated]
+  channel: candidate

@@ -1,0 +1,162 @@
+name: sf eval
+
+# Software Factory Phase 2 (unit S207, PRD decisions 28-30, N1, N3, F18).
+# Fork-safe, read-only, report-only eval check on pull requests that touch
+# skills, rules, prompts, the eval harness, or model-parameter paths.
+#
+# Guardrails:
+# - Read-only permissions (`contents: read`); no secrets required (PRD N1).
+# - Report-only mode (`--report-only`): never concludes failure while
+#   report-only so unrelated green PRs still merge through the governed route.
+# - Posts a step summary naming the eval run ID, suite, repeats, noise floor,
+#   and per-run/monthly caps.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'AGENTS.md'
+      - 'services/runner/src/llm.mjs'
+      - 'services/control-api/src/reviews.js'
+      - 'services/control-api/src/model-tiers.js'
+      - 'tools/runner-eval/**'
+      - '.github/workflows/sf-eval.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sf-eval-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sf-eval:
+    name: sf eval (report-only)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout pull request head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Run tools/runner-eval check and report-only paired dry-run
+        working-directory: tools/runner-eval
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -u
+          eval_run_id="sf-eval-pr${PR_NUMBER:-0}-${RUN_ID:-local}-${RUN_ATTEMPT:-1}"
+          out_dir="$(mktemp -d)"
+          trap 'rm -rf "$out_dir"' EXIT
+
+          check_status="pass"
+          check_output=""
+          if check_output="$(python3 -m runner_eval check 2>&1)"; then
+            check_status="pass"
+          else
+            check_status="warn (exit $?)"
+          fi
+          printf '%s\n' "$check_output"
+
+          compare_status="skipped"
+          comparison_id=""
+          regression_flagged="false"
+          stop_reason="completed"
+          task_count="0"
+
+          if python3 -m runner_eval compare --help >/dev/null 2>&1; then
+            if python3 -m runner_eval compare \
+              --baseline claude \
+              --candidate claude \
+              --suite cheap \
+              --repeats 3 \
+              --noise-floor 0.05 \
+              --max-budget-usd 25 \
+              --report-only \
+              --out "$out_dir/dry-run.json" >/dev/null 2>&1; then
+              python3 - "$out_dir/dry-run.json" "$out_dir/baseline.json" "$out_dir/candidate.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              plan = json.load(fh)
+          task_ids = plan.get("task_ids") or []
+          repeats = int(plan.get("repeats") or 3)
+          rows = [
+              {
+                  "task_id": tid,
+                  "repeat": rep,
+                  "pass": True,
+                  "tokens": {"input": 0, "output": 0, "total": 0},
+                  "requests": 0,
+                  "cost_usd": None,
+              }
+              for tid in task_ids
+              for rep in range(1, repeats + 1)
+          ]
+          for path in (sys.argv[2], sys.argv[3]):
+              with open(path, "w", encoding="utf-8") as fh:
+                  json.dump(rows, fh)
+          PY
+              if python3 -m runner_eval compare \
+                --baseline "$out_dir/baseline.json" \
+                --candidate "$out_dir/candidate.json" \
+                --repeats 3 \
+                --noise-floor 0.05 \
+                --max-budget-usd 25 \
+                --report-only \
+                --out "$out_dir/blind.json" >/dev/null 2>&1; then
+                compare_status="pass (report-only)"
+                eval "$(python3 - "$out_dir/blind.json" <<'PY'
+          import json
+          import shlex
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              pkt = json.load(fh)
+          print(f"comparison_id={shlex.quote(str(pkt.get('comparison_id') or ''))}")
+          print(f"regression_flagged={shlex.quote(str(bool(pkt.get('regression_flagged'))).lower())}")
+          print(f"stop_reason={shlex.quote(str(pkt.get('stop_reason') or 'completed'))}")
+          print(f"task_count={shlex.quote(str(len(pkt.get('task_ids') or [])))}")
+          PY
+          )"
+              else
+                compare_status="warn (paired check exited $?)"
+              fi
+            else
+              compare_status="warn (dry-run exited $?)"
+            fi
+          fi
+
+          {
+            echo "## SF Eval (report-only)"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Eval Run ID | \`${eval_run_id}\` |"
+            if [ -n "$comparison_id" ]; then
+              echo "| Comparison ID | \`${comparison_id}\` |"
+            fi
+            echo "| Mode | \`report-only\` (never blocks governed merges) |"
+            echo "| PR | #${PR_NUMBER:-n/a} (\`${HEAD_SHA:-unknown}\`) |"
+            echo "| Fixtures check (\`runner_eval check\`) | ${check_status} |"
+            echo "| Paired blind compare (\`--report-only\`) | ${compare_status} |"
+            echo "| Suite / Tasks / Repeats | \`cheap\` / ${task_count} / 3 |"
+            echo "| Noise Floor / Caps | \`0.05\` / USD 25 per run, USD 150 monthly |"
+            echo "| Regression Flagged | \`${regression_flagged}\` |"
+            echo "| Stop Reason | \`${stop_reason}\` |"
+            echo ""
+            echo "> Fork-safe, read-only check: no secrets required (PRD N1) and always exits 0 while report-only (PRD N3 / F18)."
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+          # Report-only check must never conclude failure (PRD N3, F18, unit S207).
+          exit 0

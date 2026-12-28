@@ -1,0 +1,16 @@
+schema: kit-action.v1
+id: force-sync
+version: 1.0.0
+executor: server
+effect: "Triggers a hard refresh and sync operation on the named Argo CD Application."
+risk: low
+idempotency: natural
+params:
+  app:
+    type: string
+    pattern: "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    enum_from: policy.actions.targets.force-sync.apps
+preconditions:
+  - application exists and is allowed by policy.actions.targets.force-sync.apps
+rollback: "Revert the fleet commit and re-sync the Argo CD Application."
+protected_effect: false

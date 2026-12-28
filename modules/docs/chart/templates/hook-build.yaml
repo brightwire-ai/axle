@@ -1,0 +1,26 @@
+{{- $state := include "module.state" . }}
+{{- if and .Values.docs.build.enabled .Values.docs.build.hookOnSync (eq $state "active") }}
+{{- range $variant := (ternary (list "private" "public") (list "private") $.Values.public.enabled) }}
+# M5 "migration" step for a content module: build the site from the published documents
+# before the rollout (Sync hook, wave -1), so the first pod finds a manifest to sync.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "module.fullname" $ }}-build{{ ternary "-public" "" (eq $variant "public") }}
+  namespace: {{ include "module.namespace" $ }}
+  labels:
+    {{- include "module.labels" $ | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: build{{ ternary "-public" "" (eq $variant "public") }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: {{ $.Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ $.Values.builder.activeDeadlineSeconds }}
+  template:
+    {{- include "docs.buildPod" (dict "root" $ "variant" $variant) | nindent 4 }}
+---
+{{- end }}
+{{- end }}

@@ -1,0 +1,22 @@
+---
+// Optional example. Use it when you are building a custom homepage and CODEOWNERS allows
+// .astro (website-module section 1). It is not required for every page.
+// Replaces the kit homepage, which wraps home.mdx in Prose under a gradient hero.
+// This shell renders that same entry outside Prose and keeps kit chrome.
+// Do not set showHeader, showFooter, or showDevbar to false.
+// Do not add site/pages/index.mdx. home.mdx is the content entry, not a second route.
+import { getEntry, render } from 'astro:content';
+import BaseLayout from '@kit/layouts/BaseLayout.astro';
+import { site } from '@kit/lib/site';
+
+const home = await getEntry('pages', 'home');
+if (!home) throw new Error('site/pages/home.mdx is required');
+const { Content } = await render(home);
+const data = home.data;
+const title = data.title || site.title;
+const description = data.description || site.description || site.tagline || '';
+---
+
+<BaseLayout title={title} description={description} activeNav="/" canonicalPath="/">
+  <Content />
+</BaseLayout>

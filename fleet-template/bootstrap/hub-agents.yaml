@@ -1,0 +1,38 @@
+# Hub agents: the `hub` pack deployed with axle-spoke in hub mode into the platform-owned `hub` namespace, next to the
+# `hub` Application (axle-hub). Values: hub/agents-values.yaml and hub/pulse-values.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hub-agents
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: axle-hub
+  # >>> axle-generated: sources
+  # <<< axle-generated: sources
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: hub
+  ignoreDifferences:
+    - kind: ConfigMap
+      name: axle-directives
+      jsonPointers:
+        - /data
+        - /metadata/annotations
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 10m
+    syncOptions:
+      - ServerSideApply=true
+      - PrunePropagationPolicy=foreground
+      - CreateNamespace=false

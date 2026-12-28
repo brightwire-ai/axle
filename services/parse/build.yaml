@@ -1,0 +1,9 @@
+# Signed image pipeline manifest. The Dockerfile test stage runs the HTTP contract
+# and golden conversions before the runtime image can be published.
+version: 1
+image: parse
+context: services/parse
+smoke:
+  - name: non-root immutable parse app
+    entrypoint: sh
+    args: ["-c", 'test "$(id -u)" = 1000 && test -f /app/app/main.py && test ! -w /app/app/main.py && test -d /opt/models/docling/RapidOcr']

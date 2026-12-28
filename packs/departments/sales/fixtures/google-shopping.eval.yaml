@@ -1,0 +1,14 @@
+# Prompt-eval fixture for google-shopping (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: google-shopping
+owner: santiago-sales
+cases:
+- id: default
+  prompt: Compare prices for a 42-inch rugged display.
+  expect:
+    skillMarkers:
+    - serpapi__shopping_search
+    forbidden:
+    - api_key
+    responseMarkers:
+    - serpapi__shopping_search

@@ -1,0 +1,121 @@
+# Cloud Build (break-glass hand build; build.yaml is the pipeline manifest): test, build the coding
+# runner image, smoke it, push, resolve the digest, sign with cosign (KMS).
+#
+#   gcloud builds submit --project <project> --config services/runner/cloudbuild.yaml \
+#     --substitutions=_TAG=dev-$(git rev-parse --short HEAD),_REVISION=$(git rev-parse HEAD),_KMS_KEY=gcpkms://projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k> .
+#
+# Runs from the repository root (Cloud Build trigger on main, CB01, or by hand); steps that need the
+# service directory set dir: ${_CONTEXT}. Defaults are placeholders; none names a real project or key.
+substitutions:
+  _REGION: us-central1
+  _REPOSITORY: axle-images
+  _IMAGE: runner
+  _CONTEXT: services/runner
+  _NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  # gh CLI release pinned in the Dockerfile; sha256 of gh_${_GH_VERSION}_linux_amd64.tar.gz
+  # from https://github.com/cli/cli/releases/download/v${_GH_VERSION}/gh_${_GH_VERSION}_checksums.txt
+  _GH_VERSION: "2.76.2"
+  _GH_SHA256: 62544b0f3759bbf1155c0ac3d75838b5fe23d66dfb75cf8368f84fff8f82b93e
+  # Coder CLI for llm runner tasks. Keep pins in step with the Dockerfile ARG defaults.
+  _OPENCLAW_VERSION: "2026.9.5"
+  _CODER_NPM_PACKAGE: ""
+  _OPENCLAW_NPM_PACKAGE: "openclaw@${_OPENCLAW_VERSION}"
+  _TAG: dev
+  _REVISION: ""
+  _SIGN: "true"
+  _KMS_KEY: gcpkms://projects/PROJECT_ID/locations/global/keyRings/axle-signing/cryptoKeys/images
+  _COSIGN_VERSION: v2.4.1
+  _COSIGN_SHA256: 8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+  dynamicSubstitutions: true
+timeout: 1200s
+steps:
+  # No dependencies, so no npm ci: unit tests + syntax check straight from the source tree.
+  # test/llm.test.mjs drives a real git checkout (C62: coder writes outside OWNS are reverted), and the
+  # slim node image ships no git, so the step installs it first.
+  - id: test
+    name: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+    dir: ${_CONTEXT}
+    entrypoint: bash
+    args: ['-ec', 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null && npm test && npm run lint']
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    dir: ${_CONTEXT}
+    args:
+      - build
+      - --pull
+      - --build-arg=NODE_IMAGE=${_NODE_IMAGE}
+      - --build-arg=GH_VERSION=${_GH_VERSION}
+      - --build-arg=GH_SHA256=${_GH_SHA256}
+      - --build-arg=CODER_NPM_PACKAGE=${_CODER_NPM_PACKAGE}
+      - --build-arg=OPENCLAW_NPM_PACKAGE=${_OPENCLAW_NPM_PACKAGE}
+      - --label=org.opencontainers.image.revision=${_REVISION}
+      - --label=org.opencontainers.image.version=${_TAG}
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}:${_TAG}
+      - .
+  # Smoke: same constraints as the Job (read-only root, tmpfs /tmp and /work, uid 1000).
+  - id: smoke
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        img=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}:${_TAG}
+        docker run --rm --read-only --tmpfs /tmp --tmpfs /work --user 1000:1000 --entrypoint sh "$img" -c '
+          set -e
+          test "$(id -u)" = 1000
+          test "$(pwd)" = /work
+          node --version
+          git --version
+          gh --version | grep -F "gh version ${_GH_VERSION}"
+          if [ -n "${_CODER_NPM_PACKAGE}" ]; then command -v claude >/dev/null; elif command -v claude >/dev/null 2>&1; then echo "claude must not ship in the default image" >&2; exit 1; fi
+          command -v openclaw >/dev/null
+          openclaw --version | grep -F "${_OPENCLAW_VERSION}"
+          # Unset RUNNER_CODER_COMMAND resolves to the OpenClaw argv.
+          node --input-type=module -e "import { defaultCoderCommand, resolveCoderEngine } from \"/app/src/llm.mjs\"; if (resolveCoderEngine({}) !== \"openclaw\") process.exit(1); const cmd = defaultCoderCommand(); if (!cmd.startsWith(\"openclaw \")) process.exit(1);"
+          test ! -w /app/src/llm.mjs
+          test ! -w /app/src/runner.mjs
+          test ! -w /app/src/lib.mjs
+          ! command -v ssh >/dev/null'
+        # Fail-closed check: without RUNNER_JOB_ID the process exits 2 before touching the network.
+        set +e
+        docker run --rm --read-only --tmpfs /tmp --tmpfs /work --user 1000:1000 --network none "$img" >/tmp/out 2>&1
+        rc=$?
+        set -e
+        test "$rc" = 2 || { echo "expected exit 2 without RUNNER_JOB_ID, got $rc"; cat /tmp/out; exit 1; }
+        grep -q "RUNNER_JOB_ID is required" /tmp/out
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        img=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}
+        docker push "$img:${_TAG}"
+        digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$img:${_TAG}" | sed 's/.*@//')
+        test -n "$digest"
+        echo "$img@$digest" > /workspace/image-digest.txt
+        echo "IMAGE_DIGEST $(cat /workspace/image-digest.txt)"
+  - id: sign
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        ref=$(cat /workspace/image-digest.txt)
+        if [ "${_SIGN}" != "true" ]; then echo "UNSIGNED: skipping cosign for $ref"; exit 0; fi
+        curl -fsSL -o /tmp/cosign "https://github.com/sigstore/cosign/releases/download/${_COSIGN_VERSION}/cosign-linux-amd64"
+        echo "${_COSIGN_SHA256}  /tmp/cosign" | sha256sum -c -
+        chmod 0755 /tmp/cosign
+        gcloud auth configure-docker ${_REGION}-docker.pkg.dev -q
+        /tmp/cosign sign --yes --key "${_KMS_KEY}" -a repo=${REPO_NAME} -a commit=${_REVISION} -a gh=${_GH_VERSION} "$ref"
+        /tmp/cosign verify --key "${_KMS_KEY}" "$ref" >/dev/null
+        echo "signed $ref"
+
+# Declared so Cloud Build records results.images (name + digest) and the Control API release catalog
+# picks the build up from the cloud-builds topic (docs/plan/control-api-provision-plan.md 4.3). The push
+# step above already pushed this tag, so the final push is a no-op.
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}:${_TAG}

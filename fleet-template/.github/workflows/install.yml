@@ -1,0 +1,167 @@
+# Install (or re-converge) this hub (Axle fleet template, plan unit A16; PRD F18). workflow_dispatch on main only:
+# the installer identity's federated credential matches .github/workflows/install.yml@refs/heads/main. Every step is
+# idempotent, so a re-run on a healthy hub changes nothing (the conformance report is the only new file). Secrets
+# never reach the log: Key Vault values move through 0600 files under $RUNNER_TEMP (tools/install/lib.sh).
+#
+# What it needs: Terraform applied with fleet_repository = this repository (identity installer), this repository
+# rendered by tools/fleet/new-fleet.py (.axle-fleet.yaml carries the ids below), the GitHub App entries
+# admin--GITHUB-APP-{ID,INSTALL-ID,PRIVATE-KEY} in the admin vault. The runner reaches the vaults through access.sh, which
+# adds its address to the vault firewalls for the run (GitHub-hosted runners have no fixed address). Repository variable AXLE_DIST_REGISTRY optionally
+# overrides the release source. Steps: tools/install/README.md. Template-owned (fleet-template/ in Axle).
+name: install
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: "Verify deployed Applications and run conformance without re-running install mutations"
+        required: false
+        default: false
+        type: boolean
+      conformance_checks:
+        description: "Conformance checks to run (space-separated names; empty = the whole install profile)"
+        required: false
+        default: ""
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: axle-install
+  cancel-in-progress: false
+jobs:
+  install:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       vars.AXLE_TESTBED == 'true' &&
+       startsWith(github.event.head_commit.message, 'chore(release): adopt Axle release '))
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    env:
+      AXLE_DIST_REGISTRY: ${{ vars.AXLE_DIST_REGISTRY }}
+    steps:
+      - name: main only
+        run: '[ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::install runs on main only"; exit 1; }'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: v4.3.0
+      - uses: Azure/use-kubelogin@0ce7c36141aa27d4934872cf00b0120804c98a29 # v1.3
+        with:
+          kubelogin-version: v0.2.20
+      - uses: oras-project/setup-oras@005458ad77f1c8facd38a094e4af2e69e5607ff4 # v2.0.2
+        with:
+          version: 1.3.1
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: installation ids
+        id: ids
+        run: |
+          set -euo pipefail
+          pip install --quiet --disable-pip-version-check 'pyyaml>=6,<7'
+          . tools/install/lib.sh
+          for k in tenantId subscriptionId installerClientId; do echo "$k=$(meta "$k")" >> "$GITHUB_OUTPUT"; done
+          [ -n "$(meta installerClientId)" ] ||
+            { echo "::error::.axle-fleet.yaml has no installer client id (Terraform fleet_repository, then re-render)"; exit 1; }
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ steps.ids.outputs.installerClientId }}
+          tenant-id: ${{ steps.ids.outputs.tenantId }}
+          subscription-id: ${{ steps.ids.outputs.subscriptionId }}
+      - name: this runner's address on the vault and registry firewalls (removed again at the end)
+        run: bash tools/install/access.sh open
+      - name: cluster credentials (az aks get-credentials, kubelogin)
+        run: bash tools/install/credentials.sh
+      - name: import the release into the ACR and check the pins
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        env:
+          # A private distribution registry: repository secrets AXLE_DIST_USERNAME / AXLE_DIST_TOKEN (read-only package
+          # token). Unset for a public registry; import-release.sh then pulls anonymously.
+          SOURCE_USERNAME: ${{ secrets.AXLE_DIST_USERNAME }}
+          SOURCE_PASSWORD: ${{ secrets.AXLE_DIST_TOKEN }}
+        run: bash tools/install/import.sh
+      - name: platform secrets (random ones minted if absent)
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/secrets.sh
+      - name: Argo CD
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/argocd.sh
+      - name: repository Secrets (GitHub App, ACR)
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/repo-secrets.sh
+      - name: root Application
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/root.sh
+      - name: wait for the platform wave
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/wait.sh platform
+      - name: CoreDNS split horizon
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/coredns.sh
+      - name: platform database roles
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/platform-sql.sh
+      - name: Control API LiteLLM keys (before the hub can turn Healthy)
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/litellm-keys.sh
+      - name: wait for the hub, Keycloak and LiteLLM
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/wait.sh core
+      - name: model probe gate (every catalog entry answers on Foundry)
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/models.sh
+      - name: hub agents' credentials
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/hub-keys.sh
+      - name: tenants (secrets, LiteLLM keys, Control API token, database roles)
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/tenants.sh
+      - name: Argo CD Keycloak client secret
+        if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+        run: bash tools/install/argocd-oidc.sh
+      - name: wait for every Application
+        id: wait_all
+        run: bash tools/install/wait.sh all
+      - name: conformance
+        id: conformance
+        env:
+          CHECKS: ${{ inputs.conformance_checks }}
+        run: |
+          set -euo pipefail
+          read -r -a checks <<< "$CHECKS"
+          bash tools/install/conformance.sh ${checks[@]+"${checks[@]}"}
+      - name: commit the conformance report
+        if: always() && steps.conformance.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/install/commit-report.sh
+      - name: post testbed report
+        if: always() && vars.AXLE_TESTBED == 'true' && (steps.wait_all.outcome != 'skipped' || steps.conformance.outcome != 'skipped')
+        env:
+          GH_TOKEN: ${{ secrets.AXLE_TESTBED_REPORT_TOKEN || github.token }}
+          AXLE_TESTBED_REPORT_REPO: ${{ vars.AXLE_TESTBED_REPORT_REPO }}
+          AXLE_TESTBED_REPORT_ISSUE: ${{ vars.AXLE_TESTBED_REPORT_ISSUE }}
+          WAIT_OUTCOME: ${{ steps.wait_all.outcome }}
+          CONFORMANCE_OUTCOME: ${{ steps.conformance.outcome }}
+        run: bash tools/install/testbed-report.sh
+      - name: auto-revert failed testbed adoption
+        if: >-
+          always() &&
+          vars.AXLE_TESTBED == 'true' &&
+          github.event_name == 'push' &&
+          startsWith(github.event.head_commit.message, 'chore(release): adopt Axle release ') &&
+          (steps.wait_all.outcome == 'failure' || steps.conformance.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AXLE_TESTBED: ${{ vars.AXLE_TESTBED }}
+        run: bash tools/install/testbed-revert.sh
+      - name: remove this runner's address from the vault and registry firewalls
+        if: always()
+        run: bash tools/install/access.sh close

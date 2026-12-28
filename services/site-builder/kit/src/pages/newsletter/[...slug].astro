@@ -1,0 +1,26 @@
+---
+import { getCollection, render } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Prose from '../../components/Prose.astro';
+import { isPublished, fmtDate, target } from '../../lib/site';
+
+export async function getStaticPaths() {
+  const issues = await getCollection('newsletter', ({ data }) => isPublished(data));
+  return issues.map((issue) => ({ params: { slug: issue.id }, props: { issue } }));
+}
+const { issue } = Astro.props;
+const { Content } = await render(issue);
+---
+<BaseLayout title={issue.data.title} description={issue.data.description} activeNav="/newsletter/" ogType="article">
+  <article>
+    <Prose>
+      <p class="meta"><time datetime={issue.data.issueDate.toISOString()}>{fmtDate(issue.data.issueDate)}</time>{issue.data.issueNumber != null && <> · Issue #{issue.data.issueNumber}</>}</p>
+      <h1>{issue.data.title}</h1>
+      <Content />
+      {target === 'dev' && <p class="meta"><a href={`/email/${issue.id}/`}>Email preview</a> (dev only)</p>}
+    </Prose>
+  </article>
+</BaseLayout>
+<style>
+  .meta { font-size: var(--text-caption); color: var(--brand-muted); margin: 0 0 var(--space-xs); }
+</style>

@@ -1,0 +1,106 @@
+# finance department pack (PRD 14, ADR-004; schemas/pack.schema.json). Composes on spoke-base:
+# inherits its skills, groups (office where the profile enables it) and plugins; replaces the
+# default persona with the department team. Persona templates are tenant-neutral: the tenant
+# fills TENANT_NAME, PRINCIPAL, INDUSTRY, BUSINESS_CONTEXT and PRIMARY_CHANNEL through the
+# persona request's identity field or the tenant overlay. Nothing here may name a tenant.
+# ACCT U2: mercury-books-sync moved to spoke-base 2.1.0 and is inherited.
+# 0.2.0: mercury-books-sync 2.0.0 (daily; rules post, guesses are held for review; parity gate). A tenant may compose
+#   this pack for its skills only (composeInherit: {finance: {personas: none}}) and bring its own finance seat.
+apiVersion: axle.dev/v1
+kind: AgentPack
+name: finance
+# 0.2.15: hub-ticket. Every persona escalates to the spoke main agent (spoke-base 0.4.63).
+# 0.2.46: spoke-base mention-skill bake (red/yellow/green + maintainers/@hub-admin-assistant).
+# 0.2.55 (2026-12-26): compatibility.openclaw is >=2026.9.5 <2026.11.0, so the range contains the pinned
+#   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
+# 0.2.56 (2026-12-27): persona AGENTS.md routes sub-agent jobs via a Planka card dispatched by main instead of task sessions_spawn. Bakes spoke-base 0.4.118.
+version: 0.2.56
+description: 'Finance department pack: CFO / finance persona; office group excel-docs; books module tools when opted
+  in. Minimal: persona-only.'
+extends: spoke-base
+inherit:
+  personas: none
+compatibility:
+  openclaw: '>=2026.9.5 <2026.11.0'
+  axleSpokeChart: '>=0.0.0-dev'
+  profiles:
+  - lite
+  - standard
+  - regulated
+channels:
+  supported:
+  - mattermost
+  - msteams
+  required: []
+requiredMcpServers:
+- mercury
+- akaunting
+modelMatrix:
+  default: litellm/default
+  lanes:
+    plan: litellm/default
+    review: litellm/gemini-2.5-pro
+plugins: []
+skills: []
+personas:
+- id: francisco-finance
+  name: Francisco — Finance
+  description: CFO and finance lead.
+  role: specialist
+  surface: fronted
+  templates:
+    soul: defaults/personas/francisco-finance/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/francisco-finance/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/default
+  tools:
+    allow:
+    - sessions_send
+    - sessions_list
+    - message
+    - memory
+    - web_fetch
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    - akaunting/*
+    - mercury/*
+    - planka/*
+    - planka-francisco-finance/*
+    deny:
+    - exec
+    - process
+    - browser
+    - planka_archive_board
+    - planka_delete_card
+    byTier:
+      read: allow
+      write: ask
+      destructive: deny
+      financial: ask
+      identity: deny
+      exec: deny
+overlayDefaults:
+- defaults/agents.local.json5
+files:
+  - path: defaults/agents.local.json5
+    sha256: d3c23e60f7f6ee14eca28890865a3b47582101c8c282237b5194c8b4d751f864
+  - path: defaults/personas/AGENTS.md
+    sha256: 6481234c95835e5d1ee9f11e52a5209f0698052ddc438629ba9dca69ab61dee1
+  - path: defaults/personas/francisco-finance/IDENTITY.md
+    sha256: 55d1f4a042ebeb8ec27b2c6bce21374cf5ca807677ab969ab18301a33879db7a
+  - path: defaults/personas/francisco-finance/SOUL.md
+    sha256: 5b0af6e57255dc3dc634f020e00c7ab4e6f8cb65f933aff17df753d57907d546
+  - path: skills/.gitkeep
+    sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855

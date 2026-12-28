@@ -1,0 +1,68 @@
+{{- if and .Values.admission.enabled .Values.admission.imageDigest.enabled }}
+{{- $name := printf "%s-image-digest-pinned" (include "axle-platform.name" .) }}
+{{- $registries := list }}
+{{- range .Values.admission.imageDigest.allowedRegistries }}
+{{- if or (not (kindIs "string" .)) (eq (trimSuffix "/" .) "") (contains "://" .) (contains "@" .) }}
+{{- fail (printf "admission.imageDigest.allowedRegistries entries are host[/path] prefixes without a scheme, got %v" .) }}
+{{- end }}
+{{- $registries = append $registries (trimSuffix "/" .) }}
+{{- end }}
+# (a) Every container image in a tenant namespace is pinned by digest.
+# Tag-only references, :latest, and the REPLACE_TAG placeholder are rejected.
+{{- /* With admission.imageDigest.allowedRegistries set, the image must also start with one of those
+host[/path] prefixes followed by "/" (plan unit A6: an Azure fleet pulls only from its own ACR). */}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+spec:
+  failurePolicy: {{ .Values.admission.failurePolicy }}
+  matchConstraints:
+    resourceRules:
+      {{- include "axle-platform.podAndWorkloadRules" . | nindent 6 }}
+  variables:
+    {{- include "axle-platform.podSpecVariables" . | nindent 4 }}
+    - name: digestPattern
+      expression: >-
+        {{ .Values.admission.imageDigest.digestPattern | quote }}
+    - name: unpinned
+      expression: >-
+        variables.allContainers.filter(c, !c.image.matches(variables.digestPattern))
+    - name: placeholder
+      expression: >-
+        variables.allContainers.filter(c, c.image.contains('REPLACE_TAG') || c.image.endsWith(':latest') || c.image.contains(':latest@'))
+    {{- if $registries }}
+    - name: allowedRegistries
+      expression: >-
+        {{ $registries | toJson }}
+    - name: foreignRegistry
+      expression: >-
+        variables.allContainers.filter(c, !variables.allowedRegistries.exists(p, c.image.startsWith(p + '/')))
+    {{- end }}
+  validations:
+    - expression: >-
+        size(variables.placeholder) == 0
+      messageExpression: >-
+        'axle: image tag placeholder or :latest is not allowed in tenant namespaces: ' +
+        variables.placeholder.map(c, c.name + '=' + c.image).join(', ')
+      reason: Invalid
+    - expression: >-
+        size(variables.unpinned) == 0
+      messageExpression: >-
+        'axle: images in tenant namespaces must be pinned by digest (@sha256:<64 hex>): ' +
+        variables.unpinned.map(c, c.name + '=' + c.image).join(', ')
+      reason: Invalid
+    {{- if $registries }}
+    - expression: >-
+        size(variables.foreignRegistry) == 0
+      messageExpression: >-
+        'axle: images in tenant namespaces must come from an allowed registry (' +
+        variables.allowedRegistries.join(', ') + '): ' +
+        variables.foreignRegistry.map(c, c.name + '=' + c.image).join(', ')
+      reason: Invalid
+    {{- end }}
+---
+{{ include "axle-platform.tenantBinding" (dict "root" . "policy" $name) }}
+{{- end }}

@@ -1,0 +1,12 @@
+{
+  "jobs": [
+    {"id": "hb-1", "declarationKey": "heartbeat:main", "name": "Heartbeat (main)", "schedule": {"kind": "every", "everyMs": 1800000}},
+    {"id": "j1", "declarationKey": "axle.example.nightly", "agentId": "main", "name": "nightly-review",
+     "schedule": {"kind": "cron", "expr": "0 3 * * *", "tz": "UTC"}, "sessionTarget": "isolated",
+     "payload": {"kind": "agentTurn", "message": "old message", "timeoutSeconds": 900, "lightContext": true}},
+    {"id": "j2", "declarationKey": "axle.example.old-job", "agentId": "main", "name": "old-job",
+     "schedule": {"kind": "cron", "expr": "0 4 * * *", "tz": "UTC"}},
+    {"id": "hand-1", "name": "hand-made-no-key", "schedule": {"kind": "cron", "expr": "0 5 * * *"}}
+  ],
+  "total": 4
+}

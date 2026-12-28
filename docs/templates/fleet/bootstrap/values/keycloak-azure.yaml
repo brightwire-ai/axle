@@ -1,0 +1,174 @@
+# Fleet template (plan unit A9): codecentric/keycloakx 7.3.2 values for Keycloak on AKS. An azure fleet uses this
+# file as bootstrap/values/keycloak.yaml (the Argo Application bootstrap/keycloak.yaml stays as it is, except that
+# the GKE Autopilot ignoreDifferences on the StatefulSet resources goes away; keep the HTTPRoute backendRefs one).
+# Placeholders are <...>; nothing in this file is a secret.
+#
+# Terraform outputs (terraform/azure/envs/_template, `terraform output -raw <name>`) this file and its hub values take:
+#   postgres_fqdn                         database.hostname (Flexible Server, resolves privately in the VNet)
+#   postgres_ca_bundle                    hub keycloak.database.sslCa -> ConfigMap keycloak-db-ca, mounted below
+#   postgres_platform_databases           database `keycloak`, role `keycloak` (roles and grants:
+#                                         tools/migrate/gen-sql-prepare.py --platform --provider azure, run once)
+#   postgres_platform_secret_names        platform--keycloak--DB-PASSWORD / platform--keycloak--ADMIN-PASSWORD,
+#                                         synced by the hub chart into Secrets keycloak-db / keycloak-admin
+#   agc_subnet_cidr (agc) | aks_pod_cidr (ngf)
+#                                         KC_PROXY_TRUSTED_ADDRESSES (the edge's source addresses; X-Forwarded-*
+#                                         from anything else, such as the in-cluster back-channel, is ignored)
+#   dns_zone_name                         KC_HOSTNAME https://auth.<dns_zone_name>, httpRoute.hostnames
+#   (hub values, not this file) aks_api_server_service_ip -> keycloak.realmBootstrap.network.apiServerCidrs,
+#   entra_hub_admins_group_object_id -> hubRealm.identityProviders[microsoft].groupClaim.value,
+#   agc_subnet_cidr -> keycloak.network.edgeCidrs.
+#
+# TLS. The hub chart renders Certificate keycloak-tls for auth.<domain> (keycloak.tls, default on azure; DNS-01
+# through the edge ClusterIssuer) and the platform chart rewrites auth.<domain> to keycloak-http.platform.svc.cluster.local
+# in AKS CoreDNS (edge.splitHorizon.hosts). Keycloak serves that certificate on 8443 behind Service port 443, so every
+# OIDC client inside the cluster keeps https://auth.<domain> as its issuer and verifies a real certificate for it,
+# while browsers still come through the edge on 8080 (TLS terminated at the Gateway, as on GCP).
+# Renewal: Keycloak re-reads the certificate files every KC_HTTPS_CERTIFICATES_RELOAD_PERIOD; the Secret volume is not
+# a subPath, so the kubelet refreshes the files and no restart is needed. With Stakater Reloader installed, the
+# statefulsetAnnotations entry below restarts the pod on renewal instead (a short outage at one replica).
+nameOverride: keycloak          # pod label app.kubernetes.io/name=keycloak (network policy contract)
+fullnameOverride: keycloak      # StatefulSet keycloak, Service keycloak-http (axle-hub keycloak.service.name)
+# small: 1. standard: 2 (Keycloak 26 clusters over the database, jdbc-ping; no extra Service needed).
+# Guardrail: upgrading 26.7.x -> 26.8.x is non-rolling (26.8.0 drops IDENTITY_PROVIDER.ORGANIZATION_ID).
+# updateStrategy: OnDelete prevents Argo CD / Helm from running mixed 26.7.x and 26.8.x pods against
+# the same database. Cutover sequence:
+#   1. Back up PostgreSQL database.
+#   2. kubectl -n platform scale statefulset/keycloak --replicas=0
+#   3. Sync the 26.8.4 pin (this file) and scale statefulset/keycloak back to target replicas (1 or 2).
+#   4. Confirm the axle-hub realm-bootstrap Job attaches kc-admin-api (required on 26.8.2+) to
+#      control-api-directory and control-api-mfa.
+# May be switched back to RollingUpdate once all pods are on 26.8.x.
+replicas: 1
+updateStrategy: OnDelete
+
+image:
+  repository: quay.io/keycloak/keycloak
+  tag: "26.8.4"
+  digest: sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+
+command:
+  - /opt/keycloak/bin/kc.sh
+  - start
+  - --http-port=8080
+
+serviceAccount:
+  create: true
+  name: keycloak
+  automountServiceAccountToken: false
+
+podLabels:
+  axle.dev/component: keycloak
+podSecurityContext:
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  runAsUser: 1000
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+# Serve at the root (/realms/...), health and metrics on the management port 9000 (kept on plain HTTP below).
+http:
+  relativePath: "/"
+proxy:
+  enabled: true
+  mode: xforwarded     # AGC / NGF set X-Forwarded-*; TLS for browsers terminates at the edge
+  http:
+    enabled: true      # 8080 for the edge; 8443 (https) for the in-cluster back-channel
+metrics:
+  enabled: true
+health:
+  enabled: true
+
+# Service keycloak-http: 80 -> 8080 (edge, realm bootstrap, Control API JWKS), 443 -> 8443 (split-horizon clients),
+# 9000 (management).
+service:
+  httpPort: 80
+  httpsPort: 443
+
+database:
+  vendor: postgres
+  hostname: <postgres_fqdn>
+  port: 5432
+  database: keycloak
+  username: keycloak
+  existingSecret: keycloak-db
+  existingSecretKey: password
+
+extraEnv: |
+  - name: KC_HOSTNAME
+    value: https://auth.<domain>
+  # pgJDBC: verify the Flexible Server certificate and its name against the Terraform CA bundle.
+  - name: KC_DB_URL_PROPERTIES
+    value: "?sslmode=verify-full&sslrootcert=/etc/axle/db-ca/ca.crt"
+  - name: KC_PROXY_TRUSTED_ADDRESSES
+    value: <agc_subnet_cidr or aks_pod_cidr>
+  - name: KC_HTTPS_CERTIFICATE_FILE
+    value: /etc/axle/tls/tls.crt
+  - name: KC_HTTPS_CERTIFICATE_KEY_FILE
+    value: /etc/axle/tls/tls.key
+  - name: KC_HTTPS_CERTIFICATES_RELOAD_PERIOD
+    value: 1h
+  # With a certificate configured the management interface would switch to HTTPS; the probes, the realm bootstrap
+  # (KC_MGMT_URL) and the edge health check call it over HTTP.
+  - name: KC_HTTP_MANAGEMENT_SCHEME
+    value: http
+  - name: KC_BOOTSTRAP_ADMIN_USERNAME
+    valueFrom:
+      secretKeyRef:
+        name: keycloak-admin
+        key: username
+  - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: keycloak-admin
+        key: password
+
+extraVolumes: |
+  - name: db-ca
+    configMap:
+      name: keycloak-db-ca
+  - name: tls
+    secret:
+      secretName: keycloak-tls
+extraVolumeMounts: |
+  - name: db-ca
+    mountPath: /etc/axle/db-ca
+    readOnly: true
+  - name: tls
+    mountPath: /etc/axle/tls
+    readOnly: true
+
+# Optional, only with Stakater Reloader in the cluster:
+# statefulsetAnnotations:
+#   secret.reloader.stakater.com/reload: keycloak-tls
+
+# small; standard: requests cpu 1, memory 1536Mi, limits cpu 2, memory 2Gi.
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: "1"
+    memory: 1536Mi
+
+# Hub admin surface on the shared edge (axle-platform edge.*). The route lives in the Gateway's namespace, so it keeps
+# sectionName https on agc and ngf (it never binds :80).
+httpRoute:
+  enabled: true
+  servicePort: 80
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: axle-edge
+      namespace: platform
+      sectionName: https
+  hostnames:
+    - auth.<domain>
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /

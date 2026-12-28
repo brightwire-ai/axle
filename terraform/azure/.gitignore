@@ -1,0 +1,2 @@
+# Modules carry no lock files; env roots commit theirs.
+modules/**/.terraform.lock.hcl

@@ -1,0 +1,110 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- $ns := include "module.namespace" . }}
+{{- $webPort := ternary .Values.oauth2Proxy.port .Values.twenty.port .Values.sso.enabled }}
+# Front door (oauth2-proxy when SSO is on): the edge routes here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: twenty
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: twenty
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "module.selector" (dict "root" . "component" "twenty") | nindent 4 }}
+  ports:
+    - name: web
+      port: {{ $webPort }}
+      targetPort: {{ $webPort }}
+      protocol: TCP
+---
+# Unproxied API for the agent tool surface (mcp-crm) and the verify hook.
+apiVersion: v1
+kind: Service
+metadata:
+  name: twenty-api
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: twenty
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "module.selector" (dict "root" . "component" "twenty") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.twenty.port }}
+      targetPort: http
+      protocol: TCP
+---
+# Cache Service. The name stays twenty-redis; the pod runs Valkey on the Redis port.
+apiVersion: v1
+kind: Service
+metadata:
+  name: twenty-redis
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: twenty-redis
+  annotations:
+    {{- include "module.wave" "-1" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "module.selector" (dict "root" . "component" "twenty-redis") | nindent 4 }}
+  ports:
+    - name: redis
+      port: {{ .Values.redis.port }}
+      targetPort: redis
+      protocol: TCP
+{{- if and (eq $state "active") (include "module.hostname" .) }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: twenty
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: twenty
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ .Values.edge.gateway.name }}
+      namespace: {{ .Values.edge.gateway.namespace }}
+      {{- with include "axle.edge.sectionName" (dict "root" . "sectionName" .Values.edge.gateway.sectionName "namespace" $ns "gatewayNamespace" .Values.edge.gateway.namespace) }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ include "module.hostname" . | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: twenty
+          port: {{ $webPort }}
+          weight: 1
+{{- with include "axle.edge.healthCheckPolicy" (dict "root" . "name" "twenty" "namespace" $ns "service" "twenty"
+  "port" $webPort "path" (ternary "/ping" "/healthz" .Values.sso.enabled)
+  "labels" (printf "%s\naxle.dev/component: %s" (include "module.labels" .) "twenty") "annotations" (include "module.wave" "5")
+  "checkIntervalSec" 15 "timeoutSec" 5 "healthyThreshold" 1 "unhealthyThreshold" 3) }}
+---
+# GKE Gateway health check on the proxy's /ping (a probe on / would see 302).
+{{ . }}
+{{- end }}
+{{- end }}
+{{- end }}

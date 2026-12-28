@@ -1,0 +1,77 @@
+{{- if and .Values.migrate.enabled (eq (include "module.state" .) "active") }}
+{{- $full := include "module.fullname" . }}
+{{- $tw := .Values.twenty }}
+# M5 step 2: schema migration with the new image, once, before the rollout (Sync
+# hook, wave -1). Runs migrations/migrate.sh instead of the image entrypoint: the
+# same sequence (database:init:prod on an empty database, command:prod upgrade
+# between cache flushes) but every failure fails the sync, a database migrated by
+# a newer Twenty than this image is refused, and the upgrade log must end "Up to
+# date". See migrations/migrate.md.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-migrate
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: migrate
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        {{- include "module.hookLabels" . | nindent 8 }}
+        axle.dev/component: hook
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $full }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "module.podSecurityContext" . | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          # `command` replaces the image entrypoint (which would migrate on its own and
+          # swallow errors); the image ships sh, psql, yarn and APP_VERSION.
+          command: [sh, /scripts/migrate.sh]
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" $tw.readOnlyRootFilesystem) | nindent 12 }}
+          env:
+            {{- include "twenty.appEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.hooks.resources | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            # Schema work only: the storage path exists for the boot, the ReadWriteOnce PVC is
+            # not mounted (a hook on another node than the server would wait forever on the
+            # Multi-Attach error; canary, 2026-09-21).
+            - name: storage
+              mountPath: {{ $tw.storage.mountPath }}
+            - name: tmp
+              mountPath: /tmp
+            {{- with include "module.dbCaVolumeMount" . }}{{ . | nindent 12 }}{{- end }}
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ $full }}-hooks
+            defaultMode: 0555
+        - name: storage
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi
+        {{- with include "module.dbCaVolume" . }}{{ . | nindent 8 }}{{- end }}
+{{- end }}

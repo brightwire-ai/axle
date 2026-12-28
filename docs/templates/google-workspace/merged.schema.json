@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brightwire.ai/axle/google-workspace-merged.schema.json",
+  "title": "Axle Google Workspace merged grant manifest",
+  "description": "manifest.json inside the Pulse grant pack, and the file check_google_workspace.py reads. The Control API builds it by overlaying the fleet manifest (manifest.schema.json) with the grant record (grant.schema.json). It is not committed. secretVersion is the Secret Manager version the Control API read. The example is the placeholder spoke example-spoke.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "spoke", "baseline", "secret", "capabilities", "domain", "customerId", "mailbox", "drive", "gmail", "driveTargets", "mailboxes", "exceptions", "unknowns"],
+  "properties": {
+    "version": { "const": 1 },
+    "spoke": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
+    "baseline": { "const": 1 },
+    "secret": { "type": "string", "pattern": "^int--workspace-grant--[a-z][a-z0-9-]{0,62}--CONFIG$" },
+    "secretVersion": { "type": "string", "pattern": "^[0-9]{1,12}$" },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["driveWrite", "gmailCompose", "gmailRead", "calendarRead"],
+      "properties": {
+        "driveWrite": { "type": "boolean" },
+        "gmailCompose": { "type": "boolean" },
+        "gmailRead": { "type": "boolean" },
+        "calendarRead": { "type": "boolean" }
+      }
+    },
+    "domain": {
+      "oneOf": [
+        { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" },
+        { "const": "TODO" }
+      ]
+    },
+    "customerId": {
+      "oneOf": [
+        { "type": "string", "pattern": "^C[0-9a-z]{4,30}$" },
+        { "const": "TODO" }
+      ]
+    },
+    "mailbox": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["address"],
+          "properties": {
+            "address": {
+              "oneOf": [
+                { "type": "string", "pattern": "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$" },
+                { "const": "TODO" }
+              ]
+            },
+            "displayName": {
+              "oneOf": [
+                { "type": "string", "minLength": 1, "maxLength": 120 },
+                { "const": "TODO" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "drive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serviceAccountEmail", "oauthClientId", "delegation"],
+      "properties": {
+        "serviceAccountEmail": {
+          "oneOf": [
+            { "type": "string", "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$" },
+            { "const": "TODO" }
+          ]
+        },
+        "oauthClientId": {
+          "oneOf": [
+            { "type": "string", "pattern": "^[0-9]{12,30}$" },
+            { "const": "TODO" }
+          ]
+        },
+        "delegation": { "enum": ["none", "subject"] },
+        "subject": {
+          "oneOf": [
+            { "type": "string", "pattern": "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$" },
+            { "const": "TODO" }
+          ]
+        }
+      }
+    },
+    "gmail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serviceAccountEmail", "oauthClientId", "delegatedSubject"],
+      "properties": {
+        "serviceAccountEmail": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$" },
+            { "const": "TODO" }
+          ]
+        },
+        "oauthClientId": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "pattern": "^[0-9]{12,30}$" },
+            { "const": "TODO" }
+          ]
+        },
+        "delegatedSubject": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "pattern": "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$" },
+            { "const": "TODO" }
+          ]
+        }
+      }
+    },
+    "driveTargets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "id", "role"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "kind": { "enum": ["shared-drive", "folder"] },
+          "id": {
+            "oneOf": [
+              { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,128}$" },
+              { "const": "TODO" }
+            ]
+          },
+          "role": { "enum": ["reader", "commenter", "writer"] }
+        }
+      }
+    },
+    "mailboxes": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "type": "string", "pattern": "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$" },
+          { "const": "TODO" }
+        ]
+      }
+    },
+    "exceptions": { "type": "array" },
+    "unknowns": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9.]{0,80}$" }
+    }
+  },
+  "examples": [
+    {
+      "version": 1,
+      "spoke": "example-spoke",
+      "baseline": 1,
+      "secret": "int--workspace-grant--example-spoke--CONFIG",
+      "secretVersion": "1",
+      "capabilities": { "driveWrite": true, "gmailCompose": false, "gmailRead": false, "calendarRead": false },
+      "domain": "example.test",
+      "customerId": "C01234567",
+      "mailbox": null,
+      "drive": {
+        "serviceAccountEmail": "gdrive-example-spoke@example-project.iam.gserviceaccount.com",
+        "oauthClientId": "123456789012345678901",
+        "delegation": "none"
+      },
+      "gmail": { "serviceAccountEmail": null, "oauthClientId": null, "delegatedSubject": null },
+      "driveTargets": [
+        { "name": "Projects", "kind": "folder", "id": "0ABCDEFGHIJKLmnop", "role": "writer" }
+      ],
+      "mailboxes": [],
+      "exceptions": [],
+      "unknowns": []
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "card": "C03.1",
+  "status": "scoped",
+  "owner_type": "runner",
+  "risk_class": "R3",
+  "tier": "premium",
+  "estimate_usd": 10,
+  "cap_usd": 5,
+  "parent": "EPIC",
+  "fix_cycle": -1,
+  "board_home": "somewhere"
+}

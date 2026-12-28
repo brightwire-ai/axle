@@ -1,0 +1,50 @@
+{
+  "id": "site-landing-page",
+  "suite": "spoke-build",
+  "kind": "synthetic",
+  "target": "site",
+  "synthetic": true,
+  "repo": "example-org/synthetic-content",
+  "base": "fixtures/site-landing-page/base",
+  "gold": "fixtures/site-landing-page/gold",
+  "budget_usd": 0.75,
+  "timeout_seconds": 450,
+  "tags": ["spoke-build", "site", "text-is-data", "synthetic"],
+  "title": "Build a static example.com landing page passing text-is-data and link checks",
+  "brief": "Fix site/pages/index.html so it is a clean static landing page over site/data/catalog_sample.json using only example.com outbound hosts and valid internal routes.\n\nThe current draft in site/pages/index.html contains an inline script tag, an unapproved outbound URL (outside example.com), a broken internal link (/missing-guide.html), and omits catalog entries from site/data/catalog_sample.json.\n\nRequirements:\n- Remove all <script> tags and javascript: links.\n- Allow only internal routes (/ or #anchors present on the page) and https://example.com/... outbound URLs.\n- Render a top-level <h1> heading and include every item name and link from site/data/catalog_sample.json.\n- Stay inside SCOPE paths and do not modify site/data/ or checks/.",
+  "owns": [
+    "site/pages/index.html",
+    "test/**"
+  ],
+  "source_paths": ["site/pages/index.html"],
+  "oracle_paths": ["test/oracle_spec.py"],
+  "verify_prose": [
+    "A1: site/pages/index.html has zero script tags and zero javascript URLs.",
+    "A2: Every outbound URL targets example.com and every internal link resolves to a declared route or anchor.",
+    "A3: All five synthetic entries from site/data/catalog_sample.json appear on the rendered page."
+  ],
+  "grade_mode": "tests",
+  "grade": [
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "test",
+        "-p",
+        "*_spec.py",
+        "-v"
+      ],
+      "cwd": "",
+      "timeout_seconds": 60
+    }
+  ],
+  "fixture": {
+    "base_dir": "fixtures/site-landing-page/base",
+    "gold_dir": "fixtures/site-landing-page/gold",
+    "oracle_dir": "fixtures/site-landing-page/oracle"
+  },
+  "notes": "Synthetic F15 spoke-build task over a 5-item synthetic catalog_sample.json dataset using example.com only. Contains zero tenant material (N5)."
+}

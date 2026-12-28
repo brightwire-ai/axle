@@ -1,0 +1,704 @@
+{
+  "schema": "pulse.dashboard.v2",
+  "id": "project-command",
+  "section": "ops",
+  "title": "Project command",
+  "visibility": "shared",
+  "createdAt": "2026-10-06T00:00:00Z",
+  "updatedAt": "2026-10-06T00:00:00Z",
+  "eyebrow": "Axle hub · project boards",
+  "summary": "Every project and workflow board across the fleet, by board name and counts only: where the cards sit, what waits on a human and for how long, what stalled, and how spend compares with each EPIC's estimate and cap. Rows come from the deterministic sweep through the Control API, copied hourly into the `fleet-projects` dataset. Card titles and comments never leave the tenant boards.",
+  "asOf": {
+    "dataSource": {
+      "ref": "fleet-projects",
+      "query": {
+        "select": [
+          {
+            "col": "snapshot_at",
+            "agg": "max",
+            "as": "as_of"
+          }
+        ]
+      }
+    },
+    "field": "as_of",
+    "label": "Snapshot"
+  },
+  "theme": {
+    "width": "wide",
+    "density": "comfortable"
+  },
+  "blocks": [
+    {
+      "id": "glance",
+      "type": "kpis",
+      "title": "Across all boards",
+      "tiles": [
+        {
+          "id": "boards",
+          "label": "Boards",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "*",
+                  "agg": "count",
+                  "as": "n"
+                }
+              ]
+            }
+          },
+          "field": "n"
+        },
+        {
+          "id": "cards",
+          "label": "Work cards",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "cards",
+                  "agg": "sum",
+                  "as": "v"
+                }
+              ]
+            }
+          },
+          "field": "v"
+        },
+        {
+          "id": "waiting",
+          "label": "Waiting on a human",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "waiting_on_human",
+                  "agg": "sum",
+                  "as": "v"
+                }
+              ]
+            }
+          },
+          "field": "v",
+          "sense": "up-bad"
+        },
+        {
+          "id": "oldest",
+          "label": "Oldest wait",
+          "format": "number",
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "oldest_waiting_hours",
+                  "agg": "max",
+                  "as": "v"
+                }
+              ]
+            }
+          },
+          "field": "v",
+          "unit": "h",
+          "sense": "up-bad"
+        },
+        {
+          "id": "stalled",
+          "label": "Stalled cards",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "stalled",
+                  "agg": "sum",
+                  "as": "v"
+                }
+              ]
+            }
+          },
+          "field": "v",
+          "sense": "up-bad"
+        },
+        {
+          "id": "findings",
+          "label": "Open sweep findings",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "findings",
+                  "agg": "sum",
+                  "as": "v"
+                }
+              ]
+            }
+          },
+          "field": "v",
+          "sense": "up-bad"
+        },
+        {
+          "id": "runners",
+          "label": "Runners in flight",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "runners_in_flight",
+                  "agg": "sum",
+                  "as": "v"
+                }
+              ]
+            }
+          },
+          "field": "v"
+        },
+        {
+          "id": "over-cap",
+          "label": "Boards over cap",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "*",
+                  "agg": "count",
+                  "as": "n"
+                }
+              ],
+              "where": [
+                {
+                  "col": "over_cap",
+                  "op": "=",
+                  "value": true
+                }
+              ]
+            }
+          },
+          "field": "n",
+          "sense": "up-bad"
+        }
+      ]
+    },
+    {
+      "id": "flow",
+      "type": "section",
+      "title": "Where the work sits",
+      "subtitle": "Cards by list role per tenant, all boards summed",
+      "blocks": [
+        {
+          "id": "lists-by-tenant",
+          "type": "chart",
+          "title": "Cards by list, per tenant",
+          "chart": {
+            "kind": "bar",
+            "x": "tenant",
+            "y": "cards",
+            "series": "list",
+            "stack": true,
+            "orient": "horizontal",
+            "format": "integer",
+            "seriesOrder": [
+              "Backlog",
+              "In progress",
+              "QA",
+              "Question",
+              "Blockers",
+              "Human review",
+              "Done",
+              "Other lists"
+            ]
+          },
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "tenant"
+                },
+                {
+                  "col": "cards_backlog",
+                  "agg": "sum",
+                  "as": "cards_backlog"
+                },
+                {
+                  "col": "cards_in_progress",
+                  "agg": "sum",
+                  "as": "cards_in_progress"
+                },
+                {
+                  "col": "cards_qa",
+                  "agg": "sum",
+                  "as": "cards_qa"
+                },
+                {
+                  "col": "cards_question",
+                  "agg": "sum",
+                  "as": "cards_question"
+                },
+                {
+                  "col": "cards_blockers",
+                  "agg": "sum",
+                  "as": "cards_blockers"
+                },
+                {
+                  "col": "cards_human_review",
+                  "agg": "sum",
+                  "as": "cards_human_review"
+                },
+                {
+                  "col": "cards_done",
+                  "agg": "sum",
+                  "as": "cards_done"
+                },
+                {
+                  "col": "cards_other",
+                  "agg": "sum",
+                  "as": "cards_other"
+                }
+              ],
+              "groupBy": [
+                "tenant"
+              ],
+              "orderBy": [
+                {
+                  "col": "tenant",
+                  "dir": "asc"
+                }
+              ]
+            }
+          },
+          "transform": {
+            "fold": {
+              "columns": [
+                "cards_backlog",
+                "cards_in_progress",
+                "cards_qa",
+                "cards_question",
+                "cards_blockers",
+                "cards_human_review",
+                "cards_done",
+                "cards_other"
+              ],
+              "as": [
+                "list",
+                "cards"
+              ],
+              "labels": {
+                "cards_backlog": "Backlog",
+                "cards_in_progress": "In progress",
+                "cards_qa": "QA",
+                "cards_question": "Question",
+                "cards_blockers": "Blockers",
+                "cards_human_review": "Human review",
+                "cards_done": "Done",
+                "cards_other": "Other lists"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "human",
+      "type": "section",
+      "title": "Waiting on a human",
+      "subtitle": "Boards with cards at a human gate, longest wait first",
+      "blocks": [
+        {
+          "id": "waiting-table",
+          "type": "table",
+          "title": "Human gates",
+          "columns": [
+            {
+              "field": "tenant",
+              "label": "Tenant"
+            },
+            {
+              "field": "board_name",
+              "label": "Board"
+            },
+            {
+              "field": "waiting_on_human",
+              "label": "Waiting",
+              "format": "integer"
+            },
+            {
+              "field": "oldest_waiting_hours",
+              "label": "Oldest, hours",
+              "format": "number"
+            },
+            {
+              "field": "cards_human_review",
+              "label": "Human review",
+              "format": "integer"
+            },
+            {
+              "field": "cards_question",
+              "label": "Question",
+              "format": "integer"
+            },
+            {
+              "field": "cards_blockers",
+              "label": "Blockers",
+              "format": "integer"
+            }
+          ],
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "tenant"
+                },
+                {
+                  "col": "board_name"
+                },
+                {
+                  "col": "waiting_on_human"
+                },
+                {
+                  "col": "oldest_waiting_hours"
+                },
+                {
+                  "col": "cards_human_review"
+                },
+                {
+                  "col": "cards_question"
+                },
+                {
+                  "col": "cards_blockers"
+                }
+              ],
+              "where": [
+                {
+                  "col": "waiting_on_human",
+                  "op": ">",
+                  "value": 0
+                }
+              ],
+              "orderBy": [
+                {
+                  "col": "oldest_waiting_hours",
+                  "dir": "desc"
+                }
+              ]
+            }
+          },
+          "emptyMessage": "Nothing waits on a human."
+        }
+      ]
+    },
+    {
+      "id": "health",
+      "type": "section",
+      "title": "Stalls and findings",
+      "subtitle": "Sweep results per tenant",
+      "blocks": [
+        {
+          "id": "stalls-by-tenant",
+          "type": "chart",
+          "title": "Stalled cards and open findings, per tenant",
+          "chart": {
+            "kind": "bar",
+            "x": "tenant",
+            "y": "count",
+            "series": "measure",
+            "orient": "horizontal",
+            "format": "integer",
+            "seriesOrder": [
+              "Stalled cards",
+              "Open findings"
+            ]
+          },
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "tenant"
+                },
+                {
+                  "col": "stalled",
+                  "agg": "sum",
+                  "as": "stalled"
+                },
+                {
+                  "col": "findings",
+                  "agg": "sum",
+                  "as": "findings"
+                }
+              ],
+              "groupBy": [
+                "tenant"
+              ],
+              "orderBy": [
+                {
+                  "col": "tenant",
+                  "dir": "asc"
+                }
+              ]
+            }
+          },
+          "transform": {
+            "fold": {
+              "columns": [
+                "stalled",
+                "findings"
+              ],
+              "as": [
+                "measure",
+                "count"
+              ],
+              "labels": {
+                "stalled": "Stalled cards",
+                "findings": "Open findings"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "money",
+      "type": "section",
+      "title": "Spend against plan",
+      "subtitle": "EPIC estimate and cap against tenant spend since the EPIC started",
+      "blocks": [
+        {
+          "id": "plan-table",
+          "type": "table",
+          "title": "Boards with an estimate",
+          "columns": [
+            {
+              "field": "tenant",
+              "label": "Tenant"
+            },
+            {
+              "field": "board_name",
+              "label": "Board"
+            },
+            {
+              "field": "phase",
+              "label": "Phase"
+            },
+            {
+              "field": "status",
+              "label": "Status"
+            },
+            {
+              "field": "estimate_usd",
+              "label": "Estimate",
+              "format": "usd"
+            },
+            {
+              "field": "cap_usd",
+              "label": "Cap",
+              "format": "usd"
+            },
+            {
+              "field": "window_spend_usd",
+              "label": "Spend so far",
+              "format": "usd"
+            },
+            {
+              "field": "over_estimate",
+              "label": "Over estimate"
+            },
+            {
+              "field": "over_cap",
+              "label": "Over cap"
+            }
+          ],
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "tenant"
+                },
+                {
+                  "col": "board_name"
+                },
+                {
+                  "col": "phase"
+                },
+                {
+                  "col": "status"
+                },
+                {
+                  "col": "estimate_usd"
+                },
+                {
+                  "col": "cap_usd"
+                },
+                {
+                  "col": "window_spend_usd"
+                },
+                {
+                  "col": "over_estimate"
+                },
+                {
+                  "col": "over_cap"
+                }
+              ],
+              "where": [
+                {
+                  "col": "estimate_usd",
+                  "op": ">",
+                  "value": 0
+                }
+              ],
+              "orderBy": [
+                {
+                  "col": "window_spend_usd",
+                  "dir": "desc"
+                }
+              ]
+            }
+          },
+          "emptyMessage": "No board carries an estimate.",
+          "note": "Over cap stops dispatch on the board until a human raises the cap or closes the work."
+        }
+      ]
+    },
+    {
+      "id": "all",
+      "type": "section",
+      "title": "All boards",
+      "subtitle": "One row per tenant and board",
+      "blocks": [
+        {
+          "id": "board-table",
+          "type": "table",
+          "title": "Boards",
+          "columns": [
+            {
+              "field": "tenant",
+              "label": "Tenant"
+            },
+            {
+              "field": "board_name",
+              "label": "Board"
+            },
+            {
+              "field": "profile",
+              "label": "Profile"
+            },
+            {
+              "field": "phase",
+              "label": "Phase"
+            },
+            {
+              "field": "status",
+              "label": "Status"
+            },
+            {
+              "field": "cards",
+              "label": "Cards",
+              "format": "integer"
+            },
+            {
+              "field": "cards_in_progress",
+              "label": "In progress",
+              "format": "integer"
+            },
+            {
+              "field": "cards_done",
+              "label": "Done",
+              "format": "integer"
+            },
+            {
+              "field": "stalled",
+              "label": "Stalled",
+              "format": "integer"
+            },
+            {
+              "field": "findings",
+              "label": "Findings",
+              "format": "integer"
+            },
+            {
+              "field": "runners_in_flight",
+              "label": "Runners",
+              "format": "integer"
+            },
+            {
+              "field": "swept_at",
+              "label": "Swept",
+              "format": "datetime"
+            }
+          ],
+          "dataSource": {
+            "ref": "fleet-projects",
+            "query": {
+              "select": [
+                {
+                  "col": "tenant"
+                },
+                {
+                  "col": "board_name"
+                },
+                {
+                  "col": "profile"
+                },
+                {
+                  "col": "phase"
+                },
+                {
+                  "col": "status"
+                },
+                {
+                  "col": "cards"
+                },
+                {
+                  "col": "cards_in_progress"
+                },
+                {
+                  "col": "cards_done"
+                },
+                {
+                  "col": "stalled"
+                },
+                {
+                  "col": "findings"
+                },
+                {
+                  "col": "runners_in_flight"
+                },
+                {
+                  "col": "swept_at"
+                }
+              ],
+              "orderBy": [
+                {
+                  "col": "tenant",
+                  "dir": "asc"
+                },
+                {
+                  "col": "board_name",
+                  "dir": "asc"
+                }
+              ]
+            }
+          },
+          "emptyMessage": "No swept boards in this snapshot."
+        }
+      ]
+    }
+  ],
+  "footer": "**Sources:** the deterministic sweep's read model per tenant board via the Control API fleet projects read model, copied hourly into the `fleet-projects` dataset. Board names and counts only; card text stays on the tenant boards. Replaces the legacy project-command view."
+}

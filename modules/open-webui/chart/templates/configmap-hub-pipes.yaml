@@ -1,0 +1,32 @@
+{{- include "module.hubPipesValidate" . }}
+{{- $mode := include "module.hubPipesMode" . }}
+{{- if and $mode (ne (include "module.state" .) "uninstall") }}
+# Non-hook ConfigMap carrying the Hub Chat Pipe sources, in-cluster reconciler,
+# and rendered configuration. Because it is a regular synced object (wave -9),
+# any change to hub.pipes.* or a bundled Pipe file marks the Argo CD Application
+# OutOfSync and triggers the PostSync hub-pipes Job automatically. In report
+# mode (hub.pipes.enabled=false) it carries only what the read-only drift
+# report needs: the reconciler, the bundled hub_admin_assistant Pipe, and a
+# report-only pipes-config.json.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "module.fullname" . }}-hub-pipes
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hub-pipes
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  pipes-config.json: |
+    {{- include "module.hubPipesConfigJson" . | nindent 4 }}
+  reconcile_pipes.py: |
+    {{- .Files.Get "files/reconcile_pipes.py" | nindent 4 }}
+  hub_admin_assistant.py: |
+    {{- .Files.Get "files/hub_admin_assistant.py" | nindent 4 }}
+  {{- if eq $mode "reconcile" }}
+  hub_agents.py: |
+    {{- .Files.Get "files/hub_agents.py" | nindent 4 }}
+  {{- end }}
+{{- end }}

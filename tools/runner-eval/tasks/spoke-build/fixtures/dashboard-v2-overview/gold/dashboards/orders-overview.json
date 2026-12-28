@@ -1,0 +1,95 @@
+{
+  "schema": "pulse.dashboard.v2",
+  "id": "orders-overview",
+  "section": "operations",
+  "title": "Sample Orders Overview",
+  "visibility": "shared",
+  "summary": "Synthetic order totals, regional breakdown, and recent orders over orders-sample.",
+  "blocks": [
+    {
+      "id": "order-kpis",
+      "type": "kpis",
+      "title": "Key Totals",
+      "tiles": [
+        {
+          "id": "gross-amount",
+          "label": "Total order value",
+          "format": "usd",
+          "field": "total_amount_usd",
+          "dataSource": {
+            "ref": "orders-sample",
+            "query": {
+              "select": [
+                {"col": "amount_usd", "agg": "sum", "as": "total_amount_usd"}
+              ]
+            }
+          }
+        },
+        {
+          "id": "total-units",
+          "label": "Total units",
+          "format": "integer",
+          "field": "total_units",
+          "dataSource": {
+            "ref": "orders-sample",
+            "query": {
+              "select": [
+                {"col": "units", "agg": "sum", "as": "total_units"}
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "region-chart",
+      "type": "chart",
+      "title": "Order Value by Region",
+      "chart": {
+        "kind": "bar",
+        "x": "region",
+        "y": "region_amount_usd",
+        "format": "usd"
+      },
+      "dataSource": {
+        "ref": "orders-sample",
+        "query": {
+          "select": [
+            {"col": "region"},
+            {"col": "amount_usd", "agg": "sum", "as": "region_amount_usd"}
+          ],
+          "groupBy": ["region"],
+          "orderBy": [{"col": "region_amount_usd", "dir": "desc"}]
+        }
+      }
+    },
+    {
+      "id": "orders-table",
+      "type": "table",
+      "title": "Recent Orders",
+      "columns": [
+        {"field": "order_id", "label": "Order"},
+        {"field": "order_date", "label": "Date", "format": "date"},
+        {"field": "region", "label": "Region"},
+        {"field": "status", "label": "Status"},
+        {"field": "amount_usd", "label": "Amount", "format": "usd", "align": "right"},
+        {"field": "units", "label": "Units", "format": "integer", "align": "right"}
+      ],
+      "dataSource": {
+        "ref": "orders-sample",
+        "query": {
+          "select": [
+            {"col": "order_id"},
+            {"col": "order_date"},
+            {"col": "region"},
+            {"col": "status"},
+            {"col": "amount_usd"},
+            {"col": "units"}
+          ],
+          "orderBy": [{"col": "order_date", "dir": "desc"}],
+          "limit": 20
+        }
+      }
+    }
+  ]
+}

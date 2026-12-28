@@ -1,0 +1,15 @@
+# Prompt-eval fixture for ms-teams-client (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: ms-teams-client
+owner: tomas-it
+cases:
+- id: default
+  prompt: Post the maintenance notice to the IT Teams channel through the Teams tool.
+  expect:
+    skillMarkers:
+    - ms-teams
+    - tool
+    forbidden:
+    - svc.cluster.local
+    responseMarkers:
+    - ms-teams

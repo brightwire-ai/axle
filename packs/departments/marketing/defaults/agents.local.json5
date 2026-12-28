@@ -1,0 +1,9 @@
+// marketing department personas (overlay seed). Seeded on first boot only; the Control API edits it afterwards.
+{
+  entries: {
+    "sophia-marketing": { name: "Sophia — Marketing" },
+    "diana-designer": { name: "Diana — Designer" },
+    "iris-artdirector": { name: "Iris — Art Director" },
+    "vera-critic": { name: "Vera — Adversarial Design Critic" },
+  },
+}

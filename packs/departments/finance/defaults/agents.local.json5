@@ -1,0 +1,6 @@
+// finance department personas (overlay seed). Seeded on first boot only; the Control API edits it afterwards.
+{
+  entries: {
+    "francisco-finance": { name: "Francisco — Finance" },
+  },
+}

@@ -1,0 +1,380 @@
+# Dev-chart publish (docs/runbooks/chart-publishing.md).
+#
+# Same version scheme as ci/push-dev.sh: one 0.0.0-dev.<UTC YYYYMMDDhhmmss> for every chart in the run.
+# No fleet pin PR (FLEET_DIR is unset). The job summary lists chart, version, and digest after a successful push.
+# A dev version is not live until a fleet repo PR pins it.
+#
+# Push to main publishes the charts whose directories changed (github.event.before..github.sha).
+# A change to this file or to shared chart tooling, or a before SHA of all zeros, publishes every chart.
+# workflow_dispatch still takes `charts` (default all): charts/<name>, module-<name>, or all.
+#
+# Credentials are the image publisher already used by build-images.yml:
+#   AXLE_PUBLISH_ENABLED, AXLE_REGISTRY, AXLE_WIF_PROVIDER, AXLE_PUBLISHER_SA.
+# attribute.image_publisher allows this file at refs/heads/main (job_workflow_ref + ref). It does not
+# look at event_name, so a push to main matches the same way workflow_dispatch on main does.
+# Chart registry: AXLE_CHARTS_REGISTRY (<host>/<path>, any OCI registry) when set; otherwise the sibling of
+# AXLE_REGISTRY, which must then end in /axle-images (charts go to .../axle-charts, never to the image repository).
+#
+# Distribution registry (plan unit A6, PRD D4), every step and job below gated on AXLE_DIST_REGISTRY
+# (e.g. ghcr.io/<org>/axle; empty = off): each pushed chart is cosign-signed by digest with AXLE_COSIGN_KEY,
+# copied by digest to <dist>/charts/<chart>:<version> and signed there too; the release job then merges the charts
+# into the release manifest <dist>/releases:<version> (schemas/release-manifest.v1.json).
+# merge_group is listed so a merge queue can report the check. The publish job does not run for it:
+# a merge group ref is not refs/heads/main, and nothing in this workflow may push a chart from that event.
+# pull_request is listed the same way: the publish job is skipped for every pull request (a pull
+# request ref is not refs/heads/main either), so the check reports skipped instead of pending, and
+# draft pull requests (opened before ready_for_review) skip with the rest of the suite.
+name: publish-charts
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "charts/**"
+      - "modules/*/chart/**"
+      - "ci/push-dev.sh"
+      - "ci/chart_publish_plan.py"
+      - ".github/workflows/publish-charts.yml"
+  # No path filter: a filtered workflow does not start and a required check stays pending.
+  # ready_for_review is not one of the default activity types.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # No path filter. The publish job is skipped for this event; it must not push a chart.
+  # checks_requested only. A skipped publish job still reports the check name.
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      charts:
+        description: "Chart names (charts/<name> or module-<name>), space-separated, or all"
+        required: true
+        default: all
+        type: string
+
+permissions:
+  contents: read
+
+# Queue overlapping publishes. Do not cancel an in-progress publish: a push or workflow_dispatch
+# run joins the shared group publish-charts with cancel-in-progress: false, so an in-progress
+# publish is never cancelled and a second publish waits for it. pull_request and merge_group runs
+# never publish; they get their own group per pull request (else the ref) and cancel only their
+# own superseded runs, so a merge-queue check never queues behind a publish.
+concurrency:
+  group: publish-charts${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && format('-pr-{0}', github.event.pull_request.number || github.ref) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+
+jobs:
+  publish:
+    # Never publish from a merge group or a pull request: neither ref is refs/heads/main.
+    # Pull requests report this check skipped (draft or not; workflow_dispatch and push run).
+    if: github.event_name != 'merge_group' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # push selection diffs github.event.before against github.sha; depth 1 does not have before.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: install chart-test tools
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin kubeconform
+          pip install --quiet --disable-pip-version-check "pyyaml>=6,<7" "jsonschema>=4,<5"
+          helm version --short
+          kubeconform -v
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          CHARTS_INPUT: ${{ inputs.charts }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          AXLE_REGISTRY: ${{ vars.AXLE_REGISTRY }}
+          AXLE_CHARTS_REGISTRY: ${{ vars.AXLE_CHARTS_REGISTRY }}
+          AXLE_PUBLISH_ENABLED: ${{ vars.AXLE_PUBLISH_ENABLED }}
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::chart publish runs on main only"; exit 1; }
+          [ "$AXLE_PUBLISH_ENABLED" = true ] || { echo "::error::AXLE_PUBLISH_ENABLED is not true"; exit 1; }
+          # Not `A && B || C`: a failure in the second diff must not be read as success of the first (SC2015).
+          if ! git diff --quiet || ! git diff --cached --quiet; then
+            echo "::error::refusing to publish from a dirty tree"
+            exit 1
+          fi
+          case "$EVENT" in
+            workflow_dispatch)
+              line=$(python3 ci/chart_publish_plan.py --event workflow_dispatch --charts "$CHARTS_INPUT")
+              ;;
+            push)
+              line=$(python3 ci/chart_publish_plan.py --event push --before "$BEFORE" --after "$AFTER")
+              ;;
+            *)
+              echo "::error::unsupported event: $EVENT"
+              exit 1
+              ;;
+          esac
+          charts=()
+          if [ -n "$line" ]; then
+            # Intentional word-split: the planner prints a space-separated list of chart names.
+            read -r -a charts <<< "$line"
+          fi
+          for c in "${charts[@]}"; do
+            [[ "$c" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "::error::bad chart name: $c"; exit 1; }
+          done
+          if [ "${#charts[@]}" -eq 0 ]; then
+            echo "charts=" >> "$GITHUB_OUTPUT"
+            echo "no chart directory changed; nothing to publish"
+            exit 0
+          fi
+          reg="${AXLE_REGISTRY%/}"
+          if [ -n "$AXLE_CHARTS_REGISTRY" ]; then
+            charts_reg="${AXLE_CHARTS_REGISTRY%/}"
+            [[ "$charts_reg" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]] || { echo "::error::AXLE_CHARTS_REGISTRY must be <host>/<path> without a scheme (got $charts_reg)"; exit 1; }
+            [ "$charts_reg" != "$reg" ] || { echo "::error::AXLE_CHARTS_REGISTRY must not be the image repository"; exit 1; }
+          else
+            case "$reg" in
+              */axle-images) charts_reg="${reg%/axle-images}/axle-charts" ;;
+              *) echo "::error::AXLE_REGISTRY must be the axle-images repository (got ${reg:-empty}) unless AXLE_CHARTS_REGISTRY is set; charts are not pushed there"; exit 1 ;;
+            esac
+          fi
+          version="0.0.0-dev.$(date -u +%Y%m%d%H%M%S)"
+          {
+            echo "version=$version"
+            echo "registry=$charts_reg"
+            echo "charts=${charts[*]}"
+          } >> "$GITHUB_OUTPUT"
+          echo "selected ${charts[*]} as $version -> oci://$charts_reg"
+      - name: nothing to publish
+        if: steps.plan.outputs.charts == ''
+        run: |
+          {
+            echo "## Published charts"
+            echo
+            echo "No chart directory changed."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - id: auth
+        if: steps.plan.outputs.charts != ''
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.AXLE_WIF_PROVIDER }}
+          service_account: ${{ vars.AXLE_PUBLISHER_SA }}
+          token_format: access_token
+      - name: package and push
+        if: steps.plan.outputs.charts != ''
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          CHARTS_REGISTRY: ${{ steps.plan.outputs.registry }}
+          CHARTS: ${{ steps.plan.outputs.charts }}
+          TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          read -r -a charts <<< "$CHARTS"
+          host="${CHARTS_REGISTRY%%/*}"
+          printf '%s\n' "$TOKEN" | helm registry login -u oauth2accesstoken --password-stdin "$host" >/dev/null
+          # checkout is detached, so push-dev's "branch must be main" check would refuse a clean main SHA.
+          # The plan step already required refs/heads/main and a clean tree.
+          out=$(ALLOW_UNMERGED=1 REGISTRY="oci://$CHARTS_REGISTRY" VERSION="$VERSION" ci/push-dev.sh "${charts[@]}")
+          printf '%s\n' "$out" | tee "$RUNNER_TEMP/pushed.txt"
+          {
+            echo "## Published charts"
+            echo
+            echo "| Chart | Version | Digest |"
+            echo "|---|---|---|"
+            printf '%s\n' "$out" | sed -nE 's/^pushed ([^ ]+) ([^ ]+) ([^ ]+)$/| \1 | \2 | \3 |/p'
+          } >> "$GITHUB_STEP_SUMMARY"
+          rows=$(printf '%s\n' "$out" | sed -nE 's/^pushed ([^ ]+) ([^ ]+) ([^ ]+)$/\1/p')
+          [ -n "$rows" ] || { echo "::error::push produced no version lines"; exit 1; }
+      - if: steps.plan.outputs.charts != '' && vars.AXLE_DIST_REGISTRY != ''
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - if: steps.plan.outputs.charts != '' && vars.AXLE_DIST_REGISTRY != ''
+        uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
+        with:
+          version: v0.22.1
+      - if: steps.plan.outputs.charts != '' && vars.AXLE_DIST_REGISTRY != ''
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: 1.3.1
+      - if: steps.plan.outputs.charts != '' && vars.AXLE_DIST_REGISTRY != ''
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.55.0
+      - id: dist
+        name: sign and distribute charts
+        if: steps.plan.outputs.charts != '' && vars.AXLE_DIST_REGISTRY != ''
+        env:
+          KEY: ${{ vars.AXLE_COSIGN_KEY }}
+          DIST: ${{ vars.AXLE_DIST_REGISTRY }}
+          CHARTS_REGISTRY: ${{ steps.plan.outputs.registry }}
+          TOKEN: ${{ steps.auth.outputs.access_token }}
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: ${{ github.workflow_ref }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          dist="${DIST%/}"
+          # helm keeps its own registry login; crane, cosign and oras read the docker config.
+          printf '%s' "$TOKEN" | crane auth login "${CHARTS_REGISTRY%%/*}" -u oauth2accesstoken --password-stdin
+          printf '%s' "$GH_TOKEN" | crane auth login "${dist%%/*}" -u "$GITHUB_ACTOR" --password-stdin
+          mkdir -p "$RUNNER_TEMP/release"
+          sed -nE 's/^pushed ([^ ]+) ([^ ]+) (sha256:[0-9a-f]{64})$/\1 \2 \3/p' "$RUNNER_TEMP/pushed.txt" > "$RUNNER_TEMP/charts.txt"
+          [ -s "$RUNNER_TEMP/charts.txt" ] || { echo "::error::no pushed chart digests"; exit 1; }
+          verify_with_retry() {
+            local kind="$1" ref="$2" delay=2 attempt
+            for attempt in 1 2 3 4; do
+              if [ "$kind" = signature ]; then
+                cosign verify --key "$KEY" "$ref" > /dev/null && return 0
+              else
+                cosign verify-attestation --key "$KEY" --type "$kind" "$ref" > /dev/null && return 0
+              fi
+              if [ "$attempt" -lt 4 ]; then
+                echo "cosign verify ($kind) attempt $attempt/4 failed for $ref; retrying in ${delay}s" >&2
+                sleep "$delay"
+                delay=$((delay * 2))
+              fi
+            done
+            echo "::error::cosign verify ($kind) failed for $ref after 4 attempts" >&2
+            return 1
+          }
+          while read -r chart version digest; do
+            src="$CHARTS_REGISTRY/$chart"; dst="$dist/charts/$chart"
+            if [ -f "charts/$chart/Chart.yaml" ]; then
+              cdir="charts/$chart"
+            elif [[ "$chart" == module-* ]] && [ -f "modules/${chart#module-}/chart/Chart.yaml" ]; then
+              cdir="modules/${chart#module-}/chart"
+            else
+              echo "::error::cannot locate chart directory for $chart"; exit 1
+            fi
+            bash .github/scripts/cosign_retry.sh sign --yes --key "$KEY" -a "repo=$GITHUB_REPOSITORY" -a "commit=$GITHUB_SHA" -a "workflow=$WORKFLOW" "$src@$digest"
+            blocked=$(python3 .github/scripts/release_manifest.py is-blocked --kind chart --name "$chart" --registry "$dist")
+            if [ "$blocked" = true ]; then
+              echo "SKIP_PUBLIC_DIST $chart (excluded from public registry $dist)" | tee -a "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            crane copy "$src@$digest" "$dst:$version"
+            [ "$(crane digest "$dst:$version")" = "$digest" ] || { echo "::error::$dst:$version does not have digest $digest"; exit 1; }
+            bash .github/scripts/cosign_retry.sh sign --yes --key "$KEY" -a "repo=$GITHUB_REPOSITORY" -a "commit=$GITHUB_SHA" -a "workflow=$WORKFLOW" "$dst@$digest"
+            python3 .github/scripts/provenance.py --chart "$chart" --image "$dst" --digest "$digest" > "$RUNNER_TEMP/chart-provenance.json"
+            bash .github/scripts/cosign_retry.sh attest --yes --key "$KEY" --type slsaprovenance1 --predicate "$RUNNER_TEMP/chart-provenance.json" "$dst@$digest"
+            syft scan "dir:$cdir" -o "spdx-json=$RUNNER_TEMP/chart-sbom.spdx.json"
+            bash .github/scripts/cosign_retry.sh attest --yes --key "$KEY" --type spdxjson --predicate "$RUNNER_TEMP/chart-sbom.spdx.json" "$dst@$digest"
+            verify_with_retry signature "$dst@$digest"
+            verify_with_retry slsaprovenance1 "$dst@$digest"
+            verify_with_retry spdxjson "$dst@$digest"
+            bash .github/scripts/sigstore_refs.sh "$dst@$digest" > "$RUNNER_TEMP/refs.json"
+            python3 .github/scripts/release_manifest.py chart --name "$chart" --version "$version" --digest "$digest" \
+              --registry "$dist" --refs "$RUNNER_TEMP/refs.json" > "$RUNNER_TEMP/release/chart-$chart.json"
+            echo "DIST_CHART $dst:$version@$digest (signed, slsaprovenance1, spdxjson)" | tee -a "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/charts.txt"
+          if compgen -G "$RUNNER_TEMP/release/chart-*.json" >/dev/null; then
+            # Fleet template digest on the signed release manifest. The blob is not cosign-signed; adopt-release
+            # runs it only because this digest is inside the manifest release_publish.sh signs next.
+            ft_out="$RUNNER_TEMP/fleet-template-pack"
+            rm -rf "$ft_out"
+            python3 tools/fleet/pack-template.py "$VERSION" "$ft_out"
+            ft_tgz="axle-fleet-template-$VERSION.tgz"
+            (cd "$ft_out" && oras push "$dist/charts/axle-fleet-template:$VERSION" \
+              --artifact-type application/vnd.axle.fleet-template.v1 \
+              "$ft_tgz:application/vnd.axle.fleet-template.layer.v1.tar+gzip" >/dev/null)
+            ft_digest=$(oras manifest fetch --descriptor "$dist/charts/axle-fleet-template:$VERSION" | jq -r .digest)
+            python3 .github/scripts/release_manifest.py fleet-template \
+              --digest "$ft_digest" --registry "$dist" --version "$VERSION" --commit "$GITHUB_SHA" \
+              > "$RUNNER_TEMP/release/fleet-template.json"
+            echo "FLEET_TEMPLATE $dist/charts/axle-fleet-template:$VERSION@$ft_digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "no public chart fragments emitted; skipping fleet-template push" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if compgen -G "$RUNNER_TEMP/release/*.json" >/dev/null; then
+            echo "has_fragments=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_fragments=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.plan.outputs.charts != '' && vars.AXLE_DIST_REGISTRY != '' && steps.dist.outputs.has_fragments == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-charts
+          path: ${{ runner.temp }}/release/*.json
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    # Release manifest (plan unit A6): this run's charts merged onto <dist>/releases:main, pushed as
+    # <dist>/releases:<version>, signed, then tagged main. RELEASE_SCOPE=both also publishes the allowlisted
+    # projection as <dist>/public-releases:<version>. Serialised with build-images.yml's release job.
+    needs: publish
+    if: vars.AXLE_DIST_REGISTRY != '' && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    concurrency:
+      group: axle-release-manifest
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: fragments
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: release-charts
+          path: ${{ runner.temp }}/release
+      - id: auth
+        if: steps.fragments.outcome == 'success'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.AXLE_WIF_PROVIDER }}
+          service_account: ${{ vars.AXLE_PUBLISHER_SA }}
+          token_format: access_token
+      - if: steps.fragments.outcome == 'success'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - if: steps.fragments.outcome == 'success'
+        uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
+        with:
+          version: v0.22.1
+      - if: steps.fragments.outcome == 'success'
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: 1.3.1
+      - if: steps.fragments.outcome == 'success'
+        run: pip install --quiet --disable-pip-version-check jsonschema==4.23.0
+      - name: release manifest
+        if: steps.fragments.outcome == 'success'
+        env:
+          KEY: ${{ vars.AXLE_COSIGN_KEY }}
+          DIST: ${{ vars.AXLE_DIST_REGISTRY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          RELEASE_SCOPE=both VERSION="0.0.0-dev.$(date -u +%Y%m%d%H%M%S)" bash .github/scripts/release_publish.sh "$RUNNER_TEMP/release"
+      # Plan unit A7: the release catalog intake (see build-images.yml; same variables).
+      - name: release intake
+        if: steps.fragments.outcome == 'success' && (vars.AXLE_RELEASES_INTAKE_URL != '' || vars.AXLE_RELEASES_INTAKE_URLS != '')
+        env:
+          AXLE_RELEASES_INTAKE_URL: ${{ vars.AXLE_RELEASES_INTAKE_URL }}
+          AXLE_RELEASES_INTAKE_URLS: ${{ vars.AXLE_RELEASES_INTAKE_URLS }}
+          AXLE_RELEASES_AUDIENCE: ${{ vars.AXLE_RELEASES_AUDIENCE }}
+        run: bash .github/scripts/release_intake.sh "$RUNNER_TEMP/release.json"
+      - name: wake testbed adoption
+        if: steps.fragments.outcome == 'success' && vars.AXLE_TESTBED_DISPATCH_REPO != ''
+        env:
+          AXLE_TESTBED_DISPATCH_REPO: ${{ vars.AXLE_TESTBED_DISPATCH_REPO }}
+          AXLE_TESTBED_DISPATCH_TOKEN: ${{ secrets.AXLE_TESTBED_DISPATCH_TOKEN }}
+        run: bash .github/scripts/release_testbed_wake.sh "$RUNNER_TEMP/release.json"

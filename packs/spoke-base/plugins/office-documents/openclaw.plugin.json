@@ -1,0 +1,47 @@
+{
+  "id": "office-documents",
+  "name": "Office documents",
+  "description": "Create Word and PowerPoint files, save a clean Word draft as the next version of an existing item, and redline a Word file with tracked changes, through packaged writers and governed SharePoint. No agent shell, arbitrary script, ZIP bytes, or arbitrary local file inputs. Word can embed validated PNGs from the persona diagrams directory.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "office_document_save",
+      "office_document_revise",
+      "office_document_redline",
+      "brand_profile_get",
+      "brand_logo_import"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "allowedAgents": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,40}$"
+        },
+        "default": []
+      },
+      "brandReaders": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,40}$"
+        },
+        "default": []
+      },
+      "brandWorkspace": {
+        "type": "string",
+        "enum": [
+          "/home/node/.openclaw/workspace/main",
+          "/home/node/.openclaw/workspace"
+        ],
+        "default": "/home/node/.openclaw/workspace/main"
+      }
+    }
+  }
+}

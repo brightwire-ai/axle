@@ -1,0 +1,18 @@
+{
+  "slug": "sample-cyan",
+  "displayName": "Sample Cyan",
+  "title": "Sample Cyan",
+  "description": "Sample kit with a high-luminance primary (surface/primary collision case).",
+  "colors": {
+    "primary": "#00B6F6",
+    "primaryDark": "#007FAC",
+    "primaryLight": "#D1F2FD",
+    "secondary": "#0000EE",
+    "accent": "#1032CF",
+    "muted": "#7373F6",
+    "border": "#DBDBFD",
+    "bgLight": "#00B6F6",
+    "light": "#00B6F6"
+  },
+  "logo": null
+}

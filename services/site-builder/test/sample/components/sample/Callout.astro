@@ -1,0 +1,10 @@
+---
+// Tenant component override (reviewed .astro under site/components/**): imports kit modules only.
+import { site } from '@kit/lib/site';
+interface Props { heading: string }
+const { heading } = Astro.props;
+---
+<aside class="callout"><h2>{heading}</h2><p>From {site.title}.</p><slot /></aside>
+<style>
+  @import './callout.css';
+</style>

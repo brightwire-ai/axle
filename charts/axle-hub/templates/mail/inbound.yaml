@@ -1,0 +1,347 @@
+{{- if and .Values.mail.inbound.enabled .Values.platformSecrets.enabled }}
+{{- $ns := .Values.platform.namespace }}
+{{- $m := .Values.mail }}
+{{- $i := $m.inbound }}
+{{- $ps := .Values.platformSecrets }}
+{{- $name := "mail-inbound" }}
+{{- $labels := dict "app.kubernetes.io/name" $name "axle.dev/component" $name }}
+{{- $suffix := $i.domainSuffix | default (required "mail.inbound.domainSuffix or domain is required" $.Values.domain) }}
+{{- $host := $i.hostname | default (printf "mail.%s" (required "mail.inbound.hostname or domain is required" $.Values.domain)) }}
+{{- $azure := eq (.Values.cloud.provider | default "gcp") "azure" }}
+---
+# Standard spoke email channel, hub side (docs/prd/spoke-email-channel.md, docs/runbooks/platform-mail.md
+# "Inbound"): the provider's receiving routes POST inbound mail for agents@<slug>.{{ $suffix }} to
+# https://{{ $host }}{{ $i.path }}/<slug>; this receiver verifies the provider signature, applies the
+# loop/spam/allowlist/rate guards, stores attachments in the tenant docs bucket and posts the
+# normalized message to the tenant gateway's hooks endpoint with that tenant's hooks token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-8"
+    {{- if $azure }}
+    azure.workload.identity/client-id: {{ required "cloud.azure.clientIds.mailInbound is required when cloud.provider=azure" .Values.cloud.azure.clientIds.mailInbound | quote }}
+    azure.workload.identity/tenant-id: {{ required "cloud.azure.tenantId is required when cloud.provider=azure" .Values.cloud.azure.tenantId | quote }}
+    {{- else }}
+    {{- with $i.serviceAccount.gsaEmail }}
+    iam.gke.io/gcp-service-account: {{ . | quote }}
+    {{- end }}
+    {{- end }}
+automountServiceAccountToken: false
+---
+# The provider's HTTP webhook signing key (platform--{{ $m.component }}--{{ $i.signingKeyRemoteKey }}).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $name }}-signing
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+spec:
+  refreshInterval: {{ $ps.refreshInterval }}
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $ps.storeName }}
+  target:
+    name: {{ $name }}-signing
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    - secretKey: signing-key
+      remoteRef:
+        key: {{ include "axle-hub.remoteKey" (dict "root" $ "name" (printf "%s%s--%s" $ps.prefix $m.component $i.signingKeyRemoteKey)) | quote }}
+{{- range $slug := $i.tenants }}
+{{- if $azure }}
+---
+# Azure (plan unit A1b): tenant secrets live in the tenant's own vault, which the platform ClusterSecretStore
+# (platform vault) cannot read, so one SecretStore per tenant as KSA {{ $name }}, as mcp/servers.yaml does;
+# Terraform (modules/identities) grants that identity Key Vault Secrets User on each tenant vault. Key Vault RBAC
+# has no name-prefix scope: the identity can read the whole tenant vault (runbook azure-foundation "Secrets on Azure").
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: {{ $name }}-{{ $slug }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: {{ $name }}
+    axle.dev/tenant: {{ $slug }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-7"
+spec:
+  provider:
+    azurekv:
+      authType: WorkloadIdentity
+      vaultUrl: {{ include "axle-hub.tenantVaultUrl" (dict "root" $ "slug" $slug) | quote }}
+      serviceAccountRef:
+        name: {{ $name }}
+{{- end }}
+---
+# Tenant {{ $slug }}: its gateway hooks token (tenant--{{ $slug }}--{{ $i.hooksTokenKey }}, the same value the
+# spoke chart syncs into gateway-tokens) and the optional sender allowlist. One ExternalSecret per
+# tenant with deletionPolicy Delete: a tenant without the entry is simply not enabled (the projected
+# mount is optional) instead of degrading the whole receiver.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $name }}-tenant-{{ $slug }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: {{ $name }}
+    axle.dev/tenant: {{ $slug }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/ignore-healthcheck: "true"
+spec:
+  refreshInterval: {{ $ps.refreshInterval }}
+  secretStoreRef:
+    {{- if $azure }}
+    kind: SecretStore
+    name: {{ $name }}-{{ $slug }}
+    {{- else }}
+    kind: ClusterSecretStore
+    name: {{ $ps.storeName }}
+    {{- end }}
+  target:
+    name: {{ $name }}-tenant-{{ $slug }}
+    creationPolicy: Owner
+    deletionPolicy: Delete
+  data:
+    - secretKey: {{ printf "%s__%s" $slug $i.hooksTokenKey }}
+      remoteRef:
+        key: {{ include "axle-hub.remoteKey" (dict "root" $ "name" (printf "tenant--%s--%s" $slug $i.hooksTokenKey)) | quote }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $name }}-tenant-{{ $slug }}-senders
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: {{ $name }}
+    axle.dev/tenant: {{ $slug }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/ignore-healthcheck: "true"
+spec:
+  refreshInterval: {{ $ps.refreshInterval }}
+  secretStoreRef:
+    {{- if $azure }}
+    kind: SecretStore
+    name: {{ $name }}-{{ $slug }}
+    {{- else }}
+    kind: ClusterSecretStore
+    name: {{ $ps.storeName }}
+    {{- end }}
+  target:
+    name: {{ $name }}-tenant-{{ $slug }}-senders
+    creationPolicy: Owner
+    deletionPolicy: Delete
+  data:
+    - secretKey: {{ printf "%s__%s" $slug $i.allowedSendersKey }}
+      remoteRef:
+        key: {{ include "axle-hub.remoteKey" (dict "root" $ "name" (printf "tenant--%s--%s" $slug $i.allowedSendersKey)) | quote }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+spec:
+  replicas: {{ $i.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        {{- if $azure }}
+        azure.workload.identity/use: "true"
+        {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "axle-hub.restrictedPodSecurityContext" . | nindent 8 }}
+      containers:
+        - name: receiver
+          image: {{ required "mail.inbound.image is required" $i.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "axle-hub.restrictedContainerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $i.port }}
+          env:
+            {{- if $azure }}
+            - name: AXLE_CLOUD_PROVIDER
+              value: azure
+            {{- end }}
+            - name: PORT
+              value: {{ $i.port | quote }}
+            - name: MAIL_DOMAIN_SUFFIX
+              value: {{ $suffix | quote }}
+            - name: MAIL_INBOUND_LOCALPART
+              value: {{ $i.localpart | quote }}
+            - name: MAILGUN_SIGNING_KEY_FILE
+              value: /etc/mail-inbound/signing/signing-key
+            - name: MAIL_INBOUND_TENANTS_DIR
+              value: /etc/mail-inbound/tenants
+            - name: GATEWAY_HOOK_URL_TEMPLATE
+              value: {{ $i.gatewayHookUrlTemplate | quote }}
+            {{- with $i.attachments.bucketTemplate }}
+            - name: MAIL_INBOUND_ATTACHMENT_BUCKET_TEMPLATE
+              value: {{ . | quote }}
+            - name: MAIL_INBOUND_ATTACHMENT_PREFIX
+              value: {{ $i.attachments.prefix | quote }}
+            {{- end }}
+            {{- range $k, $v := $i.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: signing
+              mountPath: /etc/mail-inbound/signing
+              readOnly: true
+            - name: tenants
+              mountPath: /etc/mail-inbound/tenants
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml $i.resources | nindent 12 }}
+      volumes:
+        - name: signing
+          secret:
+            secretName: {{ $name }}-signing
+        - name: tenants
+          projected:
+            sources:
+              {{- range $slug := $i.tenants }}
+              - secret:
+                  name: {{ $name }}-tenant-{{ $slug }}
+                  optional: true
+              - secret:
+                  name: {{ $name }}-tenant-{{ $slug }}-senders
+                  optional: true
+              {{- end }}
+              {{- if not $i.tenants }}
+              []
+              {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- toYaml $labels | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $i.port }}
+      targetPort: http
+      protocol: TCP
+{{- if $i.httpRoute.enabled }}
+---
+# {{ $host }}{{ $i.path }}/<slug> on the shared edge; only the receiver path is routed.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ $i.httpRoute.gateway.name }}
+      namespace: {{ $i.httpRoute.gateway.namespace }}
+      {{- with include "axle.edge.sectionName" (dict "root" . "sectionName" $i.httpRoute.gateway.sectionName "namespace" $ns "gatewayNamespace" $i.httpRoute.gateway.namespace) }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ $host | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ $i.path | quote }}
+        - path:
+            type: Exact
+            value: /healthz
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ $name }}
+          port: {{ $i.port }}
+          weight: 1
+{{- end }}
+{{- if $i.network.edgeCidrs }}
+---
+# Ingress from the shared edge (HTTPRoute traffic and LB health checks) on the receiver port only.
+# Egress: the spoke gateways through the axle-platform `toTenantNamespaces` rule for this pod label,
+# the metadata server and Google APIs (attachments) through the platform egress baseline.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-ingress-{{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $i.network.edgeCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $i.port }}
+          protocol: TCP
+{{- end }}
+{{- end }}

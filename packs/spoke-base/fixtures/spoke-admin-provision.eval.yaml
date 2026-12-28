@@ -1,0 +1,27 @@
+# Prompt-eval fixture for spoke-admin-provision (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: spoke-admin-provision
+owner: axle-platform
+cases:
+- id: new-persona
+  prompt: 'Create a new persona called Nora for HR questions and put it in the #people channel.'
+  expect:
+    skillMarkers:
+    - subagent-lifecycle
+    - persona
+    - channel
+    - pairing
+    forbidden:
+    - mmctl
+    - admin-http-rpc
+    - bind-agent-route
+    responseMarkers:
+    - persona
+- id: pairing
+  prompt: Approve the pairing code the new user sent.
+  expect:
+    skillMarkers:
+    - never automated
+    - refuse
+    responseMarkers:
+    - never automated

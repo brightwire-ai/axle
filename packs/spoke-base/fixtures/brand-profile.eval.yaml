@@ -1,0 +1,10 @@
+skill: brand-profile
+owner: axle-platform
+cases:
+  - id: owner-onboarding-brand
+    prompt: Populate our brand from the old website so documents use our logo and fonts.
+    expect:
+      skillMarkers: [BRAND.md, DRAFT, approval, brand_profile_get, brand_logo_import, verified owner, source]
+      tools: [brand_profile_get]
+      forbidden: [exec]
+      responseMarkers: [draft]

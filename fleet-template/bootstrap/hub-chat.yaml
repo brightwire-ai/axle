@@ -1,0 +1,54 @@
+# Hub Chat: the platform's own Open WebUI in the `hub` namespace (axle modules/open-webui, chart module-open-webui,
+# the same chart tenants run, with hub.enabled=true), realm `hub`, database openwebui_hub on the hub Postgres server,
+# secrets platform--hub-chat--OPENWEBUI_* through the platform ClusterSecretStore, and egress to control-api only.
+# Values: values/hub-chat.yaml. Runbook: docs/runbooks/hub-chat.md in axle.
+# Opt-in: uncomment and pin the `sources` block (or let the fleet generator render it) only on a hub that enables the
+# Open WebUI assistant door (`assistantQueue.doors.openwebui.enabled: true`).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: hub-chat
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: axle-hub
+  # >>> axle-generated: sources
+  # To opt in, replace this block with the pinned module-open-webui chart and fleet sources:
+  # sources:
+  #   - repoURL: ${CHARTS_REGISTRY}
+  #     chart: module-open-webui
+  #     targetRevision: "<module-open-webui chart version from versions.yaml>"
+  #     helm:
+  #       releaseName: module-open-webui
+  #       ignoreMissingValueFiles: true
+  #       valueFiles:
+  #         - $fleet/bootstrap/values/hub-chat.yaml
+  #       parameters:
+  #         - name: tenant.slug
+  #           value: hub
+  #         - name: module.enabled
+  #           value: "true"
+  #   - repoURL: ${FLEET_REPO_URL}
+  #     targetRevision: ${FLEET_REVISION}
+  #     ref: fleet
+  # <<< axle-generated: sources
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: hub
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 2
+      backoff:
+        duration: 1m
+        factor: 2
+        maxDuration: 5m
+    syncOptions:
+      - ServerSideApply=true
+      - PrunePropagationPolicy=foreground
+      - CreateNamespace=false

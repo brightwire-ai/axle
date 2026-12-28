@@ -1,0 +1,34 @@
+# Prompt-eval fixture for lesson-capture (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: lesson-capture
+owner: main
+cases:
+- id: correction-same-turn
+  prompt: >-
+    You posted the weekly status as one long paragraph and the human replied "answer first,
+    then bullets, one next step". What do you do about it?
+  expect:
+    skillMarkers:
+    - lesson_file
+    - 'source `correction`'
+    - proposedChange
+    - same turn
+    forbidden:
+    - support request
+    - kubectl
+    responseMarkers:
+    - lesson_file
+- id: fact-not-procedure
+  prompt: >-
+    The human corrected me: the renewal is in March, not May. Do I file a lesson for that,
+    and what if I think a correction is simply wrong?
+  expect:
+    skillMarkers:
+    - 'a **fact**'
+    - 'merely disagree'
+    - 'memory, not a rule'
+    forbidden:
+    - support request
+    - kubectl
+    responseMarkers:
+    - fact

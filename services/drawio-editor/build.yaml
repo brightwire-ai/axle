@@ -1,0 +1,23 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+version: 1
+image: drawio-editor
+context: services/drawio-editor
+buildArgs:
+  ALPINE_IMAGE: alpine:3.22@sha256:5291449c3df73caf6ed85e649dec1b9e818b39a5d8c871e97afc13e9cd5e8fa8
+smoke:
+  - name: non-root read-only static draw.io assets without web-inf or gpl files
+    entrypoint: sh
+    args:
+      - "-c"
+      - >-
+        test "$(id -u)" = 1000 &&
+        test -f /var/www/drawio/index.html &&
+        test -f /var/www/drawio/js/PreConfig.js &&
+        test -f /var/www/drawio/NOTICE &&
+        test ! -d /var/www/drawio/WEB-INF &&
+        test ! -d /var/www/drawio/META-INF &&
+        test ! -f /var/www/drawio/export3.html &&
+        test ! -w /var/www/drawio/index.html
+  - name: refuses invalid frame-ancestors token
+    entrypoint: sh
+    args: ["-c", 'DRAWIO_FRAME_ANCESTORS="javascript:alert(1)" /usr/local/bin/entrypoint.sh 2>&1 | grep -q "invalid DRAWIO_FRAME_ANCESTORS"']

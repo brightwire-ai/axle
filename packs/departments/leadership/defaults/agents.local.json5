@@ -1,0 +1,7 @@
+// leadership department personas (overlay seed). Seeded on first boot only; the Control API edits it afterwards.
+{
+  entries: {
+    "luciano-leadership": { name: "Luciano — Leadership Coach" },
+    "baruch-leadership": { name: "Baruch — Leadership Coach" },
+  },
+}

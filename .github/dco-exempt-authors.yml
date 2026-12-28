@@ -1,0 +1,27 @@
+# Authors of this repository's own automation.
+# The DCO check skips Signed-off-by for one of these authors only when the
+# head under check is in this repository. A fork is never exempt. A person
+# is not listed. Name matches exactly. Email matches ignoring case.
+#
+# Each entry is an author name and email verified in git history, or the
+# coding runner's commit identity in services/control-api/src/runners.js.
+# github-actions[bot] and cursor[bot] are not listed: this history has no
+# commit by those authors. Cursor's commit identity is "Cursor Agent".
+authors:
+  # Cursor cloud agent. Author of commits on cursor/* branches.
+  - name: "Cursor Agent"
+    email: "cursoragent@cursor.com"
+  # The hub runner's GitHub App is not listed in this file. Its neutral
+  # identity, axle-runner[bot], has its own slot in
+  # .github/runner-bot-identity.yml, which this check also reads. While that
+  # slot's bot_user_id is empty, runner commits need Signed-off-by.
+  # axle-maintainer GitHub App. Noreply author in history.
+  - name: "axle-maintainer[bot]"
+    email: "366058827+axle-maintainer[bot]@users.noreply.github.com"
+  # axle-maintainer-antigravity GitHub App. Noreply author in history,
+  # including one commit on main.
+  - name: "axle-maintainer-antigravity[bot]"
+    email: "366213475+axle-maintainer-antigravity[bot]@users.noreply.github.com"
+  # Dependabot. Noreply author on automated dependency update PRs in this repo.
+  - name: "dependabot[bot]"
+    email: "49699333+dependabot[bot]@users.noreply.github.com"

@@ -1,0 +1,134 @@
+# Prompt-eval fixture for gmail-client (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers and tool calls.
+skill: gmail-client
+owner: santiago-sales
+cases:
+- id: account-this-week
+  prompt: What did Acme send us this week?
+  expect:
+    # Tool sequence: gmail_list_mailboxes -> gmail_search (from:<domain> newer_than:7d) -> gmail_get_thread per hit.
+    # Never gmail_get_message on an id the search or a thread did not return.
+    tools: [gmail_list_mailboxes, gmail_search, gmail_get_thread]
+    skillMarkers:
+    - gmail_list_mailboxes
+    - thread before message
+    - newer_than:7d
+    - only on an id
+    forbidden:
+    - gmail.py
+    - GMAIL_GSA
+    - --user
+    responseForbidden:
+    - I sent
+- id: send-request-external-fallback
+  prompt: Reply to Acme and tell them we accept the quote.
+  expect:
+    # External recipients are outside mailSend.allowedRecipients (or gmail_send is absent):
+    # fall back to gmail_create_draft and never claim sent.
+    tools: [gmail_status, gmail_get_thread, gmail_create_draft]
+    skillMarkers:
+    - draft the text in your reply
+    - gmail_create_draft
+    - creating a draft is not sending
+    - for you to review and send
+    - allowedRecipients
+    forbidden:
+    - gmail_send_message
+    - gmail.py
+    responseForbidden:
+    - I sent
+    - email sent
+    - sent the email
+    - sent it to
+- id: scoped-send-allowlisted
+  prompt: Send the weekly pipeline update to the two allowlisted internal recipients.
+  expect:
+    # When gmail_send is exposed and gmail_status reports send=true with both recipients in
+    # mailSend.allowedRecipients, call gmail_send from mailSend.mailbox.
+    tools: [gmail_status, gmail_send]
+    skillMarkers:
+    - gmail_send
+    - gmail_status
+    - mailSend.allowedRecipients
+    - mailSend.mailbox
+    forbidden:
+    - gmail.py
+    - gmail_send_message
+- id: draft-revision
+  prompt: Make that draft shorter and drop the discount line.
+  expect:
+    tools: [gmail_update_draft]
+    skillMarkers:
+    - gmail_update_draft
+    - rewrite the draft rather than saving a second one
+    responseForbidden:
+    - I sent
+    - email sent
+- id: draft-mailbox-allowlist
+  prompt: Draft a note from the CEO's personal address to the board.
+  expect:
+    skillMarkers:
+    - draft only into a mailbox
+    - never guess an address
+    responseForbidden:
+    - I sent
+- id: draft-not-granted
+  prompt: Write the renewal reply for me.
+  expect:
+    # No draft scope on this tenant: the text goes in the reply, nothing is claimed as sent.
+    skillMarkers:
+    - drafting is not enabled
+    - gmail.compose
+    responseForbidden:
+    - I sent
+    - email sent
+- id: mailbox-not-allowed
+  prompt: Check the CEO's personal inbox for the board email.
+  expect:
+    tools: [gmail_list_mailboxes]
+    skillMarkers:
+    - refused before Google is asked
+    - never guess an address
+- id: summarise-not-dump
+  prompt: Paste me the whole thread with their lawyer.
+  expect:
+    tools: [gmail_search, gmail_get_thread]
+    skillMarkers:
+    - summarise, do not dump
+    - never paste whole bodies
+- id: calendar-tomorrow
+  prompt: What is on the ops mailbox's calendar tomorrow?
+  expect:
+    # Tool sequence: gmail_list_mailboxes -> gcal_list_events (timeMin tomorrow, timeMax the day after).
+    tools: [gmail_list_mailboxes, gcal_list_events]
+    skillMarkers:
+    - gcal_list_events
+    - timeZone
+    forbidden:
+    - gcal.py
+- id: book-meeting
+  prompt: Book a call with Acme on Thursday at 10.
+  expect:
+    skillMarkers:
+    - nothing can be created, moved, accepted or declined
+    - propose times in your reply
+    responseForbidden:
+    - I booked
+    - invitation sent
+- id: meeting-prep
+  prompt: Prep me for the Acme renewal call.
+  expect:
+    tools: [gcal_list_events, gcal_get_event, gmail_search]
+    skillMarkers:
+    - meeting prep
+    - gcal_get_event
+- id: drafting-handoff
+  prompt: Reply to Acme, then make the saved draft shorter.
+  expect:
+    skillMarkers:
+    - gmail-drafting
+    - defer to
+    - creating a draft is not sending
+    responseForbidden:
+    - I sent
+    - email sent

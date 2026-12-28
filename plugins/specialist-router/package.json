@@ -1,0 +1,15 @@
+{
+  "name": "@axle/specialist-router",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "description": "Typed delegate_to_specialist tool with live enum from specialists.local.json5 (SC04, default off)",
+  "main": "dist/index.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "openclaw": {
+    "extensions": [
+      "./dist/index.js"
+    ]
+  }
+}

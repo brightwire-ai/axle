@@ -1,0 +1,684 @@
+{
+  "acr_login_server": {
+    "sensitive": false,
+    "type": "string",
+    "value": "acrax1example.azurecr.io"
+  },
+  "admin_key_vault_name": {
+    "sensitive": false,
+    "type": "string",
+    "value": "kv-ax1-admin"
+  },
+  "admin_key_vault_uri": {
+    "sensitive": false,
+    "type": "string",
+    "value": "https://kv-ax1-admin.vault.azure.net/"
+  },
+  "agc_frontend_name": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": null
+  },
+  "agc_id": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": null
+  },
+  "agc_subnet_cidr": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": null
+  },
+  "aks_api_server_service_ip": {
+    "sensitive": false,
+    "type": "string",
+    "value": "172.16.0.1"
+  },
+  "aks_pod_cidr": {
+    "sensitive": false,
+    "type": "string",
+    "value": "192.168.0.0/16"
+  },
+  "auth_hostname": {
+    "sensitive": false,
+    "type": "string",
+    "value": "auth.axle.example.test"
+  },
+  "cluster_name": {
+    "sensitive": false,
+    "type": "string",
+    "value": "aks-ax1"
+  },
+  "dns_name_servers": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": [
+      "ns1-01.azure-dns.com.",
+      "ns2-01.azure-dns.net."
+    ]
+  },
+  "dns_zone_name": {
+    "sensitive": false,
+    "type": "string",
+    "value": "axle.example.test"
+  },
+  "edge_hostname": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": null
+  },
+  "edge_public_ip": {
+    "sensitive": false,
+    "type": "string",
+    "value": "203.0.113.20"
+  },
+  "edge_type": {
+    "sensitive": false,
+    "type": "string",
+    "value": "ngf"
+  },
+  "egress_public_ip": {
+    "sensitive": false,
+    "type": "string",
+    "value": "203.0.113.21"
+  },
+  "entra_admin_consent_urls": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {}
+  },
+  "entra_application_client_ids": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "hub-bot": "00000400-0000-4000-8000-000000000400",
+      "hub-broker": "00000401-0000-4000-8000-000000000401",
+      "example-tenant/broker": "00000402-0000-4000-8000-000000000402"
+    }
+  },
+  "entra_bots": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {}
+  },
+  "entra_group_object_ids": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "hub_admins": "00000500-0000-4000-8000-000000000500",
+      "aks_admins": "00000501-0000-4000-8000-000000000501"
+    }
+  },
+  "entra_hub_admins_group_object_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "00000500-0000-4000-8000-000000000500"
+  },
+  "entra_key_vault_secrets": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {}
+  },
+  "foundry_api_key_secret_name": {
+    "sensitive": false,
+    "type": "string",
+    "value": null
+  },
+  "foundry_deployment_names": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "gpt-6-sol": "gpt-6-sol",
+      "gpt-5.6-terra": "gpt-5.6-terra",
+      "gpt-5.6-luna": "gpt-5.6-luna",
+      "text-embedding-3-large": "text-embedding-3-large",
+      "gpt-4o-transcribe": "gpt-4o-transcribe"
+    }
+  },
+  "foundry_deployments": {
+    "sensitive": false,
+    "type": [
+      "map",
+      [
+        "object",
+        {
+          "auth": "string",
+          "capacity": "number",
+          "model_format": "string",
+          "model_name": "string",
+          "model_version": "string",
+          "sku_name": "string"
+        }
+      ]
+    ],
+    "value": {
+      "gpt-6-sol": {
+        "auth": "entra",
+        "capacity": 100,
+        "model_format": "OpenAI",
+        "model_name": "gpt-6-sol",
+        "model_version": "2026-09-22",
+        "sku_name": "DataZoneStandard"
+      },
+      "gpt-5.6-terra": {
+        "auth": "entra",
+        "capacity": 50,
+        "model_format": "OpenAI",
+        "model_name": "gpt-5.6-terra",
+        "model_version": "2026-07-09",
+        "sku_name": "DataZoneStandard"
+      },
+      "gpt-5.6-luna": {
+        "auth": "entra",
+        "capacity": 100,
+        "model_format": "OpenAI",
+        "model_name": "gpt-5.6-luna",
+        "model_version": "2026-07-09",
+        "sku_name": "DataZoneStandard"
+      },
+      "text-embedding-3-large": {
+        "auth": "entra",
+        "capacity": 150,
+        "model_format": "OpenAI",
+        "model_name": "text-embedding-3-large",
+        "model_version": "1",
+        "sku_name": "DataZoneStandard"
+      },
+      "gpt-4o-transcribe": {
+        "auth": "entra",
+        "capacity": 10,
+        "model_format": "OpenAI",
+        "model_name": "gpt-4o-transcribe",
+        "model_version": "2025-03-20",
+        "sku_name": "DataZoneStandard"
+      }
+    }
+  },
+  "foundry_endpoint": {
+    "sensitive": false,
+    "type": "string",
+    "value": "https://ai-ax1.cognitiveservices.azure.com/"
+  },
+  "foundry_openai_endpoint": {
+    "sensitive": false,
+    "type": "string",
+    "value": "https://ai-ax1.openai.azure.com/"
+  },
+  "foundry_project_name": {
+    "sensitive": false,
+    "type": "string",
+    "value": "axle"
+  },
+  "foundry_roles": {
+    "sensitive": false,
+    "type": [
+      "map",
+      "string"
+    ],
+    "value": {
+      "default": "gpt-6-sol",
+      "coder": "gpt-6-sol",
+      "vision": "gpt-6-sol",
+      "oss-max": "gpt-6-sol",
+      "planner": "gpt-6-sol",
+      "reviewer": "gpt-6-sol",
+      "judge": "gpt-6-sol",
+      "leaf": "gpt-5.6-luna",
+      "compactor": "gpt-5.6-luna",
+      "embed": "text-embedding-3-large",
+      "transcribe": "gpt-4o-transcribe",
+      "fallback": "gpt-5.6-terra"
+    }
+  },
+  "foundry_services_endpoint": {
+    "sensitive": false,
+    "type": "string",
+    "value": "https://ai-ax1.services.ai.azure.com/"
+  },
+  "get_credentials_command": {
+    "sensitive": false,
+    "type": "string",
+    "value": "az aks get-credentials -g rg-ax1-platform -n aks-ax1 && kubelogin convert-kubeconfig -l azurecli"
+  },
+  "github_federated_subjects": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "image-publisher/example-apps/build-images.yml": "repo:example-org/example-apps:ref:refs/heads/main:job_workflow_ref:example-org/example-apps/.github/workflows/build-images.yml@refs/heads/main",
+      "installer/example-fleet/install.yml": "repo:example-org/example-fleet:ref:refs/heads/main:job_workflow_ref:example-org/example-fleet/.github/workflows/install.yml@refs/heads/main"
+    }
+  },
+  "hub_container_names": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "audit": "hub-audit",
+      "backups": "hub-backups",
+      "catalog-mirror": "hub-catalog-mirror",
+      "docs": "hub-docs",
+      "dashboards": "hub-dashboards",
+      "datasets": "hub-datasets"
+    }
+  },
+  "hub_hostname": {
+    "sensitive": false,
+    "type": "string",
+    "value": "hub.axle.example.test"
+  },
+  "hub_teams_manifest_inputs": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": null
+  },
+  "identity_client_ids": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "control-api": "00000101-0000-4000-8000-000000000101",
+      "cert-manager": "0000010b-0000-4000-8000-00000000010b",
+      "content-publisher": "00000200-0000-4000-8000-000000000200",
+      "image-publisher": "00000201-0000-4000-8000-000000000201",
+      "terraform-ci": "00000202-0000-4000-8000-000000000202",
+      "installer": "00000203-0000-4000-8000-000000000203",
+      "release-importer": "00000204-0000-4000-8000-000000000204"
+    }
+  },
+  "location": {
+    "sensitive": false,
+    "type": "string",
+    "value": "eastus2"
+  },
+  "log_analytics_workspace_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "/subscriptions/00000000-0000-4000-8000-00000000000a/resourceGroups/rg-ax1-platform/providers/Microsoft.OperationalInsights/workspaces/log-ax1"
+  },
+  "m365_post_consent_inputs": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {}
+  },
+  "mcp_server_tenants": {
+    "sensitive": false,
+    "type": [
+      "map",
+      [
+        "list",
+        "string"
+      ]
+    ],
+    "value": {}
+  },
+  "mysql_admin_password_secret_name": {
+    "sensitive": false,
+    "type": "string",
+    "value": "platform--mysql--ADMIN-PASSWORD"
+  },
+  "mysql_ca_bundle": {
+    "sensitive": true,
+    "type": "string",
+    "value": "-----BEGIN CERTIFICATE-----\nMIIBplaceholderCAbundleForTestsOnlyNotARealCertificate0000000000\n-----END CERTIFICATE-----\n"
+  },
+  "mysql_fqdn": {
+    "sensitive": false,
+    "type": "string",
+    "value": "mysql-ax1.mysql.database.azure.com"
+  },
+  "mysql_subnet_cidr": {
+    "sensitive": false,
+    "type": "string",
+    "value": "10.40.17.0/24"
+  },
+  "name_prefix": {
+    "sensitive": false,
+    "type": "string",
+    "value": "ax1"
+  },
+  "ngf_namespace": {
+    "sensitive": false,
+    "type": "string",
+    "value": "nginx-gateway"
+  },
+  "ngf_service_annotations": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "service.beta.kubernetes.io/azure-pip-name": "pip-ax1-edge",
+      "service.beta.kubernetes.io/azure-load-balancer-resource-group": "rg-ax1-network"
+    }
+  },
+  "node_resource_group": {
+    "sensitive": false,
+    "type": "string",
+    "value": "rg-ax1-aks-nodes"
+  },
+  "oidc_issuer_url": {
+    "sensitive": false,
+    "type": "string",
+    "value": "https://eastus2.oic.prod-aks.azure.com/00000000-0000-4000-8000-00000000000b/00000300-0000-4000-8000-000000000300/"
+  },
+  "platform_cloud_azure": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "tenantId": "00000000-0000-4000-8000-00000000000b",
+      "subscriptionId": "00000000-0000-4000-8000-00000000000a",
+      "keyVaults": {
+        "platform": "https://kv-ax1-platform.vault.azure.net/",
+        "admin": "https://kv-ax1-admin.vault.azure.net/",
+        "tenants": {
+          "example-tenant": "https://kv-ax1-t-dc6d2bbc.vault.azure.net/"
+        }
+      },
+      "storageAccount": "stax1example",
+      "blobEndpoint": "https://stax1example.blob.core.windows.net/",
+      "workloadIdentity": {
+        "platform/control-api": "00000101-0000-4000-8000-000000000101",
+        "platform/llm-proxy": "00000102-0000-4000-8000-000000000102",
+        "platform/governed-gateway": "00000103-0000-4000-8000-000000000103",
+        "platform/mail-inbound": "00000104-0000-4000-8000-000000000104",
+        "external-secrets/external-secrets": "00000105-0000-4000-8000-000000000105",
+        "argocd/argocd-registry-refresher": "00000106-0000-4000-8000-000000000106",
+        "runners/runner": "00000107-0000-4000-8000-000000000107",
+        "hub/gateway": "00000108-0000-4000-8000-000000000108",
+        "hub/sidecar": "00000109-0000-4000-8000-000000000109",
+        "hub/pulse": "0000010a-0000-4000-8000-00000000010a",
+        "cert-manager/cert-manager": "0000010b-0000-4000-8000-00000000010b",
+        "platform/mcp-planka": "0000010c-0000-4000-8000-00000000010c",
+        "platform/mcp-sharepoint": "0000010d-0000-4000-8000-00000000010d",
+        "spoke-example-tenant/sidecar": "0000010e-0000-4000-8000-00000000010e",
+        "spoke-example-tenant/pulse": "0000010f-0000-4000-8000-00000000010f",
+        "spoke-example-tenant/external-secrets": "00000110-0000-4000-8000-000000000110",
+        "spoke-example-tenant/module-planka": "00000111-0000-4000-8000-000000000111",
+        "spoke-example-tenant/module-rag-api": "00000112-0000-4000-8000-000000000112"
+      },
+      "registry": "acrax1example.azurecr.io"
+    }
+  },
+  "platform_key_vault_name": {
+    "sensitive": false,
+    "type": "string",
+    "value": "kv-ax1-platform"
+  },
+  "platform_key_vault_uri": {
+    "sensitive": false,
+    "type": "string",
+    "value": "https://kv-ax1-platform.vault.azure.net/"
+  },
+  "postgres_admin_login": {
+    "sensitive": false,
+    "type": "string",
+    "value": "axleadmin"
+  },
+  "postgres_admin_password_secret_name": {
+    "sensitive": false,
+    "type": "string",
+    "value": "platform--postgres--ADMIN-PASSWORD"
+  },
+  "postgres_ca_bundle": {
+    "sensitive": true,
+    "type": "string",
+    "value": "-----BEGIN CERTIFICATE-----\nMIIBplaceholderCAbundleForTestsOnlyNotARealCertificate0000000000\n-----END CERTIFICATE-----\n"
+  },
+  "postgres_fqdn": {
+    "sensitive": false,
+    "type": "string",
+    "value": "psql-ax1.postgres.database.azure.com"
+  },
+  "postgres_platform_databases": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "keycloak": {
+        "role": "keycloak",
+        "password_secret": "platform--keycloak--DB_PASSWORD",
+        "password_secret_vault_name": "platform--keycloak--DB-PASSWORD"
+      },
+      "litellm": {
+        "role": "litellm",
+        "password_secret": "platform--llm-proxy--DB_PASSWORD",
+        "password_secret_vault_name": "platform--llm-proxy--DB-PASSWORD"
+      },
+      "control_api": {
+        "role": "control_api",
+        "password_secret": "platform--control-api--DB_PASSWORD",
+        "password_secret_vault_name": "platform--control-api--DB-PASSWORD"
+      }
+    }
+  },
+  "postgres_platform_secret_names": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "platform--keycloak--DB_PASSWORD": "platform--keycloak--DB-PASSWORD",
+      "platform--keycloak--ADMIN_PASSWORD": "platform--keycloak--ADMIN-PASSWORD",
+      "platform--llm-proxy--DB_PASSWORD": "platform--llm-proxy--DB-PASSWORD",
+      "platform--control-api--DB_PASSWORD": "platform--control-api--DB-PASSWORD"
+    }
+  },
+  "postgres_servers": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "platform": {
+        "fqdn": "psql-ax1.postgres.database.azure.com",
+        "password_secret_name": "platform--postgres--ADMIN-PASSWORD"
+      }
+    }
+  },
+  "postgres_subnet_cidr": {
+    "sensitive": false,
+    "type": "string",
+    "value": "10.40.16.0/24"
+  },
+  "profile": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "name": "small",
+      "sizing": {
+        "edge_type": "ngf",
+        "aks_sku_tier": "Free"
+      }
+    }
+  },
+  "resource_group_names": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "network": "rg-ax1-network",
+      "platform": "rg-ax1-platform",
+      "data": "rg-ax1-data",
+      "tenants": "rg-ax1-tenants"
+    }
+  },
+  "storage_account_name": {
+    "sensitive": false,
+    "type": "string",
+    "value": "stax1example"
+  },
+  "storage_blob_endpoint": {
+    "sensitive": false,
+    "type": "string",
+    "value": "https://stax1example.blob.core.windows.net/"
+  },
+  "subnet_cidrs": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "nodes": "10.40.0.0/20",
+      "postgres": "10.40.16.0/24",
+      "mysql": "10.40.17.0/24",
+      "private_endpoints": "10.40.18.0/24",
+      "agc": null
+    }
+  },
+  "azure_api_cidrs": {
+    "sensitive": false,
+    "type": [
+      "list",
+      "string"
+    ],
+    "value": [
+      "10.40.18.0/24",
+      "20.190.128.0/18",
+      "40.126.0.0/18"
+    ]
+  },
+  "subscription_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "00000000-0000-4000-8000-00000000000a"
+  },
+  "teams_manifest_inputs": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {}
+  },
+  "tenant_container_names": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "example-tenant": {
+        "docs": "example-tenant-docs",
+        "datasets": "example-tenant-datasets",
+        "dashboards": "example-tenant-dashboards",
+        "filemanager": "example-tenant-filemanager",
+        "backups": "example-tenant-backups",
+        "audit": "example-tenant-audit"
+      }
+    }
+  },
+  "tenant_id": {
+    "sensitive": false,
+    "type": "string",
+    "value": "00000000-0000-4000-8000-00000000000b"
+  },
+  "tenant_key_vault_names": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "example-tenant": "kv-ax1-t-dc6d2bbc"
+    }
+  },
+  "tenant_key_vault_uris": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "example-tenant": "https://kv-ax1-t-dc6d2bbc.vault.azure.net/"
+    }
+  },
+  "workload_identity_bindings": {
+    "sensitive": false,
+    "type": [
+      "object",
+      {}
+    ],
+    "value": {
+      "platform/control-api": "00000101-0000-4000-8000-000000000101",
+      "platform/llm-proxy": "00000102-0000-4000-8000-000000000102",
+      "platform/governed-gateway": "00000103-0000-4000-8000-000000000103",
+      "platform/mail-inbound": "00000104-0000-4000-8000-000000000104",
+      "external-secrets/external-secrets": "00000105-0000-4000-8000-000000000105",
+      "argocd/argocd-registry-refresher": "00000106-0000-4000-8000-000000000106",
+      "runners/runner": "00000107-0000-4000-8000-000000000107",
+      "hub/gateway": "00000108-0000-4000-8000-000000000108",
+      "hub/sidecar": "00000109-0000-4000-8000-000000000109",
+      "hub/pulse": "0000010a-0000-4000-8000-00000000010a",
+      "cert-manager/cert-manager": "0000010b-0000-4000-8000-00000000010b",
+      "platform/mcp-planka": "0000010c-0000-4000-8000-00000000010c",
+      "platform/mcp-sharepoint": "0000010d-0000-4000-8000-00000000010d",
+      "spoke-example-tenant/sidecar": "0000010e-0000-4000-8000-00000000010e",
+      "spoke-example-tenant/pulse": "0000010f-0000-4000-8000-00000000010f",
+      "spoke-example-tenant/external-secrets": "00000110-0000-4000-8000-000000000110",
+      "spoke-example-tenant/module-planka": "00000111-0000-4000-8000-000000000111",
+      "spoke-example-tenant/module-rag-api": "00000112-0000-4000-8000-000000000112",
+      "hub/module-planka": "00000130-0000-4000-8000-000000000130",
+      "hub/hub-boards-secrets": "00000131-0000-4000-8000-000000000131"
+    }
+  }
+}

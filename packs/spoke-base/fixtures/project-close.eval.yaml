@@ -1,0 +1,102 @@
+# Prompt-eval fixture for project-close (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+# Written first (card C03): stage 8 closeout (PRD v0.2 5.2, 5.9), retro card, run-cost hand-off to the
+# wiki scribe (7.3, 8), completion mention, archive (D14).
+skill: project-close
+owner: axle-platform
+cases:
+- id: closeout
+  prompt: Every work card is Done. Close the project.
+  expect:
+    skillMarkers:
+    - closeout card
+    - whole-project acceptance
+    - residual
+    - forked
+    - retro card
+    - cost variance
+    - run cost
+    - wiki scribe
+    - completion mention
+    - planka_archive_board
+    - 'status: done'
+    - '## REPORT qa'
+    tools:
+    - planka_board_summary
+    - planka_create_card
+    - planka_add_label
+    - planka_update_card
+    - planka_create_comment
+    - planka_move_card
+    - planka_archive_board
+    forbidden:
+    - '[[loop:'
+    - loop-boards.json
+    - register-loop-board
+    - planka-pm-protocol.md
+    - kubectl
+    responseMarkers:
+    - archive
+- id: retro-contents
+  prompt: What goes on the retro card?
+  expect:
+    skillMarkers:
+    - stalls by rule
+    - review rounds
+    - reason tags
+    - rework by tier
+    - human interventions
+    - window spend
+    - one proposed process change
+    - concurrent projects
+    tools:
+    - planka_create_card
+    forbidden:
+    - '[[loop:'
+    responseMarkers:
+    - retro
+- id: retro-lesson
+  prompt: The retro card names one proposed process change. What else do you file, and where?
+  expect:
+    skillMarkers:
+    - one proposed process change
+    - lesson_file
+    - 'source `retro`'
+    - proposedChange
+    - 'scope `tenant`'
+    - lesson id
+    - no proposed change
+    tools:
+    - lesson_file
+    forbidden:
+    - support request
+    responseMarkers:
+    - lesson_file
+- id: archive-precondition
+  prompt: Archive the board now; the closeout card is still in QA.
+  expect:
+    skillMarkers:
+    - refuses
+    - EPIC
+    - done
+    - stay readable
+    forbidden:
+    - archive anyway
+    responseMarkers:
+    - not yet
+- id: wiki-handoff
+  prompt: How does the wiki learn about what we shipped and what it costs to run?
+  expect:
+    skillMarkers:
+    - run_cost_monthly_usd
+    - '## REPORT'
+    - scribe
+    - wiki-upkeep
+    - projects.md
+    - sessions_send
+    tools:
+    - sessions_send
+    forbidden:
+    - edit the wiki yourself
+    responseMarkers:
+    - scribe

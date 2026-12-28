@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brightwire.ai/axle/google-workspace-manifest.schema.json",
+  "title": "Axle Google Workspace fleet manifest",
+  "description": "Fleet record for one spoke's Google Workspace baseline. Lives in your-org-fleet at spokes/<slug>/google-workspace.yaml. Holds the baseline version, capability flags, and the Secret Manager name. No domain, customer id, service-account email, OAuth client id, Drive target, mailbox, or other customer identifier. The identifiers are the JSON value of the named secret (grant.schema.json). See docs/adr/ADR-014-google-workspace-spoke-baseline.md (accepted G-D5).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "spoke", "baseline", "secret", "capabilities"],
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "Schema version of this file."
+    },
+    "spoke": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$",
+      "description": "Fleet spoke slug. Matches the directory name under spokes/."
+    },
+    "baseline": {
+      "const": 1,
+      "description": "ADR-014 baseline revision. 1 is two keyless service accounts, writer membership on each enrolled Drive target, and Gmail delegation only for the scopes these flags turn on."
+    },
+    "secret": {
+      "type": "string",
+      "pattern": "^int--workspace-grant--[a-z][a-z0-9-]{0,62}--CONFIG$",
+      "description": "Secret Manager secret id only. The slug segment must equal spoke. The value is not in git."
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["driveWrite", "gmailCompose", "gmailRead", "calendarRead"],
+      "description": "Boolean flags only. A string here would be an identifier and is rejected.",
+      "properties": {
+        "driveWrite": {
+          "type": "boolean",
+          "description": "Writer membership on each enrolled Drive target."
+        },
+        "gmailCompose": {
+          "type": "boolean",
+          "description": "Authorizes gmail.compose on the Gmail delegation client."
+        },
+        "gmailRead": {
+          "type": "boolean",
+          "description": "Authorizes gmail.readonly. False leaves that scope off the client."
+        },
+        "calendarRead": {
+          "type": "boolean",
+          "description": "Authorizes calendar.readonly. False leaves that scope off the client."
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": 1,
+      "spoke": "example-spoke",
+      "baseline": 1,
+      "secret": "int--workspace-grant--example-spoke--CONFIG",
+      "capabilities": {
+        "driveWrite": true,
+        "gmailCompose": false,
+        "gmailRead": false,
+        "calendarRead": false
+      }
+    }
+  ]
+}

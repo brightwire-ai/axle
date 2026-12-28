@@ -1,0 +1,25 @@
+apiVersion: v2
+name: axle-hub
+description: >-
+  Hub control-plane glue for an Axle hub cluster: the platform ClusterSecretStore
+  and its ExternalSecrets, the Keycloak network/health policies and realm
+  bootstrap, and the hub pack contract consumed by later control-plane services.
+  Keycloak and LiteLLM themselves come from their upstream charts (fleet
+  bootstrap Applications). Contains no tenant identifiers; all names come from
+  values supplied by the fleet repo (hub/values.yaml).
+type: application
+version: 0.0.0-dev
+appVersion: "0.0.0-dev"
+kubeVersion: ">=1.30.0-0"
+keywords:
+  - axle
+  - keycloak
+  - external-secrets
+  - control-plane
+home: https://github.com/brightwire-ai/axle
+sources:
+  - https://github.com/brightwire-ai/axle/tree/main/charts/axle-hub
+maintainers:
+  - name: Axle maintainers
+annotations:
+  axle.dev/layer: core

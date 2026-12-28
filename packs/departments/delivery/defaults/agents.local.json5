@@ -1,0 +1,8 @@
+// delivery department personas (overlay seed). Seeded on first boot only; the Control API edits it afterwards.
+{
+  entries: {
+    "diego-delivery": { name: "Diego — Delivery" },
+    "pedro-product": { name: "Pedro — Chief Product Officer" },
+    "quinton-quality": { name: "Quinton — Quality" },
+  },
+}

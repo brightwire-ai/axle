@@ -1,0 +1,7 @@
+// sales department personas (overlay seed). Seeded on first boot only; the Control API edits it afterwards.
+{
+  entries: {
+    "santiago-sales": { name: "Santiago — Sales Engineering" },
+    "marcos-markets": { name: "Marcos — Markets" },
+  },
+}

@@ -1,0 +1,31 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# The docs builder's source stays in modules/docs/image (context below); modules/docs/image/cloudbuild.yaml stays for
+# break-glass hand builds. Without this manifest the image was only ever hand-built: releases carried the 2026-09-21
+# build (dev-4737d84), from before the Azure identity (A2) and objects (A3) code, so every docs build on Azure failed
+# with "FATAL: fetch failed" (U17, Tenant A). Unit tests and a sample search build run in the Dockerfile's test stage.
+version: 1
+image: docs-builder
+context: modules/docs/image
+timeoutMinutes: 30
+smoke:
+  - name: non-root read-only immutable builder
+    entrypoint: sh
+    args:
+      - -ec
+      - >-
+        test "$(id -u)" = 1000 &&
+        test -f /app/build.js &&
+        test ! -d /app/test &&
+        test ! -w /app/build.js &&
+        node -e "require(\"/app/build.js\")"
+  - name: azure identity reads the workload identity token
+    entrypoint: node
+    args:
+      - -e
+      - >-
+        const b = require("/app/build.js");
+        const i = b.identityFromEnv({ AXLE_CLOUD_PROVIDER: "azure", AZURE_TENANT_ID: "t", AZURE_CLIENT_ID: "c", AZURE_FEDERATED_TOKEN_FILE: "/nonexistent" });
+        if (i.describe().provider !== "azure") throw new Error("provider " + i.describe().provider);
+        console.log("azure-identity-ok")
+    expectOutput: azure-identity-ok

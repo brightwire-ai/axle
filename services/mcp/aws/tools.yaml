@@ -1,0 +1,44 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/aws/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: aws
+spec:
+  description: AWS Route53 DNS (hosted zones and records) and STS identity with the tenant's own IAM access key.
+  port: 8080
+  # Tenant credentials: Secret Manager int--aws--<slug>--<KEY>, mounted only into
+  # this server (never a spoke). AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are required; AWS_SESSION_TOKEN, AWS_DEFAULT_REGION (default us-east-1) and AWS_ROUTE53_HOSTED_ZONE_ID (zone pin: other zones are refused) are optional.
+  credentials:
+    secretPattern: int--aws--<slug>--<KEY>
+    keys:
+      - AWS_ACCESS_KEY_ID
+      - AWS_SECRET_ACCESS_KEY
+      - AWS_SESSION_TOKEN
+      - AWS_DEFAULT_REGION
+      - AWS_ROUTE53_HOSTED_ZONE_ID
+  egress:
+    - description: AWS STS and Route53 endpoints (platform internet:443 baseline).
+      hosts:
+        - sts.amazonaws.com
+        - route53.amazonaws.com
+  defaults:
+    rateLimitPerMinute: 60
+  # Legacy tool names kept so migrated personas and toolFilters keep working.
+  tools:
+    - name: aws_status
+      tier: read
+    - name: aws_sts_whoami
+      tier: read
+    - name: aws_route53_list_zones
+      tier: read
+    - name: aws_route53_list_records
+      tier: read
+    - name: aws_route53_get_record
+      tier: read
+    - name: aws_route53_upsert_record
+      tier: write
+    - name: aws_route53_delete_record
+      tier: destructive

@@ -1,0 +1,13 @@
+{
+  "name": "@axle/mcp-axle",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "MCP edge for the Axle hub admin. Reads, typed hub-admin tools (conversation, request preview and decision, and cancel a pending publish request), and optional hub Planka / Mattermost tools. It never forwards the caller's token to the Control API.",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test test/*.test.js"
+  }
+}

@@ -1,0 +1,41 @@
+{{- if eq (.Values.tenantProject.generateFromSpokes | toString) "true" }}
+{{- fail "tenantProject.generateFromSpokes is unsupported: Argo CD v3.6.7 types an ApplicationSet template as an Application, so AppProject fields are rejected. List spokes under tenants." }}
+{{- end }}
+{{- range .Values.tenants }}
+{{- $ns := printf "%s%s" $.Values.tenant.namespacePrefix .slug }}
+---
+# Tenant project: one destination namespace, two source repos, no cluster-scoped kinds.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $ns }}
+  namespace: {{ $.Values.argocd.namespace }}
+  labels:
+    {{- include "axle-argocd-bootstrap.labels" $ | nindent 4 }}
+    {{ $.Values.tenant.tenantLabelKey }}: {{ .slug | quote }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  description: {{ .description | default (printf "Axle spoke %s" .slug) | quote }}
+  sourceRepos:
+    {{- include "axle-argocd-bootstrap.baseSourceRepos" $ | nindent 4 }}
+    {{- range $.Values.tenantProject.extraSourceRepos }}
+    - {{ . | quote }}
+    {{- end }}
+  destinations:
+    - server: {{ $.Values.argocd.destinationServer }}
+      namespace: {{ $ns }}
+  {{- if $.Values.tenantProject.allowNamespaceResource }}
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  {{- else }}
+  clusterResourceWhitelist: []
+  {{- end }}
+  {{- with $.Values.tenantProject.namespaceResourceBlacklist }}
+  namespaceResourceBlacklist:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  orphanedResources:
+    warn: true
+{{- end }}

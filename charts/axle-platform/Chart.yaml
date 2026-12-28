@@ -1,0 +1,23 @@
+apiVersion: v2
+name: axle-platform
+description: >-
+  Cluster-scoped policy for an Axle hub cluster: ValidatingAdmissionPolicies
+  for tenant namespaces, the platform namespace network baseline, and the
+  control-plane namespaces. Contains no tenant identifiers; all names come
+  from values supplied by the fleet repo.
+type: application
+version: 0.0.0-dev
+appVersion: "0.0.0-dev"
+kubeVersion: ">=1.30.0-0"
+keywords:
+  - axle
+  - admission
+  - networkpolicy
+  - multi-tenant
+home: https://github.com/brightwire-ai/axle
+sources:
+  - https://github.com/brightwire-ai/axle/tree/main/charts/axle-platform
+maintainers:
+  - name: Axle maintainers
+annotations:
+  axle.dev/layer: core

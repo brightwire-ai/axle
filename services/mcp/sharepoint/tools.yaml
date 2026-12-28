@@ -1,0 +1,165 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/sharepoint/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: sharepoint
+spec:
+  description: SharePoint sites, drives, files, Excel workbooks, internal sharing, sharing links and site provisioning through Microsoft Graph, per tenant Entra application.
+  port: 8080
+  # Tenant credentials: Secret Manager int--sharepoint--<slug>--<KEY>, mounted only
+  # into this server (never a spoke). One Entra application per tenant with admin
+  # consent (PRD 15); SITE_ALLOWLIST (optional CSV of site ids or hostname:/sites/path)
+  # restricts which sites the tenant's agents may touch, including the site that owns
+  # every drive an item tool uses. ANONYMOUS_LINKS_ENABLED (optional, true|false; unset
+  # = the global SHAREPOINT_ANONYMOUS_LINKS_ENABLED, default true) set to false refuses
+  # sharepoint_create_link scope=anonymous for the tenant. Internal sharing domains are not a
+  # credential: they come from the hub tenant policy mcp.servers.sharepoint.tenantPolicy.<slug>
+  # .internalDomains (unset refuses every sharepoint_share_internal call).
+  # excelCreate (default false) and excelLibraries (drive id or hostname:/sites/<site>/<library>)
+  # gate sharepoint_excel_create_workbook and the append/update tools for workbooks it created.
+  # Site creation is not a credential either. It stays off unless the hub env
+  # SHAREPOINT_SITE_CREATE_ENABLED is true AND tenantPolicy.<slug>.siteCreate is true.
+  # That same policy sets siteNamePrefix, siteTemplates (group, communication, sts),
+  # siteOwners, siteMembers and, for a communication or sts site, sharePointHost.
+  # Hub agent (D4.3) is not a credential. tenantPolicy hubAgent (default false) is the
+  # kill switch. When it is true, the hub agent may call sharepoint_list_sites,
+  # sharepoint_list_drives and sharepoint_download_file app-only, which is how the
+  # control-api runner fetch copies a file into site/media. hubAgentTemplates lists
+  # site templates sharepoint_create_site may use for that actor. Microsoft calls use
+  # this tenant's existing app-only Entra application.
+  # No new secret. A site-create status URL may be GETted on graph.microsoft.com or on
+  # that tenant's sharePointHost and its -admin host (https, operation paths only).
+  # The tenant host varies, so it is not listed below; platform internet:443 already
+  # permits it. The Graph token is never sent to a SharePoint host. This server does
+  # not delete sites as part of provisioning; sharepoint_delete_site remains the
+  # existing destructive tool.
+  credentials:
+    secretPattern: int--sharepoint--<slug>--<KEY>
+    keys:
+      - TENANT_ID
+      - CLIENT_ID
+      - CLIENT_SECRET
+      - FEDERATED_GSA_EMAIL
+      - SITE_ALLOWLIST
+      - ANONYMOUS_LINKS_ENABLED
+  egress:
+    - description: Entra ID token endpoint and Microsoft Graph (platform internet:443 baseline).
+      hosts:
+        - login.microsoftonline.com
+        - graph.microsoft.com
+        - iamcredentials.googleapis.com
+        - metadata.google.internal
+  defaults:
+    rateLimitPerMinute: 120
+  # effects (optional, per tool): the arguments that carry who or what the tool reaches, read by the
+  # governed gateway's argument guards (services/governed-gateway/README.md "Argument guards"):
+  # recipients / principals (addresses or UPNs), from (sending mailbox), sharingScope. A tool that
+  # reaches people must declare them, or no guard can see it.
+  # Legacy tool names kept so migrated personas and toolFilters keep working.
+  tools:
+    - name: sharepoint_status
+      tier: read
+    - name: sharepoint_whoami
+      tier: read
+    - name: sharepoint_list_sites
+      tier: read
+    - name: sharepoint_get_site
+      tier: read
+    - name: sharepoint_list_drives
+      tier: read
+    - name: sharepoint_list_folder
+      tier: read
+    - name: sharepoint_get_item
+      tier: read
+    - name: sharepoint_search
+      tier: read
+    - name: sharepoint_download_file
+      tier: read
+    - name: sharepoint_get_doc
+      tier: read
+    - name: sharepoint_list_archive
+      tier: read
+    - name: sharepoint_read_archive_file
+      tier: read
+    - name: sharepoint_extract_archive
+      tier: write
+    - name: sharepoint_create_site
+      tier: write
+      effects:
+        principals: [owner, owners, members]
+    - name: sharepoint_delete_site
+      tier: destructive
+    - name: sharepoint_create_folder
+      tier: write
+    - name: sharepoint_upload_file
+      tier: write
+    - name: sharepoint_replace_file
+      tier: write
+    # Recycle bin only (Graph DELETE; a person restores it from the site recycle bin) and
+    # confirm_name must equal the item's name, so it is a write, not destructive (2026-10-08).
+    - name: sharepoint_delete_item
+      tier: write
+    - name: sharepoint_move_item
+      tier: write
+    - name: sharepoint_copy_item
+      tier: write
+    - name: sharepoint_rename_item
+      tier: write
+    - name: sharepoint_create_link
+      tier: write
+      effects:
+        sharingScope: scope
+    - name: sharepoint_list_versions
+      tier: read
+    - name: sharepoint_access_scope
+      tier: read
+    - name: sharepoint_restore_version
+      tier: write
+    - name: sharepoint_file_status
+      tier: read
+    - name: sharepoint_checkout
+      tier: write
+    - name: sharepoint_checkin
+      tier: write
+    - name: sharepoint_discard_checkout
+      tier: write
+    - name: sharepoint_excel_list_sheets
+      tier: read
+    - name: sharepoint_excel_read_range
+      tier: read
+    - name: sharepoint_excel_write_range
+      tier: write
+    - name: sharepoint_excel_append_rows
+      tier: write
+    - name: sharepoint_excel_clear_range
+      tier: write
+    - name: sharepoint_excel_insert_delete
+      tier: write
+    - name: sharepoint_excel_add_sheet
+      tier: write
+    - name: sharepoint_excel_rename_sheet
+      tier: write
+    - name: sharepoint_excel_delete_sheet
+      tier: write
+    - name: sharepoint_excel_format_range
+      tier: write
+    # New .xlsx only (conflict fail, same upload as sharepoint_upload_file). Off unless the
+    # tenant policy sets excelCreate and excelLibraries. Append and update refuse any workbook
+    # this server did not create. No delete.
+    - name: sharepoint_excel_create_workbook
+      tier: write
+    - name: sharepoint_excel_append_created
+      tier: write
+    - name: sharepoint_excel_update_created
+      tier: write
+    - name: sharepoint_share_internal
+      tier: write
+      effects:
+        principals: [recipients]
+    - name: sharepoint_list_permissions
+      tier: read
+    - name: sharepoint_remove_permission
+      tier: write

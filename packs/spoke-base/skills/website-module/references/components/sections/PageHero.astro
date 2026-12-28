@@ -1,0 +1,45 @@
+---
+// First screen. One h1. Import from MDX as @kit/components/sections/PageHero.astro.
+// variant: statement (type-led), split (copy plus photograph), band (dark field),
+// compact (inner page). Omit variant to use split when image is set, otherwise statement.
+// Omit image when you have no approved photograph. Do not invent one.
+import Button from '@kit/components/Button.astro';
+import './sections.css';
+
+const { id, eyebrow, title, lede, primary, secondary, image, imageAlt = '', variant } = Astro.props;
+const allowed = ['statement', 'split', 'band', 'compact'];
+const mode = allowed.includes(variant) ? variant : image ? 'split' : 'statement';
+const onDark = mode === 'band';
+---
+
+<section
+  class:list={[
+    'ax-hero',
+    { 'ax-hero--split': mode === 'split' || (mode === 'band' && image) },
+    { 'ax-hero--band': mode === 'band' },
+    { 'ax-hero--compact': mode === 'compact' },
+  ]}
+  id={id}
+>
+  <div class="ax-hero__copy">
+    {eyebrow && <p class="ax-kicker">{eyebrow}</p>}
+    <h1 class="ax-display">{title}</h1>
+    <div class="ax-rule" aria-hidden="true"></div>
+    {lede && <p class="ax-lede">{lede}</p>}
+    {(primary || secondary) && (
+      <div class="ax-actions">
+        {primary && (
+          <Button variant="primary" size="lg" href={primary.href}>{primary.label}</Button>
+        )}
+        {secondary && (
+          <Button variant={onDark ? 'ghost' : 'secondary'} size="lg" href={secondary.href}>{secondary.label}</Button>
+        )}
+      </div>
+    )}
+  </div>
+  {image && mode !== 'statement' && (
+    <figure class="ax-hero__media">
+      <img src={image} alt={imageAlt} width="1200" height="1500" />
+    </figure>
+  )}
+</section>

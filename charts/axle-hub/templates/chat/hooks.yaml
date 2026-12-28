@@ -1,0 +1,252 @@
+{{- /*
+Chat data hooks (tenant-migration runbook: Mattermost restore and OpenID linking). The hub chat
+server is the upstream chart (fleet bootstrap/hub-chat.yaml), so its module-chart hooks do not
+exist here; this file renders the equivalent as Argo Sync hooks in chat.namespace, with the
+module-tools image and the module's own scripts (files/chat, byte-identical copies checked by
+the chart test): restore (wave -2) replays chat.restore.fromObject over the database through a
+run-once guard, authlink (wave -1) binds restored accounts to their hub-realm OpenID identities.
+Database identity: the coordinates from chat.database.* and the password key of the hub chat DB
+Secret. Bucket identity: chat.hooks.serviceAccountName (Workload Identity). No shell-less server
+to restart from here: the operator rolls the Deployment after the restore.
+*/}}
+{{- define "axle-hub.chatHookPod" -}}
+{{- $r := .root }}
+{{- $c := $r.Values.chat }}
+{{- $h := $c.hooks -}}
+metadata:
+  labels:
+    {{- include "axle-hub.labels" $r | nindent 4 }}
+    axle.dev/component: chat-hook
+    {{- if eq ($r.Values.cloud.provider | default "gcp") "azure" }}
+    azure.workload.identity/use: "true"
+    {{- end }}
+spec:
+  restartPolicy: Never
+  {{- with $h.serviceAccountName }}
+  serviceAccountName: {{ . }}
+  {{- end }}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    {{- include "axle-hub.restrictedPodSecurityContext" $r | nindent 4 }}
+  containers:
+    - name: hook
+      image: {{ $h.image | quote }}
+      imagePullPolicy: IfNotPresent
+      command: [/bin/bash, {{ printf "/scripts/%s" .script }}]
+      securityContext:
+        {{- include "axle-hub.restrictedContainerSecurityContext" $r | nindent 8 }}
+      env:
+        - name: HOME
+          value: /tmp
+        {{- if eq ($r.Values.cloud.provider | default "gcp") "azure" }}
+        - name: AXLE_CLOUD_PROVIDER
+          value: azure
+        {{- end }}
+        - name: PGHOST
+          value: {{ required "chat.database.host is required when chat.enabled" $c.database.host | quote }}
+        - name: PGPORT
+          value: {{ $c.database.port | quote }}
+        - name: PGDATABASE
+          value: {{ $c.database.name | quote }}
+        - name: PGUSER
+          value: {{ $c.database.user | quote }}
+        - name: PGSSLMODE
+          value: {{ include "axle-hub.chatDbSslMode" $r | quote }}
+        {{- if $c.database.sslCa }}
+        - name: PGSSLROOTCERT
+          value: /etc/axle/db-ca/ca.crt
+        {{- end }}
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ $c.database.secretName }}
+              key: password
+        {{- with .env }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      resources:
+        {{- toYaml $h.resources | nindent 8 }}
+      volumeMounts:
+        - name: scripts
+          mountPath: /scripts
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+        {{- if $c.database.sslCa }}
+        - name: db-ca
+          mountPath: /etc/axle/db-ca
+          readOnly: true
+        {{- end }}
+        {{- with .extraVolumeMounts }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+  volumes:
+    - name: scripts
+      configMap:
+        name: {{ $c.service.name }}-hooks
+        defaultMode: 0555
+    - name: tmp
+      emptyDir:
+        sizeLimit: {{ .tmpSize | default "2Gi" }}
+    {{- if $c.database.sslCa }}
+    - name: db-ca
+      configMap:
+        name: {{ $c.database.caConfigMap }}
+        items:
+          - key: ca.crt
+            path: ca.crt
+    {{- end }}
+    {{- with .extraVolumes }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end -}}
+{{- if and .Values.chat.enabled (or .Values.chat.restore.fromObject .Values.chat.authLink.enabled) }}
+{{- $c := .Values.chat }}
+{{- $h := $c.hooks -}}
+{{- $n := $h.network }}
+{{- $name := include "axle-hub.name" . }}
+{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $h.image) }}
+{{- fail "chat.hooks.image must be pinned by digest (@sha256:...)" }}
+{{- end }}
+# Hook scripts: copies of modules/mattermost/chart/files/{restore,authlink,identity-token}.sh plus
+# the run-once guard. Mounted read-only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $c.service.name }}-hooks
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: chat-hook
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+data:
+  restore.sh: |
+    {{- .Files.Get "files/chat/restore.sh" | nindent 4 }}
+  axle-objects.sh: |
+    {{- .Files.Get "files/chat/axle-objects.sh" | nindent 4 }}
+  identity-token.sh: |
+    {{- .Files.Get "files/chat/identity-token.sh" | nindent 4 }}
+  restore-once.sh: |
+    {{- .Files.Get "files/chat/restore-once.sh" | nindent 4 }}
+  authlink.sh: |
+    {{- .Files.Get "files/chat/authlink.sh" | nindent 4 }}
+---
+# Hook pods: Cloud SQL, the metadata server (Workload Identity token; not on azure, where the
+# token comes from the projected federated token) and Google APIs (the restore object). DNS comes
+# from the namespace-wide rule.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-{{ $c.service.name }}-hooks
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: chat-hook
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/component: chat-hook
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range include "axle-hub.chatDbCidrs" . | fromJsonArray }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $c.database.port }}
+          protocol: TCP
+    {{- if ne (.Values.cloud.provider | default "gcp") "azure" }}
+    - to:
+        - ipBlock:
+            cidr: {{ $n.metadataServerCidr }}
+      ports:
+        {{- range $n.metadataServerPorts }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- /* Cloud APIs for the restore object: Google APIs on gcp, azureApisCidrs (Entra + Blob endpoint) on azure (plan unit A3). */}}
+    {{- $apiCidrs := ternary ($n.azureApisCidrs | default list) $n.googleApisCidrs (eq (.Values.cloud.provider | default "gcp") "azure") }}
+    {{- if $apiCidrs }}
+    - to:
+        {{- range $apiCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $n.googleApisPort }}
+          protocol: TCP
+    {{- end }}
+{{- if $c.restore.fromObject }}
+{{- if not (or (hasPrefix "gs://" $c.restore.fromObject) (hasPrefix "az://" $c.restore.fromObject)) }}
+{{- fail "chat.restore.fromObject must be gs://<bucket>/<object> or az://<account>/<container>/<object>" }}
+{{- end }}
+{{- if not $h.serviceAccountName }}
+{{- fail "chat.hooks.serviceAccountName (Workload Identity for the restore object's bucket) is required when chat.restore.fromObject is set" }}
+{{- end }}
+---
+# Restore: replay the object over the chat database (drop + recreate public), once per object.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $c.service.name }}-restore
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: chat-hook
+    axle.dev/hook: restore
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  backoffLimit: {{ $h.backoffLimit }}
+  activeDeadlineSeconds: {{ $h.activeDeadlineSeconds }}
+  template:
+    {{- include "axle-hub.chatHookPod" (dict "root" . "script" "restore-once.sh" "env" (list (dict "name" "RESTORE_OBJECT" "value" $c.restore.fromObject))) | nindent 4 }}
+{{- end }}
+{{- if $c.authLink.enabled }}
+---
+# Auth link inputs: e-mail -> hub-realm user id (OIDC sub). UUIDs and addresses, not secrets.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $c.service.name }}-authlink
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: chat-hook
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+data:
+  users.json: {{ $c.authLink.users | toJson | quote }}
+---
+# Auth link: after the restore (-2), before the operator rolls the server.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $c.service.name }}-authlink
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: chat-hook
+    axle.dev/hook: authlink
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: {{ $h.backoffLimit }}
+  activeDeadlineSeconds: {{ $h.activeDeadlineSeconds }}
+  template:
+    {{- $env := list (dict "name" "AUTHLINK_FILE" "value" "/config/users.json") (dict "name" "AUTHLINK_FROM_SERVICES" "value" (join "," $c.authLink.fromServices)) }}
+    {{- $mounts := list (dict "name" "authlink" "mountPath" "/config" "readOnly" true) }}
+    {{- $vols := list (dict "name" "authlink" "configMap" (dict "name" (printf "%s-authlink" $c.service.name) "defaultMode" 0444)) }}
+    {{- include "axle-hub.chatHookPod" (dict "root" . "script" "authlink.sh" "env" $env "tmpSize" "64Mi" "extraVolumeMounts" $mounts "extraVolumes" $vols) | nindent 4 }}
+{{- end }}
+{{- end }}

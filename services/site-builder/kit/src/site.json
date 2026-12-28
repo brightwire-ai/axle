@@ -1,0 +1,9 @@
+{
+  "title": "Site",
+  "tagline": "",
+  "description": "",
+  "nav": [{ "label": "Home", "href": "/" }, { "label": "Blog", "href": "/blog/" }, { "label": "Newsletter", "href": "/newsletter/" }],
+  "footer": { "columns": [], "legal": "" },
+  "blog": { "title": "Blog", "description": "", "pageSize": 10, "authors": true },
+  "newsletter": { "title": "Newsletter", "description": "" }
+}

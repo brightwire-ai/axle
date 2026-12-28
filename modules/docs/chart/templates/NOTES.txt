@@ -1,0 +1,9 @@
+module-docs {{ .Chart.Version }} for tenant {{ include "module.slug" . }} ({{ include "module.profile" . }})
+  state     : {{ include "module.state" . }}
+  private   : {{ include "module.hostname" . | default "(none)" }} <- gs://{{ .Values.docs.bucket | default "(docs.bucket unset)" }}/{{ .Values.docs.sitePrefix }} (from {{ .Values.docs.sourcePrefix }}), sso {{ ternary (include "module.issuer" .) "disabled" .Values.sso.enabled }} client {{ .Values.sso.clientId }}
+  public    : {{ ternary (printf "%s <- gs://%s/%s" (include "module.publicHostname" .) .Values.docs.bucket .Values.public.sitePrefix) "disabled" .Values.public.enabled }}
+  builds    : Sync hook{{ if .Values.docs.build.enabled }} + CronJob {{ .Values.docs.build.schedule }}{{ end }}; refresher every {{ .Values.docs.refreshSeconds }}s
+  identity  : ServiceAccount {{ include "module.serviceAccountName" . }}{{ if not .Values.serviceAccount.create }} (existing KSA; stopgap until Terraform tenant_module_names includes docs){{ end }}
+{{- if eq (include "module.state" .) "uninstall" }}
+Data retained until {{ .Values.module.retainDataUntil }}; deletion is a platform Job (not implemented).
+{{- end }}

@@ -1,0 +1,265 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- include "module.requireDigest" (dict "name" "image" "image" .Values.image) }}
+{{- include "module.requireDigest" (dict "name" "redis.image" "image" .Values.redis.image) }}
+{{- include "module.requireDigest" (dict "name" "oauth2Proxy.image" "image" .Values.oauth2Proxy.image) }}
+{{- $ns := include "module.namespace" . }}
+{{- $full := include "module.fullname" . }}
+{{- $p := include "module.profileValues" . | fromYaml }}
+{{/* Only requests/limits reach the containers: the spoke's values.yaml is loaded unchanged, and its
+     profiles.<p>.resources may carry spoke-chart keys (tenant-c gateway memory:
+     "resources.gateway: field not declared in schema"). */}}
+{{- $tw := .Values.twenty }}
+{{- $op := .Values.oauth2Proxy }}
+{{- $active := eq $state "active" }}
+# Twenty server + worker + oauth2-proxy gate in one pod: both Twenty containers mount the
+# ReadWriteOnce claim twenty-local-storage, which attaches on a single node, so a separate
+# worker Deployment can land on another node and stay Pending on Multi-Attach (TW-COLOC;
+# README "Worker"). replicas 0 when disabled (M6).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: twenty
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: twenty
+  annotations:
+    {{- include "module.wave" "0" | nindent 4 }}
+    {{- if .Values.restore.fromObject }}
+    # Argo keeps hooks out of the sync diff, so setting restore.fromObject alone left the
+    # Application "Synced" and the restore hook never ran (wave 2, 2026-09-21). Stamping the
+    # object on the Deployment metadata (not the pod template: no rollout) makes the
+    # Application OutOfSync, auto-sync runs restore -> migrate -> verify, and unsetting it
+    # afterwards syncs once more without a hook.
+    axle.dev/restore-from: {{ .Values.restore.fromObject | quote }}
+    {{- end }}
+spec:
+  replicas: {{ ternary $tw.replicas 0 $active }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "module.selector" (dict "root" . "component" "twenty") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        axle.dev/component: twenty
+        axle.dev/cloudsql-client: "true"
+      {{- with .Values.restore.fromObject }}
+      annotations:
+        # A restore (Sync hook, wave -2) replays the database under the running server. The pod
+        # template changes with the object so the Recreate rollout starts the server (and its own
+        # schema migrations) against the restored data; unsetting restore.fromObject rolls once more.
+        axle.dev/restore-object: {{ . | sha256sum | trunc 16 | quote }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $full }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        {{- include "module.podSecurityContext" . | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: twenty
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" $tw.readOnlyRootFilesystem) | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $tw.port }}
+              protocol: TCP
+          env:
+            {{- include "twenty.appEnv" . | nindent 12 }}
+            # The migration hook owns the schema (migrations/migrate.md).
+            - name: DISABLE_DB_MIGRATIONS
+              value: "true"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: {{ $tw.probes.startupFailureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml (pick $p.resources "requests" "limits") | nindent 12 }}
+          volumeMounts:
+            - name: local-storage
+              mountPath: {{ $tw.storage.mountPath }}
+            - name: tmp
+              mountPath: /tmp
+            {{- with include "module.dbCaVolumeMount" . }}{{ . | nindent 12 }}{{- end }}
+        {{- if $tw.worker.enabled }}
+        # Same image, same pod: the worker shares the server's ReadWriteOnce claim (no second
+        # pod competing for the volume). No probes here on purpose: readiness and liveness stay
+        # on the server container, so a worker crash restarts this container only and the pod
+        # stays in the Service endpoints while the server keeps serving.
+        - name: worker
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [yarn, worker:prod]
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" $tw.readOnlyRootFilesystem) | nindent 12 }}
+          env:
+            {{- include "twenty.appEnv" . | nindent 12 }}
+            # The migration hook owns the schema (migrations/migrate.md).
+            - name: DISABLE_DB_MIGRATIONS
+              value: "true"
+          resources:
+            {{- toYaml (pick $p.worker "requests" "limits") | nindent 12 }}
+          volumeMounts:
+            - name: local-storage
+              mountPath: {{ $tw.storage.mountPath }}
+            - name: tmp
+              mountPath: /tmp
+            {{- with include "module.dbCaVolumeMount" . }}{{ . | nindent 12 }}{{- end }}
+        {{- end }}
+        {{- if .Values.sso.enabled }}
+        - name: oauth2-proxy
+          image: {{ $op.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config=/etc/oauth2-proxy/oauth2-proxy.cfg
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: {{ $op.runAsUser }}
+            runAsGroup: {{ $op.runAsUser }}
+            privileged: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          ports:
+            - name: proxy
+              containerPort: {{ $op.port }}
+              protocol: TCP
+          env:
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-oidc
+                  key: clientSecret
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $op.cookieSecretKey }}
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: proxy
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: proxy
+            periodSeconds: 30
+          resources:
+            {{- toYaml $op.resources | nindent 12 }}
+          volumeMounts:
+            - name: oauth2-proxy-config
+              mountPath: /etc/oauth2-proxy
+              readOnly: true
+        {{- end }}
+      volumes:
+        - name: local-storage
+          persistentVolumeClaim:
+            claimName: twenty-local-storage
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi
+        {{- with include "module.dbCaVolume" . }}{{ . | nindent 8 }}{{- end }}
+        {{- if .Values.sso.enabled }}
+        - name: oauth2-proxy-config
+          configMap:
+            name: {{ $full }}-oauth2-proxy
+        {{- end }}
+---
+# Private Valkey (queue + cache, Redis protocol, derived data): no persistence, module pods only.
+# The Deployment name stays twenty-redis so selectors and REDIS_URL keep their host.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: twenty-redis
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: twenty-redis
+  annotations:
+    {{- include "module.wave" "-1" | nindent 4 }}
+spec:
+  replicas: {{ ternary 1 0 $active }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "module.selector" (dict "root" . "component" "twenty-redis") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        axle.dev/component: twenty-redis
+    spec:
+      serviceAccountName: {{ $full }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.redis.runAsUser }}
+        runAsGroup: {{ .Values.redis.runAsGroup }}
+        fsGroup: {{ .Values.redis.runAsGroup }}
+        seccompProfile:
+          type: RuntimeDefault
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: redis
+          image: {{ .Values.redis.image | quote }}
+          imagePullPolicy: IfNotPresent
+          # valkey/valkey:8-alpine links redis-server and redis-cli to valkey-server and valkey-cli.
+          command: [redis-server, --save, "", --appendonly, "no", --maxmemory-policy, noeviction]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: {{ .Values.redis.runAsUser }}
+            runAsGroup: {{ .Values.redis.runAsGroup }}
+            privileged: false
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          ports:
+            - name: redis
+              containerPort: {{ .Values.redis.port }}
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command: [redis-cli, ping]
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.redis.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: {{ .Values.redis.dataSizeLimit }}
+{{- end }}

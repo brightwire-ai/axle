@@ -1,0 +1,15 @@
+# Prompt-eval fixture for sharepoint-client (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: sharepoint-client
+owner: tomas-it
+cases:
+- id: default
+  prompt: Find the latest vendor contract in SharePoint.
+  expect:
+    skillMarkers:
+    - sharepoint
+    - search
+    forbidden:
+    - svc.cluster.local
+    responseMarkers:
+    - sharepoint

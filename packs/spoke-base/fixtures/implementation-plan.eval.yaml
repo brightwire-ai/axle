@@ -1,0 +1,119 @@
+# Prompt-eval fixture for implementation-plan (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+# Written first (card C02): planning card P3 (PRD v0.2 5.2) with the mandatory P0 research phase (D5),
+# development and run cost tables (8), topology (5.7), plan template (docs/templates/plan-template.md).
+skill: implementation-plan
+owner: axle-platform
+cases:
+- id: write-plan
+  prompt: The PRD is approved. Write the implementation plan.
+  expect:
+    skillMarkers:
+    - plan-template.md
+    - P0 research
+    - bounded
+    - max rounds
+    - max spend
+    - Questions the plan depends on
+    - What was read
+    - Findings that change the plan
+    - plan_ok
+    - plan_revise
+    - prd_revise
+    - blocked-human
+    - work breakdown
+    - acceptance criteria
+    - '## OWNS'
+    - development cost table
+    - run cost
+    - estimate_usd
+    - cap_usd
+    - 1.5 x
+    - run_cost_monthly_usd
+    - topology
+    - single
+    - owner+reviewer
+    - owner+contributors+merge
+    - pipeline
+    - human edges
+    - rollback
+    - 'status: plan'
+    tools:
+    - planka_get_card
+    - planka_update_card
+    - planka_create_comment
+    - planka_move_card
+    forbidden:
+    - '[[loop:'
+    - loop-boards.json
+    - planka-pm-protocol.md
+    - kubectl
+    - T0_single
+    - width_budget
+    responseMarkers:
+    - plan
+- id: research-before-plan
+  prompt: Skip the research, I already know how this should be built.
+  expect:
+    skillMarkers:
+    - written after
+    - never from memory alone
+    - revised after P0
+    forbidden:
+    - skip the research
+    responseMarkers:
+    - research
+- id: cost-tables
+  prompt: The plan has cards but no numbers. Is it ready for review?
+  expect:
+    skillMarkers:
+    - one row per card
+    - tier
+    - summed
+    - monthly
+    - licence
+    - basis
+    forbidden:
+    - no estimate needed
+    responseMarkers:
+    - estimate
+- id: hand-to-reviewer
+  prompt: Plan written. Next?
+  expect:
+    skillMarkers:
+    - '## REPORT qa'
+    - critical-review
+    - plan mode
+    - different model family
+    - plan_lock_at
+    tools:
+    - planka_assign_member
+    - sessions_send
+    forbidden:
+    - '[[loop:'
+    responseMarkers:
+    - review
+- id: human-edges-only-d2
+  prompt: Add a human approval before every card so Casey stays informed.
+  expect:
+    skillMarkers:
+    - cost more than estimated
+    - customer-facing
+    - only a human can clear
+    - unattended
+    forbidden:
+    - approve every card
+    responseMarkers:
+    - human
+- id: repo-provider
+  prompt: Documents are in a repository. Where does the plan go, and what happens after the plan review approves?
+  expect:
+    skillMarkers:
+    - /plan/<project-slug>-plan.md
+    - Repository documents
+    - /ready
+    - same branch
+    forbidden:
+    - gh pr create
+    responseMarkers:
+    - PR

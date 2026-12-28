@@ -1,0 +1,24 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# Gotenberg is not built here. The in-cluster chart pins the upstream image by digest.
+# Cloud Run pulls the mirror published from services/render-gotenberg (image render-gotenberg).
+version: 1
+image: render
+context: services/render
+buildArgs:
+  NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+test:
+  image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  dir: services/render
+  run: PUPPETEER_SKIP_DOWNLOAD=true npm ci --ignore-scripts --no-audit --no-fund && npm test
+smoke:
+  - name: refuses to start without the control api public key
+    expectExit: 2
+    expectOutput: RENDER_JWT_PUBLIC_KEYS_FILE is required
+  - name: non-root read-only immutable app with the brand fonts and pdf tools
+    entrypoint: sh
+    args: ["-c", 'test "$(id -u)" = 1000 && test ! -w /app/src/main.js && chromium --version && pdftoppm -v 2>&1 | grep -q pdftoppm && for f in Inter "Open Sans" "Noto Sans" "Liberation Sans" "DejaVu Sans" "Noto Serif" "Liberation Serif"; do fc-list : family | grep -q "$f" || { echo "missing font $f"; exit 1; }; done']
+  - name: renders offline end to end
+    entrypoint: node
+    args: ["src/selftest.js"]
+    expectOutput: selftest ok

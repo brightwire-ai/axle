@@ -1,0 +1,45 @@
+{
+  "spec": "collateral-spec.v1",
+  "asset": "brochure",
+  "template": "brochure/spread",
+  "template_version": "corpus-1",
+  "pages": 2,
+  "regions": [
+    {
+      "id": "hero",
+      "kind": "entry",
+      "box": {"x": 15, "y": 63.5, "w": 85, "h": 84.667, "page": 1},
+      "text": "One control plane for every spoke",
+      "placeholder": true
+    },
+    {
+      "id": "support",
+      "kind": "support",
+      "box": {"x": 15, "y": 169.333, "w": 85, "h": 42.333, "page": 1},
+      "text": "Brightwire runs each spoke with the same audited controls, and every render of a customer-facing asset is measured before a person sees it.",
+      "placeholder": true
+    },
+    {
+      "id": "big-number",
+      "kind": "stat",
+      "box": {"x": 15, "y": 232.833, "w": 180, "h": 21.167, "page": 1},
+      "text": "98 percent of audits close same-day",
+      "placeholder": false,
+      "source": "AI Control Plane brochure claims file, row s-12 (preserved legacy PDF, 2026-06-22 trail)"
+    },
+    {
+      "id": "flow",
+      "kind": "diagram",
+      "box": {"x": 15, "y": 63.5, "w": 180, "h": 127.0, "page": 2},
+      "text": "",
+      "placeholder": true
+    },
+    {
+      "id": "ask",
+      "kind": "cta",
+      "box": {"x": 15, "y": 232.833, "w": 180, "h": 21.167, "page": 2},
+      "text": "Book the walkthrough",
+      "placeholder": true
+    }
+  ]
+}

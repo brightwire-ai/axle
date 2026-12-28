@@ -1,0 +1,19 @@
+{
+  "card": "EPIC",
+  "status": "executing",
+  "archetype": "dashboard",
+  "risk_class": "R1",
+  "topology": "owner+reviewer",
+  "prd": "documents:projects/finance-runway/prd",
+  "plan": "documents:projects/finance-runway/plan",
+  "plan_lock_at": "2026-09-22",
+  "estimate_usd": 40,
+  "cap_usd": 60,
+  "window_spend_usd": 12.4,
+  "run_cost_monthly_usd": 12,
+  "origin": "thread:finance:8f3a",
+  "owner": "francisco-finance",
+  "reviewer": "quinton-quality",
+  "contributors": ["tomas-it", "diego-delivery"],
+  "human": "casey"
+}

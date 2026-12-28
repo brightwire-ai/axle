@@ -1,0 +1,60 @@
+{{- if and .Values.edge.enabled (ne (include "axle.edge.flavor" .) "gke") .Values.edge.certManager.enabled }}
+{{- $e := .Values.edge }}
+{{- $cm := $e.certManager }}
+{{- $dns := $cm.azureDNS }}
+{{- $zone := $dns.hostedZoneName | default $e.domain }}
+# Let's Encrypt for the shared Gateway (plan unit A4). cert-manager's Gateway integration reads the
+# Gateway's cert-manager.io/cluster-issuer annotation and requests one Certificate per listener Secret.
+# Names in the delegated zone (the platform apex, its wildcard, the tenant wildcards) are validated by
+# DNS-01 in Azure DNS as the cert-manager workload identity (DNS Zone Contributor on that zone only);
+# External Cloudflare zones can use DNS-01 before traffic moves; other names fall back to HTTP-01.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ $cm.issuerName }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+    axle.dev/component: edge
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+spec:
+  acme:
+    server: {{ $cm.acme.server }}
+    email: {{ required "edge.certManager.acme.email is required when edge.flavor is agc or ngf" $cm.acme.email | quote }}
+    privateKeySecretRef:
+      name: {{ $cm.acme.privateKeySecretName }}
+    solvers:
+      - selector:
+          dnsZones:
+            - {{ required "edge.domain is required when edge.flavor is agc or ngf" $zone | quote }}
+        dns01:
+          azureDNS:
+            subscriptionID: {{ required "edge.certManager.azureDNS.subscriptionId is required" $dns.subscriptionId | quote }}
+            resourceGroupName: {{ required "edge.certManager.azureDNS.resourceGroupName is required" $dns.resourceGroupName | quote }}
+            hostedZoneName: {{ $zone | quote }}
+            environment: {{ $dns.environment }}
+            managedIdentity:
+              clientID: {{ required "edge.certManager.azureDNS.managedIdentityClientId (identity cert-manager) is required" $dns.managedIdentityClientId | quote }}
+      {{- with $cm.cloudflare }}
+      {{- if .enabled }}
+      {{- if not .dnsZones }}{{ fail "edge.certManager.cloudflare.dnsZones is required" }}{{ end }}
+      {{- if has $zone .dnsZones }}{{ fail "Cloudflare dnsZones must not contain the Azure DNS zone" }}{{ end }}
+      - selector:
+          dnsZones:
+            {{- toYaml .dnsZones | nindent 12 }}
+        dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: {{ required "edge.certManager.cloudflare.apiTokenSecretRef.name is required" .apiTokenSecretRef.name | quote }}
+              key: {{ required "edge.certManager.cloudflare.apiTokenSecretRef.key is required" .apiTokenSecretRef.key | quote }}
+      {{- end }}
+      {{- end }}
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs:
+              - group: gateway.networking.k8s.io
+                kind: Gateway
+                name: {{ $e.name }}
+                namespace: {{ $e.namespace }}
+                sectionName: {{ $e.listeners.http.name }}
+{{- end }}

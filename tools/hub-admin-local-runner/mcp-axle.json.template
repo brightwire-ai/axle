@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "axle": {
+      "type": "http",
+      "url": "__AXLE_MCP_URL__",
+      "oauth": { "clientId": "claude-code" }
+    }
+  }
+}

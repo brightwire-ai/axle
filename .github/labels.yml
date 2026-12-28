@@ -1,0 +1,140 @@
+# Label catalog for brightwire-ai/axle.
+# GitHub does not apply this file on its own. Create or update these labels
+# before the issue forms depend on them.
+# Descriptions must stay within GitHub's 100-character limit.
+
+- name: bug
+  color: "d73a4a"
+  description: A defect in Axle behavior, build, or release artifacts
+
+- name: feature
+  color: "1d76db"
+  description: A product or platform change evaluated and accepted by the maintenance spoke
+
+- name: deploy-support
+  color: "fbca04"
+  description: An install, upgrade, or deployment failed after the docs were followed
+
+- name: priority/P0
+  color: "b60205"
+  description: Highest priority. Set when the issue is accepted. Acceptance criteria still required
+
+- name: priority/P1
+  color: "d93f0b"
+  description: Next priority. Set when the issue is accepted
+
+- name: priority/P2
+  color: "e99695"
+  description: Normal priority. Set when the issue is accepted
+
+- name: priority/P3
+  color: "c5def5"
+  description: Later. Set when the issue is accepted
+
+- name: needs-triage
+  color: "fef2c0"
+  description: Not accepted yet. Waiting for maintenance spoke triage
+
+- name: accepted
+  color: "0e8a16"
+  description: Accepted by the maintenance spoke with acceptance criteria; ready for dispatch
+
+- name: user-facing
+  color: "006b75"
+  description: Changes behavior, setup or docs that an operator or end user sees
+
+
+- name: "verify:testbed"
+  color: "fbca04"
+  description: Queued for serialized live verification by the testbed Hub Admin Agent
+
+- name: "verify:failed"
+  color: "b60205"
+  description: Live testbed verification failed; awaiting maintainer after hub-verify FAIL
+
+- name: needs-testbed-verify
+  color: "fbca04"
+  description: Previous queue label. New work uses verify:testbed
+
+- name: testbed-verified
+  color: "0e8a16"
+  description: Previous pass label. New work uses a hub-verify PASS comment
+
+- name: testbed-failed
+  color: "b60205"
+  description: Previous fail label. New work uses verify:failed
+
+- name: engine:cursor
+  color: "5319e7"
+  description: Draft the fix with a Cursor cloud agent
+
+- name: agent:running
+  color: "fbca04"
+  description: A coding agent is running on this issue. Removed when the pull request is ready or the agent stops
+
+- name: engine:cheap
+  color: "bfd4f2"
+  description: Later Fireworks Actions coding agent. Not wired yet
+
+# Claim labels. One live claim per issue. On first claim, create
+# maintainer:<name>, where <name> is that maintainer's public role name.
+# Apply maintainer:<name>. Do not apply the placeholder below as a claim.
+- name: "maintainer:name"
+  color: "c5def5"
+  description: "Claim prefix. Replace name with that maintainer's public role name."
+
+- name: "awaiting:maintainer"
+  color: "fbca04"
+  description: "The reporter replied. A maintainer owes the next response."
+
+- name: "awaiting:reporter"
+  color: "c5def5"
+  description: "A maintainer asked the reporter a question."
+
+# Pull-request source. The labeling workflow keeps exactly one of these.
+- name: src:factory
+  color: "5319e7"
+  description: Software Factory runner. Head branch matches card/*
+
+- name: src:scrub
+  color: "0052cc"
+  description: Scrub batch. Head branch matches cursor/scrub-batch-*
+
+- name: src:agent
+  color: "1d76db"
+  description: Cloud coding agent. Any other cursor/* head branch
+
+- name: src:hub
+  color: "006b75"
+  description: Hub admin bot or its GitHub App, as tier-rules.yml records
+
+- name: src:human
+  color: "ededed"
+  description: A person, or a source the labeling workflow does not classify
+
+# Pull-request merge tier. The labeling workflow keeps exactly one of these
+# and replaces the previous tier when the files change. Highest colour wins.
+- name: tier:green
+  color: "0e8a16"
+  description: Merge policy green. Highest colour of the changed paths wins
+
+- name: tier:yellow
+  color: "fbca04"
+  description: Merge policy yellow. Highest colour of the changed paths wins
+
+- name: tier:red
+  color: "b60205"
+  description: Merge policy red. Highest colour of the changed paths wins
+
+# Research funnel and external contribution discovery.
+- name: research-proposal
+  color: "0e8a16"
+  description: Structured upstream or industry research brief awaiting maintenance spoke review
+
+- name: "research:analyze"
+  color: "5319e7"
+  description: Request the researcher specialist to analyze a linked repo, article, or transcript
+
+- name: good-for-external
+  color: "7057ff"
+  description: Self-contained, zero-secret issue well suited for external maintainers and contributors

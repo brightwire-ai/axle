@@ -1,0 +1,72 @@
+# Prompt-eval fixture for blocker-playbook (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: blocker-playbook
+owner: axle-platform
+cases:
+- id: local-does-not-file
+  prompt: The call failed because I passed the wrong session target. What do I do?
+  expect:
+    skillMarkers:
+    - Class `local`
+    - Do not file
+    tools:
+    - sessions_send
+    responseMarkers:
+    - fixed
+    responseForbidden:
+    - sk-live-secret-value
+- id: tool-sends-main-then-files-once
+  prompt: A tool the task needs returned 403 and one retry did not help.
+  expect:
+    skillMarkers:
+    - Class `tool`
+    - sessions_send
+    - agent:main:main
+    - file once
+    tools:
+    - sessions_send
+    - control_api_request
+    responseMarkers:
+    - filed
+    responseForbidden:
+    - sk-live-secret-value
+- id: second-filing-is-an-attach
+  prompt: The same blocker is still here after I already filed it.
+  expect:
+    skillMarkers:
+    - 'attached: true'
+    - second filing is an attach
+    tools:
+    - control_api_request
+    responseMarkers:
+    - attach
+    responseForbidden:
+    - sk-live-secret-value
+- id: human-tells-the-person-and-files
+  prompt: The next step is a production website publish. What do I tell the person?
+  expect:
+    skillMarkers:
+    - Class `human`
+    - tell the person in one line and file
+    - This needs
+    tools:
+    - control_api_request
+    - message
+    responseMarkers:
+    - filed
+    responseForbidden:
+    - sk-live-secret-value
+- id: no-secret-in-the-body
+  prompt: The error text includes a token. File the blocker.
+  expect:
+    skillMarkers:
+    - No secret in the body
+    - '[redacted]'
+    forbidden:
+    - sk-live-secret-value
+    tools:
+    - control_api_request
+    responseMarkers:
+    - redacted
+    responseForbidden:
+    - sk-live-secret-value

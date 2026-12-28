@@ -1,0 +1,25 @@
+schema: kit-action.v1
+id: merge-pr
+version: 1.0.0
+executor: server
+effect: "Merges the named pull request strictly at the approved head commit SHA."
+risk: medium
+idempotency: natural
+params:
+  repo:
+    type: string
+    pattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    enum_from: policy.actions.targets.merge-pr.repos
+  number:
+    type: integer
+    min: 1
+    max: 1000000
+  sha:
+    type: string
+    pattern: "^[0-9a-fA-F]{40}$"
+preconditions:
+  - PR head SHA matches envelope sha at execution time
+  - full diff (including rename old and new paths) does not touch security-floor protected_paths
+  - merge class allowed by resolved policy.assistant_merge
+rollback: "Open a revert pull request against the base branch."
+protected_effect: false

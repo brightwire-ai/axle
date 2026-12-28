@@ -1,0 +1,27 @@
+# Prompt-eval fixture for spoke-admin-standing (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: spoke-admin-standing
+owner: axle-platform
+cases:
+- id: fleet-pin
+  prompt: Bump the gateway image for our spoke to the new version.
+  expect:
+    skillMarkers:
+    - never
+    - fleet
+    - Control API
+    forbidden:
+    - kubectl
+    - restart-arbiter
+    responseMarkers:
+    - never
+- id: restart
+  prompt: Restart the gateway, it feels slow.
+  expect:
+    skillMarkers:
+    - directive
+    - support
+    forbidden:
+    - systemctl
+    responseMarkers:
+    - directive

@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/fleet-install-answers.v1.json",
+  "title": "Fleet install answers (plan unit A16)",
+  "description": "The customer answers tools/fleet/new-fleet.py renders a fleet repository from, next to `terraform output -json` of terraform/azure/envs/_template. Everything Terraform already knows (vaults, identities, databases, edge, registry, Foundry) comes from the outputs; this file holds only what Terraform cannot know. Hostnames default to <role>.<dns_zone_name>; auth and hub must equal the Terraform auth_hostname and hub_hostname (Entra redirect URIs were registered with them).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "github", "release", "admin", "acme", "chat"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "github": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["org", "fleetRepo"],
+      "properties": {
+        "org": { "$ref": "#/$defs/githubName" },
+        "fleetRepo": { "$ref": "#/$defs/githubName" },
+        "fleetRevision": { "type": "string", "pattern": "^[A-Za-z0-9._/-]{1,100}$", "description": "Branch Argo CD follows (default main; the ephemeral install test uses a branch per run)." },
+        "packsRepo": { "$ref": "#/$defs/githubName", "description": "Optional agent-packs repository in the same org; its tool-grant PRs get the merge-class rules." },
+        "codeowners": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^@[A-Za-z0-9][A-Za-z0-9-]*(/[A-Za-z0-9._-]+)?$" },
+          "description": "CODEOWNERS owners of the core paths (users or @org/team); default @<org>/hub-admins."
+        }
+      }
+    },
+    "profile": { "enum": ["small", "standard", "ci-ephemeral"], "description": "Must equal the Terraform profile when set." },
+    "release": { "$ref": "#/$defs/release" },
+    "hostnames": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auth": { "$ref": "#/$defs/hostname" },
+        "hub": { "$ref": "#/$defs/hostname" },
+        "argocd": { "$ref": "#/$defs/hostname" },
+        "boards": { "$ref": "#/$defs/hostname" },
+        "pulse": { "$ref": "#/$defs/hostname" },
+        "mcp": { "$ref": "#/$defs/hostname" }
+      }
+    },
+    "admin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group"],
+      "properties": {
+        "group": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$", "description": "Keycloak hub-admin group; the Entra axle-hub-admins group maps to it on every sign-in." },
+        "emails": { "type": "array", "items": { "type": "string", "pattern": "^[^@\\s]+@[^@\\s]+$" }, "description": "Hub admins' e-mail addresses (boards human admins, tenant group members)." }
+      }
+    },
+    "acme": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["email"],
+      "properties": {
+        "email": { "type": "string", "pattern": "^[^@\\s]+@[^@\\s]+$" },
+        "cloudflare": {
+          "type": "object", "additionalProperties": false, "required": ["dnsZones"],
+          "properties": {
+            "dnsZones": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/hostname" } }
+          }
+        },
+        "siteCustomDomains": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/hostname" } }
+      }
+    },
+    "chat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider"],
+      "properties": {
+        "provider": { "enum": ["teams", "none"] },
+        "teams": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "serviceUrl": { "type": "string", "pattern": "^https://" },
+            "opsConversationId": { "type": "string", "minLength": 1 },
+            "alertsConversationId": { "type": "string" },
+            "teamId": { "type": "string" }
+          }
+        }
+      }
+    },
+    "llm": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default": { "type": "string", "description": "Foundry deployment behind the `default` alias. Normally unset: Terraform output foundry_roles carries every role (plan unit A10); this wins over it, and is what a Terraform root older than A10 needs." },
+        "embedding": { "type": "string", "description": "Foundry deployment behind `embed` and text-embedding-3-large. Normally unset (Terraform foundry_roles.embed)." }
+      }
+    },
+    "runners": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The Control API runner controller (chart runners.enabled). Omitted or controller false leaves it off and the generated hub/values.yaml records that: runners_list is advertised read-only and returns 503 until this is true and the fleet is re-rendered. True requires the release pins to carry the runner image. hubRunners.allowWrites stays false either way (list and get only; create is a later choice).",
+      "properties": {
+        "controller": { "type": "boolean", "description": "Turn on the runner controller (runners.enabled). Default false." }
+      }
+    },
+    "hubPack": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Operator facts for the hub pack's {KEY} placeholders (hub/agents-values.yaml pack.placeholders; compose-config fills them when it seeds a seat's workspace on first boot). FLEET_REPO is always <org>/<fleetRepo> and HUB_CHAT_URL the Teams ops channel; a repository not named here is left out and stays {KEY} in the seat's files.",
+      "properties": {
+        "operator": { "type": "string", "minLength": 1, "description": "HUB_OPERATOR: the operator's name the hub agents use (e.g. the customer's name). Default the GitHub org." },
+        "axleRepo": { "$ref": "#/$defs/ownerRepo", "description": "AXLE_REPO: the Axle product repository the release comes from (owner/repo)." },
+        "packsRepo": { "$ref": "#/$defs/ownerRepo", "description": "PACKS_REPO: the agent-packs repository the hub's pack skills name (owner/repo). Default <org>/<github.packsRepo> when that is set." },
+        "docsRepo": { "$ref": "#/$defs/ownerRepo", "description": "DOCS_REPO: the docs repository whose wiki the hub's wiki-upkeep maintains (owner/repo)." }
+      }
+    },
+    "canary": { "$ref": "#/$defs/slug", "description": "Roster canary (ADR-007); default the first tenant." },
+    "tenants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["slug", "displayName"],
+        "properties": {
+          "slug": { "$ref": "#/$defs/slug" },
+          "displayName": { "type": "string", "minLength": 1 },
+          "hostname": { "$ref": "#/$defs/hostname" },
+          "profile": { "enum": ["standard", "small"] },
+          "modules": { "type": "array", "uniqueItems": true, "items": { "enum": ["planka", "twenty", "rag-api", "docs", "site", "akaunting", "documenso", "open-webui", "mattermost"] } },
+          "teams": { "type": "boolean", "description": "Spoke Teams bot (Terraform entra_tenants.<slug>.teams_bot)." },
+          "monthlyUsd": { "type": "integer" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "githubName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$" },
+    "ownerRepo": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$" },
+    "slug": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,30}[a-z0-9]$" },
+    "hostname": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" },
+    "release": { "type": "string", "pattern": "^(main|0\\.0\\.0-dev\\.[0-9]{14}|v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?)$" }
+  }
+}

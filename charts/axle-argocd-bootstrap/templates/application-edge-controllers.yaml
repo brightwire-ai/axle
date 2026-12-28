@@ -1,0 +1,148 @@
+{{- $azure := eq (.Values.cloud.provider | default "gcp") "azure" }}
+{{- if and $azure .Values.edgeControllers.enabled }}
+{{- $ec := .Values.edgeControllers }}
+{{- $flavor := include "axle.edge.flavor" . }}
+{{- $ns := .Values.argocd.namespace }}
+{{- $charts := list $ec.certManager }}
+{{- if eq $flavor "agc" }}{{ $charts = append $charts $ec.albController }}{{ end }}
+{{- if eq $flavor "ngf" }}{{ $charts = append $charts $ec.ngf }}{{ end }}
+# Project for the upstream edge controllers (plan unit A4): their namespaces and the cluster-scoped
+# objects they ship (CRDs, webhooks, GatewayClasses), from the pinned registries only.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: {{ $ec.project }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-argocd-bootstrap.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-20"
+spec:
+  description: Axle edge controllers (cert-manager, {{ ternary "ALB controller" "NGINX Gateway Fabric" (eq $flavor "agc") }})
+  sourceRepos:
+    {{- range $charts }}
+    - {{ .repoURL | quote }}
+    {{- end }}
+    {{- if eq $flavor "ngf" }}
+    - {{ $ec.gatewayApiCrds.repoURL | quote }}
+    {{- end }}
+  destinations:
+    {{- range $charts }}
+    - server: {{ $.Values.argocd.destinationServer }}
+      namespace: {{ .namespace }}
+    {{- end }}
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"
+  orphanedResources:
+    warn: true
+{{- range $charts }}
+---
+# Public OCI Helm registry of {{ .chart }} (Argo CD needs enableOCI; no credentials).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: repo-{{ .chart }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-argocd-bootstrap.labels" $ | nindent 4 }}
+    argocd.argoproj.io/secret-type: repository
+  annotations:
+    argocd.argoproj.io/sync-wave: "-20"
+stringData:
+  type: helm
+  name: {{ .chart }}
+  url: {{ .repoURL }}
+  enableOCI: "true"
+{{- end }}
+{{- if eq $flavor "ngf" }}
+{{- $g := $ec.gatewayApiCrds }}
+---
+# Gateway API standard CRDs (NGF does not ship them), pinned by commit.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gateway-api-crds
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-argocd-bootstrap.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ sub (int $ec.syncWave) 1 | quote }}
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: {{ $ec.project }}
+  source:
+    repoURL: {{ $g.repoURL }}
+    targetRevision: {{ $g.targetRevision }}
+    path: {{ $g.path }}
+  destination:
+    server: {{ .Values.argocd.destinationServer }}
+    namespace: {{ $ec.ngf.namespace }}
+  syncPolicy:
+    automated:
+      {{- toYaml .Values.syncPolicy.automated | nindent 6 }}
+    syncOptions:
+      - ServerSideApply=true
+{{- end }}
+{{- $wi := dict "azure.workload.identity/client-id" "" }}
+{{- with $ec.tenantId }}{{ $_ := set $wi "azure.workload.identity/tenant-id" . }}{{ end }}
+{{- range $charts }}
+{{- $values := dict }}
+{{- if eq .chart $ec.certManager.chart }}
+{{- $sa := deepCopy $wi | merge (dict "azure.workload.identity/client-id" (required "edgeControllers.certManager.clientId (identity cert-manager) is required when cloud.provider=azure" .clientId)) }}
+{{- $values = dict "crds" (dict "enabled" true "keep" true)
+      "config" (dict "apiVersion" "controller.config.cert-manager.io/v1alpha1" "kind" "ControllerConfiguration" "enableGatewayAPI" true)
+      "podLabels" (dict "azure.workload.identity/use" "true")
+      "serviceAccount" (dict "labels" (dict "azure.workload.identity/use" "true") "annotations" $sa) }}
+{{- else if eq .chart $ec.albController.chart }}
+{{- $values = dict "albController" (dict "namespace" .namespace "podIdentity" (dict "clientID" (required "edgeControllers.albController.clientId (identity alb-controller) is required when edge.flavor is agc" .clientId))) }}
+{{- else }}
+{{- $values = dict "nginxGateway" (dict "gatewayClassName" "nginx") "nginx" (dict "service" (dict "type" "LoadBalancer" "externalTrafficPolicy" "Local")) }}
+{{- end }}
+---
+# {{ .chart }} {{ .version }} ({{ .digest }}).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ .chart }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-argocd-bootstrap.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $ec.syncWave | quote }}
+    axle.dev/chart-digest: {{ required (printf "edgeControllers: %s needs a digest" .chart) .digest | quote }}
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: {{ $ec.project }}
+  source:
+    repoURL: {{ .repoURL }}
+    chart: {{ .chart }}
+    targetRevision: {{ .version | quote }}
+    helm:
+      releaseName: {{ .chart }}
+      valuesObject:
+        {{- mergeOverwrite $values (.values | default dict) | toYaml | nindent 8 }}
+  destination:
+    server: {{ $.Values.argocd.destinationServer }}
+    namespace: {{ .namespace }}
+  # AKS's Admissions Enforcer adds control-plane and kubernetes.azure.com/managedby NotIn entries to every webhook's
+  # namespaceSelector (keeps kube-system out). Argo CD would show the webhook OutOfSync and self-heal would fight
+  # the enforcer forever (U17, cert-manager-webhook), so those two entries are ignored and kept on sync.
+  ignoreDifferences:
+    {{- range list "ValidatingWebhookConfiguration" "MutatingWebhookConfiguration" }}
+    - group: admissionregistration.k8s.io
+      kind: {{ . }}
+      jqPathExpressions:
+        - '.webhooks[]?.namespaceSelector.matchExpressions[]? | select(.key == "control-plane" or .key == "kubernetes.azure.com/managedby")'
+    {{- end }}
+  syncPolicy:
+    automated:
+      {{- toYaml $.Values.syncPolicy.automated | nindent 6 }}
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+{{- end }}
+{{- end }}

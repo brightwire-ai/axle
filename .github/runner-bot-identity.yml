@@ -1,0 +1,21 @@
+# Runner bot identity slot. This is the one place that names the public
+# repository's hub runner GitHub App. The DCO check (ci/dco_check.py) and the
+# source-label check (.github/scripts/pr_labels.py) both read this file.
+#
+# Proposed App name: axle-runner (login axle-runner[bot]). The App does not
+# exist yet, so bot_user_id is empty and the slot adds nothing:
+# - runner commits need Signed-off-by;
+# - a pull request the runner opens gets no src:hub label from the slot
+#   (a card/* head is still src:factory by its prefix).
+#
+# To fill the slot, in the first public pull request after the App exists:
+# - set bot_user_id to the numeric user id of axle-runner[bot]. It is the `id`
+#   field of GET /users/axle-runner%5Bbot%5D. Do not guess it.
+# - on the hub, set the runner's commit identity to the same pair:
+#     RUNNER_AUTHOR_NAME=axle-runner[bot]
+#     RUNNER_AUTHOR_EMAIL=<bot_user_id>+axle-runner[bot]@users.noreply.github.com
+#
+# Format: exactly these two keys, double-quoted values, full-line # comments
+# only. bot_user_id is empty or digits.
+app_login: "axle-runner[bot]"
+bot_user_id: ""

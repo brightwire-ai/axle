@@ -1,0 +1,27 @@
+apiVersion: v2
+name: module-site
+description: >-
+  Axle module: per-tenant public website (modules/site). The tenant content repo's site/
+  overlay (published to the tenant docs bucket under website/src/) is built inside the spoke
+  by the site-builder image (Astro + MDX kit) into two targets: dev (noindex, oauth2-proxy
+  gate on the tenant Keycloak realm, from main) and prod (public hostname, from the release
+  snapshot named by website/release.json, written for a human-approved site-publish
+  request). Read-only nginx serves each tree. Values follow the axle-spoke contract so the
+  fleet's spokes/<slug>/values.yaml is loaded unchanged.
+type: application
+version: 0.0.0-dev
+appVersion: "7.3.3"
+kubeVersion: ">=1.30.0-0"
+keywords: [axle, module, site, astro, website]
+home: https://github.com/brightwire-ai/axle
+sources:
+  - https://github.com/brightwire-ai/axle/tree/main/modules/site
+maintainers:
+  - name: Axle maintainers
+annotations:
+  axle.dev/layer: module
+  axle.dev/module: site
+  axle.dev/requires-crds: external-secrets.io/v1,gateway.networking.k8s.io/v1
+  # Edge policy CRDs by edge.flavor (plan unit A4, templates/_edge.tpl).
+  axle.dev/requires-crds-gke: networking.gke.io/v1
+  axle.dev/requires-crds-agc: alb.networking.azure.io/v1

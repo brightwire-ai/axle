@@ -1,0 +1,160 @@
+{{- /*
+Daily hub chat database backup (axle card 1904587618964735108): a CronJob in
+chat.namespace runs files/chat/backup.sh on the module-tools image
+(chat.hooks.image, the same image the restore hook uses for pg tools and object
+storage). The datasource is the DSN Secret the Mattermost Deployment reads
+(Secret chat.database.secretName, key chat.database.key = MM_CONFIG), passed
+through secretKeyRef only and never rendered. The dump is the plain-SQL gzip
+format restore.sh (chat.restore.fromObject) consumes, written to
+gs://<bucket>/chat/<hubSlug>/<timestamp>.sql.gz with a .sha256 sidecar. The
+Job's identity (Terraform GSA hub-chat-backup@) holds objectCreator only, so the
+script verifies the dump before uploading it (non-empty gzip stream, the pg_dump
+header and completion footer — the same checks restore.sh applies) and a
+successful upload completes the Job. Bucket identity:
+chat.backup.serviceAccountName with Workload Identity (annotation from
+chat.backup.gsaEmail).
+*/}}
+{{- if and .Values.chat.enabled .Values.chat.backup.enabled }}
+{{- $c := .Values.chat }}
+{{- $b := $c.backup }}
+{{- $h := $c.hooks }}
+{{- $azure := eq (.Values.cloud.provider | default "gcp") "azure" }}
+{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $h.image) }}
+{{- fail "chat.hooks.image must be pinned by digest (@sha256:...); the backup CronJob runs it" }}
+{{- end }}
+{{- if not $b.bucket }}
+{{- fail "chat.backup.bucket (the Terraform hub chat-backups bucket) is required when chat.backup.enabled" }}
+{{- end }}
+{{- if not $b.serviceAccountName }}
+{{- fail "chat.backup.serviceAccountName (Workload Identity for the backup bucket's GSA) is required when chat.backup.enabled" }}
+{{- end }}
+# Backup scripts: backup.sh plus the object-storage helpers it sources. Mounted
+# read-only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $c.service.name }}-backup
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: chat-backup
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+data:
+  backup.sh: |
+    {{- .Files.Get "files/chat/backup.sh" | nindent 4 }}
+  axle-objects.sh: |
+    {{- .Files.Get "files/chat/axle-objects.sh" | nindent 4 }}
+  identity-token.sh: |
+    {{- .Files.Get "files/chat/identity-token.sh" | nindent 4 }}
+---
+# Workload Identity for the backup bucket (annotation from values, Terraform
+# output hub_chat_backup_email). No Kubernetes API use; no token mounted.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $b.serviceAccountName }}
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: chat-backup
+    {{- if $azure }}
+    azure.workload.identity/use: "true"
+    {{- end }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+    {{- with $b.gsaEmail }}
+    iam.gke.io/gcp-service-account: {{ . | quote }}
+    {{- end }}
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $c.service.name }}-backup
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: chat-backup
+spec:
+  schedule: {{ $b.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            {{- include "axle-hub.labels" . | nindent 12 }}
+            app.kubernetes.io/component: chat-backup
+            {{- if $azure }}
+            azure.workload.identity/use: "true"
+            {{- end }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $b.serviceAccountName }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            {{- include "axle-hub.restrictedPodSecurityContext" . | nindent 12 }}
+          containers:
+            - name: backup
+              image: {{ $h.image | quote }}
+              imagePullPolicy: IfNotPresent
+              command: [/bin/bash, /scripts/backup.sh]
+              securityContext:
+                {{- include "axle-hub.restrictedContainerSecurityContext" . | nindent 16 }}
+              env:
+                - name: HOME
+                  value: /tmp
+                {{- if $azure }}
+                - name: AXLE_CLOUD_PROVIDER
+                  value: azure
+                {{- end }}
+                - name: BACKUP_BUCKET
+                  value: {{ $b.bucket | quote }}
+                - name: BACKUP_HUB_SLUG
+                  value: {{ $b.hubSlug | quote }}
+                # The DSN the Mattermost Deployment uses; secretKeyRef only, and
+                # backup.sh never echoes it.
+                - name: MM_CONFIG
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $c.database.secretName }}
+                      key: {{ $c.database.key }}
+                # The dump session is read-only even if pg_dump ever changed shape.
+                - name: PGOPTIONS
+                  value: "-c default_transaction_read_only=on"
+              resources:
+                {{- toYaml $h.resources | nindent 16 }}
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+                {{- if $c.database.sslCa }}
+                - name: db-ca
+                  mountPath: /etc/axle/db-ca
+                  readOnly: true
+                {{- end }}
+          volumes:
+            - name: scripts
+              configMap:
+                name: {{ $c.service.name }}-backup
+                defaultMode: 0555
+            - name: tmp
+              emptyDir:
+                sizeLimit: 2Gi
+            {{- if $c.database.sslCa }}
+            - name: db-ca
+              configMap:
+                name: {{ $c.database.caConfigMap }}
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+            {{- end }}
+{{- end }}

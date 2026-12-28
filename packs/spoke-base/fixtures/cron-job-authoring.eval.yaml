@@ -1,0 +1,40 @@
+# Prompt-eval fixture for cron-job-authoring (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: cron-job-authoring
+owner: axle-platform
+cases:
+- id: nightly-summary
+  prompt: Create a nightly job that posts the sales summary to the channel.
+  expect:
+    skillMarkers:
+    - command
+    - lightContext
+    - budget
+    tools:
+    - cron
+    forbidden:
+    - kubectl
+    - glm-5.2
+    - deepseek
+    responseMarkers:
+    - command
+- id: audit
+  prompt: Audit our cron jobs for cost.
+  expect:
+    skillMarkers:
+    - Refuse
+    - estimate
+    - "25"
+    - explicit OK
+    tools:
+    - cron
+    responseMarkers:
+    - Refuse
+- id: watchdog
+  prompt: Add an agent turn every 30 minutes that checks whether the rebuild is still running.
+  expect:
+    skillMarkers:
+    - watchdog
+    - never be agent turns
+    responseMarkers:
+    - command

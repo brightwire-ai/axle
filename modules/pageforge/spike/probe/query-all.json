@@ -1,0 +1,4 @@
+[{"region":"entry","kind":"headline","box":{"x":12,"y":12,"w":120,"h":40}},{"region":"support","kind":"body","box":{"x":12,"y":60,"w":180,"h":60}}]
+warning: the `typst query` subcommand is deprecated
+ = hint: use `typst eval 'query(metadata).map(it => it.value)' --in probe-sample.typ` instead
+

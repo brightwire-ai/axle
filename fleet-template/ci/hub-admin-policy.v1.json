@@ -1,0 +1,530 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:axle:schema:hub-admin-policy.v1",
+  "title": "hub-admin-policy.v1",
+  "description": "policies/hub-admin.yaml in a hub's fleet repo (PRD hub-admin-kit 6.4): installation values and the hub admin's standing rules for the hub admin assistant. Served read-only by the Control API (GET /api/hub/admin-policy) and the MCP edge (operator_policy). Copies: fleet-template/ci/hub-admin-policy.v1.json and services/control-api/src/schemas/hub-admin-policy.v1.json must stay byte-identical (control-api test).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "hub", "handles", "channels", "hours"],
+  "$defs": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+    "handle": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "principal": { "type": "string", "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" },
+    "duration": { "type": "string", "pattern": "^[1-9][0-9]*[mhd]$" },
+    "clock": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+    "cron": { "type": "string", "pattern": "^\\S+ \\S+ \\S+ \\S+ \\S+$" },
+    "routineName": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$" },
+    "actionId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$" },
+    "repoSlug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    },
+    "caps": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "usd_per_run": { "type": "number", "minimum": 0 },
+        "usd_per_day": { "type": "number", "minimum": 0 },
+        "minutes": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "turns": { "type": "integer", "minimum": 1, "maximum": 200 }
+      }
+    }
+  },
+  "properties": {
+    "schema": { "const": "hub-admin-policy.v1" },
+    "hub": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slug", "chat_provider"],
+      "properties": {
+        "slug": { "$ref": "#/$defs/slug" },
+        "chat_provider": { "enum": ["mattermost", "teams"] }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "assistant_principal": { "$ref": "#/$defs/principal" },
+        "hub_admin_principal": { "$ref": "#/$defs/principal" },
+        "hub_admins_group": { "type": "string", "minLength": 1, "maxLength": 120 }
+      }
+    },
+    "handles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hub_admin"],
+      "properties": {
+        "hub_admin": { "$ref": "#/$defs/handle" },
+        "assistant": { "$ref": "#/$defs/handle" },
+        "chief_of_staff": { "$ref": "#/$defs/handle" }
+      }
+    },
+    "channels": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ops"],
+      "properties": {
+        "ops": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "gates": { "type": "string", "minLength": 1, "maxLength": 400 }
+      }
+    },
+    "hours": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["timezone", "day_start"],
+      "properties": {
+        "timezone": { "type": "string", "pattern": "^(UTC|[A-Za-z]+(/[A-Za-z0-9_+-]+)+)$" },
+        "day_start": { "$ref": "#/$defs/clock" },
+        "hub_hours": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]$" },
+        "weekdays_only": { "type": "boolean" }
+      }
+    },
+    "merge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "class_a": { "enum": ["auto_when_green", "ask"] },
+        "class_b": { "enum": ["auto_when_green_own", "auto_when_green", "ask"] },
+        "core": { "enum": ["auto_when_green", "ask"] },
+        "superseded_prs": { "enum": ["close", "ask"] }
+      }
+    },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ask_before_read_only": { "type": "boolean" }
+      }
+    },
+    "escalation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ask_only_for": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["cost_over_usd", "irreversible", "platform_trade_off", "secrets", "deletes", "site_publish", "iam", "dns", "terraform"] }
+        },
+        "cost_over_usd": { "type": "number", "minimum": 0 },
+        "decision_default_after": { "$ref": "#/$defs/duration" }
+      }
+    },
+    "decision_mention": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "prefix": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "mention": { "type": "string", "minLength": 1 },
+        "move_to_list": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "digest_until_decided": { "type": "boolean" }
+      }
+    },
+    "delegation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "report_by_minutes": { "type": "integer", "minimum": 1, "maximum": 525600 },
+        "routes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["work", "harness", "model"],
+            "properties": {
+              "work": { "enum": ["routine_coding", "hard_coding", "planning_review_architecture"] },
+              "harness": { "enum": ["cursor_private_worker", "cursor_cloud", "claude_code_cli", "codex_cli"] },
+              "fallback": { "enum": ["cursor_private_worker", "cursor_cloud", "claude_code_cli", "codex_cli"] },
+              "model": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "fallback_model": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "why_required": { "type": "boolean" }
+            }
+          }
+        },
+        "private_worker": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "workspace": { "type": "string", "minLength": 1, "maxLength": 400 }
+      }
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "premium": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } }
+      }
+    },
+    "follow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answer_within": { "$ref": "#/$defs/duration" },
+        "quiet_hours": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "max_replies_per_run": { "type": "integer", "minimum": 0, "maximum": 30 }
+      }
+    },
+    "labels": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seat_prefix": { "type": "string", "minLength": 1, "maxLength": 20 }
+      }
+    },
+    "pr_cleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Per-hub pull-request cleanup. repos empty means every repository this hub's allowlist returns. stale_drafts.adopted makes closing stale drafts part of the nightly pass.",
+      "properties": {
+        "repos": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" }
+        },
+        "stale_drafts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "adopted": { "type": "boolean" },
+            "idle_days": { "type": "integer", "minimum": 1, "maximum": 365 },
+            "warn_days": { "type": "integer", "minimum": 1, "maximum": 364 },
+            "exempt_labels": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1, "maxLength": 50 }
+            },
+            "hold_labels": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1, "maxLength": 50 }
+            }
+          }
+        }
+      }
+    },
+    "rice": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional review order for open pull requests and Hub Planka tickets. Issues and github_label_sync stay off until a later phase. Does not change merge classes, auto_when_green, required checks, human gates (needs-human, Needs Casey), or production publish. alters_merge_policy is fixed false. Card fields are planka.custom_fields.",
+      "required": [
+        "enabled", "scope", "alters_merge_policy", "note", "gates", "reach", "impact", "confidence",
+        "effort", "strategic", "aging", "tie_band", "human_override", "rescore", "planka", "github_label_sync"
+      ],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What RICE orders. pull_requests.repos names fleet and axle pull requests. planka_tickets is a board id object (the fleet pilot), false to skip hub cards, true to include them, or a list of board names.",
+          "required": ["pull_requests", "issues", "planka_tickets"],
+          "properties": {
+            "pull_requests": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["repos"],
+              "properties": {
+                "repos": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" }
+                }
+              }
+            },
+            "issues": { "type": "boolean" },
+            "planka_tickets": {
+              "oneOf": [
+                { "type": "boolean" },
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["board_id"],
+                  "properties": {
+                    "board_id": { "type": "string", "pattern": "^[0-9]{1,32}$" }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "alters_merge_policy": { "const": false },
+        "note": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "gates": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["p0", "sec", "ci", "commitment"] }
+        },
+        "reach": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["unit", "period_days"],
+          "properties": {
+            "unit": { "enum": ["hubs_spokes_agents_touched"] },
+            "period_days": { "type": "integer", "minimum": 1, "maximum": 365 }
+          }
+        },
+        "impact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scale"],
+          "properties": {
+            "scale": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "enum": [3, 2, 1, 0.5, 0.25] }
+            }
+          }
+        },
+        "confidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scale", "below_scale"],
+          "properties": {
+            "scale": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "enum": [100, 80, 50] }
+            },
+            "below_scale": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["label", "action"],
+              "properties": {
+                "label": { "const": "rice:needs-discovery" },
+                "action": { "const": "send_back_for_discovery" }
+              }
+            }
+          }
+        },
+        "effort": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["unit", "basis"],
+          "properties": {
+            "unit": { "const": "person_days" },
+            "basis": { "const": "remaining_to_land" }
+          }
+        },
+        "strategic": {
+          "type": "object",
+          "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
+          "additionalProperties": { "type": "number", "minimum": 0 }
+        },
+        "aging": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["weekly_bump", "cap", "stale_days", "stale_label"],
+          "properties": {
+            "weekly_bump": { "type": "number", "minimum": 0, "maximum": 1 },
+            "cap": { "type": "number", "minimum": 0, "maximum": 1 },
+            "stale_days": { "type": "integer", "minimum": 1, "maximum": 365 },
+            "stale_label": { "const": "rice:stale" }
+          }
+        },
+        "tie_band": { "type": "number", "minimum": 0, "maximum": 1 },
+        "human_override": { "const": "keep_and_note" },
+        "rescore": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["weekly", "on_change"],
+          "properties": {
+            "weekly": { "enum": ["monday"] },
+            "on_change": { "type": "boolean" }
+          }
+        },
+        "planka": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["custom_fields", "labels", "factor_comment"],
+          "properties": {
+            "custom_fields": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "enum": ["Reach", "Impact", "Confidence", "Effort", "RICE", "Gate", "Scored at"] }
+            },
+            "labels": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "enum": ["rice:gated", "rice:scored", "rice:needs-discovery", "rice:stale"] }
+            },
+            "factor_comment": { "const": "one_line_reason" }
+          }
+        },
+        "github_label_sync": { "type": "boolean" }
+      }
+    },
+    "routines": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "overrides": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/routineName" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "schedule": { "$ref": "#/$defs/cron" },
+              "excluded_scope_terms": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
+              "assistant_wakes_per_day": { "type": "integer", "minimum": 0, "maximum": 96 }
+            }
+          }
+        },
+        "disabled": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/routineName" } },
+        "caps": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/routineName" },
+          "additionalProperties": { "$ref": "#/$defs/caps" }
+        },
+        "authority": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/routineName" },
+          "additionalProperties": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/actionId" }
+          }
+        }
+      }
+    },
+    "assistant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "principal_client": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{1,127}$" },
+        "harness": { "enum": ["claude_code_cli", "codex_cli", "cursor_cli"] },
+        "runtime_user": { "type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,63}$" }
+      }
+    },
+    "actions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/actionId" }
+        },
+        "auto_run": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/actionId" }
+        },
+        "cooldown_seconds": { "type": "integer", "minimum": 0, "maximum": 86400 },
+        "cooldown": { "$ref": "#/$defs/duration" },
+        "targets": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/actionId" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "namespaces": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/slug" }
+              },
+              "exclude": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+              },
+              "apps": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/slug" }
+              },
+              "repos": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/repoSlug" }
+              },
+              "workflows": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]+\\.ya?ml$" }
+              },
+              "refs": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "plans": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ttl_seconds": { "type": "integer", "minimum": 60, "maximum": 259200 },
+        "ttl": { "$ref": "#/$defs/duration" },
+        "max_open_per_thread": { "type": "integer", "minimum": 1, "maximum": 50 }
+      }
+    },
+    "wake": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "per_thread_per_hour": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "per_author_per_hour": { "type": "integer", "minimum": 1, "maximum": 240 },
+        "per_card_per_hour": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "plans_per_thread": { "type": "integer", "minimum": 1, "maximum": 50 },
+        "writes_per_run": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "writes_per_hour": { "type": "integer", "minimum": 1, "maximum": 1000 }
+      }
+    },
+    "assistant_merge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "class_a": { "enum": ["never", "plan", "auto_when_green"] },
+        "class_b": { "enum": ["never", "plan_own", "plan"] },
+        "core": { "enum": ["never"] },
+        "protected_paths": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "signer": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "issuer": { "type": "string", "minLength": 1, "maxLength": 300 }
+      }
+    },
+    "issues": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "GitHub issue filing policy (repos_issue_create). Default is auto: both hub agents and hub admin assistants are pre-approved and encouraged to file GitHub issues on the issue allowlist as they see fit without asking human approval (secret-redacted and daily-capped server-side). Platform-repo issue comments (repos_issue_comment) are likewise pre-approved and encouraged within deployment-scope and daily-cap rules; general-allowlist PR comments (repos_comment) are governed separately.",
+      "properties": {
+        "create": { "enum": ["auto", "ask"] }
+      }
+    },
+    "conventions": {
+      "type": "object",
+      "additionalProperties": { "type": "boolean" }
+    },
+    "changelog": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["date", "by", "change"],
+        "properties": {
+          "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "by": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "change": { "type": "string", "minLength": 1, "maxLength": 500 }
+        }
+      }
+    }
+  }
+}

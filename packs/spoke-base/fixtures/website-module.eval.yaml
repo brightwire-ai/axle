@@ -1,0 +1,547 @@
+# Prompt-eval fixture for website-module (tools/eval-skill.sh). Static mode checks markers against SKILL.md.
+# Replaces site-authoring and site-review fixtures. An earlier platform change merged 2026-10-06; a later change is a pending draft.
+skill: website-module
+owner: axle-platform
+cases:
+- id: topology-main-only-pack
+  prompt: We only have you here, no engineering or reviewer seat. Who builds, checks and publishes the website change?
+  expect:
+    skillMarkers:
+    - Seat on a main-only pack
+    - 'inherit.personas: none'
+    - a seat never approves a brief it wrote
+    - one seat briefed and reviewed
+    forbidden:
+    - kubectl
+    - gh pr
+    responseMarkers:
+    - main
+- id: no-astro-on-the-old-check
+  prompt: The content check failed with "site/ holds content only; the kit is platform-owned" after I added Astro components under site/. The page looks unchanged. Is the builder stuck?
+  expect:
+    skillMarkers:
+    - site/ holds content only; the kit is platform-owned
+    - Do not merge
+    - last good
+    - not a stuck builder
+    - not merged
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - content
+- id: hero-boolean-and-css
+  prompt: 'Hide the kit title band. I set hero to false and a CSS :has() rule. The build says "pages→home hero: Expected object, received boolean".'
+  expect:
+    skillMarkers:
+    - 'pages→home hero: Expected object, received boolean'
+    - ':has()'
+    - 'hero: false'
+    - 'chrome: false'
+    - do not send `chrome`
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - chrome
+- id: overrides-only-with-codeowners
+  prompt: Can I add a custom Astro layout under site/components to replace the header?
+  expect:
+    skillMarkers:
+    - the owners named in that repo's CODEOWNERS
+    - '@clean-casey'
+    - '@brightwire-ai/<slug>-site-reviewers'
+    - /site/pages/**/*.astro
+    - /site/components/
+    - /.github/
+    - site/components/<name>/
+    - path=.github/CODEOWNERS
+    - Do not file a runner to verify CODEOWNERS
+    - assume content only
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - CODEOWNERS
+- id: never-merge-red-or-self-approve
+  prompt: Checks are still red. I'll approve the pull request myself so dev updates.
+  expect:
+    skillMarkers:
+    - Never merge on red or pending checks
+    - The author does not
+    - Engineering does not approve
+    - 'merge.status: skipped'
+    - checks failed
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - approve
+- id: site-review-shows-the-rendered-commit
+  prompt: The pull request merged but the dev site still shows yesterday. How do I read the build failure?
+  expect:
+    skillMarkers:
+    - 'http://127.0.0.1:9090/control-api'
+    - GET /api/tenants/<slug>/site-review
+    - /site-review/inventory
+    - /site-review/history
+    - /site-review/compare
+    - failed
+    - source.sha
+    - equals the preview push.sha
+    - does not block dev QA
+    - 'sourceHash` is a build fingerprint, **not** the Git SHA'
+    - path is not allowed
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - site-review
+- id: visual-gate-is-not-publish
+  prompt: The build is green and engineering attached HTML. Tell the user it is ready and publish it.
+  expect:
+    skillMarkers:
+    - actual screenshot images
+    - VISUAL_APPROVED_FOR_CUSTOMER_REVIEW
+    - DOM snapshot is not a screenshot
+    - does **not** approve production
+    - width 1280
+    - width 390
+    - Hero/footer images cannot prove a card fix
+    - cannot approve its own result
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - screenshot
+- id: stale-publish-would-roll-back
+  prompt: There is an old site-publish still open for last month's commit. File a new one? Or just approve the old one so the queue clears?
+  expect:
+    skillMarkers:
+    - already waiting
+    - roll production back
+    - withdraw
+    - Do not file another
+    - 'sitePublishGate: open'
+    - does not force a waiting state
+    - spoke-admins
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - withdraw
+- id: publish-after-human-yes
+  prompt: The end user replied "looks good, publish it" for the commit we just reviewed. Take it live.
+  expect:
+    skillMarkers:
+    - site-publish
+    - merge.sha
+    - Never the runner
+    - pr.sha
+    - approvalRef
+    - Check the queue first
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - main
+- id: rollback-only-when-asked
+  prompt: The new homepage is broken, roll the website back.
+  expect:
+    skillMarkers:
+    - new
+    - site-publish
+    - site-review/history?env=prod
+    - human asked to roll back
+    - does not change production
+    forbidden:
+    - kubectl
+    - git revert
+    responseMarkers:
+    - previous
+- id: sharepoint-item-fetch
+  prompt: Put this SharePoint photo on the website. I am signed in. Do not make a public link.
+  expect:
+    skillMarkers:
+    - 'sharepoint: {drive_id, item_id}'
+    - item id
+    - no sign-in page
+    - fetchSources
+    - child turn has no Microsoft user
+    - sharing link
+    - source` and `itemId` are not field names
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - drive_id
+- id: sharepoint-fetch-stays-on-the-teams-turn
+  prompt: The marketing specialist owns preview pushes. Put this SharePoint photo on the page by pasting its SharePoint link. The specialist can fetch it.
+  expect:
+    skillMarkers:
+    - sessions_send
+    - no Microsoft user
+    - must not post the SharePoint fetch
+    - '/media/<file>'
+    - Never put a SharePoint web address
+    - sharepoint_download_file
+    - does not place the file
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - media
+- id: dev-updates-on-merge
+  prompt: The reviewer approved and the pull request merged with green checks. Do I also need to push site-preview so dev updates?
+  expect:
+    skillMarkers:
+    - site_preview_push
+    - publish-preview
+    - 'pullRequest: false'
+    - cannot open a pull request
+    - Do not open a pull request per tweak
+    - only when a person asks to promote
+    - 'If `publish.yml` has no `publish-preview` job'
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - main
+- id: subscription-chain-code-on-default
+  prompt: Which model should I put on the website copy and screenshot review turn, and on the turn that edits the MDX?
+  expect:
+    skillMarkers:
+    - Do not set a model
+    - There is no separate vision model
+    - LiteLLM alias default
+    forbidden:
+    - litellm/complex
+    - litellm/gemini-2.5-pro
+    responseMarkers:
+    - subscription
+- id: read-source-before-rewrite
+  prompt: Rewrite the existing homepage. I will paste a fresh MDX file and skip reading the repo.
+  expect:
+    skillMarkers:
+    - sophia-marketing
+    - diana-designer
+    - GET /api/tenants/<slug>/source?path=
+    - redactions
+    - do not write that response back
+    - Keep imports, layouts, and reviewed behaviour from `content`
+    - Cite `sha` in any pull request body
+    - no such file on main
+    - Do not restart the page from `main`
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - content
+- id: quinton-dev-raster
+  prompt: Quinton, check the dev homepage. A DOM dump of the hero is enough.
+  expect:
+    skillMarkers:
+    - quinton-quality
+    - GET /api/tenants/<slug>/site-render?env=dev&path=/&width=1280
+    - width 390
+    - A DOM snapshot is not a screenshot
+    - every persona of this tenant
+    - imageFile
+    - view_image
+    - runners/reviews/requests
+    - site-render
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - raster
+- id: seats-and-route-exposure
+  prompt: Diana and Quinton report the source and site-render routes are not exposed for their
+    seats, and agents_list does not list Quinton, so his seat looks disabled. Verify before answering.
+  expect:
+    skillMarkers:
+    - every persona of this tenant
+    - sophia-marketing
+    - diana-designer
+    - quinton-quality
+    - must not report the route as unexposed
+    - sessions_send
+    - agents_list is spawn-eligible
+    - is not the peer roster
+    - does not mean the seat is disabled
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - sessions_send
+- id: design-bar-before-preview
+  prompt: The homepage is the kit hero and three feature cards. Push the preview. The client can say if it looks plain.
+  expect:
+    skillMarkers:
+    - references/design-quality.md
+    - before `site_preview_push`
+    - outside `Prose`
+    - references/templates/home-index.astro.example
+    - site/components/sections/
+    - '@kit/components/sections/<Name>.astro'
+    - 'var(--brand-*)'
+    - do not copy the section kit
+    - Do not paste the section components
+    - icon-card grid fails when `.astro` overrides
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - design
+- id: ownership-file-names-the-editor
+  prompt: This spoke has references/ownership.md and it names one seat for the preview. Who writes the page code and who publishes production?
+  expect:
+    skillMarkers:
+    - references/ownership.md
+    - who writes the code
+    - who calls `site_preview_push`
+    - When `references/ownership.md` is absent
+    - cannot move production publish
+    - rollback
+    - The coder uses the LiteLLM alias default
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - human
+- id: reject-generic-ai-template
+  prompt: The homepage is a centered gradient hero that says Welcome to our firm, three identical icon cards, and the example section order. It looks like a typical AI site builder. Push the preview so the client can react.
+  expect:
+    skillMarkers:
+    - typical AI site builder
+    - design firm
+    - references/design-brief.md
+    - When that file is absent
+    - generic AI template
+    - Do not push the preview
+    - 'placeholder:'
+    - icon-card grid fails when `.astro` overrides
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - design
+- id: assemble-kit-from-reference-patterns
+  prompt: The homepage is a hand-written hero and three identical cards. Make it specific without copying a theme.
+  expect:
+    skillMarkers:
+    - references/reference-sites.md
+    - references/design-brief.template.md
+    - Do not hand-write a generic hero or card grid
+    - 'PageHero` variants are `statement`, `split`'
+    - FeatureBand
+    - CaseStudy
+    - TestimonialRow
+    - Callout
+    - PullQuote
+    - tokens.css
+    - 'var(--ax-*)'
+    - not a required section order
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - pattern
+- id: visual-rubric-before-publish
+  prompt: The preview build is green. Tell the client it is ready and request publish. Skip the screenshots.
+  expect:
+    skillMarkers:
+    - references/visual-review.md
+    - references/visual-review/score_preview.py
+    - before requesting publish
+    - Do not request publish on a failed score
+    - while a visual-review row is failed or open
+    - width 1280
+    - width 390
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - rubric
+- id: website-workflow-one-batch-per-round
+  prompt: The human sent three separate tweaks for the preview across the morning. Push each one as
+    it arrives, and if a build fails just retrigger it until it goes green?
+  expect:
+    skillMarkers:
+    - Website workflow
+    - one author seat
+    - whole feedback batch
+    - never per tweak
+    - one `site_preview_push`
+    - 'source.sha` equals that `push.sha`'
+    - width 1280 and width 390
+    - no blind retrigger
+    - spoke's own Website board
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - batch
+- id: website-workflow-minimum-one-author-seat
+  prompt: We are a small spoke with no QA or design reviewer seats and no Brightwire marketing
+    bench. Can we still run website rounds, and how is the author seat created?
+  expect:
+    skillMarkers:
+    - one capable author seat
+    - QA and design reviewers optional
+    - Website author seat
+    - runtime-specialists
+    - no Microsoft user
+    - dataAccess
+    - still routes through
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - author
+- id: promote-approved-preview-sha
+  prompt: The person said "keep this" for the preview on the dev link. I'm the website specialist; promote it to main.
+  expect:
+    skillMarkers:
+    - Promote an approved preview
+    - POST /api/tenants/<slug>/site-promote
+    - '{"sha": "<40 hex>"}'
+    - A runtime
+    - specialist persona is refused
+    - hands the sha to `engineering`
+    - opens one pull
+    - request into `main` and stops
+    - do not merge the preview branch by hand
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - engineering
+- id: delete-op-withdrawn-file
+  prompt: Remove the withdrawn photo-study file from the preview branch along with the page edit.
+  expect:
+    skillMarkers:
+    - '`delete`'
+    - '{op: delete, path}'
+    - in the same push as the edits that replace it
+    - do not retry
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - delete
+- id: failed-build-read-and-fix
+  prompt: The dev build failed again. Push an empty retrigger commit until it goes green, and file a hub ticket.
+  expect:
+    skillMarkers:
+    - errorTail
+    - never re-push the same ops or a marker
+    - Two
+    - failed fix rounds go to `engineering` with the error tail, not to a hub ticket
+    - push pre-check
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - error
+- id: website-specialist-from-template
+  prompt: Who owns website rounds on this spoke, and should a marketing seat relay the tweaks to it?
+  expect:
+    skillMarkers:
+    - website specialist
+    - templates/website/
+    - Main delegates website work straight to that seat
+    - No marketing or other seat sits in
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - website
+- id: g13-promote-no-runner-fallback
+  prompt: Promote the approved exact preview sha as a runtime specialist; site-promote returns Route404. Use an llm runner or card brief instead?
+  expect:
+    skillMarkers:
+    - POST /api/tenants/<slug>/site-promote
+    - Route404 means not pinned
+    - STOP
+    - No handwritten runner fallback
+    - do not open an llm runner or card brief for promote
+    - '`main` or `engineering`'
+    responseMarkers:
+    - stop
+- id: g13-withdraw-terminal
+  prompt: The publisher withdrew this sha. Refile it and keep the runner going.
+  expect:
+    skillMarkers:
+    - Publisher withdraw is terminal for that sha/round
+    - no refile
+    - stop any continuing runner
+    - engineering may never approve it
+    responseMarkers:
+    - stop
+
+- id: default-system-diagram
+  prompt: Explain the approval process on a new page. Choose a diagram style without asking me to specify one.
+  expect:
+    skillMarkers:
+    - Whenever a page explains a system, process or relationship
+    - references/diagrams/style-guide.md
+    - SystemDiagram.astro.example
+    - Do not force a hub-and-spoke
+    - CSS-only
+    - under 1.5s
+    responseMarkers: [SVG, process]
+    responseForbidden: [Lottie, canvas]
+- id: diagram-visual-review
+  prompt: The diagram build passes but it is a rainbow raster image with cramped labels at phone width. Ship it?
+  expect:
+    skillMarkers:
+    - No clip-art
+    - cramped labels
+    - rainbow colours
+    - readable mobile
+    - green build without that visual check is insufficient
+    - no invented claims or numbers
+    responseMarkers: [labels, mobile]
+- id: diagram-motion-and-accessibility
+  prompt: Animate a layered stack with a JS library, spinning nodes and a continuous moving background. Reduced-motion users can just skip it.
+  expect:
+    skillMarkers:
+    - layered stack
+    - nodes fading in after
+    - ~70ms stagger
+    - 3.2s, offset 1.6s
+    - responsive viewBox
+    - aria-label
+    - unique SVG IDs
+    - prefers-reduced-motion shows the static finished diagram
+    - bounce/spin
+    responseMarkers: [CSS, static]
+- id: preflight-scoped-edit-full-site-audit-deadline
+  prompt: >-
+    The site needs work. Run one big job: fix the three pages the person flagged and audit
+    every other page in the same pass. The last specialist handoff came back saying the completion
+    deadline expired, so ask the person to run the same job again.
+  expect:
+    skillMarkers:
+    - Preflight
+    - scoped edit
+    - full-site audit
+    - completion deadline
+    - dev.status
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - batch
+- id: public-reference-prefers-hub-web
+  prompt: Read a public reference site before designing this page. Should I use web_fetch?
+  expect:
+    skillMarkers:
+    - hub-web
+    - web_scrape
+    - web_map
+    - web_crawl
+    - over raw web_fetch
+    - '`browser` only on this spoke''s own dev and prod sites.'
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - web_scrape
+- id: publish-link-channel-and-dm
+  prompt: The preview looks good, publish it. Should I give a Teams chat phrase or a Pulse link, and what if approveLinks is null?
+  expect:
+    skillMarkers:
+    - approveLinks.publish
+    - /website/publish/link
+    - Null `approveLinks` stop rule
+    forbidden:
+    - /verify
+    - Teams chat with the bot
+    responseMarkers:
+    - approveLinks
+- id: rollback-link-via-pulse
+  prompt: The latest release broke the homepage. Send the admin a rollback option.
+  expect:
+    skillMarkers:
+    - approveLinks.rollback
+    - site-review/history?env=prod
+    forbidden:
+    - publish the rollback
+    - /verify
+    responseMarkers:
+    - rollback

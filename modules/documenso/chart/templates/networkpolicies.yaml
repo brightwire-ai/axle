@@ -1,0 +1,171 @@
+{{- if ne (include "module.state" .) "uninstall" }}
+{{- $ns := include "module.namespace" . }}
+{{- $sel := include "module.selector" (dict "root" . "component" "documenso") }}
+{{- $n := .Values.network }}
+{{- /* Cloud APIs (identity token, backups, object storage): network.googleApis on gcp, network.azureApis
+     (Entra token endpoint + Blob endpoint CIDRs) on azure (plan unit A3). */}}
+{{- $cloudApis := ternary $n.azureApis $n.googleApis (eq (include "module.cloudProvider" .) "azure") }}
+{{- $s3 := eq .Values.uploads.transport "s3" }}
+{{- $kc := and .Values.sso.enabled (include "module.keycloakOn" $) }}
+{{- $relay := and .Values.mail.enabled .Values.mail.relay.cidrs }}
+# Module network (M3), on top of the spoke baseline (default deny, DNS, Cloud SQL for
+# axle.dev/cloudsql-client pods). Documenso is reached by the shared edge and by the module's
+# own hook Jobs; it reaches its database, the uploads bucket through Private Google Access
+# (S3-compatible XML API), Keycloak through the edge address, the platform mail relay and,
+# only when listed, webhook targets. No internet otherwise (telemetry and the license check
+# fail closed).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-documenso-ingress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- include "module.nsPeer" (dict "namespace" .Values.edge.gateway.namespace "podLabels" .Values.edge.gatewayPodLabels) | nindent 8 }}
+        {{- range .Values.edge.healthCheckCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.documenso.port }}
+          protocol: TCP
+    {{- if .Values.agentTools.mcpServer }}
+    - from:
+        {{- include "module.nsPeer" (dict "namespace" .Values.platform.namespace "podLabels" (dict "app.kubernetes.io/name" (printf "mcp-%s" .Values.agentTools.mcpServer))) | nindent 8 }}
+      ports:
+        - port: {{ .Values.documenso.port }}
+          protocol: TCP
+        {{- if .Values.agentTools.draftPdf.enabled }}
+        - port: {{ .Values.agentTools.draftPdf.port }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    - from:
+        - podSelector:
+            matchLabels:
+              axle.dev/module: {{ .Values.module.name }}
+              axle.dev/module-hook: "true"
+      ports:
+        - port: {{ .Values.documenso.port }}
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-documenso-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    {{- if and $s3 $cloudApis.cidrs }}
+    # Uploads bucket: storage.googleapis.com resolves to the Private Google Access range.
+    - to:
+        {{- range $cloudApis.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $cloudApis.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- if $kc }}
+    {{- include "module.keycloakEgress" $ | nindent 4 }}
+    {{- end }}
+    {{- if $relay }}
+    # Platform mail relay (mail.relay, docs/runbooks/platform-mail.md): signing requests,
+    # reminders and completion notices from the server pod only; the hook Jobs never send.
+    - to:
+        {{- range .Values.mail.relay.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.mail.relay.port }}
+          protocol: TCP
+    {{- end }}
+    {{- with .Values.webhooks.egress.cidrs }}
+    # Webhook targets (webhooks.egress), listed explicitly per tenant.
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $.Values.webhooks.egress.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- if not (or (and $s3 $cloudApis.cidrs) $kc $relay .Values.webhooks.egress.cidrs) }}
+    []
+    {{- end }}
+---
+# Hook Jobs: metadata server (Workload Identity token), Google APIs (backup bucket, and the
+# verify hook's S3 check of the uploads bucket), the module itself.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-documenso-hooks-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/module: {{ .Values.module.name }}
+      axle.dev/module-hook: "true"
+  policyTypes: [Egress]
+  egress:
+    {{- if ne (include "module.cloudProvider" $) "azure" }}
+    - to:
+        - ipBlock:
+            cidr: {{ $n.metadataServer.cidr }}
+      ports:
+        {{- range $n.metadataServer.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- if $cloudApis.cidrs }}
+    - to:
+        {{- range $cloudApis.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $cloudApis.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+      ports:
+        - port: {{ .Values.documenso.port }}
+          protocol: TCP
+{{- end }}

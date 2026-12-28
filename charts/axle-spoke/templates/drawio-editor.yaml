@@ -1,0 +1,161 @@
+{{- if .Values.drawioEditor.enabled }}
+{{- $ns := include "axle-spoke.namespace" . }}
+{{- $de := .Values.drawioEditor }}
+{{- include "axle-spoke.requireDigest" (dict "name" "images.drawioEditor" "image" .Values.images.drawioEditor) }}
+{{- $csc := include "axle-spoke.containerSecurityContext" . }}
+{{- $sel := include "axle-spoke.selector" (dict "root" . "component" "drawio-editor") }}
+{{- $frameAncestors := $de.frameAncestors | default "'none'" }}
+{{- if and (not $frameAncestors) .Values.pulse.hostname }}
+{{- $frameAncestors = printf "https://%s" .Values.pulse.hostname }}
+{{- end }}
+# Static Apache-2.0 draw.io editor (PageForge 2.0 D03, D16).
+# Serves static draw.war assets on a separate cookie-free origin with strict CSP and zero egress.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drawio-editor
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: drawio-editor
+  annotations:
+    {{- include "axle-spoke.wave" "10" | nindent 4 }}
+spec:
+  replicas: {{ if ne $de.replicas nil }}{{ $de.replicas }}{{ else }}1{{ end }}
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "axle-spoke.labels" . | nindent 8 }}
+        axle.dev/component: drawio-editor
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "axle-spoke.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: drawio-editor
+          image: {{ .Values.images.drawioEditor }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - name: DRAWIO_FRAME_ANCESTORS
+              value: {{ $frameAncestors | quote }}
+          ports:
+            - name: http
+              containerPort: {{ $de.port | default 8080 }}
+              protocol: TCP
+          securityContext:
+            {{- $csc | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          resources:
+            {{- toYaml $de.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: drawio-editor
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: drawio-editor
+  annotations:
+    {{- include "axle-spoke.wave" "10" | nindent 4 }}
+spec:
+  selector:
+    {{- $sel | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $de.port | default 8080 }}
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: drawio-editor-strict
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: drawio-editor
+  annotations:
+    {{- include "axle-spoke.wave" "5" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- include "axle-spoke.nsPeer" (dict "namespace" .Values.edge.gateway.namespace "podLabels" .Values.edge.gatewayPodLabels) | nindent 8 }}
+        {{- range .Values.edge.healthCheckCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $de.port | default 8080 }}
+          protocol: TCP
+  egress: []
+{{- if $de.hostname }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: drawio-editor
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: drawio-editor
+  annotations:
+    {{- include "axle-spoke.wave" "10" | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ .Values.edge.gateway.name }}
+      namespace: {{ .Values.edge.gateway.namespace }}
+      {{- with include "axle.edge.sectionName" (dict "root" . "sectionName" .Values.edge.gateway.sectionName "namespace" $ns "gatewayNamespace" .Values.edge.gateway.namespace) }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ $de.hostname | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: drawio-editor
+          port: {{ $de.port | default 8080 }}
+          weight: 1
+{{- with include "axle.edge.healthCheckPolicy" (dict "root" . "name" "drawio-editor" "namespace" $ns "service" "drawio-editor"
+  "port" ($de.port | default 8080) "path" "/healthz"
+  "labels" (printf "%s\naxle.dev/component: drawio-editor" (include "axle-spoke.labels" .))
+  "annotations" (include "axle-spoke.wave" "10")) }}
+---
+{{ . }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,176 @@
+{{- if ne (include "module.state" .) "uninstall" }}
+{{- $ns := include "module.namespace" . }}
+{{- $full := include "module.fullname" . }}
+{{- $hsts := .Values.site.prod.hsts }}
+{{- $devFrame := include "site.devFrameHeader" . }}
+{{- $probe := include "site.previewOrigins" (dict "root" . "key" "probeOrigins") | fromJsonArray }}
+# nginx: static site from the synced tree (/site/current), health endpoint, the build manifest
+# (for the verify hook and operators; not sensitive), strict 404 plus security headers.
+# dev adds X-Robots-Tag noindex; prod adds HSTS (no includeSubDomains: customer domains later).
+# dev only (WR03): site.preview.frameAncestors swaps X-Frame-Options SAMEORIGIN for CSP frame-ancestors (Pulse frame);
+# site.preview.probeOrigins get credentialed CORS on /.manifest.json only. prod always DENY, never CORS.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-nginx
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: site
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  dev.conf: |
+    {{- if $probe }}
+    # Credentialed manifest probe (Pulse): exact origins only; anything else gets no CORS headers.
+    # Origins such as https://tenant-d-pulse.<domain> exceed the default 64-byte map bucket (nginx exits)
+    # with "could not build map_hash"); 256 covers any host the origin validation accepts.
+    map_hash_bucket_size 256;
+    map $http_origin $site_probe_origin {
+        default "";
+        {{- range $probe }}
+        "{{ . }}" "{{ . }}";
+        {{- end }}
+    }
+    map $site_probe_origin $site_probe_credentials {
+        default "true";
+        "" "";
+    }
+    {{- end }}
+    server {
+        listen {{ .Values.nginx.port }};
+        server_name _;
+        root /site/current;
+        index index.html;
+        server_tokens off;
+        absolute_redirect off;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+        {{ $devFrame }}
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        error_page 404 /404.html;
+        location = /healthz { default_type text/plain; return 200 'ok'; }
+        {{- if $probe }}
+        location = /.manifest.json {
+            default_type application/json;
+            # add_header here replaces the server-level set: repeat it, then the CORS headers (empty = not sent).
+            add_header X-Content-Type-Options nosniff always;
+            add_header Referrer-Policy strict-origin-when-cross-origin always;
+            {{ $devFrame }}
+            add_header X-Robots-Tag "noindex, nofollow" always;
+            add_header Cache-Control no-store always;
+            add_header Vary Origin always;
+            add_header Access-Control-Allow-Origin $site_probe_origin always;
+            add_header Access-Control-Allow-Credentials $site_probe_credentials always;
+            if ($request_method = OPTIONS) {
+                add_header Vary Origin always;
+                add_header Access-Control-Allow-Origin $site_probe_origin always;
+                add_header Access-Control-Allow-Credentials $site_probe_credentials always;
+                add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
+                add_header Access-Control-Max-Age 600 always;
+                return 204;
+            }
+        }
+        {{- else }}
+        location = /.manifest.json { default_type application/json; }
+        {{- end }}
+        location ~ /\. { return 404; }
+        location /_astro/ {
+            try_files $uri =404;
+            expires 1y;
+            add_header Cache-Control "public, immutable";
+            add_header X-Robots-Tag "noindex, nofollow" always;
+        }
+        location / {
+            try_files $uri $uri/index.html $uri.html =404;
+        }
+    }
+  prod.conf: |
+    server {
+        listen {{ .Values.nginx.port }};
+        server_name _;
+        root /site/current;
+        index index.html;
+        server_tokens off;
+        absolute_redirect off;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+        add_header X-Frame-Options DENY always;
+        {{- if $hsts.enabled }}
+        add_header Strict-Transport-Security "max-age={{ $hsts.maxAge | int64 }}" always;
+        {{- end }}
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "{{ include "site.prodCsp" . }}" always;
+        error_page 404 /404.html;
+        location = /healthz { default_type text/plain; return 200 'ok'; }
+        location = /.manifest.json { default_type application/json; }
+        location ~ /\. { return 404; }
+        location /_astro/ {
+            try_files $uri =404;
+            expires 1y;
+            add_header Cache-Control "public, immutable";
+        }
+        location / {
+            try_files $uri $uri/index.html $uri.html =404;
+        }
+    }
+{{- if and .Values.sso.enabled .Values.site.dev.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-oauth2-proxy
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: site-dev
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  oauth2-proxy.cfg: |
+    provider = "keycloak-oidc"
+    client_id = {{ .Values.sso.clientId | quote }}
+    oidc_issuer_url = {{ include "module.issuer" . | quote }}
+    redirect_url = {{ printf "%s/oauth2/callback" (required "module.hostname or tenant.hostname is required" (include "module.baseUrl" .)) | quote }}
+    upstreams = [{{ printf "http://127.0.0.1:%v" .Values.nginx.port | quote }}]
+    http_address = {{ printf "0.0.0.0:%v" .Values.oauth2Proxy.port | quote }}
+    email_domains = {{ toJson .Values.oauth2Proxy.emailDomains }}
+    cookie_secure = true
+    cookie_httponly = true
+    cookie_samesite = "lax"
+    cookie_name = {{ .Values.oauth2Proxy.cookieName | quote }}
+    skip_auth_routes = {{ toJson (ternary (append .Values.oauth2Proxy.skipAuthRoutes "OPTIONS=^/\\.manifest\\.json$") .Values.oauth2Proxy.skipAuthRoutes (gt (len $probe) 0)) }}
+    {{- with include "site.whitelistDomains" . | fromJsonArray }}
+    whitelist_domains = {{ toJson . }}
+    {{- end }}
+    skip_provider_button = true
+    code_challenge_method = "S256"
+    scope = {{ .Values.sso.scopes | quote }}
+    pass_access_token = false
+    set_xauthrequest = true
+    reverse_proxy = true
+    silence_ping_logging = true
+{{- end }}
+---
+# Scripts shipped in the module package (chart/files holds identical copies of
+# sync/sync.sh and verify/verify.sh, checked by the chart test). Mounted read-only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-hooks
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hooks
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  sync.sh: |
+    {{- .Files.Get "files/sync.sh" | nindent 4 }}
+  axle-objects.sh: |
+    {{- .Files.Get "files/axle-objects.sh" | nindent 4 }}
+  identity-token.sh: |
+    {{- .Files.Get "files/identity-token.sh" | nindent 4 }}
+  verify.sh: |
+    {{- .Files.Get "files/verify.sh" | nindent 4 }}
+{{- end }}

@@ -1,0 +1,35 @@
+---
+// Home: the `home` entry of the pages collection (site/pages/home.mdx)
+// when present. Without a tenant homepage, build.js installs the shared coming-soon route.
+import { getCollection, getEntry, render } from 'astro:content';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Hero from '../components/Hero.astro';
+import Section from '../components/Section.astro';
+import FeatureGrid from '../components/FeatureGrid.astro';
+import Prose from '../components/Prose.astro';
+import PostList from '../components/PostList.astro';
+import { site, isPublished } from '../lib/site';
+import { pageChrome } from '../lib/chrome';
+
+const home = await getEntry('pages', 'home');
+const Content = home ? (await render(home)).Content : null;
+const posts = (await getCollection('blog', ({ data }) => isPublished(data))).sort((a, b) => b.data.pubDate.getTime() - a.data.pubDate.getTime()).slice(0, 3);
+const d = home?.data;
+const chrome = pageChrome(d?.chrome);
+---
+<BaseLayout title={d?.title ?? site.title} description={d?.description} activeNav="/" canonicalPath="/" showHeader={chrome.header} showFooter={chrome.footer} showDevbar={chrome.devbar}>
+  {chrome.title && (d?.hero ? <Hero {...d.hero} /> : <Hero title={d?.title ?? site.title} subtitle={site.tagline} />)}
+  {d?.features && <Section tone="light"><FeatureGrid {...d.features} /></Section>}
+  {Content && <Section tone="white"><Prose><Content /></Prose></Section>}
+  {posts.length > 0 && (
+    <Section tone="light">
+      <h2 class="latest__title">Latest from the {site.blog.title.toLowerCase()}</h2>
+      <PostList posts={posts} />
+      <p class="latest__more"><a href="/blog/">All posts</a></p>
+    </Section>
+  )}
+</BaseLayout>
+<style>
+  .latest__title { font-size: var(--text-h2); margin: 0 0 var(--space-lg); }
+  .latest__more { margin: var(--space-lg) 0 0; }
+</style>

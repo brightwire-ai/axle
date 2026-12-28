@@ -1,0 +1,40 @@
+{{- if and .Values.chat.enabled .Values.chat.httpRoute.enabled }}
+{{- $c := .Values.chat }}
+{{- $host := include "axle-hub.chatHostname" . }}
+# hub-threads.<domain> (or chat.hostname) on the shared edge; chat.namespace carries the edge label
+# (axle-platform namespaces).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $c.service.name }}
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $c.secretComponent }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ $c.httpRoute.gateway.name }}
+      namespace: {{ $c.httpRoute.gateway.namespace }}
+      {{- with include "axle.edge.sectionName" (dict "root" . "sectionName" $c.httpRoute.gateway.sectionName "namespace" $c.namespace "gatewayNamespace" $c.httpRoute.gateway.namespace) }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ required "chat.hostname or domain is required when chat.enabled" $host | quote }}
+    {{- range $c.legacyHostnames }}
+    - {{ . | quote }}
+    {{- end }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ $c.service.name }}
+          port: {{ $c.service.port }}
+          # CRD default, written out so the SSA diff is clean.
+          weight: 1
+{{- end }}

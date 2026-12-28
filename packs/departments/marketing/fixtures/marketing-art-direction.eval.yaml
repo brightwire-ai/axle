@@ -1,0 +1,13 @@
+# Prompt-eval fixture for marketing-art-direction (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: marketing-art-direction
+owner: iris-artdirector
+cases:
+- id: default
+  prompt: Set the art direction for the new landing page hero.
+  expect:
+    skillMarkers:
+    - AD pack
+    - chrome
+    responseMarkers:
+    - AD pack

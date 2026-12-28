@@ -1,0 +1,300 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- include "module.requireDigest" (dict "name" "image" "image" .Values.image) }}
+{{- $ns := include "module.namespace" . }}
+{{- $full := include "module.fullname" . }}
+{{- $p := include "module.profileValues" . | fromYaml }}
+{{/* Only requests/limits reach the container: the spoke values.yaml is loaded unchanged and its
+     profiles.<p>.resources may carry spoke-chart keys. */}}
+{{- $d := .Values.documenso }}
+{{- $up := .Values.uploads }}
+{{- $sel := include "module.selector" (dict "root" . "component" "documenso") }}
+{{- $baseUrl := required "module.hostname or tenant.hostname is required" (include "module.baseUrl" .) }}
+{{- $uid := include "module.appUid" . | int }}
+{{- $sslMode := include "module.dbSslMode" . }}
+{{- /* Prisma knows only disable/prefer/require (anything else falls back to prefer): a verified
+     connection is require + the CA file (sslcert) + sslaccept=strict (chain and hostname). */}}
+{{- $prismaSsl := ternary (printf "require&sslcert=%s&sslaccept=strict" (include "module.dbCaPath" .)) $sslMode (eq (include "module.dbVerify" .) "true") }}
+{{- $dsn := printf "postgresql://%s:$(PGPASSWORD)@%s:%v/%s?sslmode=%s" (include "module.dbUser" .) (include "module.dbHost" .) .Values.database.port (include "module.dbName" .) $prismaSsl }}
+# Documenso (module.yaml spec.images[documenso]). replicas 0 when the module is
+# disabled (M6): database, bucket and secrets stay. The image's start script runs
+# `prisma migrate deploy` and then the server; Recreate keeps a single migrator.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: documenso
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: documenso
+  annotations:
+    {{- include "module.wave" "0" | nindent 4 }}
+spec:
+  replicas: {{ ternary $d.replicas 0 (eq $state "active") }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        axle.dev/component: documenso
+        axle.dev/cloudsql-client: "true"
+      {{- with .Values.restore.fromObject }}
+      annotations:
+        # A restore (Sync hook, wave -2) replays the database under the running server. The pod
+        # template changes with the object so the Recreate rollout starts the server (and its own
+        # Prisma migrations) against the restored data; unsetting restore.fromObject rolls once more.
+        axle.dev/restore-object: {{ . | sha256sum | trunc 16 | quote }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $full }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- include "module.podSecurityContextAs" (dict "uid" $uid) | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: documenso
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" $d.readOnlyRootFilesystem "uid" $uid) | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $d.port }}
+              protocol: TCP
+          env:
+            - name: HOME
+              value: /tmp
+            - name: npm_config_cache
+              value: /tmp/.npm
+            - name: PORT
+              value: {{ $d.port | quote }}
+            - name: NEXT_PUBLIC_WEBAPP_URL
+              value: {{ $baseUrl | quote }}
+            - name: NEXTAUTH_URL
+              value: {{ $baseUrl | quote }}
+            # Background jobs (local provider) call the server itself: loopback, no policy needed.
+            - name: NEXT_PRIVATE_INTERNAL_WEBAPP_URL
+              value: {{ printf "http://127.0.0.1:%v" $d.port | quote }}
+            - name: DOCUMENSO_DISABLE_TELEMETRY
+              value: "true"
+            - name: NEXTAUTH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $d.nextauthSecretKey }}
+            - name: NEXT_PRIVATE_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $d.encryptionKeyKey }}
+            - name: NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $d.encryptionSecondaryKeyKey }}
+            # --- database (Cloud SQL, TLS). The password is composed with Kubernetes $(VAR)
+            # expansion from the Secret-backed PGPASSWORD above the URLs, never a literal.
+            {{- include "module.dbEnvWith" (dict "root" . "sslMode" $sslMode) | nindent 12 }}
+            {{- with include "module.dbNodeCaEnv" . }}{{ . | nindent 12 }}{{- end }}
+            - name: NEXT_PRIVATE_DATABASE_URL
+              value: {{ $dsn | quote }}
+            - name: NEXT_PRIVATE_DIRECT_DATABASE_URL
+              value: {{ $dsn | quote }}
+            # --- sealing: the tenant's PKCS#12 file, mounted read-only
+            - name: NEXT_PRIVATE_SIGNING_TRANSPORT
+              value: local
+            - name: NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH
+              value: {{ printf "%s/cert.p12" (.Values.signing.mountPath | trimSuffix "/") | quote }}
+            - name: NEXT_PRIVATE_SIGNING_PASSPHRASE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-signing
+                  key: passphrase
+            - name: NEXT_PUBLIC_SIGNING_CONTACT_INFO
+              value: {{ .Values.signing.contactInfo | default $baseUrl | quote }}
+            # --- uploads
+            - name: NEXT_PUBLIC_UPLOAD_TRANSPORT
+              value: {{ $up.transport | quote }}
+            {{- if eq $up.transport "s3" }}
+            - name: NEXT_PRIVATE_UPLOAD_ENDPOINT
+              value: {{ $up.endpoint | quote }}
+            - name: NEXT_PRIVATE_UPLOAD_REGION
+              value: {{ $up.region | quote }}
+            - name: NEXT_PRIVATE_UPLOAD_FORCE_PATH_STYLE
+              value: {{ $up.forcePathStyle | quote }}
+            - name: NEXT_PRIVATE_UPLOAD_BUCKET
+              value: {{ include "module.uploadsBucket" . | quote }}
+            - name: NEXT_PRIVATE_UPLOAD_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $up.accessKeyIdKey }}
+            - name: NEXT_PRIVATE_UPLOAD_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $up.secretAccessKeyKey }}
+            {{- end }}
+            # --- accounts
+            - name: NEXT_PUBLIC_DISABLE_EMAIL_PASSWORD_SIGNUP
+              value: {{ $d.auth.disableEmailPasswordSignup | quote }}
+            {{- with $d.auth.allowedSignupDomains }}
+            - name: NEXT_PRIVATE_ALLOWED_SIGNUP_DOMAINS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $d.supportEmail }}
+            - name: NEXT_PUBLIC_SUPPORT_EMAIL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $d.webhookSsrfBypassHosts }}
+            - name: NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.sso.enabled }}
+            # --- SSO: native OIDC against the tenant realm (callback /api/auth/callback/oidc)
+            - name: NEXT_PRIVATE_OIDC_WELL_KNOWN
+              value: {{ printf "%s/.well-known/openid-configuration" (include "module.issuer" .) | quote }}
+            - name: NEXT_PRIVATE_OIDC_CLIENT_ID
+              value: {{ .Values.sso.clientId | quote }}
+            - name: NEXT_PRIVATE_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-oidc
+                  key: clientSecret
+            - name: NEXT_PRIVATE_OIDC_PROVIDER_LABEL
+              value: {{ .Values.sso.providerLabel | quote }}
+            - name: NEXT_PUBLIC_DISABLE_OIDC_SIGNUP
+              value: {{ not .Values.sso.allowSignup | quote }}
+            {{- with .Values.sso.prompt }}
+            - name: NEXT_PRIVATE_OIDC_PROMPT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- else }}
+            - name: NEXT_PUBLIC_DISABLE_OIDC_SIGNIN
+              value: "true"
+            {{- end }}
+            {{- if .Values.mail.enabled }}
+            # --- mail: the platform relay (STARTTLS on 587), values by secretKeyRef only
+            - name: NEXT_PRIVATE_SMTP_TRANSPORT
+              value: smtp-auth
+            {{- range $env, $key := dict "NEXT_PRIVATE_SMTP_HOST" "SMTP_HOST" "NEXT_PRIVATE_SMTP_PORT" "SMTP_PORT" "NEXT_PRIVATE_SMTP_USERNAME" "SMTP_USERNAME" "NEXT_PRIVATE_SMTP_PASSWORD" "SMTP_PASSWORD" "NEXT_PRIVATE_SMTP_FROM_ADDRESS" "SMTP_FROM" }}
+            - name: {{ $env }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-mail
+                  key: {{ $key }}
+            {{- end }}
+            - name: NEXT_PRIVATE_SMTP_SECURE
+              value: {{ .Values.mail.secure | quote }}
+            - name: NEXT_PRIVATE_SMTP_FROM_NAME
+              value: {{ .Values.mail.fromName | default (ternary (printf "%s Sign" .Values.tenant.displayName) "Sign" (ne (.Values.tenant.displayName | default "") "")) | quote }}
+            {{- end }}
+            {{- with $d.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: {{ $d.probes.startupFailureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml (pick $p.resources "requests" "limits") | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: signing
+              mountPath: {{ .Values.signing.mountPath | quote }}
+              readOnly: true
+            {{- with include "module.dbCaVolumeMount" . }}{{ . | nindent 12 }}{{- end }}
+        {{- if .Values.agentTools.draftPdf.enabled }}
+        {{- include "module.requireDigest" (dict "name" "agentTools.draftPdf.image" "image" .Values.agentTools.draftPdf.image) }}
+        - name: draft-pdf
+          image: {{ .Values.agentTools.draftPdf.image | quote }}
+          command: ["node", "/app/dist/repair.js"]
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" true "uid" $uid) | nindent 12 }}
+          ports:
+            - name: draft-pdf
+              containerPort: {{ .Values.agentTools.draftPdf.port }}
+          env:
+            - name: PORT
+              value: {{ .Values.agentTools.draftPdf.port | quote }}
+            - name: SIGN_REPAIR_TENANT
+              value: {{ .Values.tenant.slug | quote }}
+            - name: DOCUMENSO_PORT
+              value: {{ $d.port | quote }}
+            - name: AXLE_TENANT_PUBLIC_KEY_FILE
+              value: /etc/axle/gateway/public.pem
+            {{- include "module.dbEnvWith" (dict "root" . "sslMode" $sslMode) | nindent 12 }}
+            - name: SIGN_REPAIR_STORAGE
+              value: {{ $up.transport | quote }}
+            {{- if eq $up.transport "s3" }}
+            - name: S3_ENDPOINT
+              value: {{ $up.endpoint | quote }}
+            - name: S3_REGION
+              value: {{ $up.region | quote }}
+            - name: S3_BUCKET
+              value: {{ include "module.uploadsBucket" . | quote }}
+            - name: S3_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $up.accessKeyIdKey }}
+            - name: S3_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $up.secretAccessKeyKey }}
+            {{- end }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: draft-pdf }
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          volumeMounts:
+            - name: draft-gateway-public-key
+              mountPath: /etc/axle/gateway
+              readOnly: true
+            {{- with include "module.dbCaVolumeMount" . }}{{ . | nindent 12 }}{{- end }}
+        {{- end }}
+      volumes:
+        {{- if .Values.agentTools.draftPdf.enabled }}
+        - name: draft-gateway-public-key
+          configMap:
+            name: documenso-draft-gateway-key
+            items: [{ key: public.pem, path: public.pem }]
+        {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi
+        # The PKCS#12 bundle only (key cert.p12), group-readable for the image's gid.
+        - name: signing
+          secret:
+            secretName: {{ $full }}-signing
+            defaultMode: 0440
+            items:
+              - key: cert.p12
+                path: cert.p12
+        {{- with include "module.dbCaVolume" . }}{{ . | nindent 8 }}{{- end }}
+{{- end }}

@@ -1,0 +1,17 @@
+---
+/** Section: semantic wrapper with brand spacing. tone: light | white | dark */
+interface Props { tone?: 'light' | 'white' | 'dark'; class?: string; id?: string }
+const { tone = 'light', class: className = '', id } = Astro.props;
+---
+<section id={id} class:list={['section', `section--${tone}`, className]}>
+  <div class="section__inner"><slot /></div>
+</section>
+<style>
+  .section { width: 100%; padding: var(--space-3xl) 0; }
+  .section--light { background: var(--brand-surface); }
+  .section--white { background: var(--brand-white); }
+  .section--dark { background: var(--gradient-hero); color: var(--brand-white); }
+  .section--dark :global(h2), .section--dark :global(h3) { color: var(--brand-white); }
+  .section__inner { max-width: var(--container-max); margin: 0 auto; padding: 0 var(--space-md); }
+  @media (max-width: 768px) { .section { padding: var(--space-2xl) 0; } .section__inner { padding: 0 var(--space-sm); } }
+</style>

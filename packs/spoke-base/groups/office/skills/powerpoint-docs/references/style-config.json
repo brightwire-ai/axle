@@ -1,0 +1,14 @@
+{
+  "fontFamily": "Calibri",
+  "styles": {
+    "TITLE":        {"size": 40, "bold": true,  "italic": false, "color": "#1a1a2e"},
+    "SUBTITLE":     {"size": 20, "bold": false, "italic": false, "color": "#4a4a6a"},
+    "SLIDE_TITLE":  {"size": 28, "bold": true,  "italic": false, "color": "#1a1a2e"},
+    "BODY":         {"size": 18, "bold": false, "italic": false, "color": "#333333"},
+    "BULLET":       {"size": 18, "bold": false, "italic": false, "color": "#333333"},
+    "NUMBERED":     {"size": 18, "bold": false, "italic": false, "color": "#333333"},
+    "CAPTION":      {"size": 12, "bold": false, "italic": true,  "color": "#737373"},
+    "TABLE":        {"size": 14, "bold": false, "italic": false, "color": "#333333"},
+    "TABLE_HEADER": {"size": 14, "bold": true,  "italic": false, "color": "#FFFFFF"}
+  }
+}

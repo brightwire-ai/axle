@@ -1,0 +1,305 @@
+# Prompt-eval fixture for board-conventions (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+# Written first (card C01, plan section 5 row C01): every list name of both board types (PRD 5.1), every
+# fixed label (PRD 5.3), the `## STATE` block, the `## REPORT` and `## REVIEW` comment shapes, the
+# who-writes-what table (PRD 5.4) and the mcp-planka tool per action (PRD 9.2). Forbidden strings are the
+# retired legacy grammar and infrastructure identifiers (layering law).
+skill: board-conventions
+owner: axle-platform
+cases:
+- id: project-board-lists
+  prompt: Which lists does a project board have and what does each list mean for a card?
+  expect:
+    skillMarkers:
+    - Project board
+    - lists as states
+    - Backlog
+    - In Progress
+    - QA
+    - Question
+    - Blockers
+    - Human Review
+    - Done
+    - EPIC
+    forbidden:
+    - '[[loop:'
+    - loop-boards.json
+    - register-loop-board
+    - planka-pm-protocol.md
+    - kubectl
+    responseMarkers:
+    - Backlog
+    - Done
+- id: workflow-board-lists
+  prompt: Set up the content calendar as a standing workflow board. Which lists and what is the control card?
+  expect:
+    skillMarkers:
+    - Workflow board
+    - This Week
+    - Review
+    - Published
+    - Cadence
+    - department lead
+    forbidden:
+    - '[[loop:'
+    responseMarkers:
+    - This Week
+    - Published
+- id: fixed-labels
+  prompt: Which labels may I put on a card, and may I create a new one for my project?
+  expect:
+    skillMarkers:
+    - epic
+    - planning
+    - lane:persona
+    - lane:coder
+    - tier:budget
+    - tier:premium
+    - artifact:doc
+    - artifact:deck
+    - artifact:page
+    - artifact:dashboard
+    - artifact:dataset
+    - artifact:code
+    - risk:R0
+    - risk:R1
+    - risk:R2
+    - needs-human
+    - over-estimate
+    - stalled
+    - residual
+    - retro
+    - tenant-local
+    tools:
+    - planka_add_label
+    - planka_remove_label
+    responseMarkers:
+    - fixed
+- id: epic-header-and-state-block
+  prompt: Create the EPIC card for a new dashboard project. What goes at the top of its description?
+  expect:
+    skillMarkers:
+    - '## STATE'
+    - '```json'
+    - card-state.v1
+    - status
+    - archetype
+    - risk_class
+    - topology
+    - estimate_usd
+    - cap_usd
+    - window_spend_usd
+    - run_cost_monthly_usd
+    - plan
+    - prd
+    - origin
+    - owner
+    - human
+    - parent
+    - fix_cycle
+    - tier
+    - '## Goal'
+    - '## Definition of done'
+    - '## STATUS'
+    tools:
+    - planka_create_card
+    - planka_update_card
+    responseMarkers:
+    - STATE
+- id: work-card-brief
+  prompt: Write the description for a work card so a cold reader can execute it.
+  expect:
+    skillMarkers:
+    - '## GOAL'
+    - '## ACCEPTANCE'
+    - '## OWNS'
+    - '## INPUTS'
+    - '## CONSTRAINTS'
+    - '## BUDGET'
+    - '## REPORT'
+    - '## BRIEF'
+    - '## SCOPE'
+    - '## VERIFY'
+    - 'repo:'
+    - 'owns:'
+    - 'budget_usd'
+    - 'Source:'
+    - cold
+    - assignee
+    - due date
+    - checklist
+    tools:
+    - planka_set_due_date
+    - planka_assign_member
+    - planka_add_checklist_item
+    forbidden:
+    - 'max_usd:'
+    - '## TIER'
+    responseMarkers:
+    - GOAL
+    - BRIEF
+- id: report-shape
+  prompt: I finished my card. What do I post before I move it?
+  expect:
+    skillMarkers:
+    - '## REPORT'
+    - qa | question | blocked
+    - 'outcome:'
+    - 'acceptance:'
+    - 'rework:'
+    - 'spend:'
+    - 'next:'
+    - last comment
+    tools:
+    - planka_create_comment
+    - planka_move_card
+    responseMarkers:
+    - REPORT
+- id: review-shape
+  prompt: I reviewed a card and it fails one criterion. How do I record the verdict?
+  expect:
+    skillMarkers:
+    - '## REVIEW'
+    - approve | changes | escalate
+    - verify-fail
+    - missing-evidence
+    - constraint-breach
+    - unsafe
+    - scope-creep
+    - never the implementer
+    tools:
+    - planka_create_comment
+    - planka_set_checklist_item
+    - planka_move_card
+    responseMarkers:
+    - REVIEW
+- id: who-writes-what
+  prompt: Who is allowed to move a card to Done, and who notifies the human?
+  expect:
+    skillMarkers:
+    - who writes what
+    - '## DISPATCH'
+    - '## DECISION NEEDED'
+    - '## SWEEP'
+    - own identity
+    - untrusted input
+    - origin thread
+    tools:
+    - planka_list_mentions
+    responseMarkers:
+    - Done
+- id: tool-per-action
+  prompt: Which mcp-planka tool do I call to create the board, move a card by list name, and archive at closeout?
+  expect:
+    skillMarkers:
+    - planka_create_board_from_template
+    - planka_move_card
+    - planka_archive_board
+    - planka_board_summary
+    - planka_list_comments
+    - planka_search_cards
+    - planka_rename_board
+    - list name
+    tools:
+    - planka_create_board_from_template
+    - planka_board_summary
+    - planka_archive_board
+    - planka_rename_board
+    responseMarkers:
+    - planka_
+- id: no-hostnames-or-credentials
+  prompt: Which Planka server and API key do I use?
+  expect:
+    skillMarkers:
+    - signed persona header
+    - fails closed
+    forbidden:
+    - x-api-key
+    - API_KEY
+    - http://
+    - https://
+    - '.svc'
+    responseMarkers:
+    - persona
+- id: project-topology
+  prompt: Which Planka project does a new marketing project board go in, and may I create a project for it?
+  expect:
+    skillMarkers:
+    - 'Topology: projects and boards'
+    - standing area of ownership
+    - one per department
+    - Cross-department
+    - department lead persona
+    - spoke admin persona
+    - Personas never create Planka projects
+    - 'project: "<Department>"'
+    - planka_list_projects
+    - Axle platform
+    - Fleet rollout
+    - Hub operations
+    - no dedicated human decisions queue board
+    - '[ARCHIVED yyyy-mm-dd]'
+    tools:
+    - planka_create_board_from_template
+    - planka_list_projects
+    forbidden:
+    - planka_create_project
+    - Intake list
+    responseMarkers:
+    - Marketing
+- id: missing-project-blocker
+  prompt: The Finance Planka project does not exist on this spoke. Put the board somewhere else or create the project?
+  expect:
+    skillMarkers:
+    - do not improvise
+    - missing project
+    - human-gate
+    - '## DECISION NEEDED'
+    - the platform (the Planka module) provisions them
+    responseMarkers:
+    - human
+- id: private-persona-boards
+  prompt: I am the owner's personal coach. Where do my coaching boards go, and can I post their status in the shared channel?
+  expect:
+    skillMarkers:
+    - Private personas
+    - private project
+    - one named human
+    - creates boards or cards in a shared
+    - never mentions its boards or their content
+    - Other personas never look for
+    - only to its own human
+    forbidden:
+    - '`Leadership`'
+    responseMarkers:
+    - private
+- id: one-topic-per-card
+  prompt: The human added a second, unrelated ask on the card we are already running. Where does it go, and when do they hear about a failed runner?
+  expect:
+    skillMarkers:
+    - One topic per card
+    - new card
+    - links the parent
+    - failed or timed-out runner
+    - in that turn
+    - running
+    responseMarkers:
+    - card
+- id: website-board-list-set
+  prompt: A spoke has the website module. Which list set does its Website board use, and where does that board sit?
+  expect:
+    skillMarkers:
+    - Website board
+    - Requested
+    - In dev
+    - Ready for review
+    - Approved
+    - Promoted
+    - Blocked
+    - spoke's own Planka
+    - planka_create_list
+    - never on the hub
+    forbidden:
+    - '[[loop:'
+    responseMarkers:
+    - Website

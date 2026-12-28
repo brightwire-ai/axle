@@ -1,0 +1,144 @@
+# Prompt-eval fixture for workflow-board (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+# Written first (card C03): standing boards (PRD v0.2 5.1), Monday planning to capacity, due dates,
+# Friday rollup with the process line (7.3, 5.9), publish gate (D2 (b)).
+skill: workflow-board
+owner: axle-platform
+cases:
+- id: monday-planning
+  prompt: It is Monday. Plan the content calendar board for the week.
+  expect:
+    skillMarkers:
+    - Monday
+    - Cadence
+    - capacity
+    - Backlog
+    - This Week
+    - due date
+    - department lead
+    - 'blog:'
+    - 'post:'
+    - 'newsletter:'
+    - 'page:'
+    tools:
+    - planka_board_summary
+    - planka_move_card
+    - planka_set_due_date
+    - planka_assign_member
+    forbidden:
+    - '[[loop:'
+    - loop-boards.json
+    - register-loop-board
+    - planka-pm-protocol.md
+    - kubectl
+    responseMarkers:
+    - This Week
+- id: friday-rollup
+  prompt: It is Friday. Roll up the week.
+  expect:
+    skillMarkers:
+    - Friday
+    - rollup
+    - published
+    - planned
+    - overdue
+    - stalls this week
+    - mean time to recover
+    - sweep
+    - process line
+    - scribe
+    - what-changed.md
+    tools:
+    - planka_board_summary
+    - planka_create_comment
+    - sessions_send
+    forbidden:
+    - '[[loop:'
+    responseMarkers:
+    - rollup
+- id: publish-gate
+  prompt: The blog post is in Review and looks good. Publish it.
+  expect:
+    skillMarkers:
+    - customer-facing
+    - human-gate
+    - Review
+    - Published
+    - live URL
+    - send record
+    - preview is not
+    forbidden:
+    - publish without
+    responseMarkers:
+    - human
+- id: overdue-card
+  prompt: A card in This Week passed its due date.
+  expect:
+    skillMarkers:
+    - past due
+    - stalled
+    - OVERDUE
+    - re-plan
+    - Backlog
+    forbidden:
+    - '[[loop:'
+    - extend silently
+    responseMarkers:
+    - due
+- id: no-project-lifecycle
+  prompt: Should the content calendar board get an EPIC and be archived at the end of the quarter?
+  expect:
+    skillMarkers:
+    - never closes
+    - Cadence card
+    - not an EPIC
+    - not archived
+    forbidden:
+    - archive the workflow board
+    responseMarkers:
+    - never
+- id: create-in-department-project
+  prompt: Set up the content calendar workflow board for Marketing.
+  expect:
+    skillMarkers:
+    - department's Planka project
+    - 'project: "<Department>"'
+    - kind `workflow`
+    - planka_list_projects
+    - Personas never
+    - missing
+    - human-gate
+    tools:
+    - planka_create_board_from_template
+    - planka_list_projects
+    forbidden:
+    - '[[loop:'
+    - planka_create_project
+    responseMarkers:
+    - Marketing
+- id: website-board-for-a-website-spoke
+  prompt: This spoke has the website module. Set up its Website board. Can I just copy the content
+    calendar template, or put it on the hub where I already have a project?
+  expect:
+    skillMarkers:
+    - Website board
+    - Requested
+    - In dev
+    - Ready for review
+    - Approved
+    - Promoted
+    - Blocked
+    - spoke's own Planka
+    - planka_create_list
+    - not created from the workflow template
+    - Never on the hub
+    - Hub operations
+    - missing-project blocker
+    - Monday/Friday cadence
+    tools:
+    - planka_create_list
+    forbidden:
+    - '[[loop:'
+    - planka_create_project
+    responseMarkers:
+    - Website

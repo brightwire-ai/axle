@@ -1,0 +1,47 @@
+{
+  "id": "specialist-router",
+  "name": "Specialist Router",
+  "description": "Exposes typed delegate_to_specialist tool with a live enum populated from specialists.local.json5. Default off.",
+  "activation": { "onStartup": true },
+  "contracts": { "tools": ["delegate_to_specialist"] },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": false,
+        "description": "When false the plugin registers nothing and main uses its existing delegation tools."
+      },
+      "specialistsPath": {
+        "type": "string",
+        "default": "/home/node/.openclaw/overlay/specialists.local.json5",
+        "description": "Path to the sidecar-managed specialists.local.json5 index."
+      },
+      "allowedCallers": {
+        "type": "array",
+        "items": { "type": "string" },
+        "default": ["main"],
+        "description": "Agent IDs permitted to see and invoke delegate_to_specialist."
+      },
+      "dispatchMode": {
+        "type": "string",
+        "enum": ["sessions_send", "subagent"],
+        "default": "sessions_send",
+        "description": "sessions_send preserves durable async-session-reply and actorPassthrough on turns with an external chat route, and falls back to in-process subagent run+wait when no external chat route is present; subagent always invokes api.runtime.subagent.run in-process."
+      },
+      "requestSessions": {
+        "type": "boolean",
+        "default": false,
+        "description": "When true, target per-request sessions agent:<specialist>:req:<key> (SS30) instead of agent:<specialist>:main."
+      },
+      "waitTimeoutMs": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 300000,
+        "default": 0,
+        "description": "Optional synchronous wait budget (ms) for in-process dispatch. In explicit subagent mode, 0 returns accepted immediately; in no-external-route fallback from sessions_send, 0 defaults to 240000ms."
+      }
+    }
+  }
+}

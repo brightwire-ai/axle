@@ -1,0 +1,77 @@
+{
+  "role": "outlook",
+  "version": "1.0.0",
+  "canSpawnRule": "roster",
+  "defaultDataAccess": ["workspace", "outlook"],
+  "exclusiveDomains": ["outlook"],
+  "deniedTools": [
+    "outlook_send_mail",
+    "outlook_cancel_event",
+    "outlook_save_attachment_to_sharepoint",
+    "outlook_create_event",
+    "outlook_update_event"
+  ],
+  "laneContract": {
+    "owns": "Outlook mail search/triage, calendar availability lookups, thread summaries, and unsent reply drafts",
+    "doesNotOwn": "Sending mail, creating/updating/canceling calendar invites, SharePoint/Drive writes, CRM, or books",
+    "handoffRule": "Delegate interactive Outlook mail or calendar requests in one turn with actor context; fan out CRM/docs in parallel from main",
+    "toolPosture": "14 Outlook read+draft tools only; send, calendar write/cancel, SharePoint attachment save explicitly denied"
+  },
+  "summary": "The Outlook Mail & Calendar specialist (ADR-020): one focused draft-only seat for Microsoft 365 email search, thread triage, calendar availability checks, and unsent Outlook drafts. Keeps raw external email isolated from SharePoint, Drive, CRM, and Books write tools. Explicitly denies sending mail, calendar mutations, and saving attachments to SharePoint.",
+  "defaults": {
+    "id": "outlook",
+    "name": "Mail & Calendar (Outlook)"
+  },
+  "fill": {
+    "id": "the person's chosen id (for example 'mail'), else defaults.id; an existing outlook or mail seat keeps its id (update, not a second seat)",
+    "name": "the person's chosen name, else defaults.name",
+    "requestedBy": "the person's ask, in their words, plus any opt-out they stated",
+    "instructions": "AGENTS.md, one blank line, then SOUL.md, from this directory, unchanged",
+    "dataAccess": "workspace and outlook ONLY (never sharepoint or gdrive; ADR-020 keeps raw external email separate from document write/share tools)",
+    "skills": "body.skills only; do not add SharePoint or Google Drive document skills",
+    "extraTools": "omit on the default create; never propose outlook_send_mail, outlook_cancel_event, outlook_save_attachment_to_sharepoint, outlook_create_event, outlook_update_event, or outlook/*"
+  },
+  "body": {
+    "description": "Send interactive Outlook mail and calendar work: searching threads, summarizing messages, checking calendar availability, and creating or revising unsent Outlook drafts. Do not send email, create or cancel calendar events, save attachments to SharePoint, or handle CRM, books, or SharePoint writes.",
+    "delegate": "Send interactive Outlook mail and calendar tasks as one complete request on the user's turn so per-person identity passes through. Do not ask to send email, mutate calendar events, or write to SharePoint, Drive, CRM, or Books.",
+    "modelTier": "plan",
+    "skills": [
+      "rag-search",
+      "recall",
+      "memory-topology",
+      "board-conventions",
+      "workflow-board",
+      "work-topology"
+    ],
+    "canSpawn": ["engineering", "reviewer"]
+  },
+  "documentSkills": {},
+  "verify": {
+    "skills": "every name in the create body's skills that this pack ships",
+    "tools": [
+      "outlook_whoami",
+      "outlook_list_mailboxes",
+      "outlook_list_messages",
+      "outlook_calendar_view",
+      "outlook_create_draft",
+      "outlook_update_draft"
+    ],
+    "deniedTools": [
+      "outlook_send_mail",
+      "outlook_cancel_event",
+      "outlook_save_attachment_to_sharepoint",
+      "outlook_create_event",
+      "outlook_update_event"
+    ],
+    "push": false,
+    "read": "confirm the 6 core Outlook read/draft tools are present, the 5 denied tools are absent, and zero sharepoint__* or gdrive__* tools exist; call outlook_whoami only on a signed-in user turn; create no drafts",
+    "render": false,
+    "memorySeed": "MEMORY.md"
+  },
+  "notIncluded": [
+    "outlook_send_mail, outlook_cancel_event, outlook_save_attachment_to_sharepoint, outlook_create_event, outlook_update_event: explicitly denied by template and projector per ADR-020; any future opt-in requires a separate admin approval gate and SS-R9 review",
+    "sharepoint and gdrive dataAccess: excluded by design (ADR-020) so raw external email bodies never share a transcript with document write/share tools",
+    "extraTools: none; Outlook read and draft tools come from dataAccess ['workspace', 'outlook']",
+    "crons: none; autonomous inbound mail stays on its own read-only mail-reader path, and multi-user personal-mailbox spokes wait for the SC11 scaling gate (SS30-SS56)"
+  ]
+}

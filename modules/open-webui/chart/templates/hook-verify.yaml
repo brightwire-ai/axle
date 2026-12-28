@@ -1,0 +1,44 @@
+{{- if and .Values.verify.enabled (eq (include "module.state" .) "active") }}
+{{- $full := include "module.fullname" . }}
+# M5 step 4 / M10: verification suite after the rollout. A failure marks the
+# sync Failed; the rollback is the fleet revert (module.yaml lifecycle.upgrade.rollback).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-verify
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: verify
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    {{- $env := list
+          (dict "name" "APP_URL" "value" (printf "http://open-webui.%s.svc.cluster.local:%v" (include "module.namespace" .) .Values.openWebui.port))
+          (dict "name" "OIDC_ISSUER" "value" (include "module.issuer" .))
+          (dict "name" "OIDC_PROVIDER_NAME" "value" .Values.sso.providerName) }}
+    {{- if .Values.hub.enabled }}
+    {{- $env = concat $env (list
+          (dict "name" "CHECK_MODELS" "value" "false")
+          (dict "name" "VERIFY_FORCE_FAIL" "value" (ternary "true" "false" .Values.verify.forceFail))
+          (dict "name" "CHECK_AGENTS" "value" "false")) }}
+    {{- else }}
+    {{- $env = concat $env (list
+          (dict "name" "LLM_PROXY_URL" "value" (.Values.platform.llmProxy.url | trimSuffix "/"))
+          (dict "name" "CHECK_MODELS" "value" (ternary "true" "false" .Values.verify.checkModels))
+          (dict "name" "VERIFY_FORCE_FAIL" "value" (ternary "true" "false" .Values.verify.forceFail))
+          (dict "name" "LLM_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" (printf "%s-secrets" $full) "key" .Values.openWebui.llmKeyKey)))
+          (dict "name" "CHECK_AGENTS" "value" (ternary "true" "false" .Values.agents.enabled))) }}
+    {{- if .Values.agents.enabled }}
+    {{- $env = concat $env (list
+          (dict "name" "AGENTS_URL" "value" (include "module.agentsUrl" .))
+          (dict "name" "AGENTS_TOKEN" "valueFrom" (dict "secretKeyRef" (dict "name" (printf "%s-secrets" $full) "key" .Values.agents.tokenKey)))) }}
+    {{- end }}
+    {{- end }}
+    {{- include "module.hookPod" (dict "root" . "script" "verify.sh" "env" $env "tmpSize" "64Mi") | nindent 4 }}
+{{- end }}

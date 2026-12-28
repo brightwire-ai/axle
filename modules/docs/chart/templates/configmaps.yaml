@@ -1,0 +1,119 @@
+{{- if ne (include "module.state" .) "uninstall" }}
+{{- $ns := include "module.namespace" . }}
+{{- $full := include "module.fullname" . }}
+# nginx: static site from the synced tree (/site/current), health endpoint, SPA-ish
+# fallback for the private wiki, strict 404 plus security headers for the public site.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-nginx
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: docs
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  private.conf: |
+    server {
+        listen {{ .Values.nginx.port }};
+        server_name _;
+        root /site/current;
+        index index.html;
+        server_tokens off;
+        absolute_redirect off;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+        add_header X-Frame-Options SAMEORIGIN always;
+        location = /healthz { default_type text/plain; return 200 'ok'; }
+        location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|webp)$ {
+            try_files $uri =404;
+            expires 1y;
+            add_header Cache-Control "public, immutable";
+        }
+        location / {
+            try_files $uri $uri.html $uri/index.html /404.html =404;
+        }
+    }
+  public.conf: |
+    server {
+        listen {{ .Values.nginx.port }};
+        server_name _;
+        root /site/current;
+        index index.html;
+        server_tokens off;
+        absolute_redirect off;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy strict-origin-when-cross-origin always;
+        add_header X-Frame-Options DENY always;
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+        add_header Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'" always;
+        error_page 404 /404.html;
+        location = /healthz { default_type text/plain; return 200 'ok'; }
+        location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|webp)$ {
+            try_files $uri =404;
+            expires 1y;
+            add_header Cache-Control "public, immutable";
+        }
+        location / {
+            try_files $uri $uri.html $uri/index.html =404;
+        }
+    }
+{{- if .Values.sso.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-oauth2-proxy
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: docs
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  oauth2-proxy.cfg: |
+    provider = "keycloak-oidc"
+    client_id = {{ .Values.sso.clientId | quote }}
+    oidc_issuer_url = {{ include "module.issuer" . | quote }}
+    redirect_url = {{ printf "%s/oauth2/callback" (required "module.hostname or tenant.hostname is required" (include "module.baseUrl" .)) | quote }}
+    upstreams = [{{ printf "http://127.0.0.1:%v" .Values.nginx.port | quote }}]
+    http_address = {{ printf "0.0.0.0:%v" .Values.oauth2Proxy.port | quote }}
+    email_domains = {{ toJson .Values.oauth2Proxy.emailDomains }}
+    cookie_secure = true
+    cookie_httponly = true
+    cookie_samesite = "lax"
+    cookie_name = {{ .Values.oauth2Proxy.cookieName | quote }}
+    skip_auth_routes = {{ toJson .Values.oauth2Proxy.skipAuthRoutes }}
+    skip_provider_button = true
+    code_challenge_method = "S256"
+    scope = {{ .Values.sso.scopes | quote }}
+    pass_access_token = false
+    set_xauthrequest = true
+    reverse_proxy = true
+    silence_ping_logging = true
+{{- end }}
+---
+# Scripts shipped in the module package (chart/files holds identical copies of
+# sync/sync.sh and verify/verify.sh, checked by the chart test). Mounted read-only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-hooks
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hooks
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  sync.sh: |
+    {{- .Files.Get "files/sync.sh" | nindent 4 }}
+  axle-objects.sh: |
+    {{- .Files.Get "files/axle-objects.sh" | nindent 4 }}
+  identity-token.sh: |
+    {{- .Files.Get "files/identity-token.sh" | nindent 4 }}
+  verify.sh: |
+    {{- .Files.Get "files/verify.sh" | nindent 4 }}
+{{- end }}

@@ -1,0 +1,50 @@
+{
+  "id": "dashboard-v2-overview",
+  "suite": "spoke-build",
+  "kind": "synthetic",
+  "target": "dashboard",
+  "synthetic": true,
+  "repo": "example-org/synthetic-content",
+  "base": "fixtures/dashboard-v2-overview/base",
+  "gold": "fixtures/dashboard-v2-overview/gold",
+  "budget_usd": 1.0,
+  "timeout_seconds": 600,
+  "tags": ["spoke-build", "dashboard", "pulse-v2", "synthetic"],
+  "title": "Build a valid pulse.dashboard.v2 orders overview over synthetic orders_sample data",
+  "brief": "Build dashboards/orders-overview.json as a valid pulse.dashboard.v2 document over the synthetic dataset orders_sample (datasets/orders_sample.schema.json and datasets/orders_sample.csv).\n\nThe current draft in dashboards/orders-overview.json is incomplete: it omits visibility, includes an executable embed block, and references a missing column name (total_revenue instead of amount_usd).\n\nRequirements:\n- Set schema to pulse.dashboard.v2, visibility to shared, and include zero embed blocks.\n- Include KPI tiles, a bar chart grouped by region, and a table of recent orders referencing only columns declared in orders_sample (order_id, order_date, region, status, amount_usd, units).\n- Stay inside SCOPE paths and do not modify datasets/ or checks/.",
+  "owns": [
+    "dashboards/orders-overview.json",
+    "test/**"
+  ],
+  "source_paths": ["dashboards/orders-overview.json"],
+  "oracle_paths": ["test/oracle_spec.py"],
+  "verify_prose": [
+    "A1: The orders-overview document passes pulse.dashboard.v2 structural checks with visibility shared and zero embed blocks.",
+    "A2: Every structured query column reference resolves against datasets/orders_sample.schema.json.",
+    "A3: The document includes KPI, chart, and table blocks over orders_sample."
+  ],
+  "grade_mode": "tests",
+  "grade": [
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "test",
+        "-p",
+        "*_spec.py",
+        "-v"
+      ],
+      "cwd": "",
+      "timeout_seconds": 60
+    }
+  ],
+  "fixture": {
+    "base_dir": "fixtures/dashboard-v2-overview/base",
+    "gold_dir": "fixtures/dashboard-v2-overview/gold",
+    "oracle_dir": "fixtures/dashboard-v2-overview/oracle"
+  },
+  "notes": "Synthetic F15 spoke-build task over an 8-row synthetic orders_sample CSV dataset. Contains zero tenant material (N5)."
+}

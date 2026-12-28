@@ -1,0 +1,25 @@
+{
+  "name": "@axle/mcp-mail",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "Axle MCP server package: outbound email for spoke personas through the platform Mailgun account, from agents@<slug>.<MAIL_DOMAIN_SUFFIX> or a verified per-tenant alias. Runs hub-side behind the governed gateway; the tenant comes from the gateway X-Axle-Tenant header (never from the caller) and the sending domain is derived from that resolved slug only.",
+  "main": "dist/server.js",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "test": "node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "express": "4.22.2",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.20.0",
+    "typescript": "^5.9.3"
+  }
+}

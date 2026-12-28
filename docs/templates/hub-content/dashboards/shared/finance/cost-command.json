@@ -1,0 +1,619 @@
+{
+  "schema": "pulse.dashboard.v2",
+  "id": "cost-command",
+  "section": "finance",
+  "title": "Cost command",
+  "visibility": "shared",
+  "createdAt": "2026-10-06T00:00:00Z",
+  "updatedAt": "2026-10-06T00:00:00Z",
+  "eyebrow": "Axle hub · fleet finance",
+  "summary": "LLM spend across every tenant for the last 30 days: the daily trend, who spends, on which models and keys, and where each tenant stands against its budget. Rows come from the LLM proxy spend logs through the Control API, copied hourly into the `fleet-spend` dataset. Cloud (GCP) cost joins this page with the cloud-cost dataset (HP15).",
+  "asOf": {
+    "dataSource": {
+      "ref": "fleet-spend",
+      "query": {
+        "select": [
+          {
+            "col": "snapshot_at",
+            "agg": "max",
+            "as": "as_of"
+          }
+        ]
+      }
+    },
+    "field": "as_of",
+    "label": "Snapshot"
+  },
+  "theme": {
+    "width": "wide",
+    "density": "comfortable"
+  },
+  "blocks": [
+    {
+      "id": "totals",
+      "type": "kpis",
+      "title": "Last 30 days",
+      "tiles": [
+        {
+          "id": "spend",
+          "label": "LLM spend",
+          "format": "usd",
+          "dataSource": {
+            "ref": "fleet-spend",
+            "query": {
+              "select": [
+                {
+                  "col": "spend_usd",
+                  "agg": "sum",
+                  "as": "v"
+                }
+              ]
+            }
+          },
+          "field": "v"
+        },
+        {
+          "id": "requests",
+          "label": "Requests",
+          "format": "compact",
+          "dataSource": {
+            "ref": "fleet-spend",
+            "query": {
+              "select": [
+                {
+                  "col": "requests",
+                  "agg": "sum",
+                  "as": "v"
+                }
+              ]
+            }
+          },
+          "field": "v"
+        },
+        {
+          "id": "tokens",
+          "label": "Tokens",
+          "format": "compact",
+          "dataSource": {
+            "ref": "fleet-spend",
+            "query": {
+              "select": [
+                {
+                  "col": "tokens",
+                  "agg": "sum",
+                  "as": "v"
+                }
+              ]
+            }
+          },
+          "field": "v"
+        },
+        {
+          "id": "unattributed",
+          "label": "Unattributed persona spend",
+          "format": "usd",
+          "dataSource": {
+            "ref": "fleet-spend",
+            "query": {
+              "select": [
+                {
+                  "col": "spend_usd",
+                  "agg": "sum",
+                  "as": "v"
+                }
+              ],
+              "where": [
+                {
+                  "col": "persona",
+                  "op": "=",
+                  "value": "unattributed"
+                }
+              ]
+            }
+          },
+          "field": "v",
+          "sense": "up-bad",
+          "note": "no persona tag on the request"
+        },
+        {
+          "id": "hub-spend",
+          "label": "Hub spend",
+          "format": "usd",
+          "dataSource": {
+            "ref": "fleet-spend",
+            "query": {
+              "select": [
+                {
+                  "col": "spend_usd",
+                  "agg": "sum",
+                  "as": "v"
+                }
+              ],
+              "where": [
+                {
+                  "col": "tenant",
+                  "op": "=",
+                  "value": "hub"
+                }
+              ]
+            }
+          },
+          "field": "v"
+        }
+      ]
+    },
+    {
+      "id": "trend",
+      "type": "section",
+      "title": "Daily trend",
+      "subtitle": "Spend per UTC day; the last day is partial until midnight UTC",
+      "blocks": [
+        {
+          "id": "daily-total",
+          "type": "chart",
+          "title": "Fleet spend per day",
+          "chart": {
+            "kind": "line",
+            "x": "day",
+            "y": "spend_usd",
+            "xType": "time",
+            "format": "usd",
+            "area": true
+          },
+          "dataSource": {
+            "ref": "fleet-spend",
+            "query": {
+              "select": [
+                {
+                  "col": "day"
+                },
+                {
+                  "col": "spend_usd",
+                  "agg": "sum",
+                  "as": "spend_usd"
+                }
+              ],
+              "groupBy": [
+                "day"
+              ],
+              "orderBy": [
+                {
+                  "col": "day",
+                  "dir": "asc"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "daily-by-tenant",
+          "type": "chart",
+          "title": "Spend per day by tenant",
+          "subtitle": "One small chart per tenant, same scale",
+          "chart": {
+            "kind": "sparklines",
+            "x": "day",
+            "y": "spend_usd",
+            "series": "tenant",
+            "format": "usd"
+          },
+          "dataSource": {
+            "ref": "fleet-spend",
+            "query": {
+              "select": [
+                {
+                  "col": "day"
+                },
+                {
+                  "col": "tenant"
+                },
+                {
+                  "col": "spend_usd",
+                  "agg": "sum",
+                  "as": "spend_usd"
+                }
+              ],
+              "groupBy": [
+                "day",
+                "tenant"
+              ],
+              "orderBy": [
+                {
+                  "col": "tenant",
+                  "dir": "asc"
+                },
+                {
+                  "col": "day",
+                  "dir": "asc"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "who",
+      "type": "section",
+      "title": "Who spends, on what",
+      "subtitle": "30-day totals by tenant and by model",
+      "blocks": [
+        {
+          "id": "who-cols",
+          "type": "columns",
+          "ratio": [
+            1,
+            1
+          ],
+          "blocks": [
+            {
+              "id": "by-tenant",
+              "type": "chart",
+              "title": "By tenant",
+              "chart": {
+                "kind": "bar",
+                "x": "tenant",
+                "y": "spend_usd",
+                "orient": "horizontal",
+                "format": "usd",
+                "labels": "ends"
+              },
+              "dataSource": {
+                "ref": "fleet-spend",
+                "query": {
+                  "select": [
+                    {
+                      "col": "tenant"
+                    },
+                    {
+                      "col": "spend_usd",
+                      "agg": "sum",
+                      "as": "spend_usd"
+                    }
+                  ],
+                  "groupBy": [
+                    "tenant"
+                  ],
+                  "orderBy": [
+                    {
+                      "col": "spend_usd",
+                      "dir": "desc"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "by-model",
+              "type": "chart",
+              "title": "By model (top 12)",
+              "chart": {
+                "kind": "bar",
+                "x": "model",
+                "y": "spend_usd",
+                "orient": "horizontal",
+                "format": "usd",
+                "labels": "ends"
+              },
+              "dataSource": {
+                "ref": "fleet-spend",
+                "query": {
+                  "select": [
+                    {
+                      "col": "model"
+                    },
+                    {
+                      "col": "spend_usd",
+                      "agg": "sum",
+                      "as": "spend_usd"
+                    }
+                  ],
+                  "groupBy": [
+                    "model"
+                  ],
+                  "orderBy": [
+                    {
+                      "col": "spend_usd",
+                      "dir": "desc"
+                    }
+                  ],
+                  "limit": 12
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "model-table",
+          "type": "table",
+          "title": "Models",
+          "columns": [
+            {
+              "field": "model",
+              "label": "Model"
+            },
+            {
+              "field": "spend_usd",
+              "label": "Spend",
+              "format": "usd"
+            },
+            {
+              "field": "requests",
+              "label": "Requests",
+              "format": "integer"
+            },
+            {
+              "field": "tokens",
+              "label": "Tokens",
+              "format": "compact"
+            }
+          ],
+          "dataSource": {
+            "ref": "fleet-spend",
+            "query": {
+              "select": [
+                {
+                  "col": "model"
+                },
+                {
+                  "col": "spend_usd",
+                  "agg": "sum",
+                  "as": "spend_usd"
+                },
+                {
+                  "col": "requests",
+                  "agg": "sum",
+                  "as": "requests"
+                },
+                {
+                  "col": "tokens",
+                  "agg": "sum",
+                  "as": "tokens"
+                }
+              ],
+              "groupBy": [
+                "model"
+              ],
+              "orderBy": [
+                {
+                  "col": "spend_usd",
+                  "dir": "desc"
+                }
+              ],
+              "limit": 50
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "budgets",
+      "type": "section",
+      "title": "Budgets",
+      "subtitle": "30-day spend against each tenant's budget, soft alert line and hard stop",
+      "blocks": [
+        {
+          "id": "hard-stops",
+          "type": "table",
+          "title": "Tenants at a hard stop",
+          "columns": [
+            {
+              "field": "tenant",
+              "label": "Tenant"
+            },
+            {
+              "field": "budget_usd",
+              "label": "Budget",
+              "format": "usd"
+            },
+            {
+              "field": "spend_usd",
+              "label": "Spend, 30 days",
+              "format": "usd"
+            }
+          ],
+          "dataSource": {
+            "ref": "fleet-spend",
+            "query": {
+              "select": [
+                {
+                  "col": "tenant"
+                },
+                {
+                  "col": "budget_usd",
+                  "agg": "max",
+                  "as": "budget_usd"
+                },
+                {
+                  "col": "spend_usd",
+                  "agg": "sum",
+                  "as": "spend_usd"
+                }
+              ],
+              "where": [
+                {
+                  "col": "hard_stop",
+                  "op": "=",
+                  "value": true
+                }
+              ],
+              "groupBy": [
+                "tenant"
+              ],
+              "orderBy": [
+                {
+                  "col": "tenant",
+                  "dir": "asc"
+                }
+              ]
+            }
+          },
+          "emptyMessage": "No tenant is at a hard stop.",
+          "note": "A hard stop means the LLM proxy refuses further calls for the team or one of its keys until the budget resets or is raised."
+        },
+        {
+          "id": "budget-table",
+          "type": "table",
+          "title": "Budget position by tenant",
+          "columns": [
+            {
+              "field": "tenant",
+              "label": "Tenant"
+            },
+            {
+              "field": "spend_usd",
+              "label": "Spend, 30 days",
+              "format": "usd"
+            },
+            {
+              "field": "budget_usd",
+              "label": "Budget",
+              "format": "usd"
+            },
+            {
+              "field": "budget_duration",
+              "label": "Period"
+            },
+            {
+              "field": "soft_alert_pct",
+              "label": "Soft alert",
+              "format": "percent"
+            },
+            {
+              "field": "hard_stop",
+              "label": "Hard stop"
+            }
+          ],
+          "dataSource": {
+            "ref": "fleet-spend",
+            "query": {
+              "select": [
+                {
+                  "col": "tenant"
+                },
+                {
+                  "col": "spend_usd",
+                  "agg": "sum",
+                  "as": "spend_usd"
+                },
+                {
+                  "col": "budget_usd",
+                  "agg": "max",
+                  "as": "budget_usd"
+                },
+                {
+                  "col": "budget_duration",
+                  "agg": "max",
+                  "as": "budget_duration"
+                },
+                {
+                  "col": "soft_alert_pct",
+                  "agg": "max",
+                  "as": "soft_alert_pct"
+                },
+                {
+                  "col": "hard_stop",
+                  "agg": "max",
+                  "as": "hard_stop"
+                }
+              ],
+              "groupBy": [
+                "tenant"
+              ],
+              "orderBy": [
+                {
+                  "col": "spend_usd",
+                  "dir": "desc"
+                }
+              ]
+            }
+          },
+          "note": "Budgets are monthly; 30-day spend is a close proxy, not the proxy's own period counter."
+        }
+      ]
+    },
+    {
+      "id": "keys",
+      "type": "section",
+      "title": "Keys and personas",
+      "subtitle": "Where the spend enters the proxy: key alias and persona, 30-day totals",
+      "blocks": [
+        {
+          "id": "key-table",
+          "type": "table",
+          "title": "Top keys and personas",
+          "columns": [
+            {
+              "field": "tenant",
+              "label": "Tenant"
+            },
+            {
+              "field": "key_alias",
+              "label": "Key alias"
+            },
+            {
+              "field": "persona",
+              "label": "Persona"
+            },
+            {
+              "field": "spend_usd",
+              "label": "Spend",
+              "format": "usd"
+            },
+            {
+              "field": "requests",
+              "label": "Requests",
+              "format": "integer"
+            }
+          ],
+          "dataSource": {
+            "ref": "fleet-spend",
+            "query": {
+              "select": [
+                {
+                  "col": "tenant"
+                },
+                {
+                  "col": "key_alias"
+                },
+                {
+                  "col": "persona"
+                },
+                {
+                  "col": "spend_usd",
+                  "agg": "sum",
+                  "as": "spend_usd"
+                },
+                {
+                  "col": "requests",
+                  "agg": "sum",
+                  "as": "requests"
+                }
+              ],
+              "groupBy": [
+                "tenant",
+                "key_alias",
+                "persona"
+              ],
+              "orderBy": [
+                {
+                  "col": "spend_usd",
+                  "dir": "desc"
+                }
+              ],
+              "limit": 50
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cloud",
+      "type": "callout",
+      "tone": "info",
+      "title": "Cloud cost",
+      "markdown": "GCP cloud cost by tenant (billing export by namespace label) lands here as a section with the `cloud-cost` dataset (card HP15). Azure is hibernated, so there is no Azure section."
+    }
+  ],
+  "footer": "**Sources:** LLM proxy spend logs and budgets (fleet budgets, proxy teams and keys; never a key value) via the Control API fleet spend read model, copied hourly into the `fleet-spend` dataset. Merges the legacy cost-command, cloud-cost-overview and spike-desk views. Reviewer: Miguel."
+}

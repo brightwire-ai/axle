@@ -1,0 +1,23 @@
+{{- if ne (include "module.state" .) "uninstall" }}
+# Service name `rag-api` is the skill contract: RAG_URL=http://rag-api.<namespace>.svc:8100
+# in the gateway pod (spoke-base pack, rag-search skill). No HTTPRoute: never on the edge.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rag-api
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: rag-api
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "module.selector" (dict "root" . "component" "rag-api") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.ragApi.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

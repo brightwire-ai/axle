@@ -1,0 +1,35 @@
+---
+// Optional example for an inner landing (about, a service, contact). Not the required shape.
+// Do not also add site/pages/<slug>.mdx. The build rejects both for one path.
+// Blog, newsletter, email, RSS, and dynamic [param] routes stay kit-owned.
+// Relative imports resolve the same in the content repo and the staged kit.
+// Replace the contact slug, the copy, and the mailto before the preview push.
+import BaseLayout from '@kit/layouts/BaseLayout.astro';
+import PageHero from '../components/sections/PageHero.astro';
+import FaqList from '../components/sections/FaqList.astro';
+import CtaBand from '../components/sections/CtaBand.astro';
+
+const title = '[Contact]';
+const description = '[How to start, in one sentence.]';
+---
+
+<BaseLayout title={title} description={description} activeNav="/contact/" canonicalPath="/contact/">
+  <PageHero
+    eyebrow="[Contact]"
+    title="[What happens next]"
+    lede="[One path. A mailto or tel link. No form script and no third-party widget.]"
+    primary={{ label: "[Email]", href: "mailto:hello@example.com" }}
+  />
+  <FaqList
+    heading="[Before they write]"
+    items={[
+      { q: "[What should they send?]", a: "[The facts you need. No invented intake promise.]" },
+      { q: "[When do you reply?]", a: "[Only a timing you can keep.]" },
+    ]}
+  />
+  <CtaBand
+    title="[Write directly]"
+    body="[Replace the address. Do not leave example.com on the preview.]"
+    cta={{ label: "[Email]", href: "mailto:hello@example.com" }}
+  />
+</BaseLayout>

@@ -1,0 +1,26 @@
+# Prompt-eval fixture for pack-authoring (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: pack-authoring
+owner: hub-admin
+cases:
+- id: cron-cost
+  prompt: This pack PR adds a standing cron. What has to be in the body?
+  expect:
+    skillMarkers:
+    - costEstimateUsdMonthly
+    - approvedBy
+    - expires
+    responseMarkers:
+    - costEstimateUsdMonthly
+- id: promote
+  prompt: A tenant skill-promotion request was approved; ship the skill.
+  expect:
+    skillMarkers:
+    - fixture
+    - PACK_DIGEST
+    - canary
+    forbidden:
+    - openclaw-seed
+    - skill-seed pin roll
+    responseMarkers:
+    - fixture

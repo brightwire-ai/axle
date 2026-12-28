@@ -1,0 +1,15 @@
+# Prompt-eval fixture for outlook-mcp-client (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: outlook-mcp-client
+owner: santiago-sales
+cases:
+- id: default
+  prompt: Schedule the follow-up call for Thursday from my calendar.
+  expect:
+    skillMarkers:
+    - outlook
+    - calendar
+    forbidden:
+    - svc.cluster.local
+    responseMarkers:
+    - outlook

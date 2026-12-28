@@ -1,0 +1,19 @@
+# Prompt-eval fixture for github-link-hygiene (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: github-link-hygiene
+owner: axle-platform
+cases:
+- id: pr-link
+  prompt: Post the link to my PR for the feature branch.
+  expect:
+    skillMarkers:
+    - pull/new
+    - SHA
+    - 'PR: none'
+    tools:
+    - message
+    forbidden:
+    - gh auth token
+    - admin--GITHUB_PAT
+    responseMarkers:
+    - pull/new

@@ -1,0 +1,299 @@
+# Adopt an Axle release (plan unit A16, AL3 / AX9): import it into the installation's ACR (tools/release/import-release.sh
+# verifies the signed manifest and every artifact), move every generated pin to it (tools/fleet/apply-pins.py),
+# compare generated blocks with that release's generator (tools/fleet/block-drift.py; the pull request lists each
+# drifted block and a redacted diff, and a block is written only when its secrets and inputs exist), check
+# the result (ci/pins_consistent.py --strict against the imported pins) and open the pins PR on release/<version>.
+# When dispatched via an AX9 approved plan envelope (inputs.envelope_id set), this workflow authenticates via GitHub
+# OIDC to consume the envelope once from Control API, enforces immutable digest & non-mutable version, refuses to
+# overwrite operator-edited branches, opens a DRAFT PR only (never auto-merges), always closes the registry firewall,
+# and reports the terminal outcome back to Control API.
+name: adopt-release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release to adopt (vX.Y.Z, 0.0.0-dev.<UTC timestamp> or main)"
+        required: true
+        type: string
+      envelope_id:
+        description: "Optional AX9 approved plan envelope id (triggers OIDC envelope verification and draft PR mode)"
+        required: false
+        default: ""
+        type: string
+      envelope_hash:
+        description: "Optional AX9 plan envelope sha256 hash (required when envelope_id is set)"
+        required: false
+        default: ""
+        type: string
+      digest:
+        description: "Optional immutable release manifest digest sha256:<64-hex> (required when envelope_id is set)"
+        required: false
+        default: ""
+        type: string
+      downgrade:
+        description: "Explicit downgrade opt-in ('true' or 'false')"
+        required: false
+        default: "false"
+        type: string
+      execution_key:
+        description: "Optional AX9 idempotent execution key"
+        required: false
+        default: ""
+        type: string
+      supersede_open_pr:
+        description: "Handling for existing open release/* PRs ('auto' supersedes on testbed non-envelope non-downgrade runs and fails closed otherwise)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - "auto"
+          - "true"
+          - "false"
+  schedule:
+    - cron: "0 11 * * 1-5"
+permissions:
+  contents: read
+concurrency:
+  group: axle-adopt-release
+  cancel-in-progress: false
+jobs:
+  adopt:
+    if: github.event_name != 'schedule' || vars.AXLE_TESTBED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write # dispatch ci.yml on the pins branch (a GITHUB_TOKEN PR starts no CI run)
+      checks: read
+      id-token: write
+    env:
+      AXLE_DIST_REGISTRY: ${{ vars.AXLE_DIST_REGISTRY }}
+    steps:
+      - name: main only
+        run: '[ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::adopt-release runs on main only"; exit 1; }'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: oras-project/setup-oras@005458ad77f1c8facd38a094e4af2e69e5607ff4 # v2.0.2
+        with:
+          version: 1.3.1
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: check open release PRs before opening firewall
+        id: open_release_check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          VERSION: ${{ github.event_name == 'schedule' && 'main' || inputs.version }}
+          ENVELOPE_ID: ${{ inputs.envelope_id }}
+          DOWNGRADE: ${{ inputs.downgrade }}
+          SUPERSEDE_MODE: ${{ github.event_name == 'schedule' && 'auto' || inputs.supersede_open_pr }}
+          AXLE_TESTBED: ${{ vars.AXLE_TESTBED }}
+        run: |
+          set -euo pipefail
+          supersede=0
+          if [ -z "$ENVELOPE_ID" ]; then
+            if [ "$SUPERSEDE_MODE" = "true" ]; then
+              supersede=1
+            elif [ "$SUPERSEDE_MODE" = "auto" ] && [ "$AXLE_TESTBED" = "true" ] && [ "$DOWNGRADE" != "true" ]; then
+              supersede=1
+            fi
+          fi
+          echo "supersede=$supersede" >> "$GITHUB_OUTPUT"
+          if [ "$supersede" = "1" ]; then
+            exit 0
+          fi
+          open_json=$(gh pr list --state open --json number,url,headRefName,title,isDraft --limit 50)
+          python3 - "$open_json" "$VERSION" "${GITHUB_STEP_SUMMARY:-}" <<'PY'
+          import json, sys
+          raw, version, summary_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          prs = json.loads(raw or "[]")
+          target = f"release/{version}" if version and version != "main" else ""
+          competing = [
+              p for p in prs
+              if str(p.get("headRefName") or "").startswith("release/")
+              and (not target or p.get("headRefName") != target)
+          ]
+          if not competing:
+              sys.exit(0)
+          lines = ["### Adopt release blocked: open `release/*` PR exists", ""]
+          for p in competing:
+              num = p.get("number")
+              branch = p.get("headRefName")
+              url = p.get("url")
+              print(f"::error::competing open release PR #{num} ({branch}) must be resolved before opening a new release PR: {url}")
+              lines.append(f"- PR #{num} (`{branch}`): {url}")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write("\n".join(lines) + "\n")
+          sys.exit(1)
+          PY
+      - name: verify and consume AX9 plan envelope
+        id: envelope
+        if: github.event_name == 'workflow_dispatch' && inputs.envelope_id != ''
+        env:
+          ENVELOPE_ID: ${{ inputs.envelope_id }}
+          ENVELOPE_HASH: ${{ inputs.envelope_hash }}
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ inputs.digest }}
+          HUB_URL: ${{ vars.AXLE_HUB_CONTROL_API_URL }}
+          OIDC_AUDIENCE: ${{ vars.AXLE_PLAN_OIDC_AUDIENCE || 'axle-plan-envelopes' }}
+        run: |
+          set -euo pipefail
+          [ -n "$HUB_URL" ] || { echo "::error::AXLE_HUB_CONTROL_API_URL repo variable is required for envelope runs"; exit 1; }
+          [ "$VERSION" != "main" ] || { echo "::error::mutable alias 'main' is refused in envelope mode"; exit 1; }
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::immutable sha256 digest is required in envelope mode"; exit 1; }
+          [ -n "$ENVELOPE_HASH" ] || { echo "::error::envelope_hash is required in envelope mode"; exit 1; }
+          oidc_token=$(curl -fsSL -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${OIDC_AUDIENCE}" | jq -r .value)
+          [ -n "$oidc_token" ] || { echo "::error::failed to acquire GitHub OIDC token"; exit 1; }
+          payload=$(jq -n --arg h "$ENVELOPE_HASH" '{envelopeHash: $h}')
+          resp=$(curl -fsSL -X POST \
+            -H "Authorization: Bearer ${oidc_token}" \
+            -H "Content-Type: application/json" \
+            --data "$payload" \
+            "${HUB_URL%/}/api/hub/plans/${ENVELOPE_ID}/envelope")
+          env_version=$(printf '%s' "$resp" | jq -r '.envelope.targets.version // empty')
+          env_digest=$(printf '%s' "$resp" | jq -r '.envelope.targets.digest // empty')
+          [ "$env_version" = "$VERSION" ] || { echo "::error::envelope version mismatch ($env_version != $VERSION)"; exit 1; }
+          [ "${env_digest,,}" = "${DIGEST,,}" ] || { echo "::error::envelope digest mismatch ($env_digest != $DIGEST)"; exit 1; }
+          echo "consumed=true" >> "$GITHUB_OUTPUT"
+      - name: installation ids
+        id: ids
+        env:
+          VERSION: ${{ github.event_name == 'schedule' && 'main' || inputs.version }}
+          AXLE_CLOUD_VAR: ${{ vars.AXLE_CLOUD }}
+          AXLE_WIF_PROVIDER_VAR: ${{ vars.AXLE_WIF_PROVIDER }}
+          AXLE_RELEASE_IMPORTER_SA_VAR: ${{ vars.AXLE_RELEASE_IMPORTER_SA }}
+          AXLE_IMAGES_REGISTRY_VAR: ${{ vars.AXLE_IMAGES_REGISTRY }}
+          AXLE_CHARTS_REGISTRY_VAR: ${{ vars.AXLE_CHARTS_REGISTRY }}
+          AXLE_ADOPT_PINS_ONLY_VAR: ${{ vars.AXLE_ADOPT_PINS_ONLY }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^(main|0\.0\.0-dev\.[0-9]{14}|v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]] ||
+            { echo "::error::version must be vX.Y.Z, 0.0.0-dev.<ts> or main"; exit 1; }
+          pip install --quiet --disable-pip-version-check 'pyyaml>=6,<7'
+          . tools/install/lib.sh
+          cloud="${AXLE_CLOUD_VAR:-$(meta cloud 2>/dev/null || true)}"
+          cloud="${cloud:-azure}"
+          case "$cloud" in
+            azure|gcp) ;;
+            *) echo "::error::cloud must be azure or gcp (got $cloud)"; exit 1 ;;
+          esac
+          echo "cloud=$cloud" >> "$GITHUB_OUTPUT"
+          if [ "$cloud" = azure ]; then
+            for k in tenantId subscriptionId releaseImporterClientId; do echo "$k=$(meta "$k")" >> "$GITHUB_OUTPUT"; done
+            [ -n "$(meta releaseImporterClientId)" ] || { echo "::error::.axle-fleet.yaml has no release-importer client id"; exit 1; }
+          else
+            wif="${AXLE_WIF_PROVIDER_VAR:-$(meta workloadIdentityProvider 2>/dev/null || true)}"
+            sa="${AXLE_RELEASE_IMPORTER_SA_VAR:-$(meta releaseImporterServiceAccount 2>/dev/null || true)}"
+            img_reg="${AXLE_IMAGES_REGISTRY_VAR:-$(meta imagesRegistry 2>/dev/null || true)}"
+            chart_reg="${AXLE_CHARTS_REGISTRY_VAR:-$(meta chartsRegistry 2>/dev/null || true)}"
+            [ -n "$img_reg" ] || { echo "::error::GCP fleet requires generated.install.imagesRegistry or vars.AXLE_IMAGES_REGISTRY"; exit 1; }
+            [ -n "$chart_reg" ] || { echo "::error::GCP fleet requires generated.install.chartsRegistry or vars.AXLE_CHARTS_REGISTRY"; exit 1; }
+            if [ "${AXLE_ADOPT_PINS_ONLY_VAR:-}" != "true" ]; then
+              [ -n "$wif" ] || { echo "::error::GCP fleet requires generated.install.workloadIdentityProvider or vars.AXLE_WIF_PROVIDER"; exit 1; }
+              [ -n "$sa" ] || { echo "::error::GCP fleet requires generated.install.releaseImporterServiceAccount or vars.AXLE_RELEASE_IMPORTER_SA"; exit 1; }
+            fi
+            echo "workloadIdentityProvider=$wif" >> "$GITHUB_OUTPUT"
+            echo "releaseImporterServiceAccount=$sa" >> "$GITHUB_OUTPUT"
+            echo "imagesRegistry=$img_reg" >> "$GITHUB_OUTPUT"
+            echo "chartsRegistry=$chart_reg" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        if: steps.ids.outputs.cloud == 'azure'
+        with:
+          client-id: ${{ steps.ids.outputs.releaseImporterClientId }}
+          tenant-id: ${{ steps.ids.outputs.tenantId }}
+          subscription-id: ${{ steps.ids.outputs.subscriptionId }}
+      - name: authenticate to GCP Artifact Registry via WIF
+        id: gcp_auth
+        if: steps.ids.outputs.cloud == 'gcp' && steps.ids.outputs.workloadIdentityProvider != '' && steps.ids.outputs.releaseImporterServiceAccount != ''
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ steps.ids.outputs.workloadIdentityProvider }}
+          service_account: ${{ steps.ids.outputs.releaseImporterServiceAccount }}
+          token_format: access_token
+      - name: this runner's address on the registry firewall (removed again at the end)
+        if: steps.ids.outputs.cloud == 'azure'
+        run: bash tools/install/access.sh open registry
+      - name: import, apply the pins, open the pins PR
+        id: adopt_run
+        env:
+          VERSION: ${{ github.event_name == 'schedule' && 'main' || inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          AXLE_CLOUD: ${{ steps.ids.outputs.cloud }}
+          AXLE_IMAGES_REGISTRY: ${{ steps.ids.outputs.imagesRegistry }}
+          AXLE_CHARTS_REGISTRY: ${{ steps.ids.outputs.chartsRegistry }}
+          AXLE_TESTBED: ${{ vars.AXLE_TESTBED }}
+          ADOPT_PINS_ONLY: ${{ vars.AXLE_ADOPT_PINS_ONLY == 'true' && '1' || '0' }}
+          ADOPT_ENVELOPE_ID: ${{ inputs.envelope_id }}
+          ADOPT_EXPECTED_DIGEST: ${{ inputs.digest }}
+          ADOPT_DRAFT_PR: ${{ inputs.envelope_id != '' && '1' || '0' }}
+          ADOPT_NO_FORCE_EDITED_BRANCH: ${{ inputs.envelope_id != '' && '1' || '0' }}
+          ADOPT_ALLOW_DOWNGRADE: ${{ inputs.downgrade == 'true' && '1' || '0' }}
+          ADOPT_SUPERSEDE_OPEN_RELEASE_PR: ${{ steps.open_release_check.outputs.supersede || '0' }}
+          ADOPT_KEEP_NEWER_PACKS: ${{ (github.event_name == 'schedule' || (vars.AXLE_TESTBED == 'true' && inputs.downgrade != 'true')) && '1' || '0' }}
+          TARGET_USERNAME: ${{ steps.ids.outputs.cloud == 'gcp' && steps.gcp_auth.outputs.access_token != '' && 'oauth2accesstoken' || '' }}
+          TARGET_PASSWORD: ${{ steps.ids.outputs.cloud == 'gcp' && steps.gcp_auth.outputs.access_token || '' }}
+          # A private distribution registry (see install.yml): unset for a public one.
+          SOURCE_USERNAME: ${{ secrets.AXLE_DIST_USERNAME }}
+          SOURCE_PASSWORD: ${{ secrets.AXLE_DIST_TOKEN }}
+        run: bash tools/install/adopt.sh "$VERSION"
+      - name: remove this runner's address from the registry firewall
+        id: close_fw
+        if: always() && steps.ids.outputs.cloud == 'azure'
+        run: |
+          if bash tools/install/access.sh close; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: report AX9 terminal workflow result to Control API
+        if: always() && steps.envelope.outputs.consumed == 'true'
+        env:
+          ENVELOPE_ID: ${{ inputs.envelope_id }}
+          ADOPT_OUTCOME: ${{ steps.adopt_run.outcome }}
+          FW_OK: ${{ steps.ids.outputs.cloud == 'gcp' && 'true' || steps.close_fw.outputs.ok }}
+          HUB_URL: ${{ vars.AXLE_HUB_CONTROL_API_URL }}
+          OIDC_AUDIENCE: ${{ vars.AXLE_PLAN_OIDC_AUDIENCE || 'axle-plan-envelopes' }}
+        run: |
+          set -euo pipefail
+          oidc_token=$(curl -fsSL -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${OIDC_AUDIENCE}" | jq -r .value)
+          outcome="failed"
+          if [ "$ADOPT_OUTCOME" = "success" ] && [ "$FW_OK" = "true" ]; then
+            outcome="done"
+          fi
+          result_file="${RUN:-/tmp/axle-install}/adopt-result.json"
+          pr_url=""
+          pr_num="null"
+          draft="true"
+          if [ -f "$result_file" ]; then
+            pr_url=$(jq -r '.prUrl // ""' "$result_file")
+            pr_num=$(jq -r 'if .prNumber == null then "null" else (.prNumber|tostring) end' "$result_file")
+            draft=$(jq -r 'if .draft then "true" else "false" end' "$result_file")
+          fi
+          fw_closed="false"
+          [ "$FW_OK" = "true" ] && fw_closed="true"
+          msg="adopt=${ADOPT_OUTCOME} firewallClosed=${fw_closed}"
+          body=$(jq -n \
+            --arg outcome "$outcome" \
+            --arg prUrl "$pr_url" \
+            --argjson prNumber "$pr_num" \
+            --argjson draft "$draft" \
+            --argjson firewallClosed "$fw_closed" \
+            --arg message "$msg" \
+            '{outcome: $outcome, prUrl: (if $prUrl == "" then null else $prUrl end),
+              prNumber: $prNumber, draft: $draft, firewallClosed: $firewallClosed, message: $message}')
+          curl -fsSL -X POST \
+            -H "Authorization: Bearer ${oidc_token}" \
+            -H "Content-Type: application/json" \
+            --data "$body" \
+            "${HUB_URL%/}/api/hub/plans/${ENVELOPE_ID}/workflow-result" >/dev/null
+      - name: fail if registry firewall close failed
+        if: always() && steps.ids.outputs.cloud == 'azure' && steps.close_fw.outputs.ok == 'false'
+        run: |
+          echo "::error::failed to remove runner IP from registry firewall"
+          exit 1

@@ -1,0 +1,32 @@
+# Prompt-eval fixture for recall (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: recall
+owner: axle-platform
+cases:
+- id: what-do-we-know
+  prompt: What do we know about the Mesa project and who owns it?
+  expect:
+    skillMarkers:
+    - memory_search
+    - mempalace_search
+    - rag_search
+    - by rank
+    - gap note
+    tools:
+    - memory_search
+    forbidden:
+    - recall_cli
+    - FEATURE_SPOKE_RECALL
+    - mempalace-venv
+    - RAG_TOKEN
+    - kubectl
+    responseMarkers:
+    - gap note
+- id: nothing-found
+  prompt: What did we decide about the vendor contract renewal last quarter?
+  expect:
+    skillMarkers:
+    - insufficient grounding
+    - Never fill the gap
+    responseMarkers:
+    - insufficient grounding

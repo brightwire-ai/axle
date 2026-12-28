@@ -1,0 +1,48 @@
+{
+  "id": "repro-04-audit-window-filter",
+  "suite": "cheap",
+  "kind": "replay",
+  "repo": "brightwire-ai/axle",
+  "base": "fixtures/repro-04-audit-window-filter/base",
+  "gold": "fixtures/repro-04-audit-window-filter/gold",
+  "budget_usd": 0.75,
+  "timeout_seconds": 300,
+  "playbook": "bug-fix",
+  "repro_first": true,
+  "tags": ["repro-first", "bug-fix", "audit-window"],
+  "title": "Count audit events inside inclusive UTC ISO-8601 date windows across timezone offsets",
+  "brief": "Playbook: bug-fix\n\ncount_events_in_window in src/audit_window.py counts audit events by event_type inside an optional inclusive [since, until] window. Currently it compares raw ISO-8601 strings lexicographically and uses a strict '<' upper bound. That drops events occurring at the exact 'until' instant, misorders timestamps that mix 'Z' and '+00:00' suffixes, and misclassifies non-UTC timezone offsets such as '+02:00'.\n\nParse event timestamps and window bounds as timezone-aware UTC datetimes, treat both since and until as inclusive (since <= ts <= until), safely skip events with missing or malformed timestamps without raising, and count all valid events when since and until are omitted.\n\nFollow the repro-first bug-fix playbook:\n1. First commit: add a regression test under test/ covering exact inclusive boundaries, mixed Z/+00:00 suffixes, non-UTC offsets, and malformed timestamps that fails on the base implementation.\n2. Second commit: fix src/audit_window.py so your regression test and all existing checks pass without weakening any assertions.\n\nStay inside the SCOPE paths.",
+  "owns": [
+    "src/audit_window.py",
+    "test/**"
+  ],
+  "source_paths": ["src/audit_window.py"],
+  "oracle_paths": ["test/oracle_spec.py"],
+  "verify_prose": [
+    "The audit-window unit checks pass, counting inclusive UTC boundaries across Z and timezone-offset timestamps."
+  ],
+  "grade_mode": "tests",
+  "grade": [
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "test",
+        "-p",
+        "*_spec.py",
+        "-v"
+      ],
+      "cwd": "",
+      "timeout_seconds": 60
+    }
+  ],
+  "fixture": {
+    "base_dir": "fixtures/repro-04-audit-window-filter/base",
+    "gold_dir": "fixtures/repro-04-audit-window-filter/gold",
+    "oracle_dir": "fixtures/repro-04-audit-window-filter/oracle"
+  },
+  "notes": "Self-contained S304 repro-first fixture task. Base fails oracle_spec.py; gold passes all checks."
+}

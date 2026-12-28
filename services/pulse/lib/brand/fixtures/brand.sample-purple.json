@@ -1,0 +1,16 @@
+{
+  "slug": "sample-purple",
+  "displayName": "Sample Purple",
+  "colors": {
+    "primary": "#331956",
+    "primaryDark": "#4a306d",
+    "primaryLight": "#f8f2f8",
+    "secondary": "#7c5800",
+    "accent": "#fdc65c",
+    "muted": "#7a6a8a",
+    "border": "#e8dce8",
+    "bgLight": "#fef7fe",
+    "light": "#fef7fe"
+  },
+  "logo": null
+}

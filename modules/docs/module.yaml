@@ -1,0 +1,96 @@
+# Axle module manifest (schemas/module.schema.json). PRD 14.2 M1.
+apiVersion: axle.dev/v1alpha1
+kind: Module
+metadata:
+  name: docs
+  displayName: Docs (tenant documentation site)
+  category: documents
+  description: >-
+    Per-tenant Docusaurus site built inside the spoke from the tenant content repo's published
+    docs/ (tenant docs bucket, documents/ -> site/) and served by a read-only nginx behind an
+    oauth2-proxy gate on the tenant Keycloak realm. public.enabled adds the ungated docs-public
+    variant (documents-public/ -> site-public/). The same documents feed the rag-api indexer.
+  upstream: https://github.com/facebook/docusaurus
+  license: MIT (Docusaurus); nginx (BSD-2); oauth2-proxy (MIT)
+spec:
+  chart:
+    name: module-docs
+    path: chart
+  images:
+    - name: nginx-unprivileged
+      version: 1.28-alpine
+      ref: docker.io/nginxinc/nginx-unprivileged@sha256:7377697a821c131a924a7105fafbe7414db4e9fcc77a6f08f776f33f141ec3f8
+      valuesKey: nginx.image
+    - name: docs-builder
+      version: "0.1.0 (docusaurus 3.10.1)"
+      ref: registry.example.com/axle/docs-builder@sha256:9d228a837382efa361b2e05b833b064901e6e6070f5b59c4ee6cf0e26e5ead5e
+      valuesKey: builder.image
+    - name: oauth2-proxy
+      version: v7.15.6
+      ref: quay.io/oauth2-proxy/oauth2-proxy@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+      valuesKey: oauth2Proxy.image
+    - name: module-tools
+      version: alpine-3.22/pg16
+      ref: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      valuesKey: tools.image
+  dataContract: data-contract.yaml
+  hostname:
+    prefix: docs
+  sso:
+    mode: oauth2-proxy
+    clientId: docs
+    redirectPath: /oauth2/callback
+    realm: client-{slug}
+    clientSecretHandoff: hub-realm-bootstrap
+  agentToolSurface:
+    type: none
+    status: none
+    notes: >-
+      Agents do not call the docs site; they search the same documents through the rag-api module
+      (rag-search skill), whose indexer reads the documents/ prefix of the docs bucket.
+  lifecycle:
+    install:
+      kind: fleet-pr
+      description: "Add {name: docs, enabled: true, values: {module.hostname, docs.bucket, ...}} to spokes/<slug>/modules.yaml; the content repo publishes docs/ to the bucket."
+    upgrade:
+      migrationsReversible: true
+      requiresHubAdminApproval: false
+      preSyncBackup:
+        kind: none
+        description: Nothing to back up; the served site is a derived cache of the documents (content repo + versioned bucket).
+      migration:
+        kind: argo-sync-job
+        description: Site build (docs-builder) in wave -1 from documents/ to site/ (and site-public/), manifest with the source hash.
+        template: templates/hook-build.yaml
+        script: migrations/migrate.md
+      postSyncVerify:
+        kind: argo-postsync-job
+        description: nginx serves the built site; oauth2-proxy redirects to the tenant realm; docs-public answers 200 when enabled.
+        template: templates/hook-verify.yaml
+        script: verify/verify.sh
+      rollback:
+        kind: fleet-pr
+        description: Revert the fleet pin; the previous chart rebuilds from the same documents. The sync never swaps in a tree without index.html.
+    backup:
+      kind: none
+      description: Derived content; the documents are the content repo's and the bucket is versioned by Terraform.
+    restore:
+      kind: none
+      description: Re-run the build (docs.forceBuild=true for one sync, or the CronJob) to regenerate site/.
+    disable:
+      kind: values
+      description: enabled=false scales the site Deployments to zero, removes the HTTPRoutes and suspends the build CronJobs; bucket content and secrets stay.
+    uninstall:
+      kind: platform-job
+      description: state=uninstall requires retainDataUntil; the chart renders only the ExternalSecrets and a retention marker naming the site/ prefixes to delete later.
+  verification:
+    suite: verify/verify.sh
+    checks:
+      - nginx /healthz and / answer 200 with the built site
+      - oauth2-proxy front door answers 302 to <issuer>/protocol/openid-connect/auth
+      - docs-public serves 200 on / when public.enabled
+  compatibility:
+    axle: ">=0.0.0-dev"
+    kubernetes: ">=1.30.0"
+  profiles: [lite, standard, regulated]
+  channel: candidate

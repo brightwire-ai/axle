@@ -1,0 +1,31 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- include "module.requireDigest" (dict "name" "nginx.image" "image" .Values.nginx.image) }}
+{{- include "module.requireDigest" (dict "name" "tools.image" "image" .Values.tools.image) }}
+{{- include "module.requireDigest" (dict "name" "oauth2Proxy.image" "image" .Values.oauth2Proxy.image) }}
+{{- $ns := include "module.namespace" . }}
+{{- $active := eq $state "active" }}
+{{- range $target := (include "site.targets" . | fromJsonArray) }}
+{{- $t := index $.Values.site $target }}
+# {{ $target }} target: sync init + nginx + refresher{{ if and (eq $target "dev") $.Values.sso.enabled }} + oauth2-proxy gate{{ end }}. replicas 0 when disabled (M6).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "site.component" $target }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" $ | nindent 4 }}
+    axle.dev/component: {{ include "site.component" $target }}
+  annotations:
+    {{- include "module.wave" "0" | nindent 4 }}
+spec:
+  replicas: {{ ternary $t.replicas 0 $active }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "module.selector" (dict "root" $ "component" (include "site.component" $target)) | nindent 6 }}
+  template:
+    {{- include "site.pod" (dict "root" $ "target" $target) | nindent 4 }}
+---
+{{- end }}
+{{- end }}

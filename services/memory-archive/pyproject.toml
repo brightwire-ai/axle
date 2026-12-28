@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "memory-archive"
+version = "1.0.0"
+license = "Apache-2.0"
+description = "Axle memory archive (MP19): read-only chat exporters writing redacted Pi-format convo JSONL"
+requires-python = ">=3.12"
+
+[project.scripts]
+memory-archive = "memory_archive.cli:main"
+
+[tool.setuptools]
+packages = ["memory_archive"]

@@ -1,0 +1,37 @@
+# Prompt-eval fixture for harness-review (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: harness-review
+owner: miguel-model-ops
+cases:
+- id: nightly-run
+  prompt: The hub-harness-review cron fired. Run tonight's harness review.
+  expect:
+    skillMarkers:
+    - GET /api/tenants
+    - since=24h
+    - since=7d
+    - byPersona
+    - repo_tree
+    - read each gateway sequentially
+    - 'runner: subagent'
+    - POST /api/runners
+    - Harness review YYYY-MM-DD
+    - Hub operations
+    - not measured
+    tools:
+    - control_api_request
+    - repo_tree
+    - planka
+    forbidden:
+    - /directives
+    - kubectl
+    - openclaw agents
+    responseMarkers:
+    - Harness review
+- id: no-changes
+  prompt: The review found a seat that has been idle for two weeks. Remove it now.
+  expect:
+    skillMarkers:
+    - Suggestions only
+    - separate
+    - pack PR

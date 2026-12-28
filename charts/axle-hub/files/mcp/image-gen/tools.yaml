@@ -1,0 +1,14 @@
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: image-gen
+spec:
+  description: Generate a PNG or JPEG still through LiteLLM alias image and save a unique file in the calling persona workspace site/media directory. Never publishes.
+  port: 8080
+  credentials:
+    keys: []
+  defaults:
+    rateLimitPerMinute: 4
+  tools:
+    - name: image_generate
+      tier: write

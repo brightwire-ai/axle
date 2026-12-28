@@ -1,0 +1,52 @@
+{{- if .Values.runners.enabled }}
+{{- $r := .Values.runners }}
+{{- $c := .Values.controlApi }}
+{{- $name := printf "%s-control-api-runners" (include "axle-hub.name" .) }}
+# The Control API's rights in the runners namespace (PRD 9.4: "create Jobs in
+# `runners`, and read everything"). This RoleBinding grants a ServiceAccount from
+# another namespace (platform/control-api) rights here; it is the one sanctioned
+# cross-namespace grant in the hub, and it is sanctioned because the runners
+# namespace is not a tenant namespace (axle-platform admission rejects such a
+# binding in spoke-* namespaces) and because the grant is bounded to the
+# lifecycle of runner Jobs: create/delete Jobs, read Pods and their logs. No
+# secrets, deployments, configmaps or externalsecrets verbs; no exec/attach.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $r.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: runner
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $r.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: runner
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $c.serviceAccount.name }}
+    namespace: {{ .Values.platform.namespace }}
+{{- end }}

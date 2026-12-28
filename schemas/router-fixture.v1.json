@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/router-fixture.v1.json",
+  "title": "router-fixture.v1",
+  "description": "One labelled turn for evaluating the auto-router classifier (docs/prd/auto-router-prd.md 6.3, A.7). One JSON object per line. Messages are redacted before they are written; no fixture may carry a secret, an e-mail address or a person's name.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "messages", "has_tools", "gold_tier", "source", "split"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,63}$" },
+    "messages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["role", "content"],
+        "properties": {
+          "role": { "enum": ["system", "user", "assistant", "tool"] },
+          "content": {}
+        }
+      }
+    },
+    "tools": { "type": "array", "items": { "type": "object" } },
+    "system": { "type": ["string", "array"] },
+    "has_tools": { "type": "boolean" },
+    "gold_tier": { "enum": ["simple", "medium", "complex"] },
+    "gold_tier_raw": { "type": "string", "description": "The label as the source wrote it (for example REASONING), before mapping to the three Axle tiers" },
+    "labels": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "primary": { "enum": ["simple", "medium", "complex"] },
+        "secondary": { "enum": ["simple", "medium", "complex"] },
+        "agreement": { "type": "boolean" }
+      }
+    },
+    "source": { "type": "string", "description": "sample | synthetic | legacy:<file>" },
+    "tenant_class": { "enum": ["hub", "canary", "brightwire", "customer"] },
+    "week": { "type": "string", "pattern": "^[0-9]{4}-W[0-9]{2}$" },
+    "split": { "enum": ["tune", "decide", "smoke"] }
+  }
+}

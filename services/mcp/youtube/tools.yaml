@@ -1,0 +1,23 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. Public captions only: this server has no
+# Secret Manager keys and does not read or write a token.
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: youtube
+spec:
+  description: Read public YouTube caption text for one video. No credentials and no video download.
+  port: 8080
+  # No tenant secret. Caption tracks are public HTTPS responses from YouTube.
+  credentials:
+    keys: []
+  egress:
+    - description: YouTube public watch page, player response, and timedtext caption tracks (platform internet:443 baseline).
+      hosts:
+        - www.youtube.com
+  defaults:
+    rateLimitPerMinute: 30
+  tools:
+    - name: youtube_transcript
+      tier: read

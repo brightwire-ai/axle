@@ -1,0 +1,75 @@
+// Tenant-owned agents (overlay seed, spoke-base 0.4.0; gateway templates ADR-009, PRD F3-F5, F10). The standard triad
+// (reviewer seat PRD D4): main (chief of staff, fronted), engineering and reviewer (backplane). Department packs add
+// seats on top. OpenClaw 2026.9.x keys agents by id under `entries`.
+// First boot seeds this file whole. With the chart value pack.refreshPersonaPolicy, compose-config also copies
+// `skills`, `tools` and `subagents` of every entry below onto the live overlay at each boot and adds missing entries.
+// The Control API (sidecar apply-overlay-patch: name, model, description, identity, skills) edits the rest; `tools`
+// and `subagents` are pack-owned and cannot be patched. A tenant pack that ships its own defaults/agents.local.json5
+// replaces this file whole.
+// Per-agent `skills` is the final skill set (replaces, never merges): the seat's own list plus the pack's
+//   sharedSkills (including blocker-playbook, followed only when blockerLoop.enabled is true). OpenClaw puts every allowed skill's description into the prompt, so lists stay short. Group skills
+//   (office, google-workspace) are listed where they belong and load only where the fleet enables the group.
+// Per-agent `tools.allow` narrows the base policy; it never grants back what the chart denies (exec, process, openclaw,
+//   gateway unless the profile enables sandboxed exec). MCP tools use OpenClaw's provider-safe names
+//   `<server>__<tool>`; a server the spoke does not configure simply has no tools.
+// Tool inheritance on sessions_spawn (OpenClaw 2026.9.5): a child gets only the overlap of the requester's effective
+//   tools and its own, and the requester's denies pass down. So main carries what its children use
+//   (control_api_request, github__*, planka-engineering__*, planka-reviewer__*) and denies none of it; main's AGENTS.md says it
+//   never calls a child's tools itself. site_preview_push is main's own tool for an ordinary website preview edit
+//   (and engineering's): it commits to site-preview/<slug> and cannot open a pull request. Reviewer does not get it. exec is never inherited from main: office writers run in engineering's own
+//   session (sessions_send), not in a child main spawned.
+// No sessions_history: it only serves polling a child, which OpenClaw forbids (sessions_yield waits; the result is
+//   announced back). A polling loop cost 30 USD in one turn on 2026-09-26.
+// subagents.allowAgents: main may spawn engineering and reviewer (tier 2); a bare worker on the caller's own id
+//   (tier 3) needs no entry, so engineering has none; reviewer spawns nothing (sessions_spawn denied). No subagents.model here: the leaf
+//   model is a fleet value (profile runtime.subagentsModel); without it a child uses the target seat's model.
+// tools.fs.workspaceOnly: read/write/edit stay inside the seat's own workspace; loaded skill directories stay readable.
+// Planka: every seat has its own client planka-<id>__* (chart gateway.mcpPersonaClients) plus the shared planka__*;
+//   only main keeps the destructive tier (board-conventions: one seat may archive a closed board, behind the
+//   approve_gate in pack.yaml policy).
+{
+  entries: {
+    main: {
+      name: "Assistant",
+      model: "litellm/default",
+      skills: ["hub-web", "gmail-drafting", "blocker-playbook", "hub-ticket", "customer-onboarding", "spoke-diagnostic", "mattermost-comms", "msteams-comms", "teams-meeting-transcripts", "email-triage", "project-intake", "prd-draft", "implementation-plan", "cards-from-plan", "human-gate", "project-close", "workflow-board", "work-topology", "rag-search", "recall", "wiki-upkeep", "brand-profile", "website-module", "sign-module", "office-documents", "google-drive", "google-docs", "google-sheets", "delegation-tiers", "subagent-lifecycle", "runtime-specialists", "board-conventions", "memory-topology", "session-concurrency-guardrails", "github-link-hygiene", "github-coordination"],
+      tools: {
+        allow: ["read", "write", "edit", "ls", "memory_search", "memory_get", "web_fetch", "web_scrape", "web_map", "web_crawl", "web_extract", "web_crawl_status", "web_crawl_schedule", "web_usage", "view_image", "pdf", "message", "delegate_to_specialist", "sessions_send", "sessions_list", "sessions_spawn", "sessions_yield", "agents_list", "session_status", "cron", "office_document_save", "office_document_redline", "sharepoint_upload_file", "brand_profile_get", "brand_logo_import", "deployment_profile_status", "mempalace__*", "rag__*", "mail__*", "gdrive__*", "github__*", "planka__*", "planka-main__*", "sign-main__*", "control_api_request", "diagram_render", "gdrive_doc_insert_image", "site_preview_push", "planka-engineering__*", "planka-reviewer__*"],
+        deny: ["exec", "process", "gateway"],
+        fs: {
+          workspaceOnly: true,
+        },
+      },
+      subagents: {
+        allowAgents: ["engineering", "reviewer"],
+      },
+    },
+    engineering: {
+      name: "Engineering",
+      description: "Engineering seat: coding-runner loop for lane:coder cards, platform requests and admin work",
+      skills: ["hub-web", "gmail-drafting", "blocker-playbook", "hub-ticket", "coder-dispatch", "card-execute", "implementation-plan", "human-gate", "spoke-admin-standing", "spoke-admin-provision", "subagent-lifecycle", "spoke-fleet-comms", "client-skill-authoring", "report-skill-bug", "cron-job-authoring", "recall", "wiki-upkeep", "mermaid", "website-module", "sign-module", "excel-docs", "word-docs", "powerpoint-docs", "google-drive", "google-docs", "google-sheets", "teams-meeting-transcripts", "delegation-tiers", "board-conventions", "memory-topology", "session-concurrency-guardrails", "github-link-hygiene", "github-coordination"],
+      tools: {
+        allow: ["read", "write", "edit", "ls", "exec", "memory_search", "memory_get", "web_fetch", "web_scrape", "web_map", "web_crawl", "web_extract", "web_crawl_status", "web_crawl_schedule", "web_usage", "sessions_send", "sessions_list", "sessions_spawn", "sessions_yield", "agents_list", "session_status", "cron", "control_api_request", "diagram_render", "gdrive_doc_insert_image", "site_preview_push", "deployment_profile_status", "mempalace__*", "rag__*", "gdrive__*", "github__*", "planka__*", "planka-engineering__*", "sign-engineering__*"],
+        deny: ["process", "gateway", "message", "*__planka_archive_board", "*__planka_delete_card", "*__github_delete_*"],
+        fs: {
+          workspaceOnly: true,
+        },
+      },
+    },
+    reviewer: {
+      name: "Reviewer",
+      description: "Reviewer seat: independent review of PRs, plans and PRDs on the review model lane",
+      // The roster entry is where a per-agent model applies (agents.entries.<id>.model); the pack's
+      // modelMatrix.lanes.review names the same model. A tenant adding the seat by persona request passes it too.
+      model: "litellm/gemini-2.5-pro",
+      skills: ["hub-web", "gmail-drafting", "sign-module", "blocker-playbook", "hub-ticket", "critical-review", "card-execute", "wiki-upkeep", "website-module", "delegation-tiers", "board-conventions", "memory-topology", "session-concurrency-guardrails", "github-link-hygiene", "github-coordination"],
+      tools: {
+        allow: ["read", "write", "edit", "ls", "memory_search", "memory_get", "sessions_send", "session_status", "control_api_request", "mempalace__mempalace_search", "mempalace__mempalace_kg_query", "mempalace__mempalace_kg_timeline", "mempalace__mempalace_diary_read", "mempalace__mempalace_status", "rag__*", "github__*", "planka__*", "planka-reviewer__*", "sign-reviewer__*", "web_scrape", "web_map", "web_crawl", "web_extract", "web_crawl_status", "web_crawl_schedule", "web_usage"],
+        deny: ["exec", "process", "gateway", "message", "sessions_spawn", "web_fetch", "*__planka_archive_board", "*__planka_delete_card", "*__github_delete_*"],
+        fs: {
+          workspaceOnly: true,
+        },
+      },
+    },
+  },
+}

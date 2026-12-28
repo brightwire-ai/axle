@@ -1,0 +1,105 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/ms-teams/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: ms-teams
+spec:
+  description: Microsoft Teams (teams, channels, team and private-channel members, channel messages, message attachments read as text, meeting transcripts, tabs) through Microsoft Graph, per tenant Entra application. No chat or DM tools.
+  port: 8080
+  # Tenant credentials: Secret Manager int--ms-teams--<slug>--<KEY>, mounted only
+  # into this server (never a spoke). One Entra application per tenant with admin
+  # consent (PRD 15); may be the same app the tenant uses for outlook/sharepoint,
+  # copied under this server's prefix.
+  credentials:
+    secretPattern: int--ms-teams--<slug>--<KEY>
+    keys:
+      - TENANT_ID
+      - CLIENT_ID
+      - CLIENT_SECRET
+  # teams_read_attachment resolves and downloads the attachment through Graph; the
+  # content download may redirect to this tenant's sharePointHost, which varies per
+  # tenant, so it is not listed below; platform internet:443 already permits it.
+  # The Graph token is never sent to a SharePoint host (fetch strips Authorization
+  # across origins), and the attachment's contentUrl is never fetched directly.
+  egress:
+    - description: Entra ID token endpoint and Microsoft Graph (platform internet:443 baseline).
+      hosts:
+        - login.microsoftonline.com
+        - graph.microsoft.com
+  defaults:
+    rateLimitPerMinute: 120
+  # effects (optional, per tool): the arguments that carry who or what the tool reaches, read by the
+  # governed gateway's argument guards (services/governed-gateway/README.md "Argument guards"):
+  # recipients / principals (addresses or UPNs), from (sending mailbox), sharingScope. A tool that
+  # reaches people must declare them, or no guard can see it.
+  # Legacy tool names kept so migrated personas and toolFilters keep working.
+  # Never add a chat or DM tool (Graph chats, /me): Teams chats stay private.
+  # src/test/no-chats.test.ts fails on any such path or tool name.
+  tools:
+    - name: teams_status
+      tier: read
+    - name: teams_whoami
+      tier: read
+    - name: teams_list_teams
+      tier: read
+    - name: teams_get_team
+      tier: read
+    - name: teams_list_channels
+      tier: read
+    - name: teams_get_channel
+      tier: read
+    - name: teams_list_members
+      tier: read
+    - name: teams_list_channel_members
+      tier: read
+    - name: teams_list_messages
+      tier: read
+    - name: teams_list_replies
+      tier: read
+    - name: teams_get_message
+      tier: read
+    - name: teams_read_attachment
+      tier: read
+    - name: teams_list_tabs
+      tier: read
+    - name: teams_find_online_meeting
+      tier: read
+    - name: teams_list_transcripts
+      tier: read
+    - name: teams_get_transcript
+      tier: read
+    - name: teams_create_team
+      tier: write
+      effects:
+        principals: [owners]
+    - name: teams_update_team
+      tier: write
+    - name: teams_create_channel
+      tier: write
+      effects:
+        principals: [members]
+    - name: teams_update_channel
+      tier: write
+    - name: teams_add_member
+      tier: write
+      effects:
+        principals: [user]
+    - name: teams_remove_member
+      tier: write
+    - name: teams_add_channel_member
+      tier: write
+      effects:
+        principals: [user]
+    - name: teams_remove_channel_member
+      tier: write
+    - name: teams_install_app
+      tier: write
+    - name: teams_create_tab
+      tier: write
+    - name: teams_update_tab
+      tier: write
+    - name: teams_delete_tab
+      tier: destructive

@@ -1,0 +1,31 @@
+/* Website review preview frame (plan 2.4, WR08; #2508 responsive fit scaling). */
+.website-frame-viewport {
+  position: relative;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid var(--color-brand-border);
+  border-radius: 12px;
+  background: var(--color-brand-surface-mid);
+}
+.website-frame-stage {
+  margin: 0 auto;
+  overflow: hidden;
+}
+.website-frame {
+  display: block;
+  height: 68vh;
+  min-height: 440px;
+  max-height: 760px;
+  margin: 0 auto;
+  border: 0;
+  background: #fff;
+}
+.website-frame-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 240px;
+  border: 1px dashed var(--color-brand-border);
+  border-radius: 12px;
+  background: var(--color-brand-surface);
+}

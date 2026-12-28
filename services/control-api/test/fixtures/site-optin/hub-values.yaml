@@ -1,0 +1,60 @@
+# Hub values (fixture for the module-optin site fleet PR golden; shape of your-org-fleet hub/values.yaml).
+domain: axle.example.test
+controlApi:
+  fleet:
+    enabled: true
+  # Tenant-user site-publish (runbook site-module.md 4a).
+  sitePublish:
+    other:
+      publishers:
+        - identity: owner@other.example
+      dailyLimit: 10
+  reviewer:
+    enabled: true
+runners:
+  # Spoke wiki: each tenant's own token may brief runners against its own content repository.
+  tenantContentRepos:
+    other: example-org/other-content
+    listed:
+      - repo: example-org/listed-content
+        paths: ["wiki/**", "site/**"]
+  tenantPaths:
+    - "wiki/**"
+    - "site/**"
+  tenantOps:
+    - write
+gcp:
+  projectId: example-project
+  cluster:
+    name: axle
+keycloak:
+  hostname: auth.axle.example.test
+  realmBootstrap:
+    enabled: true
+    tenantRealms:
+      - slug: other
+        clients:
+          - clientId: pulse
+            redirectUris:
+              - https://other-pulse.axle.example.test/*
+      # Acme (fixture tenant without a website).
+      - slug: acme
+        displayName: Acme Energy
+        clients:
+          - clientId: pulse
+            redirectUris:
+              - https://acme-pulse.axle.example.test/*
+            webOrigins:
+              - https://acme-pulse.axle.example.test
+          - clientId: planka
+            redirectUris:
+              - https://acme-boards.axle.example.test/oidc-callback
+      # Next tenant (its comment must stay with it).
+      - slug: third
+        clients:
+          - clientId: pulse
+            redirectUris:
+              - https://third-pulse.axle.example.test/*
+
+governedGateway:
+  enabled: true

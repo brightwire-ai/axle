@@ -1,0 +1,50 @@
+direction: down
+
+signal: Signal in {
+  style.fill: "#ede8f3"
+  style.stroke: "#331956"
+  style.font-color: "#21103a"
+  style.font-size: 40
+  style.border-radius: 2
+}
+decision: Decision {
+  style.fill: "#ede8f3"
+  style.stroke: "#331956"
+  style.font-color: "#21103a"
+  style.font-size: 40
+  style.border-radius: 2
+}
+action: Action out {
+  style.fill: "#ede8f3"
+  style.stroke: "#331956"
+  style.font-color: "#21103a"
+  style.font-size: 40
+  style.border-radius: 2
+}
+evidence: Evidence store {
+  style.fill: "#ede8f3"
+  style.stroke: "#331956"
+  style.font-color: "#21103a"
+  style.font-size: 40
+  style.border-radius: 2
+}
+signal -> decision: feeds {
+  style.stroke: "#4a306d"
+  style.font-color: "#6b6478"
+  style.font-size: 32
+}
+evidence -> decision: informs {
+  style.stroke: "#331956"
+  style.font-color: "#6b6478"
+  style.font-size: 32
+}
+decision -> action: hands off {
+  style.stroke: "#6b6478"
+  style.font-color: "#6b6478"
+  style.font-size: 32
+}
+action -> evidence: records {
+  style.stroke: "#21103a"
+  style.font-color: "#6b6478"
+  style.font-size: 32
+}

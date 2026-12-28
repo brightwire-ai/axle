@@ -1,0 +1,34 @@
+{{- if and .Values.edge.enabled .Values.edge.listeners.http.redirectToHttps }}
+{{- $e := .Values.edge }}
+# Every host on the http listener is answered with a redirect to https. No
+# hostnames: the route matches whatever the listener receives, so a new tenant
+# hostname needs nothing here. The match is the CRD default, written out so
+# Argo CD's server-side-apply diff does not report the defaulted field as drift.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $e.name }}-https-redirect
+  namespace: {{ $e.namespace }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+    axle.dev/component: edge
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ $e.name }}
+      namespace: {{ $e.namespace }}
+      sectionName: {{ $e.listeners.http.name }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: {{ $e.listeners.http.redirectStatusCode }}
+{{- end }}

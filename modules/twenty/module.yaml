@@ -1,0 +1,105 @@
+# Axle module manifest (schemas/module.schema.json). PRD 14.2 M1.
+apiVersion: axle.dev/v1alpha1
+kind: Module
+metadata:
+  name: twenty
+  displayName: CRM (Twenty)
+  category: crm
+  description: Twenty CRM for the tenant behind an oauth2-proxy gate on the tenant Keycloak realm; server, worker and a private Valkey (Redis protocol) inside the spoke namespace.
+  upstream: https://github.com/twentyhq/twenty
+  license: >-
+    AGPL-3.0 (Twenty community edition; unmodified upstream image running in Community mode without
+    enabling commercial `@license Enterprise` features); Valkey (BSD-3-Clause)
+spec:
+  chart:
+    name: module-twenty
+    path: chart
+  images:
+    - name: twenty
+      version: v2.15.0
+      ref: docker.io/twentycrm/twenty@sha256:0f4ff7617ca3dbf17b10f566bbcf5b1b3c6dffd409e6da6d7ba0493d1583f330
+      valuesKey: image
+    - name: valkey
+      version: 8-alpine
+      ref: docker.io/valkey/valkey@sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7
+      valuesKey: redis.image
+    - name: oauth2-proxy
+      version: v7.15.6
+      ref: quay.io/oauth2-proxy/oauth2-proxy@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+      valuesKey: oauth2Proxy.image
+    - name: module-tools
+      version: alpine-3.22/pg16
+      ref: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      valuesKey: tools.image
+  dataContract: data-contract.yaml
+  hostname:
+    prefix: crm
+  sso:
+    mode: oauth2-proxy
+    clientId: twenty
+    redirectPath: /oauth2/callback
+    realm: client-{slug}
+    clientSecretHandoff: hub-realm-bootstrap
+  agentToolSurface:
+    type: mcp-server
+    server: crm
+    status: pending-port
+    upstreamPort: 3000
+    credential: int--crm--{slug}--API_KEY
+    notes: >-
+      The legacy hub mcp-crm server is not yet ported to services/mcp/crm; the chart already
+      exposes the unproxied API Service `twenty-api:3000` and admits ingress from platform pods
+      labelled app.kubernetes.io/name=mcp-crm, so registration is a hub values change once the
+      package lands. The verify suite skips the tool-surface check until then (verify.checkToolSurface=false).
+  lifecycle:
+    install:
+      kind: fleet-pr
+      description: "Add {name: twenty, enabled: true} to spokes/<slug>/modules.yaml."
+    upgrade:
+      migrationsReversible: false
+      requiresHubAdminApproval: true
+      preSyncBackup:
+        kind: argo-sync-job
+        description: "Sync hook wave -3 (before restore, migration and rollout; a PreSync hook has no ServiceAccount or Secret on the first install): pg_dump of twenty_<slug> to gs://<backup bucket>/<slug>/modules/twenty/pre-upgrade-<ts>.sql.gz"
+        template: templates/hook-backup.yaml
+        script: migrations/backup.sh
+      migration:
+        kind: argo-sync-job
+        description: migrations/migrate.sh with the new image in wave -1 (database:init:prod on an empty schema, command:prod upgrade otherwise, cache flushes); refuses a database migrated by a newer Twenty than the image and requires upgrade:status "Up to date" afterwards. The server and worker Deployments set DISABLE_DB_MIGRATIONS=true.
+        template: templates/hook-migrate.yaml
+        script: migrations/migrate.sh
+      postSyncVerify:
+        kind: argo-postsync-job
+        description: /healthz on the API Service, oauth2-proxy redirects to the tenant realm (verify.sh, module-tools); Twenty's upgrade:status reports instance and workspaces "Up to date" for the image (verify-schema.sh, Twenty image); tool-surface check pending the mcp-crm port.
+        template: templates/hook-verify.yaml
+        script: verify/verify.sh
+      rollback:
+        kind: fleet-pr
+        description: Fleet revert PR; Argo syncs the previous chart version; restore hook replays the PreSync backup when the migration touched the schema.
+    backup:
+      kind: argo-sync-job
+      description: Same Job as the pre-upgrade backup; local-storage PVC via the sidecar tenant backup.
+      script: migrations/backup.sh
+    restore:
+      kind: argo-sync-job
+      description: restore.fromObject replays a backup before the migration hook.
+      template: templates/hook-restore.yaml
+      script: migrations/restore.sh
+    disable:
+      kind: values
+      description: enabled=false scales server, worker and Valkey to zero and removes the HTTPRoute; PVC, database and secrets stay.
+    uninstall:
+      kind: platform-job
+      description: state=uninstall requires retainDataUntil; data resources and a retention marker remain; deletion is a platform Job (not implemented).
+  verification:
+    suite: verify/verify.sh
+    checks:
+      - http 200 from twenty-api:3000/healthz
+      - oauth2-proxy answers 302 to the tenant realm authorization endpoint
+      - upgrade:status reports the instance and every workspace "Up to date" for the image (verify-schema.sh)
+      - governed gateway tools/list for server crm (skipped until mcp-crm is ported)
+  compatibility:
+    axle: ">=0.0.0-dev"
+    kubernetes: ">=1.30.0"
+  profiles: [standard, regulated]
+  channel: candidate

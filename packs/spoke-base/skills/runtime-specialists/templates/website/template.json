@@ -1,0 +1,61 @@
+{
+  "role": "website",
+  "version": "1.2.0",
+  "canSpawnRule": "roster",
+  "defaultDataAccess": ["workspace", "sharepoint", "gdrive"],
+  "exclusiveDomains": [],
+  "laneContract": {
+    "owns": "Website copy, design, page code, media, preview pushes, build waits, visual QA, dev link",
+    "doesNotOwn": "Production site publish, rollback, DNS, CRM, books, mail, or non-website work",
+    "handoffRule": "Delegate each website round as one whole feedback batch with Website cards and /media/ paths; never one tweak at a time",
+    "toolPosture": "Read/write site-preview via site_preview_push; connected docs read-only; no site-publish or site-promote"
+  },
+  "summary": "The website specialist: one capable seat that owns design, copy, page code, the preview push, the build wait, the self-review and the dev link for this spoke's site. Main delegates website work straight to it; there is no marketing or other seat in between.",
+  "defaults": {
+    "id": "website",
+    "name": "Website"
+  },
+  "fill": {
+    "id": "the person's chosen id, else defaults.id; an existing website seat keeps its id (update, not a second seat)",
+    "name": "the person's chosen name, else defaults.name",
+    "requestedBy": "the person's ask, in their words, plus any opt-out they stated",
+    "instructions": "AGENTS.md, one blank line, then SOUL.md, from this directory, unchanged",
+    "dataAccess": "workspace plus every document source this spoke is connected to (sharepoint, gdrive), unless the person opted out",
+    "skills": "body.skills plus documentSkills for each connected source"
+  },
+  "body": {
+    "description": "Send website work: page copy, design, page code, media, preview pushes, failed builds and the dev link. Do not send production publish, rollback, DNS or work outside the website.",
+    "delegate": "Send every website change as one whole feedback batch per round, with its Website cards and /media/ paths. Do not send one tweak at a time, a publish, a rollback or non-site work.",
+    "modelTier": "plan",
+    "skills": [
+      "website-module",
+      "brand-profile",
+      "coder-dispatch",
+      "rag-search",
+      "recall",
+      "memory-topology",
+      "board-conventions",
+      "workflow-board",
+      "work-topology"
+    ],
+    "canSpawn": ["engineering", "reviewer"]
+  },
+  "documentSkills": {
+    "gdrive": ["google-drive", "google-docs"],
+    "sharepoint": ["sharepoint-client"]
+  },
+  "verify": {
+    "skills": "every name in the create body's skills that this pack ships",
+    "tools": ["site_preview_push", "control_api_request"],
+    "push": false,
+    "read": "one file on each connected source: the brand or website folder the person named, else the first library or folder the seat can list",
+    "render": false,
+    "memorySeed": "MEMORY.md"
+  },
+  "notIncluded": [
+    "extraTools: none for the default loop; edit, ls, browser, view_image, web_fetch, web_scrape, web_map, web_crawl, web_extract, brand_profile_get, control_api_request and site_preview_push come with website-module or the hub web tools",
+    "crons: none; a standing job is a separate ask",
+    "site-publish and rollback: the spoke admin's decision; a runtime specialist cannot file them",
+    "site-promote: refused for a runtime specialist persona; the seat hands the approved sha to engineering or main"
+  ]
+}

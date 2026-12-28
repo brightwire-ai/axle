@@ -1,0 +1,131 @@
+{{- if and .Values.platformNetwork.enabled .Values.platformNetwork.defaultDeny.egress }}
+{{- $pn := .Values.platformNetwork }}
+{{- $name := include "axle-platform.name" . }}
+{{- if $pn.egress.dns }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-dns
+  namespace: {{ $pn.namespace }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        {{- range $pn.egress.dnsResolverIps }}
+        - ipBlock:
+            cidr: {{ . }}/32
+        {{- end }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+{{- end }}
+{{- if $pn.egress.sameNamespace }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-same-namespace
+  namespace: {{ $pn.namespace }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {}
+{{- end }}
+{{- if $pn.egress.internet.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-internet
+  namespace: {{ $pn.namespace }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- with $pn.egress.internet.exceptCidrs }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+      ports:
+        {{- range $pn.egress.internet.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+{{- end }}
+{{- range $i, $e := $pn.egress.extraCidrs }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-cidr-{{ $i }}
+  namespace: {{ $pn.namespace }}
+  labels:
+    {{- include "axle-platform.labels" $ | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: {{ $e.cidr }}
+      {{- with $e.ports }}
+      ports:
+        {{- range . }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+      {{- end }}
+{{- end }}
+{{- range $pn.egress.toTenantNamespaces }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress-{{ .name }}
+  namespace: {{ $pn.namespace }}
+  labels:
+    {{- include "axle-platform.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml .podSelector | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- include "axle-platform.tenantNamespacePeer" $ | nindent 8 }}
+        {{- /* Named non-tenant namespaces that host the same module (the hub's own boards, H01). */}}
+        {{- range .namespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+        {{- end }}
+      {{- with .ports }}
+      ports:
+        {{- range . }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+      {{- end }}
+{{- end }}
+{{- end }}

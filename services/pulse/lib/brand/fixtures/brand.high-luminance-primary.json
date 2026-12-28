@@ -1,0 +1,17 @@
+{
+  "slug": "high-luminance",
+  "displayName": "High Luminance Primary Co",
+  "colors": {
+    "primary": "#00B6F6",
+    "primaryDark": "#007FAC",
+    "primaryLight": "#D1F2FD",
+    "secondary": "#003366",
+    "accent": "#1032CF",
+    "muted": "#5a6a7a",
+    "border": "#c5d5e5",
+    "bgLight": "#00B6F6",
+    "light": "#00B6F6"
+  },
+  "logo": null,
+  "note": "Fixture for contrast guard — primary luminance ≈ tenant-a cyan; bgLight unusable"
+}

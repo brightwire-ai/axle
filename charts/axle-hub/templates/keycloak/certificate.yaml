@@ -1,0 +1,32 @@
+{{- if include "axle-hub.keycloakTls" . }}
+{{- $t := .Values.keycloak.tls }}
+# In-cluster TLS for the public Keycloak hostname (plan unit A9). keycloakx mounts Secret {{ $t.secretName }} and
+# serves it on the https port (KC_HTTPS_CERTIFICATE_FILE/KEY_FILE, Service 443 -> 8443); the platform chart's
+# split-horizon DNS resolves the hostname to that Service inside the cluster, so OIDC clients keep their public
+# issuer URL and verify this certificate. DNS-01 through the shared edge's ClusterIssuer. Keycloak re-reads the
+# files every https-certificates-reload-period (1h): renewal needs no restart while the volume is not a subPath.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $t.secretName }}
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: keycloak
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+spec:
+  secretName: {{ $t.secretName }}
+  dnsNames:
+    - {{ required "keycloak.tls needs keycloak.hostname or domain" (include "axle-hub.keycloakHostname" .) | quote }}
+  issuerRef:
+    group: {{ $t.issuerRef.group | default "cert-manager.io" }}
+    kind: {{ $t.issuerRef.kind | default "ClusterIssuer" }}
+    name: {{ required "keycloak.tls.issuerRef.name is required (axle-platform edge.certManager.issuerName)" $t.issuerRef.name }}
+  # PKCS#8 PEM: the encoding Keycloak's PEM loader reads for any key type.
+  privateKey:
+    algorithm: RSA
+    size: 2048
+    encoding: PKCS8
+    rotationPolicy: Always
+{{- end }}

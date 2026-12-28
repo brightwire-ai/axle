@@ -1,0 +1,34 @@
+{{- if and .Values.sso.enabled (ne (include "module.state" .) "uninstall") }}
+{{- $op := .Values.oauth2Proxy }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "module.fullname" . }}-oauth2-proxy
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: twenty
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  oauth2-proxy.cfg: |
+    provider = "keycloak-oidc"
+    client_id = {{ .Values.sso.clientId | quote }}
+    oidc_issuer_url = {{ include "module.issuer" . | quote }}
+    redirect_url = {{ printf "%s/oauth2/callback" (include "module.baseUrl" .) | quote }}
+    upstreams = [{{ printf "http://127.0.0.1:%v" .Values.twenty.port | quote }}]
+    http_address = {{ printf "0.0.0.0:%v" $op.port | quote }}
+    email_domains = {{ toJson $op.emailDomains }}
+    cookie_secure = true
+    cookie_httponly = true
+    cookie_samesite = "lax"
+    cookie_name = {{ $op.cookieName | quote }}
+    skip_auth_routes = {{ toJson $op.skipAuthRoutes }}
+    skip_provider_button = true
+    code_challenge_method = "S256"
+    scope = {{ .Values.sso.scopes | quote }}
+    pass_access_token = false
+    set_xauthrequest = true
+    reverse_proxy = true
+    silence_ping_logging = true
+{{- end }}

@@ -1,0 +1,333 @@
+# Per-release ephemeral install test (plan unit A16 part c; PRD F19, D3: no standing canary, no nightly).
+#
+# In the dry-run subscription, under a fresh prefix axc<nnn>: Terraform applies terraform/azure/envs/_template with the
+# ci-ephemeral profile (envs/_template/ci/ci-ephemeral.tfvars.json: small at its floor, no hub Teams bot, no Entra admin
+# consent, no Foundry deployments, one example-tenant with planka), the release is imported into its ACR, a fleet is
+# generated from this commit's fleet-template/ onto branch ci/<prefix> of $AXLE_FLEET_CI_REPO, the generated fleet's own
+# install steps run (tools/install/all.sh, the install workflow's sequence) as the CI identity, then axle-conformance
+# with the Teams, Entra sign-in and model checks left out, and everything is destroyed, also on failure or cancel.
+# About 5-10 USD a run (budget alert on the prefix).
+#
+# Triggers: workflow_dispatch, and v* tags whose diff from the previous tag touches terraform/azure, charts,
+# fleet-template or tools/{fleet,install,conformance}. On workflow_dispatch it is a no-op (green, with a summary saying
+# why) until every repository variable and secret below exists; on a v* tag push it fails loudly when any is missing:
+#   vars    AXLE_CI_AZURE_CLIENT_ID, AXLE_CI_AZURE_TENANT_ID, AXLE_CI_AZURE_SUBSCRIPTION_ID  (identity ci-ephemeral)
+#           AXLE_CI_STATE_RESOURCE_GROUP, AXLE_CI_STATE_STORAGE_ACCOUNT                    (Terraform state, container tfstate)
+#           AXLE_CI_PARENT_ZONE, AXLE_CI_PARENT_ZONE_RESOURCE_GROUP                        (each run delegates <prefix>.<zone>)
+#           AXLE_FLEET_CI_REPO (owner/name), AXLE_DIST_REGISTRY (release source), AXLE_CI_LOCATION (default eastus2),
+#           AXLE_CI_BUDGET_EMAIL
+#   secrets AXLE_FLEET_CI_TOKEN (push to AXLE_FLEET_CI_REPO), AXLE_FLEET_CI_APP_ID, AXLE_FLEET_CI_APP_INSTALL_ID,
+#           AXLE_FLEET_CI_APP_PRIVATE_KEY (the GitHub App Argo CD reads the CI fleet repository with)
+# The human setup (identity, roles, state account, parent zone) is listed in the plan unit A16 part c PR.
+name: install-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Release to install (vX.Y.Z, 0.0.0-dev.<UTC timestamp> or main)"
+        required: true
+        default: main
+        type: string
+      keep:
+        description: "Keep the environment after the run (debugging; destroy it by re-running with the same prefix)"
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-test
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      release: ${{ steps.gate.outputs.release }}
+      prefix: ${{ steps.gate.outputs.prefix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_RELEASE: ${{ inputs.release }}
+          TAG: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          V_CLIENT: ${{ vars.AXLE_CI_AZURE_CLIENT_ID }}
+          V_TENANT: ${{ vars.AXLE_CI_AZURE_TENANT_ID }}
+          V_SUB: ${{ vars.AXLE_CI_AZURE_SUBSCRIPTION_ID }}
+          V_STATE_RG: ${{ vars.AXLE_CI_STATE_RESOURCE_GROUP }}
+          V_STATE_SA: ${{ vars.AXLE_CI_STATE_STORAGE_ACCOUNT }}
+          V_ZONE: ${{ vars.AXLE_CI_PARENT_ZONE }}
+          V_ZONE_RG: ${{ vars.AXLE_CI_PARENT_ZONE_RESOURCE_GROUP }}
+          V_FLEET: ${{ vars.AXLE_FLEET_CI_REPO }}
+          V_DIST: ${{ vars.AXLE_DIST_REGISTRY }}
+          S_TOKEN: ${{ secrets.AXLE_FLEET_CI_TOKEN != '' }}
+          S_APP: ${{ secrets.AXLE_FLEET_CI_APP_ID != '' && secrets.AXLE_FLEET_CI_APP_INSTALL_ID != '' && secrets.AXLE_FLEET_CI_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          no() { echo "run=false" >> "$GITHUB_OUTPUT"; { echo "## Ephemeral install test: not run"; echo; echo "$1"; } >> "$GITHUB_STEP_SUMMARY"; echo "$1"; exit 0; }
+          missing=()
+          for v in V_CLIENT V_TENANT V_SUB V_STATE_RG V_STATE_SA V_ZONE V_ZONE_RG V_FLEET V_DIST; do [ -n "${!v}" ] || missing+=("$v"); done
+          [ "$S_TOKEN" = true ] || missing+=(AXLE_FLEET_CI_TOKEN)
+          [ "$S_APP" = true ] || missing+=(AXLE_FLEET_CI_APP_*)
+          if [ "${#missing[@]}" != 0 ]; then
+            msg="Not provisioned yet (missing: ${missing[*]}); see the header of .github/workflows/install-test.yml."
+            if [ "$EVENT" = push ]; then
+              echo "::error::$msg"
+              { echo "## Ephemeral install test: failed (not provisioned)"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            no "$msg"
+          fi
+          if [ "$EVENT" = push ]; then
+            release="$TAG"
+            prev=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2> /dev/null || true)
+            if [ -n "$prev" ]; then
+              touched=$(git diff --name-only "$prev" "$TAG" -- terraform/azure charts fleet-template tools/fleet tools/install tools/conformance | head -1)
+              [ -n "$touched" ] || no "$TAG changes nothing under terraform/azure, charts, fleet-template or tools/{fleet,install,conformance} since $prev."
+            fi
+          else
+            release="$INPUT_RELEASE"
+          fi
+          [[ "$release" =~ ^(main|0\.0\.0-dev\.[0-9]{14}|v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]] || { echo "::error::bad release $release"; exit 1; }
+          {
+            echo "run=true"
+            echo "release=$release"
+            echo "prefix=axc$(printf '%03d' $((RUN_NUMBER % 1000)))"
+          } >> "$GITHUB_OUTPUT"
+
+  ephemeral:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    # The CI identity's federated credential matches this environment (subject repo:<owner>/<repo>:environment:install-test).
+    environment: install-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PREFIX: ${{ needs.gate.outputs.prefix }}
+      RELEASE: ${{ needs.gate.outputs.release }}
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.AXLE_CI_AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AXLE_CI_AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AXLE_CI_AZURE_SUBSCRIPTION_ID }}
+      STATE_RG: ${{ vars.AXLE_CI_STATE_RESOURCE_GROUP }}
+      STATE_SA: ${{ vars.AXLE_CI_STATE_STORAGE_ACCOUNT }}
+      PARENT_ZONE: ${{ vars.AXLE_CI_PARENT_ZONE }}
+      PARENT_ZONE_RG: ${{ vars.AXLE_CI_PARENT_ZONE_RESOURCE_GROUP }}
+      FLEET_REPO: ${{ vars.AXLE_FLEET_CI_REPO }}
+      AXLE_DIST_REGISTRY: ${{ vars.AXLE_DIST_REGISTRY }}
+      LOCATION: ${{ vars.AXLE_CI_LOCATION || 'eastus2' }}
+      BUDGET_EMAIL: ${{ vars.AXLE_CI_BUDGET_EMAIL }}
+      TF_DIR: terraform/azure/envs/_template
+      TF_IN_AUTOMATION: "true"
+    steps:
+      # WORK and RUN live under the runner's temp directory; job-level env cannot read the runner context.
+      - name: work directories
+        run: |
+          echo "WORK=$RUNNER_TEMP/install-test" >> "$GITHUB_ENV"
+          echo "RUN=$RUNNER_TEMP/install-test/run" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.16.4
+          terraform_wrapper: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.0
+      - uses: Azure/use-kubelogin@0ce7c36141aa27d4934872cf00b0120804c98a29 # v1.3
+        with:
+          kubelogin-version: v0.2.20
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: 1.3.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AXLE_CI_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AXLE_CI_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AXLE_CI_AZURE_SUBSCRIPTION_ID }}
+      - name: runner address on the state account, tfvars, backend
+        id: setup
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK" "$RUN"
+          pip install --quiet --disable-pip-version-check 'pyyaml>=6,<7'
+          ip=$(curl -fsS --retry 3 https://api.ipify.org)
+          [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::no runner address"; exit 1; }
+          echo "ip=$ip" >> "$GITHUB_OUTPUT"
+          az storage account network-rule add -g "$STATE_RG" --account-name "$STATE_SA" --ip-address "$ip" > /dev/null
+          me=$(az ad sp show --id "$ARM_CLIENT_ID" --query id -o tsv)
+          zone="$PREFIX.$PARENT_ZONE"
+          python3 - "$TF_DIR/ci/ci-ephemeral.tfvars.json" "$WORK/ci.tfvars.json" <<PY
+          import json, sys
+          v = json.load(open(sys.argv[1]))
+          v.update({
+              "subscription_id": "$ARM_SUBSCRIPTION_ID", "tenant_id": "$ARM_TENANT_ID", "location": "$LOCATION",
+              "name_prefix": "$PREFIX", "zone_name": "$zone", "auth_hostname": "auth.$zone", "hub_hostname": "hub.$zone",
+              "hub_admin_members": ["$me"], "aks_admin_members": ["$me"], "operator_ip_ranges": ["$ip"],
+              "github_repository_owner": "${FLEET_REPO%%/*}", "fleet_repository": "${FLEET_REPO#*/}",
+              "budget_emails": ["$BUDGET_EMAIL"] if "$BUDGET_EMAIL" else [],
+          })
+          json.dump(v, open(sys.argv[2], "w"), indent=2)
+          PY
+          cat > "$WORK/backend.hcl" <<EOF
+          subscription_id      = "$ARM_SUBSCRIPTION_ID"
+          tenant_id            = "$ARM_TENANT_ID"
+          resource_group_name  = "$STATE_RG"
+          storage_account_name = "$STATE_SA"
+          container_name       = "tfstate"
+          key                  = "ci/$PREFIX.tfstate"
+          use_azuread_auth     = true
+          use_oidc             = true
+          EOF
+          terraform -chdir="$TF_DIR" init -input=false -backend-config="$WORK/backend.hcl" > /dev/null
+          echo "## Ephemeral install test $PREFIX (release $RELEASE)" >> "$GITHUB_STEP_SUMMARY"
+      - name: terraform apply (staged, envs/_template README order)
+        id: apply
+        run: |
+          set -euo pipefail
+          a() { terraform -chdir="$TF_DIR" apply -input=false -auto-approve -var-file="$WORK/ci.tfvars.json" -parallelism=10 "$@"; }
+          a -target=module.subscription -target=module.observability -target=module.network
+          a -target=module.keyvault -target=module.storage
+          a -target=module.postgres
+          a -target=module.aks -target=module.edge
+          a -target=module.registry -target=module.dns
+          a -target=module.identities
+          a -target=module.entra
+          a -target=module.foundry
+          a
+          terraform -chdir="$TF_DIR" output -json > "$WORK/fleet-inputs.json"
+      - name: delegate the run's DNS zone
+        run: |
+          set -euo pipefail
+          for ns in $(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["dns_name_servers"]["value"]))' "$WORK/fleet-inputs.json"); do
+            az network dns record-set ns add-record -g "$PARENT_ZONE_RG" -z "$PARENT_ZONE" -n "$PREFIX" --nsdname "$ns" > /dev/null
+          done
+      - name: import the release into the run's ACR
+        run: |
+          set -euo pipefail
+          acr=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["acr_login_server"]["value"])' "$WORK/fleet-inputs.json")
+          az acr login --name "${acr%%.*}" > /dev/null
+          # On a tag, release.yml names the manifest <dist>/releases:<tag> in parallel: wait for it (30 min).
+          for _ in $(seq 60); do oras manifest fetch --descriptor "$AXLE_DIST_REGISTRY/releases:$RELEASE" > /dev/null 2>&1 && break; sleep 30; done
+          bash tools/release/import-release.sh "$RELEASE" "$acr" --from "$AXLE_DIST_REGISTRY" --pins "$WORK/release.pins.yaml"
+      - name: generate the fleet onto ci/<prefix> of the CI fleet repository
+        env:
+          TOKEN: ${{ secrets.AXLE_FLEET_CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          cat > "$WORK/install.yaml" <<EOF
+          schemaVersion: 1
+          github:
+            org: ${FLEET_REPO%%/*}
+            fleetRepo: ${FLEET_REPO#*/}
+            fleetRevision: ci/$PREFIX
+          profile: ci-ephemeral
+          release: $RELEASE
+          admin:
+            group: hub-admins
+          acme:
+            email: ${BUDGET_EMAIL:-ops@example.com}
+          chat:
+            provider: none
+          tenants:
+            - slug: example-tenant
+              displayName: Example Tenant
+              modules: [planka]
+          EOF
+          git init -q -b "ci/$PREFIX" "$WORK/fleet"
+          python3 tools/fleet/new-fleet.py "$WORK/fleet" --inputs "$WORK/fleet-inputs.json" --answers "$WORK/install.yaml" \
+            --release "$RELEASE" --pins "$WORK/release.pins.yaml"
+          cd "$WORK/fleet"
+          git add -A
+          git -c user.name="axle install-test" -c user.email="axle-install-test@users.noreply.github.com" commit -qm "ephemeral install test $PREFIX ($RELEASE)"
+          printf 'machine github.com login x-access-token password %s\n' "$TOKEN" > "$WORK/.netrc"
+          HOME="$WORK" git push -q --force "https://github.com/$FLEET_REPO.git" "HEAD:refs/heads/ci/$PREFIX"
+          rm -f "$WORK/.netrc"
+      - name: GitHub App for Argo CD (admin vault) and the Control API (platform vault)
+        env:
+          APP_ID: ${{ secrets.AXLE_FLEET_CI_APP_ID }}
+          APP_INSTALL_ID: ${{ secrets.AXLE_FLEET_CI_APP_INSTALL_ID }}
+          APP_KEY: ${{ secrets.AXLE_FLEET_CI_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          vault=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["admin_key_vault_name"]["value"])' "$WORK/fleet-inputs.json")
+          umask 077
+          printf '%s' "$APP_ID" > "$WORK/a"; printf '%s' "$APP_INSTALL_ID" > "$WORK/b"; printf '%s' "$APP_KEY" > "$WORK/c"
+          az keyvault secret set --vault-name "$vault" --name admin--GITHUB-APP-ID --file "$WORK/a" > /dev/null
+          az keyvault secret set --vault-name "$vault" --name admin--GITHUB-APP-INSTALL-ID --file "$WORK/b" > /dev/null
+          az keyvault secret set --vault-name "$vault" --name admin--GITHUB-APP-PRIVATE-KEY --file "$WORK/c" > /dev/null
+          # The same CI App stands in for the Control API's (controlApi.fleet; a customer installs a second App with
+          # contents and pull-requests write). The Control API only has to start here.
+          pvault=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["platform_key_vault_name"]["value"])' "$WORK/fleet-inputs.json")
+          for k in ID:a INSTALL-ID:b PRIVATE-KEY:c; do
+            az keyvault secret set --vault-name "$pvault" --name "platform--control-api--GITHUB-APP-${k%%:*}" --file "$WORK/${k#*:}" \
+              --tags "axle-name=platform--control-api--GITHUB_APP_$(echo "${k%%:*}" | tr - _)" > /dev/null
+          done
+          rm -f "$WORK/a" "$WORK/b" "$WORK/c"
+      - name: install (the generated fleet's tools/install/all.sh) and conformance
+        id: install
+        run: |
+          set -euo pipefail
+          # Teams (hub-conversation), Entra sign-in (no --login) and model checks (litellm-probe-gate) are left out.
+          FLEET="$WORK/fleet" bash "$WORK/fleet/tools/install/all.sh" argo-health admission secrets-isolation identity-tokens \
+            objects-roundtrip edge-certificates keycloak-brokering gateway-signing backup-restore spend-report release-pins \
+            secrets-synced tenant-acceptance
+      - name: keep the report
+        if: always() && steps.install.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-${{ env.PREFIX }}
+          path: ${{ env.RUN }}/conformance
+          if-no-files-found: warn
+          retention-days: 30
+      # ---- teardown: always, also on failure or cancel (unless keep) ----
+      - name: terraform destroy
+        id: destroy
+        if: always() && steps.setup.outcome == 'success' && inputs.keep != true
+        run: |
+          set -uo pipefail
+          # The platform and tenant databases carry prevent_destroy (modules/postgres, modules/mysql); deleting the
+          # servers deletes them.
+          terraform -chdir="$TF_DIR" state list 2> /dev/null | grep -E 'azurerm_(postgresql_flexible_server|mysql_flexible)_database\.(platform|tenant)' |
+            while read -r r; do terraform -chdir="$TF_DIR" state rm "$r" > /dev/null; done
+          terraform -chdir="$TF_DIR" destroy -input=false -auto-approve -var-file="$WORK/ci.tfvars.json" -parallelism=10
+      - name: fallback cleanup (resource groups, DNS delegation, fleet branch)
+        if: always() && steps.setup.outcome == 'success' && inputs.keep != true
+        env:
+          TOKEN: ${{ secrets.AXLE_FLEET_CI_TOKEN }}
+          DESTROY: ${{ steps.destroy.outcome }}
+          IP: ${{ steps.setup.outputs.ip }}
+        run: |
+          set -uo pipefail
+          if [ "$DESTROY" != success ]; then
+            echo "::warning::terraform destroy did not finish; deleting the run's resource groups"
+            for rg in $(az group list --query "[?starts_with(name, 'rg-$PREFIX-')].name" -o tsv); do az group delete -n "$rg" --yes --no-wait; done
+            left=$(terraform -chdir="$TF_DIR" state list 2> /dev/null | grep -E '^module\.entra\.azuread_' || true)
+            [ -z "$left" ] || { echo "::warning::Entra objects still in state (delete by hand):"; echo "$left"; }
+          fi
+          az network dns record-set ns delete -g "$PARENT_ZONE_RG" -z "$PARENT_ZONE" -n "$PREFIX" --yes > /dev/null 2>&1 || true
+          printf 'machine github.com login x-access-token password %s\n' "$TOKEN" > "$WORK/.netrc"
+          HOME="$WORK" git -C "$WORK/fleet" push -q "https://github.com/$FLEET_REPO.git" --delete "ci/$PREFIX" 2> /dev/null || true
+          rm -f "$WORK/.netrc"
+          az storage account network-rule remove -g "$STATE_RG" --account-name "$STATE_SA" --ip-address "$IP" > /dev/null 2>&1 || true
+          echo "teardown: destroy $DESTROY" >> "$GITHUB_STEP_SUMMARY"

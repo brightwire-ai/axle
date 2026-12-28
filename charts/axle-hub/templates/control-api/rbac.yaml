@@ -1,0 +1,154 @@
+{{- if .Values.controlApi.enabled }}
+{{- $c := .Values.controlApi }}
+{{- $name := printf "%s-control-api" (include "axle-hub.name" .) }}
+# The Control API's Kubernetes rights (PRD 9.4): get/patch the directives
+# ConfigMap in tenant namespaces, read namespaces/pods for discovery and, when
+# controlApi.diagnostics.enabled, read pod logs, events and Argo CD Applications
+# for the personas' diagnostics lane (read-only, below). A separate namespaced
+# Role allows only the Control API's audited hard-refresh annotation in Argo CD.
+# Expressed as one ClusterRole with resourceNames so it applies to
+# `axle-directives` in every spoke namespace and to nothing else: a per-tenant
+# RoleBinding to a platform ServiceAccount is rejected by the axle-platform
+# admission policy (RoleBindings in tenant namespaces may not grant to a
+# ServiceAccount outside the namespace). No secrets or deployments verbs; no
+# create/delete on anything. The diagnostics ClusterRole alone may get/list
+# external-secrets.io ExternalSecrets (hub Pulse Secrets page "Used by" and
+# missing-secret checks): an ExternalSecret spec carries Secret names and
+# remote keys, never values. No SecretStores, ClusterSecretStores or core Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-directives
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ $c.directives.configMapName | quote }}]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-discovery
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+{{- if $c.diagnostics.enabled }}
+# Diagnostics lane (PRD 9.2 Kubernetes row; docs/plan/hub-agent-capabilities-plan.md 4.2): hub personas
+# read pod logs, events and Argo CD Application state through the Control API (GET /api/diagnostics/*),
+# summarized, capped and redacted there. This ClusterRole has read verbs only;
+# the namespaced HC10 Role below grants only Application patch, never Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-diagnostics
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+rules:
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: ["get", "list", "watch"]
+  # Hub Pulse Secrets page: names and remote keys only (spec.data[].remoteRef.key,
+  # spec.dataFrom[].extract.key). Read-only, no watch, no other ESO kinds.
+  - apiGroups: ["external-secrets.io"]
+    resources: ["externalsecrets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-diagnostics
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}-diagnostics
+subjects:
+  - kind: ServiceAccount
+    name: {{ $c.serviceAccount.name }}
+    namespace: {{ .Values.platform.namespace }}
+---
+# HC10: patch only Applications in the Argo namespace. The API patches only
+# metadata.annotations[argocd.argoproj.io/refresh] = hard; it cannot call sync.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-argo-refresh
+  namespace: {{ $c.diagnostics.argocdNamespace | default "argocd" }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-argo-refresh
+  namespace: {{ $c.diagnostics.argocdNamespace | default "argocd" }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-argo-refresh
+subjects:
+  - kind: ServiceAccount
+    name: {{ $c.serviceAccount.name }}
+    namespace: {{ .Values.platform.namespace }}
+---
+{{- end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-directives
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}-directives
+subjects:
+  - kind: ServiceAccount
+    name: {{ $c.serviceAccount.name }}
+    namespace: {{ .Values.platform.namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-discovery
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}-discovery
+subjects:
+  - kind: ServiceAccount
+    name: {{ $c.serviceAccount.name }}
+    namespace: {{ .Values.platform.namespace }}
+{{- end }}

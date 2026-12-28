@@ -1,0 +1,83 @@
+{
+  "schema": "pulse.dataset.v1",
+  "name": "fleet-spend",
+  "title": "Fleet spend: tenant x day x key x model x persona",
+  "source": "fleet-spend dataset producer (hub Pulse plan 4.5, HP05): hourly copy of the Control API fleet spend read model over the last 30 days in rows shape (GET /api/fleet/spend?since=30d&shape=rows, hub token with fleet:read or cost:read); LLM proxy daily aggregates (/user/daily/activity; spend logs only as a fallback) grouped by UTC day, key alias and model, persona unattributed on the aggregate; budget columns repeat the tenant budget",
+  "format": "parquet",
+  "latestVersion": "2026-01-01T00-00-00Z",
+  "columns": [
+    {
+      "name": "tenant",
+      "type": "varchar",
+      "description": "Tenant slug; the hub, or unattributed for spend outside the registry"
+    },
+    {
+      "name": "day",
+      "type": "date",
+      "description": "UTC day of the spend"
+    },
+    {
+      "name": "key_alias",
+      "type": "varchar",
+      "description": "LLM proxy virtual key alias (never a key value)"
+    },
+    {
+      "name": "model",
+      "type": "varchar",
+      "description": "Model name as the proxy logged it; (all) for spend the proxy did not break down by model"
+    },
+    {
+      "name": "persona",
+      "type": "varchar",
+      "description": "Persona id from the request tag, or unattributed (always unattributed when read from the daily aggregates)"
+    },
+    {
+      "name": "spend_usd",
+      "type": "double",
+      "description": "Spend in USD for this tenant, day, key, model and persona"
+    },
+    {
+      "name": "requests",
+      "type": "bigint",
+      "description": "Requests the proxy counted"
+    },
+    {
+      "name": "tokens",
+      "type": "bigint",
+      "description": "Total tokens (prompt plus completion)"
+    },
+    {
+      "name": "budget_usd",
+      "type": "double",
+      "description": "Tenant monthly budget in USD (fleet budgets, else registry); null when none"
+    },
+    {
+      "name": "budget_duration",
+      "type": "varchar",
+      "description": "Budget period of the tenant's LLM proxy team (30d, 1mo, ...); null when none"
+    },
+    {
+      "name": "soft_alert_pct",
+      "type": "double",
+      "description": "Soft alert line as a percentage of the budget; null when none"
+    },
+    {
+      "name": "hard_stop",
+      "type": "boolean",
+      "description": "True when the tenant team or one of its keys is at or over its cap; null when unknown"
+    },
+    {
+      "name": "snapshot_at",
+      "type": "timestamp",
+      "description": "When the Control API built this snapshot"
+    }
+  ],
+  "rowCount": 0,
+  "refresh": {
+    "cadence": "hourly",
+    "lastUpdated": "2026-01-01T00:00:00Z"
+  },
+  "publicSafe": false,
+  "createdAt": "2026-01-01T00:00:00Z",
+  "updatedAt": "2026-01-01T00:00:00Z"
+}

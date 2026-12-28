@@ -1,0 +1,97 @@
+# Format and validate the Terraform in this repository from GitHub Actions.
+#
+# azure validate  fmt, validate and the mocked-provider plan test for terraform/azure.
+# gcp validate    fmt and validate for the reusable modules under terraform/gcp/modules.
+# Neither job holds cloud credentials. Plans and applies for an installation run from
+# that installation's own repository (docs/runbooks/terraform-ci.md).
+# merge_group runs the same checks. Draft pull requests skip every job (each required
+# check reports skipped, which counts as success); ready_for_review re-requests the workflow.
+name: terraform
+
+on:
+  pull_request:
+    # ready_for_review is not one of the default activity types: without it, marking
+    # a draft ready would never re-run fmt, validate and the plan.
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "terraform/**"
+      - ".github/workflows/terraform.yml"
+      - ".github/scripts/terraform_plan_summary.py"
+      - ".github/scripts/terraform_ci_prep.py"
+  # No path filter: a filtered merge_group workflow does not start, and a required check stays pending.
+  # checks_requested only.
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# pull_request and merge_group runs get their own group, keyed by pull request number
+# (else the ref), and may cancel only their own superseded runs.
+concurrency:
+  group: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && format('terraform-pr-{0}', github.event.pull_request.number || github.ref) || 'terraform' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+
+jobs:
+  # terraform/azure (plan unit 13): fmt, validate and the mocked-provider plan test.
+  # No credentials: Azure applies are run by the installation's owner (terraform/azure/envs/_template/README.md).
+  azure-validate:
+    name: azure validate
+    # Draft pull requests skip the job; the required check reports skipped.
+    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      TF_IN_AUTOMATION: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: terraform plugin cache
+        run: |
+          mkdir -p "$RUNNER_TEMP/tf-plugin-cache"
+          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/tf-plugin-cache" >> "$GITHUB_ENV"
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.16.5"
+          terraform_wrapper: false
+      - name: terraform fmt (azure)
+        working-directory: terraform/azure
+        run: terraform fmt -recursive -check -diff
+      - name: terraform validate (azure modules, envs/_template, envs/_template/bootstrap)
+        run: make -C terraform validate-azure
+      - name: terraform test (azure envs/_template and observability, mocked providers)
+        run: make -C terraform test-azure
+
+  # The public repository carries reusable GCP modules only. An installation's own
+  # environment root (and its credentialed plan/apply) lives in that installation's repo.
+  gcp-validate:
+    name: gcp validate
+    # Draft pull requests skip the job; the required check reports skipped.
+    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      TF_IN_AUTOMATION: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: terraform plugin cache
+        run: |
+          mkdir -p "$RUNNER_TEMP/tf-plugin-cache"
+          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/tf-plugin-cache" >> "$GITHUB_ENV"
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.16.5"
+          terraform_wrapper: false
+      - name: terraform fmt
+        working-directory: terraform
+        run: terraform fmt -recursive -check -diff
+      - name: terraform validate (gcp modules)
+        run: make -C terraform validate

@@ -1,0 +1,454 @@
+# axle-platform values. Neutral defaults; the fleet repo overrides what it needs.
+# Nothing in this file may name a tenant, a hostname, or a project.
+
+# Prefix for every cluster-scoped object rendered by this chart.
+namePrefix: axle
+
+# Cloud provider the cluster runs on (plan unit A1): gcp | azure. Selects provider-specific defaults below.
+cloud:
+  provider: gcp
+
+# Label contract for tenant namespaces (PRD T1). A namespace is a tenant
+# namespace when it carries tenantLabelKey; every admission policy below
+# selects on that label.
+tenant:
+  namespacePrefix: spoke-
+  tenantLabelKey: axle.dev/tenant
+  profileLabelKey: axle.dev/profile
+  managedByLabelKey: axle.dev/managed-by
+  managedByValue: argo
+  profiles:
+    - lite
+    - standard
+    - regulated
+  # The only ServiceAccount in a tenant namespace allowed to hold a Kubernetes
+  # API token or a write Role. Matches the Workload Identity binding
+  # spoke-<slug>/sidecar created by terraform/gcp/modules/identities.
+  sidecarServiceAccount: sidecar
+  # Container name that may mount the projected token.
+  sidecarContainerName: sidecar
+  # Pod annotation that opts a pod into a projected SA token.
+  needsApiAnnotation: axle.dev/needs-k8s-api
+
+admission:
+  enabled: true
+  # Fail closed. Set to Ignore only while diagnosing an apiserver-side CEL issue.
+  failurePolicy: Fail
+  # Every binding is Deny; Audit/Warn can be added for a dry run.
+  validationActions:
+    - Deny
+  # Workload kinds whose pod template is inspected in addition to bare Pods.
+  workloadKinds:
+    apps:
+      - deployments
+      - statefulsets
+      - daemonsets
+      - replicasets
+    batch:
+      - jobs
+      - cronjobs
+  imageDigest:
+    enabled: true
+    # Anchored regex an image reference must match.
+    digestPattern: '@sha256:[a-fA-F0-9]{64}$'
+    # Registry host prefixes (host or host/path, no scheme) an image must start with, followed by "/".
+    # Empty admits any host (GCP fleets until they set it). An Azure fleet sets its ACR, e.g.
+    # [<acr>.azurecr.io/axle]; images then come only from what tools/release/import-release.sh copied there.
+    allowedRegistries: []
+  serviceAccountToken:
+    enabled: true
+  rbac:
+    enabled: true
+    # Name of the only Role in a tenant namespace permitted to grant write verbs
+    # on the sensitive resources below. It may only be bound to the sidecar SA.
+    sidecarRoleName: sidecar
+    sensitiveResources:
+      - secrets
+      - deployments
+      - externalsecrets
+    writeVerbs:
+      - create
+      - update
+      - patch
+      - delete
+      - deletecollection
+      - "*"
+    # ClusterRoles that a RoleBinding in a tenant namespace may reference.
+    allowedClusterRoles:
+      - view
+  externalSecrets:
+    enabled: true
+    # Allowed remoteRef prefixes; {slug} is replaced by the namespace tenant label. The default depends on
+    # cloud.provider: on gcp the Secret Manager name carries the slug (tenant--<slug>--); on azure the tenancy
+    # boundary is the tenant's own vault, remoteRef keys carry no slug (tenant--<KEY>, int--<server>--<KEY>),
+    # and the per-namespace SecretStore is the only store a tenant ExternalSecret may use.
+    allowedPrefixes: []
+    allowedPrefixesByProvider:
+      gcp:
+        - "tenant--{slug}--"
+        - "platform--{slug}--"
+      azure:
+        - "tenant--"
+        - "int--"
+    allowClusterSecretStore: false
+  resourceLimits:
+    enabled: true
+    requiredLimits:
+      - cpu
+      - memory
+  hostAccess:
+    enabled: true
+  namespaceLabels:
+    enabled: true
+
+# Control-plane namespaces. Argo CD manages its own namespace by default.
+namespaces:
+  - name: platform
+    create: true
+    labels:
+      axle.dev/plane: control
+      # Namespaces carrying edge.routeNamespaceLabel may attach HTTPRoutes to
+      # the shared Gateway's https listener. Tenant namespaces get the same
+      # label from the ApplicationSet (axle-argocd-bootstrap).
+      axle.dev/edge: "true"
+  - name: hub
+    create: true
+    labels:
+      axle.dev/plane: hub
+      axle.dev/edge: "true"
+  - name: runners
+    create: true
+    labels:
+      axle.dev/plane: runners
+  # Hub render service (axle-hub render.*, fleet-rendering PRD): its own namespace so the platform egress baseline
+  # never applies; the hub chart renders default-deny with no egress allow.
+  - name: render
+    create: true
+    labels:
+      axle.dev/plane: render
+  - name: external-secrets
+    create: true
+    labels:
+      axle.dev/plane: control
+  - name: argocd
+    create: false
+    # Argo CD owns its namespace. labelOnly renders a partial Namespace manifest
+    # (name + labels, server-side apply, Prune=false,Delete=false) so the labels
+    # below are declarative without this chart ever owning the object. The edge
+    # label admits the Argo CD UI HTTPRoute (axle-argocd-bootstrap ui.exposeViaEdge).
+    labelOnly: true
+    labels:
+      # Admits the Argo CD UI HTTPRoute to the shared Gateway (edge.routeNamespaceLabel).
+      axle.dev/edge: "true"
+# Applied to every namespace this chart creates.
+commonNamespaceLabels:
+  axle.dev/managed-by: argo
+  # GKE Autopilot / PSA baseline for control-plane namespaces.
+  pod-security.kubernetes.io/enforce: baseline
+  pod-security.kubernetes.io/warn: restricted
+
+# Cluster-scoped scheduling PriorityClasses (scheduling.k8s.io/v1).
+# Agent gateways (hub and spokes) are heavier single-replica pods that can stay
+# Pending after a cold start or node replacement on small worker pools when
+# smaller pods fragment allocatable CPU and memory across workers. Giving
+# gateways a PriorityClass above the default (0) and well below Kubernetes
+# system-cluster-critical (2000000000) lets kube-scheduler preempt lower-priority
+# workloads (such as Pulse or build jobs) so the gateway schedules and the
+# preempted pod reschedules onto another worker. Never preempts system pods.
+#
+# Safe adoption order (chart-first): axle-platform creates these PriorityClasses
+# in sync-wave -10 (enabled by default). Set `gateway.priorityClassName:
+# axle-gateway` in fleet values (`hub/agents-values.yaml`, `spokes/<slug>/values.yaml`)
+# only after axle-platform has synced the PriorityClass onto the cluster, because
+# Kubernetes rejects Pod creation when a referenced PriorityClass does not exist.
+priorityClasses:
+  enabled: true
+  # Each entry renders a cluster-scoped PriorityClass named <namePrefix>-<name>.
+  # Values must stay <= 1000000000 (Kubernetes user-defined PriorityClass cap;
+  # system-cluster-critical is 2000000000 and system-node-critical is 2000001000).
+  classes:
+    - name: gateway
+      value: 100000
+      globalDefault: false
+      preemptionPolicy: PreemptLowerPriority
+      description: >-
+        Agent gateway pods (hub and spokes). May preempt lower-priority workloads
+        during cold starts or node replacement; never preempts Kubernetes system pods.
+
+# Network baseline for the platform namespace. Tenant-namespace baselines are
+# rendered by the spoke chart. Every rule here is ingress-by-label: a tenant
+# namespace is any namespace carrying tenant.tenantLabelKey.
+platformNetwork:
+  enabled: true
+  namespace: platform
+  defaultDeny:
+    ingress: true
+    egress: true
+  egress:
+    # kube-dns in kube-system.
+    dns: true
+    # Resolver addresses outside kube-dns that pods are actually configured with
+    # (NodeLocal DNSCache link-local address, Cloud DNS). Each renders as a /32
+    # on 53 UDP/TCP. Supplied by the fleet repo; empty by default.
+    dnsResolverIps: []
+    #  - 169.254.20.10
+    # Pods in the platform namespace may talk to each other.
+    sameNamespace: true
+    # Public internet on the listed ports, excluding private and link-local
+    # ranges. Model providers, SaaS APIs, and Google APIs live here.
+    internet:
+      enabled: true
+      ports:
+        - 443
+      exceptCidrs:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+        - 100.64.0.0/10
+    # Additional CIDRs (Cloud SQL private IP, Private Service Connect endpoints; on
+    # Azure the delegated Flexible Server subnets). Supplied by the fleet repo from
+    # Terraform outputs; empty by default.
+    extraCidrs: []
+    #  - cidr: 10.0.0.0/32          # gcp: sql_private_ip
+    #    ports: [5432, 3307]
+    #  - cidr: 10.40.16.0/24        # azure: postgres_subnet_cidr (mysql_subnet_cidr: port 3306)
+    #    ports: [5432]
+    # Platform services that reach into tenant namespaces (MCP servers calling a
+    # tenant's own application). Pod selector on the platform side, ports on the
+    # tenant side.
+    # `namespaces` adds named non-tenant namespaces that host the same module
+    # (the hub's own Planka in `hub`, card H01); the tenant-label peer stays.
+    toTenantNamespaces: []
+    #  - name: mcp-to-tenant-apps
+    #    podSelector:
+    #      axle.dev/component: mcp-server
+    #    ports: [3000, 8080]
+    #    namespaces: [hub]
+  # Ingress allows. `from` entries: tenantNamespaces (any tenant namespace),
+  # namespaces (list of namespace names), podSelector (same-namespace pods),
+  # cidrs (ipBlocks, e.g. the load balancer proxy / health-check ranges for a
+  # service exposed on the shared edge).
+  services:
+    - name: governed-gateway
+      podSelector:
+        app.kubernetes.io/name: governed-gateway
+      ports:
+        - 8080
+      from:
+        - tenantNamespaces: true
+        - namespaces:
+            - hub
+        # The Control API's project sweep, fast path and runner card reports (plan C20/C22/C63) call the gateway with
+        # a tenant JWT from the platform namespace; without this allow every tick failed with `fetch failed`
+        # (2026-09-22, first release with controlApi.sweep.tenants set).
+        - podSelector:
+            app.kubernetes.io/name: control-api
+    - name: llm-proxy
+      podSelector:
+        app.kubernetes.io/name: llm-proxy
+      ports:
+        - 4000
+      from:
+        - tenantNamespaces: true
+        - namespaces:
+            - hub
+            # Coding runners (PRD 9.3): LiteLLM is one of their three egress targets.
+            - runners
+        # The Control API's reviewer persona (PRD 9.3, Phase 6) calls the `reviewer` alias.
+        - podSelector:
+            app.kubernetes.io/name: control-api
+    - name: control-api
+      podSelector:
+        app.kubernetes.io/name: control-api
+      ports:
+        - 8080
+      from:
+        - tenantNamespaces: true
+        - namespaces:
+            - hub
+            # Coding runners claim their task and post their result (PRD 9.3).
+            - runners
+        # Specialist roster (governed-gateway SPECIALIST_ROSTER_URL). Same-namespace
+        # egress is already open; without this ingress allow the SYN is dropped and
+        # every MCP call waits out the client connect timeout.
+        - podSelector:
+            app.kubernetes.io/name: governed-gateway
+    - name: mcp-servers
+      podSelector:
+        axle.dev/component: mcp-server
+      ports:
+        - 8080
+      from:
+        - podSelector:
+            app.kubernetes.io/name: governed-gateway
+    - name: egress-proxy
+      podSelector:
+        app.kubernetes.io/name: egress-proxy
+      ports:
+        - 3128
+      from:
+        - tenantNamespaces: true
+
+# Shared L7 edge (Phase 3 item 4): one Gateway API Gateway that every tenant
+# HTTPRoute (spoke chart, edge.gateway.*) and the hub admin surfaces attach to.
+# Off by default because the https listener needs a certificate map that only
+# exists once terraform/gcp/modules/edge has been applied; the fleet repo turns
+# it on with the edge_certificate_map_name / edge_address_name outputs of the GCP environment root.
+edge:
+  enabled: false
+  name: axle-edge
+  namespace: platform
+  # GKE global external Application Load Balancer. Other clouds: set the
+  # controller's class and drop the GKE annotations below.
+  gatewayClassName: gke-l7-global-external-managed
+  # Google Certificate Manager map (output edge_certificate_map_name of the installation's GCP environment root).
+  # Rendered as the networking.gke.io/certmap annotation; the https listener
+  # then carries no tls block, as GKE requires for Certificate Manager.
+  certMapName: ""
+  # Reserved global static address name (output edge_address_name of the installation's GCP environment root);
+  # rendered as spec.addresses NamedAddress. Empty lets the controller allocate
+  # an ephemeral address.
+  addressName: ""
+  # Extra annotations on the Gateway (e.g. networking.gke.io/gateway-policy).
+  annotations: {}
+  # Namespaces whose HTTPRoutes may attach to the https listener. Tenant
+  # namespaces receive this label from the ApplicationSet; control-plane
+  # namespaces from the namespaces list above.
+  routeNamespaceLabel:
+    key: axle.dev/edge
+    value: "true"
+  listeners:
+    https:
+      name: https
+      port: 443
+    http:
+      name: http
+      port: 80
+      # HTTPRoute in edge.namespace that answers every host on :80 with a 301
+      # to https. Set false to leave :80 unanswered (the listener still exists
+      # so the LB does not fail open on a missing frontend).
+      redirectToHttps: true
+      redirectStatusCode: 301
+  # --- Azure flavours (plan unit A4; PRD D7/D21). Everything below is ignored on gke. ---
+  # gke | agc | ngf. Empty: gke on cloud.provider gcp, agc (Application Gateway for Containers) on azure;
+  # ngf (NGINX Gateway Fabric behind the Standard Load Balancer) for the `small` sizing profile.
+  flavor: ""
+  # Delegated platform zone (Terraform dns_zone_name; the hub `domain`). agc/ngf terminate TLS on one
+  # listener per hostname: <domain>, *.<domain> (named listeners.https.name, so hub routes in this
+  # namespace keep sectionName https), *.<slug>.<domain> per tenant, then externalHostnames and
+  # siteCustomDomains. <slug>.<domain> and <slug>-pulse.<domain> are served by *.<domain>.
+  domain: ""
+  # Tenant slugs, fleet-fed and hub-wide (the same list for every tenant, like network.cloudSql.cidrs).
+  tenantSlugs: []
+  # Names outside the zone that routes use (spoke edge.redirects `from`, edge.rewrites hostnames, hub chat
+  # legacyHostnames). One listener and one Let's Encrypt certificate each: use a DNS-01 solver for pre-cutover issuance, otherwise
+  # their DNS must point at the edge first (HTTP-01). No wildcards (HTTP-01 cannot validate them).
+  externalHostnames: []
+  # Site custom domains (docs/runbooks/site-module.md section 8), written by the Control API site
+  # provisioning once the customer's DNS points at the edge. Same handling as externalHostnames.
+  siteCustomDomains: []
+  # Load-balancer proxy and health-check source ranges (agc: Terraform agc_subnet_cidr). Admits the
+  # edge to the ACME HTTP-01 solver pods in this namespace; spokes and modules take the same value as
+  # edge.healthCheckCidrs.
+  healthCheckCidrs: []
+  tls:
+    # cert-manager writes one Secret per listener into edge.namespace: <secretPrefix><suffix>
+    # (apex, wildcard, t-<slug>, h-<hostname>).
+    secretPrefix: edge-tls-
+  agc:
+    gatewayClassName: azure-alb-external
+    # Terraform agc_id: annotation alb.networking.azure.io/alb-id (bring-your-own deployment).
+    albId: ""
+    # Terraform agc_frontend_name: spec.addresses type alb.networking.azure.io/alb-frontend.
+    frontendName: ""
+  ngf:
+    gatewayClassName: nginx
+    # Terraform ngf_service_annotations: copied by NGF from spec.infrastructure onto the data-plane
+    # LoadBalancer Service so it claims the static Standard public IP.
+    serviceAnnotations: {}
+    # NGF 2.x runs the data plane (nginx) in the Gateway's namespace and the control plane here; the
+    # data plane connects to it on 443 (axle-argocd-bootstrap edgeControllers.ngf.namespace).
+    controlPlaneNamespace: nginx-gateway
+    # The control plane's agent gRPC Service listens on 443 and targets container port 8443. Cilium (AKS) matches
+    # NetworkPolicy ports after Service translation, so both are allowed (U17: the data plane timed out on 8443).
+    controlPlanePorts: [443, 8443]
+    # Ports the data-plane pods accept from the internet (the listener ports).
+    ports: [80, 443]
+    # Upstream response buffers for every route on the Gateway (ProxySettingsPolicy on the Gateway; route
+    # policies only set timeouts and inherit these). nginx's 4k proxy_buffer_size cannot hold the Auth.js
+    # callback's Set-Cookie headers (chunked session JWT, ~4 KB per chunk): nginx answers 502 "upstream sent too
+    # big header" after Pulse has redeemed the code, and the browser's retry fails with invalid_grant (U17, hub
+    # Pulse sign-in). AGC and the GKE load balancer allow far larger headers. null: no policy.
+    proxyBuffers:
+      bufferSize: 32k
+      buffers: {number: 8, size: 32k}
+      busyBuffersSize: 64k
+  # cert-manager Gateway integration: the Gateway carries cert-manager.io/cluster-issuer and cert-manager
+  # issues one Certificate per listener Secret. The ClusterIssuer below solves DNS-01 in edge.domain with
+  # Azure DNS (workload identity cert-manager, DNS Zone Contributor on the zone) and HTTP-01 for every
+  # other name through the :80 listener.
+  # Split-horizon DNS (plan unit A9, azure only): AKS CoreDNS answers each `name` with the address of `target`, an
+  # in-cluster Service, so pods reach that public hostname inside the cluster while browsers keep using the edge.
+  # The fleet lists {name: auth.<domain>, target: keycloak-http.<platform namespace>.svc.cluster.local}: Keycloak
+  # serves a certificate for its public name there (axle-hub keycloak.tls), so every OIDC client keeps its public
+  # issuer URL. Rendered as the `axle-split-horizon.override` key of ConfigMap kube-system/coredns-custom (AKS's
+  # customization hook; exact rewrites also rewrite the answer back to `name`). CoreDNS reads it only after
+  # `kubectl -n kube-system rollout restart deployment coredns` (docs/runbooks/azure-foundation.md). Empty: nothing.
+  splitHorizon:
+    hosts: []
+    #  - name: auth.example.com
+    #    target: keycloak-http.platform.svc.cluster.local
+    configMapName: coredns-custom
+    configMapNamespace: kube-system
+  certManager:
+    enabled: true
+    issuerName: axle-letsencrypt
+    acme:
+      server: https://acme-v02.api.letsencrypt.org/directory
+      # Expiry notices go here. Required on agc/ngf.
+      email: ""
+      privateKeySecretName: axle-letsencrypt-account
+    # DNS-01 for external zones before DNS cutover. Token is zone-scoped DNS:Edit + Zone:Read,
+    # synced from the platform vault into cert-manager's cluster-resource namespace (normally cert-manager).
+    cloudflare:
+      enabled: false
+      dnsZones: []
+      apiTokenSecretRef:
+        name: cert-manager-cloudflare
+        key: api-token
+    azureDNS:
+      subscriptionId: ""
+      # Resource group of the zone (Terraform resource_group_names["network"]).
+      resourceGroupName: ""
+      # Empty: edge.domain.
+      hostedZoneName: ""
+      # Client id of the cert-manager identity (Terraform identity_client_ids["cert-manager"]).
+      managedIdentityClientId: ""
+      environment: AzurePublicCloud
+
+# Opt-in namespaces and default-deny NetworkPolicies for VNet-attached GitHub Actions publish runners
+# (Actions Runner Controller; docs/runbooks/azure-publish-runner.md). Off by default so existing renders
+# are unchanged. When enabled, apiServerCidrs is required and internetExceptCidrs must block IMDS and RFC1918.
+publishRunner:
+  enabled: false
+  systemNamespace: arc-systems
+  runnerNamespace: arc-runners
+  network:
+    # Kubernetes API service IP(s) for the ARC controller and listener (for example ["172.16.0.1/32"]).
+    apiServerCidrs: []
+    apiServerPorts:
+      - 443
+      - 6443
+    # Optional extra DNS resolver IPs on 53 UDP/TCP (for example NodeLocal DNSCache).
+    dnsResolverIps: []
+    # Explicit /32 CIDR(s) of the Azure Blob Private Endpoint on port 443.
+    storagePrivateEndpointCidrs: []
+    internetPorts:
+      - 443
+    internetExceptCidrs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 169.254.0.0/16
+      - 100.64.0.0/10

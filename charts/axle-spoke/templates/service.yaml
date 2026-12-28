@@ -1,0 +1,110 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: gateway
+  annotations:
+    {{- include "axle-spoke.wave" "5" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "axle-spoke.selector" (dict "root" . "component" "gateway") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.gateway.port }}
+      targetPort: http
+      protocol: TCP
+    {{- if .Values.gateway.channels.msteams.enabled }}
+    - name: msteams
+      port: {{ .Values.gateway.channels.msteams.webhook.port }}
+      targetPort: msteams
+      protocol: TCP
+    {{- end }}
+    {{- if .Values.sidecar.enabled }}
+    - name: sidecar
+      port: {{ .Values.sidecar.port }}
+      targetPort: sidecar
+      protocol: TCP
+    {{- end }}
+{{- if .Values.tenant.hostname }}
+---
+# Tenant hostname on the shared Gateway (Phase 3 item 4). The Gateway listener
+# must admit routes from namespaces labelled axle.dev/tenant.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: gateway
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: gateway
+  annotations:
+    {{- include "axle-spoke.wave" "5" | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ .Values.edge.gateway.name }}
+      namespace: {{ .Values.edge.gateway.namespace }}
+      {{- with include "axle.edge.sectionName" (dict "root" . "sectionName" .Values.edge.gateway.sectionName "namespace" (include "axle-spoke.namespace" .) "gatewayNamespace" .Values.edge.gateway.namespace) }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ .Values.tenant.hostname | quote }}
+  rules:
+    {{- if .Values.gateway.channels.msteams.enabled }}
+    # Teams channel: the Bot Framework posts to https://<tenant.hostname><webhook.path>; only that
+    # exact path reaches the plugin's webhook port (legacy: a per-tenant nginx proxy on /api/messages).
+    - matches:
+        # Path only: the GKE Gateway controller rejects HTTPRoute method matches
+        # ("GWCER104 ... Matching by method is not supported, expected empty method,
+        # got POST"; tenant-a / tenant-c 2026-09-21, route Accepted=False and
+        # the spoke sync stuck on its health). The plugin answers non-POST requests on
+        # the webhook itself and validates the Bot Framework JWT on every POST.
+        - path:
+            type: Exact
+            value: {{ .Values.gateway.channels.msteams.webhook.path | quote }}
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: gateway
+          port: {{ .Values.gateway.channels.msteams.webhook.port }}
+          weight: 1
+    {{- end }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: gateway
+          port: {{ .Values.gateway.port }}
+          # CRD default, written out so the SSA diff is clean.
+          weight: 1
+{{- end }}
+{{- $hc := .Values.gateway.healthCheckPolicy }}
+{{- if and .Values.tenant.hostname $hc.enabled }}
+{{- with include "axle.edge.healthCheckPolicy" (dict "root" . "name" "gateway" "namespace" (include "axle-spoke.namespace" .) "service" "gateway"
+  "port" .Values.gateway.port "path" ($hc.requestPath | quote) "apiVersion" $hc.apiVersion
+  "labels" (printf "%s\naxle.dev/component: gateway" (include "axle-spoke.labels" .)) "annotations" (include "axle-spoke.wave" "-3")
+  "checkIntervalSec" $hc.checkIntervalSec "timeoutSec" $hc.timeoutSec "healthyThreshold" $hc.healthyThreshold "unhealthyThreshold" $hc.unhealthyThreshold) }}
+---
+# GKE Gateway health check for the gateway Service. The LB's default check is GET / on each serving
+# port: OpenClaw's control UI answers the Google prober (trustedProxies range, no forwarded headers)
+# 403 proxy_attribution_required, so the backend went UNHEALTHY and every route on tenant.hostname
+# answered 503 (canary, 2026-09-22); the @openclaw/msteams webhook port answers every unauthenticated
+# request 401 (tenant-a / tenant-c, 2026-09-22). GKE allows one HealthCheckPolicy per
+# Service and it applies to every port of it, so both backends probe gateway.healthCheckPolicy
+# .requestPath (/health: 200 regardless of forwarded headers) on gateway.port.
+# Sync wave -3, with the ConfigMaps: the policy must exist before the Deployment (wave 0) restarts the
+# gateway with a base config that trusts the prober's ranges. At wave 5 (Service/HTTPRoute) the first
+# sync onto this chart re-created the canary outage: new pod at wave 0, GET / probed 403, backend
+# UNHEALTHY, apex 503 until the policy landed 17 minutes later (2026-09-22 16:14-16:32). A policy
+# whose Service does not exist yet is inert until it does (fresh spoke).
+{{ . }}
+{{- end }}
+{{- end }}

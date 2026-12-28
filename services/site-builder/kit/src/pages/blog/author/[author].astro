@@ -1,0 +1,40 @@
+---
+import { getCollection } from 'astro:content';
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import Section from '../../../components/Section.astro';
+import PostList from '../../../components/PostList.astro';
+import { site } from '../../../lib/site';
+import { publishedPosts } from '../../../lib/blog';
+
+export async function getStaticPaths() {
+  if (!site.blog.authors) return [];
+  const authors = await getCollection('authors');
+  const all = await publishedPosts();
+  return authors.map((a) => ({ params: { author: a.id }, props: { author: a, posts: all.filter((p) => p.data.author === a.id) } }));
+}
+const { author, posts } = Astro.props;
+---
+<BaseLayout title={author.data.name} description={author.data.bio ?? `Posts by ${author.data.name}`} activeNav="/blog/">
+  <Section tone="light">
+    <p class="crumb"><a href="/blog/">{site.blog.title}</a> / author</p>
+    <div class="author">
+      {author.data.avatar && <img class="author__avatar" src={author.data.avatar} alt="" width="72" height="72" />}
+      <div>
+        <h1 class="author__name">{author.data.name}</h1>
+        {author.data.role && <p class="author__role">{author.data.role}</p>}
+        {author.data.bio && <p class="author__bio">{author.data.bio}</p>}
+        {author.data.links.length > 0 && <p class="author__links">{author.data.links.map((l) => <a href={l.href} rel="me">{l.label}</a>)}</p>}
+      </div>
+    </div>
+    <PostList posts={posts} />
+  </Section>
+</BaseLayout>
+<style>
+  .crumb { font-size: var(--text-caption); color: var(--brand-muted); margin: 0; }
+  .author { display: flex; gap: var(--space-md); align-items: flex-start; margin: 0 0 var(--space-xl); }
+  .author__avatar { border-radius: var(--radius-full); }
+  .author__name { font-size: var(--text-h1); margin: 0; }
+  .author__role { color: var(--brand-muted); margin: var(--space-3xs) 0 var(--space-xs); }
+  .author__bio { color: var(--brand-text-secondary); margin: 0 0 var(--space-xs); }
+  .author__links { display: flex; gap: var(--space-sm); margin: 0; font-size: var(--text-body-sm); }
+</style>

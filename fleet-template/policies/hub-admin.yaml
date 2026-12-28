@@ -1,0 +1,91 @@
+# Hub admin assistant policy (axle PRD hub-admin-kit 6.4; schema hub-admin-policy.v1 in the axle repo, copy in
+# ci/hub-admin-policy.v1.json, checked by ci/hub_admin_policy_guard.py). Installation values and the hub admin's
+# standing rules for every assistant harness on this hub (webhook or pull). Read by the Control API from `main`
+# (cached 60 s) when HUB_ADMIN_POLICY_ENABLED, served as MCP `operator_policy`. Class core: the hub admin approves.
+# A correction from the hub admin is a pull request to this file plus a changelog line, never a note in one
+# harness's private memory. Quote clock times ("05:00") and dates: YAML 1.1 reads 5:30 as a number.
+schema: hub-admin-policy.v1
+hub:
+  slug: hub
+  chat_provider: mattermost  # or teams (hub bot through hub_chat_*)
+identity:
+  # HK-D7 as amended (v0.3) and HK-D8: interactive sessions sign in as a hub admin (member of
+  # hub_admins_group); unattended pollers authenticate as the hub's axle-responder-<harness> service
+  # client. New hubs do not need a dedicated assistant account. The deprecated field below is omitted
+  # by default and its absence is never a blocker; uncomment it only on a legacy hub that still uses
+  # a dedicated assistant account:
+  # assistant_principal: assistant@example.com
+  hub_admin_principal: admin@example.com
+handles:
+  hub_admin: hub-admin               # chat username mentioned when a decision is needed
+  assistant: hub-admin-assistant     # the assistant's chat account (Mattermost) or hub-bot (Teams)
+  chief_of_staff: hub-ops            # persona main's chat handle on this hub
+channels:
+  ops: hub-ops
+  gates: hub-gates
+hours:
+  timezone: UTC
+  day_start: "05:00"
+  hub_hours: "07:00-19:00"
+  weekdays_only: true
+merge:
+  class_a: auto_when_green
+  class_b: ask                       # auto_when_green_own lets the assistant merge its own green PRs (HK-D2)
+  core: ask
+  superseded_prs: ask
+checks:
+  ask_before_read_only: false
+# Both hub agents and hub admin assistants may file GitHub issues via repos_issue_create without explicit
+# human approval (server-side secret redaction, from:<caller> label, and daily cap apply).
+issues:
+  create: auto
+escalation:
+  ask_only_for: [cost_over_usd, irreversible, platform_trade_off, secrets, deletes, site_publish]
+  cost_over_usd: 50
+  decision_default_after: 24h
+decision_mention:
+  prefix: "Decision needed:"
+  mention: policy.handles.hub_admin
+  move_to_list: Human Review
+  digest_until_decided: true
+delegation:
+  report_by_minutes: 90  # Default local DISPATCH deadline when the comment omits report_by.
+  routes:
+    - {work: routine_coding, harness: cursor_private_worker, fallback: cursor_cloud, model: default}
+    - {work: hard_coding, harness: cursor_private_worker, fallback: cursor_cloud, model: claude-opus-5-5, why_required: true}
+    - {work: planning_review_architecture, harness: claude_code_cli, model: claude-fable-5}
+models:
+  premium: [claude-fable-5, claude-opus-5-5]
+follow:
+  answer_within: 2h
+  quiet_hours: 1
+  max_replies_per_run: 5
+labels:
+  seat_prefix: "seat:"
+# This hub's pull-request cleanup. repos empty means every repository the hub's allowlist returns.
+# A customer hub replaces repos, thresholds, and labels with its own; it does not copy another hub's list.
+# stale_drafts.adopted makes the stale-draft rule part of the nightly pass. The branch is kept.
+pr_cleanup:
+  repos: []
+  stale_drafts:
+    adopted: true
+    idle_days: 14
+    warn_days: 7
+    exempt_labels: [keep-open, human-gated, needs-human]
+    hold_labels: [hold, on-hold]
+routines:
+  overrides: {}
+  disabled: [thread-follow]          # HK-D4: off on a new hub until it asks
+  caps:
+    decisions-digest: {usd_per_run: 0.6}
+    pr-cleanup: {usd_per_run: 1.0}
+    thread-follow: {usd_per_run: 0.4, usd_per_day: 4}
+conventions:
+  one_card_per_hub_turn: true
+  one_thread_per_workstream: true
+  smallest_test_first: true
+  budgets_warn_only: true
+changelog:
+  - {date: "2026-10-29", by: platform, change: "template from the hub admin kit PRD"}
+  - {date: "2026-11-13", by: platform, change: "pr_cleanup: this hub's repos, stale-draft threshold, exempt and hold labels; new hubs adopt the sweeper"}
+  - {date: "2026-12-20", by: platform, change: "identity: omit deprecated assistant_principal by default (service-client hubs use axle-responder-<harness>)"}

@@ -1,0 +1,22 @@
+---
+// Real questions, native disclosure. Four to six. Do not hide the summary marker.
+import './sections.css';
+
+const { id, heading, items = [] } = Astro.props;
+---
+
+{items.length > 0 && (
+  <section class="ax-section ax-band--white" id={id}>
+    <div class="ax-wrap">
+      {heading && <h2 class="ax-h2">{heading}</h2>}
+      <div class="ax-faq">
+        {items.map((item) => (
+          <details>
+            <summary>{item.q}</summary>
+            <p>{item.a}</p>
+          </details>
+        ))}
+      </div>
+    </div>
+  </section>
+)}

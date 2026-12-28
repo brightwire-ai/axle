@@ -1,0 +1,66 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+version: 1
+image: mcp-axle
+context: .
+dockerfile: services/mcp-axle/Dockerfile
+extraPaths:
+  - services/control-api/operator-contract.json
+  - services/control-api/src/operator-contract.js
+  - services/control-api/src/hub-mattermost-contract.js
+  - services/control-api/src/hub-chat-contract.js
+  - services/control-api/src/mention-queue-contract.js
+  - services/control-api/src/hub-planka-contract.js
+  - services/control-api/src/hub-runners-contract.js
+  - services/control-api/src/hub-repos-contract.js
+  - services/control-api/src/hub-memory-contract.js
+  - services/control-api/src/spoke-issue-contract.js
+  - services/control-api/src/shipped-skills-path.js
+  - services/control-api/src/testbed-lease-contract.js
+  - services/control-api/src/foundry-config.js
+timeoutMinutes: 20
+test:
+  image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  dir: .
+  run: node --test services/mcp-axle/test/*.test.js
+smoke:
+  - name: non-root read-only entrypoint refuses missing env
+    entrypoint: sh
+    args:
+      - -c
+      - |
+        test "$(id -u)" = 1000
+        test ! -w /app/services/mcp-axle/src/main.js
+        set +e
+        out=$(node src/main.js 2>&1)
+        rc=$?
+        set -e
+        test "$rc" = 2
+        echo "$out" | grep -q 'MCP_RESOURCE is required'
+  - name: healthz responds without auth once configured
+    entrypoint: sh
+    args:
+      - -c
+      - |
+        MCP_RESOURCE=https://mcp.example.test/mcp \
+        OIDC_ISSUER=https://auth.example.test/realms/hub \
+        CONTROL_API_BASE=http://control.internal \
+        MCP_AXLE_CLIENT_ID=mcp-axle \
+        MCP_AXLE_CLIENT_SECRET=secret \
+        CONTROL_API_AUDIENCE=control-api \
+        PORT=18080 \
+        node src/main.js &
+        pid=$!
+        trap 'kill $pid' EXIT
+        node -e '
+          const tryOnce = async () => {
+            for (let i = 0; i < 30; i++) {
+              try {
+                const res = await fetch("http://127.0.0.1:18080/healthz");
+                if (res.ok) { process.exit(0); }
+              } catch {}
+              await new Promise((r) => setTimeout(r, 100));
+            }
+            process.exit(1);
+          };
+          tryOnce();
+        '

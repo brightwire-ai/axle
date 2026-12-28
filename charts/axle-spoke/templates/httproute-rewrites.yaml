@@ -1,0 +1,98 @@
+{{- /*
+Public kiosk hostnames (edge.rewrites). One HTTPRoute per entry. That hostname is not added to the pulse
+HTTPRoute: pulse's PathPrefix / reaches the signed-in console (the root answers 307 to sign-in). The load
+balancer rewrites the path onto a kiosk bundle (Gateway API URLRewrite, supported by
+gke-l7-global-external-managed) and forwards to the pulse Service. The browser URL stays on this hostname.
+replacePrefix must be under /kiosk/<bundleId>, so a request for /auth/signin is rewritten to
+<replacePrefix>/auth/signin and answered by the public kiosk handler, which has no such object.
+
+One rule per hostname: PathPrefix "/" with ReplacePrefixMatch "<prefix>/". GKE's gateway controller accepts
+only ReplacePrefixMatch in a URLRewrite: a ReplaceFullPath rule is refused (GWCER104) and the route stays
+unprogrammed (seen live 2026-10-06). Gateway API replaces the matched prefix and keeps
+the remainder. When the matched prefix is "/", that slash is the whole prefix, so the remainder of /app.js
+is "app.js" (no leading slash). The replacement must end with a slash; without it, /app.js becomes
+/kiosk/<bundle>app.js. A request for the bare "/" arrives as "<prefix>/", and the pulse kiosk parser treats
+that trailing slash as the bundle's index.html (services/pulse/lib/kiosk-paths.ts).
+*/ -}}
+{{- if .Values.edge.rewrites }}
+{{- if not .Values.pulse.enabled }}
+{{- fail "edge.rewrites requires pulse.enabled" }}
+{{- end }}
+{{- end }}
+{{- $seen := dict }}
+{{- range .Values.edge.rewrites }}
+{{- $host := required "edge.rewrites[].hostname is required" .hostname }}
+{{- $svc := required "edge.rewrites[].service is required" .service }}
+{{- if ne $svc "pulse" }}
+{{- fail (printf "edge.rewrites[].service must be pulse, got %q" $svc) }}
+{{- end }}
+{{- $prefix := required "edge.rewrites[].replacePrefix is required" .replacePrefix }}
+{{- if not (regexMatch "^/kiosk/[a-z0-9][a-z0-9-]{0,63}(/[A-Za-z0-9._-]{1,128})*/?$" $prefix) }}
+{{- fail (printf "edge.rewrites[].replacePrefix must be a /kiosk/<bundle> path, got %q" $prefix) }}
+{{- end }}
+{{- if contains ".." $prefix }}
+{{- fail (printf "edge.rewrites[].replacePrefix must not contain .., got %q" $prefix) }}
+{{- end }}
+{{- if or (eq $host $.Values.pulse.hostname) (eq $host $.Values.tenant.hostname) }}
+{{- fail (printf "edge.rewrites[].hostname %q collides with pulse.hostname or tenant.hostname" $host) }}
+{{- end }}
+{{- range $.Values.edge.redirects }}
+{{- if or (eq $host .from) (eq $host (.to | default "")) }}
+{{- fail (printf "edge.rewrites[].hostname %q collides with edge.redirects" $host) }}
+{{- end }}
+{{- end }}
+{{- if kindIs "slice" $.Values.modules }}
+{{- range $.Values.modules }}
+{{- $mh := dig "values" "module" "hostname" "" . }}
+{{- if and $mh (eq $host $mh) }}
+{{- fail (printf "edge.rewrites[].hostname %q collides with a module hostname" $host) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if hasKey $seen $host }}
+{{- fail (printf "edge.rewrites hostname %q is duplicated" $host) }}
+{{- end }}
+{{- $_ := set $seen $host true }}
+{{- $port := .port | default $.Values.pulse.port }}
+{{- $bare := trimSuffix "/" $prefix }}
+{{- $dir := printf "%s/" $bare }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: rewrite-{{ $host | replace "." "-" | trunc 54 | trimSuffix "-" }}
+  namespace: {{ include "axle-spoke.namespace" $ }}
+  labels:
+    {{- include "axle-spoke.labels" $ | nindent 4 }}
+    axle.dev/component: edge-rewrite
+  annotations:
+    {{- include "axle-spoke.wave" "10" | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ $.Values.edge.gateway.name }}
+      namespace: {{ $.Values.edge.gateway.namespace }}
+      {{- with include "axle.edge.sectionName" (dict "root" $ "sectionName" $.Values.edge.gateway.sectionName "namespace" (include "axle-spoke.namespace" $) "gatewayNamespace" $.Values.edge.gateway.namespace) }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ $host | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: {{ $dir | quote }}
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: pulse
+          port: {{ $port }}
+          weight: 1
+{{- end }}

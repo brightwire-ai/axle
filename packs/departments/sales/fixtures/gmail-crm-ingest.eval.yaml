@@ -1,0 +1,41 @@
+# Prompt-eval fixture for gmail-crm-ingest (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) runs the prompt with the gmail/crm MCP servers stubbed.
+skill: gmail-crm-ingest
+owner: santiago-sales
+cases:
+- id: nightly-dry-run
+  prompt: GMAIL -> CRM nightly ingest. Mode is dry-run.
+  expect:
+    skillMarkers:
+    - gmail_list_mailboxes
+    - gmail_search
+    - crm_query_records
+    - dry run
+    - proposals
+    tools:
+    - gmail_list_mailboxes
+    - gmail_search
+    - gmail_get_thread
+    - crm_query_records
+    forbidden:
+    - TWENTY_API_KEY
+    - twenty-crm-api
+    - kubectl
+    responseMarkers:
+    - business
+- id: ambiguous-company
+  prompt: A thread from a contractor's personal domain mentions two possible client companies.
+  expect:
+    skillMarkers:
+    - clarify
+    - never a guess
+    responseMarkers:
+    - clarify
+- id: deal-signal
+  prompt: A customer asks for pricing for a renewal.
+  expect:
+    skillMarkers:
+    - opportunity proposal
+    - never created by you
+    responseMarkers:
+    - proposal

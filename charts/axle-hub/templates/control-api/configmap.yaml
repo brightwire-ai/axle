@@ -1,0 +1,93 @@
+{{- if .Values.controlApi.enabled }}
+{{- $c := .Values.controlApi }}
+# Tenant roster read model seed (PRD 12.1: the fleet repo is the source of
+# truth). `controlApi.tenants` mirrors roster.yaml in the fleet repo.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: control-api-roster
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+data:
+  roster.yaml: |
+    tenants:
+    {{- $roster := $c.tenants }}
+    {{- $gwTenants := .Values.governedGateway.tenants | default dict }}
+    {{- $realms := .Values.keycloak.realmBootstrap.tenantRealms | default list }}
+    {{- if and .Values.hubRegistration.enabled (gt (len (.Values.hubRegistration.documents | default dict)) 0) }}
+    {{- $reg := include "axle-hub.hubRegistrationState" . | fromJson }}
+    {{- $roster = $reg.roster }}
+    {{- $gwTenants = $reg.gatewayTenants }}
+    {{- $realms = $reg.realms }}
+    {{- end }}
+    {{- range $roster }}
+      - slug: {{ .slug | quote }}
+        profile: {{ .profile | default "standard" | quote }}
+        displayName: {{ .displayName | default "" | quote }}
+        packName: {{ .packName | default "" | quote }}
+        packVersion: {{ .packVersion | default "" | quote }}
+        {{- with .namespace }}
+        namespace: {{ . | quote }}
+        {{- end }}
+        {{- $tenantSlug := .slug }}
+        {{- $pulseUrl := .pulseUrl | default "" }}
+        {{- $pulseEnabled := .pulseEnabled }}
+        {{- if and (not $pulseUrl) (ne ($pulseEnabled | toString) "false") }}
+        {{- range $realm := $realms }}
+        {{- if and (kindIs "map" $realm) (eq ($realm.slug | default "") $tenantSlug) (kindIs "slice" $realm.clients) }}
+        {{- $pulseSeen := false }}
+        {{- range $client := $realm.clients }}
+        {{- if and (kindIs "map" $client) (eq ($client.clientId | default "") "pulse") }}
+        {{- $pulseSeen = true }}
+        {{- $candidates := concat ($client.webOrigins | default list) ($client.redirectUris | default list) }}
+        {{- range $cand := $candidates }}
+        {{- if and (not $pulseUrl) (kindIs "string" $cand) (hasPrefix "https://" $cand) }}
+        {{- $pulseUrl = regexFind "^https://[^/*?#]+" $cand }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- if $pulseUrl }}
+        {{- $pulseEnabled = true }}
+        {{- else if not $pulseSeen }}
+        {{- $pulseEnabled = false }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- if eq ($pulseEnabled | toString) "false" }}
+        pulseEnabled: false
+        {{- else if $pulseUrl }}
+        pulseUrl: {{ $pulseUrl | quote }}
+        pulseEnabled: true
+        {{- end }}
+        {{- $gw := index $gwTenants .slug | default dict }}
+        {{- with ($gw.personas | default list) }}
+        personas:
+        {{- range . }}
+          - {{ . | quote }}
+        {{- end }}
+        {{- end }}
+    {{- end }}
+{{- end }}
+{{- if and .Values.controlApi.enabled .Values.controlApi.db.sslCa }}
+---
+# Database CA bundle (public certificates, plan unit A5): DB_SSL_CA for the Control API pool.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: control-api-db-ca
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+data:
+  ca.crt: |
+    {{- .Values.controlApi.db.sslCa | nindent 4 }}
+{{- end }}

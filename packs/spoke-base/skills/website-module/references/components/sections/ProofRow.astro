@@ -1,0 +1,22 @@
+---
+// Approved figures only. Delete the section when the numbers are not approved claims.
+import './sections.css';
+
+const { id, heading, items = [] } = Astro.props;
+---
+
+{items.length > 0 && (
+  <section class="ax-section ax-band--white" id={id}>
+    <div class="ax-wrap">
+      {heading && <h2 class="ax-h2">{heading}</h2>}
+      <div class="ax-proof__grid">
+        {items.map((item) => (
+          <div>
+            <p class="ax-proof__value">{item.value}</p>
+            <p class="ax-proof__label">{item.label}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+)}

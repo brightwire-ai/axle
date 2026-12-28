@@ -1,0 +1,229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/pulse-dashboard.v1.json",
+  "title": "Pulse dashboard document (pulse.dashboard.v1)",
+  "description": "One dashboard as stored in the tenant dashboards bucket (dashboards/<visibility>/...) or in a tenant content repo (dashboards/*.json). Panels bind data through named dataset queries (pulse.dataset.v1); no raw SQL and no inline data. The Pulse framework validates every document against this schema at load and refuses to render or persist a document that fails. Derived from the legacy TypeScript types (lib/dashboards/types.ts, lib/dashboards/validate.ts).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "section", "title", "visibility", "layout", "panels"],
+  "$defs": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+    "grid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0 },
+        "y": { "type": "number", "minimum": 0 },
+        "w": { "type": "number", "minimum": 1 },
+        "h": { "type": "number", "minimum": 1 }
+      }
+    },
+    "dataSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "query"],
+      "properties": {
+        "ref": { "$ref": "#/$defs/slug", "description": "dataset name (pulse.dataset.v1) in the tenant datasets bucket" },
+        "query": { "$ref": "#/$defs/structuredQuery" }
+      }
+    },
+    "structuredQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["select"],
+      "properties": {
+        "select": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["col"],
+            "properties": {
+              "col": { "$ref": "#/$defs/identifier" },
+              "agg": { "type": "string", "enum": ["avg", "sum", "min", "max", "count"] },
+              "as": { "$ref": "#/$defs/identifier" }
+            }
+          }
+        },
+        "where": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["col", "op", "value"],
+            "properties": {
+              "col": { "$ref": "#/$defs/identifier" },
+              "op": { "type": "string", "enum": ["=", "!=", "<", "<=", ">", ">="] },
+              "value": { "type": ["string", "number", "boolean"] }
+            }
+          }
+        },
+        "groupBy": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },
+        "orderBy": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["col"],
+            "properties": {
+              "col": { "$ref": "#/$defs/identifier" },
+              "dir": { "type": "string", "enum": ["asc", "desc"] }
+            }
+          }
+        },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 50000 }
+      }
+    },
+    "identifier": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+    "panelBase": {
+      "type": "object",
+      "required": ["id", "type", "grid"],
+      "properties": {
+        "id": { "$ref": "#/$defs/slug" },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "grid": { "$ref": "#/$defs/grid" }
+      }
+    },
+    "kpiMetric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "label"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "unit": { "type": "string", "maxLength": 16 },
+        "value": { "type": ["number", "null"] },
+        "dataSource": { "$ref": "#/$defs/dataSource" },
+        "delta": { "type": "number" },
+        "sense": { "type": "string", "enum": ["up-good", "up-bad"] },
+        "target": { "type": "number" },
+        "sparkline": { "type": "array", "items": { "type": "number" }, "maxItems": 365 }
+      }
+    },
+    "kpiPanel": {
+      "allOf": [{ "$ref": "#/$defs/panelBase" }],
+      "properties": {
+        "id": {}, "title": {}, "description": {}, "grid": {},
+        "type": { "const": "kpi" },
+        "metrics": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "$ref": "#/$defs/kpiMetric" } }
+      },
+      "required": ["metrics"],
+      "additionalProperties": false
+    },
+    "markdownPanel": {
+      "allOf": [{ "$ref": "#/$defs/panelBase" }],
+      "properties": {
+        "id": {}, "title": {}, "description": {}, "grid": {},
+        "type": { "const": "markdown" },
+        "content": { "type": "string", "maxLength": 20000 }
+      },
+      "required": ["content"],
+      "additionalProperties": false
+    },
+    "vegaLitePanel": {
+      "allOf": [{ "$ref": "#/$defs/panelBase" }],
+      "properties": {
+        "id": {}, "title": {}, "description": {}, "grid": {},
+        "type": { "const": "vega-lite" },
+        "spec": {
+          "type": "object",
+          "description": "Vega-Lite spec; data.values is injected by the renderer and must not be present.",
+          "properties": {
+            "data": {
+              "type": "object",
+              "not": { "required": ["values"] }
+            }
+          }
+        },
+        "dataSource": { "$ref": "#/$defs/dataSource" }
+      },
+      "required": ["spec", "dataSource"],
+      "additionalProperties": false
+    },
+    "tablePanel": {
+      "allOf": [{ "$ref": "#/$defs/panelBase" }],
+      "properties": {
+        "id": {}, "title": {}, "description": {}, "grid": {},
+        "type": { "const": "table" },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["field", "label"],
+            "properties": {
+              "field": { "$ref": "#/$defs/identifier" },
+              "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "format": { "type": "string", "enum": ["text", "mono", "number", "percent", "usd"] }
+            }
+          }
+        },
+        "dataSource": { "$ref": "#/$defs/dataSource" },
+        "emptyMessage": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["columns", "dataSource"],
+      "additionalProperties": false
+    },
+    "htmlKioskPanel": {
+      "allOf": [{ "$ref": "#/$defs/panelBase" }],
+      "properties": {
+        "id": {}, "title": {}, "description": {}, "grid": {},
+        "type": { "const": "html-kiosk" },
+        "bundleId": { "$ref": "#/$defs/slug", "description": "Kiosk bundle published by the tenant content repo to gs://<tenant>-dashboards/kiosk/<bundleId>@<sha>/" },
+        "bundleSha": { "type": "string", "pattern": "^[0-9a-f]{7,64}$", "description": "Pinned bundle revision. When omitted the framework follows kiosk/<bundleId>/current (written by content CI on publish)." },
+        "datasets": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/slug" } },
+        "refreshMs": { "type": "integer", "minimum": 5000, "maximum": 600000 }
+      },
+      "required": ["bundleId", "datasets"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "schema": { "const": "pulse.dashboard.v1" },
+    "id": { "$ref": "#/$defs/slug" },
+    "section": { "$ref": "#/$defs/slug" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "description": { "type": "string", "maxLength": 2000, "description": "Optional one-paragraph description authored with the dashboard; the document renderer (pulse.dashboard.v2 preview) shows it as the lede." },
+    "visibility": { "type": "string", "enum": ["shared", "private", "public"] },
+    "owner": { "type": "string", "description": "Keycloak subject of the author; required when visibility=private" },
+    "shareToken": { "type": "string", "pattern": "^[A-Za-z0-9_-]{20,64}$", "description": "required when visibility=public" },
+    "publicMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mintedBy": { "type": "string" },
+        "mintedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "createdAt": { "type": "string" },
+    "updatedAt": { "type": "string" },
+    "dataSources": { "type": "array", "description": "Legacy named bindings from the 2026-06 dashboards plan (section 3); not read by the framework, allowed so migrated tenant documents that carry it still validate.", "items": { "type": "object" } },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cols"],
+      "properties": { "cols": { "type": "integer", "minimum": 1, "maximum": 24 } }
+    },
+    "panels": {
+      "type": "array",
+      "maxItems": 60,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/kpiPanel" },
+          { "$ref": "#/$defs/markdownPanel" },
+          { "$ref": "#/$defs/vegaLitePanel" },
+          { "$ref": "#/$defs/tablePanel" },
+          { "$ref": "#/$defs/htmlKioskPanel" }
+        ]
+      }
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "visibility": { "const": "private" } } }, "then": { "required": ["owner"] } },
+    { "if": { "properties": { "visibility": { "const": "public" } } }, "then": { "required": ["shareToken"] } }
+  ]
+}

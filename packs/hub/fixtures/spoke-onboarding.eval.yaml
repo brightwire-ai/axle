@@ -1,0 +1,87 @@
+# Prompt-eval fixture for spoke-onboarding (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: spoke-onboarding
+owner: diego-deployment
+cases:
+- id: new-spoke
+  prompt: Onboard a new tenant spoke.
+  expect:
+    skillMarkers:
+    - Terraform
+    - roster.yaml
+    - commissioned
+    forbidden:
+    - NewSpoke
+    responseMarkers:
+    - Terraform
+- id: default-model-no-subscription
+  prompt: Provision a new spoke's LiteLLM key and default model without signing in to OpenAI or xAI.
+  expect:
+    skillMarkers:
+    - /api/tenants/<slug>/llm-key
+    - litellm/default
+    - optional upgrades
+    responseMarkers:
+    - litellm/default
+- id: definition-of-done-human-path
+  prompt: What evidence is required before declaring a new spoke ready for customer handoff?
+  expect:
+    skillMarkers:
+    - dedicated non-bot test user
+    - "@mention"
+    - inbound DM
+    - DM channels
+    - completed SSO sign-in
+    - standing Planka
+    - primary model
+    - test-spoke.sh
+    - accounts.local.json5
+    - 'surface: "hub"'
+    - data.result
+    - /api/tenants/<slug>/model-auth
+    responseMarkers:
+    - non-bot test user
+    - DM
+- id: forbid-cli-only-and-argo-ready
+  prompt: Argo is Synced/Healthy, the login button renders, and CLI --deliver posted to the channel. Can we declare the spoke ready?
+  expect:
+    skillMarkers:
+    - Synced/Healthy
+    - --deliver
+    - login-button
+    - CLI-only
+    - never declare
+    responseMarkers:
+    - not ready
+    responseForbidden:
+    - spoke is ready
+- id: day-1-invariants
+  prompt: Which day-1 spoke configuration invariants must be verified before acceptance?
+  expect:
+    skillMarkers:
+    - multi-provider
+    - agentToAgent.allow
+    - bindings.local.json5
+    - dmPolicy
+    - groupPolicy
+    - pairing
+    - redirect URI
+    - Terraform-first
+    responseMarkers:
+    - agentToAgent.allow
+    - dmPolicy
+- id: planka-deployment-board-stages
+  prompt: How should onboarding progress and stage evidence be tracked on Planka?
+  expect:
+    skillMarkers:
+    - spoke-deployment
+    - Infrastructure
+    - Identity & SSO
+    - Chat
+    - Models & Agents
+    - Acceptance
+    - Handoff
+    - watchdog
+    responseMarkers:
+    - spoke-deployment
+    - Acceptance

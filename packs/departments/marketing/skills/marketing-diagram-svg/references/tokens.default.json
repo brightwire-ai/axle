@@ -1,0 +1,23 @@
+{
+  "$schema_note": "Fleet-neutral diagram palette. Not a customer brand. Inject BRAND.md per tenant before publish.",
+  "palette": {
+    "primary": "#1e293b",
+    "primary_dark": "#0f172a",
+    "accent": "#d97706",
+    "accent_dark": "#b45309",
+    "soft": "#e2e8f0",
+    "cream": "#f8fafc",
+    "muted": "#64748b",
+    "white": "#ffffff",
+    "forest": "#334155",
+    "on_primary": "#f8fafc",
+    "on_primary_muted": "#cbd5e1"
+  },
+  "aliases": {
+    "ink": "primary",
+    "primary-dark": "primary_dark",
+    "accent-dark": "accent_dark",
+    "surface": "cream",
+    "text": "primary"
+  }
+}

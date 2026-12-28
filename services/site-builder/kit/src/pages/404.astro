@@ -1,0 +1,22 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Button from '../components/Button.astro';
+---
+<BaseLayout title="Page not found" description="The page you are looking for does not exist." canonicalPath="/404" noindex={true}>
+  <div class="nf">
+    <div class="nf__inner">
+      <p class="nf__code">404</p>
+      <h1 class="nf__title">This page does not exist</h1>
+      <p class="nf__sub">The link may be broken or the page may have moved.</p>
+      <div class="nf__actions"><Button variant="primary" href="/">Back to home</Button><Button variant="ghost" href="/blog/">Read the blog</Button></div>
+    </div>
+  </div>
+</BaseLayout>
+<style>
+  .nf { min-height: 60vh; display: flex; align-items: center; justify-content: center; background: var(--gradient-hero); color: var(--brand-white); padding: var(--space-3xl) var(--space-md); }
+  .nf__inner { max-width: 560px; text-align: center; }
+  .nf__code { font-size: clamp(4rem, 12vw, 7rem); font-weight: var(--fw-extrabold); color: var(--brand-accent); line-height: 1; margin: 0 0 var(--space-sm); }
+  .nf__title { font-size: var(--text-h2); color: var(--brand-white); margin: 0 0 var(--space-md); }
+  .nf__sub { color: var(--brand-on-dark); margin: 0 0 var(--space-xl); }
+  .nf__actions { display: flex; gap: var(--space-sm); justify-content: center; flex-wrap: wrap; }
+</style>

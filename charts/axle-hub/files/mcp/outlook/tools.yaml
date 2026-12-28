@@ -1,0 +1,86 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/outlook/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: outlook
+spec:
+  description: Outlook calendar and free/busy, mail read (tenant opt-in), drafts and policy-gated mail send through Microsoft Graph, per tenant Entra application.
+  port: 8080
+  # Tenant credentials: Secret Manager int--outlook--<slug>--<KEY>, mounted only
+  # into this server (never a spoke). One Entra application per tenant with
+  # admin consent (PRD 15).
+  credentials:
+    secretPattern: int--outlook--<slug>--<KEY>
+    keys:
+      - TENANT_ID
+      - CLIENT_ID
+      - CLIENT_SECRET
+  egress:
+    - description: Entra ID token endpoint and Microsoft Graph (platform internet:443 baseline).
+      hosts:
+        - login.microsoftonline.com
+        - graph.microsoft.com
+  defaults:
+    rateLimitPerMinute: 120
+  # effects (optional, per tool): the arguments that carry who or what the tool reaches, read by the
+  # governed gateway's argument guards (services/governed-gateway/README.md "Argument guards"):
+  # recipients / principals (addresses or UPNs), from (sending mailbox), sharingScope. A tool that
+  # reaches people must declare them, or no guard can see it.
+  tools:
+    - name: outlook_whoami
+      tier: read
+    - name: outlook_resolve_user
+      tier: read
+    - name: outlook_list_calendars
+      tier: read
+    - name: outlook_calendar_view
+      tier: read
+    - name: outlook_get_event
+      tier: read
+    - name: outlook_get_schedule
+      tier: read
+    # Mail read (Graph Mail.Read): also gated per tenant by the hub tenant policy
+    # mailRead (mcp.servers.outlook.tenantPolicy.<slug>, default off).
+    - name: outlook_list_mailboxes
+      tier: read
+    - name: outlook_list_messages
+      tier: read
+    - name: outlook_get_message
+      tier: read
+    - name: outlook_search_messages
+      tier: read
+    - name: outlook_list_attachments
+      tier: read
+    - name: outlook_get_attachment
+      tier: read
+    - name: outlook_save_attachment_to_sharepoint
+      tier: write
+    - name: outlook_create_event
+      tier: write
+      effects:
+        recipients: [attendees]
+    - name: outlook_update_event
+      tier: write
+      effects:
+        # New attendees only: Graph also sends the update to the attendees already on the event,
+        # which no argument shows, so a guard cannot keep this tool internal (deny it by name).
+        recipients: [attendees]
+    - name: outlook_send_mail
+      tier: write
+      effects:
+        recipients: [to, cc, bcc]
+        from: from
+    # Draft in the user's mailbox (Graph Mail.ReadWrite); never sent by this server.
+    # Optional tenant policy draftMailboxes narrows which plain addresses may hold drafts.
+    # It never enables drafts and never sends.
+    - name: outlook_create_draft
+      tier: write
+    # Edit an unsent draft (isDraft checked first; Graph Mail.ReadWrite); never sent by this server.
+    # The same draftMailboxes list applies (refused before any token or Graph call).
+    - name: outlook_update_draft
+      tier: write
+    - name: outlook_cancel_event
+      tier: destructive

@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brightwire-ai/axle/docs/routines/schema/hub-admin-routine.v1.json",
+  "title": "hub-admin-routine.v1",
+  "description": "Front matter of a hub-admin routine in docs/routines/hub-admin/. The routine body is the instruction; the Control API assistant scheduler reads only this front matter. Values that start with policy. are resolved from the hub's policies/hub-admin.yaml at run time.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "version", "schema", "trigger", "required_mcp_tools", "harness_execution", "escalation"],
+  "properties": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$" },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+    "schema": { "const": "hub-admin-routine.v1" },
+    "trigger": { "enum": ["cron", "webhook", "event"] },
+    "schedule": {
+      "type": "string",
+      "description": "A five-field cron string, or a policy.<key> reference the scheduler resolves (policy.hours.day_start becomes a daily slot).",
+      "anyOf": [
+        { "pattern": "^policy\\.[a-z_]+(\\.[a-z_-]+)*$" },
+        { "pattern": "^\\S+ \\S+ \\S+ \\S+ \\S+$" }
+      ]
+    },
+    "timezone": {
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^policy\\.[a-z_]+(\\.[a-z_-]+)*$" },
+        { "pattern": "^[A-Za-z]+(/[A-Za-z0-9_+-]+)+$" },
+        { "const": "UTC" }
+      ]
+    },
+    "schedule_human": { "type": "string", "minLength": 1 },
+    "event": { "type": "string", "minLength": 1, "description": "trigger: event only. The Control API event that enqueues the routine." },
+    "inputs": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] } },
+    "required_mcp_tools": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]+$" }
+    },
+    "required_token_scope": { "type": "string" },
+    "cheap_precheck": { "type": "string" },
+    "caps": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "usd_per_run": { "type": "number", "exclusiveMinimum": 0 },
+        "usd_per_day": { "type": "number", "exclusiveMinimum": 0 },
+        "minutes": { "type": "integer", "minimum": 1, "maximum": 120 }
+      }
+    },
+    "report": {
+      "const": "hub-card-report.v1",
+      "description": "Optional, additive. The shape of any ## REPORT the run writes on a card: one paragraph, ### Done, ### Verified, ### Learned, ### Next, RESULT: (docs/skills/hub-admin/README.md, PRD hub-admin-kit section 6.11.1). The scheduler ignores it."
+    },
+    "harness_execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["forbidden"],
+      "properties": {
+        "preferred": { "type": "array", "items": { "type": "string" } },
+        "forbidden": {
+          "type": "array",
+          "contains": { "const": "hub-openclaw-gateway" },
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "escalation": {
+      "type": "object",
+      "required": ["report_channel"],
+      "additionalProperties": { "type": "string" },
+      "properties": {
+        "report_channel": { "type": "string" }
+      }
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "trigger": { "const": "cron" } } }, "then": { "required": ["schedule", "timezone"] } },
+    { "if": { "properties": { "trigger": { "const": "event" } } }, "then": { "required": ["event"] } },
+    { "if": { "properties": { "trigger": { "const": "webhook" } } }, "then": { "not": { "required": ["schedule"] } } }
+  ]
+}

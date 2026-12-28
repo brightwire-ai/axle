@@ -1,0 +1,12 @@
+{{- if and .Values.keycloak.enabled .Values.keycloak.healthCheckPolicy.enabled }}
+{{- $k := .Values.keycloak }}
+{{- $h := $k.healthCheckPolicy }}
+{{- with include "axle.edge.healthCheckPolicy" (dict "root" . "name" "keycloak" "namespace" .Values.platform.namespace "service" $k.service.name
+  "port" $k.managementContainerPort "path" $h.requestPath "apiVersion" $h.apiVersion
+  "labels" (printf "%s\naxle.dev/component: %s" (include "axle-hub.labels" .) "keycloak")
+  "checkIntervalSec" $h.checkIntervalSec "timeoutSec" $h.timeoutSec "healthyThreshold" $h.healthyThreshold "unhealthyThreshold" $h.unhealthyThreshold) }}
+# GKE Gateway health check for the Keycloak backend Service: probe the
+# management port's readiness endpoint instead of `/` on the serving port.
+{{ . }}
+{{- end }}
+{{- end }}

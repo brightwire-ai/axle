@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720"
+     role="img" aria-label="Minimal hub-spoke example using tokenized kit v0">
+  <defs>
+    <style type="text/css"><![CDATA[
+      :root, svg {
+        --brand-primary: #1e293b;
+        --brand-primary-dark: #0f172a;
+        --brand-accent: #d97706;
+        --brand-soft: #e2e8f0;
+        --brand-cream: #f8fafc;
+        --brand-muted: #64748b;
+        --brand-white: #ffffff;
+        --brand-on-primary: #f8fafc;
+        --brand-on-primary-muted: #cbd5e1;
+      }
+    ]]></style>
+    <marker id="kit-marker-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="var(--brand-primary, #1e293b)"/>
+    </marker>
+    <symbol id="kit-hub-disc" viewBox="0 0 200 200">
+      <circle cx="100" cy="100" r="92" fill="var(--brand-primary, #1e293b)"/>
+      <circle cx="100" cy="100" r="78" fill="none" stroke="var(--brand-accent, #d97706)" stroke-width="3"/>
+      <circle cx="100" cy="100" r="54" fill="var(--brand-primary-dark, #0f172a)"/>
+    </symbol>
+    <symbol id="kit-spoke-card" viewBox="0 0 200 120">
+      <rect x="4" y="4" width="192" height="112" rx="14" fill="var(--brand-white, #ffffff)" stroke="var(--brand-primary, #1e293b)" stroke-width="2.5"/>
+      <rect x="4" y="4" width="192" height="28" rx="14" fill="var(--brand-soft, #e2e8f0)"/>
+    </symbol>
+    <symbol id="kit-boundary" viewBox="0 0 1104 540">
+      <rect x="1" y="1" width="1102" height="538" rx="18" fill="none" stroke="var(--brand-primary, #1e293b)" stroke-width="2" stroke-dasharray="8 6" opacity=".45"/>
+    </symbol>
+    <symbol id="kit-annotation-slot" viewBox="0 0 140 28">
+      <rect x="1" y="1" width="138" height="26" rx="8" fill="none" stroke="var(--brand-muted, #64748b)" stroke-width="1.25" stroke-dasharray="4 4" opacity=".55"/>
+    </symbol>
+  </defs>
+
+  <rect width="1280" height="720" fill="var(--brand-cream, #f8fafc)"/>
+
+  <g id="boundary-tenant">
+    <use href="#kit-boundary" x="88" y="108" width="1104" height="540"/>
+    <text x="110" y="140" font-family="Manrope, Segoe UI, sans-serif" font-size="12" font-weight="600" fill="var(--brand-muted, #64748b)">Enterprise cloud tenant</text>
+  </g>
+
+  <g id="edges" fill="none" stroke="var(--brand-primary, #1e293b)" stroke-width="2.25" stroke-linejoin="miter">
+    <line id="edge-n" x1="640" y1="260" x2="640" y2="210"/>
+    <line id="edge-w" x1="540" y1="360" x2="400" y2="360"/>
+    <line id="edge-e" x1="740" y1="360" x2="880" y2="360"/>
+    <polyline id="edge-s" points="580,460 580,480 480,480 480,500"/>
+    <polyline id="edge-se" points="700,460 700,480 800,480 800,500"/>
+  </g>
+
+  <g id="node-hub" transform="translate(540 260)">
+    <use href="#kit-hub-disc" width="200" height="200"/>
+    <text x="100" y="96" text-anchor="middle" font-family="Manrope, Segoe UI, sans-serif" font-size="16" font-weight="700" fill="var(--brand-on-primary, #f8fafc)">Governance</text>
+    <text x="100" y="118" text-anchor="middle" font-family="Manrope, Segoe UI, sans-serif" font-size="11" font-weight="500" fill="var(--brand-on-primary-muted, #cbd5e1)">Control plane</text>
+  </g>
+
+  <g id="node-spoke-n" transform="translate(540 120)">
+    <use href="#kit-spoke-card" width="200" height="90"/>
+    <text x="100" y="24" text-anchor="middle" font-family="Manrope, sans-serif" font-size="11" font-weight="700" fill="var(--brand-primary, #1e293b)">SPOKE</text>
+    <text x="100" y="58" text-anchor="middle" font-family="Manrope, sans-serif" font-size="14" font-weight="600" fill="var(--brand-primary, #1e293b)">Plant A</text>
+  </g>
+  <g id="node-spoke-w" transform="translate(200 300)">
+    <use href="#kit-spoke-card" width="200" height="90"/>
+    <text x="100" y="24" text-anchor="middle" font-family="Manrope, sans-serif" font-size="11" font-weight="700" fill="var(--brand-primary, #1e293b)">SPOKE</text>
+    <text x="100" y="58" text-anchor="middle" font-family="Manrope, sans-serif" font-size="14" font-weight="600" fill="var(--brand-primary, #1e293b)">Trading</text>
+  </g>
+  <g id="node-spoke-e" transform="translate(880 300)">
+    <use href="#kit-spoke-card" width="200" height="90"/>
+    <text x="100" y="24" text-anchor="middle" font-family="Manrope, sans-serif" font-size="11" font-weight="700" fill="var(--brand-primary, #1e293b)">SPOKE</text>
+    <text x="100" y="58" text-anchor="middle" font-family="Manrope, sans-serif" font-size="14" font-weight="600" fill="var(--brand-primary, #1e293b)">Grid ops</text>
+  </g>
+  <g id="node-spoke-s" transform="translate(380 500)">
+    <use href="#kit-spoke-card" width="200" height="90"/>
+    <text x="100" y="24" text-anchor="middle" font-family="Manrope, sans-serif" font-size="11" font-weight="700" fill="var(--brand-primary, #1e293b)">SPOKE</text>
+    <text x="100" y="58" text-anchor="middle" font-family="Manrope, sans-serif" font-size="14" font-weight="600" fill="var(--brand-primary, #1e293b)">Plant B</text>
+  </g>
+  <g id="node-spoke-se" transform="translate(700 500)">
+    <use href="#kit-spoke-card" width="200" height="90"/>
+    <text x="100" y="24" text-anchor="middle" font-family="Manrope, sans-serif" font-size="11" font-weight="700" fill="var(--brand-primary, #1e293b)">SPOKE</text>
+    <text x="100" y="58" text-anchor="middle" font-family="Manrope, sans-serif" font-size="14" font-weight="600" fill="var(--brand-primary, #1e293b)">Corp IT</text>
+  </g>
+
+  <g id="anno-skills" transform="translate(100 560)">
+    <use href="#kit-annotation-slot" width="140" height="28"/>
+    <text x="70" y="19" text-anchor="middle" font-family="Manrope, sans-serif" font-size="11" fill="var(--brand-muted, #64748b)">skills · later</text>
+  </g>
+  <g id="anno-mcp" transform="translate(260 560)">
+    <use href="#kit-annotation-slot" width="140" height="28"/>
+    <text x="70" y="19" text-anchor="middle" font-family="Manrope, sans-serif" font-size="11" fill="var(--brand-muted, #64748b)">MCP · later</text>
+  </g>
+  <g id="anno-guardrails" transform="translate(420 560)">
+    <use href="#kit-annotation-slot" width="140" height="28"/>
+    <text x="70" y="19" text-anchor="middle" font-family="Manrope, sans-serif" font-size="11" fill="var(--brand-muted, #64748b)">guardrails · later</text>
+  </g>
+</svg>

@@ -1,0 +1,15 @@
+{
+  "name": "@brightwire/outbound-identity-guard",
+  "version": "0.1.2",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "openclaw": {
+    "extensions": ["./dist/index.js"],
+    "runtimeExtensions": ["./dist/index.js"]
+  }
+}

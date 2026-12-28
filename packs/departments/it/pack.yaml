@@ -1,0 +1,147 @@
+# it department pack (PRD 14, ADR-004; schemas/pack.schema.json). Composes on spoke-base:
+# inherits its skills, groups (office where the profile enables it) and plugins; replaces the
+# default persona with the department team. Persona templates are tenant-neutral: the tenant
+# fills TENANT_NAME, PRINCIPAL, INDUSTRY, BUSINESS_CONTEXT and PRIMARY_CHANNEL through the
+# persona request's identity field or the tenant overlay. Nothing here may name a tenant.
+apiVersion: axle.dev/v1
+kind: AgentPack
+name: it
+# 0.1.3: ms-teams-client 1.0.1 points meeting-transcript lookup at spoke-base teams-meeting-transcripts
+#   (calendar event, join URL, teams_find_online_meeting, then list and get). No allowlist change.
+# 0.1.4: sharepoint-client 2.0.0 (spoke document capabilities, Casey 2026-10-08; mcp-sharepoint 0.10.0): delete goes to
+#   the site recycle bin with an exact confirm_name, Excel workbook tools, internal-only sharing (share_internal,
+#   list_permissions, remove_permission). No allowlist change (sharepoint/* covers the new tools).
+# 0.1.18: hub-ticket. Every persona escalates to the spoke main agent (spoke-base 0.4.63).
+# 0.1.47: sharepoint-client 2.1.0: operating rules for file locks (coauthoring is the default, Teams channel Files
+#   stays coauthoring with no checkout; checkout only where a tenant document-control skill defines authoritative
+#   files; read sharepoint_file_status before a controlled write and never clear another person's checkout; check in
+#   the same turn with a requester-naming comment, then verify unlocked and the version id moved; discard only a
+#   failed write's own checkout; restore only on a person-named version id; closeout lock check reports only; 423
+#   with checked_out false keeps the coauthoring rule). The four lock tools (sharepoint_file_status, checkout,
+#   checkin, discard_checkout) join the tool table. Names no tenant locations.
+#   No allowlist change (sharepoint/* covers the lock tools).
+# 0.1.50: spoke-base mention-skill bake (red/yellow/green + maintainers/@hub-admin-assistant).
+# 0.1.59 (2026-12-26): compatibility.openclaw is >=2026.9.5 <2026.11.0, so the range contains the pinned
+#   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
+# 0.1.60 (2026-12-27): persona AGENTS.md routes sub-agent jobs via a Planka card dispatched by main instead of task sessions_spawn. Bakes spoke-base 0.4.118.
+version: 0.1.60
+description: 'IT department pack: the tenant IT persona with MCP-first DNS (Route 53, Cloudflare) and Microsoft
+  365 collaboration doctrine (SharePoint, Teams). Composes on spoke-base.'
+extends: spoke-base
+inherit:
+  personas: none
+compatibility:
+  openclaw: '>=2026.9.5 <2026.11.0'
+  axleSpokeChart: '>=0.0.0-dev'
+  profiles:
+  - lite
+  - standard
+  - regulated
+channels:
+  supported:
+  - mattermost
+  - msteams
+  required: []
+requiredMcpServers:
+- aws
+- cloudflare
+- sharepoint
+- ms-teams
+modelMatrix:
+  default: litellm/default
+  lanes:
+    plan: litellm/default
+    review: litellm/gemini-2.5-pro
+plugins: []
+skills:
+- name: aws-route53
+  owner: tomas-it
+  description: MCP-first Route 53 DNS doctrine; record changes as tiered tool calls, never provider keys on the
+    pod.
+  verification: fixtures/aws-route53.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: cloudflare-dns
+  owner: tomas-it
+  description: MCP-first Cloudflare DNS doctrine; record changes as tiered tool calls.
+  verification: fixtures/cloudflare-dns.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: ms-teams-client
+  owner: tomas-it
+  description: 'Microsoft Teams through the governed MCP server: posting, threads, conversation ids.'
+  verification: fixtures/ms-teams-client.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: sharepoint-client
+  owner: tomas-it
+  description: 'SharePoint through the governed MCP server: search, read, upload with links for humans.'
+  verification: fixtures/sharepoint-client.eval.yaml
+  origin: seed; KEEP (sanitized)
+personas:
+- id: tomas-it
+  name: Tomas — IT
+  description: Tenant IT estate through MCP servers.
+  role: specialist
+  surface: fronted
+  templates:
+    soul: defaults/personas/tomas-it/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/tomas-it/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/default
+  tools:
+    allow:
+    - sessions_send
+    - sessions_list
+    - message
+    - memory
+    - web_fetch
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    - aws/*
+    - cloudflare/*
+    - sharepoint/*
+    - ms-teams/*
+    - planka/*
+    - planka-tomas-it/*
+    deny:
+    - exec
+    - process
+    - browser
+    - planka_archive_board
+    - planka_delete_card
+    byTier:
+      read: allow
+      write: allow
+      destructive: ask
+      financial: deny
+      identity: ask
+      exec: deny
+overlayDefaults:
+- defaults/agents.local.json5
+files:
+  - path: defaults/agents.local.json5
+    sha256: ced8d73cb71fa3ad8c49505a3e305c00bf236994782b764ae89777bd3bad65cd
+  - path: defaults/personas/AGENTS.md
+    sha256: fb93f4773f57fba92665d45de5ec4a3e0cd72dead2f6c82dbdaabe516f3536b0
+  - path: defaults/personas/tomas-it/IDENTITY.md
+    sha256: 41c6f575170bbfe88ea59872c389cb4ae037ee80075464786cbd2bdcefbbf4ac
+  - path: defaults/personas/tomas-it/SOUL.md
+    sha256: a807b9fa2310e7d80b9162e90a6ea8747821488f78213d7a7f412452e2d28b87
+  - path: skills/aws-route53/SKILL.md
+    sha256: 15ae88643537e974468d079a1f231d5260bcbeb369c04244fa8d243aee35e6c1
+  - path: skills/cloudflare-dns/SKILL.md
+    sha256: 8626497315c25be8a69feb64d088681c60dd77f0562960f0b86e880195771262
+  - path: skills/ms-teams-client/SKILL.md
+    sha256: 37fa118e70d3a45dde3946ce0e9c3515ad28ec3be294d23aef7bfca02e1de895
+  - path: skills/sharepoint-client/SKILL.md
+    sha256: c78d0c3fe4dd019977aabaea399a5ab4a92254016bc97d06f5c546d21352b448

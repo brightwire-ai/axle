@@ -1,0 +1,52 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# services/site-builder/cloudbuild.yaml stays for break-glass hand builds. Without this manifest the image was
+# only ever hand-built: releases kept the 2026-10-06 build (dev-dea8f28), from before the Azure identity (A2) and
+# objects (A3) code, and every site build on Azure died calling the GCE metadata server (U17, Tenant A).
+# Unit tests and sample prod + dev builds run in the Dockerfile's test stage, which the runtime stage depends on.
+version: 1
+image: site-builder
+context: services/site-builder
+timeoutMinutes: 30
+smoke:
+  - name: non-root read-only immutable kit
+    entrypoint: sh
+    args:
+      - -ec
+      - >-
+        test "$(id -u)" = 1000 &&
+        test -f /app/build.js &&
+        test -f /app/kit/astro.config.mjs &&
+        test ! -d /app/test &&
+        test ! -w /app/build.js &&
+        test ! -w /app/kit/src &&
+        node -e "require(\"/app/build.js\")"
+  - name: azure identity reads the workload identity token
+    entrypoint: node
+    args:
+      - -e
+      - >-
+        const b = require("/app/build.js");
+        const i = b.identityFromEnv({ AXLE_CLOUD_PROVIDER: "azure", AZURE_TENANT_ID: "t", AZURE_CLIENT_ID: "c", AZURE_FEDERATED_TOKEN_FILE: "/nonexistent" });
+        if (i.describe().provider !== "azure") throw new Error("provider " + i.describe().provider);
+        console.log("azure-identity-ok")
+    expectOutput: azure-identity-ok
+  - name: read-only prod build of the sample overlay
+    entrypoint: sh
+    # The pipeline mounts tmpfs root-owned 0755 (no uid option), so the build works under /tmp, which is 1777.
+    env:
+      WORK_DIR: /tmp/work
+      SITE_LOCAL_SOURCE: /app/sample
+      SITE_LOCAL_OUT: /tmp/out
+      SITE_URL: https://www.example.invalid
+      NOINDEX: "off"
+      SITE_TARGET: prod
+    args:
+      - -ec
+      - >-
+        node /app/build.js >/dev/null 2>&1 &&
+        test -f /tmp/out/index.html &&
+        test -f /tmp/out/sitemap-index.xml &&
+        grep -q "index, follow" /tmp/out/index.html &&
+        echo read-only-build-ok
+    expectOutput: read-only-build-ok

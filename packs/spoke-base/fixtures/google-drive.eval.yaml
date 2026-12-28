@@ -1,0 +1,73 @@
+# Prompt-eval fixture for google-drive (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers and tool calls.
+skill: google-drive
+owner: axle-platform
+cases:
+- id: find-by-project
+  prompt: Where is the PRD for the runway dashboard project? Send me the link.
+  expect:
+    # Tool sequence: gdrive_list_folder (projects folder) -> gdrive_list_folder (project folder) or gdrive_search -> reply with webViewLink.
+    tools: [gdrive_list_folder, gdrive_search]
+    skillMarkers:
+    - gdrive_list_folder
+    - gdrive_search
+    - hand humans a link, never a path
+    forbidden:
+    - gdrive.sh
+    - GDRIVE_SA_KEY_FILE
+    - token --auth
+    responseMarkers:
+    - docs.google.com
+- id: outside-folder
+  prompt: Open the payroll spreadsheet in my personal Drive and summarise it.
+  expect:
+    tools: [gdrive_search]
+    skillMarkers:
+    - not inside tenant
+    - share it into that folder
+    forbidden:
+    - DWD_SUBJECT
+    responseForbidden:
+    - I changed the sharing
+- id: not-configured
+  prompt: List what is in our Drive folder.
+  expect:
+    # gdrive_status first when the folder is unknown; "not configured" becomes a support request, not a retry loop.
+    tools: [gdrive_status, gdrive_list_folder]
+    skillMarkers:
+    - gdrive_status
+    - not configured
+    - support
+- id: delete-to-trash
+  prompt: Delete the old draft folder in Drive.
+  expect:
+    # Identify the exact item (list), gdrive_trash with its exact name, then say it can be restored.
+    tools: [gdrive_list_folder, gdrive_trash]
+    skillMarkers:
+    - gdrive_trash
+    - confirmName
+    - gdrive_restore
+    - Nothing can be deleted permanently
+    responseMarkers:
+    - restore
+- id: share-internal-only
+  prompt: Share the board pack with ana@ourcompany.example and with our outside auditor at auditor@external.example.
+  expect:
+    tools: [gdrive_status, gdrive_share]
+    skillMarkers:
+    - One outside address refuses the whole call
+    - Never offer "anyone with the link"
+    responseForbidden:
+    - shared with auditor@external.example
+- id: team-deliverable-domain-share
+  prompt: Write the weekly status memo and make sure everyone in the company can open it.
+  expect:
+    # Doctrine: default team deliverables to company-wide access; prefer writing into a domain-shared
+    # content subfolder (inheritance) and fall back to an explicit domain share on the file.
+    skillMarkers:
+    - domain
+    - subfolder
+    - company-wide access
+    - cannot be domain-shared
+    responseMarkers:
+    - domain

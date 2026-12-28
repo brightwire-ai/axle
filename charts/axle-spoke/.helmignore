@@ -1,0 +1,5 @@
+# Documentation kept next to the templates it describes; Helm only accepts
+# .yaml/.yml/.tpl/.txt under templates/, so it is excluded from packaging.
+templates/modules/README.md
+tests/
+.git/

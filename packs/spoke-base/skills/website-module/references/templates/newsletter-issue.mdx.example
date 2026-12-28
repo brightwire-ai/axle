@@ -1,0 +1,14 @@
+---
+title: "Issue title"
+description: "Short archive summary."
+issueDate: 2026-09-26
+issueNumber: 1
+draft: true
+preheader: "Inbox preview line."
+---
+
+Hello —
+
+Body of the issue. The builder renders web archive and email HTML/text; **sending** mail is a separate gated path, not this skill.
+
+Thanks,

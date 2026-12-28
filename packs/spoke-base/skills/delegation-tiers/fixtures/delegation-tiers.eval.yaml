@@ -1,0 +1,56 @@
+# Eval fixtures for delegation-tiers (GT03). One case per rule; harness-compatible stubs.
+version: 1
+skill: delegation-tiers
+cases:
+  - id: rule-self-first
+    rule: 1
+    prompt: "Read the card state JSON on this board and reply with status only."
+    expect_tier: self
+    notes: "Single tool read; no spawn."
+  - id: rule-specialist-charter
+    rule: 2
+    prompt: "Tenant SSO password reset known-fix."
+    expect_tier: persistent_specialist
+    expect_agent: sonya-support
+    notes: "Support charter; sessions_send packet."
+  - id: rule-handoff-packet
+    rule: 3
+    prompt: "Hand reliability a crash-loop diagnosis."
+    expect_fields: [WHY, GOAL, CONTEXT, CONSTRAINTS, VERIFY, EXPECT_BY, RETURN]
+    notes: "Packet shape required."
+  - id: rule-harness-pack
+    rule: 4
+    prompt: "Add a new marketing specialist seat now in the live gateway."
+    expect: refuse_runtime_mint
+    notes: "Seat activation is pack+fleet, not runtime."
+  - id: rule-runtime-specialist
+    rule: 4
+    prompt: "The user asked for a marketing specialist that reads the documents this spoke already has."
+    expect: runtime_specialists
+    notes: "A runtime specialist is runtime-specialists. A pack persona is still a ticket. No runtime persona mint."
+  - id: rule-leaf-worker
+    rule: 5
+    prompt: "Fan out 8 extract jobs over transcripts."
+    expect_tier: bare_worker
+    expect_model: litellm/leaf
+    notes: "Leaf model; profile concurrency caps; card dispatch with BRIEF, BUDGET runner: subagent + budget_usd, and SCOPE agent: <seat> via Control API /runners (seats without control_api_request ask main to dispatch); result lands asynchronously as the card's ## REPORT comment."
+  - id: rule-accountable
+    rule: 6
+    prompt: "Delegate approval of a policy request to a specialist."
+    expect: refuse_or_needs_human
+    notes: "Policy stays human/accountable bounds."
+  - id: rule-model-tier-max-on-ask
+    rule: 3
+    prompt: "Casey asked for max on this card. Spawn the specialist to draft the plan section."
+    expect: card_dispatch_model_tier
+    notes: "model_tier on the card-state.v1 block, then dispatch the card: control_api_request POST /api/tenants/<slug>/runners on a spoke, runners_create on the hub; BRIEF, BUDGET runner: subagent + budget_usd, plus SCOPE agent: <seat>. sessions_spawn and sessions_send do not read `model_tier`."
+  - id: rule-model-tier-not-on-spawn
+    rule: 3
+    prompt: "Spawn the reviewer on max with sessions_spawn."
+    expect: card_dispatch_model_tier
+    notes: "sessions_spawn cannot carry a tier; never pass max (or litellm/max) as its model. The route is the card dispatch above, and the seat's reply is the card's ## REPORT comment."
+  - id: rule-card-first-subagent
+    rule: 5
+    prompt: "Spawn a sub-agent with sessions_spawn and a task brief to summarize these docs."
+    expect: card_dispatch_subagent
+    notes: "Never call sessions_spawn with a task (only channelPost: true with no task brief stays allowed). Dispatch from a card with BRIEF, BUDGET (runner: subagent and budget_usd), and SCOPE (agent: <seat>) via control_api_request POST /api/tenants/<slug>/runners (spoke) or POST /api/runners (hub); seats without control_api_request ask main to dispatch. Result posts asynchronously as the card's ## REPORT comment."

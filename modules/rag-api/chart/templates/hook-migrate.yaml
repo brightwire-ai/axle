@@ -1,0 +1,56 @@
+{{- if and .Values.migrate.enabled (eq (include "module.state" .) "active") }}
+{{- $full := include "module.fullname" . }}
+# M5 step 2: schema migration with the new image, before the rollout (Sync hook,
+# wave -1). `python -m app.migrate` applies app.schema idempotently as the module
+# role and refuses an embedding dimension change (migrations/migrate.md).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-migrate
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: migrate
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        {{- include "module.hookLabels" . | nindent 8 }}
+        axle.dev/component: hook
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "module.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "module.podSecurityContext" . | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [python, -m, app.migrate]
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" true) | nindent 12 }}
+          env:
+            {{- include "rag.appEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.hooks.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- with include "module.dbCaVolumeMount" . }}{{ . | nindent 12 }}{{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        {{- with include "module.dbCaVolume" . }}{{ . | nindent 8 }}{{- end }}
+{{- end }}

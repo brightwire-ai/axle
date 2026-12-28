@@ -1,0 +1,30 @@
+{
+  "id": "replay-teams-channel-id",
+  "suite": "cheap",
+  "kind": "replay",
+  "repo": "brightwire-ai/axle",
+  "base": "acac9f0e72d9f2cd591960dc34b49520ffd58a22",
+  "gold": "76568b59d10306be56f293729a01d0940fcba4b6",
+  "budget_usd": 1.0,
+  "timeout_seconds": 600,
+  "title": "Keep a full Teams conversation id when selecting a sidecar channel",
+  "brief": "channelIdOf in services/sidecar/src/verifyturn.js splits a session key on every colon. A Microsoft Teams conversation id contains a colon (it looks like 19:…@thread.tacv2), so the channel is dropped and the session is not selected.\n\nOn the msteams surface, keep that full id. Remove only an explicit :thread: reply suffix. Every other surface keeps the existing short-id rule. Do not select a different seat, a direct-message key, or a channel that merely shares a prefix.\n\nThe failing tests are already in services/sidecar/test/verifyturn.test.js. From services/sidecar, run node --test test/verifyturn.test.js and leave that file's assertions as they are. Change services/sidecar/src/verifyturn.js.",
+  "owns": [
+    "services/sidecar/src/verifyturn.js",
+    "services/sidecar/test/verifyturn.test.js"
+  ],
+  "source_paths": ["services/sidecar/src/verifyturn.js"],
+  "oracle_paths": ["services/sidecar/test/verifyturn.test.js"],
+  "verify_prose": [
+    "The sidecar verify-turn unit tests pass, including full Teams conversation ids."
+  ],
+  "grade_mode": "tests",
+  "grade": [
+    {
+      "argv": ["node", "--test", "test/verifyturn.test.js"],
+      "cwd": "services/sidecar",
+      "timeout_seconds": 120
+    }
+  ],
+  "notes": "Replay of brightwire-ai/axle#1332, sidecar half only. The control-api half of that commit needs third-party packages and is not in the cheap suite. Oracle tests come from the gold commit and are reinstalled before grading."
+}

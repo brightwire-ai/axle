@@ -1,0 +1,51 @@
+# Delegated approval bounds (PRD 12.1 approvals, 14.1). What the hub agents (Control API hub token without a human
+# approver record) may approve on their own; anything outside goes `needs-human` and a hub admin approves with
+# `approver: {kind: human, identity, ticket}`. Read by the Control API from this file on `main` (cached 60 s).
+delegation:
+  # Request kinds hub agents may approve alone. `policy` and `site-publish` are never delegated; the Control API
+  # refuses them here even if listed.
+  agentApprovable:
+    - budget
+    - persona
+    - module-optin
+    - integration
+    # Adopt a release-catalog pack digest on the roster canary only (targets below).
+    - pack-pin
+    - seat-activation
+  budget:
+    # Against the current spokes/<slug>/values.yaml budgets.monthlyUsd; decreases always pass.
+    maxIncreasePercent: 25
+    maxMonthlyUsd: 500
+  persona:
+    withinPackLimit: true
+  module-optin:
+    modules:
+      - planka
+      - twenty
+  pack-pin:
+    # `canary` = roster.yaml canary (ADR-007). Anything else (spoke:<slug>) goes needs-human.
+    targets:
+      - canary
+  integration:
+    # tool-grant (TG01): a hub agent may approve it only when the MCP is already connected. The Control API opens the
+    # pull requests below and labels each `tool-grant`; they merge as class a only when the diff matches
+    # policies/merge-classes.yaml. The label alone is not approval.
+    alreadyConnectedHubMcp: true
+    tool-grant:
+      label: tool-grant
+      # >>> axle-generated: pulls
+      # <<< axle-generated: pulls
+      # Still a human decision. A diff of one of these is not class a.
+      needsHuman:
+        - new MCP server or build
+        - adding a tenant to an MCP
+        - gateway or network changes
+        - new secrets
+        - deny removals
+        - write or destructive tiers
+        - any diff that mixes in anything else
+  seat-activation:
+    departments: [marketing, sales, delivery, it, legal, finance, leadership]
+    maxPersonasPerRequest: 5
+    targets:
+      - canary

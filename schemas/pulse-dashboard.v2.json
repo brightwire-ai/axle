@@ -1,0 +1,333 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/pulse-dashboard.v2.json",
+  "title": "Pulse dashboard document (pulse.dashboard.v2)",
+  "description": "A dashboard as a document: header (eyebrow, title, summary, as-of), then blocks in reading order (sections, prose, KPI bands, charts, tables, columns, callouts, sandboxed embeds). Rendered to HTML on the server by the Pulse framework from rows resolved through pulse.dataset.v1 structured queries; no raw SQL, no inline data, no markup in content. Stored at the same bucket paths as v1 documents (dashboards/<visibility>/...) or in a tenant content repo (dashboards/*.json). The framework validates every document against this schema at load and before persist.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "section", "title", "visibility", "blocks"],
+  "$defs": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+    "identifier": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+    "inlineText": { "type": "string", "maxLength": 2000 },
+    "markdown": { "type": "string", "maxLength": 20000 },
+    "format": { "type": "string", "enum": ["text", "integer", "number", "compact", "usd", "percent", "ratio", "date", "datetime"] },
+    "dataSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "query"],
+      "properties": {
+        "ref": { "$ref": "#/$defs/slug" },
+        "query": { "$ref": "#/$defs/structuredQuery" }
+      }
+    },
+    "structuredQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["select"],
+      "properties": {
+        "select": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["col"],
+            "properties": {
+              "col": { "type": "string", "pattern": "^([A-Za-z_][A-Za-z0-9_]*|\\*)$" },
+              "agg": { "type": "string", "enum": ["avg", "sum", "min", "max", "count"] },
+              "as": { "$ref": "#/$defs/identifier" }
+            }
+          }
+        },
+        "where": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["col", "op", "value"],
+            "properties": {
+              "col": { "$ref": "#/$defs/identifier" },
+              "op": { "type": "string", "enum": ["=", "!=", "<", "<=", ">", ">="] },
+              "value": { "type": ["string", "number", "boolean"] }
+            }
+          }
+        },
+        "groupBy": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },
+        "orderBy": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["col"],
+            "properties": {
+              "col": { "$ref": "#/$defs/identifier" },
+              "dir": { "type": "string", "enum": ["asc", "desc"] }
+            }
+          }
+        },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 50000 }
+      }
+    },
+    "blockBase": {
+      "type": "object",
+      "required": ["id", "type"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
+        "type": { "type": "string" },
+        "title": { "type": "string", "maxLength": 200 },
+        "subtitle": { "$ref": "#/$defs/inlineText" },
+        "note": { "$ref": "#/$defs/inlineText" }
+      }
+    },
+    "kpiTile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "unit": { "type": "string", "maxLength": 16 },
+        "format": { "$ref": "#/$defs/format" },
+        "value": { "type": ["number", "null"] },
+        "dataSource": { "$ref": "#/$defs/dataSource" },
+        "field": { "$ref": "#/$defs/identifier" },
+        "delta": { "type": "number" },
+        "sense": { "type": "string", "enum": ["up-good", "up-bad"] },
+        "target": { "type": "number" },
+        "sparkline": { "type": "array", "items": { "type": "number" }, "maxItems": 365 },
+        "note": { "$ref": "#/$defs/inlineText" }
+      }
+    },
+    "transform": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "filterIn": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["col", "values"],
+          "properties": {
+            "col": { "$ref": "#/$defs/identifier" },
+            "values": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "type": ["string", "number", "boolean"] } }
+          }
+        },
+        "fold": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["columns", "as"],
+          "properties": {
+            "columns": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/identifier" } },
+            "as": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/identifier" } },
+            "labels": { "type": "object", "additionalProperties": { "type": "string", "maxLength": 120 } }
+          }
+        }
+      }
+    },
+    "chart": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "x", "y"],
+          "properties": {
+            "kind": { "const": "bar" },
+            "x": { "$ref": "#/$defs/identifier" },
+            "y": { "$ref": "#/$defs/identifier" },
+            "series": { "$ref": "#/$defs/identifier" },
+            "stack": { "oneOf": [{ "type": "boolean" }, { "const": "normalize" }] },
+            "orient": { "type": "string", "enum": ["vertical", "horizontal"] },
+            "xType": { "type": "string", "enum": ["category", "time"] },
+            "format": { "$ref": "#/$defs/format" },
+            "sort": { "type": "array", "items": { "type": "string" }, "maxItems": 200 },
+            "seriesOrder": { "type": "array", "items": { "type": "string" }, "maxItems": 8 },
+            "labels": { "type": "string", "enum": ["none", "ends", "all"] }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "x", "y"],
+          "properties": {
+            "kind": { "const": "line" },
+            "x": { "$ref": "#/$defs/identifier" },
+            "y": { "$ref": "#/$defs/identifier" },
+            "series": { "$ref": "#/$defs/identifier" },
+            "area": { "type": "boolean" },
+            "format": { "$ref": "#/$defs/format" },
+            "seriesOrder": { "type": "array", "items": { "type": "string" }, "maxItems": 8 },
+            "xType": { "type": "string", "enum": ["time", "category"] }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "category", "value"],
+          "properties": {
+            "kind": { "const": "strip" },
+            "category": { "$ref": "#/$defs/identifier" },
+            "value": { "$ref": "#/$defs/identifier" },
+            "sort": { "type": "array", "items": { "type": "string" }, "maxItems": 8 },
+            "format": { "$ref": "#/$defs/format" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "x", "y", "series"],
+          "properties": {
+            "kind": { "const": "sparklines" },
+            "x": { "$ref": "#/$defs/identifier" },
+            "y": { "$ref": "#/$defs/identifier" },
+            "series": { "$ref": "#/$defs/identifier" },
+            "seriesOrder": { "type": "array", "items": { "type": "string" }, "maxItems": 8 },
+            "format": { "$ref": "#/$defs/format" }
+          }
+        }
+      ]
+    },
+    "block": {
+      "allOf": [{ "$ref": "#/$defs/blockBase" }],
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "title", "blocks"],
+          "properties": {
+            "id": true, "title": true, "subtitle": true, "note": true,
+            "type": { "const": "section" },
+            "blocks": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/block" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "markdown"],
+          "properties": {
+            "id": true, "title": true, "subtitle": true, "note": true,
+            "type": { "const": "text" },
+            "markdown": { "$ref": "#/$defs/markdown" },
+            "tone": { "type": "string", "enum": ["default", "takeaway", "note"] }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "tiles"],
+          "properties": {
+            "id": true, "title": true, "subtitle": true, "note": true,
+            "type": { "const": "kpis" },
+            "tiles": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "$ref": "#/$defs/kpiTile" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "chart", "dataSource"],
+          "properties": {
+            "id": true, "title": true, "subtitle": true, "note": true,
+            "type": { "const": "chart" },
+            "chart": { "$ref": "#/$defs/chart" },
+            "dataSource": { "$ref": "#/$defs/dataSource" },
+            "transform": { "$ref": "#/$defs/transform" },
+            "height": { "type": "integer", "minimum": 80, "maximum": 1200 }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "spec", "dataSource"],
+          "properties": {
+            "id": true, "title": true, "subtitle": true, "note": true,
+            "type": { "const": "vega" },
+            "spec": { "type": "object", "not": { "required": ["data"] }, "description": "Vega-Lite spec; rows are injected by the renderer" },
+            "dataSource": { "$ref": "#/$defs/dataSource" }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "columns", "dataSource"],
+          "properties": {
+            "id": true, "title": true, "subtitle": true, "note": true,
+            "type": { "const": "table" },
+            "columns": {
+              "type": "array", "minItems": 1, "maxItems": 24,
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["field", "label"],
+                "properties": {
+                  "field": { "$ref": "#/$defs/identifier" },
+                  "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+                  "format": { "$ref": "#/$defs/format" },
+                  "align": { "type": "string", "enum": ["left", "right"] }
+                }
+              }
+            },
+            "dataSource": { "$ref": "#/$defs/dataSource" },
+            "emptyMessage": { "type": "string", "maxLength": 200 }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "blocks"],
+          "properties": {
+            "id": true, "title": true, "subtitle": true, "note": true,
+            "type": { "const": "columns" },
+            "ratio": { "type": "array", "minItems": 1, "maxItems": 6, "items": { "type": "number", "minimum": 1 } },
+            "blocks": { "type": "array", "minItems": 1, "maxItems": 6, "items": { "$ref": "#/$defs/block" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "bundleId", "datasets"],
+          "properties": {
+            "id": true, "title": true, "subtitle": true, "note": true,
+            "type": { "const": "embed" },
+            "bundleId": { "$ref": "#/$defs/slug" },
+            "bundleSha": { "type": "string", "pattern": "^[0-9a-f]{7,64}$" },
+            "datasets": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/slug" } },
+            "refreshMs": { "type": "integer", "minimum": 5000, "maximum": 600000 }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["id", "type", "tone", "markdown"],
+          "properties": {
+            "id": true, "title": true, "subtitle": true, "note": true,
+            "type": { "const": "callout" },
+            "tone": { "type": "string", "enum": ["info", "good", "warning", "critical"] },
+            "markdown": { "$ref": "#/$defs/markdown" }
+          }
+        }
+      ]
+    }
+  },
+  "properties": {
+    "schema": { "const": "pulse.dashboard.v2" },
+    "id": { "$ref": "#/$defs/slug" },
+    "section": { "$ref": "#/$defs/slug" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "visibility": { "type": "string", "enum": ["shared", "private", "public"] },
+    "owner": { "type": "string" },
+    "shareToken": { "type": "string", "pattern": "^[A-Za-z0-9_-]{20,64}$" },
+    "publicMeta": {
+      "type": "object", "additionalProperties": false,
+      "properties": { "mintedBy": { "type": "string" }, "mintedAt": { "type": "string", "format": "date-time" } }
+    },
+    "createdAt": { "type": "string" },
+    "updatedAt": { "type": "string" },
+    "eyebrow": { "type": "string", "maxLength": 120 },
+    "summary": { "$ref": "#/$defs/inlineText" },
+    "asOf": {
+      "type": "object", "additionalProperties": false, "required": ["dataSource"],
+      "properties": {
+        "dataSource": { "$ref": "#/$defs/dataSource" },
+        "field": { "$ref": "#/$defs/identifier" },
+        "label": { "type": "string", "maxLength": 60 }
+      }
+    },
+    "theme": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "width": { "type": "string", "enum": ["reading", "wide", "full"] },
+        "density": { "type": "string", "enum": ["comfortable", "compact"] }
+      }
+    },
+    "blocks": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/block" } },
+    "footer": { "$ref": "#/$defs/inlineText" },
+    "migratedFrom": {
+      "type": "object", "additionalProperties": false, "required": ["schema", "id", "section", "convertedAt"],
+      "properties": {
+        "schema": { "const": "pulse.dashboard.v1" },
+        "id": { "$ref": "#/$defs/slug" },
+        "section": { "$ref": "#/$defs/slug" },
+        "convertedAt": { "type": "string" }
+      }
+    }
+  }
+}

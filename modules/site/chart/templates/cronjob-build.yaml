@@ -1,0 +1,39 @@
+{{- $state := include "module.state" . }}
+{{- $watch := include "site.buildWatchSeconds" . }}
+{{- $_debounce := include "site.buildDebounceSeconds" . }}
+{{- $_full := include "site.buildFullCheckSeconds" . }}
+{{- if and .Values.site.build.enabled (eq $watch "0") (ne $state "uninstall") }}
+{{- range $target := (include "site.targets" . | fromJsonArray) }}
+# Periodic rebuild ({{ $target }}) when site.build.watchSeconds is 0. No-op when the source is unchanged
+# (manifest hash) unless the manifest's nextScheduledAt has passed. With the default watch, Deployment
+# site-build-{{ $target }} does this full check itself and this CronJob is not rendered.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: site-build-{{ $target }}
+  namespace: {{ include "module.namespace" $ }}
+  labels:
+    {{- include "module.labels" $ | nindent 4 }}
+    axle.dev/component: site-build
+  annotations:
+    {{- include "module.wave" "1" | nindent 4 }}
+spec:
+  schedule: {{ $.Values.site.build.schedule | quote }}
+  suspend: {{ ne $state "active" }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "module.labels" $ | nindent 8 }}
+        axle.dev/component: site-build
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $.Values.builder.activeDeadlineSeconds }}
+      template:
+        {{- include "site.buildPod" (dict "root" $ "target" $target) | nindent 8 }}
+---
+{{- end }}
+{{- end }}

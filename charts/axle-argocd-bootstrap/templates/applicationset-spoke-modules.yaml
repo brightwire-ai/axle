@@ -1,0 +1,115 @@
+{{- if .Values.moduleApplicationSet.enabled }}
+{{- $m := .Values.moduleApplicationSet }}
+{{- $t := .Values.tenant }}
+{{- $slug := `{{ .path.basename }}` }}
+{{- $versions := $m.versions | toJson }}
+# One Application per enabled module per spoke (PRD 14.2 M2): a matrix of the
+# git files generator over spokes/*/<modulesFile> and a list generator fed
+# from that file's `modules:` list (elementsYaml), so
+#   spokes/<slug>/modules.yaml:  modules: [{name: planka, enabled: true, values: {...}}, ...]
+# yields Application spoke-<slug>-planka in project spoke-<slug>, sourcing the
+# chart module-planka from the chart registry at the version pinned here
+# (versions.<name>, mirrored from the fleet's versions.yaml) unless the entry
+# sets `version` (candidate channel). The module chart receives the spoke's
+# values.yaml unchanged plus the entry's `values`, so tenant, network, edge,
+# platform and secrets keys stay single-sourced. Removing an entry deletes the
+# Application; preserveResourcesOnDeletion keeps its objects in the namespace
+# (uninstall is a state in the entry, not a deletion; see module-authoring).
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: {{ $m.name }}
+  namespace: {{ .Values.argocd.namespace }}
+  labels:
+    {{- include "axle-argocd-bootstrap.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $m.syncWave | quote }}
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  syncPolicy:
+    preserveResourcesOnDeletion: {{ $m.preserveResourcesOnDeletion }}
+    applicationsSync: {{ $m.applicationsSync }}
+  generators:
+    - matrix:
+        generators:
+          - git:
+              repoURL: {{ .Values.fleet.repoURL }}
+              revision: {{ .Values.fleet.targetRevision }}
+              files:
+                - path: {{ printf "%s/*/%s" .Values.fleet.spokesPath $m.modulesFile | quote }}
+          - list:
+              elementsYaml: '{{ printf `{{ dig "modules" (list) . | toJson }}` }}'
+  template:
+    metadata:
+      name: '{{ $t.namespacePrefix }}{{ $slug }}-{{ `{{ .name }}` }}'
+      labels:
+        {{ $t.tenantLabelKey }}: '{{ $slug }}'
+        {{ $t.managedByLabelKey }}: {{ $t.managedByValue }}
+        axle.dev/module: '{{ `{{ .name }}` }}'
+      annotations:
+        argocd.argoproj.io/sync-wave: {{ $m.syncWave | quote }}
+        {{- range $k, $v := $m.applicationAnnotations }}
+        {{ $k }}: {{ $v | quote }}
+        {{- end }}
+      # No resources-finalizer on generated Applications: removing a spokes/<slug>/
+      # directory or a modules.yaml entry deletes the Application object only.
+      # Tenant objects (namespace, PVCs, Secrets) stay until an operator deletes
+      # them explicitly (migration README 9, status 2026-09-21 incident: a values
+      # overwrite removed two module entries and the finalizer cascaded to their
+      # PVCs even with preserveResourcesOnDeletion=true).
+    spec:
+      project: '{{ $t.namespacePrefix }}{{ $slug }}'
+      sources:
+        - repoURL: {{ .Values.charts.registry }}
+          chart: '{{ $m.chartPrefix }}{{ `{{ .name }}` }}'
+          # Entry `version` runs ahead (candidate); default is the stable pin for the module.
+          targetRevision: '{{ printf `{{ dig "version" (dig .name "" (fromJson %s)) . }}` (printf "`%s`" $versions) }}'
+          helm:
+            releaseName: '{{ $m.chartPrefix }}{{ `{{ .name }}` }}'
+            ignoreMissingValueFiles: true
+            valueFiles:
+              {{- range $m.spokeValueFiles }}
+              - '$fleet/{{ $.Values.fleet.spokesPath }}/{{ $slug }}/{{ . }}'
+              {{- end }}
+            # Per-tenant module values from the entry (hostname, database host, network).
+            values: '{{ `{{ dig "values" (dict) . | toYaml }}` }}'
+            parameters:
+              - name: tenant.slug
+                value: '{{ $slug }}'
+              - name: module.enabled
+                value: '{{ `{{ dig "enabled" true . }}` }}'
+              - name: module.state
+                value: '{{ `{{ dig "state" "" . }}` }}'
+              - name: module.retainDataUntil
+                value: '{{ `{{ dig "retainDataUntil" "" . }}` }}'
+        - repoURL: {{ .Values.fleet.repoURL }}
+          targetRevision: {{ .Values.fleet.targetRevision }}
+          ref: fleet
+      destination:
+        server: {{ .Values.argocd.destinationServer }}
+        namespace: '{{ $t.namespacePrefix }}{{ $slug }}'
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jqPathExpressions:
+            - .spec.template.spec.containers[].resources
+            - .spec.template.spec.initContainers[].resources
+        # Autopilot mutates CronJob pod templates in place (resource adjustment, arch toleration);
+        # module CronJobs (rag-indexer, docs-build) would otherwise stay OutOfSync forever.
+        - group: batch
+          kind: CronJob
+          jqPathExpressions:
+            - .spec.jobTemplate.spec.template.spec.containers[].resources
+            - .spec.jobTemplate.spec.template.spec.initContainers[].resources
+            - .spec.jobTemplate.spec.template.spec.tolerations
+      syncPolicy:
+        automated:
+          {{- toYaml .Values.syncPolicy.automated | nindent 10 }}
+        syncOptions:
+          {{- toYaml $m.syncOptions | nindent 10 }}
+        {{- with $m.retry }}
+        retry:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+{{- end }}

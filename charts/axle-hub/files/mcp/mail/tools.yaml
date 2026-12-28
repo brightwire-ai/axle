@@ -1,0 +1,43 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/mail/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: mail
+spec:
+  description: Outbound email for spoke personas through the platform Mailgun account, from agents@<slug>.<MAIL_DOMAIN_SUFFIX> (or a verified per-tenant alias), with thread headers and loop stamps.
+  port: 8080
+  # The Mailgun API key is platform-wide (MAILGUN_API_KEY / MAILGUN_API_KEY_FILE,
+  # mounted by the chart), never per tenant. Per-tenant entries are OPTIONAL
+  # overrides of the sender identity: Secret Manager int--mail--<slug>--<KEY>,
+  # mounted only into this server (never a spoke). Absence is not an error; the
+  # defaults derived from the RESOLVED slug apply.
+  credentials:
+    secretPattern: int--mail--<slug>--<KEY>
+    keys:
+      - FROM_ADDRESS
+      - FROM_NAME
+  egress:
+    - description: Mailgun HTTP API (platform internet:443 baseline).
+      hosts:
+        - api.mailgun.net
+        - api.eu.mailgun.net
+  defaults:
+    rateLimitPerMinute: 60
+  # effects (optional, per tool): the arguments that carry who or what the tool reaches, read by the
+  # governed gateway's argument guards (services/governed-gateway/README.md "Argument guards"):
+  # recipients / principals (addresses or UPNs), from (sending mailbox), sharingScope. A tool that
+  # reaches people must declare them, or no guard can see it.
+  tools:
+    - name: mail_status
+      tier: read
+    - name: mail_send_reply
+      tier: write
+      effects:
+        recipients: [to, cc]
+    - name: mail_send
+      tier: write
+      effects:
+        recipients: [to, cc]

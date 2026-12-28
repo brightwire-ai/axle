@@ -1,0 +1,927 @@
+{
+  "schema": "pulse.dashboard.v2",
+  "id": "fleet-health",
+  "section": "ops",
+  "title": "Fleet health",
+  "visibility": "shared",
+  "createdAt": "2026-10-06T00:00:00Z",
+  "updatedAt": "2026-10-06T00:00:00Z",
+  "eyebrow": "Axle hub · fleet operations",
+  "summary": "Every tenant gateway and every hub component in one read: pack and chart against their pins, telemetry age, Argo sync and health, and the hub services the spokes depend on. Rows come from the Control API fleet status read model, copied hourly into the `fleet-health` dataset. The last section shows how fresh each hub dataset is.",
+  "asOf": {
+    "dataSource": {
+      "ref": "fleet-health",
+      "query": {
+        "select": [
+          {
+            "col": "snapshot_at",
+            "agg": "max",
+            "as": "as_of"
+          }
+        ]
+      }
+    },
+    "field": "as_of",
+    "label": "Snapshot"
+  },
+  "theme": {
+    "width": "wide",
+    "density": "comfortable"
+  },
+  "blocks": [
+    {
+      "id": "glance",
+      "type": "kpis",
+      "title": "Fleet at a glance",
+      "tiles": [
+        {
+          "id": "tenants",
+          "label": "Tenants",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-health",
+            "query": {
+              "select": [
+                {
+                  "col": "*",
+                  "agg": "count",
+                  "as": "n"
+                }
+              ],
+              "where": [
+                {
+                  "col": "kind",
+                  "op": "=",
+                  "value": "tenant"
+                }
+              ]
+            }
+          },
+          "field": "n"
+        },
+        {
+          "id": "pack-drift",
+          "label": "Pack off pin",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-health",
+            "query": {
+              "select": [
+                {
+                  "col": "*",
+                  "agg": "count",
+                  "as": "n"
+                }
+              ],
+              "where": [
+                {
+                  "col": "kind",
+                  "op": "=",
+                  "value": "tenant"
+                },
+                {
+                  "col": "pack_drift",
+                  "op": "=",
+                  "value": true
+                }
+              ]
+            }
+          },
+          "field": "n",
+          "sense": "up-bad",
+          "note": "running pack differs from versions pin"
+        },
+        {
+          "id": "chart-drift",
+          "label": "Chart off pin",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-health",
+            "query": {
+              "select": [
+                {
+                  "col": "*",
+                  "agg": "count",
+                  "as": "n"
+                }
+              ],
+              "where": [
+                {
+                  "col": "kind",
+                  "op": "=",
+                  "value": "tenant"
+                },
+                {
+                  "col": "chart_drift",
+                  "op": "=",
+                  "value": true
+                }
+              ]
+            }
+          },
+          "field": "n",
+          "sense": "up-bad"
+        },
+        {
+          "id": "hash-drift",
+          "label": "Config drift",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-health",
+            "query": {
+              "select": [
+                {
+                  "col": "*",
+                  "agg": "count",
+                  "as": "n"
+                }
+              ],
+              "where": [
+                {
+                  "col": "kind",
+                  "op": "=",
+                  "value": "tenant"
+                },
+                {
+                  "col": "drift",
+                  "op": "=",
+                  "value": true
+                }
+              ]
+            }
+          },
+          "field": "n",
+          "sense": "up-bad",
+          "note": "sidecar or expected-hash drift"
+        },
+        {
+          "id": "out-of-sync",
+          "label": "Argo not synced",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-health",
+            "query": {
+              "select": [
+                {
+                  "col": "*",
+                  "agg": "count",
+                  "as": "n"
+                }
+              ],
+              "where": [
+                {
+                  "col": "argo_sync",
+                  "op": "!=",
+                  "value": "Synced"
+                }
+              ]
+            }
+          },
+          "field": "n",
+          "sense": "up-bad",
+          "note": "tenants and hub components"
+        },
+        {
+          "id": "unhealthy",
+          "label": "Argo not healthy",
+          "format": "integer",
+          "dataSource": {
+            "ref": "fleet-health",
+            "query": {
+              "select": [
+                {
+                  "col": "*",
+                  "agg": "count",
+                  "as": "n"
+                }
+              ],
+              "where": [
+                {
+                  "col": "argo_health",
+                  "op": "!=",
+                  "value": "Healthy"
+                }
+              ]
+            }
+          },
+          "field": "n",
+          "sense": "up-bad"
+        }
+      ]
+    },
+    {
+      "id": "hub",
+      "type": "section",
+      "title": "Hub services",
+      "subtitle": "The shared components every spoke depends on: Argo state per Application, plus a readiness probe where one exists",
+      "blocks": [
+        {
+          "id": "hub-kpis",
+          "type": "kpis",
+          "tiles": [
+            {
+              "id": "hub-components",
+              "label": "Hub components",
+              "format": "integer",
+              "dataSource": {
+                "ref": "fleet-health",
+                "query": {
+                  "select": [
+                    {
+                      "col": "*",
+                      "agg": "count",
+                      "as": "n"
+                    }
+                  ],
+                  "where": [
+                    {
+                      "col": "kind",
+                      "op": "=",
+                      "value": "hub"
+                    }
+                  ]
+                }
+              },
+              "field": "n"
+            },
+            {
+              "id": "hub-probe-failed",
+              "label": "Probes failing",
+              "format": "integer",
+              "dataSource": {
+                "ref": "fleet-health",
+                "query": {
+                  "select": [
+                    {
+                      "col": "*",
+                      "agg": "count",
+                      "as": "n"
+                    }
+                  ],
+                  "where": [
+                    {
+                      "col": "kind",
+                      "op": "=",
+                      "value": "hub"
+                    },
+                    {
+                      "col": "probe_ok",
+                      "op": "=",
+                      "value": false
+                    }
+                  ]
+                }
+              },
+              "field": "n",
+              "sense": "up-bad"
+            },
+            {
+              "id": "hub-unhealthy",
+              "label": "Not healthy",
+              "format": "integer",
+              "dataSource": {
+                "ref": "fleet-health",
+                "query": {
+                  "select": [
+                    {
+                      "col": "*",
+                      "agg": "count",
+                      "as": "n"
+                    }
+                  ],
+                  "where": [
+                    {
+                      "col": "kind",
+                      "op": "=",
+                      "value": "hub"
+                    },
+                    {
+                      "col": "argo_health",
+                      "op": "!=",
+                      "value": "Healthy"
+                    }
+                  ]
+                }
+              },
+              "field": "n",
+              "sense": "up-bad"
+            }
+          ]
+        },
+        {
+          "id": "hub-table",
+          "type": "table",
+          "title": "Hub components",
+          "columns": [
+            {
+              "field": "component",
+              "label": "Component"
+            },
+            {
+              "field": "argo_sync",
+              "label": "Sync"
+            },
+            {
+              "field": "argo_health",
+              "label": "Health"
+            },
+            {
+              "field": "probe_ok",
+              "label": "Probe ok"
+            },
+            {
+              "field": "argo_error",
+              "label": "Error"
+            }
+          ],
+          "dataSource": {
+            "ref": "fleet-health",
+            "query": {
+              "select": [
+                {
+                  "col": "component"
+                },
+                {
+                  "col": "argo_sync"
+                },
+                {
+                  "col": "argo_health"
+                },
+                {
+                  "col": "probe_ok"
+                },
+                {
+                  "col": "argo_error"
+                }
+              ],
+              "where": [
+                {
+                  "col": "kind",
+                  "op": "=",
+                  "value": "hub"
+                }
+              ],
+              "orderBy": [
+                {
+                  "col": "component",
+                  "dir": "asc"
+                }
+              ]
+            }
+          },
+          "emptyMessage": "No hub component rows in this snapshot."
+        }
+      ]
+    },
+    {
+      "id": "tenants",
+      "type": "section",
+      "title": "Tenant gateways",
+      "subtitle": "What each spoke runs against what the fleet pins say it should run",
+      "blocks": [
+        {
+          "id": "tenant-charts",
+          "type": "columns",
+          "ratio": [
+            7,
+            5
+          ],
+          "blocks": [
+            {
+              "id": "telemetry-age",
+              "type": "chart",
+              "title": "Telemetry age by tenant",
+              "subtitle": "Seconds since the last heartbeat; a healthy gateway reports every few minutes",
+              "chart": {
+                "kind": "bar",
+                "x": "slug",
+                "y": "telemetry_age_seconds",
+                "orient": "horizontal",
+                "format": "integer",
+                "labels": "ends"
+              },
+              "dataSource": {
+                "ref": "fleet-health",
+                "query": {
+                  "select": [
+                    {
+                      "col": "slug"
+                    },
+                    {
+                      "col": "telemetry_age_seconds"
+                    }
+                  ],
+                  "where": [
+                    {
+                      "col": "kind",
+                      "op": "=",
+                      "value": "tenant"
+                    }
+                  ],
+                  "orderBy": [
+                    {
+                      "col": "telemetry_age_seconds",
+                      "dir": "desc"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "health-mix",
+              "type": "chart",
+              "title": "Tenants by reported health",
+              "subtitle": "Telemetry health as the gateways report it",
+              "chart": {
+                "kind": "bar",
+                "x": "health",
+                "y": "tenants",
+                "orient": "horizontal",
+                "format": "integer",
+                "labels": "ends"
+              },
+              "dataSource": {
+                "ref": "fleet-health",
+                "query": {
+                  "select": [
+                    {
+                      "col": "health"
+                    },
+                    {
+                      "col": "*",
+                      "agg": "count",
+                      "as": "tenants"
+                    }
+                  ],
+                  "where": [
+                    {
+                      "col": "kind",
+                      "op": "=",
+                      "value": "tenant"
+                    }
+                  ],
+                  "groupBy": [
+                    "health"
+                  ],
+                  "orderBy": [
+                    {
+                      "col": "tenants",
+                      "dir": "desc"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "tenant-table",
+          "type": "table",
+          "title": "Versions against pins",
+          "columns": [
+            {
+              "field": "slug",
+              "label": "Tenant"
+            },
+            {
+              "field": "profile",
+              "label": "Profile"
+            },
+            {
+              "field": "status",
+              "label": "Status"
+            },
+            {
+              "field": "health",
+              "label": "Health"
+            },
+            {
+              "field": "pack_version",
+              "label": "Pack"
+            },
+            {
+              "field": "pack_pin",
+              "label": "Pack pin"
+            },
+            {
+              "field": "pack_drift",
+              "label": "Pack drift"
+            },
+            {
+              "field": "chart_version",
+              "label": "Chart"
+            },
+            {
+              "field": "chart_pin",
+              "label": "Chart pin"
+            },
+            {
+              "field": "chart_drift",
+              "label": "Chart drift"
+            },
+            {
+              "field": "openclaw_version",
+              "label": "OpenClaw"
+            },
+            {
+              "field": "sidecar_version",
+              "label": "Sidecar"
+            },
+            {
+              "field": "drift_layers",
+              "label": "Drifted layers"
+            },
+            {
+              "field": "argo_sync",
+              "label": "Argo sync"
+            },
+            {
+              "field": "argo_health",
+              "label": "Argo health"
+            }
+          ],
+          "dataSource": {
+            "ref": "fleet-health",
+            "query": {
+              "select": [
+                {
+                  "col": "slug"
+                },
+                {
+                  "col": "profile"
+                },
+                {
+                  "col": "status"
+                },
+                {
+                  "col": "health"
+                },
+                {
+                  "col": "pack_version"
+                },
+                {
+                  "col": "pack_pin"
+                },
+                {
+                  "col": "pack_drift"
+                },
+                {
+                  "col": "chart_version"
+                },
+                {
+                  "col": "chart_pin"
+                },
+                {
+                  "col": "chart_drift"
+                },
+                {
+                  "col": "openclaw_version"
+                },
+                {
+                  "col": "sidecar_version"
+                },
+                {
+                  "col": "drift_layers"
+                },
+                {
+                  "col": "argo_sync"
+                },
+                {
+                  "col": "argo_health"
+                }
+              ],
+              "where": [
+                {
+                  "col": "kind",
+                  "op": "=",
+                  "value": "tenant"
+                }
+              ],
+              "orderBy": [
+                {
+                  "col": "slug",
+                  "dir": "asc"
+                }
+              ]
+            }
+          },
+          "emptyMessage": "No tenant rows in this snapshot."
+        },
+        {
+          "id": "argo-errors",
+          "type": "table",
+          "title": "Argo errors",
+          "columns": [
+            {
+              "field": "kind",
+              "label": "Kind"
+            },
+            {
+              "field": "slug",
+              "label": "Tenant"
+            },
+            {
+              "field": "component",
+              "label": "Component"
+            },
+            {
+              "field": "argo_apps",
+              "label": "Applications",
+              "format": "integer"
+            },
+            {
+              "field": "argo_error",
+              "label": "First error"
+            }
+          ],
+          "dataSource": {
+            "ref": "fleet-health",
+            "query": {
+              "select": [
+                {
+                  "col": "kind"
+                },
+                {
+                  "col": "slug"
+                },
+                {
+                  "col": "component"
+                },
+                {
+                  "col": "argo_apps"
+                },
+                {
+                  "col": "argo_error"
+                }
+              ],
+              "where": [
+                {
+                  "col": "argo_error",
+                  "op": "!=",
+                  "value": ""
+                }
+              ],
+              "orderBy": [
+                {
+                  "col": "kind",
+                  "dir": "asc"
+                },
+                {
+                  "col": "slug",
+                  "dir": "asc"
+                }
+              ]
+            }
+          },
+          "emptyMessage": "No Argo errors in this snapshot."
+        }
+      ]
+    },
+    {
+      "id": "cost",
+      "type": "section",
+      "title": "Cost alongside health",
+      "subtitle": "LLM spend over the last 30 days next to the gateways that produced it (merged from the legacy fleet-health-cost view)",
+      "blocks": [
+        {
+          "id": "spend-by-tenant",
+          "type": "chart",
+          "title": "LLM spend by tenant, last 30 days",
+          "chart": {
+            "kind": "bar",
+            "x": "tenant",
+            "y": "spend_usd",
+            "orient": "horizontal",
+            "format": "usd",
+            "labels": "ends"
+          },
+          "dataSource": {
+            "ref": "fleet-spend",
+            "query": {
+              "select": [
+                {
+                  "col": "tenant"
+                },
+                {
+                  "col": "spend_usd",
+                  "agg": "sum",
+                  "as": "spend_usd"
+                }
+              ],
+              "groupBy": [
+                "tenant"
+              ],
+              "orderBy": [
+                {
+                  "col": "spend_usd",
+                  "dir": "desc"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "cost-pointer",
+          "type": "text",
+          "tone": "note",
+          "markdown": "Budgets, models, keys and the daily trend are on **Cost command** (finance)."
+        }
+      ]
+    },
+    {
+      "id": "freshness",
+      "type": "section",
+      "title": "Dataset freshness",
+      "subtitle": "When each hub dataset was last produced (plan amendment G5; replaces the legacy dataset-freshness view)",
+      "blocks": [
+        {
+          "id": "freshness-text",
+          "type": "text",
+          "tone": "note",
+          "markdown": "Each producer runs hourly and stamps every row with the Control API snapshot time, so the newest `snapshot_at` is the dataset's refresh time (the manifest's `refresh.lastUpdated` is written in the same run). Older than two hours means a producer run failed: check the `dataset-producer-<name>` CronJob in the `hub` namespace."
+        },
+        {
+          "id": "freshness-cols",
+          "type": "columns",
+          "ratio": [
+            1,
+            1,
+            1
+          ],
+          "blocks": [
+            {
+              "id": "fresh-health",
+              "type": "table",
+              "title": "fleet-health",
+              "columns": [
+                {
+                  "field": "latest",
+                  "label": "Latest snapshot",
+                  "format": "datetime"
+                },
+                {
+                  "field": "rows",
+                  "label": "Rows",
+                  "format": "integer",
+                  "align": "right"
+                }
+              ],
+              "dataSource": {
+                "ref": "fleet-health",
+                "query": {
+                  "select": [
+                    {
+                      "col": "snapshot_at",
+                      "agg": "max",
+                      "as": "latest"
+                    },
+                    {
+                      "col": "*",
+                      "agg": "count",
+                      "as": "rows"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "fresh-spend",
+              "type": "table",
+              "title": "fleet-spend",
+              "columns": [
+                {
+                  "field": "latest",
+                  "label": "Latest snapshot",
+                  "format": "datetime"
+                },
+                {
+                  "field": "rows",
+                  "label": "Rows",
+                  "format": "integer",
+                  "align": "right"
+                }
+              ],
+              "dataSource": {
+                "ref": "fleet-spend",
+                "query": {
+                  "select": [
+                    {
+                      "col": "snapshot_at",
+                      "agg": "max",
+                      "as": "latest"
+                    },
+                    {
+                      "col": "*",
+                      "agg": "count",
+                      "as": "rows"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "fresh-projects",
+              "type": "table",
+              "title": "fleet-projects",
+              "columns": [
+                {
+                  "field": "latest",
+                  "label": "Latest snapshot",
+                  "format": "datetime"
+                },
+                {
+                  "field": "rows",
+                  "label": "Rows",
+                  "format": "integer",
+                  "align": "right"
+                }
+              ],
+              "dataSource": {
+                "ref": "fleet-projects",
+                "query": {
+                  "select": [
+                    {
+                      "col": "snapshot_at",
+                      "agg": "max",
+                      "as": "latest"
+                    },
+                    {
+                      "col": "*",
+                      "agg": "count",
+                      "as": "rows"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "telemetry-fresh",
+          "type": "kpis",
+          "title": "Tenant telemetry",
+          "tiles": [
+            {
+              "id": "oldest-telemetry",
+              "label": "Oldest heartbeat",
+              "format": "integer",
+              "dataSource": {
+                "ref": "fleet-health",
+                "query": {
+                  "select": [
+                    {
+                      "col": "telemetry_age_seconds",
+                      "agg": "max",
+                      "as": "age"
+                    }
+                  ],
+                  "where": [
+                    {
+                      "col": "kind",
+                      "op": "=",
+                      "value": "tenant"
+                    }
+                  ]
+                }
+              },
+              "field": "age",
+              "unit": "s"
+            },
+            {
+              "id": "stale-telemetry",
+              "label": "Heartbeat older than 1 h",
+              "format": "integer",
+              "dataSource": {
+                "ref": "fleet-health",
+                "query": {
+                  "select": [
+                    {
+                      "col": "*",
+                      "agg": "count",
+                      "as": "n"
+                    }
+                  ],
+                  "where": [
+                    {
+                      "col": "kind",
+                      "op": "=",
+                      "value": "tenant"
+                    },
+                    {
+                      "col": "telemetry_age_seconds",
+                      "op": ">",
+                      "value": 3600
+                    }
+                  ]
+                }
+              },
+              "field": "n",
+              "sense": "up-bad"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "footer": "**Sources:** Control API fleet status read model (registry, gateway telemetry, fleet versions pins, Argo Applications, LLM proxy readiness) via the `fleet-health` dataset; LLM proxy spend logs via `fleet-spend`. Datasets refresh hourly. Owner: hub reliability."
+}

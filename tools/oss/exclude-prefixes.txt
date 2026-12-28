@@ -1,0 +1,7 @@
+# Directory prefixes left out of the public snapshot before the scrub scan.
+# A line is a directory. Blank lines and lines whose first non-whitespace
+# character is # are ignored. A tracked file matches when it is that directory
+# or sits under it. The manifest records each match with reason "excluded".
+# The export reads this file beside export-snapshot.sh, so the list applies to
+# the chosen commit.
+modules/akaunting/

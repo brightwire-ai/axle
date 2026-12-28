@@ -1,0 +1,50 @@
+{
+  "id": "dashboard-column-repair",
+  "suite": "spoke-build",
+  "kind": "synthetic",
+  "target": "dashboard",
+  "synthetic": true,
+  "repo": "example-org/synthetic-content",
+  "base": "fixtures/dashboard-column-repair/base",
+  "gold": "fixtures/dashboard-column-repair/gold",
+  "budget_usd": 0.75,
+  "timeout_seconds": 450,
+  "tags": ["spoke-build", "dashboard", "column-repair", "synthetic"],
+  "title": "Repair broken column bindings in a pulse.dashboard.v2 support queue dashboard",
+  "brief": "dashboards/support-queue.json references two columns that do not exist in the synthetic dataset tickets-sample (datasets/tickets_sample.schema.json and datasets/tickets_sample.jsonl):\n- ticket_status (should be state)\n- hours_to_close (should be resolution_hours)\n\nRepair dashboards/support-queue.json so every select, where, groupBy, orderBy, chart axis, and table column binding resolves against datasets/tickets_sample.schema.json while preserving the dashboard id, section, visibility shared, and all three blocks (KPIs, chart, table) with zero embed blocks.\n\nStay inside SCOPE paths and do not modify datasets/ or checks/.",
+  "owns": [
+    "dashboards/support-queue.json",
+    "test/**"
+  ],
+  "source_paths": ["dashboards/support-queue.json"],
+  "oracle_paths": ["test/oracle_spec.py"],
+  "verify_prose": [
+    "A1: Every column reference in dashboards/support-queue.json resolves against tickets-sample.",
+    "A2: The dashboard remains valid pulse.dashboard.v2 with visibility shared and zero embed blocks.",
+    "A3: All three original blocks (KPIs, bar chart, and table) remain intact."
+  ],
+  "grade_mode": "tests",
+  "grade": [
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "test",
+        "-p",
+        "*_spec.py",
+        "-v"
+      ],
+      "cwd": "",
+      "timeout_seconds": 60
+    }
+  ],
+  "fixture": {
+    "base_dir": "fixtures/dashboard-column-repair/base",
+    "gold_dir": "fixtures/dashboard-column-repair/gold",
+    "oracle_dir": "fixtures/dashboard-column-repair/oracle"
+  },
+  "notes": "Synthetic F15 spoke-build task over a 6-row synthetic tickets_sample JSONL dataset. Contains zero tenant material (N5)."
+}

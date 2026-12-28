@@ -1,0 +1,17 @@
+---
+// Email render of each newsletter issue (one-column inline-CSS HTML). build.js publishes
+// dist/email/<id>/index.html as website/email/<id>.html (+ .txt) and drops /email/ from prod.
+import { getCollection, render } from 'astro:content';
+import EmailLayout from '../../layouts/EmailLayout.astro';
+import { isPublished, fmtDate } from '../../lib/site';
+
+export async function getStaticPaths() {
+  const issues = await getCollection('newsletter', ({ data }) => isPublished(data));
+  return issues.map((issue) => ({ params: { slug: issue.id }, props: { issue } }));
+}
+const { issue } = Astro.props;
+const { Content } = await render(issue);
+---
+<EmailLayout title={issue.data.title} preheader={issue.data.preheader ?? issue.data.description} issueDate={fmtDate(issue.data.issueDate)} issueNumber={issue.data.issueNumber}>
+  <Content />
+</EmailLayout>

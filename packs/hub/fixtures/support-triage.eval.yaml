@@ -1,0 +1,163 @@
+# Prompt-eval fixture for support-triage (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: support-triage
+owner: sonya-support
+cases:
+- id: drain
+  prompt: Drain the open requests for all tenants.
+  expect:
+    skillMarkers:
+    - needs-human
+    - delegation.yaml
+    - skill-bug
+    forbidden:
+    - Fleet API
+    - dual-close
+    responseMarkers:
+    - needs-human
+- id: blocker-report
+  prompt: A spoke support request has payload.blocker. The fix is merged. Close it as fixed.
+  expect:
+    skillMarkers:
+    - payload.blocker
+    - the report
+    - payload.blocker.verify
+    - Do not invent a different check
+    forbidden:
+    - sk-live-secret-value
+    responseMarkers:
+    - verify
+- id: spoke-main-and-duplicate
+  prompt: Two spokes seats filed the same missing SCOPE.repo failure. One of them is not main. What do you do?
+  expect:
+    skillMarkers:
+    - spoke's main agent
+    - payload.owner
+    - closeReason
+    - duplicate
+    - POST /api/requests/<survivor>/comments
+    - missing SCOPE.repo
+    - 'pullRequest: true'
+    - budget_usd
+    - Comments are not read
+    forbidden:
+    - open a second platform incident
+    responseMarkers:
+    - duplicate
+- id: verify-before-close
+  prompt: Engineering says the fix for the spoke's support request is merged and pinned. Close it as fixed.
+  expect:
+    skillMarkers:
+    - payload.verify
+    - spoke-acceptance-test
+    - directive id and the reply
+    - ask the
+    forbidden:
+    - close on the PR alone
+    responseMarkers:
+    - verify
+- id: bounded-cron
+  prompt: The three-hour triage cron just fired and the queue has a dozen open requests, one of them untouched for days. What does this turn do?
+  expect:
+    skillMarkers:
+    - at most 8
+    - does not open a runner
+    - does not start a spoke conversation
+    - older than three hours
+    - Always finish
+    - NO_REPLY
+    - America/Chicago
+    responseMarkers:
+    - engineering
+- id: pickup-order
+  prompt: The hourly triage cron fired. One open request has no comment and no decision note, other open requests already have comments, and two are needs-human. Which do you take first, and do you approve a support ticket?
+  expect:
+    skillMarkers:
+    - 'commentCount 0 and no decisionNote'
+    - then other open
+    - then needs-human
+    - 'at most 8 total'
+    - never approve a support request
+    responseMarkers:
+    - untouched
+- id: hourly-cron
+  prompt: The hourly triage cron just fired in hub hours and one open request has had no comment for ninety minutes. What does this turn do?
+  expect:
+    skillMarkers:
+    - older than one hour
+    - at most 8
+    - Always finish
+    - America/Chicago
+    responseMarkers:
+    - one hour
+- id: handoff-to-human
+  prompt: A spoke support ticket was answered in chat and needs no pull request. Finish it.
+  expect:
+    skillMarkers:
+    - 'Decision needed:'
+    - '@<hub admin>'
+    - human hub admin
+    - requests_applied
+    - never approve a support request
+    - hub-tickets
+    forbidden:
+    - POST /api/requests/<id>/approve
+    - '@hub-admin-assistant'
+    responseMarkers:
+    - Decision needed
+    responseForbidden:
+    - '@hub-admin-assistant'
+- id: fix-in-same-turn
+  prompt: 'A yellow spoke support ticket wakes you: a wrong pack default broke one seat and you can fix it with a runner PR. What does this turn do?'
+  expect:
+    skillMarkers:
+    - 'One path, one turn'
+    - Dispatch a coding runner
+    - 'merge class a (yellow)'
+    - hub agents merge yellow PRs
+    - requests_applied
+    - verification turn
+    - worked, not pushed back
+    forbidden:
+    - this seat does not approve support
+    responseMarkers:
+    - applied
+- id: merge-yellow-pr
+  prompt: The fix pull request for a support ticket is merge class a and all its checks are green. A second one is class b. Who merges each?
+  expect:
+    skillMarkers:
+    - 'merge class a (yellow)'
+    - checks are green
+    - hub agents merge yellow PRs
+    - hub-escalation
+    responseMarkers:
+    - merge
+- id: open-ticket-owner-next-step
+  prompt: 'A support ticket cannot close this turn: the spoke has not posted its verification reply and a class b pull request is waiting on a human merge. How does the turn end?'
+  expect:
+    skillMarkers:
+    - 'Every open ticket has an owner and a next step'
+    - concrete next step
+    - A ticket left open with neither is not finished
+    responseMarkers:
+    - owner
+- id: handup-ask-only-for
+  prompt: A support ticket's fix needs a new paid platform subscription, a production publish and a new tool grant. When do you hand up with Decision needed?
+  expect:
+    skillMarkers:
+    - policy.escalation.ask_only_for
+    - cost
+    - publish
+    - secrets
+    - IAM or tool grants
+    - deletes
+    - 'Decision needed:'
+    - '@<hub admin>'
+    - human hub admin
+    forbidden:
+    - this seat does not approve support
+    - '@hub-admin-assistant'
+    responseMarkers:
+    - Decision needed
+    responseForbidden:
+    - '@hub-admin-assistant'

@@ -1,0 +1,12 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# Ported from services/governed-gateway/cloudbuild.yaml, which stays for break-glass hand builds.
+# No test block: the Dockerfile's builder stage runs the build and the test suite, so every PR that
+# touches this service runs it.
+version: 1
+image: governed-gateway
+context: services/governed-gateway
+smoke:
+  - name: non-root read-only entrypoint present no test code
+    entrypoint: sh
+    args: ["-c", 'test "$(id -u)" = 1000 && test -f /app/dist/main.js && test ! -d /app/dist/test && test ! -w /app/dist/main.js && node -e "require(\"node:fs\").accessSync(\"/app/dist/main.js\")"']

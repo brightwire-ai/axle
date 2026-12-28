@@ -1,0 +1,16 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# services/rag-indexer/cloudbuild.yaml stays for break-glass hand builds.
+version: 1
+image: rag-indexer
+context: services/rag-indexer
+test:
+  image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  run: npm ci --no-audit --no-fund && npm test
+smoke:
+  - name: non-root read-only immutable app
+    entrypoint: sh
+    args: ["-c", 'test "$(id -u)" = 1000 && test -f /app/src/index.js && test ! -d /app/test && test ! -w /app/src/index.js && node -e "require(\"/app/src/sources/gcs\"); require(\"/app/src/chunk\"); require(\"/app/src/eval\")"']
+  - name: refuses to run without sources
+    expectExit: nonzero
+    expectOutput: RAG_SOURCES

@@ -1,0 +1,622 @@
+{
+  "_comment": "Recorded from a Planka 2.1 board that follows spoke-base board-conventions (lists as states, fixed labels, STATE block on the EPIC). Ids, names and texts are synthetic; no tenant names or hostnames.",
+  "projects": {
+    "items": [
+      {
+        "id": "p1",
+        "name": "Example project",
+        "createdAt": "2026-09-01T09:00:00.000Z"
+      }
+    ],
+    "included": {
+      "boards": [
+        {
+          "id": "b1",
+          "projectId": "p1",
+          "name": "Runway dashboard",
+          "position": 65536
+        },
+        {
+          "id": "b2",
+          "projectId": "p1",
+          "name": "Content",
+          "position": 131072
+        }
+      ],
+      "users": [
+        {
+          "id": "u1",
+          "name": "Owner Persona",
+          "username": "owner-persona"
+        }
+      ]
+    }
+  },
+  "project": {
+    "p1": {
+      "item": {
+        "id": "p1",
+        "name": "Example project"
+      },
+      "included": {
+        "boards": [
+          {
+            "id": "b1",
+            "projectId": "p1",
+            "name": "Runway dashboard",
+            "position": 65536
+          },
+          {
+            "id": "b2",
+            "projectId": "p1",
+            "name": "Content",
+            "position": 131072
+          }
+        ]
+      }
+    }
+  },
+  "boards": {
+    "b1": {
+      "item": {
+        "id": "b1",
+        "projectId": "p1",
+        "name": "Runway dashboard",
+        "position": 65536
+      },
+      "included": {
+        "lists": [
+          {
+            "id": "l7",
+            "boardId": "b1",
+            "name": "Done",
+            "position": 458752,
+            "type": "active"
+          },
+          {
+            "id": "l1",
+            "boardId": "b1",
+            "name": "Backlog",
+            "position": 65536,
+            "type": "active"
+          },
+          {
+            "id": "l2",
+            "boardId": "b1",
+            "name": "In Progress",
+            "position": 131072,
+            "type": "active"
+          },
+          {
+            "id": "l3",
+            "boardId": "b1",
+            "name": "QA",
+            "position": 196608,
+            "type": "active"
+          },
+          {
+            "id": "l4",
+            "boardId": "b1",
+            "name": "Question",
+            "position": 262144,
+            "type": "active"
+          },
+          {
+            "id": "l5",
+            "boardId": "b1",
+            "name": "Blockers",
+            "position": 327680,
+            "type": "active"
+          },
+          {
+            "id": "l6",
+            "boardId": "b1",
+            "name": "Human Review",
+            "position": 393216,
+            "type": "active"
+          },
+          {
+            "id": "l99",
+            "boardId": "b1",
+            "name": "Archive",
+            "position": 0,
+            "type": "archive"
+          }
+        ],
+        "labels": [
+          {
+            "id": "lb1",
+            "boardId": "b1",
+            "name": "coder",
+            "color": "berry-red",
+            "position": 65536
+          },
+          {
+            "id": "lb2",
+            "boardId": "b1",
+            "name": "needs-human",
+            "color": "pumpkin-orange",
+            "position": 131072
+          },
+          {
+            "id": "lb3",
+            "boardId": "b1",
+            "name": "stalled",
+            "color": "midnight-blue",
+            "position": 196608
+          }
+        ],
+        "cards": [
+          {
+            "id": "c0",
+            "boardId": "b1",
+            "listId": "l2",
+            "name": "EPIC — Finance runway dashboard",
+            "position": 65536,
+            "description": "## STATE\n```json\n{\"card\": \"EPIC\", \"status\": \"executing\", \"archetype\": \"dashboard\", \"risk_class\": \"R1\", \"topology\": \"owner+reviewer\", \"estimate_usd\": 40, \"cap_usd\": 60, \"window_spend_usd\": 12.4, \"owner\": \"owner-persona\", \"reviewer\": \"reviewer-persona\", \"human\": \"casey\"}\n```\n\n## Goal\nOne dashboard.\n",
+            "dueDate": null,
+            "isDueCompleted": false,
+            "createdAt": "2026-09-01T09:05:00.000Z",
+            "updatedAt": "2026-09-20T08:00:00.000Z"
+          },
+          {
+            "id": "c1",
+            "boardId": "b1",
+            "listId": "l2",
+            "name": "C01 — Dataset schema",
+            "position": 131072,
+            "description": "```json\n{\"card\": \"C01\", \"status\": \"in-progress\", \"archetype\": \"dashboard\", \"risk_class\": \"R0\", \"owner\": \"owner-persona\", \"parent\": \"EPIC\", \"owner_type\": \"coder\", \"tier\": \"budget\", \"phase\": \"R0\", \"hours\": 2, \"depends_on\": []}\n```\n## GOAL\nSchema.",
+            "dueDate": "2099-09-23T17:00:00.000Z",
+            "isDueCompleted": false,
+            "createdAt": "2026-09-02T09:00:00.000Z",
+            "updatedAt": "2026-09-21T10:00:00.000Z"
+          },
+          {
+            "id": "c2",
+            "boardId": "b1",
+            "listId": "l3",
+            "name": "C02 — Chart module",
+            "position": 65536,
+            "description": "```json\n{\"card\": \"C02\", \"status\": \"qa\", \"archetype\": \"dashboard\", \"risk_class\": \"R0\", \"owner\": \"owner-persona\", \"parent\": \"EPIC\", \"owner_type\": \"coder\", \"tier\": \"premium\", \"phase\": \"R1\", \"hours\": 4, \"depends_on\": [\"C01\"], \"fix_cycle\": 1}\n```",
+            "dueDate": null,
+            "isDueCompleted": false,
+            "createdAt": "2026-09-02T09:10:00.000Z",
+            "updatedAt": "2026-09-21T12:00:00.000Z"
+          },
+          {
+            "id": "c3",
+            "boardId": "b1",
+            "listId": "l1",
+            "name": "C03 — Publish to Pulse",
+            "position": 65536,
+            "description": "no state block here, prose only",
+            "dueDate": null,
+            "isDueCompleted": false,
+            "createdAt": "2026-09-02T09:20:00.000Z",
+            "updatedAt": "2026-09-02T09:20:00.000Z"
+          },
+          {
+            "id": "c4",
+            "boardId": "b1",
+            "listId": "l6",
+            "name": "C04 — Access decision",
+            "position": 65536,
+            "description": "```json\n{not valid json}\n```",
+            "dueDate": "2026-09-10T17:00:00.000Z",
+            "isDueCompleted": false,
+            "createdAt": "2026-09-03T09:00:00.000Z",
+            "updatedAt": "2026-09-19T09:00:00.000Z"
+          }
+        ],
+        "cardLabels": [
+          {
+            "id": "cl1",
+            "cardId": "c1",
+            "labelId": "lb1"
+          },
+          {
+            "id": "cl2",
+            "cardId": "c2",
+            "labelId": "lb1"
+          },
+          {
+            "id": "cl3",
+            "cardId": "c4",
+            "labelId": "lb2"
+          },
+          {
+            "id": "cl4",
+            "cardId": "c4",
+            "labelId": "lb3"
+          }
+        ],
+        "cardMemberships": [
+          {
+            "id": "cm1",
+            "cardId": "c1",
+            "userId": "u2"
+          },
+          {
+            "id": "cm2",
+            "cardId": "c0",
+            "userId": "u1"
+          }
+        ],
+        "users": [
+          {
+            "id": "u1",
+            "name": "Owner Persona",
+            "username": "owner-persona"
+          },
+          {
+            "id": "u2",
+            "name": "Coding Agent",
+            "username": "coding-agent"
+          }
+        ]
+      }
+    },
+    "b2": {
+      "item": {
+        "id": "b2",
+        "projectId": "p1",
+        "name": "Content",
+        "position": 131072
+      },
+      "included": {
+        "lists": [
+          {
+            "id": "m1",
+            "boardId": "b2",
+            "name": "Backlog",
+            "position": 65536,
+            "type": "active"
+          },
+          {
+            "id": "m2",
+            "boardId": "b2",
+            "name": "This Week",
+            "position": 131072,
+            "type": "active"
+          },
+          {
+            "id": "m3",
+            "boardId": "b2",
+            "name": "In Progress",
+            "position": 196608,
+            "type": "active"
+          },
+          {
+            "id": "m4",
+            "boardId": "b2",
+            "name": "Review",
+            "position": 262144,
+            "type": "active"
+          },
+          {
+            "id": "m5",
+            "boardId": "b2",
+            "name": "Published",
+            "position": 327680,
+            "type": "active"
+          }
+        ],
+        "labels": [],
+        "cards": [
+          {
+            "id": "k1",
+            "boardId": "b2",
+            "listId": "m2",
+            "name": "blog: Runway dashboard launch",
+            "position": 65536,
+            "description": "Announce the dashboard.",
+            "dueDate": "2026-09-26T17:00:00.000Z",
+            "isDueCompleted": false,
+            "createdAt": "2026-09-15T09:00:00.000Z",
+            "updatedAt": "2026-09-15T09:00:00.000Z"
+          }
+        ],
+        "cardLabels": [],
+        "cardMemberships": [],
+        "users": []
+      }
+    }
+  },
+  "cards": {
+    "c1": {
+      "item": {
+        "id": "c1",
+        "boardId": "b1",
+        "listId": "l2",
+        "name": "C01 — Dataset schema"
+      },
+      "included": {
+        "cardLabels": [
+          {
+            "id": "cl1",
+            "cardId": "c1",
+            "labelId": "lb1"
+          }
+        ],
+        "taskLists": [
+          {
+            "id": "tl1",
+            "cardId": "c1",
+            "name": "Acceptance",
+            "position": 65536
+          }
+        ],
+        "tasks": [
+          {
+            "id": "t1",
+            "taskListId": "tl1",
+            "name": "schema validates",
+            "position": 65536,
+            "isCompleted": false
+          }
+        ]
+      }
+    },
+    "c2": {
+      "item": {
+        "id": "c2",
+        "boardId": "b1",
+        "listId": "l3",
+        "name": "C02 — Chart module"
+      },
+      "included": {
+        "cardLabels": [
+          {
+            "id": "cl2",
+            "cardId": "c2",
+            "labelId": "lb1"
+          }
+        ],
+        "taskLists": [],
+        "tasks": []
+      }
+    },
+    "c0": {
+      "item": {
+        "id": "c0",
+        "boardId": "b1",
+        "listId": "l2",
+        "name": "EPIC — Finance runway dashboard"
+      },
+      "included": {
+        "cardLabels": [],
+        "taskLists": [],
+        "tasks": []
+      }
+    },
+    "c3": {
+      "item": {
+        "id": "c3",
+        "boardId": "b1",
+        "listId": "l1",
+        "name": "C03 — Publish to Pulse"
+      },
+      "included": {
+        "cardLabels": [],
+        "taskLists": [],
+        "tasks": []
+      }
+    }
+  },
+  "comments": {
+    "c1": {
+      "items": [
+        {
+          "id": "cmt3",
+          "cardId": "c1",
+          "userId": "u2",
+          "text": "## REPORT progress\nschema drafted; tests red\nrunner: `abcd1234`\n",
+          "createdAt": "2026-09-21T10:00:00.000Z",
+          "updatedAt": null
+        },
+        {
+          "id": "cmt2",
+          "cardId": "c1",
+          "userId": "u1",
+          "text": "## DISPATCH\nimplementer: coding-agent\nbranch: c01/dataset-schema\n",
+          "createdAt": "2026-09-21T09:00:00.000Z",
+          "updatedAt": null
+        },
+        {
+          "id": "cmt1",
+          "cardId": "c1",
+          "userId": "u1",
+          "text": "@coding-agent please start once C00 is Done",
+          "createdAt": "2026-09-20T09:00:00.000Z",
+          "updatedAt": null
+        }
+      ],
+      "included": {
+        "users": [
+          {
+            "id": "u1",
+            "name": "Owner Persona",
+            "username": "owner-persona"
+          },
+          {
+            "id": "u2",
+            "name": "Coding Agent",
+            "username": "coding-agent"
+          }
+        ]
+      }
+    },
+    "c2": {
+      "items": [
+        {
+          "id": "cmt5",
+          "cardId": "c2",
+          "userId": "u1",
+          "text": "## REVIEW changes verify-fail\ncriteria: chart renders, fail, opened the preview\nnext: back to In Progress (fix_cycle 1 of 2)\n",
+          "createdAt": "2026-09-21T12:00:00.000Z",
+          "updatedAt": null
+        },
+        {
+          "id": "cmt4",
+          "cardId": "c2",
+          "userId": "u2",
+          "text": "## REPORT\nchart module done; PR #12\n",
+          "createdAt": "2026-09-21T11:00:00.000Z",
+          "updatedAt": null
+        }
+      ],
+      "included": {
+        "users": [
+          {
+            "id": "u1",
+            "name": "Owner Persona",
+            "username": "owner-persona"
+          },
+          {
+            "id": "u2",
+            "name": "Coding Agent",
+            "username": "coding-agent"
+          }
+        ]
+      }
+    },
+    "c0": {
+      "items": [],
+      "included": {
+        "users": []
+      }
+    },
+    "c3": {
+      "items": [],
+      "included": {
+        "users": []
+      }
+    },
+    "c4": {
+      "items": [
+        {
+          "id": "cmt6",
+          "cardId": "c4",
+          "userId": "u1",
+          "text": "## DECISION NEEDED\n@casey which realm?\n",
+          "createdAt": "2026-09-19T09:00:00.000Z",
+          "updatedAt": null
+        }
+      ],
+      "included": {
+        "users": [
+          {
+            "id": "u1",
+            "name": "Owner Persona",
+            "username": "owner-persona"
+          }
+        ]
+      }
+    }
+  },
+  "notifications": {
+    "items": [
+      {
+        "id": "n1",
+        "type": "mentionInComment",
+        "userId": "u2",
+        "creatorUserId": "u1",
+        "cardId": "c1",
+        "commentId": "cmt1",
+        "isRead": false,
+        "data": {
+          "card": {
+            "name": "C01 — Dataset schema"
+          },
+          "text": "@coding-agent please start once C00 is Done"
+        },
+        "createdAt": "2026-09-20T09:00:00.000Z"
+      },
+      {
+        "id": "n2",
+        "type": "moveCard",
+        "userId": "u2",
+        "creatorUserId": "u1",
+        "cardId": "c2",
+        "commentId": null,
+        "isRead": true,
+        "data": {
+          "card": {
+            "name": "C02 — Chart module"
+          },
+          "fromList": {
+            "name": "In Progress"
+          },
+          "toList": {
+            "name": "QA"
+          }
+        },
+        "createdAt": "2026-09-21T11:30:00.000Z"
+      },
+      {
+        "id": "n3",
+        "type": "mentionInComment",
+        "userId": "u2",
+        "creatorUserId": "u1",
+        "cardId": "c4",
+        "commentId": "cmt6",
+        "isRead": true,
+        "data": {
+          "card": {
+            "name": "C04 — Access decision"
+          },
+          "text": "## DECISION NEEDED\n@casey which realm?"
+        },
+        "createdAt": "2026-09-19T09:00:00.000Z"
+      }
+    ],
+    "included": {
+      "users": [
+        {
+          "id": "u1",
+          "name": "Owner Persona",
+          "username": "owner-persona"
+        }
+      ],
+      "cards": [
+        {
+          "id": "c1",
+          "boardId": "b1",
+          "name": "C01 — Dataset schema"
+        },
+        {
+          "id": "c2",
+          "boardId": "b1",
+          "name": "C02 — Chart module"
+        },
+        {
+          "id": "c4",
+          "boardId": "b1",
+          "name": "C04 — Access decision"
+        }
+      ]
+    }
+  },
+  "users": {
+    "items": [
+      {
+        "id": "u1",
+        "name": "Owner Persona",
+        "username": "owner-persona",
+        "email": "owner@example.test"
+      },
+      {
+        "id": "u2",
+        "name": "Coding Agent",
+        "username": "coding-agent",
+        "email": null
+      },
+      {
+        "id": "u3",
+        "name": "Casey Human",
+        "username": "casey",
+        "email": null
+      }
+    ]
+  }
+}

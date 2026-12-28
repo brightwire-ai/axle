@@ -1,0 +1,5 @@
+# Roster: promotion order and canary role (ADR-007). canary names the spoke where chart, module, image and pack
+# candidates land first; order is the rollout order after it.
+# >>> axle-generated: roster
+# <<< axle-generated: roster
+soakMinutes: 60

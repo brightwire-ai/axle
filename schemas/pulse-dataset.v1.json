@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/pulse-dataset.v1.json",
+  "title": "Pulse dataset manifest (pulse.dataset.v1)",
+  "description": "Uniform metadata envelope for one dataset in the tenant datasets bucket: datasets/<name>/manifest.json points at the immutable data object datasets/<name>/<latestVersion>.<format>. Producers (CronJobs in the spoke namespace, configured from <slug>-content/datasets/) write both; the Pulse framework validates the manifest against this schema before any query. Derived from the legacy TypeScript type (lib/datasets/manifest.ts).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "name", "title", "format", "latestVersion", "columns"],
+  "properties": {
+    "schema": { "const": "pulse.dataset.v1" },
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "description": "slug, unique per tenant" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "source": { "type": "string", "maxLength": 500, "description": "human description of the producer; never used to resolve the data object" },
+    "format": { "type": "string", "enum": ["parquet", "csv", "json"] },
+    "latestVersion": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+    "columns": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "type"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "type": { "type": "string", "enum": ["varchar", "double", "bigint", "integer", "boolean", "timestamp", "date"] },
+          "description": { "type": "string", "maxLength": 500 }
+        }
+      }
+    },
+    "rowCount": { "type": "integer", "minimum": 0 },
+    "refresh": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cadence": { "type": "string", "maxLength": 64 },
+        "lastUpdated": { "type": "string" }
+      }
+    },
+    "publicSafe": {
+      "type": "boolean",
+      "description": "explicit opt-in: the dataset may back a public dashboard (non-PII, pre-aggregated); cannot be true when audience is restricted"
+    },
+    "audience": {
+      "description": "Optional per-dataset access scope enforced server-side on Pulse dataset queries (PL Q8). Omitted defaults to all_signed_in (any signed-in tenant user). Restricted datasets (scope: \"groups\") require explicit group or role membership (no implicit admin bypass) and cannot be combined with publicSafe: true.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scope"],
+          "properties": {
+            "scope": { "const": "all_signed_in" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scope"],
+          "properties": {
+            "scope": { "const": "groups" },
+            "groups": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s/\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$"
+              }
+            },
+            "roles": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$"
+              }
+            }
+          },
+          "anyOf": [{ "required": ["groups"] }, { "required": ["roles"] }]
+        }
+      ]
+    },
+    "createdAt": { "type": "string" },
+    "updatedAt": { "type": "string" }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "publicSafe": { "const": true } },
+        "required": ["publicSafe"]
+      },
+      "then": {
+        "properties": {
+          "audience": {
+            "properties": { "scope": { "const": "all_signed_in" } }
+          }
+        }
+      }
+    }
+  ]
+}
+

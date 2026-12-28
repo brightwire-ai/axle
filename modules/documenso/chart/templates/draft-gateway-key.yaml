@@ -1,0 +1,10 @@
+{{- if and (ne (include "module.state" .) "uninstall") .Values.agentTools.draftPdf.enabled }}
+{{- if not (has .Values.uploads.transport (list "s3" "database")) }}{{ fail "draftPdf requires s3 or database uploads" }}{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: documenso-draft-gateway-key
+  namespace: {{ include "module.namespace" . }}
+data:
+  public.pem: {{ required "draftPdf.gatewayPublicKeyPem is required" .Values.agentTools.draftPdf.gatewayPublicKeyPem | quote }}
+{{- end }}

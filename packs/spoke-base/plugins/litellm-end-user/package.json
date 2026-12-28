@@ -1,0 +1,12 @@
+{
+  "name": "openclaw-litellm-end-user",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "openclaw": {
+    "extensions": ["./dist/index.js"],
+    "runtimeExtensions": ["./dist/index.js"]
+  }
+}

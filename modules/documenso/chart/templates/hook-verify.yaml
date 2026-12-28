@@ -1,0 +1,40 @@
+{{- if and .Values.verify.enabled (eq (include "module.state" .) "active") }}
+{{- $full := include "module.fullname" . }}
+{{- $s3 := and .Values.verify.checkStorage (eq .Values.uploads.transport "s3") }}
+# M5 step 4 / M10: verification suite after the rollout. A failure marks the sync Failed; the
+# rollback is the fleet revert (module.yaml lifecycle.upgrade.rollback).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-verify
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: verify
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    {{- $env := list
+          (dict "name" "APP_URL" "value" (printf "http://documenso.%s.svc.cluster.local:%v" (include "module.namespace" .) .Values.documenso.port))
+          (dict "name" "PUBLIC_URL" "value" (include "module.baseUrl" .))
+          (dict "name" "CHECK_SSO" "value" (ternary "true" "false" (and .Values.verify.checkSso .Values.sso.enabled)))
+          (dict "name" "OIDC_ISSUER" "value" (include "module.issuer" .))
+          (dict "name" "OIDC_CLIENT_ID" "value" .Values.sso.clientId)
+          (dict "name" "OIDC_REDIRECT_PATH" "value" .Values.sso.redirectPath)
+          (dict "name" "CHECK_STORAGE" "value" (ternary "true" "false" $s3))
+          (dict "name" "VERIFY_FORCE_FAIL" "value" (ternary "true" "false" .Values.verify.forceFail)) }}
+    {{- if $s3 }}
+    {{- $env = concat $env (list
+          (dict "name" "S3_ENDPOINT" "value" (.Values.uploads.endpoint | trimSuffix "/"))
+          (dict "name" "S3_REGION" "value" .Values.uploads.region)
+          (dict "name" "S3_BUCKET" "value" (include "module.uploadsBucket" .))
+          (dict "name" "S3_ACCESS_KEY_ID" "valueFrom" (dict "secretKeyRef" (dict "name" (printf "%s-secrets" $full) "key" .Values.uploads.accessKeyIdKey)))
+          (dict "name" "S3_SECRET_ACCESS_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" (printf "%s-secrets" $full) "key" .Values.uploads.secretAccessKeyKey)))) }}
+    {{- end }}
+    {{- include "module.hookPod" (dict "root" . "script" "verify.sh" "env" $env "tmpSize" "64Mi") | nindent 4 }}
+{{- end }}

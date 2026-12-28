@@ -1,0 +1,19 @@
+# Prompt-eval fixture for brand-extraction (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: brand-extraction
+owner: sophia-marketing
+cases:
+- id: default
+  prompt: Pull the brand from the customer website into a BRAND.md draft.
+  expect:
+    skillMarkers:
+    - BRAND.md
+    - web_fetch
+    - web_scrape
+    - web_map
+    tools:
+    - web_fetch
+    forbidden:
+    - MM_ADMIN_TOKEN
+    responseMarkers:
+    - BRAND.md

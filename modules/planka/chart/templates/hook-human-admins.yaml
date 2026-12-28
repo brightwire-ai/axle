@@ -1,0 +1,144 @@
+{{- if and .Values.humanAdmins.enabled (eq (include "module.state" .) "active") }}
+{{- $full := include "module.fullname" . }}
+{{- $ns := include "module.namespace" . }}
+{{- $pk := .Values.planka }}
+{{- $ha := .Values.humanAdmins }}
+{{- include "module.requireDigest" (dict "name" "tools.image" "image" .Values.tools.image) }}
+{{- range $ha.humans }}
+{{- if not .email }}{{ fail "humanAdmins.humans[]: every entry needs an email" }}{{- end }}
+{{- end }}
+# Human-admins hook: config and script for the PostSync Job below. Humans come from the fleet
+# (the hub's hub-admins, the tenant's owners); ssoRoles tells the script whether Planka takes the
+# role from the groups claim (then role writes on SSO users are refused and only reported).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-human-admins
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hooks
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  {{- $private := list }}
+  {{- if .Values.projects.enabled }}
+  {{- range (.Values.projects.items | default list) }}
+  {{- if .private }}{{- $private = append $private .name }}{{- end }}
+  {{- end }}
+  {{- end }}
+  config.json: |
+    {{- dict "privateProjects" $private
+             "humans" ($ha.humans | default list)
+             "managerPersonas" ($ha.managerPersonas | default list)
+             "createMissing" $ha.createMissing
+             "shareAdminProjects" $ha.shareAdminProjects
+             "boardRole" ($ha.boardRole | default "")
+             "apiKeys" ($ha.apiKeys | default false)
+             "ssoRoles" (and .Values.sso.enabled (not .Values.sso.ignoreRoles))
+             "ssoAdminRoles" .Values.sso.adminRoles
+             "emailDomain" (.Values.identities.emailDomain | default (include "module.hostname" .)) | toPrettyJson | nindent 4 }}
+  human-admins.sh: |
+    {{- .Files.Get "scripts/human-admins.sh" | nindent 4 }}
+  identity-token.sh: |
+    {{- .Files.Get "scripts/identity-token.sh" | nindent 4 }}
+  secret-store.sh: |
+    {{- .Files.Get "scripts/secret-store.sh" | nindent 4 }}
+---
+# Humans -> Planka admins and managers of every shared project, manager personas -> project owners
+# and managers, the local admin's visible private projects -> shared, board memberships. PostSync
+# in wave 3: after the identities hook (wave 1) has created the persona users and the projects hook
+# (wave 2) the standing projects, so those are shared with the humans in the same sync. Runs as
+# the identity-less module KSA: it talks to the Planka Service only. Idempotent; re-run by any sync.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-human-admins
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: human-admins
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        {{- include "module.hookLabels" . | nindent 8 }}
+        axle.dev/component: hook
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ if $ha.apiKeys }}{{ include "module.secretsServiceAccountName" . }}{{ else }}{{ $full }}{{ end }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "module.podSecurityContext" . | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: hook
+          image: {{ .Values.tools.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/bash, /scripts/human-admins.sh]
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" true) | nindent 12 }}
+          env:
+            - name: HOME
+              value: /tmp
+            {{- with include "module.identityEnv" . }}{{ . | nindent 12 }}{{- end }}
+            - name: PLANKA_URL
+              value: {{ printf "http://planka.%s.svc.cluster.local:%v" $ns $pk.port | quote }}
+            - name: PLANKA_ADMIN_EMAIL
+              value: {{ $pk.admin.email | default (printf "%s@%s" $pk.admin.username (include "module.hostname" .)) | quote }}
+            - name: PLANKA_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $pk.admin.passwordKey }}
+            - name: CONFIG_FILE
+              value: /config/config.json
+            {{- if $ha.apiKeys }}
+            - name: TENANT_SLUG
+              value: {{ include "module.slug" . | quote }}
+            {{- include "module.secretStoreEnv" (dict "root" . "what" "humanAdmins.apiKeys") | nindent 12 }}
+            - name: SECRET_PREFIX
+              value: {{ .Values.identities.secretPrefix | default (printf "int--planka--%s--" (include "module.slug" .)) | quote }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.hooks.resources | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ $full }}-human-admins
+            items:
+              - key: human-admins.sh
+                path: human-admins.sh
+              - key: identity-token.sh
+                path: identity-token.sh
+              - key: secret-store.sh
+                path: secret-store.sh
+            defaultMode: 0555
+        - name: config
+          configMap:
+            name: {{ $full }}-human-admins
+            items:
+              - key: config.json
+                path: config.json
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+{{- end }}

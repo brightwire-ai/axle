@@ -1,0 +1,25 @@
+---
+description: Axle coding rules. Follow the root AGENTS.md.
+alwaysApply: true
+---
+
+# Axle
+
+The repo rules are in the root `AGENTS.md`. Follow that file. The same rules are restated here.
+
+- Before opening a pull request, run `make lint test`. `make lint` is blocking in CI. `make test` runs `test-charts`, `test-services`, and `test-python`.
+- Ship a test with every fix. Write the failing repro first, then the fix.
+- Keep each pull request small and focused on one change.
+- Delete dead code before adding a replacement.
+- Core code does not name a tenant. Tenant slugs, tenant hostnames, and customer project ids live only in the fleet repositories. Docs use placeholders such as `example.com`. The layering check fails when those identifiers appear in core.
+- Never commit secrets, tokens, keys, or credentials.
+- Sign off every commit with `git commit -s`. The required `DCO sign-off` check fails a commit by a person, including an agent committing under a person's identity, that has no matching `Signed-off-by`.
+- Do not merge `main` into a pull request branch to update it; the merge queue tests on top of `main`. Rebase only on a conflict.
+
+## Playbooks
+
+Bug fix: add a failing repro test, fix the cause, then re-run the repro and `make lint test`.
+
+Refactor: delete the dead path before adding a new shape. Keep existing tests green. If the result is not clearer, revert the refactor.
+
+Review: before marking a pull request ready, review the diff as an adversary. Check for a broken caller, a missing test, a tenant identifier in core, and a committed secret.

@@ -1,0 +1,2414 @@
+{{- $profile := include "axle-spoke.profileValues" . | fromYaml }}
+{{- $ns := include "axle-spoke.namespace" . }}
+{{- $state := include "axle-spoke.statePath" . }}
+{{- $overlay := include "axle-spoke.overlayPath" . }}
+{{- $tokens := .Values.secrets.tokens }}
+{{- include "axle-spoke.requireDigest" (dict "name" "images.gateway" "image" .Values.images.gateway) }}
+{{- include "axle-spoke.requireDigest" (dict "name" "images.sidecar" "image" .Values.images.sidecar) }}
+{{- include "axle-spoke.requireDigest" (dict "name" "pack.image" "image" .Values.pack.image) }}
+{{- if gt (int .Values.gateway.terminationGracePeriodSeconds) 600 }}{{ fail "gateway.terminationGracePeriodSeconds must be <= 600 (GKE Autopilot maximum)" }}{{ end }}
+{{- $gwProbes := .Values.gateway.probes | default dict }}
+{{- $gwStartupPeriod := 5 }}{{- if hasKey $gwProbes "startupPeriodSeconds" }}{{ $gwStartupPeriod = int $gwProbes.startupPeriodSeconds }}{{ end }}
+{{- $gwStartupFailure := 60 }}{{- if hasKey $gwProbes "startupFailureThreshold" }}{{ $gwStartupFailure = int $gwProbes.startupFailureThreshold }}{{ end }}
+{{- if lt $gwStartupPeriod 1 }}{{ fail "gateway.probes.startupPeriodSeconds must be >= 1" }}{{ end }}
+{{- if lt $gwStartupFailure 1 }}{{ fail "gateway.probes.startupFailureThreshold must be >= 1" }}{{ end }}
+{{- $priorityClassName := .Values.gateway.priorityClassName | default "" }}
+{{- if $priorityClassName }}
+{{- if hasPrefix "system-" $priorityClassName }}{{ fail (printf "gateway.priorityClassName must not reference reserved Kubernetes system PriorityClass %q" $priorityClassName) }}{{ end }}
+{{- if or (gt (len $priorityClassName) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $priorityClassName)) }}{{ fail (printf "gateway.priorityClassName %q must be a valid RFC 1123 DNS subdomain name (<= 253 chars)" $priorityClassName) }}{{ end }}
+{{- end }}
+{{- $codingAgent := .Values.gateway.codingAgent | default dict }}
+{{- if and .Values.hub.enabled $codingAgent.enabled }}
+{{- if or (not $codingAgent.id) (eq (toString $codingAgent.id) "main") }}{{ fail "gateway.codingAgent.id must be a non-main OpenClaw agent id" }}{{ end }}
+{{- if not (regexMatch "^[a-z][a-z0-9-]{0,30}$" (toString $codingAgent.id)) }}{{ fail "gateway.codingAgent.id must match ^[a-z][a-z0-9-]{0,30}$" }}{{ end }}
+{{- if not ($codingAgent.model.primary | default "") }}{{ fail "gateway.codingAgent.model.primary is required" }}{{ end }}
+{{- end }}
+{{- $csc := include "axle-spoke.containerSecurityContext" . }}
+{{- /* Pack-declared crons (plan C06/C06.1): the pack-crons ConfigMap (configmaps.yaml) is mounted into the
+     gateway container and its applier runs from a postStart hook once the gateway answers. The hook
+     backgrounds that wait so it does not block later containers. Same default as the ConfigMap: on
+     unless pack.crons.enabled=false. */}}
+{{- $pcEnabled := true }}{{- if hasKey (.Values.pack.crons | default dict) "enabled" }}{{ $pcEnabled = .Values.pack.crons.enabled }}{{ end }}
+{{- $adm := .Values.gateway.agentDbMigrate | default dict }}
+{{- $admEnabled := true }}{{- if hasKey $adm "enabled" }}{{ $admEnabled = $adm.enabled }}{{ end }}
+{{- $admMaxMinutes := int ($adm.maxMinutes | default 45) }}
+{{- $admHeadroomMiB := 1024 }}{{- if hasKey $adm "minFreeHeadroomMiB" }}{{ $admHeadroomMiB = int $adm.minFreeHeadroomMiB }}{{ end }}
+{{- $gwKeys := list $tokens.gatewayAuthToken $tokens.litellmKey $tokens.mcpToken }}
+{{- if .Values.gateway.memory.rag.enabled }}{{ $gwKeys = append $gwKeys .Values.gateway.memory.rag.tokenKey }}{{ end }}
+{{- if and .Values.gateway.memory.mempalace.enabled (eq (.Values.gateway.memory.mempalace.transport | default "stdio") "http") }}{{ $gwKeys = append $gwKeys .Values.gateway.memory.mempalace.tokenKey }}{{ end }}
+{{- if .Values.gateway.channels.mattermost.enabled }}{{ $gwKeys = append $gwKeys .Values.gateway.channels.mattermost.botTokenKey }}{{ end }}
+{{- if .Values.gateway.hooks.enabled }}{{ $gwKeys = append $gwKeys .Values.gateway.hooks.tokenKey }}{{ end }}
+{{- $gwKeys = $gwKeys | uniq }}
+# Spoke gateway pod (PRD 10.1). Runs as ServiceAccount/sidecar because the pod
+# carries a projected API token for the sidecar container; the token volume is
+# mounted only there (axle-platform no-sa-token-automount policy). The gateway
+# container has no token, no cloud identity, a read-only root filesystem, and
+# sees only the three tenant tokens. Hub mode (PRD 11, plan Section 8) runs the
+# same pod as ServiceAccount/gateway (KSA hub/gateway); the gateway container
+# still has no token and no kubectl: hub personas read cluster state through
+# the Control API and change it through PRs.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: gateway
+  annotations:
+    {{- include "axle-spoke.wave" "0" | nindent 4 }}
+    axle.dev/pack-version: {{ .Values.pack.version | quote }}
+spec:
+  replicas: {{ .Values.gateway.replicas }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "axle-spoke.selector" (dict "root" . "component" "gateway") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "axle-spoke.labels" . | nindent 8 }}
+        axle.dev/component: gateway
+        {{- if and (eq (include "axle-spoke.cloudProvider" .) "azure") (or .Values.hub.enabled .Values.sidecar.enabled) }}
+        # Entra Workload Identity (plan unit A2): the webhook projects the federated token and the AZURE_* env
+        # into the pod (the SA carries the client id); the sidecar exchanges it (services/sidecar/src/identity.js).
+        azure.workload.identity/use: "true"
+        {{- end }}
+      annotations:
+        axle.dev/needs-k8s-api: {{ ternary "true" "false" .Values.sidecar.enabled | quote }}
+        checksum/base: {{ include (print .Template.BasePath "/configmaps.yaml") . | sha256sum }}
+        {{- if and (eq (include "axle-spoke.cloudProvider" .) "azure") (not (hasKey (.Values.gateway.podAnnotations | default dict) "cluster-autoscaler.kubernetes.io/safe-to-evict")) }}
+        # A scale-down must not evict the gateway mid-turn. Azure only: on GKE
+        # Autopilot safe-to-evict "false" raises the pod CPU request to at least 500m.
+        # Omitted when gateway.podAnnotations sets the key so the YAML has no duplicate key.
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+        {{- end }}
+        {{- with .Values.gateway.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "axle-spoke.podServiceAccount" . }}
+      automountServiceAccountToken: false
+      {{- if and .Values.sidecar.enabled .Values.sidecar.shareProcessNamespace }}
+      # Lets the sidecar deliver OpenClaw's restart signal (SIGUSR1) to the
+      # gateway process (sidecar.restart.mode=signal). Not hostPID.
+      shareProcessNamespace: true
+      {{- end }}
+      enableServiceLinks: false
+      # Stable hostname (strategy Recreate, replicas 1). OpenClaw 2026.9.5 records
+      # the gateway owner lease in the state DB as {host, pid, startedAt} and can
+      # reclaim a dead owner's lease only when host matches os.hostname(); with the
+      # default pod-name hostname an evicted or OOM-killed pod's replacement blocks
+      # on "Another Gateway owner lease is still active" until the 5-minute TTL
+      # (live finding 2026-09-21, Brightwire). Same check guards the Chromium and
+      # startup-migration locks.
+      hostname: gateway
+      terminationGracePeriodSeconds: {{ .Values.gateway.terminationGracePeriodSeconds }}
+      {{- with $priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      {{- with $profile.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- with $profile.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- $tol := concat ($profile.tolerations | default list) .Values.gateway.extraTolerations }}
+      {{- with $tol }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "axle-spoke.podSecurityContext" . | nindent 8 }}
+      initContainers:
+        # 1. Copy the signed pack out of its image into an emptyDir. The gateway
+        #    later mounts that emptyDir read-only. An `image:` volume would
+        #    avoid the copy but is beta in 1.31 and not available on Autopilot.
+        - name: unpack-pack
+          image: {{ .Values.pack.image }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              src={{ .Values.pack.sourcePath | quote }}
+              test -f "$src/pack.yaml" || { echo "pack.yaml missing in $src" >&2; exit 1; }
+              # The emptyDir survives init-container restarts and its mount root is
+              # owned by root, so: clear leftovers from a previous attempt, copy, then
+              # make the copied content (not the mount root) read-only.
+              for f in /axle/pack/* /axle/pack/.[!.]*; do
+                [ -e "$f" ] || continue
+                chmod -R u+w "$f" 2>/dev/null || true
+                rm -rf "$f"
+              done
+              cp -R "$src/." /axle/pack/
+              chmod -R a-w /axle/pack/*
+              ls -la /axle/pack
+          securityContext:
+            {{- $csc | nindent 12 }}
+          resources:
+            {{- toYaml $profile.resources.init | nindent 12 }}
+          volumeMounts:
+            - name: pack
+              mountPath: /axle/pack
+        # 2. Verify the pack manifest signature and every listed file hash.
+        #    Fails the pod on any mismatch (S3, drill "Pack tamper").
+        - name: verify-pack
+          image: {{ .Values.images.gateway }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              cd /axle/pack
+              {{- if .Values.pack.verify.signature.enabled }}
+              # Signature first: nothing in pack.yaml is trusted until pack.sig checks out.
+              test -s pack.sig || { echo "pack verification failed: pack.sig missing (pack.verify.signature.enabled=true)" >&2; exit 1; }
+              {{- if .Values.pack.verify.signature.publicKey }}
+              # cosign sign-blob --key gcpkms://... (EC_SIGN_P256_SHA256) emits the DER ECDSA
+              # signature base64-encoded; node's crypto.verify with the SPKI PEM checks it. Same
+              # check as agent-packs tools/verify-sig.js; no cosign, no IAM.
+              node -e '
+                const { readFileSync } = require("node:fs");
+                const { createPublicKey, verify } = require("node:crypto");
+                const key = createPublicKey(readFileSync("/axle/keys/cosign.pub", "utf8"));
+                if (key.asymmetricKeyType !== "ec") { console.error("pack verification failed: signing key is not EC"); process.exit(1); }
+                const sig = Buffer.from(readFileSync("pack.sig", "utf8").trim(), "base64");
+                const ok = verify("sha256", readFileSync("pack.yaml"), { key, dsaEncoding: "der" }, sig);
+                if (!ok) { console.error("pack verification failed: pack.sig does not match pack.yaml under the configured public key"); process.exit(1); }
+                console.log("pack signature ok: pack.yaml verified against pack.sig with pack-signing-key/cosign.pub (ECDSA P-256)");
+              '
+              {{- else if .Values.pack.verify.signature.publicKeyRef }}
+              cosign verify-blob --key {{ .Values.pack.verify.signature.publicKeyRef | quote }} --signature pack.sig pack.yaml
+              echo "pack signature ok: cosign verify-blob with {{ .Values.pack.verify.signature.publicKeyRef }}"
+              {{- else if .Values.pack.verify.signature.certificateIdentity }}
+              cosign verify-blob --certificate-identity {{ .Values.pack.verify.signature.certificateIdentity | quote }} \
+                --certificate-oidc-issuer {{ .Values.pack.verify.signature.certificateOidcIssuer | quote }} \
+                --signature pack.sig pack.yaml
+              echo "pack signature ok: cosign keyless {{ .Values.pack.verify.signature.certificateIdentity }}"
+              {{- else }}
+              {{- fail "pack.verify.signature.enabled requires publicKey, publicKeyRef, or certificateIdentity + certificateOidcIssuer" }}
+              {{- end }}
+              {{- else }}
+              echo "WARN: pack signature verification disabled (pack.verify.signature.enabled=false)" >&2
+              {{- end }}
+              {{- if .Values.pack.verify.hashes }}
+              python3 - <<'PY'
+              import hashlib, json, os, re, sys
+              # pack.yaml is YAML; the files section is a flat "  - path: X" / "    sha256: Y" list
+              # so a stdlib parser suffices and the image needs no PyYAML.
+              txt = open("pack.yaml", encoding="utf-8").read()
+              entries = re.findall(r"^\s*-\s*path:\s*(\S+)\s*\n\s*sha256:\s*([0-9a-fA-F]{64})", txt, re.M)
+              if not entries:
+                  sys.exit("pack.yaml lists no files with sha256 digests")
+              bad = []
+              for path, digest in entries:
+                  h = hashlib.sha256(open(path, "rb").read()).hexdigest()
+                  if h != digest.lower():
+                      bad.append(path)
+              listed = {p for p, _ in entries}
+              for root, _, files in os.walk("."):
+                  for f in files:
+                      rel = os.path.relpath(os.path.join(root, f), ".")
+                      if rel not in listed and rel not in ("pack.yaml", "pack.sig"):
+                          bad.append(rel + " (unlisted)")
+              if bad:
+                  sys.exit("pack verification failed: " + ", ".join(bad))
+              print("pack verified:", len(entries), "files")
+              PY
+              {{- end }}
+          securityContext:
+            {{- $csc | nindent 12 }}
+          resources:
+            {{- toYaml $profile.resources.init | nindent 12 }}
+          volumeMounts:
+            - name: pack
+              mountPath: /axle/pack
+              readOnly: true
+            {{- if and .Values.pack.verify.signature.enabled .Values.pack.verify.signature.publicKey }}
+            - name: pack-signing-key
+              mountPath: /axle/keys
+              readOnly: true
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+        # 3. Compose: validate the base, create the state layout, seed the four
+        #    overlay files and the persona files (defaults/personas/<id>/*.md with
+        #    pack.placeholders filled) from the pack defaults on first boot only.
+        #    Never overwrites an existing file.
+        - name: compose-config
+          image: {{ .Values.images.gateway }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              # Archive at boot (gateway templates F8/F9): the sidecar's archive-personas directive backs up the
+              # state, writes overlay/.archive-request.json and recreates the pod; the moves run here, before the
+              # gateway starts (no open sqlite files) and before the seed step below, which then reseeds every
+              # archived workspace (and, with resetRoster, agents.local.json5) from the pack. Per persona:
+              # workspace/<id> and, unless sessions=false, runtime/agents/<id>/sessions and the memory index;
+              # palace=true moves mempalace/palace. Everything lands under archive/personas/<label>/ with
+              # ARCHIVE.json; nothing is deleted. The request becomes .archive-request.<label>.done.json.
+              STATE={{ $state | quote }} OVERLAY={{ $overlay | quote }} python3 - <<'ARCHIVE' || echo "archive: step failed (see above); the request stays pending"
+              import datetime, glob, json, os, re, sys
+              state, overlay = os.environ["STATE"], os.environ["OVERLAY"]
+              req_path = os.path.join(overlay, ".archive-request.json")
+              if not os.path.isfile(req_path):
+                  print("archive: no pending request"); sys.exit(0)
+              req = json.load(open(req_path, encoding="utf-8"))
+              label, ids = str(req.get("label", "")), [str(i) for i in req.get("personas") or []]
+              record = dict(req, executedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(), moved=[])
+              ok_label = re.fullmatch(r"[A-Za-z0-9._-]{1,80}", label)
+              root = os.path.join(state, "archive", "personas", label) if ok_label else None
+              bad = [i for i in ids if not re.fullmatch(r"[a-z][a-z0-9-]{0,40}", i)]
+              if not ok_label or bad or not ids:
+                  record["error"] = f"invalid request: label {label!r}, ids {bad or ids}"
+              elif os.path.isdir(root) and os.listdir(root):
+                  record["error"] = f"archive {root} already exists and is not empty"
+              else:
+                  moves = []
+                  for i in ids:
+                      moves.append((os.path.join("workspace", i), os.path.join(i, "workspace"), False))
+                      if req.get("sessions", True):
+                          moves.append((os.path.join("runtime", "agents", i, "sessions"), os.path.join(i, "sessions"), False))
+                          # The whole agent database family (db, -wal, -shm and the .generation-/.reindex- lock files);
+                          # auth-profiles.json and other agent files stay.
+                          adir = os.path.join(state, "runtime", "agents", i, "agent")
+                          for f in sorted(os.path.basename(x) for x in glob.glob(os.path.join(adir, "openclaw-agent.sqlite*"))):
+                              moves.append((os.path.join("runtime", "agents", i, "agent", f), os.path.join(i, "index", f), True))
+                  if req.get("palace"):
+                      moves.append((os.path.join("mempalace", "palace"), os.path.join("mempalace", "palace"), False))
+                  if req.get("resetRoster"):
+                      moves.append((os.path.join("overlay", "agents.local.json5"), os.path.join("overlay", "agents.local.json5"), False))
+                  for src_rel, dst_rel, derived in moves:
+                      src, dst = os.path.join(state, src_rel), os.path.join(root, dst_rel)
+                      if not os.path.lexists(src):
+                          if not derived:
+                              record["moved"].append({"from": src_rel, "status": "missing"})
+                          continue
+                      try:
+                          os.makedirs(os.path.dirname(dst), mode=0o750, exist_ok=True)
+                          os.rename(src, dst)
+                          record["moved"].append({"from": src_rel, "to": dst_rel, "status": "moved"})
+                      except OSError as e:
+                          record["moved"].append({"from": src_rel, "status": "error", "error": str(e)})
+                  os.makedirs(root, mode=0o750, exist_ok=True)
+                  with open(os.path.join(root, "ARCHIVE.json"), "w", encoding="utf-8") as fh:
+                      json.dump(record, fh, indent=2)
+                  # The memory index starts empty with vector search paused; the gateway container start hook
+                  # rebuilds it for these seats once the gateway answers (runtime/.reindex-agents).
+                  if req.get("sessions", True):
+                      with open(os.path.join(state, "runtime", ".reindex-agents"), "w", encoding="utf-8") as fh:
+                          fh.write("\n".join(ids) + "\n")
+              done = os.path.join(overlay, f".archive-request.{label if ok_label else 'invalid'}.done.json")
+              with open(done, "w", encoding="utf-8") as fh:
+                  json.dump(record, fh, indent=2)
+              os.remove(req_path)
+              print("archive:", record.get("error") or f"{sum(m['status'] == 'moved' for m in record['moved'])} trees moved to {root}")
+              ARCHIVE
+              python3 - <<'PY'
+              import json, os, shutil, stat, sys
+              base = "/axle/base/openclaw.json"
+              state = {{ $state | quote }}
+              overlay = {{ $overlay | quote }}
+              files = {{ include "axle-spoke.overlayFiles" . | fromYamlArray | toJson }}
+              defaults = "/axle/pack/defaults"
+              fallback = {
+                  "agents.local.json5": '{ "entries": {} }\n',
+                  "accounts.local.json5": '{}\n',
+                  "bindings.local.json5": '[]\n',
+                  "mcp.local.json5": '{}\n',
+              }
+              cfg = json.load(open(base))
+              refs = json.dumps(cfg)
+              # An overlay file is satisfied when the base $includes it, or when the operator
+              # replaced that top-level key with a literal through gateway.baseConfigOverrides
+              # (the hub does this for bindings: PRD 9.2, hub routing is operator-owned).
+              def satisfied(f):
+                  key = f.split(".")[0]
+                  literal = key in cfg and not (isinstance(cfg[key], dict) and "$include" in cfg[key])
+                  return os.path.join(overlay, f) in refs or literal
+              missing = [f for f in files if not satisfied(f)]
+              if missing:
+                  sys.exit("base config does not $include overlay files: " + ", ".join(missing))
+              for d in ("overlay", "workspace", "memory", "sessions", "tenant-skills", "runtime", "tokens", "mempalace"):
+                  os.makedirs(os.path.join(state, d), mode=0o750, exist_ok=True)
+              # OpenClaw 2026.10.35 rejects any temp workspace ancestor that is group- or
+              # world-writable without the sticky bit (assertSafeTempAncestors, issue #2135).
+              # On Kubernetes, /tmp is an emptyDir (0777, no +t, root-owned), so OpenClaw
+              # falls back to $OPENCLAW_STATE_DIR/tmp (<state>/runtime/tmp). Kubelet fsGroup
+              # sets g+ws (2775/2770) on PVC directories before initContainers run, and
+              # os.makedirs(..., exist_ok=True) leaves existing modes intact. Tighten runtime
+              # (0750), runtime/tmp (0700), and any pre-existing openclaw-<uid> dir (0700)
+              # on every boot (every pod container runs as uid 1000).
+              def tighten_dir(path, want, create=False):
+                  if os.path.islink(path):
+                      sys.exit(f"unsafe temp ancestor {path}: symlink is not allowed")
+                  if create and not os.path.exists(path):
+                      os.makedirs(path, mode=want, exist_ok=True)
+                  if not os.path.exists(path):
+                      return
+                  st = os.lstat(path)
+                  if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                      sys.exit(f"unsafe temp ancestor {path}: expected a real directory")
+                  bits = stat.S_IMODE(st.st_mode)
+                  if bits != want:
+                      try:
+                          os.chmod(path, want)
+                      except PermissionError:
+                          if (bits & 0o022) != 0 and (bits & 0o1000) == 0:
+                              sys.exit(f"unsafe temp ancestor {path}: mode {oct(bits)} is group/world-writable without sticky bit and uid {os.getuid()} cannot chmod (owner uid {st.st_uid})")
+              runtime_dir = os.path.join(state, "runtime")
+              runtime_tmp = os.path.join(runtime_dir, "tmp")
+              tighten_dir(runtime_dir, 0o750, create=True)
+              tighten_dir(runtime_tmp, 0o700, create=True)
+              tighten_dir(os.path.join(runtime_tmp, f"openclaw-{os.getuid()}"), 0o700, create=False)
+              # Sweep orphaned SQLite read-only temp copies left behind by a prior crash loop
+              # (issue #2155). Nothing else in the pod is running yet; enforce realpath containment
+              # inside runtime/tmp and skip symlinks.
+              {{- include "axle-spoke.sweepOrphanedSqliteReadonlyTmp" . | nindent 14 }}
+              _sweep_orphaned_sqlite_readonly_v2(runtime_tmp, "compose-config")
+              # MemPalace (gateway.memory.mempalace): empty palace + config dir on the PVC; the
+              # embedding model cache points at the read-only copy baked into the gateway image
+              # so the MCP server never downloads anything.
+              mp = os.path.join(state, "mempalace")
+              for d in ("palace", "config", ".cache"):
+                  os.makedirs(os.path.join(mp, d), mode=0o750, exist_ok=True)
+              link = os.path.join(mp, ".cache", "chroma")
+              if os.path.islink(link) or os.path.exists(link):
+                  print("keep", link)
+              else:
+                  os.symlink("/opt/mempalace/home/.cache/chroma", link); print("linked", link)
+              # The same link under the gateway container's own $HOME (emptyDir home-cache, mounted
+              # here too): chromadb's ONNX embedder resolves its model cache from Path.home()/.cache
+              # and ignores XDG_CACHE_HOME, so `mempalace ... search` run from the container shell
+              # (runbook agent-memory.md) failed with "[Errno 30] Read-only file system:
+              # '/home/node/.cache'" while the MCP children (HOME on the PVC) worked (hub 2026-09-21).
+              hc = "/home/node/.cache"
+              if os.path.isdir(hc):
+                  link = os.path.join(hc, "chroma")
+                  if os.path.islink(link) or os.path.exists(link):
+                      print("keep", link)
+                  else:
+                      os.symlink("/opt/mempalace/home/.cache/chroma", link); print("linked", link)
+              for f in files:
+                  dst = os.path.join(overlay, f)
+                  if os.path.exists(dst):
+                      print("keep", dst); continue
+                  src = os.path.join(defaults, f)
+                  if os.path.isfile(src):
+                      shutil.copyfile(src, dst); print("seeded from pack", dst)
+                  else:
+                      open(dst, "w").write(fallback[f]); print("seeded empty", dst)
+                  os.chmod(dst, 0o640)
+              # Peer-send allow list. The base $includes this file. The fleet floor is the pack roster.
+              # Active specialists (specialists.local.json5, written by the sidecar) are unioned in so a
+              # seat main created is reachable after reboot without a fleet change. Rewritten every boot.
+              floor_path = "/axle/base/agent-to-agent.floor.json"
+              a2a_path = os.path.join(overlay, "agent-to-agent.local.json5")
+              if os.path.isfile(floor_path):
+                  floor = json.load(open(floor_path, encoding="utf-8"))
+              else:
+                  print("WARNING: agent-to-agent floor missing; peer sends stay disabled")
+                  floor = {"enabled": False}
+              specs = {}
+              spec_path = os.path.join(overlay, "specialists.local.json5")
+              if os.path.isfile(spec_path):
+                  try:
+                      specs = json.load(open(spec_path, encoding="utf-8")).get("specialists") or {}
+                  except Exception as e:
+                      print("WARNING: specialists index unreadable:", e)
+              ids = sorted(i for i, s in specs.items() if isinstance(s, dict) and s.get("status") == "active")
+              allow = list(floor.get("allow") or [])
+              doc = {"enabled": bool(floor.get("enabled"))}
+              if doc["enabled"]:
+                  doc["allow"] = sorted(set(allow) | set(ids)) if allow else allow
+              open(a2a_path, "w", encoding="utf-8").write(json.dumps(doc, indent=2) + "\n")
+              os.chmod(a2a_path, 0o640)
+              print("agent-to-agent", doc.get("allow", "(disabled)"))
+              # Persona files: defaults/personas/<id>/*.md (SOUL, AGENTS, IDENTITY, MEMORY) seed
+              # workspace/<id>/ on first boot with {KEY} placeholders filled from pack.placeholders
+              # (operator facts stay in the fleet, never in the pack). A file that exists is kept:
+              # the agent's own edits, an imported state tree and OpenClaw's bootstrap all win.
+              # pack.refreshPersonaFiles names files the pack owns (AGENTS.md): those are rewritten
+              # whenever the rendered text changes, the same way ENVIRONMENT.md is.
+              placeholders = json.loads({{ .Values.pack.placeholders | toJson | quote }})
+              refresh = set(json.loads({{ .Values.pack.refreshPersonaFiles | default list | toJson | quote }}))
+              personas = os.path.join(defaults, "personas")
+              # pack.seedRosterWorkspaces: seed each persona into the workspace its roster entry names (a migrated
+              # tenant keeps main at workspace/ and the others at workspace/personas/<id>/), not only workspace/<id>/.
+              # Read from the overlay's agents.local.json5 with OpenClaw's json5; when pack.refreshPersonaPolicy is
+              # also set, consult the pack's defaults/agents.local.json5 for entries not yet in the live overlay so a
+              # newly introduced pack persona lands in its roster workspace on the first boot (before the policy
+              # refresh step below appends it to the overlay). Only paths under workspace/ count.
+              roster_ws = {}
+              {{- if .Values.pack.seedRosterWorkspaces }}
+              # BEGIN roster-workspaces
+              def roster_workspaces(overlay_dir, state_dir, seed_path=None):
+                  import subprocess
+                  js = ('import { createRequire } from "node:module"; import { existsSync, readFileSync } from "node:fs";'
+                        'const r = createRequire((process.env.OPENCLAW_ROOT || "/opt/openclaw/lib/node_modules/openclaw") + "/package.json");'
+                        'const j5 = r("json5");'
+                        'const live = j5.parse(readFileSync(process.argv[1], "utf8"));'
+                        'const liveEntries = (live && typeof live === "object" && live.entries && typeof live.entries === "object" && !Array.isArray(live.entries)) ? live.entries : {};'
+                        'const out = {};'
+                        'for (const [k, v] of Object.entries(liveEntries)) if (v && typeof v === "object" && !Array.isArray(v) && typeof v.workspace === "string") out[k] = v.workspace;'
+                        'const seedPath = process.argv[2];'
+                        'if (seedPath && existsSync(seedPath)) {'
+                        '  try {'
+                        '    const seed = j5.parse(readFileSync(seedPath, "utf8"));'
+                        '    const seedEntries = (seed && typeof seed === "object" && seed.entries && typeof seed.entries === "object" && !Array.isArray(seed.entries)) ? seed.entries : {};'
+                        '    for (const [k, v] of Object.entries(seedEntries)) {'
+                        '      const have = liveEntries[k];'
+                        '      if ((!have || typeof have !== "object" || Array.isArray(have)) && v && typeof v === "object" && !Array.isArray(v) && typeof v.workspace === "string") out[k] = v.workspace;'
+                        '    }'
+                        '  } catch (e) { console.error("WARNING: pack roster workspaces unreadable:", e.message || e); }'
+                        '}'
+                        'process.stdout.write(JSON.stringify(out));')
+                  args = ["node", "--input-type=module", "-e", js, os.path.join(overlay_dir, "agents.local.json5")]
+                  if seed_path:
+                      args.append(seed_path)
+                  try:
+                      res = subprocess.run(args, capture_output=True, text=True, timeout=30, check=True)
+                      if res.stderr.strip():
+                          print(res.stderr.strip())
+                      found = json.loads(res.stdout or "{}")
+                  except Exception as e:
+                      print("WARNING: roster workspaces unreadable, seeding workspace/<id>/:", e); return {}
+                  root = os.path.realpath(os.path.join(state_dir, "workspace"))
+                  out = {}
+                  for pid, w in found.items():
+                      w = os.path.realpath(w.replace("~", "/home/node", 1) if w.startswith("~") else w)
+                      if w == root or w.startswith(root + os.sep):
+                          out[pid] = w
+                      else:
+                          print("WARNING: roster workspace outside workspace/ ignored:", pid, w)
+                  return out
+              # END roster-workspaces
+              roster_ws = roster_workspaces(overlay, state{{ if .Values.pack.refreshPersonaPolicy }}, os.path.join(defaults, "agents.local.json5"){{ end }})
+              {{- end }}
+              for pid in (sorted(os.listdir(personas)) if os.path.isdir(personas) else []):
+                  src_dir = os.path.join(personas, pid)
+                  if not os.path.isdir(src_dir):
+                      continue
+                  ws = roster_ws.get(pid) or os.path.join(state, "workspace", pid)
+                  os.makedirs(os.path.join(ws, "memory"), mode=0o750, exist_ok=True)
+                  for f in sorted(os.listdir(src_dir)):
+                      if not f.endswith(".md"):
+                          continue
+                      dst = os.path.join(ws, f)
+                      existed = os.path.exists(dst)
+                      if existed and f not in refresh:
+                          print("keep", dst); continue
+                      txt = open(os.path.join(src_dir, f), encoding="utf-8").read()
+                      for k, v in placeholders.items():
+                          txt = txt.replace("{" + k + "}", str(v))
+                      if existed and os.path.isfile(dst) and open(dst, encoding="utf-8").read() == txt:
+                          print("keep", dst); continue
+                      open(dst, "w", encoding="utf-8").write(txt)
+                      os.chmod(dst, 0o640); print("refreshed persona file" if existed else "seeded persona file", dst)
+              # Environment notice: the pack's templates/ENVIRONMENT.md (spoke-base >= 0.1.2), rendered with the
+              # built-in tenant facts plus pack.placeholders, written into EVERY persona workspace: the defaults
+              # workspace root (a migrated `main` runs there), workspace/<id>/ for each pack persona and every
+              # existing workspace/personas/<id>/ (tools/migrate/import-state.sh layout). Platform-owned: unlike
+              # the persona files it is refreshed whenever the rendered text changes, so a hostname or operator
+              # change in the fleet reaches the agents at the next boot. Kept under 2000 chars (bootstrap budget).
+              env_tpl = os.path.join("/axle/pack", "templates", "ENVIRONMENT.md")
+              if os.path.isfile(env_tpl):
+                  builtin = {"TENANT_NAME": {{ .Values.tenant.displayName | default (include "axle-spoke.slug" .) | quote }},
+                             "TENANT_SLUG": {{ include "axle-spoke.slug" . | quote }},
+                             "TENANT_HOSTNAME": {{ .Values.tenant.hostname | quote }},
+                             # Spoke wiki arrangement (values `wiki`, docs/runbooks/spoke-wiki.md); the skill reads these lines.
+                             "WIKI_ENABLED": {{ ternary "on" "off" .Values.wiki.enabled | quote }},
+                             "WIKI_REPO": {{ .Values.wiki.repo | default "(no content repo configured)" | quote }},
+                             "WIKI_SCRIBE": {{ .Values.wiki.scribe | quote }},
+                             "WIKI_REVIEWER": {{ .Values.wiki.reviewer | quote }},
+                             # Spoke documents (values `documents`, PRD D16, docs/runbooks/spoke-documents.md): which governed
+                             # document server (gdrive | sharepoint), repository PRs (repo) or none, and the human entry point.
+                             "DOCUMENTS_PROVIDER": {{ .Values.documents.provider | quote }},
+                             "DOCUMENTS_LOCATION": {{ .Values.documents.location | default "(not configured)" | quote }},
+                             # In-cluster dev site for the agents' browser (WR16); "" without the site module.
+                             "SITE_PREVIEW_URL": {{ include "axle-spoke.sitePreviewUrl" . | quote }}}
+                  txt = open(env_tpl, encoding="utf-8").read()
+                  for k, v in {**builtin, **placeholders}.items():
+                      txt = txt.replace("{" + k + "}", str(v))
+                  preview = builtin["SITE_PREVIEW_URL"]
+                  if preview and preview not in txt:
+                      txt = "\n".join(l + "; preview (agents): " + preview if l.startswith("- Website:") else l
+                                       for l in txt.split("\n"))
+                  if len(txt) > 2000:
+                      print("WARNING: rendered ENVIRONMENT.md is", len(txt), "chars (> 2000 bootstrap budget)")
+                  wsroot = os.path.join(state, "workspace")
+                  targets = [wsroot]
+                  targets += [os.path.join(wsroot, pid) for pid in (sorted(os.listdir(personas)) if os.path.isdir(personas) else [])
+                              if os.path.isdir(os.path.join(personas, pid))]
+                  pdir = os.path.join(wsroot, "personas")
+                  targets += [os.path.join(pdir, d) for d in (sorted(os.listdir(pdir)) if os.path.isdir(pdir) else [])
+                              if os.path.isdir(os.path.join(pdir, d))]
+                  for ws in targets:
+                      os.makedirs(ws, mode=0o750, exist_ok=True)
+                      dst = os.path.join(ws, "ENVIRONMENT.md")
+                      if os.path.isfile(dst) and open(dst, encoding="utf-8").read() == txt:
+                          print("keep", dst); continue
+                      open(dst, "w", encoding="utf-8").write(txt); os.chmod(dst, 0o640)
+                      print("environment notice written", dst)
+              {{- /* settingsOnly without enabled must stay dry-run (no CRM write posture in seeded settings). */}}
+              {{- $mciGate := .Values.mailCrmIngest | default dict }}
+              {{- if and ($mciGate.settingsOnly | default false) (not ($mciGate.enabled | default false)) (eq ($mciGate.mode | default "dry-run") "apply") }}
+              {{- fail "mailCrmIngest.settingsOnly requires mode: dry-run when enabled is false (settings-only never enables CRM writes or the scan cron)" }}
+              {{- end }}
+              # Mail -> CRM ingest settings (values mailCrmIngest; skill mail-crm-ingest): platform-owned, written into the
+              # same workspaces as ENVIRONMENT.md and rewritten when the rendered text changes; removed when neither
+              # enabled nor settingsOnly. settingsOnly (without enabled) seeds dry-run settings only; the platform
+              # scan cron is registered only when enabled, never from settingsOnly alone.
+              mci = json.loads({{ .Values.mailCrmIngest | default dict | toJson | quote }})
+              wsroot = os.path.join(state, "workspace")
+              mci_targets = [wsroot]
+              mci_targets += [os.path.join(wsroot, pid) for pid in (sorted(os.listdir(personas)) if os.path.isdir(personas) else [])
+                              if os.path.isdir(os.path.join(personas, pid))]
+              pdir = os.path.join(wsroot, "personas")
+              mci_targets += [os.path.join(pdir, d) for d in (sorted(os.listdir(pdir)) if os.path.isdir(pdir) else [])
+                              if os.path.isdir(os.path.join(pdir, d))]
+              mci_seed = bool(mci.get("enabled") or mci.get("settingsOnly"))
+              if mci_seed:
+                  ign = mci.get("ignore") or {}
+                  # settingsOnly without enabled always writes dry-run; enabled keeps the configured mode.
+                  mci_mode = mci.get("mode", "dry-run") if mci.get("enabled") else "dry-run"
+                  mci_doc = {"_note": "Platform-owned (fleet values mailCrmIngest); rewritten at every boot. Do not edit.",
+                             "provider": mci.get("provider", "gmail"), "mode": mci_mode,
+                             "agent": mci.get("agent", "main"), "lookbackDays": mci.get("lookbackDays", 2),
+                             "backfillDays": mci.get("backfillDays", 14), "noteDetail": mci.get("noteDetail", "summary"),
+                             "backfillFrom": mci.get("backfillFrom", "auto"),
+                             "internalDomains": mci.get("internalDomains") or []}
+                  mci_doc["ignore"] = dict(domains=ign.get("domains") or [], emails=ign.get("emails") or [],
+                                           companies=ign.get("companies") or [])
+                  mci_txt = json.dumps(mci_doc, indent=2, sort_keys=True) + "\n"
+                  for ws in mci_targets:
+                      os.makedirs(ws, mode=0o750, exist_ok=True)
+                      dst = os.path.join(ws, "mail-crm-ingest.settings.json")
+                      if os.path.isfile(dst) and open(dst, encoding="utf-8").read() == mci_txt:
+                          print("keep", dst); continue
+                      open(dst, "w", encoding="utf-8").write(mci_txt); os.chmod(dst, 0o640)
+                      print("mail-crm-ingest settings written", dst)
+              else:
+                  for ws in mci_targets:
+                      dst = os.path.join(ws, "mail-crm-ingest.settings.json")
+                      if os.path.isfile(dst):
+                          os.remove(dst); print("mail-crm-ingest settings removed", dst)
+              # Spoke blocker loop (values blockerLoop; skill blocker-playbook; axle#2349): platform-owned
+              # blocker-loop.settings.json in the same workspaces, rewritten when it changes. The skill follows
+              # the loop only when this file says enabled true; before axle#2349 nothing wrote it.
+              bl_txt = json.dumps({"_note": "Platform-owned (fleet values blockerLoop); rewritten at every boot. Do not edit.",
+                                   "enabled": {{ ternary "True" "False" (eq ((.Values.blockerLoop | default dict).enabled | default false) true) }}},
+                                  indent=2, sort_keys=True) + "\n"
+              for ws in mci_targets:
+                  os.makedirs(ws, mode=0o750, exist_ok=True)
+                  dst = os.path.join(ws, "blocker-loop.settings.json")
+                  if os.path.isfile(dst) and open(dst, encoding="utf-8").read() == bl_txt:
+                      continue
+                  open(dst, "w", encoding="utf-8").write(bl_txt); os.chmod(dst, 0o640)
+                  print("blocker-loop settings written", dst)
+              print("compose-config ok")
+              PY
+              {{- /* Seat models: the pack chain wins at boot unless pack.seatModelOverrides
+                   names the seat. engineering is not a pack override. An inherited engineering
+                   model stays on gateway.models.coding. An explicit pin is left as written. */}}
+              {{- $seatModelOverrides := .Values.pack.seatModelOverrides | default dict }}
+              {{- range $id, $_ := $seatModelOverrides }}
+              {{- if eq $id "engineering" }}{{ fail "pack.seatModelOverrides cannot name engineering; that seat stays on gateway.models.coding" }}{{ end }}
+              {{- end }}
+              {{- if and (not .Values.pack.refreshPersonaPolicy) (gt (len (keys $seatModelOverrides)) 0) }}
+              {{- fail "pack.seatModelOverrides requires pack.refreshPersonaPolicy=true" }}
+              {{- end }}
+              {{- if .Values.pack.refreshPersonaPolicy }}
+              # Persona policy (gateway templates PRD F3/F4, card GT04): the pack's defaults/agents.local.json5 is the
+              # source of each seat's OpenClaw policy. The python step above seeds it on first boot only, so a pack
+              # upgrade never reached a running spoke. Here, on every boot, the pack-owned keys of every pack entry
+              # (skills, tools, subagents, and model: primary plus fallbacks) are copied onto the live overlay. The
+              # keys the Control API patches (name, description, identity) are kept. A pack entry that omits model
+              # leaves the live model. pack.seatModelOverrides.<id> is the explicit exception and replaces the pack
+              # chain for that seat. A per-persona subagents.model is not copied: agents.defaults.subagents.model is
+              # the only sub-agent model. Coding seats (AXLE_CODING_AGENTS, engineering) are not given the pack model.
+              # The coding-model standard below rewrites only an inherited default. A pack entry missing from the overlay is added whole (seat
+              # activation is a pack change, ADR-009). Entries the pack does not declare are left alone, including a
+              # Control API model on those seats. The file is rewritten only when something changed.
+              AXLE_CODING_AGENTS=engineering OVERLAY={{ $overlay | quote }} node --input-type=module - <<'JS'
+              import { createRequire } from "node:module";
+              import { existsSync, readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
+              import { pathToFileURL } from "node:url";
+              const req = createRequire(process.env.OPENCLAW_ROOT ? `${process.env.OPENCLAW_ROOT}/package.json` : "/opt/openclaw/lib/node_modules/openclaw/package.json");
+              const JSON5 = (await import(pathToFileURL(req.resolve("json5")).href)).default;
+              const seedPath = process.env.PACK_AGENTS || "/axle/pack/defaults/agents.local.json5";
+              const livePath = `${process.env.OVERLAY}/agents.local.json5`;
+              const PACK_KEYS = ["skills", "tools", "subagents"];
+              const SEAT_MODEL_OVERRIDES = {{ $seatModelOverrides | toJson }};
+              const CODING_AGENTS = new Set((process.env.AXLE_CODING_AGENTS || "engineering").split(",").map((s) => s.trim()).filter(Boolean));
+              // per-persona subagents.model is not pack policy. The coding-model standard is the only writer.
+              function modelChain(value) {
+                if (typeof value === "string" && value) return value;
+                if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+                if (typeof value.primary !== "string" || !value.primary) return undefined;
+                const out = { primary: value.primary };
+                if (Object.prototype.hasOwnProperty.call(value, "fallbacks")) {
+                  if (!Array.isArray(value.fallbacks) || value.fallbacks.some((r) => typeof r !== "string" || !r)) return undefined;
+                  out.fallbacks = value.fallbacks.slice();
+                }
+                return out;
+              }
+              function chainLabel(value) {
+                const m = modelChain(value);
+                if (typeof m === "string") return m;
+                if (!m) return "(invalid)";
+                if (!Object.prototype.hasOwnProperty.call(m, "fallbacks")) return m.primary + " (fallbacks inherit)";
+                return m.fallbacks.length ? m.primary + " -> " + m.fallbacks.join(" -> ") : m.primary;
+              }
+              function packSubagents(value) {
+                if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+                const out = { ...value };
+                delete out.model;
+                return Object.keys(out).length ? out : undefined;
+              }
+              function applyModel(id, have, want) {
+                if (CODING_AGENTS.has(id)) return false;
+                const pinned = Object.prototype.hasOwnProperty.call(SEAT_MODEL_OVERRIDES, id);
+                const next = pinned ? modelChain(SEAT_MODEL_OVERRIDES[id]) : (want && Object.prototype.hasOwnProperty.call(want, "model") ? modelChain(want.model) : undefined);
+                if (pinned && next === undefined) {
+                  console.log(`persona policy: ${id}.model override ignored (not a model chain)`);
+                  return false;
+                }
+                if (!pinned && (!want || !Object.prototype.hasOwnProperty.call(want, "model"))) return false;
+                if (!pinned && next === undefined) {
+                  console.log(`persona policy: ${id}.model pack value ignored (not a model chain)`);
+                  return false;
+                }
+                if (JSON.stringify(have.model) === JSON.stringify(next)) return false;
+                have.model = next;
+                console.log(`persona policy: ${id}.model ${pinned ? "kept as explicit override" : "refreshed from the pack"} (${chainLabel(next)})`);
+                return true;
+              }
+              if (!existsSync(seedPath)) { console.log("persona policy: pack has no defaults/agents.local.json5; nothing to refresh"); process.exit(0); }
+              const seed = JSON5.parse(readFileSync(seedPath, "utf8"));
+              const before = existsSync(livePath) ? readFileSync(livePath, "utf8") : "";
+              const live = before.trim() ? JSON5.parse(before) : {};
+              live.entries = live.entries && typeof live.entries === "object" ? live.entries : {};
+              let changed = false;
+              for (const [id, want] of Object.entries(seed.entries || {})) {
+                const have = live.entries[id];
+                if (!have || typeof have !== "object") {
+                  const added = JSON.parse(JSON.stringify(want));
+                  if (added && typeof added === "object" && added.subagents) {
+                    const next = packSubagents(added.subagents);
+                    if (next === undefined) delete added.subagents;
+                    else added.subagents = next;
+                  }
+                  live.entries[id] = added;
+                  changed = true;
+                  console.log(`persona policy: ${id} added from the pack`);
+                  if (applyModel(id, added, want)) changed = true;
+                  continue;
+                }
+                for (const k of PACK_KEYS) {
+                  if (!(k in want)) continue;
+                  const next = k === "subagents" ? packSubagents(want[k]) : want[k];
+                  if (next === undefined) {
+                    if (!(k in have)) continue;
+                    delete have[k]; changed = true; console.log(`persona policy: ${id}.${k} refreshed from the pack`);
+                    continue;
+                  }
+                  if (JSON.stringify(have[k]) === JSON.stringify(next)) continue;
+                  have[k] = next; changed = true; console.log(`persona policy: ${id}.${k} refreshed from the pack`);
+                }
+                if (applyModel(id, have, want)) changed = true;
+              }
+              if (!changed) { console.log("persona policy: keep", livePath); process.exit(0); }
+              const header = "// Tenant-owned overlay (agents.local.json5). compose-config refreshes skills, tools, subagents and model of\n" +
+                "// pack entries from the pack on every boot (pack.refreshPersonaPolicy). pack.seatModelOverrides wins for a\n" +
+                "// named seat. The Control API edits name, description and identity; a model it sets on a pack seat lasts\n" +
+                "// until the next boot unless that seat is in seatModelOverrides.\n";
+              if (before) writeFileSync(`${process.env.OVERLAY}/.agents.local.json5.prev`, before, { mode: 0o640 });
+              const tmp = `${livePath}.${process.pid}.tmp`;
+              writeFileSync(tmp, header + JSON.stringify(live, null, 2) + "\n", { mode: 0o640 });
+              renameSync(tmp, livePath); chmodSync(livePath, 0o640);
+              console.log("persona policy: wrote", livePath);
+              JS
+              {{- end }}
+              {{- $seenRoster := dict }}
+              {{- range .Values.pack.roster }}
+              {{- if hasKey $seenRoster .id }}{{ fail (printf "pack.roster: duplicate id %s" .id) }}{{ end }}
+              {{- $_ := set $seenRoster .id true }}
+              {{- end }}
+              {{- with .Values.pack.roster }}
+              # BEGIN roster-provision
+              # Core agent roster provisioning (issue #2205): ensure each declared roster agent is
+              # present in overlay/agents.local.json5 with its tools, skills, and model, and has a
+              # workspace directory ready with no human step. Existing non-empty name/description
+              # (and identity) fields patched by Control API are kept; coding seats and
+              # pack.seatModelOverrides are never bypassed.
+              AXLE_CODING_AGENTS=engineering STATE={{ $state | quote }} OVERLAY={{ $overlay | quote }} node --input-type=module - <<'JS'
+              import { createRequire } from "node:module";
+              import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
+              import { pathToFileURL } from "node:url";
+              const req = createRequire(process.env.OPENCLAW_ROOT ? `${process.env.OPENCLAW_ROOT}/package.json` : "/opt/openclaw/lib/node_modules/openclaw/package.json");
+              const JSON5 = (await import(pathToFileURL(req.resolve("json5")).href)).default;
+              const roster = {{ . | toJson }};
+              const SEAT_MODEL_OVERRIDES = {{ $seatModelOverrides | toJson }};
+              const CODING_AGENTS = new Set((process.env.AXLE_CODING_AGENTS || "engineering").split(",").map((s) => s.trim()).filter(Boolean));
+              const livePath = `${process.env.OVERLAY}/agents.local.json5`;
+              const stateDir = process.env.STATE;
+              const before = existsSync(livePath) ? readFileSync(livePath, "utf8") : "";
+              const live = before.trim() ? JSON5.parse(before) : {};
+              live.entries = live.entries && typeof live.entries === "object" ? live.entries : {};
+              let changed = false;
+              for (const spec of roster) {
+                const id = spec.id;
+                const ws = `${stateDir}/workspace/${id}`;
+                if (!existsSync(ws)) { mkdirSync(ws, { recursive: true, mode: 0o750 }); }
+                const isNew = !live.entries[id] || typeof live.entries[id] !== "object";
+                const cur = isNew ? {} : live.entries[id];
+                const next = { ...cur };
+                if (typeof next.name !== "string" || !next.name.trim()) { next.name = spec.role; changed = true; }
+                if (typeof next.description !== "string" || !next.description.trim()) { next.description = spec.role; changed = true; }
+                if (spec.tools !== undefined) {
+                  const wantTools = Array.isArray(spec.tools)
+                    ? { allow: spec.tools, fs: (cur.tools && cur.tools.fs) || { workspaceOnly: true } }
+                    : { ...(cur.tools || {}), ...spec.tools, fs: (cur.tools && cur.tools.fs) || { workspaceOnly: true } };
+                  if (JSON.stringify(cur.tools) !== JSON.stringify(wantTools)) { next.tools = wantTools; changed = true; }
+                }
+                if (spec.model !== undefined) {
+                  if (CODING_AGENTS.has(id)) {
+                    console.log(`roster provision: ${id}.model skipped (coding seat stays on coding-model standard)`);
+                  } else if (Object.prototype.hasOwnProperty.call(SEAT_MODEL_OVERRIDES, id)) {
+                    console.log(`roster provision: ${id}.model skipped (pack.seatModelOverrides wins)`);
+                  } else if (JSON.stringify(cur.model) !== JSON.stringify(spec.model)) {
+                    next.model = spec.model;
+                    changed = true;
+                  }
+                }
+                if (spec.skills !== undefined && JSON.stringify(cur.skills) !== JSON.stringify(spec.skills)) {
+                  next.skills = spec.skills;
+                  changed = true;
+                }
+                if (isNew) changed = true;
+                live.entries[id] = next;
+              }
+              if (!changed) { console.log("roster provision: keep", livePath); process.exit(0); }
+              if (before) writeFileSync(`${process.env.OVERLAY}/.agents.local.json5.prev`, before, { mode: 0o640 });
+              const tmp = `${livePath}.${process.pid}.tmp`;
+              writeFileSync(tmp, JSON.stringify(live, null, 2) + "\n", { mode: 0o640 });
+              renameSync(tmp, livePath); chmodSync(livePath, 0o640);
+              console.log("roster provision: wrote", livePath);
+              JS
+              # END roster-provision
+              {{- end }}
+              # Coding-model standard. agents.defaults.subagents.model is the matrix alias. Drop a
+              # per-persona subagents.model that is not a subscription chain. Rewrite an engineering
+              # model only when it is still an inherited default (coder, coding, litellm/default,
+              # and the same aliases). An explicit pin stays, including a non-LiteLLM pin and a
+              # subscription-only chain. This runs after the pack model copy. A pack chain or
+              # seatModelOverrides cannot replace that pin. A seat in
+              # sidecar.modelAuthChain.keepAsWritten is left exactly as written, including
+              # engineering on the coder alias. Other seats keep the chain the pack copy just
+              # wrote. Runs every boot, including when persona-policy refresh is off.
+              {{- $keepAsWritten := ((.Values.sidecar.modelAuthChain | default dict).keepAsWritten | default list) }}
+              AXLE_CODING_MODEL={{ .Values.gateway.models.coding | default "litellm/default" | quote }} AXLE_CODING_AGENTS=engineering AXLE_MODEL_AUTH_CHAIN_KEEP_AS_WRITTEN={{ join "," $keepAsWritten | quote }} OVERLAY={{ $overlay | quote }} node --input-type=module - <<'JS'
+              import { createRequire } from "node:module";
+              import { existsSync, readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
+              import { pathToFileURL } from "node:url";
+              const req = createRequire(process.env.OPENCLAW_ROOT ? `${process.env.OPENCLAW_ROOT}/package.json` : "/opt/openclaw/lib/node_modules/openclaw/package.json");
+              const JSON5 = (await import(pathToFileURL(req.resolve("json5")).href)).default;
+              const livePath = `${process.env.OVERLAY}/agents.local.json5`;
+              const codingModel = process.env.AXLE_CODING_MODEL || "litellm/default";
+              const codingAgents = new Set((process.env.AXLE_CODING_AGENTS || "engineering").split(",").map((s) => s.trim()).filter(Boolean));
+              const keepAsWritten = new Set((process.env.AXLE_MODEL_AUTH_CHAIN_KEEP_AS_WRITTEN || "").split(",").map((s) => s.trim()).filter(Boolean));
+              const INHERITED_DEFAULTS = new Set(["", "coder", "litellm/coder", "coding", "litellm/coding", "default", "litellm/default"]);
+              function chainRefs(value) {
+                const refs = [];
+                if (typeof value === "string" && value) refs.push(value);
+                else if (value && typeof value === "object" && !Array.isArray(value)) {
+                  if (typeof value.primary === "string" && value.primary) refs.push(value.primary);
+                  if (Array.isArray(value.fallbacks)) for (const r of value.fallbacks) if (typeof r === "string" && r) refs.push(r);
+                }
+                return refs;
+              }
+              // Subscription refs, then an optional LiteLLM tail. A subscription-only chain is a pin.
+              function inheritedSubscriptionChain(value) {
+                const refs = chainRefs(value);
+                let i = 0;
+                while (i < refs.length && /^(?:xai|openai)\//.test(refs[i])) i++;
+                return i > 0 && refs.slice(i).every((r) => r.startsWith("litellm/"));
+              }
+              // coder, coding, and litellm/default (and the same aliases). Anything else is a pin.
+              function inheritedDefault(value) {
+                if (value == null || value === "") return true;
+                const refs = chainRefs(value);
+                return refs.length > 0 && refs.every((r) => INHERITED_DEFAULTS.has(String(r).trim().toLowerCase()));
+              }
+              if (!existsSync(livePath)) { console.log("model standard: no overlay roster"); process.exit(0); }
+              const before = readFileSync(livePath, "utf8");
+              const live = before.trim() ? JSON5.parse(before) : {};
+              live.entries = live.entries && typeof live.entries === "object" ? live.entries : {};
+              let spawn = {};
+              const spawnPath = `${process.env.OVERLAY}/specialists.local.json5`;
+              if (existsSync(spawnPath)) {
+                try { spawn = JSON5.parse(readFileSync(spawnPath, "utf8")).specialists || {}; }
+                catch (err) { console.log("model standard: specialists index unreadable", err.message); }
+              }
+              const specialistIds = Object.entries(spawn).filter(([, s]) => s && s.status === "active").map(([id]) => id);
+              let changed = false;
+              for (const [id, entry] of Object.entries(live.entries)) {
+                if (!entry || typeof entry !== "object") continue;
+                const spec = spawn[id] && spawn[id].status === "active" ? spawn[id] : null;
+                if (spec) {
+                  const tail = spec.modelTail || codingModel;
+                  if (spec.modelTier === "review") {
+                    const review = spec.laneModel || "litellm/reviewer";
+                    if (entry.model !== review) {
+                      entry.model = review; changed = true;
+                      console.log(`model standard: specialist ${id}.model = ${review}`);
+                    }
+                    const sub = entry.subagents && typeof entry.subagents === "object" ? entry.subagents : {};
+                    if (sub.model !== review) {
+                      sub.model = review; entry.subagents = sub; changed = true;
+                      console.log(`model standard: specialist ${id}.subagents.model = ${review}`);
+                    }
+                    continue;
+                  }
+                  if (spec.modelTier === "max") {
+                    const maxModel = spec.laneModel || "litellm/max";
+                    if (entry.model !== maxModel) {
+                      entry.model = maxModel; changed = true;
+                      console.log(`model standard: specialist ${id}.model = ${maxModel}`);
+                    }
+                    const sub = entry.subagents && typeof entry.subagents === "object" ? entry.subagents : {};
+                    if (sub.model !== maxModel) {
+                      sub.model = maxModel; entry.subagents = sub; changed = true;
+                      console.log(`model standard: specialist ${id}.subagents.model = ${maxModel}`);
+                    }
+                    continue;
+                  }
+                  if (spec.modelTier === "coding" && entry.model !== tail) {
+                    entry.model = tail; changed = true;
+                    console.log(`model standard: specialist ${id}.model = ${tail}`);
+                  }
+                  const sub = entry.subagents && typeof entry.subagents === "object" ? entry.subagents : {};
+                  if (sub.model !== tail) {
+                    sub.model = tail; entry.subagents = sub; changed = true;
+                    console.log(`model standard: specialist ${id}.subagents.model = ${tail}`);
+                  }
+                  continue;
+                }
+                if (keepAsWritten.has(id)) continue;
+                if (codingAgents.has(id) && inheritedDefault(entry.model) && entry.model !== codingModel) {
+                  entry.model = codingModel; changed = true;
+                  console.log(`model standard: ${id}.model = ${codingModel}`);
+                }
+                const sub = entry.subagents;
+                if (sub && typeof sub === "object" && Object.prototype.hasOwnProperty.call(sub, "model") && !inheritedSubscriptionChain(sub.model)) {
+                  delete sub.model; changed = true;
+                  if (!Object.keys(sub).length) delete entry.subagents;
+                  console.log(`model standard: ${id}.subagents.model removed`);
+                }
+              }
+              const main = live.entries.main;
+              if (main && typeof main === "object" && specialistIds.length) {
+                const sub = main.subagents && typeof main.subagents === "object" ? main.subagents : {};
+                const have = Array.isArray(sub.allowAgents) ? sub.allowAgents : [];
+                const next = [...new Set([...have, ...specialistIds])];
+                if (JSON.stringify(have) !== JSON.stringify(next)) {
+                  sub.allowAgents = next; main.subagents = sub; changed = true;
+                  console.log(`model standard: main.allowAgents += ${specialistIds.join(",")}`);
+                }
+              }
+              if (!changed) { console.log("model standard: keep", livePath); process.exit(0); }
+              const prefix = (before.match(/^(?:\/\/[^\n]*\n)+/) || [""])[0];
+              const tmp = `${livePath}.${process.pid}.tmp`;
+              writeFileSync(tmp, prefix + JSON.stringify(live, null, 2) + "\n", { mode: 0o640 });
+              renameSync(tmp, livePath); chmodSync(livePath, 0o640);
+              console.log("model standard: wrote", livePath);
+              JS
+              # artifact-handoff-allow: every exclusive tools.allow gains artifact_publish and
+              # artifact_office_package. Pack refresh copies tools from the pack and replaces the
+              # live list. A specialist projection does the same for seats main created. This runs
+              # after the pack copy, on every boot, including when refresh is off, so the next
+              # re-render reaches pack seats without a per-spoke or per-pack edit. A list that
+              # already contains "*" is open. An entry with no allow list is open. Existing names,
+              # deny, and fs.workspaceOnly stay. A second boot with nothing to add does not rewrite.
+              OVERLAY={{ $overlay | quote }} node --input-type=module - <<'JS'
+              import { createRequire } from "node:module";
+              import { existsSync, readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
+              import { pathToFileURL } from "node:url";
+              const req = createRequire(process.env.OPENCLAW_ROOT ? `${process.env.OPENCLAW_ROOT}/package.json` : "/opt/openclaw/lib/node_modules/openclaw/package.json");
+              const JSON5 = (await import(pathToFileURL(req.resolve("json5")).href)).default;
+              const HANDOFF = ["artifact_publish", "artifact_office_package"];
+              const livePath = `${process.env.OVERLAY}/agents.local.json5`;
+              if (!existsSync(livePath)) { console.log("artifact handoff: no overlay roster"); process.exit(0); }
+              const before = readFileSync(livePath, "utf8");
+              const live = before.trim() ? JSON5.parse(before) : {};
+              live.entries = live.entries && typeof live.entries === "object" ? live.entries : {};
+              let changed = false;
+              for (const [id, entry] of Object.entries(live.entries)) {
+                if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+                const tools = entry.tools && typeof entry.tools === "object" && !Array.isArray(entry.tools) ? entry.tools : null;
+                if (!tools || !Array.isArray(tools.allow) || tools.allow.includes("*")) continue;
+                const next = tools.allow.slice();
+                let added = false;
+                for (const tool of HANDOFF) {
+                  if (!next.includes(tool)) { next.push(tool); added = true; }
+                }
+                if (!added) continue;
+                tools.allow = next;
+                changed = true;
+                console.log(`artifact handoff: ${id}.tools.allow`);
+              }
+              if (!changed) { console.log("artifact handoff: keep", livePath); process.exit(0); }
+              const prefix = (before.match(/^(?:\/\/[^\n]*\n)+/) || [""])[0];
+              const tmp = `${livePath}.${process.pid}.tmp`;
+              writeFileSync(tmp, prefix + JSON.stringify(live, null, 2) + "\n", { mode: 0o640 });
+              renameSync(tmp, livePath); chmodSync(livePath, 0o640);
+              console.log("artifact handoff: wrote", livePath);
+              JS
+              {{- if and .Values.hub.enabled $codingAgent.enabled }}
+              # Hub coding agent. OpenClaw 2026.9.5 AgentToolsSchema deny "*" matches every
+              # built-in, plugin, and MCP tool name. No allow list: an empty allow would
+              # also drop the runner's client tools, which are filtered only by an explicit
+              # allow. skills is empty, memory search is off, and contextInjection is never,
+              # so hub persona files and memory are not injected. No channel binding is written.
+              # main and every other entry are left as they were. Runs after pack refresh,
+              # the coding-model standard, and artifact handoff, so those steps cannot put
+              # tools or a coding alias back onto this seat.
+              CODER_WORKSPACE={{ printf "%s/coder-workspace" $state | quote }} OVERLAY={{ $overlay | quote }} node --input-type=module - <<'JS'
+              import { createRequire } from "node:module";
+              import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
+              import { pathToFileURL } from "node:url";
+              const req = createRequire(process.env.OPENCLAW_ROOT ? `${process.env.OPENCLAW_ROOT}/package.json` : "/opt/openclaw/lib/node_modules/openclaw/package.json");
+              const JSON5 = (await import(pathToFileURL(req.resolve("json5")).href)).default;
+              const SPEC = {{ $codingAgent | toJson }};
+              const id = String(SPEC.id || "");
+              if (!/^[a-z][a-z0-9-]{0,30}$/.test(id) || id === "main") {
+                console.error("coding agent: id must be a non-main OpenClaw agent id");
+                process.exit(2);
+              }
+              const primary = SPEC.model && SPEC.model.primary;
+              const fallbacks = SPEC.model && SPEC.model.fallbacks;
+              if (typeof primary !== "string" || !primary || (fallbacks != null && (!Array.isArray(fallbacks) || fallbacks.some((ref) => typeof ref !== "string" || !ref)))) {
+                console.error("coding agent: model must be a primary plus string fallbacks");
+                process.exit(2);
+              }
+              const workspace = process.env.CODER_WORKSPACE;
+              if (!workspace || workspace.includes("..")) {
+                console.error("coding agent: workspace path is missing");
+                process.exit(2);
+              }
+              // This container mounts the PVC root, so the directory is created on
+              // openclaw-state. The gateway container only bind-mounts subPaths and
+              // its /home/node/.openclaw is the image directory on a read-only root;
+              // OpenClaw's ensureAgentWorkspace mkdir of an unmounted sibling returns
+              // ENOENT (openai-compat then answers "internal error"). The gateway
+              // container's coder-workspace subPath mount exposes this directory.
+              // Sessions and agentDir are
+              // <state>/runtime/agents/<id>/{sessions,agent} on the runtime subPath,
+              // which OpenClaw creates. Memory search is off, so no memory dir.
+              // uid/gid 1000 come from the container user and fsGroup. chmod every
+              // boot so an existing directory keeps mode 0750.
+              mkdirSync(workspace, { recursive: true, mode: 0o750 });
+              chmodSync(workspace, 0o750);
+              const entry = {
+                name: SPEC.name || "Coder",
+                description: SPEC.description || "Hub coding turns. Built-in tools are denied.",
+                workspace,
+                model: fallbacks && fallbacks.length ? { primary, fallbacks: fallbacks.slice() } : { primary, fallbacks: [] },
+                skills: [],
+                contextInjection: "never",
+                memory: { search: { enabled: false } },
+                tools: {
+                  deny: ["*"],
+                  codeMode: false,
+                  swarm: false,
+                  elevated: { enabled: false },
+                  exec: { mode: "deny" },
+                  fs: { workspaceOnly: true },
+                },
+                subagents: { allowAgents: [] },
+              };
+              const livePath = `${process.env.OVERLAY}/agents.local.json5`;
+              const before = existsSync(livePath) ? readFileSync(livePath, "utf8") : "";
+              const live = before.trim() ? JSON5.parse(before) : {};
+              live.entries = live.entries && typeof live.entries === "object" && !Array.isArray(live.entries) ? live.entries : {};
+              if (JSON.stringify(live.entries[id]) === JSON.stringify(entry)) {
+                console.log("coding agent: keep", livePath);
+                process.exit(0);
+              }
+              live.entries[id] = entry;
+              const prefix = (before.match(/^(?:\/\/[^\n]*\n)+/) || [""])[0];
+              const tmp = `${livePath}.${process.pid}.tmp`;
+              writeFileSync(tmp, prefix + JSON.stringify(live, null, 2) + "\n", { mode: 0o640 });
+              renameSync(tmp, livePath);
+              chmodSync(livePath, 0o640);
+              console.log(`coding agent: ${id} built-in tools denied`);
+              JS
+              {{- end }}
+          securityContext:
+            {{- $csc | nindent 12 }}
+          resources:
+            {{- toYaml $profile.resources.init | nindent 12 }}
+          volumeMounts:
+            - name: base
+              mountPath: /axle/base
+              readOnly: true
+            - name: pack
+              mountPath: /axle/pack
+              readOnly: true
+            - name: state
+              mountPath: {{ $state }}
+            {{- if .Values.gateway.memory.mempalace.enabled }}
+            - name: home-cache
+              mountPath: /home/node/.cache
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+        {{- if $admEnabled }}
+        # 4. Pre-start OpenClaw agent-DB migration (issue #2156). Runs after compose-config
+        #    (which tightened runtime/ and runtime/tmp/ for #2135 and seeded overlay/) and
+        #    before sidecar/gateway so no writer holds openclaw-agent.sqlite. Mounts state via
+        #    subPath: runtime (never the PVC root) so /home/node/.openclaw stays image 0750.
+        - name: agent-db-migrate
+          image: {{ .Values.images.gateway }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              python3 - <<'PY'
+              import datetime, glob, json, os, re, shutil, sqlite3, stat, subprocess, sys
+
+              runtime = os.environ.get("OPENCLAW_STATE_DIR", "/home/node/.openclaw/runtime")
+              oc_bin = os.environ.get("AXLE_OPENCLAW_BIN", "openclaw")
+              max_minutes = int(os.environ.get("AXLE_AGENT_DB_MIGRATE_MAX_MINUTES", "45"))
+              headroom_mib = int(os.environ.get("AXLE_AGENT_DB_MIGRATE_HEADROOM_MIB", "1024"))
+
+              # 1. Always sweep orphaned SQLite read-only temp copies before checking free space (#2155).
+              {{- include "axle-spoke.sweepOrphanedSqliteReadonlyTmp" . | nindent 14 }}
+              _sweep_orphaned_sqlite_readonly_v2(os.path.join(runtime, "tmp"), "agent-db-migrate")
+
+              # 2. Detect OpenClaw version from the running gateway image.
+              ver_res = subprocess.run([oc_bin, "--version"], capture_output=True, text=True, timeout=30)
+              if ver_res.returncode != 0:
+                  sys.exit(f"agent-db-migrate: {oc_bin} --version failed (exit {ver_res.returncode}): {ver_res.stderr.strip()}")
+              raw_ver = (ver_res.stdout or "").strip()
+              m = re.search(r"(\d+)\.(\d+)\.(\d+)(?:-[A-Za-z0-9._-]+)?", raw_ver)
+              if m:
+                  ver_str = m.group(0)
+                  ver_tuple = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+              else:
+                  ver_str = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_ver).strip("_") or "unknown"
+                  ver_tuple = None
+
+              state_dir = os.path.join(runtime, "state")
+              stamp_path = os.path.join(state_dir, f".agent-db-migrated-{ver_str}")
+              if os.path.islink(stamp_path):
+                  sys.exit(f"agent-db-migrate: stamp path {stamp_path} is a symlink")
+              if os.path.isfile(stamp_path):
+                  print(f"agent-db-migrate: stamp present ({stamp_path}); skipping")
+                  sys.exit(0)
+
+              def write_stamp(record):
+                  os.makedirs(state_dir, mode=0o750, exist_ok=True)
+                  tmp_stamp = f"{stamp_path}.{os.getpid()}.tmp"
+                  with open(tmp_stamp, "w", encoding="utf-8") as fh:
+                      json.dump(record, fh, indent=2, sort_keys=True)
+                      fh.write("\n")
+                  os.chmod(tmp_stamp, 0o640)
+                  os.replace(tmp_stamp, stamp_path)
+
+              def find_dbs():
+                  paths = sorted(glob.glob(os.path.join(runtime, "agents", "*", "agent", "openclaw-agent.sqlite")))
+                  for p in paths:
+                      if os.path.islink(p):
+                          sys.exit(f"agent-db-migrate: refusing symlinked agent DB {p}")
+                  return paths
+
+              def read_user_version(path):
+                  con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+                  try:
+                      row = con.execute("PRAGMA user_version").fetchone()
+                      if not row or not isinstance(row[0], int):
+                          sys.exit(f"agent-db-migrate: unreadable PRAGMA user_version on {path}: {row!r}")
+                      return row[0]
+                  finally:
+                      con.close()
+
+              dbs = find_dbs()
+              now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+              if not dbs:
+                  write_stamp({"openclawVersion": ver_str, "dbCount": 0, "skipped": "no-agent-dbs", "migratedAt": now_iso})
+                  print(f"agent-db-migrate: no agent DBs found; wrote stamp {stamp_path}")
+                  sys.exit(0)
+
+              before = {p: read_user_version(p) for p in dbs}
+              if ver_tuple is not None and ver_tuple < (2026, 10, 0):
+                  versions = set(before.values())
+                  if len(versions) == 1 and next(iter(versions)) >= 1:
+                      write_stamp({"openclawVersion": ver_str, "schemaVersion": next(iter(versions)), "dbCount": len(dbs), "skipped": "pre-2026.10", "migratedAt": now_iso})
+                      print(f"agent-db-migrate: openclaw {ver_str} < 2026.10.0 ({len(dbs)} DBs at v{next(iter(versions))}); skipping doctor")
+                      sys.exit(0)
+
+              # 3. Free-space preflight: doctor writes a .bak copy of every DB before migrating.
+              db_bytes = 0
+              for p in dbs:
+                  for cand in (p, p + "-wal", p + "-shm"):
+                      if os.path.isfile(cand) and not os.path.islink(cand):
+                          db_bytes += os.path.getsize(cand)
+              free_override = os.environ.get("AXLE_AGENT_DB_MIGRATE_FREE_BYTES")
+              if free_override is not None and free_override != "":
+                  free_bytes = int(free_override)
+              else:
+                  vfs = os.statvfs(runtime)
+                  free_bytes = vfs.f_bavail * vfs.f_frsize
+              headroom_bytes = headroom_mib * 1024 * 1024
+              need_bytes = db_bytes + headroom_bytes
+              if free_bytes < need_bytes:
+                  mib = 1024 * 1024
+                  sys.exit(
+                      f"agent-db-migrate: insufficient free space on {runtime}: "
+                      f"free {free_bytes // mib} MiB, need {need_bytes // mib} MiB "
+                      f"(agent DBs {db_bytes // mib} MiB + headroom {headroom_mib} MiB); "
+                      f"refusing to migrate without touching DBs"
+                  )
+
+              # 4. Run `openclaw doctor --fix --non-interactive` with bounded timeout.
+              #    In containers without a host service manager, doctor may exit 1 after completing
+              #    all DB migrations; gate success on signal-free termination + uniform schema > 21.
+              print(f"agent-db-migrate: migrating {len(dbs)} agent DB(s) for openclaw {ver_str} (before={sorted(set(before.values()))}, timeout={max_minutes}m)")
+              try:
+                  doc_res = subprocess.run([oc_bin, "doctor", "--fix", "--non-interactive"], timeout=max_minutes * 60)
+              except subprocess.TimeoutExpired:
+                  sys.exit(f"agent-db-migrate: openclaw doctor --fix timed out after {max_minutes}m")
+              if doc_res.returncode < 0:
+                  sys.exit(f"agent-db-migrate: openclaw doctor --fix terminated by signal {-doc_res.returncode}")
+
+              # 5. Post-migration verification: every agent DB must share one PRAGMA user_version > 21.
+              after_dbs = find_dbs()
+              if not after_dbs:
+                  sys.exit("agent-db-migrate: agent DBs disappeared during migration")
+              after = {p: read_user_version(p) for p in after_dbs}
+              versions = set(after.values())
+              if len(versions) != 1:
+                  detail = ", ".join(f"{os.path.relpath(k, runtime)}=v{v}" for k, v in sorted(after.items()))
+                  sys.exit(f"agent-db-migrate: mixed agent DB schema versions after doctor (exit {doc_res.returncode}): {detail}")
+              only_ver = next(iter(versions))
+              if only_ver <= 21:
+                  sys.exit(f"agent-db-migrate: agent DBs remained at schema version {only_ver} (expected > 21, doctor exit {doc_res.returncode})")
+
+              write_stamp({
+                  "openclawVersion": ver_str,
+                  "schemaVersion": only_ver,
+                  "dbCount": len(after_dbs),
+                  "doctorExitCode": doc_res.returncode,
+                  "migratedAt": now_iso,
+              })
+              print(f"agent-db-migrate: verified {len(after_dbs)} agent DB(s) at schema v{only_ver} (doctor exit {doc_res.returncode}); wrote {stamp_path}")
+              PY
+          envFrom:
+            - configMapRef:
+                name: gateway-env
+          env:
+            - name: AXLE_AGENT_DB_MIGRATE_MAX_MINUTES
+              value: {{ $admMaxMinutes | quote }}
+            - name: AXLE_AGENT_DB_MIGRATE_HEADROOM_MIB
+              value: {{ $admHeadroomMiB | quote }}
+            {{- range $key := $gwKeys }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- with .Values.gateway.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          securityContext:
+            {{- $csc | nindent 12 }}
+          resources:
+            {{- toYaml ($adm.resources | default $profile.resources.init) | nindent 12 }}
+          volumeMounts:
+            - name: base
+              mountPath: /axle/base
+              readOnly: true
+            - name: policy
+              mountPath: /axle/policy
+              readOnly: true
+            - name: pack
+              mountPath: /axle/skills
+              subPath: skills
+              readOnly: true
+            {{- range (include "axle-spoke.packGroups" . | fromJsonArray) }}
+            - name: pack
+              mountPath: /axle/skills-{{ . }}
+              subPath: groups/{{ . }}/skills
+              readOnly: true
+            {{- end }}
+            - name: pack
+              mountPath: /axle/plugins
+              subPath: plugins
+              readOnly: true
+            - name: pack
+              mountPath: /axle/pack.yaml
+              subPath: pack.yaml
+              readOnly: true
+            - name: state
+              mountPath: {{ $state }}/runtime
+              subPath: runtime
+            - name: state
+              mountPath: {{ $overlay }}
+              subPath: overlay
+              readOnly: true
+            - name: state
+              mountPath: {{ $state }}/workspace
+              subPath: workspace
+              readOnly: true
+            - name: state
+              mountPath: {{ $state }}/memory
+              subPath: memory
+              readOnly: true
+            - name: state
+              mountPath: {{ $state }}/sessions
+              subPath: sessions
+              readOnly: true
+            - name: state
+              mountPath: {{ $state }}/tenant-skills
+              subPath: tenant-skills
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+        {{- end }}
+        {{- if .Values.sidecar.enabled }}
+        # Runtime sidecar (PRD 10.4, services/sidecar): directives from the
+        # Control API, telemetry, operator-layer hash checks, backups. It is the
+        # only container with a Kubernetes token and the only one that can
+        # obtain the tenant Google identity. Env contract: services/sidecar/src/config.js.
+        # Native sidecar (initContainer restartPolicy Always). The chart requires
+        # Kubernetes >= 1.30, where this is on by default (GKE 1.29+). It starts
+        # after unpack-pack, verify-pack and compose-config, and before every app
+        # container. A regular container here would not start until the gateway
+        # container's lifecycle hook returned, so the boot-sync stamp arrived
+        # after OpenClaw had already begun migration.
+        - name: sidecar
+          restartPolicy: Always
+          image: {{ .Values.images.sidecar }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          # Stays up while the gateway drains a turn (see axle-spoke.helperPreStop).
+          {{- include "axle-spoke.helperPreStop" . | nindent 10 }}
+          ports:
+            - name: sidecar
+              containerPort: {{ .Values.sidecar.port }}
+              protocol: TCP
+          env:
+            {{- with .Values.sidecar.imageGenPublicKey }}
+            - name: AXLE_IMAGE_GEN_PUBLIC_KEY
+              value: {{ . | quote }}
+            {{- end }}
+            - name: AXLE_TENANT_SLUG
+              value: {{ include "axle-spoke.slug" . | quote }}
+            - name: AXLE_PROFILE
+              value: {{ include "axle-spoke.profile" . | quote }}
+            - name: AXLE_PACK_VERSION
+              value: {{ .Values.pack.version | quote }}
+            - name: AXLE_OPENCLAW_VERSION
+              value: {{ .Chart.AppVersion | quote }}
+            - name: AXLE_CHART_OPENCLAW_VERSION
+              value: {{ .Chart.AppVersion | quote }}
+            - name: AXLE_CONTROL_API_URL
+              value: {{ .Values.platform.controlApi.url | quote }}
+            - name: AXLE_GATEWAY_URL
+              value: {{ printf "http://127.0.0.1:%d" (int .Values.gateway.port) | quote }}
+            - name: AXLE_LISTEN_PORT
+              value: {{ .Values.sidecar.port | quote }}
+            - name: AXLE_DIRECTIVES_CONFIGMAP
+              value: {{ .Values.sidecar.directivesConfigMap | quote }}
+            - name: AXLE_DIRECTIVE_POLL_SECONDS
+              value: {{ .Values.sidecar.directivePollSeconds | quote }}
+            - name: AXLE_BASE_DIR
+              value: /axle/base
+            - name: AXLE_POLICY_DIR
+              value: /axle/policy
+            - name: AXLE_WEBSITE_MODULE_ENABLED
+              value: {{ include "axle-spoke.websiteModuleEnabled" . | quote }}
+            - name: AXLE_PACK_DIR
+              value: /axle/pack
+            - name: AXLE_STATE_DIR
+              value: /state
+            - name: AXLE_TENANT_META
+              value: /axle/base/axle-tenant.json
+            - name: AXLE_BACKUP_BUCKET
+              value: {{ .Values.sidecar.backupBucket | quote }}
+            - name: AXLE_BACKUP_SCHEDULE
+              value: {{ .Values.sidecar.backupSchedule | quote }}
+            - name: AXLE_BACKUP_INCLUDE
+              value: {{ join "," .Values.sidecar.backupInclude | quote }}
+            - name: AXLE_HASH_CHECK_INTERVAL
+              value: {{ .Values.sidecar.hashCheckIntervalSeconds | quote }}
+            - name: AXLE_RESTART_MODE
+              value: {{ .Values.sidecar.restart.mode | quote }}
+            - name: AXLE_RESTART_IDLE_WAIT_SECONDS
+              value: {{ .Values.sidecar.restart.idleWaitSeconds | quote }}
+            - name: AXLE_RESTART_GRACE_SECONDS
+              value: {{ .Values.gateway.terminationGracePeriodSeconds | quote }}
+            - name: AXLE_OVERLAY_DIR
+              value: /state/overlay
+            # EmptyDir handshake with the gateway container. Not on the state PVC.
+            - name: AXLE_BOOT_SYNC_DIR
+              value: /axle/boot-sync
+            # D4.3: secret-free hub agent stamp shared with the gateway plugin. No credential values.
+            - name: AXLE_HUB_AGENT_STAMP_DIR
+              value: /axle/hub-agent-stamp
+            - name: AXLE_TOKENS_DIR
+              value: /state/tokens
+            - name: AXLE_GOVERNED_GATEWAY_URL
+              value: {{ .Values.platform.governedGateway.url | quote }}
+            - name: AXLE_MCP_JWT_ENABLED
+              value: {{ .Values.sidecar.mcpJwt.enabled | quote }}
+            - name: AXLE_MCP_PERSONA_JWT_ENABLED
+              value: {{ .Values.sidecar.mcpJwt.personaJwtEnabled | default false | quote }}
+            - name: AXLE_MCP_JWT_REFRESH_SECONDS
+              value: {{ .Values.sidecar.mcpJwt.refreshSeconds | quote }}
+            - name: AXLE_MCP_PROXY_PORT
+              value: {{ .Values.sidecar.mcpJwt.proxyPort | quote }}
+            - name: AXLE_CONTROL_PROXY_ENABLED
+              value: {{ .Values.sidecar.controlProxy.enabled | quote }}
+            - name: AXLE_CONTROL_PROXY_RESOURCES
+              value: {{ join "," .Values.sidecar.controlProxy.resources | quote }}
+            - name: AXLE_CONTROL_PROXY_DISABLE_LEGACY_GITHUB
+              value: {{ ternary "true" "false" (eq .Values.sidecar.controlProxy.disableLegacyGithub true) | quote }}
+            # #1709: exec runs in the gateway container and could reach the proxy without the plugin's
+            # session stamp, so a gateway with exec possibly on mints no card dispatch grants (fails
+            # closed). Effective exec: the profile, or baseConfigOverrides (merged last) setting
+            # tools.exec or replacing tools.deny without exec.
+            {{- $ovTools := (.Values.gateway.baseConfigOverrides | default dict).tools | default dict }}
+            {{- $execOn := eq (toString ($profile.exec.enabled | default false)) "true" }}
+            {{- if hasKey $ovTools "exec" }}{{ $execOn = true }}{{ end }}
+            {{- if and (hasKey $ovTools "deny") (not (has "exec" ($ovTools.deny | default list))) }}{{ $execOn = true }}{{ end }}
+            - name: AXLE_CONTROL_PROXY_DISPATCH_GRANTS
+              value: {{ ternary "false" "true" $execOn | quote }}
+            - name: AXLE_FIRECRAWL_TOOLS
+              value: {{ ternary "true" "false" (eq .Values.sidecar.firecrawlTools true) | quote }}
+            - name: AXLE_STRIP_EXCLUSIVE_TOOLS
+              value: {{ ternary "true" "false" (eq .Values.sidecar.stripExclusiveTools true) | quote }}
+            - name: AXLE_DROP_CLAIMED_BASE_CLIENTS
+              value: {{ ternary "true" "false" (eq .Values.sidecar.dropClaimedBaseClients true) | quote }}
+            # Claimed write tools stay on an entitled non-owner's tool list only while the
+            # policy-engine redirect hook is on. Default false keeps those write tools denied (fail-closed).
+            - name: AXLE_SPECIALIST_REDIRECTS
+              value: {{ ternary "true" "false" (eq .Values.policy.specialistRedirects true) | quote }}
+            # Subscription egress probe: with the tenant egress proxy on, the status report says whether
+            # a subscription's hosts are admitted before anyone signs in. Only then: that proxy is the one the
+            # tenant's own allowlist (fleet spokes/<slug>/egress-allowlist.yaml) governs, so a refusal can be fixed
+            # by the scoped change Hub Pulse offers. The platform proxy follows a different document.
+            {{- if .Values.egress.proxy.enabled }}
+            - name: AXLE_EGRESS_PROXY_URL
+              value: {{ printf "http://egress-proxy.%s.svc.cluster.local:%v" (include "axle-spoke.namespace" .) .Values.egress.proxy.port | quote }}
+            {{- end }}
+            # Subscription model chains (MS10): signed-in subscription models lead each eligible seat's chain.
+            {{- with .Values.sidecar.modelAuthChain }}
+            - name: AXLE_MODEL_AUTH_AUTO_CHAIN
+              value: {{ .enabled | quote }}
+            - name: AXLE_SUBSCRIPTION_MODEL_XAI
+              value: {{ .xaiModel | quote }}
+            - name: AXLE_SUBSCRIPTION_MODEL_OPENAI
+              value: {{ .openaiModel | quote }}
+            - name: AXLE_MODEL_AUTH_XAI_TOOL_CAP
+              value: {{ .xaiToolCap | quote }}
+            - name: AXLE_MODEL_AUTH_XAI_WHEN_TOOLS_UNKNOWN
+              value: {{ .xaiWhenToolCountUnknown | quote }}
+            {{- $keepAsWritten := .keepAsWritten | default list }}
+            {{- if gt (len $keepAsWritten) 0 }}
+            # Planning seats named here keep the chain exactly as written (pack.seatModelOverrides
+            # is the boot copy). Omitted when the list is empty, which is the chart default.
+            - name: AXLE_MODEL_AUTH_CHAIN_KEEP_AS_WRITTEN
+              value: {{ join "," $keepAsWritten | quote }}
+            {{- end }}
+            {{- end }}
+            # Subscription model probe (OP01, modelprobe.js). Dark by default
+            # (sidecar.modelAuthProbe.enabled false). Sidecar only.
+            {{- with .Values.sidecar.modelAuthProbe }}
+            - name: AXLE_MODEL_AUTH_PROBE_ENABLED
+              value: {{ .enabled | quote }}
+            - name: AXLE_MODEL_AUTH_PROBE_TIMEOUT_SECONDS
+              value: {{ .timeoutSeconds | quote }}
+            - name: AXLE_MODEL_AUTH_PROBE_MIN_INTERVAL_SECONDS
+              value: {{ .minIntervalSeconds | quote }}
+            - name: AXLE_MODEL_AUTH_PROBE_VALIDITY_HOURS
+              value: {{ .validityHours | quote }}
+            {{- end }}
+            {{- $hc := .Values.sidecar.hubChat | default dict }}
+            {{- if $hc.enabled }}
+            {{- if not .Values.hub.enabled }}
+            {{- fail "sidecar.hubChat.enabled is hub mode only (requires hub.enabled=true)" }}
+            {{- end }}
+            - name: AXLE_HUB_CHAT_ENABLED
+              value: "true"
+            {{- with $hc.maxTimeoutSeconds }}
+            - name: AXLE_HUB_CHAT_MAX_TIMEOUT_SECONDS
+              value: {{ . | int | quote }}
+            {{- end }}
+            {{- end }}
+            # Engineering inherits the signed-in subscription. The coding alias is the LiteLLM tail
+            # boot writes when the seat is not already on a subscription chain. The reconciler leads
+            # that tail. A per-persona subagents.model that is not a subscription chain is dropped.
+            - name: AXLE_CODING_MODEL
+              value: {{ .Values.gateway.models.coding | default "litellm/default" | quote }}
+            - name: AXLE_CODING_AGENTS
+              value: engineering
+            {{- if include "axle-spoke.browserEnabled" . }}
+            # The pod's browser DevTools endpoint: the sidecar renders tenant pages for the Control API's site
+            # render tool (services/sidecar render.js); unset = /render answers 503.
+            - name: AXLE_BROWSER_CDP_URL
+              value: {{ printf "http://127.0.0.1:%d" (int .Values.gateway.browser.cdpPort) | quote }}
+            {{- end }}
+            - name: AXLE_GATEWAY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ $tokens.gatewayAuthToken }}
+            - name: AXLE_CONTROL_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ $tokens.controlApiToken }}
+            {{- with .Values.gateway.memory.rag }}
+            {{- if .enabled }}
+            # Tenant rag-api GET /status -> telemetry body.documents (sidecar ragstatus.js). Same
+            # URL and token the gateway's rag MCP server uses; the pod's rag-api egress rule covers it.
+            - name: RAG_STATUS_URL
+              value: {{ printf "%s/status" (.url | default (printf "http://rag-api.%s.svc:%d" (include "axle-spoke.namespace" $) (int .port)) | trimSuffix "/") | quote }}
+            - name: RAG_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ .tokenKey }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.gateway.memory.mempalace }}
+            {{- if and .enabled (eq (.transport | default "stdio") "http") }}
+            # Hub admin assistant memory search (sidecar memorysearch.js, GET /memory/search on the status port;
+            # MemPalace MP09.3): read-only `mempalace_search` calls, wing fixed, against the mempalace-hub container
+            # above, over the pod's loopback with the hub's bearer. Rendered only with transport http; under stdio
+            # there is no server to call and the route answers 503 `palace hub not enabled`.
+            - name: MEMPALACE_TRANSPORT
+              value: http
+            - name: MEMPALACE_HUB_URL
+              value: {{ printf "http://127.0.0.1:%d/mcp" (int .httpPort) | quote }}
+            - name: MEMPALACE_HUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ .tokenKey }}
+            # R24 label index on the palace tree (read through the /state mount); absent = labels from the drawer.
+            - name: MEMPALACE_LABELS_PATH
+              value: /state/mempalace/labels.sqlite3
+            {{- end }}
+            {{- end }}
+            {{- with .Values.gateway.channels.mattermost }}
+            {{- if and .enabled .hubAgent.enabled }}
+            # Spoke Hub Agent bot (plan HA01/HA04): the chat-turn directive posts as this bot on the tenant
+            # Mattermost (same base URL as the gateway's channel). The token is the sidecar's only; the gateway
+            # container does not get it.
+            - name: MATTERMOST_URL
+              value: {{ .baseUrl | default (printf "http://mattermost.%s.svc:%d" (include "axle-spoke.namespace" $) (int .port)) | quote }}
+            - name: MATTERMOST_HUB_AGENT_TEAM
+              value: {{ .hubAgent.team | default "" | quote }}
+            - name: MATTERMOST_HUB_AGENT_CHANNEL
+              value: {{ .hubAgent.channel | default "hub" | quote }}
+            - name: MATTERMOST_HUB_AGENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ .hubAgent.tokenKey }}
+            {{- end }}
+            {{- end }}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- if include "axle-spoke.sidecarIdentityMode" . }}
+            - name: GOOGLE_APPLICATION_CREDENTIALS
+              value: /var/run/secrets/axle/gcp/credential-configuration.json
+            {{- end }}
+            {{- if eq (include "axle-spoke.cloudProvider" .) "azure" }}
+            - name: AXLE_CLOUD_PROVIDER
+              value: azure
+            {{- end }}
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            # Node's fetch trusts the cluster CA through this; the API server
+            # certificate is not in the image's bundle.
+            - name: NODE_EXTRA_CA_CERTS
+              value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: sidecar
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: sidecar
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: sidecar
+            periodSeconds: 15
+          securityContext:
+            {{- $csc | nindent 12 }}
+          resources:
+            {{- toYaml $profile.resources.sidecar | nindent 12 }}
+          volumeMounts:
+            - name: kube-api-token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            {{- if include "axle-spoke.sidecarIdentityMode" . }}
+            - name: gcp-identity
+              mountPath: /var/run/secrets/axle/gcp
+              readOnly: true
+            {{- end }}
+            - name: base
+              mountPath: /axle/base
+              readOnly: true
+            - name: policy
+              mountPath: /axle/policy
+              readOnly: true
+            - name: pack
+              mountPath: /axle/pack
+              readOnly: true
+            - name: state
+              mountPath: /state
+              readOnly: {{ not .Values.sidecar.stateWritable }}
+            # D4.3 hub agent stamp, writable here and read-only on the gateway container.
+            - name: state
+              mountPath: /axle/hub-agent-stamp
+              subPath: hub-agent-stamp
+            # The two tenant trees the sidecar writes in normal operation (PRD 12.3
+            # overlay application, PRD 10.4 token rotation). archive-personas also
+            # renames workspace and runtime onto archive/ on this same mount, so a
+            # gateway that runs it sets sidecar.stateWritable and the parent mount
+            # is writable. SubPath mounts for those trees would fail the rename.
+            - name: state
+              mountPath: /state/overlay
+              subPath: overlay
+            # Specialist instructions (AGENTS.md). The parent /state mount is read-only unless
+            # stateWritable; this subpath is the one tree the reconciler writes besides the overlay.
+            - name: state
+              mountPath: /state/workspace
+              subPath: workspace
+            - name: state
+              mountPath: /state/tokens
+              subPath: tokens
+            - name: sidecar-tmp
+              mountPath: /tmp
+            - name: boot-sync
+              mountPath: /axle/boot-sync
+        {{- end }}
+      containers:
+        - name: gateway
+          image: {{ .Values.images.gateway }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          {{- if .Values.sidecar.enabled }}
+          # OpenClaw 2026.9.5 exits 78 when included config changes between the two
+          # startup migration reads. The sidecar is a native init
+          # container and writes this pod's boot-sync stamp (emptyDir, so a
+          # previous pod's ready cannot pass) before this container is started.
+          # Wait until the stamp is ready, then exec the image entrypoint. If it
+          # is still pending when the budget expires, exit before OpenClaw so
+          # migration never starts on a stamp that can still change. The sidecar
+          # keeps running; the next start of this container finds the stamp.
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              stamp=/axle/boot-sync/sidecar
+              ver_file="$(dirname "$stamp")/gateway-version.json"
+              rm -f "$ver_file" "${ver_file}".*.tmp 2>/dev/null || true
+              budget="${AXLE_BOOT_STAMP_WAIT_SECONDS:-120}"
+              i=0
+              while [ "$(cat "$stamp" 2>/dev/null || true)" != ready ]; do
+                i=$((i + 1))
+                if [ "$i" -ge "$budget" ]; then
+                  echo "gateway: sidecar boot stamp not ready after ${budget}s; refusing to start" >&2
+                  exit 1
+                fi
+                sleep 1
+              done
+              # Record the gateway image's own installed OpenClaw package metadata onto the
+              # pod-ephemeral boot-sync emptyDir (never PVC, never Chart.AppVersion) right before
+              # exec replaces this shell with tini (keeping the same PID $$).
+              AXLE_GATEWAY_VERSION_FILE="$ver_file" AXLE_GATEWAY_WRAPPER_PID="$$" node -e '
+                const fs = require("node:fs");
+                const path = require("node:path");
+                const out = process.env.AXLE_GATEWAY_VERSION_FILE;
+                const pid = Number(process.env.AXLE_GATEWAY_WRAPPER_PID) || process.pid;
+                const candidates = [];
+                if (process.env.OPENCLAW_ROOT) {
+                  candidates.push(path.join(process.env.OPENCLAW_ROOT, "package.json"));
+                }
+                try {
+                  const bin = fs.realpathSync(process.env.AXLE_OPENCLAW_BIN || "/usr/local/bin/openclaw");
+                  candidates.push(path.join(path.dirname(bin), "package.json"));
+                  candidates.push(path.join(path.dirname(bin), "..", "package.json"));
+                  candidates.push(path.join(path.dirname(bin), "..", "lib", "node_modules", "openclaw", "package.json"));
+                } catch {}
+                if (!process.env.OPENCLAW_ROOT) {
+                  candidates.push("/opt/openclaw/lib/node_modules/openclaw/package.json");
+                }
+                let version = "";
+                let packagePath = "";
+                for (const p of candidates) {
+                  try {
+                    const raw = JSON.parse(fs.readFileSync(p, "utf8"));
+                    if (raw && raw.name === "openclaw" && typeof raw.version === "string" && raw.version.trim()) {
+                      version = raw.version.trim();
+                      packagePath = p;
+                      break;
+                    }
+                  } catch {}
+                }
+                if (version && out) {
+                  const tmp = `${out}.${pid}.tmp`;
+                  fs.writeFileSync(tmp, JSON.stringify({
+                    version,
+                    source: "package.json",
+                    packagePath,
+                    pid,
+                    recordedAt: new Date().toISOString(),
+                  }) + "\n", { mode: 0o640 });
+                  fs.renameSync(tmp, out);
+                }
+              ' 2>/dev/null || true
+              exec /usr/bin/tini -s -- openclaw gateway
+          {{- else }}
+          args: ["gateway"]
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.gateway.port }}
+              protocol: TCP
+            {{- if .Values.gateway.channels.msteams.enabled }}
+            - name: msteams
+              containerPort: {{ .Values.gateway.channels.msteams.webhook.port }}
+              protocol: TCP
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: gateway-env
+          env:
+            {{- range $key := $gwKeys }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- with .Values.gateway.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.gateway.probes.startupPath }}
+              port: http
+            periodSeconds: {{ $gwStartupPeriod }}
+            failureThreshold: {{ $gwStartupFailure }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.gateway.probes.livenessPath }}
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.gateway.probes.readinessPath }}
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          {{- if $pcEnabled }}
+          # Pack-declared crons (card C06.1; Fleet Operations Guide section 13). The hook runs in the
+          # gateway container, so the `openclaw` CLI sees the same config, state and gateway token as a
+          # shell in the pod. It waits for the gateway to answer its liveness path, then runs the
+          # pack-crons applier against /axle/pack.yaml: add missing declared jobs, edit existing ones
+          # by declaration key, re-enable a declared job OpenClaw has disabled, prune stale keys under
+          # the pack prefix, and merge overlay/specialist-crons.json via --extra. After that one-shot
+          # converge it starts watch-specialist-crons.sh so a late sidecar projection (or a later
+          # edit/retirement) re-runs the same applier without an operator re-run or pod restart. The
+          # health wait is 180s inside this background job, then a further background retry covers
+          # the startup-probe window (300s more, 480s from container start) and converges when the
+          # path answers, then starts the same watch. The kubelet drops hook output, so the run is
+          # appended to /tmp/pack-crons.log and echoed to the gateway's stdout (pod logs). The hook
+          # always exits 0: a failed converge is a log line, never a restart loop. postStart itself
+          # returns immediately. Kubelet does not start the next container until postStart returns,
+          # so a foreground health wait here used to hold the sidecar, browser and mempalace. The
+          # watch loop stays in the background job; the hook does not wait for it.
+          lifecycle:
+            postStart:
+              exec:
+                command:
+                  - /bin/sh
+                  - -c
+                  - |
+                    # Background the whole converge. The parent exits 0 so later containers start.
+                    (
+                    log=/tmp/pack-crons.log
+                    health={{ printf "http://127.0.0.1:%d%s" (int .Values.gateway.port) .Values.gateway.probes.livenessPath | quote }}
+                    extra={{ printf "%s/specialist-crons.json" $overlay | quote }}
+                    watch=/axle/pack-crons/watch-specialist-crons.sh
+                    # 60 * 3s = 180s in this job. 160 * 3s = 480s total (that wait plus the 300s startup probe).
+                    # PACK_CRONS_HEALTH_INTERVAL / _TRIES / _LIMIT override those bounds in chart tests.
+                    # PACK_CRONS_WATCH_INTERVAL (default 30) is the specialist-crons.json poll period.
+                    interval="${PACK_CRONS_HEALTH_INTERVAL:-3}"
+                    tries="${PACK_CRONS_HEALTH_TRIES:-60}"
+                    limit="${PACK_CRONS_HEALTH_LIMIT:-160}"
+                    health_ok() {
+                      node -e 'fetch(process.argv[1]).then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))' "$health" >/dev/null 2>&1
+                    }
+                    extra_state() {
+                      PACK_CRONS_EXTRA="$extra" /bin/sh "$watch" state 2>/dev/null || echo invalid
+                    }
+                    start_watch() {
+                      # Seed with the pre-apply state only when apply succeeded and the file did not
+                      # change during apply; otherwise leave unset so the first watch tick re-applies
+                      # (covers sidecar writes between the initial applier and watch start).
+                      PACK_CRONS_EXTRA="$extra" PACK_CRONS_LOG="$log" PACK_CRONS_WATCH_APPLIED="${1-}" \
+                        /bin/sh "$watch" </dev/null >/dev/null 2>&1 &
+                    }
+                    converge() {
+                      echo "pack-crons: $(date -u +%Y-%m-%dT%H:%M:%SZ) gateway answered after ${1}s; converging" >>"$log"
+                      before=$(extra_state)
+                      if node /axle/pack-crons/apply-crons.mjs --pack /axle/pack.yaml --settings /axle/pack-crons/settings.json --extra "$extra" >>"$log" 2>&1; then
+                        after=$(extra_state)
+                        if [ "$after" = "$before" ]; then
+                          start_watch "$before"
+                        else
+                          start_watch
+                        fi
+                      else
+                        echo "pack-crons: applier exited $? (see above)" >>"$log"
+                        start_watch
+                      fi
+                      cat "$log" >/proc/1/fd/1 2>/dev/null
+                    }
+                    i=0
+                    late=0
+                    until health_ok; do
+                      i=$((i + 1))
+                      if [ "$i" -ge "$tries" ]; then
+                        echo "pack-crons: gateway did not answer $health within $((tries * interval))s; retrying in the background until $((limit * interval))s" >>"$log"
+                        cat "$log" >/proc/1/fd/1 2>/dev/null
+                        (
+                          j=$i
+                          while [ "$j" -lt "$limit" ]; do
+                            sleep "$interval"
+                            j=$((j + 1))
+                            if health_ok; then
+                              converge $((j * interval))
+                              exit 0
+                            fi
+                          done
+                          echo "pack-crons: gateway did not answer $health within $((limit * interval))s; jobs not converged (rerun: node /axle/pack-crons/apply-crons.mjs --pack /axle/pack.yaml --settings /axle/pack-crons/settings.json --extra $extra)" >>"$log"
+                          cat "$log" >/proc/1/fd/1 2>/dev/null
+                        ) </dev/null >/dev/null 2>&1 &
+                        late=1
+                        break
+                      fi
+                      sleep "$interval"
+                    done
+                    if [ "$late" = 0 ]; then
+                      converge $((i * interval))
+                    fi
+                    # Memory index self-heal, in the background so a large roster does not hold the hook. Rebuild every
+                    # seat whose vector search is paused: index scope changed after a config change, metadata missing on
+                    # a new or moved seat, and the seats archive-personas listed (compose-config writes the marker). The
+                    # marker goes only when every listed seat indexed, so a failure retries at the next start.
+                    marker="${OPENCLAW_STATE_DIR:-{{ $state }}/runtime}/.reindex-agents"
+                    (
+                      rlog=/tmp/memory-reindex.log
+                      paused=$(openclaw memory status 2>/dev/null | awk '/^Memory Search \(/ { a = $0; sub(/^Memory Search \(/, "", a); sub(/\).*/, "", a) } /^Vector search: paused/ { print a }')
+                      listed=""; [ -f "$marker" ] && listed=$(cat "$marker")
+                      ok=1
+                      for a in $(printf '%s\n%s\n' "$listed" "$paused" | awk 'NF && !seen[$0]++'); do
+                        if openclaw memory status --index --agent "$a" >/dev/null 2>&1; then echo "reindex: $a ok" >>"$rlog"; else echo "reindex: $a failed" >>"$rlog"; case " $(echo $listed) " in *" $a "*) ok=0 ;; esac; fi
+                      done
+                      [ "$ok" = 1 ] && rm -f "$marker"
+                      [ -f "$rlog" ] && cat "$rlog" >/proc/1/fd/1 2>/dev/null
+                    ) </dev/null >/dev/null 2>&1 &
+                    exit 0
+                    ) </dev/null >/dev/null 2>&1 &
+                    exit 0
+          {{- end }}
+          securityContext:
+            {{- $csc | nindent 12 }}
+          resources:
+            {{- toYaml $profile.resources.gateway | nindent 12 }}
+          volumeMounts:
+            - name: base
+              mountPath: /axle/base
+              readOnly: true
+            - name: policy
+              mountPath: /axle/policy
+              readOnly: true
+            - name: pack
+              mountPath: /axle/skills
+              subPath: skills
+              readOnly: true
+            {{- range (include "axle-spoke.packGroups" . | fromJsonArray) }}
+            - name: pack
+              mountPath: /axle/skills-{{ . }}
+              subPath: groups/{{ . }}/skills
+              readOnly: true
+            {{- end }}
+            - name: pack
+              mountPath: /axle/plugins
+              subPath: plugins
+              readOnly: true
+            - name: pack
+              mountPath: /axle/pack.yaml
+              subPath: pack.yaml
+              readOnly: true
+            {{- if $pcEnabled }}
+            - name: pack-crons
+              mountPath: /axle/pack-crons
+              readOnly: true
+            {{- end }}
+            # OpenClaw's own runtime state, then the five tenant-owned trees on top.
+            - name: state
+              mountPath: {{ $state }}/runtime
+              subPath: runtime
+            - name: state
+              mountPath: {{ $overlay }}
+              subPath: overlay
+            - name: state
+              mountPath: {{ $state }}/workspace
+              subPath: workspace
+            {{- if and .Values.hub.enabled $codingAgent.enabled }}
+            # Hub coder workspace. Not under workspace/ (the persona tree).
+            # compose-config creates the directory; this subPath is what makes it
+            # visible and writable. See the coding-agent mkdir in that init.
+            - name: state
+              mountPath: {{ printf "%s/coder-workspace" $state }}
+              subPath: coder-workspace
+            {{- end }}
+            - name: state
+              mountPath: {{ $state }}/memory
+              subPath: memory
+            - name: state
+              mountPath: {{ $state }}/sessions
+              subPath: sessions
+            # D4.3 hub agent stamp. The sidecar writes one secret-free file per spoke
+            # conversation turn. This container only reads it.
+            - name: state
+              mountPath: /axle/hub-agent-stamp
+              subPath: hub-agent-stamp
+              readOnly: true
+            - name: state
+              mountPath: {{ $state }}/tenant-skills
+              subPath: tenant-skills
+            {{- if .Values.gateway.memory.mempalace.enabled }}
+            # MemPalace palace, config and cache link (gateway.memory.mempalace); the MCP server
+            # runs as a child of the gateway with HOME here.
+            - name: state
+              mountPath: {{ $state }}/mempalace
+              subPath: mempalace
+            # $HOME/.cache for the mempalace CLI run from this container (chroma/ links to the baked
+            # model; compose-config creates the link). OpenClaw itself caches under XDG_CACHE_HOME=<state>/runtime.
+            - name: home-cache
+              mountPath: /home/node/.cache
+            {{- end }}
+            {{- if and .Values.sidecar.enabled .Values.sidecar.mcpJwt.enabled }}
+            # Short-lived tenant JWT for the governed gateway, rotated by the sidecar
+            # (services/sidecar mcpjwt.js); read-only here.
+            - name: state
+              mountPath: {{ $state }}/tokens
+              subPath: tokens
+              readOnly: true
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.sidecar.enabled }}
+            - name: boot-sync
+              mountPath: /axle/boot-sync
+            {{- end }}
+        {{- if include "axle-spoke.browserEnabled" . }}
+        {{- $b := .Values.gateway.browser }}
+        # Headless Chromium for the gateway's browser tool (gateway.browser, services/browser-image).
+        # DevTools listens on 127.0.0.1 only, so only this pod's containers reach it (no Service, no
+        # port on the pod IP). Every page request goes to the tenant egress proxy's browse port; the
+        # pod has no other route out. Own memory limit: a heavy page OOM-kills Chromium, not the
+        # gateway, and the kubelet restarts this container alone.
+        - name: browser
+          image: {{ .Values.images.browser }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          # Stays up while the gateway drains a turn (see axle-spoke.helperPreStop).
+          {{- include "axle-spoke.helperPreStop" . | nindent 10 }}
+          env:
+            - name: BROWSER_CDP_PORT
+              value: {{ $b.cdpPort | quote }}
+            - name: BROWSER_PROXY_SERVER
+              value: {{ printf "http://egress-proxy.%s.svc.cluster.local:%d" $ns (int $b.proxyPort) | quote }}
+            # Last --proxy-bypass-list wins over the entrypoint's <-loopback>: the helper keeps <-loopback> in it.
+            # In-namespace Services (the site module's dev nginx) load direct; gateway-egress bounds them.
+            - name: BROWSER_EXTRA_ARGS
+              value: {{ printf "--proxy-bypass-list=%s" (include "axle-spoke.browserProxyBypass" .) | quote }}
+            - name: TMPDIR
+              value: /tmp
+          {{- $probe := printf "exec 3<>/dev/tcp/127.0.0.1/%d" (int $b.cdpPort) }}
+          startupProbe:
+            exec:
+              command: ["bash", "-c", {{ $probe | quote }}]
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command: ["bash", "-c", {{ $probe | quote }}]
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            {{- $csc | nindent 12 }}
+          resources:
+            {{- toYaml $b.resources | nindent 12 }}
+          volumeMounts:
+            # Profile (cookies, cache) and crash dumps; gone when the pod is replaced.
+            - name: browser-tmp
+              mountPath: /tmp
+            # Chromium's shared memory; the container default (64Mi) crashes renderers on large pages.
+            - name: browser-shm
+              mountPath: /dev/shm
+        {{- end }}
+        {{- with .Values.gateway.memory.rag }}
+        {{- if and .enabled (eq (.transport | default "stdio") "http") }}
+        {{- if not $.Values.images.ragMcp }}{{ fail "gateway.memory.rag.transport=http needs images.ragMcp (services/rag-mcp digest)" }}{{ end }}
+        {{- if and .scopeServer (not (and $.Values.sidecar.enabled $.Values.sidecar.mcpJwt.enabled)) }}{{ fail "gateway.memory.rag.scopeServer needs the sidecar's MCP JWT proxy (sidecar.mcpJwt.enabled)" }}{{ end }}
+        # rag-mcp in loopback HTTP mode (services/rag-mcp): the gateway's rag MCP client. The person on each call arrives
+        # as X-Axle-Actor (stamped by the litellm-end-user plugin); SharePoint rows are scoped to that person's sites.
+        - name: rag-mcp
+          image: {{ $.Values.images.ragMcp }}
+          imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          {{- include "axle-spoke.helperPreStop" $ | nindent 10 }}
+          args: ["--http", {{ printf "127.0.0.1:%d" (int .httpPort) | quote }}]
+          env:
+            - name: RAG_URL
+              value: {{ .url | default (printf "http://rag-api.%s.svc:%d" (include "axle-spoke.namespace" $) (int .port)) | quote }}
+            - name: RAG_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ .tokenKey }}
+            {{- if .scopeServer }}
+            - name: SCOPE_URL
+              value: {{ printf "http://127.0.0.1:%d/mcp/%s" (int $.Values.sidecar.mcpJwt.proxyPort) .scopeServer | quote }}
+            {{- end }}
+            {{- $tc := .testCaller | default dict }}
+            {{- if $tc.enabled }}
+            {{- $_ := include "axle-spoke.validateRagTestCaller" $ }}
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: RAG_TEST_CALLER
+              value: {{ $tc.name | quote }}
+            - name: RAG_TEST_URL
+              value: {{ $tc.url | trimSuffix "/" | quote }}
+            - name: RAG_TEST_NAMESPACE
+              value: {{ ($tc.namespace | default (include "axle-spoke.namespace" $)) | lower | quote }}
+            - name: RAG_TEST_PORT
+              value: {{ int $tc.port | quote }}
+            - name: RAG_TEST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ $tc.tokenKey }}
+                  optional: true
+            - name: RAG_TEST_ACTORS
+              value: {{ join "," $tc.allowedActors | lower | quote }}
+            {{- end }}
+          {{- $ragProbe := printf "exec 3<>/dev/tcp/127.0.0.1/%d" (int .httpPort) }}
+          # TCP exec probes, as for the browser: the server binds the pod's loopback (a kubelet httpGet from the node
+          # cannot reach it), and a python probe under the 200m CPU limit timed out (Tenant A 2026-10-01: the pod stayed
+          # NotReady and dropped out of its Service).
+          startupProbe:
+            exec:
+              command: ["bash", "-c", {{ $ragProbe | quote }}]
+            periodSeconds: 2
+            timeoutSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            exec:
+              command: ["bash", "-c", {{ $ragProbe | quote }}]
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            {{- $csc | nindent 12 }}
+          resources:
+            {{- toYaml .resources | nindent 12 }}
+        {{- end }}
+        {{- end }}
+        {{- with .Values.gateway.memory.mempalace }}
+        {{- if and .enabled (eq (.transport | default "stdio") "http") }}
+        # MemPalace HTTP hub (PRD decision D14, docs/status/2026-10-20-mempalace-p0-spike.md). A file-backed
+        # palace allows one writer process: an stdio child promotes itself to writer on its first mutating call
+        # and holds the lease until it exits, so on a multi-seat gateway only the first seat that writes can
+        # write. `mempalace serve` is upstream's single long-lived writer: one process per palace instead of one
+        # per session, bound to this pod's loopback with a bearer token, and the gateway's mempalace MCP client
+        # (mcp.servers.mempalace, configmaps.yaml) is a streamable-http client carrying that bearer. Same image
+        # as the gateway (MemPalace is baked at /opt/mempalace) and the same HOME, config dir and offline flags
+        # as the stdio child, so the server and the CLI never disagree on the palace or the embedder.
+        - name: mempalace-hub
+          image: {{ $.Values.images.gateway }}
+          imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          # Stays up while the gateway drains a turn (see axle-spoke.helperPreStop): a turn still writing
+          # memory must not lose the only writer.
+          {{- include "axle-spoke.helperPreStop" $ | nindent 10 }}
+          # tini as PID 1, as the image's own entrypoint does, so SIGTERM reaches the server.
+          command: ["/usr/bin/tini", "-s", "--", "/opt/mempalace/bin/mempalace"]
+          # --palace goes AFTER `serve`: 3.11.0's serve subparser declares its own --palace (default None), and
+          # argparse lets that default overwrite the global option, so `mempalace --palace X serve` silently
+          # served <MEMPALACE_CONFIG_DIR>/palace, an empty palace (MP09 canary, 2026-11-16).
+          args:
+            - serve
+            - --palace
+            - {{ printf "%s/mempalace/palace" $state | quote }}
+            - --host
+            - "127.0.0.1"
+            - --port
+            - {{ .httpPort | quote }}
+          env:
+            # The bearer, never on the command line (argv is readable from the pod). MEMPALACE_MCP_HTTP_TOKEN is
+            # the only name 3.11.0's `serve` reads for its HTTP bearer (upstream website/guide/remote-server.md);
+            # the gateway-tokens key name is rendered alongside it (the rag stdio server's RAG_TOKEN pattern), so
+            # an operator can point tokenKey at whichever name a future MemPalace expects without a chart change.
+            # Both carry the same secret value.
+            {{- range $key := list "MEMPALACE_MCP_HTTP_TOKEN" .tokenKey | uniq }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ $.Values.gateway.memory.mempalace.tokenKey }}
+            {{- end }}
+            - name: HOME
+              value: {{ printf "%s/mempalace" $state | quote }}
+            - name: MEMPALACE_CONFIG_DIR
+              value: {{ printf "%s/mempalace/config" $state | quote }}
+            # Backstop for the argv above: MempalaceConfig.palace_path reads this first, so the server cannot fall
+            # back to <config>/palace even if --palace is dropped again.
+            - name: MEMPALACE_PALACE_PATH
+              value: {{ printf "%s/mempalace/palace" $state | quote }}
+            # Upstream's idle watchdog stops a served palace after 8 idle hours so a developer's ad-hoc hub
+            # does not outlive its session. Here the hub is the pod's single always-on writer: an overnight
+            # exit would leave the gateway's streamable-http client with no server (and, with restartPolicy
+            # Always, a restart loop between quiet turns). 0 disables the watchdog.
+            - name: MEMPALACE_MCP_IDLE_HOURS
+              value: "0"
+            - name: TMPDIR
+              value: /tmp
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: ANONYMIZED_TELEMETRY
+              value: "False"
+          {{- $mpProbe := printf "exec 3<>/dev/tcp/127.0.0.1/%d" (int .httpPort) }}
+          # TCP exec probes, as for rag-mcp: the server binds the pod's loopback, so a kubelet httpGet from the
+          # node cannot reach it. The startup budget is generous because the first open of a large palace loads
+          # the ONNX embedder and the HNSW segments.
+          startupProbe:
+            exec:
+              command: ["bash", "-c", {{ $mpProbe | quote }}]
+            periodSeconds: 2
+            timeoutSeconds: 5
+            failureThreshold: 90
+          livenessProbe:
+            exec:
+              command: ["bash", "-c", {{ $mpProbe | quote }}]
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            {{- $csc | nindent 12 }}
+          resources:
+            {{- toYaml .resources | nindent 12 }}
+          volumeMounts:
+            # The live palace and its config dir, the same subPath the gateway container mounts.
+            - name: state
+              mountPath: {{ $state }}/mempalace
+              subPath: mempalace
+            {{- if $.Values.hubChatArchive.enabled }}
+            # Staged hub-chat archive runs, downloaded by the filer container into
+            # this shared emptyDir: read-only here, so a `mine` the filer forwards
+            # by path can be read by the writer (this container) and by nothing else.
+            - name: hub-chat-staging
+              mountPath: /hub-chat-staging
+              readOnly: true
+            {{- end }}
+            # $HOME/.cache for chromadb's ONNX embedder, which resolves its model cache from Path.home()
+            # and ignores XDG_CACHE_HOME; compose-config links chroma/ there to the copy baked in the image.
+            - name: home-cache
+              mountPath: /home/node/.cache
+            # TMPDIR above, on a read-only root.
+            - name: tmp
+              mountPath: /tmp
+        {{- end }}
+        {{- end }}
+        {{- if .Values.hubChatArchive.enabled }}
+        {{- $ha := .Values.hubChatArchive }}
+        {{- if not .Values.hub.enabled }}
+        {{- fail "hubChatArchive is hub mode only: the filer files the hub chat archive into this hub gateway pod's palace (set hub.enabled)" }}
+        {{- end }}
+        {{- if not (and .Values.gateway.memory.mempalace.enabled (eq (.Values.gateway.memory.mempalace.transport | default "stdio") "http")) }}
+        {{- fail "hubChatArchive needs gateway.memory.mempalace.transport: http: the filer files through this pod's single palace writer, the mempalace-hub container (PRD D14)" }}
+        {{- end }}
+        {{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $ha.image) }}
+        {{- fail "hubChatArchive.image must be pinned by digest (@sha256:...): the filer runs the memory-archive image" }}
+        {{- end }}
+        {{- if not $ha.bucket }}
+        {{- fail "hubChatArchive.bucket (the hub backups bucket the export CronJob stages into) is required when hubChatArchive.enabled" }}
+        {{- end }}
+        {{- if not $ha.prefix }}
+        {{- fail "hubChatArchive.prefix (the staging prefix under the bucket) is required when hubChatArchive.enabled" }}
+        {{- end }}
+        # Hub chat archive filer (MemPalace plan unit MP19.2, PRD decision D14; the
+        # axle-hub chart's hubChatArchive CronJob stages the export runs). Hub mode
+        # only. It files every staged run into the palace wing `hub-chat` through
+        # this pod's single writer — `mempalace mine` (never --direct) resolves the
+        # served palace from the registry the mempalace-hub container keeps under
+        # HOME and forwards to it; verification searches the same hub over loopback
+        # HTTP — then writes filedAt and verified into the run's manifest.jsonl,
+        # appends to filed.jsonl at the staging prefix root and deletes the staged
+        # run once every row is verified. The palace tree mounts read-only here: a
+        # mine that cannot find the registry fails on the read-only filesystem
+        # instead of falling back to a direct write, so the single writer holds.
+        # No exec from anywhere, no CronJob step in this pod: the container wakes
+        # on its own schedule and, outside it, whenever a complete run is staged
+        # (backfill catch-up). Env contract: memory-archive `hub-chat file`
+        # (services/memory-archive/README.md).
+        - name: hub-chat-filer
+          image: {{ $ha.image | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["/usr/bin/tini", "-s", "--", "/opt/py/bin/memory-archive"]
+          args:
+            - hub-chat
+            - file
+            - --staging
+            - {{ printf "gs://%s/%s" $ha.bucket $ha.prefix | quote }}
+            - --schedule
+            - {{ $ha.schedule | quote }}
+          env:
+            # The mempalace-hub container's HOME: the mine forward resolves the
+            # served palace from the registry under it. Read-only mount below.
+            - name: HOME
+              value: {{ printf "%s/mempalace" $state | quote }}
+            - name: MEMPALACE_CONFIG_DIR
+              value: {{ printf "%s/mempalace/config" $state | quote }}
+            # The hub's loopback endpoint and bearer, the same ones the gateway's
+            # streamable-http client uses; secretKeyRef only, never inline. The
+            # mine forward is a `mempalace` CLI child of this container, so it
+            # inherits these: both bearer names the palace code reads are
+            # rendered with the same value — MEMPALACE_MCP_HTTP_TOKEN (the one
+            # name 3.11.0's HTTP bearer path reads, the mempalace-hub container's
+            # pattern) for the forward, MEMPALACE_HUB_TOKEN (the CLI's
+            # --hub-token-env default) for the verification client.
+            - name: MEMPALACE_HUB_URL
+              value: {{ printf "http://127.0.0.1:%d/mcp" (int .Values.gateway.memory.mempalace.httpPort) | quote }}
+            {{- range $key := list "MEMPALACE_MCP_HTTP_TOKEN" "MEMPALACE_HUB_TOKEN" | uniq }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ $.Values.gateway.memory.mempalace.tokenKey }}
+            {{- end }}
+            # Staged runs land here before mining (shared read-only with the
+            # mempalace-hub container, the writer).
+            - name: HUB_CHAT_ARCHIVE_WORK_DIR
+              value: /hub-chat-staging
+            - name: HUB_CHAT_ARCHIVE_POLL_SECONDS
+              value: {{ $ha.pollSeconds | quote }}
+            - name: HUB_CHAT_ARCHIVE_STABLE_SECONDS
+              value: {{ $ha.stableSeconds | quote }}
+            - name: TMPDIR
+              value: /tmp
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: ANONYMIZED_TELEMETRY
+              value: "False"
+          securityContext:
+            {{- $csc | nindent 12 }}
+          resources:
+            {{- toYaml $ha.resources | nindent 12 }}
+          volumeMounts:
+            # The palace tree, read-only: HOME for the mine forward's registry
+            # lookup, and the fence that stops a registry miss from becoming a
+            # direct write into the palace files.
+            - name: state
+              mountPath: {{ $state }}/mempalace
+              subPath: mempalace
+              readOnly: true
+            - name: hub-chat-staging
+              mountPath: /hub-chat-staging
+            - name: tmp
+              mountPath: /tmp
+        {{- end }}
+        {{- $notes := ((.Values.memoryArchive | default dict).hubAdminAssistant | default dict) }}
+        {{- if $notes.enabled }}
+        {{- if not .Values.hub.enabled }}
+        {{- fail "memoryArchive.hubAdminAssistant is hub mode only: the filer files queued hub memory notes into this hub gateway pod's palace (set hub.enabled)" }}
+        {{- end }}
+        {{- if not (and .Values.gateway.memory.mempalace.enabled (eq (.Values.gateway.memory.mempalace.transport | default "stdio") "http")) }}
+        {{- fail "memoryArchive.hubAdminAssistant needs gateway.memory.mempalace.transport: http: the filer files through this pod's single palace writer, the mempalace-hub container (PRD D14)" }}
+        {{- end }}
+        {{- if not (regexMatch "@sha256:[a-f0-9]{64}$" ($notes.image | default "")) }}
+        {{- fail "memoryArchive.hubAdminAssistant.image must be pinned by digest (@sha256:...): the filer runs the memory-archive image" }}
+        {{- end }}
+        # Hub memory notes filer (hub-admin-kit 6.10.2 / F19, HAK-M2). Hub mode
+        # only. It lists queued notes on the Control API and files each one into
+        # wing hub-admin-assistant, room notes (or the room the note kind maps
+        # to) by calling mempalace_add_drawer on this pod's loopback palace hub.
+        # That hub is the single writer (PRD D14). mempalace mine has no room
+        # flag, so this container does not shell out to it and does not mount
+        # the palace: HOME is /tmp, and a registry miss cannot become a direct
+        # write. The hub tenant token and the palace bearer are secretKeyRef
+        # only. The process never logs note text or either token.
+        - name: hub-notes-filer
+          image: {{ $notes.image | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["/usr/bin/tini", "-s", "--", "/opt/py/bin/memory-archive"]
+          args:
+            - hub-notes
+            - file
+            - --schedule
+            - {{ $notes.schedule | default "0 4 * * 0" | quote }}
+            - --poll-seconds
+            - {{ $notes.pollSeconds | default 300 | quote }}
+            - --control-url
+            - {{ .Values.platform.controlApi.url | quote }}
+          env:
+            - name: MEMPALACE_HUB_URL
+              value: {{ printf "http://127.0.0.1:%d/mcp" (int .Values.gateway.memory.mempalace.httpPort) | quote }}
+            - name: MEMPALACE_HUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ $.Values.gateway.memory.mempalace.tokenKey }}
+            - name: HUB_NOTES_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokens.secretName }}
+                  key: {{ $tokens.controlApiToken }}
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+          securityContext:
+            {{- $csc | nindent 12 }}
+          resources:
+            {{- toYaml ($notes.resources | default dict) | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+        {{- end }}
+      volumes:
+        - name: base
+          configMap:
+            name: openclaw-base
+            defaultMode: 0440
+        - name: policy
+          configMap:
+            name: axle-policy
+            defaultMode: 0440
+        - name: pack
+          emptyDir:
+            sizeLimit: 1Gi
+        {{- if $pcEnabled }}
+        - name: pack-crons
+          configMap:
+            name: pack-crons
+            defaultMode: 0440
+        {{- end }}
+        {{- if and .Values.pack.verify.signature.enabled .Values.pack.verify.signature.publicKey }}
+        - name: pack-signing-key
+          configMap:
+            name: pack-signing-key
+            defaultMode: 0444
+        {{- end }}
+        - name: state
+          persistentVolumeClaim:
+            claimName: openclaw-state
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.gateway.tmpSizeLimit }}
+        {{- if .Values.gateway.memory.mempalace.enabled }}
+        # Gateway $HOME/.cache: a symlink to the baked embedding model plus onnxruntime's small
+        # device db, so the mempalace CLI works from the container shell on the read-only root.
+        - name: home-cache
+          emptyDir:
+            sizeLimit: 64Mi
+        {{- end }}
+        {{- if .Values.hubChatArchive.enabled }}
+        # Staged hub-chat archive runs (the hub-chat-filer container writes them, the
+        # mempalace-hub writer container reads them read-only at the same path).
+        - name: hub-chat-staging
+          emptyDir:
+            sizeLimit: {{ .Values.hubChatArchive.stagingSizeLimit }}
+        {{- end }}
+        {{- if include "axle-spoke.browserEnabled" . }}
+        - name: browser-tmp
+          emptyDir:
+            sizeLimit: {{ .Values.gateway.browser.tmpSizeLimit }}
+        - name: browser-shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.gateway.browser.shmSizeLimit }}
+        {{- end }}
+        {{- if .Values.sidecar.enabled }}
+        - name: boot-sync
+          emptyDir:
+            sizeLimit: 1Mi
+        - name: sidecar-tmp
+          emptyDir:
+            sizeLimit: {{ .Values.sidecar.tmpSizeLimit }}
+        # Projected API token for the sidecar only (annotation axle.dev/needs-k8s-api).
+        - name: kube-api-token
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
+        {{- if include "axle-spoke.sidecarIdentityMode" . }}
+        # Tenant Google identity credential: a projected token with the pool or
+        # provider audience plus the credential-configuration file. The pod's
+        # network policy has no rule for the metadata server, so this is the
+        # only route to the tenant Google identity, and only the sidecar has it.
+        - name: gcp-identity
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: {{ include "axle-spoke.sidecarTokenAudience" . | quote }}
+                  expirationSeconds: {{ .Values.sidecar.identity.tokenExpirationSeconds }}
+              - configMap:
+                  name: sidecar-gcp-credential
+                  items:
+                    - key: credential-configuration.json
+                      path: credential-configuration.json
+        {{- end }}
+        {{- end }}

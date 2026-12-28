@@ -1,0 +1,485 @@
+{{- $ns := .Values.platform.namespace }}
+{{- $d := .Values.mcp.defaults }}
+{{- $g := .Values.governedGateway }}
+{{- $verify := include "axle-hub.gatewayVerifyKey" . }}
+{{- range $name, $s := .Values.mcp.servers }}
+{{- if $s.enabled }}
+{{- $tenants := $s.tenants | default list }}
+{{- if and $.Values.hubRegistration.enabled (gt (len ($.Values.hubRegistration.documents | default dict)) 0) }}
+{{- $tenants = index ((include "axle-hub.hubRegistrationState" $ | fromJson).mcpTenants) $name | default list }}
+{{- end }}
+{{- if and (eq $name "planka") (gt (len ($.Values.hubPlanka.admins | default list)) 0) (not (has "hub" $tenants)) }}
+{{- fail "hubPlanka.admins is set but mcp.servers.planka.tenants does not include hub, so per-admin Planka keys would not mount" }}
+{{- end }}
+{{- $m := include "axle-hub.mcpManifest" (dict "root" $ "name" $name) | fromYaml }}
+{{- $port := $s.port | default $d.port }}
+{{- $full := printf "mcp-%s" $name }}
+{{- $labels := dict "app.kubernetes.io/name" $full "axle.dev/component" "mcp-server" }}
+{{- $azure := eq ($.Values.cloud.provider | default "gcp") "azure" }}
+---
+# MCP server package `{{ $name }}`: identity platform/{{ $full }} -> {{ $s.gsaEmail | default "<gsa>" }}
+# (IAM: secretAccessor on int--{{ $name }}--* only). No API token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $full }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: mcp-server
+    axle.dev/mcp-server: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-8"
+    {{- if $azure }}
+    {{- with (index ($.Values.cloud.azure.mcpClientIds | default dict) $name) }}
+    azure.workload.identity/client-id: {{ . | quote }}
+    azure.workload.identity/tenant-id: {{ required "cloud.azure.tenantId is required when cloud.provider=azure" $.Values.cloud.azure.tenantId | quote }}
+    {{- end }}
+    {{- else }}
+    {{- with $s.gsaEmail }}
+    iam.gke.io/gcp-service-account: {{ . | quote }}
+    {{- end }}
+    {{- end }}
+automountServiceAccountToken: false
+---
+{{- if and (not $azure) (gt (len $tenants) 0) }}
+# Per-server SecretStore: Workload Identity as KSA {{ $full }}, so this store can
+# read int--{{ $name }}--* and nothing else (PRD 15 server-first prefix).
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: {{ $full }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: mcp-server
+    axle.dev/mcp-server: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-7"
+spec:
+  provider:
+    gcpsm:
+      projectID: {{ required "gcp.projectId is required" $.Values.gcp.projectId | quote }}
+      auth:
+        workloadIdentity:
+          clusterLocation: {{ required "gcp.cluster.location is required" $.Values.gcp.cluster.location | quote }}
+          clusterName: {{ required "gcp.cluster.name is required" $.Values.gcp.cluster.name | quote }}
+          clusterProjectID: {{ $.Values.gcp.cluster.projectId | default $.Values.gcp.projectId | quote }}
+          serviceAccountRef:
+            name: {{ $full }}
+---
+{{- end }}
+{{- range $slug := $tenants }}
+{{- if $azure }}
+# Azure (plan unit A1): tenant credentials live in the tenant's own vault, so one SecretStore per (server,
+# tenant) as KSA {{ $full }}; Terraform grants that identity Key Vault Secrets User on the vault of each tenant in
+# mcp_server_tenants[{{ $name }}] (plan unit A1c; tools/fleet/new-fleet.py checks this list against that map). Key
+# Vault RBAC has no name-prefix scope: the server can read the whole vault of those tenants (PRD risk register).
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: {{ printf "%s-%s" $full $slug }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: mcp-server
+    axle.dev/mcp-server: {{ $name }}
+    axle.dev/tenant: {{ $slug }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-7"
+spec:
+  provider:
+    azurekv:
+      authType: WorkloadIdentity
+      vaultUrl: {{ include "axle-hub.tenantVaultUrl" (dict "root" $ "slug" $slug) | quote }}
+      serviceAccountRef:
+        name: {{ $full }}
+---
+{{- end }}
+{{- range $c := include "axle-hub.mcpTenantCreds" (dict "root" $ "name" $name "server" $s "manifest" $m "slug" $slug) | fromJsonArray }}
+{{- $key := $c.key }}
+# Tenant integration credential {{ printf "int--%s--%s--%s" $name $slug $c.remote }}: one
+# ExternalSecret per (tenant, key) so a tenant whose secret is not yet in Secret
+# Manager degrades to "integration not configured" for that tenant only (the
+# pod mounts every credential Secret as optional) instead of blocking the whole
+# server. Mounted as the file <slug>__<KEY>. Per-persona keys (manifest personaKeys) follow the
+# gateway's allow-list governedGateway.tenants.<slug>.personas (axle-hub.mcpTenantCreds).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ include "axle-hub.mcpCredSecretName" (dict "server" $name "slug" $slug "key" $key) }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: mcp-server
+    axle.dev/mcp-server: {{ $name }}
+    axle.dev/tenant: {{ $slug }}
+    {{- if and (eq $name "sharepoint") (eq $slug "hub") }}
+    axle.dev/credential-required: "true"
+    {{- end }}
+  annotations:
+    # Last sync wave (every other object is <= 0): in an early wave a Degraded
+    # credential ExternalSecret held the whole hub sync ("sync timeout", tasks
+    # Failed) and the server Deployments were never applied. In the final wave
+    # nothing waits on them, and ignore-healthcheck keeps the Application's own
+    # health Healthy while a tenant's secret is still missing. The pod mounts every
+    # credential Secret as optional; the server answers "not configured" for that
+    # tenant only, and ESO retries at mcp.refreshInterval.
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/ignore-healthcheck: "true"
+spec:
+  refreshInterval: {{ $.Values.mcp.refreshInterval }}
+  secretStoreRef:
+    kind: SecretStore
+    name: {{ ternary (printf "%s-%s" $full $slug) $full $azure }}
+  target:
+    name: {{ include "axle-hub.mcpCredSecretName" (dict "server" $name "slug" $slug "key" $key) }}
+    creationPolicy: Owner
+    # Delete, not Retain: with Delete, ESO treats a Secret Manager entry that does not
+    # exist (NotFound) as "no data", removes/never creates the target Secret and marks
+    # the ExternalSecret Ready=True (reason SecretDeleted) instead of Ready=False
+    # (SecretSyncedError, Degraded) for as long as the tenant has not provided the
+    # entry; the Secret appears at the next refresh once the entry exists, and it is
+    # removed again if the tenant's entry is deleted. The name stays the same, so the
+    # optional projected mount does not change. (A dataFrom.find regexp would do the
+    # same but needs secretmanager.secrets.list on the whole project, which the
+    # per-server identity deliberately lacks: it holds secretAccessor on
+    # int--<server>--* only.)
+    deletionPolicy: Delete
+  data:
+    - secretKey: {{ printf "%s__%s" $slug $key }}
+      remoteRef:
+        key: {{ include "axle-hub.remoteKey" (dict "root" $ "name" (ternary (printf "tenant--%s--DOCUMENSO_API_TOKEN" $slug) (printf "int--%s--%s--%s" $name $slug $c.remote) (eq $name "sign"))) | quote }}
+---
+{{- end }}
+{{- $sps := $.Values.controlApi.specialistPlankaSeats | default dict }}
+{{- if and (eq $name "planka") $sps.enabled (has $slug ($sps.tenants | default list)) }}
+{{- $key := "SEAT_ADMIN_API_KEY" }}
+# Planka seat provisioner key of {{ $slug }} (runtime-specialists D13): int--planka--{{ $slug }}--{{ $key }}, read through
+# this server's store but mounted into the Control API only (controlApi.specialistPlankaSeats), never into
+# mcp-planka. Missing in Secret Manager: no Secret, and per-seat identity stays off for this tenant.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ printf "control-api-planka-seat-admin-%s" $slug }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: control-api
+    axle.dev/mcp-server: {{ $name }}
+    axle.dev/tenant: {{ $slug }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+    argocd.argoproj.io/ignore-healthcheck: "true"
+spec:
+  refreshInterval: {{ $.Values.mcp.refreshInterval }}
+  secretStoreRef:
+    kind: SecretStore
+    name: {{ ternary (printf "%s-%s" $full $slug) $full $azure }}
+  target:
+    name: {{ printf "control-api-planka-seat-admin-%s" $slug }}
+    creationPolicy: Owner
+    deletionPolicy: Delete
+  data:
+    - secretKey: {{ printf "%s__%s" $slug $key }}
+      remoteRef:
+        key: {{ include "axle-hub.remoteKey" (dict "root" $ "name" (printf "int--%s--%s--%s" $name $slug $key)) | quote }}
+---
+{{- end }}
+{{- end }}
+{{- if $s.tenantPolicy }}
+---
+# Per-tenant policy of this server (mcp.servers.{{ $name }}.tenantPolicy.<slug>): non-secret,
+# reviewed in fleet Git, one <slug>.json per tenant mounted at mcp.tenantPolicyMountPath
+# (MCP_TENANT_POLICY_DIR). The server reads it per request, so a merged fleet change applies
+# without a restart (kubelet refreshes the mounted ConfigMap within about a minute). A tenant
+# with no entry gets the server's defaults (for mcp-outlook: no writes and no mail read once any
+# tenant has an entry; with no tenantPolicy at all nothing here renders and its env behaviour holds).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-tenant-policy
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: mcp-server
+    axle.dev/mcp-server: {{ $name }}
+data:
+  {{- range $slug, $p := $s.tenantPolicy }}
+  {{- if not (has $slug $tenants) }}{{ fail (printf "mcp.servers.%s.tenantPolicy.%s: tenant %q is not in mcp.servers.%s.tenants" $name $slug $slug $name) }}{{ end }}
+  {{ $slug }}.json: {{ $p | toJson | quote }}
+  {{- end }}
+{{- end }}
+{{- if $s.platformSecrets }}
+---
+# Platform-wide credentials this server needs beyond the per-tenant int--* entries
+# (mcp.servers.<name>.platformSecrets: env <- platform--<component>--<KEY>), read through the
+# platform ClusterSecretStore and referenced by the container with secretKeyRef only.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $full }}-platform
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: mcp-server
+    axle.dev/mcp-server: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+spec:
+  refreshInterval: {{ $.Values.mcp.refreshInterval }}
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: {{ $.Values.platformSecrets.storeName }}
+  target:
+    name: {{ $full }}-platform
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    {{- range $s.platformSecrets }}
+    - secretKey: {{ .env }}
+      remoteRef:
+        key: {{ include "axle-hub.remoteKey" (dict "root" $ "name" (printf "%s%s" $.Values.platformSecrets.prefix .key)) | quote }}
+    {{- end }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: mcp-server
+    axle.dev/mcp-server: {{ $name }}
+spec:
+  replicas: {{ $s.replicas | default $d.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+        axle.dev/mcp-server: {{ $name }}
+        {{- if $azure }}
+        azure.workload.identity/use: "true"
+        {{- end }}
+    spec:
+      serviceAccountName: {{ $full }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "axle-hub.restrictedPodSecurityContext" $ | nindent 8 }}
+      containers:
+        - name: mcp
+          image: {{ required (printf "mcp.servers.%s.image is required" $name) $s.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "axle-hub.restrictedContainerSecurityContext" $ | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $port }}
+          env:
+            {{- if $azure }}
+            - name: AXLE_CLOUD_PROVIDER
+              value: azure
+            {{- end }}
+            - name: PORT
+              value: {{ $port | quote }}
+            - name: MCP_TENANT_CREDS_DIR
+              value: {{ $.Values.mcp.credentialsMountPath | quote }}
+            {{- if $verify }}
+            - name: AXLE_TENANT_PUBLIC_KEY_FILE
+              value: /etc/mcp/gateway/public.pem
+            {{- end }}
+            {{- if $s.tenantPolicy }}
+            - name: MCP_TENANT_POLICY_DIR
+              value: {{ $.Values.mcp.tenantPolicyMountPath | quote }}
+            {{- end }}
+            {{- $mergedEnv := merge (deepCopy ($s.env | default dict)) $d.env }}
+            {{- $io := ($.Values.runners.issueOwnership | default dict) }}
+            {{- $plankaIo := and (eq $name "planka") (eq ($io.enabled | default false) true) }}
+            {{- $plankaCtrlTok := and (eq $name "planka") ($.Values.controlApi.mcpPlanka | default dict).enabled }}
+            {{- $hasPlankaPlatformTok := false }}
+            {{- range ($s.platformSecrets | default list) }}
+              {{- if eq (.env | default "") "CONTROL_API_TOKEN" }}
+                {{- $hasPlankaPlatformTok = true }}
+              {{- end }}
+            {{- end }}
+            {{- if and $plankaIo (not $plankaCtrlTok) (not (hasKey $mergedEnv "CONTROL_API_TOKEN_FILE")) (not (hasKey $mergedEnv "CONTROL_API_TOKEN")) (not $hasPlankaPlatformTok) }}
+            {{- fail "runners.issueOwnership.enabled=true with mcp.servers.planka.enabled=true requires controlApi.mcpPlanka.enabled=true (with controlApi.mcpPlanka.tokenSecret) or an explicit CONTROL_API_TOKEN / CONTROL_API_TOKEN_FILE on mcp.servers.planka so mcp-planka can authenticate to Control API without failing closed with 503" }}
+            {{- end }}
+            {{- if $plankaIo }}
+            {{- if not (hasKey $mergedEnv "MCP_PLANKA_ISSUE_OWNERSHIP_ENABLED") }}
+            - name: MCP_PLANKA_ISSUE_OWNERSHIP_ENABLED
+              value: "true"
+            {{- end }}
+            {{- if not (hasKey $mergedEnv "CONTROL_API_URL") }}
+            - name: CONTROL_API_URL
+              value: {{ printf "http://control-api.%s.svc.cluster.local:%v" $ns $.Values.controlApi.port | quote }}
+            {{- end }}
+            {{- if and $io.tenants (not (hasKey $mergedEnv "MCP_PLANKA_ISSUE_OWNERSHIP_TENANTS")) }}
+            - name: MCP_PLANKA_ISSUE_OWNERSHIP_TENANTS
+              value: {{ join "," $io.tenants | quote }}
+            {{- end }}
+            {{- if and $io.boards (not (hasKey $mergedEnv "MCP_PLANKA_ISSUE_OWNERSHIP_BOARDS")) }}
+            - name: MCP_PLANKA_ISSUE_OWNERSHIP_BOARDS
+              value: {{ join "," $io.boards | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if and $plankaCtrlTok (not (hasKey $mergedEnv "CONTROL_API_TOKEN_FILE")) }}
+            - name: CONTROL_API_TOKEN_FILE
+              value: /etc/mcp/control-api/token
+            {{- end }}
+            {{- range $k, $v := $mergedEnv }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            {{- range $s.platformSecrets }}
+            - name: {{ .env }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-platform
+                  key: {{ .env }}
+            {{- end }}
+          volumeMounts:
+            - name: tenant-creds
+              mountPath: {{ $.Values.mcp.credentialsMountPath }}
+              readOnly: true
+            {{- if $verify }}
+            - name: gateway-public-key
+              mountPath: /etc/mcp/gateway
+              readOnly: true
+            {{- end }}
+            {{- if $s.tenantPolicy }}
+            - name: tenant-policy
+              mountPath: {{ $.Values.mcp.tenantPolicyMountPath }}
+              readOnly: true
+            {{- end }}
+            {{- if $plankaCtrlTok }}
+            - name: control-api-token
+              mountPath: /etc/mcp/control-api
+              readOnly: true
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml ($s.resources | default $d.resources) | nindent 12 }}
+      volumes:
+        - name: tenant-creds
+          {{- if $tenants }}
+          projected:
+            sources:
+              {{- range $slug := $tenants }}
+              {{- range $c := include "axle-hub.mcpTenantCreds" (dict "root" $ "name" $name "server" $s "manifest" $m "slug" $slug) | fromJsonArray }}
+              - secret:
+                  name: {{ include "axle-hub.mcpCredSecretName" (dict "server" $name "slug" $slug "key" $c.key) }}
+                  optional: true
+              {{- end }}
+              {{- end }}
+          {{- else }}
+          # Kubernetes normalizes an empty projected.sources list to null,
+          # causing perpetual GitOps drift. No credentials need projecting.
+          emptyDir: {}
+          {{- end }}
+        {{- if eq $verify "secret" }}
+        - name: gateway-public-key
+          secret:
+            secretName: {{ $g.signing.publicKeySecretName }}
+            items:
+              - key: public.pem
+                path: public.pem
+        {{- else if $verify }}
+        - name: gateway-public-key
+          configMap:
+            name: {{ $g.name }}-public-key
+        {{- end }}
+        {{- if $s.tenantPolicy }}
+        - name: tenant-policy
+          configMap:
+            name: {{ $full }}-tenant-policy
+        {{- end }}
+        {{- if and (eq $name "planka") ($.Values.controlApi.mcpPlanka | default dict).enabled }}
+        - name: control-api-token
+          secret:
+            secretName: {{ required "controlApi.mcpPlanka.tokenSecret required when enabled" $.Values.controlApi.mcpPlanka.tokenSecret }}
+            items:
+              - key: token
+                path: token
+        {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: mcp-server
+    axle.dev/mcp-server: {{ $name }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- toYaml $labels | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $port }}
+      targetPort: http
+      protocol: TCP
+---
+# Ingress to this MCP server: governed gateway pods only (in addition to the
+# namespace-wide axle-ingress-mcp-servers rule of axle-platform, which selects
+# axle.dev/component=mcp-server). Spokes never reach it directly.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" $ }}-ingress-{{ $full }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: mcp-server
+    axle.dev/mcp-server: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $g.podLabels | nindent 14 }}
+      ports:
+        - port: {{ $port }}
+          protocol: TCP
+    {{- if eq $name "gdrive" }}
+    # Sign relays the signed tenant identity for allowlisted binary PDF transfer.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-sign
+      ports:
+        - port: {{ $port }}
+          protocol: TCP
+    {{- end }}
+{{- end }}
+{{- end }}

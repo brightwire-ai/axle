@@ -1,0 +1,22 @@
+node_modules/
+.terraform/
+*.tfstate*
+*.tfvars
+!*.example.tfvars
+dist/
+build/
+# OpenClaw plugins are consumed as built dist/ (no build step in this repo); ship them.
+!plugins/*/dist/
+.DS_Store
+*.log
+.env
+.env.*
+!.env.example
+# terraform local-only files
+backend.hcl
+*.tfplan
+terraform/gcp/modules/**/.terraform.lock.hcl
+__pycache__/
+.pytest_cache/
+.tools/
+.ruff_cache/

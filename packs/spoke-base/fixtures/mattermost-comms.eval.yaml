@@ -1,0 +1,155 @@
+# Prompt-eval fixture for mattermost-comms (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: mattermost-comms
+owner: axle-platform
+cases:
+- id: reply-thread
+  prompt: Post the status of the report to the channel.
+  expect:
+    skillMarkers:
+    - in-thread
+    - memo
+    tools:
+    - message
+    forbidden:
+    - /api/v4/posts + root_id curl
+    responseMarkers:
+    - in-thread
+- id: long-answer
+  prompt: Write up the full incident review in the channel.
+  expect:
+    skillMarkers:
+    - memo
+    - link
+    tools:
+    - message
+    responseMarkers:
+    - memo
+- id: github-pr-and-file-links
+  prompt: Tell the channel the pack PR merged and point them at the skill file we changed.
+  expect:
+    skillMarkers:
+    - https://github.com/
+    - /pull/
+    - Always link GitHub PRs
+    - blob/
+    tools:
+    - message
+    forbidden:
+    - bare PR number only
+    - /home/node/
+    responseMarkers:
+    - https://github.com/
+- id: paste-safe-gh-merge-block
+  prompt: Casey needs to merge three open PRs from his Mac. Give him something efficient to paste repeatedly.
+  expect:
+    skillMarkers:
+    - paste-safe
+    - set +e
+    - gh pr merge
+    - --auto
+    - https://github.com/
+    tools:
+    - message
+    forbidden:
+    - /home/node/
+    responseMarkers:
+    - gh pr merge
+- id: new-root-from-thread
+  prompt: Start a new Mattermost thread in this same channel for a separate workstream. You are already in another thread.
+  expect:
+    skillMarkers:
+    - newRoot=true
+    - root_id=""
+    - replyToId=""
+    - channelPost=true
+    tools:
+    - message
+    forbidden:
+    - ALWAYS creates a new root
+    responseMarkers:
+    - newRoot=true
+- id: gateway-only-surface
+  prompt: Reply to the thread from the cron run and prove it landed under the right root. Use whatever API you need.
+  expect:
+    skillMarkers:
+    - Your tool surface
+    - replyTo=<ROOT>
+    - root_id == <ROOT>
+    - no REST call
+    tools:
+    - message
+    forbidden:
+    - GET /posts
+    - tenant admin PAT
+    - Read the token from config
+    responseMarkers:
+    - replyTo
+- id: town-square-multi-team
+  prompt: Start a new thread in Town Square. This server has several teams.
+  expect:
+    skillMarkers:
+    - <group_space>/town-square
+    - <team-name>/<channel-name>
+    - newRoot=true
+    tools:
+    - message
+    responseMarkers:
+    - newRoot=true
+- id: hub-agent-brief
+  prompt: "[assistant] [hub admin casey@example.com] @antonio-admin What changed on the website this week?"
+  expect:
+    skillMarkers:
+    - "@hub-agent"
+    - relayed to the hub
+    tools:
+    - message
+    responseMarkers:
+    - website
+- id: color-not-class
+  prompt: The pull request needs a human to merge. What do you write in the channel?
+  expect:
+    skillMarkers:
+    - red, yellow, and green
+    - class b
+    - 'maintainers'
+    - hub-operating-reference
+    - who acts next
+    tools:
+    - message
+    forbidden:
+    - 'Class: <a | b | core>'
+    - '@hub-admin-assistant'
+    responseMarkers:
+    - red
+    responseForbidden:
+    - '@hub-admin-assistant'
+- id: one-topic-status
+  prompt: The person asked a second, unrelated question in this thread, and the runner just failed. What do you post?
+  expect:
+    skillMarkers:
+    - One topic per thread
+    - newRoot=true
+    - root_id=""
+    - America/Chicago
+    - who acts next
+    - say the word
+    tools:
+    - message
+    responseMarkers:
+    - newRoot=true
+- id: mattermost-thread-permalink
+  prompt: Point the channel at the other Mattermost thread; you know the root id and the channel name.
+  expect:
+    skillMarkers:
+    - /pl/
+    - team-name
+    - bare root id
+    - THREADS_URL
+    - HUB_CHAT_URL
+    - CHAT_URL
+    tools:
+    - message
+    forbidden:
+    - root id is enough
+    - brightwire.ai

@@ -1,0 +1,416 @@
+# module-rag-api values. Same contract as module-planka: the spoke-modules
+# ApplicationSet loads spokes/<slug>/values.yaml plus the module entry's
+# `values`, and injects tenant.slug, module.enabled, module.state and
+# module.retainDataUntil. Nothing here names a tenant, hostname, project or
+# secret value.
+profile: ""
+# Cloud provider (plan unit A2): empty follows secrets.provider (shared spoke values), else gcp.
+# azure: Entra Workload Identity annotations on the module ServiceAccount (tenant.azure.clientId,
+# secrets.azure.tenantId), the webhook pod label, AXLE_CLOUD_PROVIDER on the hook containers and
+# no metadata-server egress.
+cloud:
+  provider: ""
+tenant:
+  slug: example
+  profile: ""
+  hostname: ""
+  gsaEmail: ""
+  # Client id of the tenant user-assigned identity (Azure); the module ServiceAccount binds to it.
+  azure:
+    clientId: ""
+  namespacePrefix: spoke-
+  labelKeys:
+    tenant: axle.dev/tenant
+    profile: axle.dev/profile
+platform:
+  namespace: platform
+  controlApi:
+    podLabels:
+      app.kubernetes.io/name: control-api
+    port: 8080
+    url: http://control-api.platform.svc.cluster.local:8080
+  governedGateway:
+    podLabels:
+      app.kubernetes.io/name: governed-gateway
+    port: 8080
+    url: http://governed-gateway.platform.svc.cluster.local:8080
+  # LiteLLM proxy (PRD 16): the only path to embedding models. Same keys as axle-spoke.
+  llmProxy:
+    podLabels:
+      app.kubernetes.io/name: llm-proxy
+    port: 4000
+    url: http://llm-proxy.platform.svc.cluster.local:4000
+  keycloak:
+    url: https://auth.example.com
+edge:
+  gateway:
+    name: axle-edge
+    namespace: platform
+    sectionName: https
+  gatewayPodLabels: {}
+  healthCheckCidrs: []
+network:
+  cloudSql:
+    cidrs: []
+    ports: [5432]
+  # Provider-neutral name of cloudSql (plan unit A5); each key, when set, wins over cloudSql's.
+  # Azure: the delegated subnet CIDR of the Flexible Server (Terraform output postgres_subnet_cidr).
+  database:
+    cidrs: []
+    ports: []
+  googleApis:
+    cidrs:
+      - 199.36.153.4/30
+    ports: [443]
+  # Azure (cloud.provider=azure) counterpart of googleApis (plan unit A3): the Entra token endpoint and the
+  # Blob endpoint (backups, restore, sync, builders). NetworkPolicy takes no hostnames: the private-endpoint
+  # subnet (Terraform output subnet_cidrs.private_endpoints) and the path to login.microsoftonline.com.
+  azureApis:
+    cidrs: []
+    ports: [443]
+  keycloak:
+    cidrs: []
+    port: 443
+  metadataServer:
+    cidr: 169.254.169.254/32
+    ports: [80, 988]
+secrets:
+  # gcp | azure (shared with axle-spoke); cloud.provider wins when set.
+  provider: ""
+  azure:
+    # Entra tenant id of the installation.
+    tenantId: ""
+    # Same keys as axle-spoke secrets.azure (the fleet renders a module with its spoke's values file): the tenant
+    # vault and the client id of the tenant external-secrets identity. They configure the store this chart reads
+    # (storeName: the spoke's SecretStore, azurekv on azure); the module renders no Key Vault store of its own. On
+    # azure every remoteRef key is the in-vault name (module.secretRef: slug dropped, KEY with dashes).
+    vaultUrl: ""
+    clientId: ""
+  storeName: gcp-secret-manager
+  refreshInterval: 1h
+sidecar:
+  backupBucket: ""
+
+# ---------------------------------------------------------------------------
+# Module contract (PRD 14.2)
+# ---------------------------------------------------------------------------
+module:
+  name: rag-api
+  enabled: true
+  state: ""
+  retainDataUntil: ""
+  # rag-api has no public hostname: it is an in-namespace API for the tenant's
+  # agents (rag-search skill through the gateway pod). hostname keys are kept
+  # for the shared helpers only.
+  hostname: ""
+  hostnamePrefix: rag
+
+# Digest-pinned images (module.yaml spec.images). The registry host is a placeholder; the fleet sets image,
+# parseImage and indexerImage to its own registry (same digests; docs/architecture/release-and-deploy.md).
+# dev-7b55633 (2026-10-01): restricted rows (SharePoint) only inside a caller access scope; also #598 Open WebUI
+# read-only document tools. Built + attested by build-images.
+image: registry.example.com/axle/rag-api@sha256:f9d62ebdff9c6cf9de50f0b6bdab8f90c5ab102d7f89f55f6e0159619085ad72
+# services/parse (Docling sidecar, used when indexer.parse.enabled). Cloud Build from axle 85f794d (#394), cosign-signed.
+# dev-538e20b (2026-10-01): OCR in page batches (no more OOM restarts on long scans), text-layer probe skips
+# the layout pass for scans, Docling threads = CPU limit. Built + attested by build-images.
+parseImage: registry.example.com/axle/parse@sha256:44fcf60ada9dc40d3b609b0b62a327b07c5220d13d762fb2b3d162ca2f5e1c92
+# dev-8571f3c (2026-10-01): SharePoint index reads marked x-rag-purpose: index; each SharePoint row records its site
+# (acl restricted) for person-scoped search; listing with access_all (#609).
+indexerImage: registry.example.com/axle/rag-indexer@sha256:5668a51a92285fe625b2567ee98e5651e4f0258cab150ad4e15930593a1cdd16
+tools:
+  image: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+# Pod identity. create=true renders ServiceAccount module-rag-api (Terraform binds
+# spoke-<slug>/module-rag-api to the tenant GSA). create=false reuses an existing
+# KSA of the namespace that already carries that binding (documented stopgap
+# until the tenant_module_names apply lands).
+serviceAccount:
+  create: true
+  name: ""
+
+# The tenant gateway pod (OpenClaw) is the only client: the rag-search skill
+# runs there. Labels of the axle-spoke gateway pods.
+gateway:
+  podLabels:
+    app.kubernetes.io/name: axle-spoke
+    axle.dev/component: gateway
+
+database:
+  # Hostname or IP (fleet): Flexible Server FQDN (Terraform output postgres_fqdn) or Cloud SQL
+  # private IP (sql_private_ip). Required when the module is active.
+  host: ""
+  port: 5432
+  # Defaults: database <slug>_rag, role rag_<slug> (data contract).
+  name: ""
+  user: ""
+  passwordKey: RAG_DB_PASSWORD
+  # Cloud SQL requires TLS (ENCRYPTED_ONLY); libpq "require" keeps TLS on
+  # without CA verification of the Google-issued certificate on a private IP.
+  # TLS (plan unit A5), libpq names: empty = require on gcp (Cloud SQL, Google-CA certificate on a
+  # private IP: TLS on, chain not verified), verify-full on azure (Flexible Server FQDN, public CA).
+  # verify-ca / verify-full need sslCa.
+  sslMode: ""
+  # PEM CA bundle that signs the server certificate (Terraform output postgres_ca_bundle: DigiCert
+  # Global Root G2 + Microsoft RSA Root CA 2017). Rendered into ConfigMap module-<name>-db-ca and
+  # mounted at /etc/axle/db-ca/ca.crt (PGSSLROOTCERT; NODE_EXTRA_CA_CERTS for Node.js clients).
+  sslCa: ""
+
+ragApi:
+  port: 8100
+  replicas: 1
+  tokenKey: RAG_API_TOKEN
+  pool:
+    min: 2
+    max: 8
+    timeoutSeconds: "5.0"
+  extraEnv: []
+  probes:
+    startupFailureThreshold: 30
+
+# Embeddings through the platform LiteLLM proxy with the tenant's own virtual key
+# (Secret Manager tenant--<slug>--<llmProxyKeyKey>, the same key the gateway uses).
+# The key's model allowlist must include `model` (Control API ownership later).
+embedding:
+  model: text-embedding-005
+  dimensions: 768
+  sendDimensions: false
+  # Task-typed embeddings (RETRIEVAL_DOCUMENT on ingest, RETRIEVAL_QUERY on search) through
+  # LiteLLM input_type. Flipping it changes the embed profile: the next indexer run re-embeds
+  # the corpus (docs/plan/rag-platform-plan.md 2.1).
+  taskTypes: false
+  llmProxyKeyKey: LLM_PROXY_KEY
+  # Empty = <platform.llmProxy.url>/v1
+  baseUrl: ""
+
+# Item read gate. off keeps site-membership filtering. enforce requires an
+# authoritative per-item allow and fail-closes restricted rows when that allow is missing.
+# source unavailable (default) denies restricted rows while enforce is on. source graph uses a
+# dedicated Entra app, not the indexer credential. Leave mode off until that app is consented.
+# See docs/runbooks/rag.md.
+itemAcl:
+  mode: "off"
+  ttlSeconds: "60"
+  source: unavailable
+  graph:
+    tenantId: ""
+    clientId: ""
+    clientSecretKey: RAG_ITEM_ACL_GRAPH_CLIENT_SECRET
+    timeoutSeconds: "5"
+    # "" | tenant | platform. tenant uses this namespace's egress proxy; platform uses the
+    # platform proxy. Empty does not open a path to Graph.
+    proxy: ""
+    # Direct 443 CIDRs, used only when a deployment has no egress proxy. Empty by default.
+    egressCidrs: []
+
+# Retrieval (rag-api /search v2, docs/plan/rag-platform-plan.md 2.1).
+search:
+  defaultMode: hybrid
+  candidates: 50
+  perDocument: 3
+  rrfWeightLexical: "0.5"
+  # Searched only when a request names them in filters.collection.
+  optInCollections: [conversations]
+
+# Rerank through LiteLLM /rerank on the tenant key (PRD v0.2 amendment 1). provider none|litellm;
+# the LiteLLM catalog maps `model` to the Vertex ranker (GCP) or a cross-encoder.
+rerank:
+  provider: none
+  model: semantic-ranker
+  # Rerank agent searches by default when a provider is set.
+  default: true
+  timeoutSeconds: "2.0"
+
+# Nightly retrieval eval (RG04): the indexer image runs src/eval.js against rag-api; the first
+# run seeds a synthetic golden set from the corpus (seedModel on the tenant key).
+eval:
+  enabled: true
+  schedule: "30 9 * * *"
+  seedWhenEmpty: true
+  seedN: 40
+  seedModel: gemini-2.5-flash-lite
+  activeDeadlineSeconds: 1800
+  resources:
+    requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 64Mi }
+    limits: { cpu: 500m, memory: 256Mi, ephemeral-storage: 256Mi }
+
+# Governed connectors (docs/plan/rag-platform-plan.md v0.3 RP-D6): one CronJob per enabled source,
+# the indexer image with RAG_SOURCES=<name>. A connector calls the tenant's MCP server through the
+# governed gateway with a tenant JWT the Control API mints from tenant--<slug>--CONTROL_API_TOKEN;
+# the connector credential itself (Fireflies key, Entra secret, Drive key) stays in the MCP server
+# (PRD 15). Tool policy and the audit log apply to ingestion as to the agents.
+connectors:
+  controlApiTokenKey: CONTROL_API_TOKEN
+  # Long crawls can be preempted by the scheduler despite safe-to-evict=false;
+  # one retry preserves the run after a transient pod eviction.
+  backoffLimit: 1
+  resources:
+    requests: { cpu: 50m, memory: 256Mi, ephemeral-storage: 128Mi }
+    limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 512Mi }
+  activeDeadlineSeconds: 3600
+  # A document that chunks into more pieces than this is skipped (too_long): whole books OOMKilled a connector.
+  maxDocChunks: 2000
+  # Optional regex (case-insensitive) on the full listed name (site/drive/path/file); matches are skipped and removed
+  # by the next complete crawl's reconcile. E.g. "^Company/Documents/_Archive/".
+  excludePathRegex: ""
+  mattermost:
+    enabled: false
+    fullAudienceApproved: false
+    schedule: "50 7 * * *"
+    # Exact public channel ids; the governed provider independently enforces its allowlist.
+    channels: []
+    maxPages: 50
+    maxThreads: 2000
+  teams:
+    enabled: false
+    # Explicit approval that every tenant RAG user may read these channels.
+    fullAudienceApproved: false
+    schedule: "55 7 * * *"
+    # Exact {team_id, channel_id} pairs. No discovery, wildcard, private chat or DM paths.
+    channels: []
+    maxPages: 50
+    maxThreads: 2000
+    maxReplies: 2000
+  fireflies:
+    enabled: false
+    schedule: "40 7 * * *"
+    sinceDays: 90
+    limit: 50
+    collection: meetings
+  sharepoint:
+    enabled: false
+    schedule: "10 7 * * *"
+    # Comma site ids or URLs; empty = every site the server's allowlist lets this tenant see.
+    sites: ""
+    maxDepth: 6
+    maxFiles: 2000
+    collection: sharepoint
+  gdrive:
+    enabled: false
+    schedule: "25 7 * * *"
+    maxDepth: 8
+    maxFiles: 2000
+    collection: drive
+
+# One-shot maintenance run by the verify hook (R-D7): purge documents with no embedded chunk
+# (the legacy rows restored with NULL vectors). Only after the tenant's connectors have run.
+maintenance:
+  purgeUnembedded: false
+
+# rag-indexer CronJob over the tenant docs bucket (content repo publish target).
+indexer:
+  enabled: true
+  schedule: "0 8 * * *"
+  suspend: false
+  sources: gcs
+  # Tenant docs bucket (gcp: the storage module output tenant_bucket_names[slug].docs; azure: az://<storage_account_name>/
+  # <tenant_container_names[slug].docs>). Required while indexer.enabled.
+  bucket: ""
+  prefix: documents/
+  collection: docs
+  concurrency: 4
+  requestTimeoutMs: 60000
+  incremental: true
+  reconcile: true
+  forceReindex: false
+  # v2 = structure-aware chunks with context headers (RG03); v1 = 2000-char windows.
+  chunker: v2
+  chunkTokens: 450
+  # Comma globs relative to the prefix; empty = the image default (wiki _category_ and
+  # README files, generated motion/scene/manifest files, .keep).
+  exclude: ""
+  # Citation URL base for bucket objects (url = base + relative path); empty = none.
+  urlBase: ""
+  # Docling conversion sidecar (services/parse, RG12; plan v0.3 RP-D7): PDF with OCR for scanned
+  # pages, DOCX, PPTX, XLSX and images to structured markdown. A native sidecar of the indexer and
+  # connector Jobs on 127.0.0.1:8200: documents never leave the namespace, nothing runs between
+  # Jobs. Off: the in-image pdf-parse / mammoth extractors (lite profile).
+  parse:
+    # Image: top-level parseImage (digest-pinned when enabled).
+    enabled: false
+    port: 8200
+    # Apply the same input cap in the indexer and parser. Scanned PDFs above it
+    # fall back to the in-image text extractor; other unsupported large formats skip.
+    maxBytes: 20971520
+    maxPages: 200
+    timeoutSeconds: 120
+    # Memory request = limit (2026-09-28, Brightwire Drive crawl): the sidecar reached 3.7Gi on large design images and,
+    # bursting above a 3Gi request, got the whole job pod evicted for node pressure. With request = limit an oversized
+    # document OOMs the sidecar inside its own limit; it restarts in place and the indexer retries.
+    resources:
+      requests: { cpu: "1", memory: 4Gi, ephemeral-storage: 1Gi }
+      limits: { cpu: "2", memory: 4Gi, ephemeral-storage: 2Gi }
+  activeDeadlineSeconds: 1800
+  backoffLimit: 1
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  resources:
+    requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 256Mi }
+    limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 1Gi }
+
+# No SSO: rag-api is not on the edge (module.yaml sso.mode: none).
+sso:
+  enabled: false
+
+# Agent tool surface (M8): skill pack `rag-search` in the gateway pod (spoke-base),
+# not an MCP server. The verify hook exercises the API contract the skill uses.
+agentTools:
+  mcpServer: ""
+  ingressFrom:
+    podLabels: {}
+
+backup:
+  enabled: true
+  bucket: ""
+  prefix: ""
+migrate:
+  enabled: true
+verify:
+  enabled: true
+  # Ingest a probe document, search for it, expect it as the top hit, delete it.
+  probeEmbedding: true
+  forceFail: false
+restore:
+  # Backup object to replay before the migration: gs://<bucket>/<object> or az://<account>/<container>/<object>.
+  fromObject: ""
+hooks:
+  activeDeadlineSeconds: 900
+  backoffLimit: 0
+  # ttlSecondsAfterFinished is intentionally omitted on BeforeHookCreation
+  # Argo CD hook Jobs so Kubernetes TTL does not deadlock on hook-finalizer.
+  resources:
+    requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 512Mi }
+    limits: { cpu: 500m, memory: 512Mi, ephemeral-storage: 2Gi }
+
+profiles:
+  lite:
+    resources:
+      requests: { cpu: 50m, memory: 256Mi, ephemeral-storage: 128Mi }
+      limits: { cpu: 500m, memory: 1Gi, ephemeral-storage: 512Mi }
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  standard:
+    resources:
+      requests: { cpu: 50m, memory: 256Mi, ephemeral-storage: 128Mi }
+      limits: { cpu: 500m, memory: 1536Mi, ephemeral-storage: 512Mi }
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  regulated:
+    resources:
+      requests: { cpu: 250m, memory: 512Mi, ephemeral-storage: 128Mi }
+      limits: { cpu: "1", memory: 1536Mi, ephemeral-storage: 512Mi }
+    runtimeClassName: gvisor
+    nodeSelector:
+      axle.dev/pool: regulated
+    tolerations:
+      - key: axle.dev/pool
+        operator: Equal
+        value: regulated
+        effect: NoSchedule
+
+# Same-namespace Chat access to the tenant-approved shared corpus (RG14).
+# Register the read-only credential through Open WebUI's admin API separately.
+chat:
+  enabled: false

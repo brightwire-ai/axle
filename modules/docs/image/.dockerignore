@@ -1,0 +1,6 @@
+site/node_modules
+site/docs
+site/.docusaurus
+site/build
+README.md
+cloudbuild.yaml

@@ -1,0 +1,14 @@
+title: Sample
+tagline: A kit smoke test
+nav:
+  - { label: Home, href: / }
+  - { label: About, href: /about/ }
+  - { label: Blog, href: /blog/ }
+  - { label: Newsletter, href: /newsletter/ }
+footer:
+  columns:
+    - heading: Site
+      links: [{ label: About, href: /about/ }, { label: RSS, href: /rss.xml }]
+blog: { title: Blog, description: Notes, pageSize: 1 }
+newsletter: { title: Newsletter, fromName: Sample Team }
+sitemap: { exclude: [/landing/] }

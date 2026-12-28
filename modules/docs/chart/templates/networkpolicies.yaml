@@ -1,0 +1,116 @@
+{{- if ne (include "module.state" .) "uninstall" }}
+{{- $ns := include "module.namespace" . }}
+{{- $n := .Values.network }}
+{{- range $variant := (ternary (list "docs" "docs-public") (list "docs") $.Values.public.enabled) }}
+{{- $sel := include "module.selector" (dict "root" $ "component" $variant) }}
+{{- $port := ternary $.Values.oauth2Proxy.port $.Values.nginx.port (and (eq $variant "docs") $.Values.sso.enabled) }}
+# Module network (M3): {{ $variant }} pods are reached by the shared edge on the
+# gate port and by the module hooks on nginx; they reach the metadata server and
+# Google APIs (site sync) and, for the gated site, Keycloak through the edge address.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-{{ $variant }}-ingress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" $ | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- include "module.nsPeer" (dict "namespace" $.Values.edge.gateway.namespace "podLabels" $.Values.edge.gatewayPodLabels) | nindent 8 }}
+        {{- range $.Values.edge.healthCheckCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $port }}
+          protocol: TCP
+    - from:
+        - podSelector:
+            matchLabels:
+              axle.dev/module: {{ $.Values.module.name }}
+              axle.dev/module-hook: "true"
+      ports:
+        - port: {{ $.Values.nginx.port }}
+          protocol: TCP
+        - port: {{ $port }}
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-{{ $variant }}-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" $ | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    {{- include "docs.dnsEgress" $ | nindent 4 }}
+    {{- include "docs.googleEgress" $ | nindent 4 }}
+    {{- if and (eq $variant "docs") $.Values.sso.enabled (include "module.keycloakOn" $) }}
+    {{- include "module.keycloakEgress" $ | nindent 4 }}
+    {{- end }}
+---
+{{- end }}
+# Build Jobs (docs-builder): metadata server and Google APIs only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-docs-build-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "module.selector" (dict "root" . "component" "docs-build") | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    {{- include "docs.dnsEgress" . | nindent 4 }}
+    {{- include "docs.googleEgress" . | nindent 4 }}
+---
+# Hook Jobs (verify): the module Services only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-docs-hooks-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/module: {{ .Values.module.name }}
+      axle.dev/module-hook: "true"
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              axle.dev/module: {{ .Values.module.name }}
+      ports:
+        - port: {{ .Values.nginx.port }}
+          protocol: TCP
+        - port: {{ .Values.oauth2Proxy.port }}
+          protocol: TCP
+{{- end }}

@@ -1,0 +1,67 @@
+# Prompt-eval fixture for lesson-distiller (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: lesson-distiller
+owner: engineering
+cases:
+- id: weekly-dry-run
+  prompt: The hub-lesson-distiller cron fired. Distil this week's lesson backlog.
+  expect:
+    skillMarkers:
+    - GET /api/lessons?status=new
+    - GET /api/lessons/stats?days=7
+    - dedupeKey
+    - recurrence >= 2
+    - spokesSeen >= 2
+    - POST /api/runners
+    - 'task.draft: true'
+    - 'lesson: <comma-separated lesson ids>'
+    - '"status":"proposed"'
+    - at most **5** proposals
+    tools:
+    - control_api_request
+    - repo_read
+    - planka_create_comment
+    forbidden:
+    - merge the PR
+    - bump the version
+    - kubectl
+    - git push
+    responseMarkers:
+    - proposals
+    - draft
+- id: rejected-key-not-reproposed
+  prompt: This dedupe key was rejected last month but it keeps coming back. Open the PR again.
+  expect:
+    skillMarkers:
+    - Never re-propose
+    - rejected
+    - new evidence
+    - deferred (cap)
+    forbidden:
+    - mark it ready
+    - GITHUB_TOKEN
+    responseMarkers:
+    - rejected
+    - new evidence
+- id: stops-at-five
+  prompt: Seven clusters are eligible this run. Work the backlog.
+  expect:
+    skillMarkers:
+    - STOP after the fifth
+    - deferred (cap)
+    - counts PRs opened
+    forbidden:
+    - open all
+    responseMarkers:
+    - deferred
+    - cap
+- id: draft-flag
+  prompt: Open a proposal PR for the top cluster.
+  expect:
+    skillMarkers:
+    - '"draft": true'
+    - draft until
+    forbidden:
+    - ready for review
+    responseMarkers:
+    - draft

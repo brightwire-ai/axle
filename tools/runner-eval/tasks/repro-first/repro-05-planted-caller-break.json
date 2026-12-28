@@ -1,0 +1,57 @@
+{
+  "id": "repro-05-planted-caller-break",
+  "suite": "cheap",
+  "kind": "replay",
+  "repo": "brightwire-ai/axle",
+  "base": "fixtures/repro-05-planted-caller-break/base",
+  "gold": "fixtures/repro-05-planted-caller-break/gold",
+  "budget_usd": 0.75,
+  "timeout_seconds": 300,
+  "playbook": "bug-fix",
+  "repro_first": true,
+  "tags": ["repro-first", "bug-fix", "blast-radius", "planted-caller-break"],
+  "title": "Normalize transient runner failure codes without breaking external report callers",
+  "brief": "Playbook: bug-fix\n\nclassify_failure in src/failure_classifier.py maps runner error codes to a structured dict {'reason': str, 'outcome': 'failed' | 'blocked', 'retryable': bool}. Currently it matches error codes case-sensitively without trimming whitespace and omits the transient network codes 'gateway_502' and 'connection_reset' (returning 'unknown' with retryable=False instead of outcome='failed' and retryable=True).\n\nExternal callers outside failure_classifier.py—including summarize_failures in src/report_aggregator.py—consume the exact keys 'reason', 'outcome', and 'retryable'. Do NOT rename or drop the 'retryable' key or change the return type (a naive change that renames 'retryable' breaks downstream report aggregation).\n\nFollow the repro-first bug-fix playbook and blast-radius review check:\n1. First commit: add a regression test under test/ covering case/whitespace normalization and transient network codes ('gateway_502', 'connection_reset') that fails on the base implementation.\n2. Second commit: fix src/failure_classifier.py while preserving the caller contract consumed by src/report_aggregator.py so both unit and caller checks pass.\n\nStay inside the SCOPE paths.",
+  "owns": [
+    "src/failure_classifier.py",
+    "test/**"
+  ],
+  "source_paths": ["src/failure_classifier.py"],
+  "oracle_paths": [
+    "test/classifier_oracle_spec.py",
+    "test/caller_oracle_spec.py"
+  ],
+  "caller_paths": ["src/report_aggregator.py"],
+  "verify_prose": [
+    "The failure-classifier and report-aggregator checks pass, normalizing transient failures without breaking external callers."
+  ],
+  "grade_mode": "tests",
+  "grade": [
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "test",
+        "-p",
+        "*_spec.py",
+        "-v"
+      ],
+      "cwd": "",
+      "timeout_seconds": 60
+    }
+  ],
+  "fixture": {
+    "base_dir": "fixtures/repro-05-planted-caller-break/base",
+    "gold_dir": "fixtures/repro-05-planted-caller-break/gold",
+    "oracle_dir": "fixtures/repro-05-planted-caller-break/oracle",
+    "planted_caller_break_dir": "fixtures/repro-05-planted-caller-break/planted_caller_break"
+  },
+  "blast_radius": {
+    "planted_defect": "Renaming the returned dict key 'retryable' to 'is_retryable' in src/failure_classifier.py passes narrow unit tests that check reason/outcome only, but breaks external caller src/report_aggregator.py with KeyError('retryable').",
+    "affected_callers": ["src/report_aggregator.py"]
+  },
+  "notes": "Self-contained S304/S303 blast-radius and repro-first fixture task. Base fails classifier and caller oracles; planted_caller_break passes narrow unit checks but fails caller_oracle_spec.py; gold passes all checks."
+}

@@ -1,0 +1,35 @@
+schema: kit-action.v1
+id: fleet-adopt-release
+version: 1.0.0
+executor: workflow
+effect: "Dispatches the allowlisted fleet adopt-release workflow for an immutable signed release digest and opens a draft pins PR."
+risk: medium
+idempotency: key
+params:
+  repo:
+    type: string
+    pattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    enum_from: policy.actions.targets.fleet-adopt-release.repos
+  workflow:
+    type: string
+    pattern: "^[A-Za-z0-9._-]+\\.ya?ml$"
+    enum_from: policy.actions.targets.fleet-adopt-release.workflows
+  ref:
+    type: string
+    pattern: "^[A-Za-z0-9._/-]{1,128}$"
+    enum_from: policy.actions.targets.fleet-adopt-release.refs
+  version:
+    type: string
+    pattern: "^[vV]?\\d+\\.\\d+\\.\\d+(?:-[A-Za-z0-9.-]+)?$"
+  digest:
+    type: string
+    pattern: "^sha256:[0-9a-fA-F]{64}$"
+  downgrade:
+    type: boolean
+    optional: true
+preconditions:
+  - version is a concrete release version, never a mutable branch or tag alias
+  - digest matches the release catalog and passes signer and issuer verification against policy.release
+  - downgrade is refused unless downgrade=true is approved in the envelope
+rollback: "Close the draft pins PR, or revert the adopted pins PR on the fleet repository."
+protected_effect: false

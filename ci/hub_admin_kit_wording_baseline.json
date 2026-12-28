@@ -1,0 +1,17 @@
+{
+  "comment": "Installation-word counts in hub-admin skills and routines that predate the hub admin kit (PRD F1). Counts may only go down; a file not listed must have none. Generalize a file and delete its entry.",
+  "files": {
+    "docs/skills/hub-admin/README.md": 5,
+    "docs/skills/hub-admin/axle-announcements/SKILL.md": 1,
+    "docs/skills/hub-admin/dns-changes/SKILL.md": 12,
+    "docs/skills/hub-admin/hub-support-triage/SKILL.md": 2,
+    "docs/skills/hub-admin/hub-tickets/SKILL.md": 3,
+    "docs/skills/hub-admin/mattermost-desk/SKILL.md": 7,
+    "docs/skills/hub-admin/openclaw-version-monitor/SKILL.md": 2,
+    "docs/skills/hub-admin/planka-desk/SKILL.md": 1,
+    "docs/skills/hub-admin/spoke-acceptance/SKILL.md": 2,
+    "docs/skills/hub-admin/terraform-apply/SKILL.md": 9,
+    "docs/skills/hub-admin/work-continuity/SKILL.md": 2,
+    "docs/routines/hub-admin/openclaw-version-monitor.md": 7
+  }
+}

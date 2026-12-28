@@ -1,0 +1,31 @@
+# Default tool policy set (PRD 14.1 risk tiers, PRD 17). Consumed by the hub Application as a values fragment for
+# axle-hub (hubApplication.extraValueFiles): the governed gateway evaluates it server-side for every tools/call.
+# Names are tool names as published by services/mcp/<server>/tools.yaml; `<server>/*` matches every tool of a server.
+# tools.allow stays empty on purpose: a non-empty list is exclusive and would deny every tool not named. The only
+# financial-tier tools are ledger writes (Books); destructive tools share one tier, so that tier stays on approval.
+governedGateway:
+  policySets:
+    default:
+      defaultDecision: deny
+      tiers:
+        read:
+          decision: allow
+        write:
+          decision: allow
+          audit: true
+        destructive:
+          decision: require-approval
+          approvers:
+            - hub-admins
+        financial:
+          decision: allow
+          audit: true
+        identity:
+          decision: require-approval
+          approvers:
+            - hub-admins
+        exec:
+          decision: deny
+      tools:
+        allow: []
+        deny: []

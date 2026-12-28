@@ -1,0 +1,43 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/cloudflare/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: cloudflare
+spec:
+  description: Cloudflare DNS zones and records with the tenant's own scoped API token.
+  port: 8080
+  # Tenant credentials: Secret Manager int--cloudflare--<slug>--<KEY>, mounted only
+  # into this server (never a spoke). API_TOKEN is required; ACCOUNT_ID (account
+  # filter) and ZONE_ID (zone pin: other zones are refused) are optional and each
+  # is its own optional Secret, so a tenant may set only the token.
+  credentials:
+    secretPattern: int--cloudflare--<slug>--<KEY>
+    keys:
+      - CLOUDFLARE_API_TOKEN
+      - CLOUDFLARE_ACCOUNT_ID
+      - CLOUDFLARE_ZONE_ID
+  egress:
+    - description: Cloudflare API v4 (platform internet:443 baseline).
+      hosts:
+        - api.cloudflare.com
+  defaults:
+    rateLimitPerMinute: 60
+  # Legacy tool names kept so migrated personas and toolFilters keep working.
+  tools:
+    - name: cf_status
+      tier: read
+    - name: cf_verify_token
+      tier: read
+    - name: cf_list_zones
+      tier: read
+    - name: cf_list_records
+      tier: read
+    - name: cf_get_record
+      tier: read
+    - name: cf_upsert_record
+      tier: write
+    - name: cf_delete_record
+      tier: destructive

@@ -1,0 +1,128 @@
+{{- /*
+Hub chat archive export (MemPalace plan unit MP19.2, PRD decision D14; runbook
+docs/runbooks/agent-memory.md "Hub chat archive"). A CronJob in chat.namespace
+runs the memory-archive image (services/memory-archive, MP19.1) with
+`memory-archive hub-chat export`: closed hub chat threads from the Mattermost
+database — read-only, the DSN is Secret chat.database.secretName key
+chat.database.key (hub-chat-db MM_CONFIG) through secretKeyRef only, mapped to
+env MM_DSN — redacted and secret-scanned in the image, written to the staging
+prefix gs://<bucket>/<prefix>/<RUNID>/ on the hub's existing backups bucket.
+
+The Job never touches a palace: PRD D14 allows exactly one writer per palace,
+the `mempalace serve` container in the hub gateway pod, and filing the staged
+runs into wing `hub-chat` is that pod's filer container (axle-spoke hub mode,
+the hubChatArchive values there). The Job's identity is the hub gateway KSA
+(Workload Identity hub-gateway@, objectAdmin on the backups bucket), which the
+hub agents app creates; this chart only references it. The CA0b chat-backups
+bucket is deliberately not used: its 365-day retention would pin every staged
+copy for a year, and its GSA holds objectCreator only.
+*/}}
+{{- if .Values.hubChatArchive.enabled }}
+{{- if not .Values.chat.enabled }}
+{{- fail "hubChatArchive needs chat.enabled: the export reads the chat database (Secret chat.database.secretName)" }}
+{{- end }}
+{{- $c := .Values.chat }}
+{{- $a := .Values.hubChatArchive }}
+{{- if eq (.Values.cloud.provider | default "gcp") "azure" }}
+{{- fail "hubChatArchive needs the GCP hub: the staging prefix is a gs:// bucket (memory_archive/storage.py has no az:// output yet)" }}
+{{- end }}
+{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $a.image) }}
+{{- fail "hubChatArchive.image must be pinned by digest (@sha256:...); the export CronJob runs it" }}
+{{- end }}
+{{- if not $a.bucket }}
+{{- fail "hubChatArchive.bucket (the hub backups bucket, not the chat-backups bucket) is required when hubChatArchive.enabled" }}
+{{- end }}
+{{- if not $a.prefix }}
+{{- fail "hubChatArchive.prefix (the staging prefix under the bucket) is required when hubChatArchive.enabled" }}
+{{- end }}
+{{- if not $a.serviceAccountName }}
+{{- fail "hubChatArchive.serviceAccountName (the hub gateway KSA in chat.namespace) is required when hubChatArchive.enabled" }}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: hub-chat-archive-export
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hub-chat-archive
+spec:
+  schedule: {{ $a.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: {{ $a.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "axle-hub.labels" . | nindent 12 }}
+            app.kubernetes.io/component: hub-chat-archive
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $a.serviceAccountName }}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            {{- include "axle-hub.restrictedPodSecurityContext" . | nindent 12 }}
+          containers:
+            - name: export
+              image: {{ $a.image | quote }}
+              imagePullPolicy: IfNotPresent
+              # The image's ENTRYPOINT is tini + memory-archive; the Job only
+              # supplies the subcommand. --out is the staging prefix the hub
+              # gateway pod's filer container reads (axle-spoke hubChatArchive).
+              args:
+                - hub-chat
+                - export
+                - --dsn-env
+                - MM_DSN
+                - --out
+                - {{ printf "gs://%s/%s" $a.bucket $a.prefix | quote }}
+                - --max-threads
+                - {{ $a.maxThreads | quote }}
+                - --agent-users
+                - {{ $a.agentUsers | quote }}
+              securityContext:
+                {{- include "axle-hub.restrictedContainerSecurityContext" . | nindent 16 }}
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: TMPDIR
+                  value: /tmp
+                # The read-only DSN the Mattermost Deployment uses; secretKeyRef
+                # only, and the exporter never echoes it. The exporter forces the
+                # session read-only itself (memory_archive/db.py), so no
+                # PGOPTIONS is needed here.
+                - name: MM_DSN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $c.database.secretName }}
+                      key: {{ $c.database.key }}
+              resources:
+                {{- toYaml $a.resources | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                {{- if $c.database.sslCa }}
+                - name: db-ca
+                  mountPath: /etc/axle/db-ca
+                  readOnly: true
+                {{- end }}
+          volumes:
+            # The exporter stages a whole run locally (redaction, the gitleaks
+            # scan, hashing) before uploading it.
+            - name: tmp
+              emptyDir:
+                sizeLimit: {{ $a.tmpSizeLimit }}
+            {{- if $c.database.sslCa }}
+            - name: db-ca
+              configMap:
+                name: {{ $c.database.caConfigMap }}
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+            {{- end }}
+{{- end }}

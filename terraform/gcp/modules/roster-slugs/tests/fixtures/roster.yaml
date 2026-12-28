@@ -1,0 +1,5 @@
+canary: example-a
+order:
+  - example-a
+  - example-b
+retired: []

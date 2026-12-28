@@ -1,0 +1,96 @@
+# codecentric/keycloakx values for Keycloak on AKS (from axle docs/templates/fleet/bootstrap/values/keycloak-azure.yaml,
+# plan unit A9). The generated block takes postgres_fqdn (database.hostname), dns_zone_name / auth_hostname
+# (KC_HOSTNAME, httpRoute.hostnames) and agc_subnet_cidr (agc) or aks_pod_cidr (ngf) (KC_PROXY_TRUSTED_ADDRESSES); the
+# hub values carry the CA bundle (keycloak.database.sslCa -> ConfigMap keycloak-db-ca) and the TLS certificate.
+# Blocks between axle-generated markers are rendered by tools/fleet/new-fleet.py from the Terraform outputs, the
+# install answers and the release pins, and rewritten on every re-run. Everything outside them is yours. Change a
+# generated value through its input (terraform/azure/envs/_template, install.yaml, adopt-release), or delete the two
+# marker lines to adopt the block (the generator then leaves it alone).
+nameOverride: keycloak          # pod label app.kubernetes.io/name=keycloak (network policy contract)
+fullnameOverride: keycloak      # StatefulSet keycloak, Service keycloak-http (axle-hub keycloak.service.name)
+# small: 1. standard: 2 (Keycloak 26 clusters over the database, jdbc-ping; no extra Service needed).
+# Guardrail: upgrading 26.7.x -> 26.8.x is non-rolling (26.8.0 drops IDENTITY_PROVIDER.ORGANIZATION_ID).
+# updateStrategy: OnDelete prevents Argo CD / Helm from running mixed 26.7.x and 26.8.x pods against
+# the same database. Cutover sequence: back up DB -> scale sts/keycloak to 0 -> sync pin -> scale back
+# to 1/2 -> confirm kc-admin-api scope via realm-bootstrap Job. May be switched back to RollingUpdate
+# once all pods are on 26.8.x.
+replicas: 1
+updateStrategy: OnDelete
+
+image:
+  repository: quay.io/keycloak/keycloak
+  tag: "26.8.4"
+  digest: sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+
+command:
+  - /opt/keycloak/bin/kc.sh
+  - start
+  - --http-port=8080
+
+serviceAccount:
+  create: true
+  name: keycloak
+  automountServiceAccountToken: false
+
+podLabels:
+  axle.dev/component: keycloak
+podSecurityContext:
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  runAsUser: 1000
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+# Serve at the root (/realms/...), health and metrics on the management port 9000 (kept on plain HTTP below).
+http:
+  relativePath: "/"
+proxy:
+  enabled: true
+  mode: xforwarded     # AGC / NGF set X-Forwarded-*; TLS for browsers terminates at the edge
+  http:
+    enabled: true      # 8080 for the edge; 8443 (https) for the in-cluster back-channel
+metrics:
+  enabled: true
+health:
+  enabled: true
+
+# Service keycloak-http: 80 -> 8080 (edge, realm bootstrap, Control API JWKS), 443 -> 8443 (split-horizon clients),
+# 9000 (management).
+service:
+  httpPort: 80
+  httpsPort: 443
+
+# >>> axle-generated: install
+# <<< axle-generated: install
+extraVolumes: |
+  - name: db-ca
+    configMap:
+      name: keycloak-db-ca
+  - name: tls
+    secret:
+      secretName: keycloak-tls
+extraVolumeMounts: |
+  - name: db-ca
+    mountPath: /etc/axle/db-ca
+    readOnly: true
+  - name: tls
+    mountPath: /etc/axle/tls
+    readOnly: true
+
+# Optional, only with Stakater Reloader in the cluster:
+# statefulsetAnnotations:
+#   secret.reloader.stakater.com/reload: keycloak-tls
+
+# small; standard: requests cpu 1, memory 1536Mi, limits cpu 2, memory 2Gi.
+resources:
+  requests:
+    # 14d p95: 9m CPU / 697Mi; 1Gi needs >=154m on Autopilot (1:6.5).
+    cpu: 154m
+    memory: 1Gi
+  limits:
+    cpu: "1"
+    memory: 1536Mi

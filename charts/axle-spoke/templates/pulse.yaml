@@ -1,0 +1,574 @@
+{{- if .Values.pulse.enabled }}
+{{- $ns := include "axle-spoke.namespace" . }}
+{{- $slug := include "axle-spoke.slug" . }}
+{{- $pu := .Values.pulse }}
+{{- if not (has $pu.profile (list "spoke" "hub")) }}
+{{- fail "pulse.profile must be spoke or hub" }}
+{{- end }}
+{{- if and (eq $pu.profile "hub") (not .Values.hub.enabled) }}
+{{- fail "pulse.profile=hub requires hub.enabled=true" }}
+{{- end }}
+{{- include "axle-spoke.requireDigest" (dict "name" "images.pulse" "image" .Values.images.pulse) }}
+{{- $csc := include "axle-spoke.containerSecurityContext" . }}
+{{- $sel := include "axle-spoke.selector" (dict "root" . "component" "pulse") }}
+{{- $identityMode := ternary $pu.identity.mode "" $pu.identity.enabled }}
+{{- if and (ne $identityMode "") (not (has $identityMode (list "metadata" "projected-token"))) }}
+{{- fail (printf "pulse.identity.mode must be metadata or projected-token, got %q" $identityMode) }}
+{{- end }}
+{{- $azure := eq (include "axle-spoke.cloudProvider" .) "azure" }}
+{{/* On azure (plan units A2, A3) no Google identity renders: the Entra token comes from the workload-identity webhook,
+     Pulse reads and writes its az:// buckets through Blob (PULSE_IDENTITY_MODE=workload-identity), and its cloud-API
+     egress is network.azureApis instead of network.googleApis. */}}
+{{- $metadataIdentity := and (eq $identityMode "metadata") (not $azure) }}
+{{- $cloudApis := ternary .Values.network.azureApis .Values.network.googleApis $azure }}
+{{- $lc := $pu.lifecycle | default dict }}
+{{- $preStop := int (default 30 $lc.preStopSeconds) }}
+{{- if hasKey $lc "preStopSeconds" }}{{- $preStop = int $lc.preStopSeconds }}{{- end }}
+{{- $grace := int (default 45 $lc.terminationGracePeriodSeconds) }}
+{{- $minReady := int (default 20 $lc.minReadySeconds) }}
+{{- if hasKey $lc "minReadySeconds" }}{{- $minReady = int $lc.minReadySeconds }}{{- end }}
+{{- if le $grace $preStop }}
+{{- fail (printf "pulse.lifecycle.terminationGracePeriodSeconds (%d) must be greater than pulse.lifecycle.preStopSeconds (%d)" $grace $preStop) }}
+{{- end }}
+{{- $identity := and (eq $identityMode "projected-token") (include "axle-spoke.sidecarIdentityMode" .) }}
+# Pulse console (PRD 22, 22.1). One image, spoke or hub runtime config
+# from the fleet repo, tenant content from the tenant buckets. Talks to the
+# Control API only; no Kubernetes or Secret Manager writes. The pod runs as
+# ServiceAccount/pulse with Workload Identity to the tenant GSA (bucket reads
+# and writes): by default through the GKE metadata server, which the pulse
+# NetworkPolicy below opens for this pod alone (no Kubernetes SA token is
+# mounted); optionally through the sidecar's projected-token STS exchange.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pulse
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: pulse
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+    {{- if $azure }}
+    azure.workload.identity/client-id: {{ required "tenant.azure.pulseClientId is required when cloud.provider=azure" .Values.tenant.azure.pulseClientId | quote }}
+    azure.workload.identity/tenant-id: {{ required "secrets.azure.tenantId is required when cloud.provider=azure" .Values.secrets.azure.tenantId | quote }}
+    {{- else }}
+    {{- with (default .Values.tenant.gsaEmail $pu.identity.gsaEmail) }}
+    iam.gke.io/gcp-service-account: {{ . | quote }}
+    {{- end }}
+    {{- end }}
+automountServiceAccountToken: false
+---
+# Tenant runtime config (PRD 22.1 table: realm, feature flags, service URLs,
+# module list, buckets). The image validates the resulting object against
+# schemas/pulse-config.json at startup and fails closed.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pulse-config
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: pulse
+  annotations:
+    {{- include "axle-spoke.wave" "8" | nindent 4 }}
+    {{- if and (eq $pu.profile "hub") (kindIs "slice" (dig "modules" "" $pu.config)) }}
+    axle.dev/deprecation: "pulse.config.modules list form is deprecated; use a map of module id to boolean or {enabled: bool}"
+    {{- end }}
+data:
+  {{- include "axle-spoke.pulseConfigData" . | nindent 2 }}
+{{- if $identity }}
+---
+# Tenant Google identity credential configuration for the Pulse container
+# (external_account: projected KSA token -> STS -> tenant GSA), rendered from
+# sidecar.identity.* and tenant.gsaEmail. Same shape as sidecar-gcp-credential.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pulse-gcp-credential
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: pulse
+  annotations:
+    {{- include "axle-spoke.wave" "8" | nindent 4 }}
+data:
+  credential-configuration.json: |-
+    {{- $cred := dict
+        "type" "external_account"
+        "audience" (include "axle-spoke.sidecarStsAudience" .)
+        "subject_token_type" "urn:ietf:params:oauth:token-type:jwt"
+        "token_url" "https://sts.googleapis.com/v1/token"
+        "credential_source" (dict "file" "/var/run/secrets/axle/gcp/token" "format" (dict "type" "text")) }}
+    {{- with (default .Values.tenant.gsaEmail $pu.identity.gsaEmail) }}
+    {{- $_ := set $cred "service_account_impersonation_url" (printf "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/%s:generateAccessToken" .) }}
+    {{- end }}
+    {{- $cred | toPrettyJson | nindent 4 }}
+{{- end }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $pu.secrets.secretName }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: pulse
+  annotations:
+    {{- include "axle-spoke.wave" "-6" | nindent 4 }}
+spec:
+  refreshInterval: {{ .Values.secrets.refreshInterval }}
+  secretStoreRef:
+    {{- include "axle-spoke.secretStoreRef" . | nindent 4 }}
+  target:
+    name: {{ $pu.secrets.secretName }}
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    {{- range $name := list $pu.secrets.authSecret $pu.secrets.oidcClientSecret }}
+    - secretKey: {{ $name }}
+      remoteRef:
+        key: {{ include "axle-spoke.secretRef" (dict "root" $ "name" $name) }}
+    {{- end }}
+    - secretKey: {{ $pu.secrets.controlApiToken }}
+      remoteRef:
+        key: {{ include "axle-spoke.secretRef" (dict "root" $ "name" (default $pu.secrets.controlApiToken $pu.secrets.controlApiRemoteKey)) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pulse
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: pulse
+  annotations:
+    {{- include "axle-spoke.wave" "10" | nindent 4 }}
+spec:
+  replicas: {{ $pu.replicas }}
+  revisionHistoryLimit: 3
+  # Graceful rollout (HP18): surge one new pod, never drop below the replica count, and keep the old pod until
+  # the new one has been Ready for minReadySeconds, so the GKE NEG registers it before the old one leaves.
+  minReadySeconds: {{ $minReady }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "axle-spoke.labels" . | nindent 8 }}
+        axle.dev/component: pulse
+        {{- if $azure }}
+        azure.workload.identity/use: "true"
+        {{- end }}
+      annotations:
+        # Over the rendered pulse-config data, so a hostname, profile, module or URL change restarts Pulse
+        # (envFrom is read at container start only).
+        checksum/config: {{ include "axle-spoke.pulseConfigData" . | sha256sum }}
+    spec:
+      serviceAccountName: pulse
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ $grace }}
+      securityContext:
+        {{- include "axle-spoke.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: pulse
+          image: {{ .Values.images.pulse }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $pu.port }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: pulse-config
+            - secretRef:
+                name: {{ $pu.secrets.secretName }}
+          env:
+            - name: PORT
+              value: {{ $pu.port | quote }}
+            - name: HOSTNAME
+              value: "0.0.0.0"
+            - name: HOME
+              value: /tmp
+            - name: TMPDIR
+              value: /tmp
+            {{- if $metadataIdentity }}
+            # Workload Identity: ADC through the GKE metadata server as the
+            # pod's KSA. assume-present skips the library's detection probe.
+            - name: PULSE_IDENTITY_MODE
+              value: metadata
+            - name: METADATA_SERVER_DETECTION
+              value: assume-present
+            {{- else if $identity }}
+            - name: PULSE_IDENTITY_MODE
+              value: credential-file
+            - name: GOOGLE_APPLICATION_CREDENTIALS
+              value: /var/run/secrets/axle/gcp/credential-configuration.json
+            {{- else if $azure }}
+            - name: AXLE_CLOUD_PROVIDER
+              value: azure
+            - name: PULSE_IDENTITY_MODE
+              value: {{ ternary "workload-identity" "none" $pu.identity.enabled }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: {{ $pu.probes.livenessPath }}
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: {{ $pu.probes.readinessPath }}
+              port: http
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: {{ $pu.probes.livenessPath }}
+              port: http
+            periodSeconds: 30
+          {{- if gt $preStop 0 }}
+          # The old pod keeps serving while the load balancer drains it (the endpoint is removed when the pod
+          # starts terminating; SIGTERM reaches Next only after this sleep). `sleep` is coreutils in the
+          # node:*-bookworm-slim runtime image.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "{{ $preStop }}"]
+          {{- end }}
+          securityContext:
+            {{- $csc | nindent 12 }}
+          resources:
+            {{- toYaml $pu.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: next-cache
+              mountPath: /app/.next/cache
+            {{- if $identity }}
+            - name: gcp-identity
+              mountPath: /var/run/secrets/axle/gcp
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: next-cache
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- if $identity }}
+        # Projected token with the pool/provider audience plus the credential
+        # configuration: the only route to the tenant Google identity.
+        - name: gcp-identity
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: {{ include "axle-spoke.sidecarTokenAudience" . | quote }}
+                  expirationSeconds: {{ $pu.identity.tokenExpirationSeconds }}
+              - configMap:
+                  name: pulse-gcp-credential
+                  items:
+                    - key: credential-configuration.json
+                      path: credential-configuration.json
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pulse
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: pulse
+  annotations:
+    {{- include "axle-spoke.wave" "10" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- $sel | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $pu.port }}
+      targetPort: http
+      protocol: TCP
+---
+# Pulse egress: DNS (baseline), the Control API, Google APIs (STS, IAM
+# Credentials, Storage for the tenant buckets; Keycloak discovery goes through
+# the edge address when platform.keycloak.egressCidrs is set) and, in metadata
+# identity mode, the GKE metadata server for this pod only. Ingress: the shared edge.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pulse
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: pulse
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- include "axle-spoke.nsPeer" (dict "namespace" .Values.edge.gateway.namespace "podLabels" .Values.edge.gatewayPodLabels) | nindent 8 }}
+        {{- range .Values.edge.healthCheckCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $pu.port }}
+          protocol: TCP
+  egress:
+    - to:
+        {{- include "axle-spoke.nsPeer" (dict "namespace" .Values.platform.namespace "podLabels" .Values.platform.controlApi.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ .Values.platform.controlApi.port }}
+          protocol: TCP
+    {{- with $cloudApis.cidrs }}
+    {{- if $azure }}
+    # Tenant containers (dashboards, datasets, docs) on Blob and the Entra token endpoint (network.azureApis).
+    {{- else }}
+    # Tenant buckets (dashboards, datasets, docs) and STS/IAM Credentials through Private Google Access.
+    {{- end }}
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $cloudApis.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- if $metadataIdentity }}
+    # GKE metadata server: Workload Identity token for ServiceAccount/pulse.
+    # Pulse pods only; the gateway pod's policies carry no such rule.
+    - to:
+        - ipBlock:
+            cidr: {{ $pu.identity.metadataServer.cidr }}
+      ports:
+        - port: {{ $pu.identity.metadataServer.port }}
+          protocol: TCP
+    {{- end }}
+    {{- if include "axle-spoke.keycloakInCluster" . }}
+    # OIDC discovery, token and userinfo calls to Keycloak at its public hostname, which split-horizon DNS resolves to
+    # the Keycloak Service in the cluster (plan unit A9): the Keycloak pods on the https port.
+    {{- include "axle-spoke.keycloakEgress" . | nindent 4 }}
+    {{- else }}
+    {{- with .Values.platform.keycloak.egressCidrs }}
+    # OIDC discovery, token and userinfo calls to Keycloak through the edge.
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: 443
+          protocol: TCP
+    {{- end }}
+    {{- end }}
+{{- if and $pu.hostname $pu.healthCheckPolicy.enabled }}
+{{- $h := $pu.healthCheckPolicy }}
+{{- with include "axle.edge.healthCheckPolicy" (dict "root" . "name" "pulse" "namespace" $ns "service" "pulse"
+  "port" $pu.port "path" $h.requestPath "apiVersion" $h.apiVersion
+  "labels" (printf "%s\naxle.dev/component: pulse" (include "axle-spoke.labels" .)) "annotations" (include "axle-spoke.wave" "10")
+  "checkIntervalSec" $h.checkIntervalSec "timeoutSec" $h.timeoutSec "healthyThreshold" $h.healthyThreshold "unhealthyThreshold" $h.unhealthyThreshold) }}
+---
+# GKE Gateway health check against the health route (the root answers 307 to sign-in).
+{{ . }}
+{{- end }}
+{{- end }}
+{{- if $pu.hostname }}
+---
+# Convention: <slug>-pulse.<domain>. The tenant hostname (tenant.hostname) is the
+# gateway's; a sibling host stays inside the hub's single-level wildcard
+# certificate, which a second label (pulse.<slug>.<domain>) would not.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: pulse
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: pulse
+  annotations:
+    {{- include "axle-spoke.wave" "10" | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ .Values.edge.gateway.name }}
+      namespace: {{ .Values.edge.gateway.namespace }}
+      {{- with include "axle.edge.sectionName" (dict "root" . "sectionName" .Values.edge.gateway.sectionName "namespace" $ns "gatewayNamespace" .Values.edge.gateway.namespace) }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ $pu.hostname | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: pulse
+          port: {{ $pu.port }}
+          weight: 1
+{{- end }}
+{{- end }}
+
+{{- /* Enabled module ids for Pulse config (shared between ConfigMap and dataset producer defaults). */}}
+{{- define "axle-spoke.pulseEnabledModules" -}}
+{{- $mods := list }}
+{{- $pu := .Values.pulse -}}
+{{- $hubMods := dig "modules" "" $pu.config }}
+{{- if and (eq $pu.profile "hub") (kindIs "map" $hubMods) }}
+{{- range $n, $v := $hubMods }}
+{{- if or (and (kindIs "bool" $v) $v) (and (kindIs "map" $v) (dig "enabled" true $v)) }}
+{{- $mods = append $mods (toString $n) }}
+{{- end }}
+{{- end }}
+{{- $mods | uniq | sortAlpha | join "," }}
+{{- else if and (eq $pu.profile "hub") (kindIs "slice" $hubMods) }}
+{{- /* Deprecated list form (#2298): normalized here; ConfigMap carries axle.dev/deprecation. */}}
+{{- range $hubMods }}{{ $mods = append $mods (toString .) }}{{- end }}
+{{- $mods | uniq | join "," }}
+{{- else }}
+{{- if kindIs "slice" .Values.modules }}
+{{- range .Values.modules }}
+{{- if and (kindIs "map" .) .name (dig "enabled" true .) (ne (toString (dig "state" "" .)) "uninstall") }}{{ $mods = append $mods (toString .name) }}{{- end }}
+{{- end }}
+{{- else }}
+{{- range $n, $m := .Values.modules }}{{ if $m.enabled }}{{ $mods = append $mods $n }}{{ end }}{{- end }}
+{{- end }}
+{{- $mods | uniq | sortAlpha | join "," }}
+{{- end }}
+{{- end }}
+
+{{- /* pulse-config data (one source for the ConfigMap and the pod's checksum/config). */}}
+{{- define "axle-spoke.pulseConfigData" -}}
+{{- $slug := include "axle-spoke.slug" . }}
+{{- $pu := .Values.pulse -}}
+PULSE_TENANT_SLUG: {{ $slug | quote }}
+PULSE_MODE: {{ $pu.profile | quote }}
+PULSE_CLIENT_NAME: {{ .Values.tenant.displayName | default $slug | quote }}
+PULSE_PROFILE: {{ ternary "hub" (include "axle-spoke.profile" .) (eq $pu.profile "hub") | quote }}
+{{- if $pu.hostname }}
+PULSE_PUBLIC_URL: {{ printf "https://%s" $pu.hostname | quote }}
+AUTH_URL: {{ printf "https://%s" $pu.hostname | quote }}
+{{- end }}
+AUTH_TRUST_HOST: "true"
+KEYCLOAK_URL: {{ .Values.platform.keycloak.url | quote }}
+KEYCLOAK_REALM: {{ $pu.config.realm | default (printf "client-%s" $slug) | quote }}
+KEYCLOAK_CLIENT_ID: pulse
+PULSE_ADMIN_GROUP: {{ $pu.config.adminGroup | quote }}
+PULSE_VIEWER_GROUP: {{ $pu.config.viewerGroup | quote }}
+CONTROL_API_URL: {{ .Values.platform.controlApi.url | quote }}
+PULSE_DASHBOARDS_BUCKET: {{ $pu.config.dashboardsBucket | quote }}
+PULSE_DATASETS_BUCKET: {{ $pu.config.datasetsBucket | quote }}
+{{- with $pu.config.docsBucket }}
+PULSE_DOCS_BUCKET: {{ . | quote }}
+{{- end }}
+{{- with $pu.config.assetsBucket }}
+PULSE_ASSETS_BUCKET: {{ . | quote }}
+{{- end }}
+{{- with $pu.config.pageforgePrefix }}
+PULSE_PAGEFORGE_PREFIX: {{ . | quote }}
+{{- end }}
+{{- with $pu.config.drawioEditorUrl }}
+PULSE_DRAWIO_EDITOR_URL: {{ . | quote }}
+{{- end }}
+PULSE_SCHEMA_DIR: /app/schemas
+{{- $modsCsv := include "axle-spoke.pulseEnabledModules" . }}
+{{- $mods := ternary (splitList "," $modsCsv) (list) (ne $modsCsv "") }}
+PULSE_MODULES: {{ $modsCsv | quote }}
+{{- /* Derive spoke service link-outs from enabled modules and channels; explicit serviceUrls override. */}}
+{{- $effectiveUrls := dict }}
+{{- if eq $pu.profile "spoke" }}
+{{- $domain := "" }}
+{{- $pulsePrefix := printf "%s-pulse." $slug }}
+{{- $tenantPrefix := printf "%s." $slug }}
+{{- if and $pu.hostname (hasPrefix $pulsePrefix $pu.hostname) }}
+{{- $domain = trimPrefix $pulsePrefix $pu.hostname }}
+{{- else if and .Values.tenant.hostname (hasPrefix $tenantPrefix .Values.tenant.hostname) }}
+{{- $domain = trimPrefix $tenantPrefix .Values.tenant.hostname }}
+{{- end }}
+{{- $modHosts := dict }}
+{{- if kindIs "slice" .Values.modules }}
+{{- range .Values.modules }}
+{{- if and (kindIs "map" .) .name (dig "enabled" true .) (ne (toString (dig "state" "" .)) "uninstall") }}
+{{- $mh := dig "values" "module" "hostname" "" . }}
+{{- if eq (toString .name) "site" }}
+{{- $sh := dig "values" "site" "prod" "hostname" "" . }}
+{{- if $sh }}{{ $mh = $sh }}{{ end }}
+{{- end }}
+{{- if $mh }}{{ $_ := set $modHosts (toString .name) (toString $mh) }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $svcMap := dict "planka" "boards" "twenty" "crm" "akaunting" "books" "open-webui" "chat" "mattermost" "threads" "documenso" "sign" "docs" "docs" }}
+{{- $suffixMap := dict "planka" "boards" "twenty" "crm" "akaunting" "books" "open-webui" "chat" "mattermost" "threads" "documenso" "sign" "docs" "docs" }}
+{{- $explicitUrls := $pu.config.serviceUrls | default dict }}
+{{- range $mName, $sid := $svcMap }}
+{{- if has $mName $mods }}
+{{- if not (and (eq $mName "documenso") (hasKey $explicitUrls "esign")) }}
+{{- $host := get $modHosts $mName | default "" }}
+{{- if and (not $host) $domain }}{{ $host = printf "%s-%s.%s" $slug (get $suffixMap $mName) $domain }}{{ end }}
+{{- if $host }}{{ $_ := set $effectiveUrls $sid (printf "https://%s" $host) }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if has "site" $mods }}
+{{- $siteHost := get $modHosts "site" | default "" }}
+{{- if and (not $siteHost) .Values.tenant.hostname }}{{ $siteHost = printf "www.%s" .Values.tenant.hostname }}{{ end }}
+{{- if and (not $siteHost) $domain }}{{ $siteHost = printf "www.%s.%s" $slug $domain }}{{ end }}
+{{- if $siteHost }}{{ $_ := set $effectiveUrls "site" (printf "https://%s" $siteHost) }}{{ end }}
+{{- end }}
+{{- if not (hasKey $effectiveUrls "threads") }}
+{{- $mmBase := dig "channels" "mattermost" "baseUrl" "" .Values.gateway }}
+{{- if and (has "mattermost" $mods) (dig "channels" "mattermost" "enabled" false .Values.gateway) $mmBase }}
+{{- $_ := set $effectiveUrls "threads" (toString $mmBase) }}
+{{- else if and (not (has "mattermost" $mods)) (dig "channels" "msteams" "enabled" false .Values.gateway) }}
+{{- $_ := set $effectiveUrls "teams" "https://teams.microsoft.com" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range $k, $v := ($pu.config.serviceUrls | default dict) }}
+{{- $_ := set $effectiveUrls $k $v }}
+{{- end }}
+{{- /* Feature flags sorted; auto-enable websiteReview for spokes with site module or serviceUrls.site unless set explicitly. */}}
+{{- $flags := dict }}
+{{- range $k, $v := ($pu.config.featureFlags | default dict) }}
+{{- $_ := set $flags $k $v }}
+{{- end }}
+{{- if and (eq $pu.profile "spoke") (not (hasKey $flags "websiteReview")) (or (has "site" $mods) (hasKey $effectiveUrls "site")) }}
+{{- $_ := set $flags "websiteReview" true }}
+{{- end }}
+{{- range $k := (keys $flags | sortAlpha) }}
+FEATURE_{{ $k | snakecase | upper }}: {{ get $flags $k | toString | quote }}
+{{- end }}
+{{- range $k := (keys $effectiveUrls | sortAlpha) }}
+{{ $k | snakecase | upper }}_URL: {{ get $effectiveUrls $k | quote }}
+{{- end }}
+{{- with (dig "website" "pageGroups" list $pu.config) }}
+# Website review inventory page groups (docs/plan/pulse-website-review-plan.md 2.4): [{id, label, glob}].
+WEBSITE_PAGE_GROUPS: {{ . | toJson | quote }}
+{{- end }}
+{{- with (dig "tenantLinks" dict $pu.config) }}
+# Hub Pulse tenant deep links (HP16.1): {pulse, boards, threads} URL templates with a {slug} placeholder.
+PULSE_TENANT_LINKS: {{ . | toJson | quote }}
+{{- end }}
+{{- end }}

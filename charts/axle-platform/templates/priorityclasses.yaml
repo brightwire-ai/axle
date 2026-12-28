@@ -1,0 +1,64 @@
+{{- if .Values.priorityClasses.enabled }}
+{{- $seen := dict }}
+{{- $defaultCount := 0 }}
+{{- range .Values.priorityClasses.classes }}
+{{- $rawName := toString (.name | default "") }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $rawName) }}
+{{- fail (printf "priorityClasses.classes[].name %q must be a valid RFC 1123 DNS subdomain name" $rawName) }}
+{{- end }}
+{{- $fullName := printf "%s-%s" (include "axle-platform.name" $) $rawName }}
+{{- if or (gt (len $fullName) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $fullName)) }}
+{{- fail (printf "PriorityClass name %q must be a valid RFC 1123 DNS subdomain name (<= 253 chars)" $fullName) }}
+{{- end }}
+{{- if hasPrefix "system-" $fullName }}
+{{- fail (printf "PriorityClass name %q must not use the reserved Kubernetes system- prefix" $fullName) }}
+{{- end }}
+{{- if hasKey $seen $fullName }}
+{{- fail (printf "duplicate PriorityClass name %q" $fullName) }}
+{{- end }}
+{{- $_ := set $seen $fullName true }}
+{{- if or (not (hasKey . "value")) (not (or (kindIs "int" .value) (kindIs "int64" .value) (kindIs "float64" .value))) }}
+{{- fail (printf "priorityClasses.classes[%s].value must be an integer" $rawName) }}
+{{- end }}
+{{- $valFloat := float64 .value }}
+{{- if or (gt $valFloat 1000000000.0) (lt $valFloat -2147483648.0) }}
+{{- fail (printf "priorityClasses.classes[%s].value (%v) must be within [-2147483648, 1000000000] (below system-cluster-critical)" $rawName .value) }}
+{{- end }}
+{{- $val := int64 .value }}
+{{- if ne (float64 $val) $valFloat }}
+{{- fail (printf "priorityClasses.classes[%s].value must be a whole integer, got %v" $rawName .value) }}
+{{- end }}
+{{- $globalDefault := false }}
+{{- if hasKey . "globalDefault" }}
+{{- if not (kindIs "bool" .globalDefault) }}
+{{- fail (printf "priorityClasses.classes[%s].globalDefault must be a boolean" $rawName) }}
+{{- end }}
+{{- $globalDefault = .globalDefault }}
+{{- end }}
+{{- if $globalDefault }}
+{{- $defaultCount = add $defaultCount 1 }}
+{{- if gt $defaultCount 1 }}
+{{- fail "priorityClasses.classes may set globalDefault: true on at most one PriorityClass" }}
+{{- end }}
+{{- end }}
+{{- $policy := .preemptionPolicy | default "PreemptLowerPriority" }}
+{{- if not (has $policy (list "PreemptLowerPriority" "Never")) }}
+{{- fail (printf "priorityClasses.classes[%s].preemptionPolicy must be PreemptLowerPriority or Never, got %q" $rawName $policy) }}
+{{- end }}
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ $fullName }}
+  labels:
+    {{- include "axle-platform.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+value: {{ $val }}
+globalDefault: {{ $globalDefault }}
+preemptionPolicy: {{ $policy }}
+{{- with .description }}
+description: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

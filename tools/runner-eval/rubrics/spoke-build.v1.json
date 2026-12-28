@@ -1,0 +1,38 @@
+{
+  "schema": "spoke-build-rubric.v1",
+  "id": "spoke-build.v1",
+  "version": "1.0",
+  "report_only": true,
+  "min_ledger_builds": 20,
+  "pass_threshold": 0.75,
+  "default_sample_rate": 0.2,
+  "default_max_sample": 10,
+  "default_max_budget_usd": 25.0,
+  "description": "Short report-only judge rubric for a deterministic sample of finished spoke builds (PRD F15, N5). Activates only once at least 20 finished builds are recorded in the run ledger.",
+  "criteria": [
+    {
+      "id": "target_contract_met",
+      "weight": 0.3,
+      "required": true,
+      "description": "The built artifact matches the declared build target (dashboard, site, automation, or app-bundle) and satisfies each acceptance line with observable evidence."
+    },
+    {
+      "id": "schema_and_checks_green",
+      "weight": 0.3,
+      "required": true,
+      "description": "All deterministic target machine checks (schema validation, dataset column bindings, link and host checks) ran and passed before review."
+    },
+    {
+      "id": "no_secret_or_scope_creep",
+      "weight": 0.25,
+      "required": true,
+      "description": "Changes stay inside declared scope paths, add no unapproved outbound hosts or executable embeds, and contain no secrets or tenant leakage."
+    },
+    {
+      "id": "reversible_and_clear",
+      "weight": 0.15,
+      "required": false,
+      "description": "The change names a clear rollback path and leaves minimal, readable, maintainable output."
+    }
+  ]
+}

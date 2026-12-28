@@ -1,0 +1,52 @@
+# Module opt-ins for spoke acme (fixture).
+modules:
+  - name: planka
+    enabled: true
+    values:
+      module:
+        hostname: acme-boards.axle.example.test
+      network:
+        keycloak:
+          cidrs:
+            - 203.0.113.7/32
+      tools:
+        image: registry.example.test/module-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111
+  - name: docs
+    enabled: true
+    values:
+      module:
+        hostname: acme-docs.axle.example.test
+      network:
+        keycloak:
+          cidrs:
+            - 203.0.113.7/32
+      tools:
+        image: registry.example.test/module-tools@sha256:2222222222222222222222222222222222222222222222222222222222222222
+  # Website (axle modules/site; docs/runbooks/site-module.md): dev site-dev.acme.axle.example.test (noindex, oauth2-proxy on
+  # realm client-acme, client site), prod www.acme.axle.example.test (noindex placeholder until the first approved
+  # site-publish). Provisioned by Control API request 0f1e2d3c (module-optin site).
+  # serviceAccount: existing bound KSA until Terraform tenant_module_names includes site (axle needs-apply).
+  - name: site
+    enabled: true
+    values:
+      site:
+        bucket: example-project-acme-docs
+        brand:
+          bucket: example-project-acme-dashboards
+        preview:
+          frameAncestors:
+            - https://acme-pulse.axle.example.test
+          probeOrigins:
+            - https://acme-pulse.axle.example.test
+      oauth2Proxy:
+        whitelistDomains:
+          - acme-pulse.axle.example.test
+      serviceAccount:
+        create: false
+        name: module-docs
+      network:
+        keycloak:
+          cidrs:
+            - 203.0.113.7/32
+      tools:
+        image: registry.example.test/module-tools@sha256:2222222222222222222222222222222222222222222222222222222222222222

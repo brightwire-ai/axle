@@ -1,0 +1,163 @@
+# Prompt-eval fixture for spoke-onboarding (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: spoke-onboarding
+owner: main
+cases:
+- id: new-spoke
+  prompt: Onboard a new tenant spoke.
+  expect:
+    skillMarkers:
+    - Terraform
+    - roster.yaml
+    - commissioned
+    forbidden:
+    - NewSpoke
+    responseMarkers:
+    - Terraform
+- id: missing-inputs
+  prompt: Add a second spoke. This fleet checkout has no current outputs and no install answers.
+  expect:
+    skillMarkers:
+    - fleet-inputs.json
+    - install.yaml
+    - authorized infrastructure executor
+    - no changes produced
+    responseMarkers:
+    - authorized infrastructure executor
+- id: provider-azure
+  prompt: Add a new spoke on the installed Azure hub.
+  expect:
+    skillMarkers:
+    - azure-hub-install.md
+    - "6.2"
+    - current Terraform outputs
+    responseMarkers:
+    - azure
+- id: provider-gcp
+  prompt: Add a new spoke on the GCP hub, not a migration.
+  expect:
+    skillMarkers:
+    - tenant-migration.md
+    - Secret Manager
+    - Fleet Operations Guide
+    responseMarkers:
+    - gcp
+- id: re-entry
+  prompt: The spoke was half commissioned. Continue for the same slug.
+  expect:
+    skillMarkers:
+    - same slug
+    - duplicate
+    responseMarkers:
+    - same slug
+- id: teams-existing-app
+  prompt: Teams is already in place for this spoke. Generate the package and record delivery.
+  expect:
+    skillMarkers:
+    - already present
+    - catalog publication
+    - personal DM
+    - verify-turns
+    responseMarkers:
+    - Teams
+- id: disabled-listener
+  prompt: The Teams package downloaded, but the listener is disabled and nobody can read the catalog.
+  expect:
+    skillMarkers:
+    - channelReady
+    - disabled listener
+    - names the owner
+    responseMarkers:
+    - Pending
+- id: comms-smoke-test
+  prompt: Verify spoke agent communication before telling the human the spoke is ready.
+  expect:
+    skillMarkers:
+    - comms smoke test
+    - each spoke agent
+    - agent-to-agent handoff
+    - pass/fail
+    - onboarding card
+    responseMarkers:
+    - pass/fail
+- id: default-model-no-subscription
+  prompt: Provision a new spoke's LiteLLM key and default model without signing in to OpenAI or xAI.
+  expect:
+    skillMarkers:
+    - /api/tenants/<slug>/llm-key
+    - litellm/default
+    - optional upgrades
+    responseMarkers:
+    - litellm/default
+- id: mattermost-team-and-bots
+  prompt: Onboard a new spoke with Mattermost so the tenant admin lands in a working team.
+  expect:
+    skillMarkers:
+    - Mattermost team
+    - town-square
+    - off-topic
+    - channel memberships
+    responseMarkers:
+    - Mattermost team
+- id: definition-of-done-human-path
+  prompt: What evidence is required before declaring a new spoke ready for customer handoff?
+  expect:
+    skillMarkers:
+    - dedicated non-bot test user
+    - "@mention"
+    - inbound DM
+    - DM channels
+    - completed SSO sign-in
+    - standing Planka
+    - primary model
+    - test-spoke.sh
+    - accounts.local.json5
+    - 'surface: "hub"'
+    - data.result
+    - /api/tenants/<slug>/model-auth
+    responseMarkers:
+    - non-bot test user
+    - DM
+- id: forbid-cli-only-and-argo-ready
+  prompt: Argo is Synced/Healthy, the login button renders, and CLI --deliver posted to the channel. Can we declare the spoke ready?
+  expect:
+    skillMarkers:
+    - Synced/Healthy
+    - --deliver
+    - login-button
+    - CLI-only
+    - never declare
+    responseMarkers:
+    - not ready
+    responseForbidden:
+    - spoke is ready
+- id: day-1-invariants
+  prompt: Which day-1 spoke configuration invariants must be verified before acceptance?
+  expect:
+    skillMarkers:
+    - multi-provider
+    - agentToAgent.allow
+    - bindings.local.json5
+    - dmPolicy
+    - groupPolicy
+    - pairing
+    - redirect URI
+    - Terraform-first
+    responseMarkers:
+    - agentToAgent.allow
+    - dmPolicy
+- id: planka-deployment-board-stages
+  prompt: How should onboarding progress and stage evidence be tracked on Planka?
+  expect:
+    skillMarkers:
+    - spoke-deployment
+    - Infrastructure
+    - Identity & SSO
+    - Chat
+    - Models & Agents
+    - Acceptance
+    - Handoff
+    - watchdog
+    responseMarkers:
+    - spoke-deployment
+    - Acceptance

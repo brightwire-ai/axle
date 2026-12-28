@@ -1,0 +1,22 @@
+{{- if .Values.governedGateway.enabled }}
+{{- $g := .Values.governedGateway }}
+# Spokes reach the gateway at http://governed-gateway.<platform>.svc.cluster.local:8080
+# (axle-spoke platform.governedGateway.url).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $g.name }}
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: governed-gateway
+spec:
+  type: ClusterIP
+  selector:
+    {{- toYaml $g.podLabels | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $g.port }}
+      targetPort: http
+      protocol: TCP
+{{- end }}

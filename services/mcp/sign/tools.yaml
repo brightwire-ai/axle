@@ -1,0 +1,32 @@
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: sign
+spec:
+  description: Tenant Sign module (Documenso v2); responses omit tokens and signing URLs.
+  port: 8080
+  credentials:
+    secretPattern: tenant--<slug>--DOCUMENSO_API_TOKEN
+    keys: [DOCUMENSO_API_TOKEN]
+  egress:
+    - description: Tenant Documenso module, internal spoke namespace only.
+      hosts: []
+  defaults:
+    rateLimitPerMinute: 60
+  tools:
+    - name: sign_list_documents
+      tier: read
+    - name: sign_get_document
+      tier: read
+    - name: sign_get_status
+      tier: read
+    - name: sign_create_document
+      tier: write
+    - name: sign_replace_pdf
+      tier: write
+    - name: sign_add_recipient
+      tier: write
+    - name: sign_add_field
+      tier: write
+    - name: sign_distribute
+      tier: write

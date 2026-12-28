@@ -1,0 +1,6 @@
+{"ticket_id": "TCK-201", "opened_date": "2026-02-01", "queue": "onboarding", "priority": "high", "state": "open", "resolution_hours": 4.5}
+{"ticket_id": "TCK-202", "opened_date": "2026-02-02", "queue": "billing", "priority": "normal", "state": "closed", "resolution_hours": 12.0}
+{"ticket_id": "TCK-203", "opened_date": "2026-02-03", "queue": "onboarding", "priority": "low", "state": "closed", "resolution_hours": 6.2}
+{"ticket_id": "TCK-204", "opened_date": "2026-02-04", "queue": "platform", "priority": "high", "state": "open", "resolution_hours": 2.1}
+{"ticket_id": "TCK-205", "opened_date": "2026-02-05", "queue": "billing", "priority": "normal", "state": "closed", "resolution_hours": 9.4}
+{"ticket_id": "TCK-206", "opened_date": "2026-02-06", "queue": "platform", "priority": "normal", "state": "closed", "resolution_hours": 7.8}

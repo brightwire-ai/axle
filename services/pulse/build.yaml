@@ -1,0 +1,59 @@
+# Image build manifest (schemas/build-manifest.v1.json). Pulse needs the repository root as its
+# Docker context because the image includes the published Pulse schemas.
+version: 1
+image: pulse-spoke
+context: .
+dockerfile: services/pulse/Dockerfile
+buildArgs:
+  NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+extraPaths:
+  - schemas/pulse-*.json
+  - schemas/model-providers.v1.json
+  - docs/templates/datasets/*/manifest.json
+  - docs/templates/hub-content/**
+  - services/control-api/openapi.yaml
+timeoutMinutes: 45
+test:
+  image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  dir: .
+  run: >-
+    cd services/pulse && npm ci --no-audit --no-fund && npm test &&
+    npx tsc --noEmit && npx eslint . --max-warnings 9999
+smoke:
+  - name: non-root read-only framework with schemas
+    entrypoint: sh
+    args:
+      - -ec
+      - >-
+        test "$(id -u)" = 1000 &&
+        test -f /app/schemas/pulse-dashboard.v1.json &&
+        test -f /app/schemas/pulse-dashboard.v2.json &&
+        test -f /app/schemas/pulse-config.json &&
+        test -f /app/default-hub-dashboards/shared/ops/fleet-health.json &&
+        test -f /app/default-hub-dashboards/shared/finance/cost-command.json &&
+        test ! -e /app/public/kiosk &&
+        test ! -w /app/server.js
+  - name: health and readiness
+    entrypoint: sh
+    network: bridge
+    tmpfs: [/tmp, /app/.next/cache]
+    env:
+      PULSE_TENANT_SLUG: smoke
+      PULSE_CLIENT_NAME: Smoke
+      KEYCLOAK_URL: https://auth.example.test
+      KEYCLOAK_REALM: client-smoke
+      CONTROL_API_URL: http://control-api.example.test:8080
+      PULSE_DASHBOARDS_BUCKET: smoke-dashboards
+      PULSE_DATASETS_BUCKET: smoke-datasets
+      PULSE_AUTH_SECRET: smoke-only-not-a-real-secret-value
+      PULSE_OIDC_CLIENT_SECRET: smoke
+    args:
+      - -ec
+      - >-
+        node server.js & pid=$!;
+        trap 'kill $pid 2>/dev/null || true' EXIT;
+        i=0;
+        until node -e 'fetch("http://127.0.0.1:3000/api/healthz").then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))'; do
+          i=$((i+1)); test "$i" -lt 30; sleep 2;
+        done;
+        node -e 'fetch("http://127.0.0.1:3000/api/readyz").then(async r=>{console.log(r.status,await r.text());process.exit(r.status===200?0:1)})'

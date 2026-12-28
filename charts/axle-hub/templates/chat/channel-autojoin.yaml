@@ -1,0 +1,228 @@
+{{- $aj := .Values.hubMattermost.channelAutoJoin }}
+{{- if $aj.enabled }}
+{{- $c := .Values.chat }}
+{{- $name := "mattermost-channel-autojoin" }}
+{{- $image := .Values.keycloak.realmBootstrap.image }}
+{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $image) }}
+{{- fail "keycloak.realmBootstrap.image must be digest-pinned; channel auto-join runs that kubectl image" }}
+{{- end }}
+{{- include "axle-hub.validatePersonaMattermostAccounts" . }}
+{{- /* Persona hub accounts join the same channels. A bot token can add itself to a public channel at post time; private channels still need this CronJob. */}}
+{{- $users := $aj.users | default list }}
+{{- range $a := ((.Values.hubMattermost).personaAccounts | default list) }}
+{{- if not (has $a.username $users) }}
+{{- $users = append $users $a.username }}
+{{- end }}
+{{- end }}
+{{- /* The mention listener only sees channels this bot has joined. Private channels need this CronJob. */}}
+{{- $listener := ((.Values.mentionRouter).listener) | default dict }}
+{{- if and ((.Values.mentionRouter).enabled) (ne ($listener.enabled | toString) "false") }}
+{{- $bot := $listener.botUsername | default "" | trimPrefix "@" | lower }}
+{{- if $bot }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9._-]{0,63}$" $bot) }}
+{{- fail "mentionRouter.listener.botUsername must be a Mattermost username" }}
+{{- end }}
+{{- if not (has $bot $users) }}
+{{- $users = append $users $bot }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if not $users }}
+{{- fail "hubMattermost.channelAutoJoin.users must name at least one Mattermost user when enabled" }}
+{{- end }}
+{{- range $users }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9._-]{0,63}$" .) }}
+{{- fail (printf "hubMattermost.channelAutoJoin.users entry %q must be a Mattermost username or user id" .) }}
+{{- end }}
+{{- end }}
+{{- if not $aj.network.apiServerCidrs }}
+{{- fail "hubMattermost.channelAutoJoin.network.apiServerCidrs is required when enabled (the chat namespace is default-deny; the CronJob's only egress is the Kubernetes API)" }}
+{{- end }}
+{{- $sel := list }}
+{{- range $k, $v := $c.podLabels }}
+{{- if or (contains "," (toString $k)) (contains "=" (toString $k)) (contains "," (toString $v)) }}
+{{- fail "chat.podLabels used by channel auto-join cannot contain ',' or '=' in a key, or ',' in a value" }}
+{{- end }}
+{{- $sel = append $sel (printf "%s=%s" $k (toString $v)) }}
+{{- end }}
+{{- if not $sel }}
+{{- fail "chat.podLabels is required when hubMattermost.channelAutoJoin.enabled" }}
+{{- end }}
+{{- $selector := $sel | sortAlpha | join "," }}
+# Future-channel membership for hubMattermost.channelAutoJoin.users.
+#
+# Mattermost applies TeamSettings default channels only when a user joins the
+# team. There is no "join every new channel" switch. This CronJob lists every
+# team's non-archived channels and adds each configured user where missing.
+#
+# Auth is mmctl --local (the socket MM_SERVICESETTINGS_ENABLELOCALMODE already
+# opens). The control-api bot token (MATTERMOST_BOT_TOKEN, axle-control,
+# system_user, one notify channel) cannot add members to private channels it
+# is not in: that needs manage_private_channel_members, i.e. system_admin.
+# The assistant PAT cannot invite itself into a private channel either.
+# Granting system_admin to either account would be a role escalation, so this
+# chart does not. Local mode is already full local admin and needs no new secret.
+#
+# RBAC is a namespaced Role: pods get/list and pods/exec create, this
+# namespace only. Core PolicyRule has no label selector. AuthorizeWithSelectors
+# (GA 1.34) does not apply to RBAC or to pods/exec create. resourceNames cannot
+# name a Deployment's pods (the name changes on every rollout) and does not
+# restrict list. The command selects chat.podLabels and never removes members.
+# pods/exec cannot constrain argv, so this ServiceAccount is mounted only here.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+rules:
+  # list cannot be limited by resourceNames. get is what kubectl exec does
+  # before the subresource call. No watch, no logs, no other resources.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $c.namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+data:
+  channel-autojoin.sh: |
+    {{- .Files.Get "files/chat/channel-autojoin.sh" | nindent 4 }}
+---
+# DNS is the namespace-wide allow (chat.network.dns). This pod's other egress
+# is only the API server: exec is performed by the apiserver, not by a
+# connection to the Mattermost pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-egress-{{ $name }}
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/component: {{ $name }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range $aj.network.apiServerCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $aj.network.apiServerPort }}
+          protocol: TCP
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+spec:
+  schedule: {{ $aj.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 480
+      template:
+        metadata:
+          labels:
+            {{- include "axle-hub.labels" . | nindent 12 }}
+            axle.dev/component: {{ $name }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $name }}
+          # The ServiceAccount disables automount so nothing else using it
+          # receives a token. Only this pod needs the API.
+          automountServiceAccountToken: true
+          enableServiceLinks: false
+          securityContext:
+            {{- include "axle-hub.restrictedPodSecurityContext" . | nindent 12 }}
+          containers:
+            - name: reconcile
+              image: {{ $image | quote }}
+              imagePullPolicy: IfNotPresent
+              command: [bash, /scripts/channel-autojoin.sh]
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: MM_NAMESPACE
+                  value: {{ $c.namespace | quote }}
+                - name: MM_POD_SELECTOR
+                  value: {{ $selector | quote }}
+                - name: MM_CONTAINER
+                  value: {{ $c.service.name | quote }}
+                - name: MM_USERS
+                  value: {{ join "," $users | quote }}
+                - name: MM_INCLUDE_PRIVATE
+                  value: {{ $aj.includePrivate | quote }}
+              securityContext:
+                {{- include "axle-hub.restrictedContainerSecurityContext" . | nindent 16 }}
+              resources:
+                {{- toYaml $aj.resources | nindent 16 }}
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: scripts
+              configMap:
+                name: {{ $name }}
+                defaultMode: 0555
+                items:
+                  - key: channel-autojoin.sh
+                    path: channel-autojoin.sh
+            - name: tmp
+              emptyDir:
+                sizeLimit: 32Mi
+{{- end }}

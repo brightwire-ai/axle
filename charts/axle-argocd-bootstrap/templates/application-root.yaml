@@ -1,0 +1,32 @@
+{{- if .Values.rootApplication.enabled }}
+# app-of-apps. Watches <fleet>/<bootstrapPath>, which holds the Applications for
+# axle-platform and this chart. Applied once by hand at bootstrap; from then on
+# this chart owns it, so the object below must stay byte-compatible with what
+# the runbook applies (same name, namespace, project).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ .Values.rootApplication.name }}
+  namespace: {{ .Values.argocd.namespace }}
+  labels:
+    {{- include "axle-argocd-bootstrap.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-20"
+spec:
+  project: {{ .Values.rootApplication.project }}
+  source:
+    repoURL: {{ .Values.fleet.repoURL }}
+    targetRevision: {{ .Values.fleet.targetRevision }}
+    # No directory.recurse: the default (false) keeps bootstrap/values/ (Helm
+    # values, not manifests) out of the app; an explicit false is dropped by the
+    # apiserver and shows as permanent drift.
+    path: {{ .Values.fleet.bootstrapPath }}
+  destination:
+    server: {{ .Values.argocd.destinationServer }}
+    namespace: {{ .Values.argocd.namespace }}
+  syncPolicy:
+    automated:
+      {{- toYaml .Values.syncPolicy.automated | nindent 6 }}
+    syncOptions:
+      - ServerSideApply=true
+{{- end }}

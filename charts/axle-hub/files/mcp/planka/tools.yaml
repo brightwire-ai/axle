@@ -1,0 +1,124 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/planka/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: planka
+spec:
+  description: Planka boards for the tenant's Planka module.
+  port: 8080
+  # Tenant credentials: Secret Manager int--planka--<slug>--<KEY>, mounted only
+  # into this server (never a spoke). URL defaults to the module template.
+  credentials:
+    secretPattern: int--planka--<slug>--<KEY>
+    keys:
+      - API_KEY
+      # Optional per-tenant API URL override (file <slug>__URL, read by
+      # src/tenants.ts loadTenantCredsFromDir). Only needed when the tenant's
+      # Planka is not at PLANKA_URL_TEMPLATE, e.g. the hub's own boards.
+      - URL
+    # Per-persona keys (plan C13): int--planka--<slug>--<PERSONA>_API_KEY, mounted as the file
+    # <slug>__<PERSONA>_API_KEY (PERSONA = persona id upper-cased, `-` -> `_`). Selected when the
+    # governed gateway names the persona (signed X-Axle-Persona); never the tenant key for a
+    # persona. Minted by the Planka module identities hook (card C15). Not listed in `keys`
+    # because the set is the tenant's roster: the axle-hub chart syncs one optional credential
+    # per persona of governedGateway.tenants.<slug>.personas (the gateway's own allow-list), so a
+    # persona the gateway admits is exactly a persona whose key reaches this server.
+    personaKeys:
+      suffix: _API_KEY
+  egress:
+    - description: The tenant's Planka module inside its spoke namespace (platformNetwork.egress.toTenantNamespaces once the module exists).
+      hosts: []
+  defaults:
+    rateLimitPerMinute: 120
+  tools:
+    - name: planka_status
+      tier: read
+    - name: planka_list_projects
+      tier: read
+    - name: planka_list_boards
+      tier: read
+    - name: planka_list_cards
+      tier: read
+    - name: planka_get_card
+      tier: read
+    - name: planka_list_lists
+      tier: read
+    - name: planka_list_labels
+      tier: read
+    - name: planka_list_comments
+      tier: read
+    - name: planka_list_card_actions
+      tier: read
+    - name: planka_board_summary
+      tier: read
+    - name: planka_search_cards
+      tier: read
+    - name: planka_list_mentions
+      tier: read
+    - name: planka_list_board_members
+      tier: read
+    - name: planka_create_card
+      tier: write
+    - name: planka_update_card
+      tier: write
+    - name: planka_move_card
+      tier: write
+    - name: planka_create_comment
+      tier: write
+    - name: planka_add_label
+      tier: write
+    - name: planka_remove_label
+      tier: write
+    - name: planka_set_due_date
+      tier: write
+    - name: planka_assign_member
+      tier: write
+    - name: planka_add_checklist_item
+      tier: write
+    - name: planka_set_checklist_item
+      tier: write
+    - name: planka_create_board_from_template
+      tier: write
+    - name: planka_rename_board
+      tier: write
+    - name: planka_create_project
+      tier: write
+    - name: planka_update_project
+      tier: write
+    - name: planka_create_board
+      tier: write
+    - name: planka_create_list
+      tier: write
+    - name: planka_update_list
+      tier: write
+    - name: planka_archive_list
+      tier: write
+    - name: planka_create_label
+      tier: write
+    - name: planka_update_label
+      tier: write
+    - name: planka_add_board_member
+      tier: write
+    - name: planka_remove_board_member
+      tier: write
+    - name: planka_add_project_manager
+      tier: write
+    - name: planka_remove_project_manager
+      tier: write
+    - name: deploy_seed_board
+      tier: write
+    - name: planka_archive_board
+      tier: destructive
+    - name: planka_delete_card
+      tier: destructive
+    - name: planka_delete_list
+      tier: destructive
+    - name: planka_delete_label
+      tier: destructive
+    - name: planka_delete_board
+      tier: destructive
+    - name: planka_delete_project
+      tier: destructive

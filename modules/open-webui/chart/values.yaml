@@ -1,0 +1,407 @@
+# module-open-webui values. Neutral defaults; the Argo spoke-modules
+# ApplicationSet loads spokes/<slug>/values.yaml (tenant, platform, network,
+# edge, secrets, sidecar keys are shared with axle-spoke) plus the module
+# entry's `values` from spokes/<slug>/modules.yaml, and injects tenant.slug,
+# module.enabled, module.state and module.retainDataUntil as parameters.
+# Nothing here names a tenant, hostname, project or secret value.
+
+# Shared with axle-spoke (same keys, same meaning). Only the keys this chart
+# reads are listed; unknown keys from the spoke values file are ignored.
+profile: ""
+# Cloud provider (plan unit A2): empty follows secrets.provider (shared spoke values), else gcp.
+# azure: Entra Workload Identity annotations on the module ServiceAccount (tenant.azure.clientId,
+# secrets.azure.tenantId), the webhook pod label, AXLE_CLOUD_PROVIDER on the hook containers and
+# no metadata-server egress.
+cloud:
+  provider: ""
+tenant:
+  slug: example
+  profile: ""
+  hostname: ""
+  gsaEmail: ""
+  # Client id of the tenant user-assigned identity (Azure); the module ServiceAccount binds to it.
+  azure:
+    clientId: ""
+  namespacePrefix: spoke-
+  labelKeys:
+    tenant: axle.dev/tenant
+    profile: axle.dev/profile
+platform:
+  namespace: platform
+  # LiteLLM proxy (the only model provider a tenant ever talks to, PRD 9.1).
+  # Same key as axle-spoke platform.llmProxy; the chat backend and the verify
+  # hook reach it through the platform namespace's tenant ingress allow.
+  llmProxy:
+    url: http://llm-proxy.platform.svc.cluster.local:4000
+    podLabels:
+      app.kubernetes.io/name: llm-proxy
+    port: 4000
+  keycloak:
+    url: https://auth.example.com
+edge:
+  # Edge flavour (plan unit A4): gke | agc | ngf. Empty: gke on cloud.provider gcp, agc (Application Gateway
+  # for Containers) on azure; ngf (NGINX Gateway Fabric) for the azure `small` sizing profile. Selects the
+  # health-check and backend-timeout objects beside each route (templates/_edge.tpl); on agc/ngf a route names
+  # no sectionName because the Gateway has one https listener per hostname (axle-platform edge.*).
+  flavor: ""
+  gateway:
+    name: axle-edge
+    namespace: platform
+    sectionName: https
+  gatewayPodLabels: {}
+  healthCheckCidrs: []
+  # Edge backend timeout (gke GCPBackendPolicy, agc RoutePolicy, ngf ProxySettingsPolicy). Chat streams tokens over
+  # SSE/WebSocket; the load balancer default (30 s) cuts long agent turns.
+  backendTimeoutSeconds: 3600
+network:
+  cloudSql:
+    cidrs: []
+    ports: [5432]
+    # Hub installs have no spoke allow-cloudsql-clients baseline; set true with cidrs to render the egress allow.
+    egress: false
+  # Provider-neutral name of cloudSql (plan unit A5); each key, when set, wins over cloudSql's.
+  # Azure: the delegated subnet CIDR of the Flexible Server (Terraform output postgres_subnet_cidr).
+  database:
+    cidrs: []
+    ports: []
+    egress: false
+  googleApis:
+    cidrs:
+      - 199.36.153.4/30
+    ports: [443]
+  # Azure (cloud.provider=azure) counterpart of googleApis (plan unit A3): the Entra token endpoint and the
+  # Blob endpoint (backups, restore, sync, builders). NetworkPolicy takes no hostnames: the private-endpoint
+  # subnet (Terraform output subnet_cidrs.private_endpoints) and the path to login.microsoftonline.com.
+  azureApis:
+    cidrs: []
+    ports: [443]
+  # Public address of the shared edge in front of Keycloak (OIDC discovery,
+  # token endpoint, userinfo). Empty renders no allow.
+  keycloak:
+    cidrs: []
+    port: 443
+    # In-cluster Keycloak (plan unit A9): with split-horizon DNS the public hostname resolves to the Keycloak Service,
+    # so module pods reach the Keycloak pods (podLabels in namespace) on httpsPort and cidrs are not rendered.
+    # null: true on cloud.provider azure.
+    inCluster: null
+    namespace: platform
+    podLabels:
+      app.kubernetes.io/name: keycloak
+    httpsPort: 8443
+  metadataServer:
+    cidr: 169.254.169.254/32
+    ports: [80, 988]
+secrets:
+  # gcp | azure (shared with axle-spoke); cloud.provider wins when set.
+  provider: ""
+  azure:
+    # Entra tenant id of the installation.
+    tenantId: ""
+    # Same keys as axle-spoke secrets.azure (the fleet renders a module with its spoke's values file): the tenant
+    # vault and the client id of the tenant external-secrets identity. They configure the store this chart reads
+    # (storeName: the spoke's SecretStore, azurekv on azure); the module renders no Key Vault store of its own. On
+    # azure every remoteRef key is the in-vault name (module.secretRef: slug dropped, KEY with dashes).
+    vaultUrl: ""
+    clientId: ""
+  # SecretStore (default, tenant namespace) or ClusterSecretStore (hub namespace).
+  storeKind: SecretStore
+  storeName: gcp-secret-manager
+  # Remote secret name prefix; empty = tenant--<slug>-- (PRD T5). Hub sets platform--hub-chat--.
+  namePrefix: ""
+  refreshInterval: 1h
+  hubHandoff:
+    enabled: true
+    hubNamespace: platform
+    serviceAccount: external-secrets
+    caConfigMap: kube-root-ca.crt
+sidecar:
+  backupBucket: ""
+
+# ---------------------------------------------------------------------------
+# Module contract (PRD 14.2)
+# ---------------------------------------------------------------------------
+module:
+  name: open-webui
+  enabled: true
+  state: ""
+  retainDataUntil: ""
+  # Public hostname; empty = <hostnamePrefix>.<tenant.hostname>.
+  hostname: ""
+  hostnamePrefix: chat
+
+# Digest-pinned images (module.yaml spec.images). The fleet may override
+# tools.image; the Open WebUI image is the module release (M7).
+image: ghcr.io/open-webui/open-webui@sha256:e0dc5a8bf5c71cadf339d1e7b9408b357da75fb2854f82cad57a1609fadf2a22
+tools:
+  image: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+database:
+  # Hostname or IP (fleet): Flexible Server FQDN (Terraform output postgres_fqdn) or Cloud SQL
+  # private IP (sql_private_ip). Required when the module is active.
+  host: ""
+  port: 5432
+  # Defaults: openwebui_<slug> / openwebui_<slug> (data contract). The module
+  # name carries a hyphen, so the database name is set explicitly here.
+  name: ""
+  user: ""
+  namePrefix: openwebui
+  passwordKey: OPENWEBUI_DB_PASSWORD
+  # Cloud SQL requires TLS (ENCRYPTED_ONLY); SQLAlchemy/psycopg2 and peewee both
+  # honour sslmode and sslrootcert in the URL. `require` = TLS on, certificate not verified
+  # (Google-CA certificate on a private IP; see modules/planka finding 30).
+  # TLS (plan unit A5), libpq names: empty = require on gcp (Cloud SQL, Google-CA certificate on a
+  # private IP: TLS on, chain not verified), verify-full on azure (Flexible Server FQDN, public CA).
+  # verify-ca / verify-full need sslCa.
+  sslMode: ""
+  # PEM CA bundle that signs the server certificate (Terraform output postgres_ca_bundle: DigiCert
+  # Global Root G2 + Microsoft RSA Root CA 2017). Rendered into ConfigMap module-<name>-db-ca and
+  # mounted at /etc/axle/db-ca/ca.crt (PGSSLROOTCERT; NODE_EXTRA_CA_CERTS for Node.js clients).
+  sslCa: ""
+
+openWebui:
+  port: 8080
+  replicas: 1
+  # Shown in the UI title ("<name> (Open WebUI)" unless the name is exactly
+  # "Open WebUI"); empty = tenant.displayName from the spoke values, else "Chat".
+  name: ""
+  # Session signing key and the tenant's dedicated LiteLLM virtual key, both
+  # from Secret Manager tenant--<slug>--<key> (synced into module-open-webui-secrets).
+  secretKeyKey: OPENWEBUI_SECRET_KEY
+  llmKeyKey: OPENWEBUI_LLM_KEY
+  # LiteLLM model ids preselected for new chats (empty = the backend's list).
+  defaultModels: ""
+  # Global default model params (admin Settings > Models > default params; env DEFAULT_MODEL_PARAMS as JSON,
+  # applied on every start with persistentConfig off; a per-model row set by an admin overrides a key).
+  # function_calling: legacy keeps Open WebUI 0.11 from attaching its builtin tools (ask_user, time,
+  # knowledge, ...) as a native `tools` array on chat requests: the agents connection is an agent runtime
+  # with its own ask_user and OpenClaw refuses client tools that collide with it ("client tool name
+  # conflict: ask_user" -> "invalid tool configuration", live finding 2026-09-21), and the raw LiteLLM tiers
+  # are "no tools" by contract. Tools a user attaches still run through the prompt-based handler.
+  # Set {} to restore Open WebUI's native default. docs/runbooks/chat-module.md.
+  defaultModelParams:
+    function_calling: legacy
+  # Every model the tenant key admits is visible to every user (LiteLLM's
+  # allowlist is the authority, not Open WebUI's per-model ACL).
+  bypassModelAccessControl: true
+  # Environment is the configuration of record: with persistent config off,
+  # admin-panel edits do not survive a restart and every setting below applies
+  # on each start (GitOps parity with the other modules).
+  persistentConfig: false
+  # Local signup and the password form are off; the first SSO user becomes the
+  # admin (Open WebUI rule). New SSO users are active immediately.
+  defaultUserRole: user
+  # No internet from a tenant namespace: no HuggingFace downloads (offline
+  # mode), no version check, no community sharing, web search and image
+  # generation off. Embeddings go through LiteLLM when a model is allowed.
+  offline: true
+  ragEmbeddingEngine: openai
+  # The image runs as uid 0 by default; the module runs it as uid 1000 with a
+  # read-only root. Startup then logs caught EROFS errors while re-copying the
+  # bundled favicons into open_webui/static (already present in the image);
+  # cosmetic, verified live. /tmp and the data PVC are the writable paths.
+  readOnlyRootFilesystem: true
+  extraEnv: []
+  probes:
+    # Alembic migrations run at start; ~1-2 min on a fresh database.
+    startupFailureThreshold: 60
+
+sso:
+  enabled: true
+  clientId: open-webui
+  # Realm name; empty = client-<slug>.
+  realm: ""
+  # Issuer; empty = <platform.keycloak.url>/realms/<realm>.
+  issuer: ""
+  # Hub Secret written by the realm bootstrap; empty = tenant--<slug>--keycloak-client-<clientId>.
+  handoffSecretName: ""
+  providerName: Sign in with SSO
+  scopes: openid email profile
+  # Send the browser straight to Keycloak instead of showing the provider button.
+  autoRedirect: false
+  # OIDC callback path (module.yaml sso.redirectPath).
+  redirectPath: /oauth/oidc/callback
+
+storage:
+  className: standard-rwo
+  # Uploads, the Chroma vector store, caches (data contract id `data`).
+  size: 5Gi
+  accessModes: [ReadWriteOnce]
+  # Empty: the provisioner binds the claim and Kubernetes records the PV name.
+  # Set this only to keep a restored volume. The name is immutable once bound.
+  # Module charts also load spokes/<slug>/values.yaml, which may set this key
+  # for the gateway disk. Set it on the module entry so this claim keeps its own PV.
+  volumeName: ""
+  mountPath: /app/backend/data
+
+# Second model connection: the spoke's own OpenClaw gateway as an OpenAI-compatible server
+# (axle-spoke gateway.openaiCompat.enabled must be on: it turns the endpoint on and admits this
+# pod on the gateway port). Open WebUI merges both /v1/models lists into one picker: the generic
+# LiteLLM tiers keep their names (default, gemini-3-flash, ...) and every roster persona appears
+# as `openclaw/<agentId>` carrying the tag below. Completions to an agent model run a full agent
+# turn (persona, skills, memory, MCP tools) inside the gateway, whose own LiteLLM key and
+# litellm-end-user tag attribute the spend to the tenant. docs/runbooks/chat-module.md.
+agents:
+  enabled: false
+  # Gateway Service; empty = http://gateway.<namespace>.svc:<port>.
+  url: ""
+  port: 3737
+  # Gateway pod labels (axle-spoke selector) for the egress rules.
+  podLabels:
+    axle.dev/component: gateway
+  # Secret Manager key tenant--<slug>--<tokenKey> holding the gateway auth token (axle-spoke
+  # secrets.tokens.gatewayAuthToken), synced into module-open-webui-secrets by this chart's
+  # ExternalSecret. OpenClaw token mode has a single shared token: it is the gateway operator
+  # credential, so the pod can reach the gateway only through the in-namespace NetworkPolicy pair.
+  tokenKey: GATEWAY_AUTH_TOKEN
+  # Open WebUI tag rendered beside every model of this connection (OPENAI_API_CONFIGS tags).
+  tag: agent
+  # Optional allowlist of gateway model ids (openclaw/<agentId>); empty = every model the gateway
+  # lists, including the default-agent aliases `openclaw` and `openclaw/default`.
+  modelIds: []
+
+# Agent tool surface (M8): none. Chat is a human surface over the same LiteLLM
+# key family the agents use; agents do not call Open WebUI.
+agentTools:
+  mcpServer: ""
+  ingressFrom:
+    podLabels: {}
+
+# Lifecycle hooks (M5). All run as ServiceAccount module-open-webui.
+backup:
+  enabled: true
+  bucket: ""
+  # Object prefix; empty = <slug>/modules/open-webui.
+  prefix: ""
+verify:
+  enabled: true
+  # The verify hook lists the OpenAI-compatible models from LiteLLM with the
+  # tenant's chat key (proves the backend path and the key's allowlist) and,
+  # with agents.enabled, from the gateway with its token (at least one
+  # openclaw/<agentId> model).
+  checkModels: true
+  forceFail: false
+restore:
+  # Backup object to replay before the migration: gs://<bucket>/<object> or az://<account>/<container>/<object>.
+  fromObject: ""
+hooks:
+  activeDeadlineSeconds: 900
+  backoffLimit: 0
+  # ttlSecondsAfterFinished is intentionally omitted on BeforeHookCreation
+  # Argo CD hook Jobs so Kubernetes TTL does not deadlock on hook-finalizer.
+  resources:
+    requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 512Mi }
+    limits: { cpu: 500m, memory: 512Mi, ephemeral-storage: 2Gi }
+
+profiles:
+  lite:
+    resources:
+      requests: { cpu: 116m, memory: 768Mi, ephemeral-storage: 512Mi }
+      limits: { cpu: "1", memory: 1536Mi, ephemeral-storage: 2Gi }
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  standard:
+    resources:
+      requests: { cpu: 154m, memory: 1Gi, ephemeral-storage: 512Mi }
+      limits: { cpu: "1", memory: 2Gi, ephemeral-storage: 2Gi }
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  regulated:
+    resources:
+      requests: { cpu: 500m, memory: 1Gi, ephemeral-storage: 512Mi }
+      limits: { cpu: "1", memory: 2Gi, ephemeral-storage: 2Gi }
+    runtimeClassName: gvisor
+    nodeSelector:
+      axle.dev/pool: regulated
+    tolerations:
+      - key: axle.dev/pool
+        operator: Equal
+        value: regulated
+        effect: NoSchedule
+
+# Only enables network reachability; registration belongs to the admin API.
+rag:
+  enabled: false
+
+# Hub Chat profile (HAA phase 4a, docs/runbooks/hub-chat.md). Off by default so
+# spoke installs stay byte-identical (tenant realm, LiteLLM, optional spoke
+# gateway agents, no control-api egress). When enabled:
+#   - realm defaults to `hub`; sign-in is limited to hub admins (groups claim),
+#     with hub-chat-admins mapped to Open WebUI admin so admin status persists
+#     across OIDC sign-ins (Spike S1 check 4), and DEFAULT_USER_ROLE=pending;
+#   - LiteLLM and spoke gateway model connections are off (no OPENWEBUI_LLM_KEY
+#     secret required, agents.enabled and rag.enabled refused, verify skips the
+#     model-list check);
+#   - egress admits control-api in platform.namespace (and drops LiteLLM);
+#   - all F22 / N15 task, feature, sharing, export, rating, extraction,
+#     embedding, and admin chat-access switches are enforced from env on every
+#     start (ENABLE_PERSISTENT_CONFIG=false), and JWT_EXPIRES_IN is bounded to
+#     hub.sessionExpiresIn (<= hub realm ssoSessionIdleTimeout);
+#   - Content-Security-Policy frame-ancestors is set to 'self' plus any
+#     configured hub.frameAncestors (e.g. the hub Pulse origin).
+hub:
+  enabled: false
+  realm: hub
+  allowedGroup: hub-admins
+  adminGroup: hub-chat-admins
+  # Open WebUI session lifetime (JWT_EXPIRES_IN); must be <= maxSessionSeconds
+  # (matched to hubRealm.ssoSessionIdleTimeout, 43200 s = 12 h by default).
+  sessionExpiresIn: 12h
+  maxSessionSeconds: 43200
+  # Optional https:// origins allowed to frame hub Chat (e.g. hub Pulse origin).
+  frameAncestors: []
+  controlApi:
+    # Namespace of control-api; empty = platform.namespace.
+    namespace: ""
+    podLabels:
+      app.kubernetes.io/name: control-api
+    port: 8080
+  # In-cluster Argo CD PostSync Pipe reconciliation (hub_admin_assistant + optional hub_agents).
+  # Opt-in (default false) and hub mode only (fails render when hub.enabled=false). Reconciles
+  # Functions, valves, hub-admins-only model access_grants, and file_context=false on every sync
+  # with zero kubectl/VM access. Any change updates ConfigMap module-open-webui-hub-pipes, marking
+  # the Application OutOfSync so Argo CD runs the PostSync Job automatically.
+  #
+  # The default stays false because enabling it writes to Open WebUI: it overwrites the Pipe
+  # source and valves, and with hubAgents.enabled=false it deactivates a hub_agents Function
+  # that was registered by hand. Set it to true on a hub that uses the assistant chat; without
+  # it, a chart upgrade does not update the installed Pipe (docs/runbooks/hub-chat.md).
+  pipes:
+    enabled: false
+    # Read-only drift report, used only while enabled=false in hub mode. The same PostSync Job
+    # compares the installed hub_admin_assistant Pipe with the Pipe bundled in this chart and
+    # prints one line to its log, with no write to Open WebUI:
+    #   PIPE_DRIFT={"status": "current" | "stale" | "not_installed" | "unknown", ...}
+    # failOnStale=false (default) keeps the sync green and leaves the report in the Job log,
+    # which lasts until the next sync replaces the Job or the pod is removed. failOnStale=true
+    # fails the PostSync hook, and so the sync, while the Pipe is stale. The report stops itself
+    # after 300 seconds (status unknown, exit 0); keep hooks.activeDeadlineSeconds well above that.
+    driftReport:
+      enabled: true
+      failOnStale: false
+    # When false (default), exits 0 with a deferred notice if no Open WebUI admin or hub-admins
+    # group exists yet (fresh install before first OIDC sign-in); set true to fail the sync.
+    requireAdmin: false
+    door: openwebui
+    signInUrl: /oauth/oidc/login
+    # Empty defaults to http://control-api.<hub.controlApi.namespace or platform.namespace>.svc.cluster.local:<port>.
+    controlApiUrl: ""
+    # Pending queue wait budget (1..1800, default 900). Coordinate opt-in values above
+    # 900 with charts/axle-hub assistantQueue.limits.maxQueueSeconds.
+    maxQueueSeconds: 900
+    # Active claimed turn budget (1..3600, default 900). Coordinate opt-in values
+    # above 900 with charts/axle-hub assistantQueue.limits.maxTurnSeconds.
+    maxTurnSeconds: 900
+    # Extra Pipe polling buffer past maxQueueSeconds + maxTurnSeconds (0..600, default 60).
+    waitBufferSeconds: 60
+    pollIntervalSeconds: 2
+    # Optional in-cluster Hub Agents Pipe (mirror hub/values.yaml assistantQueue.doors.<door>.hubAgents).
+    hubAgents:
+      enabled: false
+      # When enabled=false and prune=true (default), deactivates any previously registered hub_agents
+      # function and hub_agents.* models so turning Hub Agents off in Git cleans up Open WebUI.
+      prune: true
+      maxTurnSeconds: 600
+      requestTimeoutSeconds: 660
+      personas: []

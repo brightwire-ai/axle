@@ -1,0 +1,15 @@
+version: 1
+image: mcp-drawio
+context: services/mcp/drawio
+smoke:
+  - name: non-root read-only entrypoint and offline libavoid present
+    entrypoint: sh
+    args:
+      - "-c"
+      - >-
+        test "$(id -u)" = 1000 &&
+        test -f /app/dist/server.js &&
+        test ! -d /app/dist/test &&
+        test ! -w /app/dist/server.js &&
+        test -f "$LIBAVOID_PATH" &&
+        test "$DRAWIO_ICON_SERVICE_URL" = "off"

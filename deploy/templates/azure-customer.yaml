@@ -1,0 +1,466 @@
+# Install manifest. Canonical file: deploy/templates/azure-customer.yaml
+# services/mcp/planka/templates is a byte copy so the image can read it.
+apiVersion: axle.dev/v1
+kind: InstallManifest
+metadata:
+  name: azure-customer
+  title: Azure customer install
+  summary: >
+    One Axle installation in a customer Azure subscription, from access through
+    handoff. Cards follow the Azure hub install runbook. The board is the
+    source of truth once the hub and Planka are up.
+  sources:
+    - docs/install/README.md
+    - docs/runbooks/azure-hub-install.md
+    - docs/runbooks/azure-foundation.md
+    - docs/runbooks/customer-admin-bootstrap.md
+    - docs/runbooks/mail-exchange-online.md
+    - docs/runbooks/msp-access.md
+    - docs/runbooks/hub-admin-kit-install.md
+    - docs/runbooks/entra-consent-manifest.md
+spec:
+  phases:
+    - key: p0
+      title: P0 Access and identity
+      cards:
+        - key: p0-subscription
+          title: Subscription and Terraform identity
+          owner: human-gate
+          dependsOn: []
+          description: >
+            The customer admin creates the subscription and grants the Terraform
+            app Owner plus the Entra roles the install needs. This is a person
+            step. The app signs in afterwards; a person does not run Terraform
+            as themselves. See customer-admin-bootstrap and azure-hub-install
+            section 2.
+          checklist:
+            - Subscription exists and the Terraform app can read it
+            - Application Administrator and Groups Administrator are granted. Privileged Role Administrator is granted only when Terraform consent is explicitly turned on
+            - The paste summary is saved where the operator can read it, with no secret on this card
+        - key: p0-entra-roles
+          title: Entra directory roles replicated
+          owner: human-gate
+          dependsOn: [p0-subscription]
+          description: >
+            Directory roles take time to replicate. The operator confirms the
+            app can see them before any apply. A missing role is a failed
+            precondition, not an extra Terraform step.
+          checklist:
+            - tools/customer/verify-sp.sh summary is clean, or each todo line is resolved
+            - Admin consent stays with a person unless Terraform consent is explicitly turned on
+        - key: p0-preflight
+          title: Preflight checklist
+          owner: haa
+          dependsOn: [p0-entra-roles]
+          description: >
+            Run the preflight rows in azure-hub-install before Terraform.
+            Quota, VM sizes, Postgres HA, Foundry, Entra P1, and the operator
+            address are the checks that have failed real installs.
+          checklist:
+            - Regional vCPU quota covers the profile
+            - VM sizes have no restrictions in the zones this profile uses
+            - Postgres zone-redundant HA matches the profile, or the override is recorded
+            - Foundry starts on the bootstrap catalog
+            - Entra ID P1 is present, or group assignment is turned off
+            - No existing Axle app names clash, or the display-name prefix is set
+            - Operator IPv4 is stable and recorded in operator_ip_ranges
+          verify:
+            id: azure-preflight
+            evidence:
+              - The preflight command output, with secrets removed, as a comment on this card
+        - key: p0-github-org
+          title: GitHub organization ready
+          owner: human-gate
+          dependsOn: []
+          description: >
+            The org owner confirms the GitHub organization is on the Team plan,
+            requires 2FA, and lets Actions approve pull requests. See
+            azure-hub-install person step for the organization.
+          checklist:
+            - Plan is Team
+            - Two-factor requirement is on
+            - Actions may approve pull request reviews
+        - key: p0-release-token
+          title: Release read token in hand
+          owner: human-gate
+          dependsOn: []
+          description: >
+            Brightwire provides a read-only token for the private distribution
+            registry. It stays off this card, out of chat, and out of the fleet
+            repository. Record only that it is in the vault path the install
+            expects.
+          checklist:
+            - Token is stored in the agreed vault path
+            - This card and its comments contain no token material
+        - key: p0-dns-owner
+          title: DNS parent-zone owner named
+          owner: human-gate
+          dependsOn: []
+          description: >
+            Name the person or API that can add the four NS records at the
+            parent zone. Delegation is a person step and blocks a public
+            hostname until it is done.
+          checklist:
+            - A named owner, or an API token the operator may use, is agreed
+            - The zone name is the delegated subdomain, not the parent
+    - key: p1
+      title: P1 Terraform and infra
+      cards:
+        - key: p1-state
+          title: Terraform state account
+          owner: haa
+          dependsOn: [p0-preflight]
+          description: >
+            Create the state storage account the way azure-hub-install section
+            3.2 describes, before the staged apply. The operator identity is the
+            Terraform app.
+          checklist:
+            - State account exists and the Terraform app can use it
+            - The backend file matches that account
+        - key: p1-tfvars
+          title: tfvars from the tenant paste
+          owner: haa
+          dependsOn: [p0-preflight]
+          description: >
+            Write the tfvars from the customer paste and the preflight results.
+            Profile overrides (VM size, zones, Postgres HA, workload node count)
+            are recorded here when the subscription cannot take the defaults.
+          checklist:
+            - name_prefix, zone, region, and profile are set
+            - Spoke slugs are agreed before the first apply
+            - Every override has a one-line reason
+        - key: p1-entra-manifest
+          title: Entra permissions manifest before consent
+          owner: haa
+          dependsOn: [p1-tfvars]
+          description: >
+            Generate the versioned Entra permissions manifest and the checklist
+            from the release, profile, and feature flags in the tfvars. Review
+            them before apply. The generator does not grant consent. The optional
+            command list is print-only. Disabled features add no row. Site grants
+            are separate from Graph roles.
+          checklist:
+            - The selection matches the tfvars flags and the enabled features
+            - The manifest and checklist are saved with the install records
+            - A person has reviewed the checklist
+            - The files contain no secret and no tenant identifier
+        - key: p1-staged-apply
+          title: Staged apply to an empty plan
+          owner: haa
+          dependsOn: [p1-state, p1-tfvars, p1-entra-manifest]
+          description: >
+            Apply in the stages azure-hub-install section 3.4 lists until the
+            plan is empty. Do not hand-edit Azure resources the root owns.
+            Terraform apply on a customer subscription is run by the customer's
+            operator, not from this platform repository.
+          checklist:
+            - Each stage apply finishes
+            - The final plan is empty
+            - terraform output -json is saved for the fleet generator
+          verify:
+            id: azure-terraform-plan
+            evidence:
+              - The empty plan summary, with no secret values
+        - key: p1-entra-check
+          title: Effective Entra grants, read only
+          owner: haa
+          dependsOn: [p1-staged-apply, p1-entra-manifest]
+          description: >
+            Compare effective grants with the manifest. The check is read-only.
+            It reports missing and unexpected rows and does not grant, consent,
+            or remove anything. A second run must not add a grant.
+          checklist:
+            - verify exits 0, or each drift line is recorded for a person
+            - Site grants were supplied when the manifest lists any
+            - The command output shows that it did not consent
+            - A second run reports no new grants
+        - key: p1-dns
+          title: Delegate the DNS zone
+          owner: human-gate
+          dependsOn: [p1-staged-apply, p0-dns-owner]
+          description: >
+            Publish the four NS records from dns_name_servers at the parent
+            zone. Public resolvers must see them before the install workflow
+            is treated as reachable.
+          checklist:
+            - NS records are at the parent
+            - A public resolver returns those nameservers
+        - key: p1-foundry
+          title: Foundry bootstrap catalog and quota
+          owner: human-gate
+          dependsOn: [p1-staged-apply]
+          description: >
+            Day 0 uses the bootstrap Foundry catalog. The customer admin submits
+            the quota request and the abuse-monitoring form in parallel. Neither
+            blocks the first install.
+          checklist:
+            - Bootstrap catalog is the one applied
+            - Quota request is submitted, or explicitly deferred
+            - Marketplace offers the profile needs are accepted
+        - key: p1-cost-tags
+          title: Cost tags on the subscription
+          owner: haa
+          dependsOn: [p1-staged-apply]
+          description: >
+            Confirm the resource groups and the subscription carry the cost
+            tags the install standard requires, so this customer can be told
+            apart in the bill. Record the tag keys, not secret values.
+          checklist:
+            - Resource groups rg-prefix-network, platform, data, and tenants exist
+            - Cost tags from the install standard are present
+            - A budget alert is on, as the foundation creates it
+          verify:
+            id: azure-cost-tags
+            evidence:
+              - Tag keys and the budget alert name, pasted as a comment
+    - key: p2
+      title: P2 Hub and spoke deploy
+      cards:
+        - key: p2-fleet
+          title: Fleet repository, OIDC, and identities
+          owner: coding-agent
+          dependsOn: [p1-staged-apply, p0-github-org]
+          description: >
+            Generate the fleet repository from the template, apply the OIDC
+            prefixes and identities, and open the pull request the install
+            runbook section 4 describes. The coding agent writes the PR. A
+            person merges it.
+          checklist:
+            - Generator output matches terraform output -json
+            - OIDC subjects and identity apply are in the PR
+            - The PR links this card
+        - key: p2-github-apps
+          title: GitHub App install and vault writes
+          owner: human-gate
+          dependsOn: [p2-fleet]
+          description: >
+            The org owner clicks through the GitHub App install. Vault writes
+            of the App credentials are a person step. Nothing secret is pasted
+            on this card.
+          checklist:
+            - The App install finished
+            - Credentials are in the admin vault under the names the install expects
+            - This card has no private key or secret
+        - key: p2-install
+          title: Install workflow to a healthy platform
+          owner: haa
+          dependsOn: [p2-github-apps, p1-dns]
+          description: >
+            Run the fleet install workflow (azure-hub-install section 5). It
+            bootstraps Argo CD, applies the root application, and imports the
+            release into the customer registry. Conformance is the definition
+            of installed.
+          checklist:
+            - Install workflow run is green, or each failure has an issue link
+            - Argo CD applications for the platform are Healthy
+            - Release images are in the customer registry
+          verify:
+            id: gateway-health
+            evidence:
+              - Gateway axle-edge in namespace platform is Programmed or Accepted
+        - key: p2-seats
+          title: Hub seats and Control API tokens
+          owner: haa
+          dependsOn: [p2-install]
+          description: >
+            The hub-customer pack is three seats (main, engineering, reviewer)
+            plus coding-agent. After the first render, hub-keys mints the
+            Control API tokens and the gateway is restarted so it reads them.
+          checklist:
+            - governedGateway personas list the three seats and coding-agent
+            - Planka keys exist for each seat
+            - hub-keys.sh has been run once after the render
+        - key: p2-spoke
+          title: First spoke agreed and applied
+          owner: haa
+          dependsOn: [p2-install]
+          description: >
+            One short department slug, agreed with the customer before apply.
+            A later rename is a migration. See azure-hub-install section 6.
+          checklist:
+            - The customer agreed the slug
+            - The spoke namespace is up
+            - The slug is unused by any other fleet
+          verify:
+            id: spoke-health
+            evidence:
+              - The spoke namespace phase is Active
+    - key: p3
+      title: P3 Integrations
+      cards:
+        - key: p3-sso
+          title: Entra SSO and hub sign-in
+          owner: haa
+          dependsOn: [p2-seats]
+          description: >
+            Hub admins sign in through the Entra app Terraform created. Confirm
+            a hub admin reaches the hub without a local password. Consent links
+            that still need a Global Administrator are a person step.
+          checklist:
+            - A hub admin can sign in
+            - axle-hub-admins membership is right
+            - Leftover consent links are either done or listed on this card
+          verify:
+            id: sso-login
+            evidence:
+              - The SSO URL redirects to the identity provider, or userinfo returns 200
+        - key: p3-teams
+          title: Teams app uploaded
+          owner: human-gate
+          dependsOn: [p2-install]
+          description: >
+            Upload the hub Teams app, and each spoke's, in the Teams admin
+            center. There is no API for this. The manifest inputs supply botId
+            and validDomains.
+          checklist:
+            - Hub package is uploaded and the bot is allowed
+            - Each spoke package that this install includes is uploaded
+          verify:
+            id: chat-roundtrip
+            evidence:
+              - A probe nonce was sent and read back on the Teams path
+        - key: p3-mail
+          title: Exchange Online mail
+          owner: haa
+          dependsOn: [p3-sso]
+          description: >
+            Mail on an Azure install is Exchange Online. Run the post-consent
+            script once as a Global Administrator, then confirm the mail path
+            the mail-exchange-online runbook describes. Do not record mailbox
+            passwords.
+          checklist:
+            - Post-consent script has been run
+            - A test message can be sent
+            - What is not built yet is noted on this card
+          verify:
+            id: mail-roundtrip
+            evidence:
+              - A probe nonce was sent and read back on the mail path
+        - key: p3-control-api
+          title: GitHub issues and Control API wiring
+          owner: coding-agent
+          dependsOn: [p2-seats]
+          description: >
+            The hub can file and comment on an issue through the Control API,
+            and the install's GitHub App is the identity that does it. Prove it
+            with one test issue, then close that issue.
+          checklist:
+            - Control API answers a hub-admin call
+            - One test issue is filed and commented through the Control API
+            - The test issue is closed and linked here
+          verify:
+            id: control-api-issue
+            evidence:
+              - The Control API issue URL and the comment status
+        - key: p3-kit
+          title: Hub admin kit on the workstation
+          owner: human-gate
+          dependsOn: [p3-sso]
+          description: >
+            Install the hub admin kit in an empty folder, sign in to this hub's
+            Axle MCP, and confirm operator_identity says hub-admin. See
+            hub-admin-kit-install.
+          checklist:
+            - operator_identity reports hub-admin for this hub
+            - The poller is installed
+            - mcp.<zone> GET /me succeeds with the bearer
+    - key: p4
+      title: P4 E2E verification
+      cards:
+        - key: p4-e2e
+          title: Standard install E2E
+          owner: haa
+          dependsOn: [p3-sso, p3-teams, p3-mail, p3-control-api, p2-spoke]
+          description: >
+            The same verification for every install. Record pass or fail for
+            each checklist item, with the evidence, as a comment on this card.
+            Do not paste secrets.
+          checklist:
+            - Login and SSO succeed for a hub admin
+            - Chat round-trip — a person sends a message and the hub answers
+            - A model call through this install's model gateway returns a completion
+            - Planka opens and this board is readable by the hub admin
+            - An issue is filed and a comment is posted through the Control API
+            - Mail sends and a test message arrives
+            - Backups and a restore drill (DR) are recorded
+            - Cost tags are present on the subscription and its resource groups
+          verify:
+            id: e2e-standard
+            evidence:
+              - Pass or fail for each checklist item
+              - A RESULT.md path or a workflow run link for each item, posted as a comment on this card
+    - key: p5
+      title: P5 Cutover
+      cards:
+        - key: p5-msp
+          title: What Brightwire can and cannot see
+          owner: human-gate
+          dependsOn: [p4-e2e]
+          description: >
+            Write down the MSP access boundary from the msp-access runbook.
+            After cutover, Brightwire does not keep standing Control API access
+            to the customer hub.
+          checklist:
+            - The access boundary is stated on this card
+            - Time-boxed hub-admin access, if any, has an end
+        - key: p5-cutover
+          title: Cut over operator access
+          owner: human-gate
+          dependsOn: [p5-msp]
+          description: >
+            Remove day-0 operator access that the customer will not keep.
+            Cluster reader and admin assignments that were only for the install
+            are revoked the way azure-hub-install section 3.7 describes.
+          checklist:
+            - Install-only cluster access is removed
+            - DNS and the edge serve the customer zone
+            - The customer operator can run the hub without Brightwire signed in
+        - key: p5-conformance
+          title: Conformance on the converged cluster
+          owner: haa
+          dependsOn: [p4-e2e]
+          description: >
+            Re-run conformance after cutover changes. The report is the record
+            that the install is still green. Skips must be explained.
+          checklist:
+            - Conformance report is attached
+            - Every skip has a reason
+          verify:
+            id: azure-conformance
+            evidence:
+              - The conformance summary and the workflow run link
+    - key: p6
+      title: P6 Handoff
+      cards:
+        - key: p6-handoff
+          title: Hand the board and the runbook to the customer
+          owner: human-gate
+          dependsOn: [p5-cutover]
+          description: >
+            The customer operator owns the board from here. Walk the open cards
+            with them. The Planka board stays the source of truth.
+          checklist:
+            - The customer operator can open this board
+            - Open cards have an owner
+            - The runbook link is on this card
+        - key: p6-runbook-fixes
+          title: Runbook fixes found on this install
+          owner: hub-agent
+          dependsOn: [p4-e2e]
+          description: >
+            Every gap between this install and the runbook becomes a card on
+            this list, or an issue linked from here, so the next install is
+            quieter. Do not silently edit the runbook from the customer fleet.
+          checklist:
+            - Each gap has a card or an issue link
+            - None of those cards contain a secret
+        - key: p6-day-two
+          title: Day-two owner
+          owner: human-gate
+          dependsOn: [p6-handoff]
+          description: >
+            Name who handles day two (upgrades, a failed conformance, a quota
+            change). azure-hub-install section 8 is the procedure.
+          checklist:
+            - A named day-two owner
+            - How they reach the hub is written here, with no credentials

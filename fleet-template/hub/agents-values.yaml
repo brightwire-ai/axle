@@ -1,0 +1,16 @@
+# Hub agents: axle charts/axle-spoke in hub mode (bootstrap/hub-agents.yaml).
+# Blocks between axle-generated markers are rendered by tools/fleet/new-fleet.py from the Terraform outputs, the
+# install answers and the release pins, and rewritten on every re-run. Everything outside them is yours. Change a
+# generated value through its input (terraform/azure/envs/_template, install.yaml, adopt-release), or delete the two
+# marker lines to adopt the block (the generator then leaves it alone).
+# >>> axle-generated: install
+# <<< axle-generated: install
+budgets:
+  monthlyUsd: 500
+  softAlertPercent: 80
+  hardStop: false
+# Optional: enable streaming Hub Chat -> Hub Agent turns on the hub sidecar (:9090).
+# Pair with assistantQueue.doors.openwebui.hubAgents.enabled: true in hub/values.yaml.
+# sidecar:
+#   hubChat:
+#     enabled: true

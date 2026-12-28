@@ -1,0 +1,1231 @@
+{{- if and .Values.keycloak.enabled .Values.keycloak.realmBootstrap.enabled }}
+{{- $rb := .Values.keycloak.realmBootstrap }}
+{{- /* Plan unit A9 (Entra hub realm): the auto-create flow, the OpenID Connect form of the microsoft broker and the
+     group mapper render only when a hub-realm broker asks for them, so every other hub keeps this script unchanged. */}}
+{{- $extras := include "axle-hub.hubBrokerExtras" . }}
+{{- $owDoor := (((.Values.assistantQueue).doors) | default dict).openwebui | default dict }}
+{{- $realmsJson := include "axle-hub.realmsJson" . }}
+{{- if and (.Values.assistantQueue).enabled $owDoor.enabled }}
+{{- $cid := $owDoor.clientId | default "hub-chat" }}
+{{- $aud := $owDoor.audience | default "hub-chat-door" }}
+{{- if eq $aud "control-api" }}
+{{- fail "assistantQueue.doors.openwebui.audience must be its own audience, not control-api (PRD N13)" }}
+{{- end }}
+{{- $realms := $realmsJson | fromJson }}
+{{- $hubRealm := index $realms "hubRealm" }}
+{{- $groups := index $hubRealm "groups" | default list }}
+{{- if not (has "hub-chat-admins" $groups) }}
+{{- $groups = append $groups "hub-chat-admins" }}
+{{- $_ := set $hubRealm "groups" $groups }}
+{{- end }}
+{{- $clients := index $hubRealm "clients" | default list }}
+{{- $outClients := list }}
+{{- $found := false }}
+{{- range $clients }}
+{{- if eq (toString .clientId) $cid }}
+{{- $found = true }}
+{{- $clientAuds := .audiences | default list }}
+{{- $customAuds := .customAudiences | default list }}
+{{- if or (has "control-api" $clientAuds) (has "control-api" $customAuds) }}
+{{- fail (printf "hubRealm.clients[%s] must not carry audience control-api (PRD N13)" $cid) }}
+{{- end }}
+{{- $c := deepCopy . }}
+{{- if and (not (has $aud $clientAuds)) (not (has $aud $customAuds)) }}
+{{- $customAuds = append $customAuds $aud }}
+{{- $_ := set $c "customAudiences" $customAuds }}
+{{- end }}
+{{- $_ := set $c "includeAmr" true }}
+{{- $outClients = append $outClients $c }}
+{{- else }}
+{{- $outClients = append $outClients . }}
+{{- end }}
+{{- end }}
+{{- if not $found }}
+{{- $outClients = append $outClients (dict "clientId" $cid "secretName" (printf "keycloak-client-%s" $cid) "namespace" .Values.chat.namespace "customAudiences" (list $aud) "includeAmr" true "redirectUris" (list) "webOrigins" (list)) }}
+{{- end }}
+{{- $_ := set $hubRealm "clients" $outClients }}
+{{- $_ := set $realms "hubRealm" $hubRealm }}
+{{- $realmsJson = $realms | toJson }}
+{{- end }}
+{{- $hd := ((.Values.controlApi | default dict).hubDirectory) | default dict }}
+{{- if $hd.enabled }}
+{{- $realms := $realmsJson | fromJson }}
+{{- $hubRealm := index $realms "hubRealm" }}
+{{- $dcid := $hd.clientId | default "control-api-directory" }}
+{{- $dsec := $hd.secretName | default "keycloak-client-control-api-directory" }}
+{{- $_ := set $hubRealm "directoryClient" (dict "clientId" $dcid "secretName" $dsec "serviceAccount" true "standardFlow" false "publicClient" false "redirectUris" (list) "webOrigins" (list)) }}
+{{- $_ := set $realms "hubRealm" $hubRealm }}
+{{- $realmsJson = $realms | toJson }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $rb.serviceAccountName }}
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: keycloak
+data:
+  realms.json: {{ $realmsJson | quote }}
+  bootstrap.sh: |
+    #!/usr/bin/env bash
+    # Idempotent realm bootstrap for the hub Keycloak. Desired state comes from
+    # /config/realms.json; the admin credential from the environment. Creates
+    # what is missing, re-applies settings, never rotates a client secret.
+    set -euo pipefail
+    CFG=/config/realms.json
+    : "${KC_URL:?}" "${KC_MGMT_URL:?}" "${KC_PUBLIC_URL:?}" "${KC_ADMIN_USER:?}" "${KC_ADMIN_PASSWORD:?}" "${TARGET_NAMESPACE:?}"
+    WORK=$(mktemp -d)
+    log() { printf '[realm-bootstrap] %s\n' "$*" >&2; }
+    fail() { log "ERROR: $*"; exit 1; }
+
+    log "waiting for keycloak readiness at $KC_MGMT_URL"
+    for _ in $(seq 1 180); do
+      if curl -fsS -o /dev/null "$KC_MGMT_URL/health/ready"; then break; fi
+      sleep 5
+    done
+    curl -fsS -o /dev/null "$KC_MGMT_URL/health/ready" || fail "keycloak not ready"
+
+    TOKEN=""
+    login() {
+      TOKEN=$(curl -fsS -X POST "$KC_URL/realms/master/protocol/openid-connect/token" \
+        -d grant_type=password -d client_id=admin-cli \
+        --data-urlencode "username=$KC_ADMIN_USER" --data-urlencode "password=$KC_ADMIN_PASSWORD" \
+        | jq -r '.access_token // empty')
+      [ -n "$TOKEN" ] || fail "admin login failed"
+    }
+
+    # api METHOD PATH [BODY]: prints the HTTP status; the body lands in $WORK/out.
+    api() {
+      local m=$1 p=$2 body=${3:-}
+      if [ -n "$body" ]; then
+        curl -sS -o "$WORK/out" -w '%{http_code}' -X "$m" -H "Authorization: Bearer $TOKEN" \
+          -H 'Content-Type: application/json' "$KC_URL/admin$p" --data-binary "$body"
+      else
+        curl -sS -o "$WORK/out" -w '%{http_code}' -X "$m" -H "Authorization: Bearer $TOKEN" "$KC_URL/admin$p"
+      fi
+    }
+    expect() {
+      local code=$1 re=$2 ctx=$3
+      [[ "$code" =~ ^($re)$ ]] || fail "$ctx: HTTP $code $(head -c 300 "$WORK/out" 2>/dev/null || true)"
+    }
+
+    # Timeouts present on one realm object in realms.json. Absent or null keys
+    # are dropped: the PUT below only sends what values asked for, and Keycloak
+    # leaves every other realm field (including a tenant's SSO timeouts) as it is.
+    realm_session() {
+      jq -c '{ssoSessionIdleTimeout, ssoSessionMaxLifespan, accessTokenLifespan} | with_entries(select(.value != null))' <<<"${1:?realm json}"
+    }
+
+    # Realm settings applied on every run. With mail enabled (realms.json .mail,
+    # relay coordinates and credential in the SMTP_* environment from the
+    # platform mail Secret) every realm gets smtpServer, "Forgot password" and
+    # the e-mail verification flag from values; the from address is the realm's
+    # smtpFrom or the platform SMTP_FROM. Nothing from the environment is logged.
+    # The second argument is the object from realm_session (possibly {}).
+    # Keycloak's update merges non-null fields, so this body does not clear
+    # settings it does not name.
+    realm_settings() {
+      # ${var:-{}} is not safe: the first } closes the expansion and a set
+      # value gains a trailing }.
+      local from=$1 session=${2-} body
+      if [ -z "$session" ]; then session='{}'; fi
+      body='{"enabled":true,"registrationAllowed":false,"sslRequired":"external","bruteForceProtected":true,"loginWithEmailAllowed":true,"duplicateEmailsAllowed":false}'
+      if [ "$(jq -r '.mail.enabled // false' "$CFG")" = true ]; then
+        : "${SMTP_HOST:?}" "${SMTP_PORT:?}" "${SMTP_USERNAME:?}" "${SMTP_PASSWORD:?}" "${SMTP_FROM:?}"
+        body=$(jq -c --arg host "$SMTP_HOST" --arg port "$SMTP_PORT" --arg user "$SMTP_USERNAME" --arg pass "$SMTP_PASSWORD" \
+          --arg from "${from:-$SMTP_FROM}" --arg name "$(jq -r '.mail.fromDisplayName // ""' "$CFG")" \
+          --arg starttls "$(jq -r '.mail.starttls' "$CFG")" --arg ssl "$(jq -r '.mail.ssl' "$CFG")" \
+          --argjson reset "$(jq -c '.mail.resetPasswordAllowed' "$CFG")" --argjson verify "$(jq -c '.mail.verifyEmail' "$CFG")" \
+          '. + {resetPasswordAllowed:$reset, verifyEmail:$verify, smtpServer:{host:$host, port:$port, from:$from, fromDisplayName:$name, replyTo:$from, auth:"true", user:$user, password:$pass, starttls:$starttls, ssl:$ssl}}' <<<"$body")
+      fi
+      body=$(jq -c --argjson session "$session" \
+        '. + ($session | with_entries(select(.key == "ssoSessionIdleTimeout" or .key == "ssoSessionMaxLifespan" or .key == "accessTokenLifespan")))' <<<"$body")
+      printf '%s' "$body"
+    }
+
+    ensure_realm() {
+      local name=$1 display=$2 from=${3:-} session=${4-} code
+      if [ -z "$session" ]; then session='{}'; fi
+      login
+      code=$(api GET "/realms/$name")
+      if [ "$code" = 404 ]; then
+        log "creating realm $name"
+        code=$(api POST /realms "$(jq -n --arg r "$name" --arg d "$display" '{realm:$r, displayName:$d, enabled:true}')")
+        expect "$code" 201 "create realm $name"
+      else
+        expect "$code" 200 "get realm $name"
+      fi
+      code=$(api PUT "/realms/$name" "$(realm_settings "$from" "$session")")
+      expect "$code" 204 "update realm $name"
+      if jq -e 'length > 0' <<<"$session" >/dev/null; then
+        log "realm $name session $session"
+      fi
+      if [ "$(jq -r '.mail.enabled // false' "$CFG")" = true ]; then
+        log "realm $name converged (smtp $SMTP_HOST:$SMTP_PORT from ${from:-$SMTP_FROM}, resetPasswordAllowed $(jq -r .mail.resetPasswordAllowed "$CFG"))"
+      else
+        log "realm $name converged"
+      fi
+    }
+
+    ensure_group() {
+      local realm=$1 group=$2 code
+      code=$(api GET "/realms/$realm/groups?search=$group&exact=true"); expect "$code" 200 "list groups"
+      if [ "$(jq -r --arg g "$group" '[.[] | select(.name==$g)] | length' "$WORK/out")" = 0 ]; then
+        log "creating group $realm/$group"
+        code=$(api POST "/realms/$realm/groups" "$(jq -n --arg g "$group" '{name:$g}')"); expect "$code" 201 "create group $group"
+      fi
+    }
+
+    require_totp() {
+      local realm=$1 code body
+      code=$(api GET "/realms/$realm/authentication/required-actions/CONFIGURE_TOTP"); expect "$code" 200 "get CONFIGURE_TOTP"
+      body=$(jq '.enabled=true | .defaultAction=true' "$WORK/out")
+      code=$(api PUT "/realms/$realm/authentication/required-actions/CONFIGURE_TOTP" "$body"); expect "$code" 204 "require CONFIGURE_TOTP"
+      log "realm $realm: OTP configuration required at first login"
+    }
+
+    # Client scope `groups` with a group-membership mapper, default for new clients. Prints its id.
+    ensure_groups_scope() {
+      local realm=$1 code id
+      code=$(api GET "/realms/$realm/client-scopes"); expect "$code" 200 "list client scopes"
+      id=$(jq -r '.[] | select(.name=="groups") | .id' "$WORK/out")
+      if [ -z "$id" ]; then
+        log "creating client scope $realm/groups"
+        code=$(api POST "/realms/$realm/client-scopes" '{"name":"groups","protocol":"openid-connect","attributes":{"include.in.token.scope":"true","display.on.consent.screen":"false"},"protocolMappers":[{"name":"groups","protocol":"openid-connect","protocolMapper":"oidc-group-membership-mapper","consentRequired":false,"config":{"full.path":"false","id.token.claim":"true","access.token.claim":"true","userinfo.token.claim":"true","claim.name":"groups"}}]}')
+        expect "$code" 201 "create groups scope"
+        code=$(api GET "/realms/$realm/client-scopes"); expect "$code" 200 "list client scopes"
+        id=$(jq -r '.[] | select(.name=="groups") | .id' "$WORK/out")
+      fi
+      # 409 when the scope is already a realm default (re-runs).
+      code=$(api PUT "/realms/$realm/default-default-client-scopes/$id"); expect "$code" '204|409' "default groups scope"
+      printf '%s' "$id"
+    }
+
+    # Hardcoded `spoke` claim on the realm's groups scope so ID, access and userinfo tokens
+    # name the spoke. The issuer already selects the realm; the claim is what Pulse and the
+    # Control API read beside `groups` (spoke-admins / spoke-users). Idempotent.
+    ensure_spoke_claim() {
+      local realm=$1 scope=$2 slug=$3 code id mapper
+      [ -n "$slug" ] || return 0
+      code=$(api GET "/realms/$realm/client-scopes/$scope/protocol-mappers/models"); expect "$code" 200 "list mappers $realm"
+      mapper=$(jq -c 'first(.[] | select(.name=="spoke")) // empty' "$WORK/out")
+      if [ -z "$mapper" ]; then
+        log "adding spoke claim $realm=$slug"
+        code=$(api POST "/realms/$realm/client-scopes/$scope/protocol-mappers/models" "$(jq -nc --arg s "$slug" '{name:"spoke",protocol:"openid-connect",protocolMapper:"oidc-hardcoded-claim-mapper",consentRequired:false,config:{"claim.name":"spoke","claim.value":$s,"jsonType.label":"String","id.token.claim":"true","access.token.claim":"true","userinfo.token.claim":"true"}}')")
+        expect "$code" 201 "create spoke mapper"
+      else
+        id=$(jq -r .id <<<"$mapper")
+        code=$(api PUT "/realms/$realm/client-scopes/$scope/protocol-mappers/models/$id" "$(jq -c --arg s "$slug" '.protocolMapper="oidc-hardcoded-claim-mapper" | .config["claim.value"]=$s | .config["claim.name"]="spoke" | .config["id.token.claim"]="true" | .config["access.token.claim"]="true" | .config["userinfo.token.claim"]="true" | .config["jsonType.label"]="String"' <<<"$mapper")")
+        expect "$code" 204 "update spoke mapper"
+      fi
+    }
+
+    # converge_executions REALM ALIAS SPEC: the executions of flow (or sub-flow) ALIAS
+    # converged from SPEC {executions:[{provider, requirement, priority?, config?}]}:
+    # missing ones are added; requirement, priority and the authenticator config
+    # (alias <ALIAS>-<provider>) are re-applied on every run.
+    converge_executions() {
+      local realm=$1 alias=$2 spec=$3 code exec provider n pri req cfg cfgid body
+      code=$(api GET "/realms/$realm/authentication/flows/$alias/executions"); expect "$code" 200 "list $alias executions"
+      cp "$WORK/out" "$WORK/execs"
+      while read -r provider; do
+        [ -n "$provider" ] || continue
+        if [ "$(jq -r --arg p "$provider" '[.[] | select(.providerId==$p)] | length' "$WORK/execs")" = 0 ]; then
+          code=$(api POST "/realms/$realm/authentication/flows/$alias/executions/execution" "$(jq -nc --arg p "$provider" '{provider:$p}')")
+          expect "$code" 201 "add $provider to $alias"
+        fi
+      done < <(jq -r '.executions[].provider' <<<"$spec")
+      code=$(api GET "/realms/$realm/authentication/flows/$alias/executions"); expect "$code" 200 "list $alias executions"
+      cp "$WORK/out" "$WORK/execs"
+      n=0
+      while read -r e; do
+        [ -n "$e" ] || continue
+        n=$((n+1))
+        provider=$(jq -r .provider <<<"$e"); req=$(jq -r '.requirement // "REQUIRED"' <<<"$e"); pri=$(jq -r --argjson d $((n*10)) '.priority // $d' <<<"$e")
+        exec=$(jq -r --arg p "$provider" '[.[] | select(.providerId==$p)][0].id // empty' "$WORK/execs")
+        [ -n "$exec" ] || fail "execution $provider missing from $alias"
+        body=$(jq -nc --arg id "$exec" --arg req "$req" --argjson pri "$pri" '{id:$id,requirement:$req,priority:$pri}')
+        code=$(api PUT "/realms/$realm/authentication/flows/$alias/executions" "$body"); expect "$code" '202|204' "set $provider in $alias to $req"
+        cfg=$(jq -c '.config // empty' <<<"$e")
+        [ -n "$cfg" ] || continue
+        cfgid=$(jq -r --arg p "$provider" '[.[] | select(.providerId==$p)][0].authenticationConfig // empty' "$WORK/execs")
+        body=$(jq -nc --arg a "$alias-$provider" --argjson c "$cfg" '{alias:$a,config:$c}')
+        if [ -z "$cfgid" ]; then
+          code=$(api POST "/realms/$realm/authentication/executions/$exec/config" "$body"); expect "$code" 201 "configure $provider in $alias"
+        else
+          code=$(api PUT "/realms/$realm/authentication/config/$cfgid" "$(jq -c --arg id "$cfgid" '. + {id:$id}' <<<"$body")"); expect "$code" 204 "reconfigure $provider in $alias"
+        fi
+      done < <(jq -c '.executions[]' <<<"$spec")
+    }
+
+    # ensure_flow REALM SPEC: a top-level authentication flow converged from
+    # {alias, description, executions:[{provider, requirement, priority?, config?}]}.
+    # Missing flows and executions are created; requirement, priority and the
+    # authenticator config are re-applied on every run. Prints the flow id.
+    ensure_flow() {
+      local realm=$1 spec=$2 code id alias exec provider n pri req cfg cfgid body
+      login
+      alias=$(jq -r .alias <<<"$spec")
+      code=$(api GET "/realms/$realm/authentication/flows"); expect "$code" 200 "list authentication flows"
+      id=$(jq -r --arg a "$alias" '.[] | select(.alias==$a) | .id // empty' "$WORK/out")
+      if [ -z "$id" ]; then
+        log "creating flow $realm/$alias"
+        code=$(api POST "/realms/$realm/authentication/flows" "$(jq -c '{alias, description:(.description // .alias), providerId:"basic-flow", topLevel:true, builtIn:false}' <<<"$spec")")
+        expect "$code" 201 "create flow $alias"
+        code=$(api GET "/realms/$realm/authentication/flows"); expect "$code" 200 "list authentication flows"
+        id=$(jq -r --arg a "$alias" '.[] | select(.alias==$a) | .id // empty' "$WORK/out")
+      fi
+      [ -n "$id" ] || fail "flow $realm/$alias id missing"
+      converge_executions "$realm" "$alias" "$spec"
+      printf '%s' "$id"
+    }
+
+    # operator-otp is username/password and then a required OTP form. Only clients
+    # that set requireOtp are bound to it. The shared browser flow is unchanged.
+    # Prints the flow id.
+    ensure_otp_flow() {
+      local realm=$1 code id exec provider cfgid pri amr_val body
+      login
+      code=$(api GET "/realms/$realm/authentication/flows"); expect "$code" 200 "list authentication flows"
+      id=$(jq -r '.[] | select(.alias=="operator-otp") | .id // empty' "$WORK/out")
+      if [ -z "$id" ]; then
+        log "creating operator-otp flow in $realm"
+        code=$(api POST "/realms/$realm/authentication/flows" '{"alias":"operator-otp","description":"Username, password, then OTP","providerId":"basic-flow","topLevel":true,"builtIn":false}')
+        expect "$code" 201 "create operator-otp flow"
+        code=$(api POST "/realms/$realm/authentication/flows/operator-otp/executions/execution" '{"provider":"auth-username-password-form"}')
+        expect "$code" 201 "add username-password execution"
+        code=$(api POST "/realms/$realm/authentication/flows/operator-otp/executions/execution" '{"provider":"auth-otp-form"}')
+        expect "$code" 201 "add otp execution"
+        code=$(api GET "/realms/$realm/authentication/flows"); expect "$code" 200 "list authentication flows"
+        id=$(jq -r '.[] | select(.alias=="operator-otp") | .id' "$WORK/out")
+      fi
+      [ -n "$id" ] || fail "operator-otp flow id missing"
+      code=$(api GET "/realms/$realm/authentication/flows/operator-otp/executions"); expect "$code" 200 "list operator-otp executions"
+      cp "$WORK/out" "$WORK/otp-execs"
+      while IFS=$(printf '\t') read -r exec provider cfgid; do
+        [ -n "$exec" ] || continue
+        pri=10; amr_val=pwd
+        if [ "$provider" = auth-otp-form ]; then pri=20; amr_val=otp; fi
+        body=$(jq -nc --arg id "$exec" --argjson pri "$pri" '{id:$id,requirement:"REQUIRED",priority:$pri}')
+        code=$(api PUT "/realms/$realm/authentication/flows/operator-otp/executions" "$body")
+        expect "$code" '202|204' "require execution $provider"
+        if [ "$provider" = auth-username-password-form ] || [ "$provider" = auth-otp-form ]; then
+          body=$(jq -nc --arg a "operator-otp-$provider" --arg v "$amr_val" '{alias:$a,config:{"default.reference.value":$v,"default.reference.maxAge":"86400"}}')
+          if [ -z "$cfgid" ]; then
+            code=$(api POST "/realms/$realm/authentication/executions/$exec/config" "$body")
+            expect "$code" 201 "configure amr on $provider in operator-otp"
+          else
+            code=$(api PUT "/realms/$realm/authentication/config/$cfgid" "$(jq -c --arg id "$cfgid" '. + {id:$id}' <<<"$body")")
+            expect "$code" 204 "reconfigure amr on $provider in operator-otp"
+          fi
+        fi
+      done < <(jq -r '.[] | [.id, (.providerId // ""), (.authenticationConfig // "")] | @tsv' "$WORK/otp-execs")
+      printf '%s' "$id"
+    }
+
+    # converge_subflow REALM PARENT ALIAS REQUIREMENT PRIORITY: a basic-flow sub-flow ALIAS
+    # directly under flow PARENT, created if missing; requirement and priority re-applied.
+    # Sub-flow aliases are realm-wide, like top-level ones.
+    converge_subflow() {
+      local realm=$1 parent=$2 alias=$3 req=$4 pri=$5 code exec body
+      code=$(api GET "/realms/$realm/authentication/flows/$parent/executions"); expect "$code" 200 "list $parent executions"
+      exec=$(jq -r --arg a "$alias" '[.[] | select(.level == 0 and .authenticationFlow == true and .displayName == $a)][0].id // empty' "$WORK/out")
+      if [ -z "$exec" ]; then
+        log "creating sub-flow $realm/$parent/$alias"
+        code=$(api POST "/realms/$realm/authentication/flows/$parent/executions/flow" "$(jq -nc --arg a "$alias" '{alias:$a,description:$a,type:"basic-flow",provider:"registration-page-form"}')")
+        expect "$code" 201 "create sub-flow $alias"
+        code=$(api GET "/realms/$realm/authentication/flows/$parent/executions"); expect "$code" 200 "list $parent executions"
+        exec=$(jq -r --arg a "$alias" '[.[] | select(.level == 0 and .authenticationFlow == true and .displayName == $a)][0].id // empty' "$WORK/out")
+      fi
+      [ -n "$exec" ] || fail "sub-flow $alias missing from $parent"
+      body=$(jq -nc --arg id "$exec" --arg req "$req" --argjson pri "$pri" '{id:$id,requirement:$req,priority:$pri}')
+      code=$(api PUT "/realms/$realm/authentication/flows/$parent/executions" "$body"); expect "$code" '202|204' "set sub-flow $alias to $req"
+    }
+
+    # broker-mfa (postBrokerLogin mfa) is the second factor after a brokered login:
+    #   broker-mfa-verify (CONDITIONAL, runs when the user has a second factor):
+    #     passkey or security key (amr hwk), OTP (amr otp) or a recovery code (amr otp),
+    #     any one of them;
+    #   broker-mfa-enroll (CONDITIONAL, runs when verify did not): a required OTP form,
+    #     so a user with no second factor sets up OTP, then recovery codes, before
+    #     the sign-in completes.
+    # A flow of alternatives alone refuses a user with nothing enrolled ("credential
+    # setup required"); the enroll branch is what makes first sign-in work.
+    # ensure_second_factor_actions runs first, so the realm is ready before the
+    # identity provider is bound to the flow.
+    ensure_mfa_flow() {
+      local realm=$1 amr_otp amr_hwk
+      amr_otp='{"default.reference.value":"otp","default.reference.maxAge":"86400"}'
+      amr_hwk='{"default.reference.value":"hwk","default.reference.maxAge":"86400"}'
+      ensure_second_factor_actions "$realm"
+      ensure_flow "$realm" '{"alias":"broker-mfa","description":"Second factor after a brokered login: passkey, OTP or recovery code, or enroll OTP","executions":[]}' >/dev/null
+      converge_subflow "$realm" broker-mfa broker-mfa-verify CONDITIONAL 10
+      converge_executions "$realm" broker-mfa-verify "$(jq -nc --argjson otp "$amr_otp" --argjson hwk "$amr_hwk" '{executions:[
+        {provider:"conditional-user-configured",requirement:"REQUIRED"},
+        {provider:"webauthn-authenticator",requirement:"ALTERNATIVE",config:$hwk},
+        {provider:"auth-otp-form",requirement:"ALTERNATIVE",config:$otp},
+        {provider:"auth-recovery-authn-code-form",requirement:"ALTERNATIVE",config:$otp}]}')"
+      converge_subflow "$realm" broker-mfa broker-mfa-enroll CONDITIONAL 20
+      converge_executions "$realm" broker-mfa-enroll "$(jq -nc --argjson otp "$amr_otp" '{executions:[
+        {provider:"conditional-sub-flow-executed",requirement:"REQUIRED",config:{flow_to_check:"broker-mfa-verify",check_result:"not-executed"}},
+        {provider:"auth-otp-form",requirement:"REQUIRED",config:$otp}]}')"
+    }
+
+    # Required actions behind broker-mfa: OTP setup chains into recovery codes
+    # (CONFIGURE_TOTP add-recovery-codes), recovery codes and passkey registration
+    # are enabled, and the WebAuthn relying-party name shown by passkey managers is
+    # the realm display name instead of "keycloak". Users who already have OTP or a
+    # passkey but no recovery codes get CONFIGURE_RECOVERY_AUTHN_CODES, because
+    # Keycloak only chains codes for a new OTP. Credentials are never read or changed.
+    ensure_second_factor_actions() {
+      local realm=$1 code a id username actions types display
+      login
+      for a in CONFIGURE_TOTP CONFIGURE_RECOVERY_AUTHN_CODES webauthn-register; do
+        code=$(api GET "/realms/$realm/authentication/required-actions/$a"); expect "$code" 200 "get required action $a"
+        if [ "$(jq -r .enabled "$WORK/out")" != true ]; then
+          code=$(api PUT "/realms/$realm/authentication/required-actions/$a" "$(jq -c '.enabled=true' "$WORK/out")"); expect "$code" 204 "enable required action $a"
+          log "realm $realm: required action $a enabled"
+        fi
+      done
+      code=$(api PUT "/realms/$realm/authentication/required-actions/CONFIGURE_TOTP/config" '{"config":{"add-recovery-codes":"true"}}')
+      expect "$code" 204 "chain recovery codes after OTP setup"
+      code=$(api GET "/realms/$realm"); expect "$code" 200 "get realm $realm"
+      if [ "$(jq -r '.webAuthnPolicyRpEntityName // "keycloak"' "$WORK/out")" = keycloak ]; then
+        display=$(jq -r '.displayName // .realm' "$WORK/out")
+        code=$(api PUT "/realms/$realm" "$(jq -nc --arg n "$display" '{webAuthnPolicyRpEntityName:$n}')"); expect "$code" 204 "name WebAuthn relying party"
+      fi
+      code=$(api GET "/realms/$realm/users?max=1000&enabled=true"); expect "$code" 200 "list users of $realm"
+      [ "$(jq length "$WORK/out")" -lt 1000 ] || fail "realm $realm has too many users for the recovery-code backfill"
+      cp "$WORK/out" "$WORK/mfa-users"
+      while IFS=$(printf '\t') read -r id username actions; do
+        [ -n "$id" ] || continue
+        jq -e 'index("CONFIGURE_RECOVERY_AUTHN_CODES") != null' <<<"$actions" >/dev/null && continue
+        code=$(api GET "/realms/$realm/users/$id/credentials"); expect "$code" 200 "list credential types of $username"
+        types=$(jq -c '[.[].type]' "$WORK/out")
+        jq -e '(index("otp") != null or index("webauthn") != null) and index("recovery-authn-codes") == null' <<<"$types" >/dev/null || continue
+        code=$(api PUT "/realms/$realm/users/$id" "$(jq -nc --argjson a "$actions" '{requiredActions:($a + ["CONFIGURE_RECOVERY_AUTHN_CODES"])}')")
+        expect "$code" 204 "ask $username for recovery codes"
+        log "realm $realm: $username will save recovery codes at next sign-in"
+      done < <(jq -r '.[] | select(.serviceAccountClientId == null) | [.id, .username, (.requiredActions // [] | tojson)] | @tsv' "$WORK/mfa-users")
+    }
+
+    # Anonymous client-registration component. provider is the Keycloak provider id
+    # (trusted-hosts, max-clients, allowed-client-templates, scope, consent-required).
+    # Only the anonymous subtype is written; authenticated policies are left alone.
+    dcr_upsert_component() {
+      local realm=$1 realm_id=$2 provider=$3 name=$4 config=$5
+      local id code body
+      local ptype='org.keycloak.services.clientregistration.policy.ClientRegistrationPolicy'
+      id=$(jq -r --arg p "$provider" '[.[] | select(.providerId==$p and .subType=="anonymous")][0].id // empty' "$WORK/components")
+      body=$(jq -nc --arg id "$id" --arg name "$name" --arg p "$provider" --arg parent "$realm_id" --arg t "$ptype" --argjson config "$config" \
+        '{name:$name, providerId:$p, providerType:$t, parentId:$parent, subType:"anonymous", config:$config} + (if $id == "" then {} else {id:$id} end)')
+      if [ -z "$id" ]; then
+        log "creating anonymous client-registration policy $provider"
+        code=$(api POST "/realms/$realm/components" "$body"); expect "$code" 201 "create anonymous $provider"
+      else
+        code=$(api PUT "/realms/$realm/components/$id" "$body"); expect "$code" 204 "update anonymous $provider"
+      fi
+    }
+
+    # Trusted Hosts is the switch that opens or locks anonymous registration.
+    # Callers open it only after the other policies and the client profile are
+    # in place, and lock it before those are relaxed.
+    dcr_trusted_hosts() {
+      local realm=$1 realm_id=$2 enabled=$3 spec=$4
+      local code body
+      local ptype='org.keycloak.services.clientregistration.policy.ClientRegistrationPolicy'
+      code=$(api GET "/realms/$realm/components?parent=${realm_id}&type=${ptype}")
+      expect "$code" 200 "list client registration policies"
+      cp "$WORK/out" "$WORK/components"
+      if [ "$enabled" = true ]; then
+        body=$(jq -nc --argjson hosts "$(jq -c '.trustedHosts // []' <<<"$spec")" \
+          '{"trusted-hosts":$hosts,"host-sending-registration-request-must-match":["false"],"client-uris-must-match":["true"]}')
+      else
+        body='{"trusted-hosts":[],"host-sending-registration-request-must-match":["true"],"client-uris-must-match":["true"]}'
+      fi
+      dcr_upsert_component "$realm" "$realm_id" trusted-hosts "Trusted Hosts" "$body"
+    }
+
+    # Max clients, allowed scopes, full-scope disabled, consent, and protocol
+    # mappers. Consent Required stays while registration is open: a signed-in
+    # hub admin must see the client before a code is issued. Token exchange is
+    # done by confidential client mcp-axle, which does not require consent, so
+    # this screen does not reject the edge's exchange. Allowed protocol mappers
+    # is an empty-effective list (one sentinel that is not a mapper type): an
+    # anonymous client cannot add a mapper, including one that sets groups,
+    # roles, or an audience. A missing list would fall through to Keycloak's
+    # default, which still allows user-attribute mappers to rename claims.
+    # allow-default-scopes is false while open so a request cannot name
+    # a realm default or optional scope that allowedScopes does not list.
+    # basic is always added: when a registration request carries any scope,
+    # Keycloak 26 sets the client's default scopes to [basic]
+    # (AbstractClientRegistrationProvider.create) and the Allowed Client
+    # Scopes policy checks that list too. Without it every request that names
+    # a scope, Claude's included, is refused with insufficient_scope.
+    dcr_registration_policies() {
+      local realm=$1 realm_id=$2 enabled=$3 max=$4 spec=$5
+      local code body cid
+      local ptype='org.keycloak.services.clientregistration.policy.ClientRegistrationPolicy'
+      code=$(api GET "/realms/$realm/components?parent=${realm_id}&type=${ptype}")
+      expect "$code" 200 "list client registration policies"
+      cp "$WORK/out" "$WORK/components"
+      body=$(jq -nc --arg max "$max" '{"max-clients":[$max]}')
+      dcr_upsert_component "$realm" "$realm_id" max-clients "Max Clients Limit" "$body"
+      if [ "$enabled" = true ]; then
+        body=$(jq -nc --argjson scopes "$(jq -c '.allowedScopes // []' <<<"$spec")" \
+          '{"allowed-client-scopes":($scopes + (["basic"] - $scopes)),"allow-default-scopes":["false"]}')
+      else
+        body='{"allowed-client-scopes":[],"allow-default-scopes":["true"]}'
+      fi
+      dcr_upsert_component "$realm" "$realm_id" allowed-client-templates "Allowed Client Scopes" "$body"
+      cid=$(jq -r '[.[] | select(.providerId=="scope" and .subType=="anonymous")][0].id // empty' "$WORK/components")
+      if [ -z "$cid" ]; then
+        dcr_upsert_component "$realm" "$realm_id" scope "Full Scope Disabled" '{}'
+      fi
+      cid=$(jq -r '[.[] | select(.providerId=="consent-required" and .subType=="anonymous")][0].id // empty' "$WORK/components")
+      if [ -z "$cid" ]; then
+        dcr_upsert_component "$realm" "$realm_id" consent-required "Consent Required" '{}'
+      fi
+      # Sentinel, not a mapper id. An empty JSON array is easy for a client to
+      # drop; a non-empty list that matches no mapper type denies every mapper.
+      body='{"allowed-protocol-mapper-types":["axle-dcr-no-protocol-mappers"]}'
+      dcr_upsert_component "$realm" "$realm_id" allowed-protocol-mappers "Allowed Protocol Mapper Types" "$body"
+    }
+
+    # Client policy axle-mcp-dcr. Applied only when the client is created or
+    # updated by anonymous registration or its registration access token, so
+    # the admin API (this Job) can still create confidential clients.
+    # At token time the condition abstains; the client attributes written at
+    # registration (PKCE S256, no implicit, no password grant, full scope off,
+    # authenticator none, consent required, redirect pattern) are what later
+    # requests enforce. The second URI executor rejects every non-empty value
+    # in the other client URI fields (jwks, sector identifier, logo, logout
+    # including front-channel, web origin, root/admin/base). Those fields are
+    # how a registration reaches the Keycloak server (SSRF) or paints a logo
+    # on the consent screen. An empty field is skipped by the executor, so a
+    # Claude registration that only sends redirect_uris still succeeds. ^$
+    # matches only the empty string, which the executor does not evaluate.
+    # frontchannel.logout.url is the attribute name, not a camelCase field:
+    # the executor reads unknown names straight from client attributes.
+    dcr_client_policies() {
+      local realm=$1 enabled=$2 spec=$3
+      local code profile policy merged
+      profile=$(jq -nc --argjson patterns "$(jq -c '.redirectPatterns // []' <<<"$spec")" '{
+        name:"axle-mcp-dcr",
+        description:"Anonymous MCP dynamic clients: public PKCE S256, authorization code only, consent required, redirect allowlist",
+        executors:[
+          {executor:"secure-client-authenticator", configuration:{"allowed-client-authenticators":["none"]}},
+          {executor:"pkce-enforcer", configuration:{"auto-configure":true}},
+          {executor:"reject-implicit-grant", configuration:{"auto-configure":true}},
+          {executor:"reject-ropc-grant", configuration:{"auto-configure":true}},
+          {executor:"full-scope-disabled", configuration:{"auto-configure":true}},
+          {executor:"consent-required", configuration:{"auto-configure":true}},
+          {executor:"secure-client-uris-pattern", configuration:{"allowed-patterns":$patterns, "client-uri-fields":["redirectUris"]}},
+          {executor:"secure-client-uris-pattern", configuration:{
+            "allowed-patterns":["^$"],
+            "client-uri-fields":["rootUrl","adminUrl","baseUrl","webOrigins","jwksUri","requestUris","backchannelLogoutUrl","postLogoutRedirectUris","cibaClientNotificationEndpoint","logoUri","policyUri","tosUri","sectorIdentifierUri","frontchannel.logout.url"]
+          }}
+        ]
+      }')
+      policy=$(jq -nc '{
+        name:"axle-mcp-dcr",
+        description:"Apply axle-mcp-dcr to anonymous registration and registration-access-token updates only",
+        enabled:true,
+        profiles:["axle-mcp-dcr"],
+        conditions:[{condition:"client-updater-context", configuration:{"update-client-source":["ByAnonymous","ByRegistrationAccessToken"]}}]
+      }')
+      code=$(api GET "/realms/$realm/client-policies/profiles"); expect "$code" 200 "get client profiles"
+      if [ "$enabled" = true ]; then
+        merged=$(jq -c --argjson item "$profile" 'del(.globalProfiles) | .profiles = ((.profiles // []) | map(select(.name != "axle-mcp-dcr"))) + [$item]' "$WORK/out")
+      else
+        merged=$(jq -c 'del(.globalProfiles) | .profiles = ((.profiles // []) | map(select(.name != "axle-mcp-dcr")))' "$WORK/out")
+      fi
+      code=$(api PUT "/realms/$realm/client-policies/profiles" "$merged"); expect "$code" 204 "put client profiles"
+      code=$(api GET "/realms/$realm/client-policies/policies"); expect "$code" 200 "get client policies"
+      if [ "$enabled" = true ]; then
+        merged=$(jq -c --argjson item "$policy" 'del(.globalPolicies) | .policies = ((.policies // []) | map(select(.name != "axle-mcp-dcr"))) + [$item]' "$WORK/out")
+      else
+        merged=$(jq -c 'del(.globalPolicies) | .policies = ((.policies // []) | map(select(.name != "axle-mcp-dcr")))' "$WORK/out")
+      fi
+      code=$(api PUT "/realms/$realm/client-policies/policies" "$merged"); expect "$code" 204 "put client policies"
+    }
+
+    # Keycloak lists a client scope in discovery scopes_supported unless its
+    # include.in.openid.provider.metadata attribute is false. Codex (rmcp)
+    # registers with every scope the authorization server metadata lists, and
+    # the Allowed Client Scopes policy refuses the whole request on the first
+    # one it does not allow (address). While registration is open, every
+    # OpenID Connect scope that allowedScopes (plus basic) does not name is
+    # left out of discovery. Only that attribute is written: the scope keeps
+    # its other attributes and still works for a client that has it. Locking
+    # registration leaves the attribute as it is (discovery only).
+    dcr_discovery_scopes() {
+      local realm=$1 spec=$2
+      local code allowed id cur
+      allowed=$(jq -c '(.allowedScopes // []) + ["basic"]' <<<"$spec")
+      code=$(api GET "/realms/$realm/client-scopes"); expect "$code" 200 "list client scopes for discovery"
+      cp "$WORK/out" "$WORK/discovery-scopes"
+      for id in $(jq -r --argjson allowed "$allowed" '.[] | select((.protocol // "openid-connect") == "openid-connect") | select(.name as $n | $allowed | index($n) | not) | select((.attributes // {})["include.in.openid.provider.metadata"] != "false") | .id' "$WORK/discovery-scopes"); do
+        cur=$(jq -c --arg id "$id" '.[] | select(.id==$id) | .attributes = ((.attributes // {}) + {"include.in.openid.provider.metadata":"false"})' "$WORK/discovery-scopes")
+        code=$(api PUT "/realms/$realm/client-scopes/$id" "$cur"); expect "$code" 204 "hide client scope $(jq -r .name <<<"$cur") from discovery"
+      done
+    }
+
+    # A registration that names no scope gets the realm's default optional
+    # client scopes, and the Allowed Client Scopes policy does not check
+    # those (a no-scope registration was given address, phone, organization
+    # and microprofile-jwt). While registration is open, realm default
+    # optional OpenID Connect scopes that allowedScopes does not name are
+    # taken off the realm defaults. Keycloak copies realm defaults only when
+    # a client is created, so existing clients (pulse, cursor, claude-code)
+    # keep their optional scopes; a client created afterwards (dynamic or by
+    # this Job) no longer gets them. Locking registration does not put them back.
+    dcr_default_optional_scopes() {
+      local realm=$1 spec=$2
+      local code allowed id
+      allowed=$(jq -c '(.allowedScopes // []) + ["basic"]' <<<"$spec")
+      code=$(api GET "/realms/$realm/default-optional-client-scopes"); expect "$code" 200 "list realm default optional scopes"
+      for id in $(jq -r --argjson allowed "$allowed" '.[] | select((.protocol // "openid-connect") == "openid-connect") | select(.name as $n | $allowed | index($n) | not) | .id' "$WORK/out"); do
+        code=$(api DELETE "/realms/$realm/default-optional-client-scopes/$id"); expect "$code" '204|404' "remove $id from realm default optional scopes"
+      done
+    }
+
+    # Hub-realm anonymous dynamic client registration. Prints the axle-mcp
+    # client-scope id, or nothing when registration is disabled and the scope
+    # was never created. The scope carries the MCP audience and is a realm
+    # default while registration is open, so a new dynamic client gets it.
+    # ensure_client detaches it from every bootstrap-managed client. A public
+    # client that also asks for client_credentials may still grow a service
+    # account user; Keycloak refuses that grant for a public client, and the
+    # authenticator policy rejects a confidential registration (no secret is issued).
+    ensure_dynamic_client_registration() {
+      local realm=$1 spec=$2
+      local enabled aud max scope_name code id realm_id mid cur
+      # Shown on the consent screen for the audience scope. The client name
+      # above it is whatever the registrant sent; this text says so.
+      # Return the audience scope in token responses: clients such as Codex cache
+      # the returned scope list and send it on refresh. Hiding it drops the
+      # audience on refresh even though the original grant includes the scope.
+      local DCR_CONSENT_TEXT='Axle MCP. The application name on this screen is chosen by whoever registered the client.'
+      if [ -z "${spec:-}" ] || [ "$spec" = null ]; then
+        spec='{"enabled":false,"maxClients":200,"scopeName":"axle-mcp","audienceClientId":"mcp-axle"}'
+      fi
+      enabled=$(jq -r '.enabled // false' <<<"$spec")
+      aud=$(jq -r '.audienceClientId // "mcp-axle"' <<<"$spec")
+      max=$(jq -r '.maxClients // 200' <<<"$spec")
+      scope_name=$(jq -r '.scopeName // "axle-mcp"' <<<"$spec")
+      login
+      code=$(api GET "/realms/$realm"); expect "$code" 200 "get realm $realm for dynamic registration"
+      realm_id=$(jq -r '.id // empty' "$WORK/out")
+      [ -n "$realm_id" ] || fail "realm $realm has no id"
+      code=$(api GET "/realms/$realm/client-scopes"); expect "$code" 200 "list client scopes for $scope_name"
+      id=$(jq -r --arg n "$scope_name" '[.[] | select(.name==$n) | .id][0] // empty' "$WORK/out")
+      if [ -z "$id" ] && [ "$enabled" = true ]; then
+        log "creating client scope $realm/$scope_name"
+        code=$(api POST "/realms/$realm/client-scopes" "$(jq -nc --arg n "$scope_name" --arg aud "$aud" --arg text "$DCR_CONSENT_TEXT" '{
+          name:$n, protocol:"openid-connect",
+          attributes:{"include.in.token.scope":"true","display.on.consent.screen":"true","consent.screen.text":$text},
+          protocolMappers:[{
+            name:("audience-" + $aud), protocol:"openid-connect", protocolMapper:"oidc-audience-mapper",
+            consentRequired:false,
+            config:{"included.client.audience":$aud, "access.token.claim":"true", "id.token.claim":"false"}
+          }]
+        }')")
+        expect "$code" 201 "create $scope_name scope"
+        code=$(api GET "/realms/$realm/client-scopes"); expect "$code" 200 "list client scopes for $scope_name"
+        id=$(jq -r --arg n "$scope_name" '[.[] | select(.name==$n) | .id][0] // empty' "$WORK/out")
+      fi
+      [ -n "$id" ] || id=""
+      if [ -n "$id" ]; then
+        cur=$(jq -c --arg n "$scope_name" '[.[] | select(.name==$n)][0]' "$WORK/out")
+        if [ "$(jq -r '.attributes["include.in.token.scope"] // empty' <<<"$cur")" != true ] \
+          || [ "$(jq -r '.attributes["display.on.consent.screen"] // empty' <<<"$cur")" != true ] \
+          || [ "$(jq -r '.attributes["consent.screen.text"] // empty' <<<"$cur")" != "$DCR_CONSENT_TEXT" ]; then
+          cur=$(jq -c --arg text "$DCR_CONSENT_TEXT" '.attributes = ((.attributes // {}) + {"include.in.token.scope":"true","display.on.consent.screen":"true","consent.screen.text":$text})' <<<"$cur")
+          code=$(api PUT "/realms/$realm/client-scopes/$id" "$cur"); expect "$code" 204 "set $scope_name attributes"
+        fi
+        code=$(api GET "/realms/$realm/client-scopes/$id/protocol-mappers/models"); expect "$code" 200 "list $scope_name mappers"
+        # Match on the audience, not the mapper id. A mapper just created with the
+        # scope is present before its id is known, and posting it again would
+        # put a second audience on the token.
+        mid=$(jq -r --arg aud "$aud" '[.[] | select(.protocolMapper=="oidc-audience-mapper" and .config["included.client.audience"]==$aud)] | length' "$WORK/out")
+        if [ "$mid" = 0 ]; then
+          code=$(api POST "/realms/$realm/client-scopes/$id/protocol-mappers/models" "$(jq -nc --arg aud "$aud" '{
+            name:("audience-" + $aud), protocol:"openid-connect", protocolMapper:"oidc-audience-mapper",
+            consentRequired:false,
+            config:{"included.client.audience":$aud, "access.token.claim":"true", "id.token.claim":"false"}
+          }')")
+          expect "$code" 201 "add audience mapper to $scope_name"
+        fi
+        if [ "$enabled" = true ]; then
+          code=$(api PUT "/realms/$realm/default-default-client-scopes/$id"); expect "$code" '204|409' "default $scope_name scope"
+        else
+          code=$(api DELETE "/realms/$realm/default-default-client-scopes/$id"); expect "$code" '204|404' "remove $scope_name from realm defaults"
+        fi
+      fi
+      # Lock first, then drop the profile. Open the host list only after the
+      # consent, mapper, scope, and URI policies are stored.
+      if [ "$enabled" = true ]; then
+        dcr_registration_policies "$realm" "$realm_id" "$enabled" "$max" "$spec"
+        dcr_client_policies "$realm" "$enabled" "$spec"
+        dcr_discovery_scopes "$realm" "$spec"
+        dcr_default_optional_scopes "$realm" "$spec"
+        dcr_trusted_hosts "$realm" "$realm_id" true "$spec"
+        log "realm $realm: anonymous dynamic client registration open for public PKCE clients (audience $aud, max clients $max, consent required)"
+      else
+        dcr_trusted_hosts "$realm" "$realm_id" false "$spec"
+        dcr_registration_policies "$realm" "$realm_id" "$enabled" "$max" "$spec"
+        dcr_client_policies "$realm" "$enabled" "$spec"
+        log "realm $realm: anonymous dynamic client registration locked"
+      fi
+      printf '%s' "$id"
+    }
+
+    # scope is the groups client-scope id. detach, when set, is the dynamic
+    # audience scope id (axle-mcp). Realm defaults attach it as a default scope
+    # at creation. Bootstrap-managed clients must not keep it as a default
+    # (their audience comes from the client protocol mapper), but MCP clients
+    # (Claude Code, Cursor, Codex) request axle-mcp in the authorize URL from
+    # the protected-resource scopes_supported, so it must stay as an optional
+    # client scope or Keycloak returns invalid_scope.
+    ensure_client() {
+      local realm=$1 spec=$2 scope=$3 detach=${4:-} code id clientId secretName ns rep secret public flow
+      login
+      clientId=$(jq -r .clientId <<<"$spec"); secretName=$(jq -r '.secretName // empty' <<<"$spec")
+      public=$(jq -r '.publicClient // false' <<<"$spec")
+      ns=$(jq -r '.namespace // empty' <<<"$spec"); ns=${ns:-$TARGET_NAMESPACE}
+      rep=$(jq '{clientId, name: .clientId, protocol:"openid-connect", publicClient:(.publicClient // false), standardFlowEnabled:(if .standardFlow == false then false else true end), implicitFlowEnabled:false, directAccessGrantsEnabled:false, serviceAccountsEnabled:(.serviceAccount // false), redirectUris:(.redirectUris // []), webOrigins:(.webOrigins // []), attributes:({"post.logout.redirect.uris":"+"} + (if .pkceMethod then {"pkce.code.challenge.method":.pkceMethod} else {} end) + (if .tokenExchange == true then {"standard.token.exchange.enabled":"true"} else {} end) + (if .deviceFlow == true then {"oauth2.device.authorization.grant.enabled":"true"} else {} end)), protocolMappers:([(.audiences // [])[] | {name:("audience-" + .), protocol:"openid-connect", protocolMapper:"oidc-audience-mapper", consentRequired:false, config:{"included.client.audience":., "access.token.claim":"true", "id.token.claim":"false"}}] + [(.customAudiences // [])[] | {name:("custom-audience-" + .), protocol:"openid-connect", protocolMapper:"oidc-audience-mapper", consentRequired:false, config:{"included.custom.audience":., "access.token.claim":"true", "id.token.claim":"false"}}])}' <<<"$spec")
+      if [ "$(jq -r '.requireOtp // false' <<<"$spec")" = true ]; then
+        flow=$(ensure_otp_flow "$realm")
+        rep=$(jq -c --arg flow "$flow" '.authenticationFlowBindingOverrides={browser:$flow}' <<<"$rep")
+      fi
+      if [ "$(jq -r '(.requireOtp // false) or (.includeAmr // false)' <<<"$spec")" = true ]; then
+        rep=$(jq -c '.protocolMappers += [{name:"amr", protocol:"openid-connect", protocolMapper:"oidc-amr-mapper", consentRequired:false, config:{"id.token.claim":"true", "access.token.claim":"true", "claim.name":"amr"}}]' <<<"$rep")
+      fi
+      code=$(api GET "/realms/$realm/clients?clientId=$clientId"); expect "$code" 200 "list clients"
+      id=$(jq -r '.[0].id // empty' "$WORK/out")
+      if [ -z "$id" ]; then
+        log "creating client $realm/$clientId"
+        code=$(api POST "/realms/$realm/clients" "$rep"); expect "$code" 201 "create client $clientId"
+        code=$(api GET "/realms/$realm/clients?clientId=$clientId"); expect "$code" 200 "list clients"
+        id=$(jq -r '.[0].id' "$WORK/out")
+      else
+        code=$(api PUT "/realms/$realm/clients/$id" "$rep"); expect "$code" 204 "update client $clientId"
+      fi
+      code=$(api PUT "/realms/$realm/clients/$id/default-client-scopes/$scope"); expect "$code" '204|409' "attach groups scope to $clientId"
+      if [ -n "$detach" ]; then
+        code=$(api DELETE "/realms/$realm/clients/$id/default-client-scopes/$detach"); expect "$code" '204|404' "detach dynamic audience scope from $clientId"
+        code=$(api PUT "/realms/$realm/clients/$id/optional-client-scopes/$detach"); expect "$code" '204|409' "attach audience scope as optional on $clientId"
+      fi
+      if [ "$public" = true ]; then
+        log "public client $realm/$clientId converged (PKCE $(jq -r '.pkceMethod // "not forced"' <<<"$spec")); no client secret written"
+        return
+      fi
+      [ -n "$secretName" ] || fail "confidential client $clientId has no secretName"
+      code=$(api GET "/realms/$realm/clients/$id/client-secret"); expect "$code" 200 "read client secret $clientId"
+      secret=$(jq -r '.value // empty' "$WORK/out"); [ -n "$secret" ] || fail "empty client secret for $clientId"
+      kubectl -n "$ns" create secret generic "$secretName" \
+        --from-literal=clientId="$clientId" --from-literal=clientSecret="$secret" \
+        --from-literal=issuer="$KC_PUBLIC_URL/realms/$realm" --dry-run=client -o json \
+        | jq --arg realm "$realm" '.metadata.labels={"app.kubernetes.io/name":"keycloak","axle.dev/component":"keycloak","axle.dev/owner":"realm-bootstrap","axle.dev/realm":$realm} | .metadata.annotations={"axle.dev/ownership":"written by the keycloak realm bootstrap Job; the Control API owns client provisioning from Phase 3 item 8"}' \
+        | kubectl apply --server-side --force-conflicts --field-manager=keycloak-realm-bootstrap -f - >/dev/null
+      unset secret
+      log "client $realm/$clientId converged; secret $ns/$secretName written"
+    }
+
+    # Mention-responder client credentials. Confidential, no browser login.
+    # The service-account user is added to the named group (hub-admins). The
+    # access-token audience is the client's audience mapper (mcp-axle), which
+    # is what lets the MCP edge exchange the token. The client secret is
+    # written by ensure_client and is never logged.
+    ensure_responder_client() {
+      local realm=$1 spec=$2 scope=$3 detach=${4:-} clientId group code id uid gid
+      login
+      clientId=$(jq -r .clientId <<<"$spec")
+      group=$(jq -r '.group // empty' <<<"$spec")
+      [ -n "$group" ] || fail "responder client $clientId has no group"
+      ensure_client "$realm" "$spec" "$scope" "$detach"
+      code=$(api GET "/realms/$realm/clients?clientId=$clientId"); expect "$code" 200 "list responder client $clientId"
+      id=$(jq -r '.[0].id // empty' "$WORK/out")
+      [ -n "$id" ] || fail "responder client $clientId has no id"
+      code=$(api GET "/realms/$realm/clients/$id/service-account-user"); expect "$code" 200 "service account user for $clientId"
+      uid=$(jq -r '.id // empty' "$WORK/out")
+      [ -n "$uid" ] || fail "responder client $clientId has no service account user"
+      ensure_group "$realm" "$group"
+      code=$(api GET "/realms/$realm/groups?search=$group&exact=true"); expect "$code" 200 "list group $group"
+      gid=$(jq -r --arg g "$group" '.[] | select(.name==$g) | .id' "$WORK/out")
+      [ -n "$gid" ] || fail "group $realm/$group has no id"
+      code=$(api PUT "/realms/$realm/users/$uid/groups/$gid"); expect "$code" 204 "add service account $clientId to $group"
+      log "responder client $realm/$clientId service account in $group"
+    }
+
+    # Keycloak 26.8.2+ (CVE-2026-19688) requires tokens calling the Admin REST
+    # API to carry the built-in kc-admin-api client scope and audience. Built-in
+    # clients (admin-cli, security-admin-console) receive it automatically;
+    # custom client-credentials clients must have it attached explicitly. No-op
+    # on Keycloak 26.7 where the scope does not exist yet. On HTTP 409, verify
+    # the scope is actually attached instead of assuming idempotency.
+    ensure_admin_api_scope() {
+      local realm=$1 client_uuid=$2 code scope_id
+      code=$(api GET "/realms/$realm/client-scopes"); expect "$code" 200 "list client scopes for kc-admin-api"
+      scope_id=$(jq -r '[.[] | select(.name=="kc-admin-api") | .id][0] // empty' "$WORK/out")
+      if [ -z "$scope_id" ]; then
+        return 0
+      fi
+      code=$(api PUT "/realms/$realm/clients/$client_uuid/default-client-scopes/$scope_id")
+      if [ "$code" = 409 ]; then
+        code=$(api GET "/realms/$realm/clients/$client_uuid/default-client-scopes")
+        expect "$code" 200 "verify kc-admin-api scope on client $client_uuid after 409"
+        jq -e --arg id "$scope_id" 'any(.[]; .id == $id or .name == "kc-admin-api")' "$WORK/out" >/dev/null \
+          || fail "attach kc-admin-api scope to client $client_uuid: HTTP 409 and scope is not attached"
+      else
+        expect "$code" 204 "attach kc-admin-api scope to client $client_uuid"
+      fi
+      log "realm $realm: attached kc-admin-api default scope to client $client_uuid"
+    }
+
+    # Control API hub-admin directory client (AX0/P7): confidential client-credentials
+    # client with ONLY the realm-management `view-users` role (never manage-users or
+    # any write role). Removes any extra realm-management client roles if present.
+    ensure_directory_client() {
+      local realm=$1 spec=$2 scope=$3 detach=${4:-} clientId code id uid rmid role_json extra_roles
+      login
+      clientId=$(jq -r .clientId <<<"$spec")
+      ensure_client "$realm" "$spec" "$scope" "$detach"
+      code=$(api GET "/realms/$realm/clients?clientId=$clientId"); expect "$code" 200 "list directory client $clientId"
+      id=$(jq -r '.[0].id // empty' "$WORK/out")
+      [ -n "$id" ] || fail "directory client $clientId has no id"
+      ensure_admin_api_scope "$realm" "$id"
+      code=$(api GET "/realms/$realm/clients/$id/service-account-user"); expect "$code" 200 "service account user for $clientId"
+      uid=$(jq -r '.id // empty' "$WORK/out")
+      [ -n "$uid" ] || fail "directory client $clientId has no service account user"
+      code=$(api GET "/realms/$realm/clients?clientId=realm-management"); expect "$code" 200 "list realm-management client"
+      rmid=$(jq -r '.[0].id // empty' "$WORK/out")
+      [ -n "$rmid" ] || fail "realm $realm has no realm-management client"
+      code=$(api GET "/realms/$realm/clients/$rmid/roles/view-users"); expect "$code" 200 "get view-users role"
+      role_json=$(jq -c '{id, name}' "$WORK/out")
+      [ "$(jq -r .name <<<"$role_json")" = "view-users" ] || fail "view-users role missing in $realm"
+      code=$(api GET "/realms/$realm/users/$uid/role-mappings/clients/$rmid"); expect "$code" 200 "list directory client roles"
+      extra_roles=$(jq -c '[.[] | select(.name != "view-users") | {id, name}]' "$WORK/out")
+      if [ "$(jq 'length' <<<"$extra_roles")" -gt 0 ]; then
+        code=$(api DELETE "/realms/$realm/users/$uid/role-mappings/clients/$rmid" "$extra_roles"); expect "$code" 204 "strip non-view-users roles from $clientId"
+      fi
+      code=$(api POST "/realms/$realm/users/$uid/role-mappings/clients/$rmid" "[$role_json]"); expect "$code" 204 "grant view-users to $clientId"
+      log "directory client $realm/$clientId granted realm-management view-users only"
+    }
+
+    # Confidential client for the Control API second-factor routes. No browser
+    # login. manage-users on this realm only, which can also create a user and
+    # change group membership. The Control API calls it only for the reset and
+    # the factor list. Not a member of the hub admin group. Secret
+    # keycloak-client-control-api-mfa, never logged.
+    ensure_mfa_reset_client() {
+      local realm=$1 scope=$2 detach=${3:-} code id uid rm
+      ensure_client "$realm" '{"clientId":"control-api-mfa","secretName":"keycloak-client-control-api-mfa","serviceAccount":true,"standardFlow":false,"redirectUris":[],"webOrigins":[]}' "$scope" "$detach"
+      code=$(api GET "/realms/$realm/clients?clientId=control-api-mfa"); expect "$code" 200 "list control-api-mfa"
+      id=$(jq -r '.[0].id // empty' "$WORK/out")
+      [ -n "$id" ] || fail "control-api-mfa has no id"
+      ensure_admin_api_scope "$realm" "$id"
+      code=$(api GET "/realms/$realm/clients/$id/service-account-user"); expect "$code" 200 "control-api-mfa service account"
+      uid=$(jq -r '.id // empty' "$WORK/out")
+      [ -n "$uid" ] || fail "control-api-mfa has no service account"
+      code=$(api GET "/realms/$realm/clients?clientId=realm-management"); expect "$code" 200 "list realm-management"
+      rm=$(jq -r '.[0].id // empty' "$WORK/out")
+      [ -n "$rm" ] || fail "realm-management client missing"
+      code=$(api GET "/realms/$realm/clients/$rm/roles/manage-users"); expect "$code" 200 "get manage-users"
+      code=$(api POST "/realms/$realm/users/$uid/role-mappings/clients/$rm" "$(jq -c '[{id:.id,name:.name}]' "$WORK/out")")
+      expect "$code" 204 "grant manage-users to control-api-mfa"
+      log "realm $realm: control-api-mfa can reset hub-admin second factors"
+    }
+
+    # Identity provider (Google or Microsoft broker). Credentials from env only
+    # (GOOGLE_IDP_CLIENT_* / MICROSOFT_IDP_CLIENT_*) or, for a microsoft entry
+    # with credentialsSecret, from /idp/<credentialsSecret>/{clientId,clientSecret}
+    # (that realm's own Entra app). Never from realms.json. Fail closed if an
+    # IdP is requested without its credentials.
+    # firstBrokerLogin existing-users-only binds the broker to a flow that only
+    # links an account whose e-mail already exists in the realm (Detect existing
+    # broker user, then Automatically set existing user) and refuses everyone
+    # else; the default flow creates a realm user for any accepted identity.
+    # postBrokerLogin otp runs a required OTP form after every brokered login
+    # (a user without an OTP credential is sent to set one up), so a realm with
+    # mfaRequired keeps its second factor behind an external IdP.
+    # postBrokerLogin mfa (ensure_mfa_flow) accepts a passkey, OTP or a recovery
+    # code instead, enrolls OTP plus recovery codes for a user with none, and
+    # lets the user add passkeys from the account console.
+    # microsoft is Keycloak's built-in Microsoft provider: config.tenantId puts
+    # it on login.microsoftonline.com/<tenant>/oauth2/v2.0/* instead of `common`,
+    # so only accounts of that Entra tenant (members and invited guests) can
+    # sign in; profile from Graph /me (scope User.Read). The shared app is the
+    # platform's multi-tenant registration (MICROSOFT_IDP_CLIENT_* env). A
+    # credentialsSecret is that realm's single-tenant app, mounted read-only
+    # at /idp/<credentialsSecret>/. Never converged without a tenant GUID.
+    # Before it signs anyone in, the realm e-mail is made admin-only
+    # (lock_email) and the e-mail comes from userPrincipalName
+    # (ensure_upn_email_mapper): a new IdP is created disabled and enabled
+    # only by the PUT after both. An IdP that already exists is updated in place.
+    ensure_idp() {
+      local realm=$1 spec=$2 code alias providerId enabled trustEmail hd tid body existing fbl pbl cs cid csec cid_file csec_file
+      login
+      providerId=$(jq -r '.providerId // empty' <<<"$spec")
+      [ -n "$providerId" ] || fail "identityProviders entry missing providerId"
+      alias=$(jq -r --arg p "$providerId" '.alias // $p' <<<"$spec")
+      # Not `// true`: jq's alternative operator also replaces an explicit false.
+      enabled=$(jq -r 'if .enabled == null then true else .enabled end' <<<"$spec")
+      trustEmail=$(jq -r 'if .trustEmail == null then true else .trustEmail end' <<<"$spec")
+      hd=$(jq -r '.hostedDomain // empty' <<<"$spec")
+      fbl="first broker login"; pbl=""
+      case "$(jq -r '.firstBrokerLogin // "default"' <<<"$spec")" in
+        default) ;;
+        existing-users-only)
+          ensure_flow "$realm" '{"alias":"broker-existing-users-only","description":"Link the brokered identity to an existing realm user by e-mail; no account creation","executions":[{"provider":"idp-detect-existing-broker-user","requirement":"REQUIRED"},{"provider":"idp-auto-link","requirement":"REQUIRED"}]}' >/dev/null
+          fbl=broker-existing-users-only ;;
+        {{- if $extras }}
+        auto-create)
+          ensure_flow "$realm" '{"alias":"broker-auto-create","description":"Create a realm user for a new brokered identity, or link the existing user with the same e-mail; no form","executions":[{"provider":"idp-create-user-if-unique","requirement":"ALTERNATIVE"},{"provider":"idp-auto-link","requirement":"ALTERNATIVE"}]}' >/dev/null
+          fbl=broker-auto-create ;;
+        {{- end }}
+        *) fail "identity provider $realm/$alias: unsupported firstBrokerLogin $(jq -r .firstBrokerLogin <<<"$spec") (default, existing-users-only)" ;;
+      esac
+      case "$(jq -r '.postBrokerLogin // "none"' <<<"$spec")" in
+        none) ;;
+        otp)
+          ensure_flow "$realm" '{"alias":"broker-otp","description":"Required OTP after a brokered login","executions":[{"provider":"auth-otp-form","requirement":"REQUIRED","config":{"default.reference.value":"otp","default.reference.maxAge":"86400"}}]}' >/dev/null
+          pbl=broker-otp ;;
+        mfa)
+          ensure_mfa_flow "$realm"
+          pbl=broker-mfa ;;
+        *) fail "identity provider $realm/$alias: unsupported postBrokerLogin $(jq -r .postBrokerLogin <<<"$spec") (none, otp, mfa)" ;;
+      esac
+      case "$providerId" in
+        google)
+          : "${GOOGLE_IDP_CLIENT_ID:?GOOGLE_IDP_CLIENT_ID required for provider google}"
+          : "${GOOGLE_IDP_CLIENT_SECRET:?GOOGLE_IDP_CLIENT_SECRET required for provider google}"
+          body=$(jq -n --arg alias "$alias" --arg pid "$providerId" --argjson en "$enabled" --argjson te "$trustEmail" \
+            --arg cid "$GOOGLE_IDP_CLIENT_ID" --arg csec "$GOOGLE_IDP_CLIENT_SECRET" --arg hd "$hd" --arg fbl "$fbl" --arg pbl "$pbl" \
+            '{alias:$alias,providerId:$pid,enabled:$en,updateProfileFirstLoginMode:"on",trustEmail:$te,storeToken:false,addReadTokenRoleOnCreate:false,authenticateByDefault:false,linkOnly:false,firstBrokerLoginFlowAlias:$fbl,postBrokerLoginFlowAlias:$pbl,config:({clientId:$cid,clientSecret:$csec,defaultScope:"openid profile email"} + (if $hd != "" then {hostedDomain:$hd} else {} end))}')
+          ;;
+        microsoft)
+          cs=$(jq -r '.credentialsSecret // empty' <<<"$spec")
+          if [ -n "$cs" ]; then
+            [[ "$cs" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] \
+              || fail "identity provider $realm/$alias: credentialsSecret must be a secret name"
+            cid_file="/idp/${cs}/clientId"
+            csec_file="/idp/${cs}/clientSecret"
+            [ -f "$cid_file" ] && [ -s "$cid_file" ] || fail "identity provider $realm/$alias: $cid_file is missing or empty"
+            [ -f "$csec_file" ] && [ -s "$csec_file" ] || fail "identity provider $realm/$alias: $csec_file is missing or empty"
+            cid=$(<"$cid_file"); csec=$(<"$csec_file")
+            [ -n "$cid" ] || fail "identity provider $realm/$alias: $cid_file is missing or empty"
+            [ -n "$csec" ] || fail "identity provider $realm/$alias: $csec_file is missing or empty"
+          else
+            : "${MICROSOFT_IDP_CLIENT_ID:?MICROSOFT_IDP_CLIENT_ID required for provider microsoft}"
+            : "${MICROSOFT_IDP_CLIENT_SECRET:?MICROSOFT_IDP_CLIENT_SECRET required for provider microsoft}"
+            cid=$MICROSOFT_IDP_CLIENT_ID
+            csec=$MICROSOFT_IDP_CLIENT_SECRET
+          fi
+          tid=$(jq -r '.tenantId // empty' <<<"$spec")
+          [[ "$tid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] \
+            || fail "identity provider $realm/$alias: providerId microsoft needs tenantId (Entra tenant GUID)"
+          body=$(jq -n --arg alias "$alias" --arg pid "$providerId" --argjson en "$enabled" --argjson te "$trustEmail" \
+            --arg cid "$cid" --arg csec "$csec" --arg tid "$tid" --arg fbl "$fbl" --arg pbl "$pbl" \
+            '{alias:$alias,providerId:$pid,enabled:$en,updateProfileFirstLoginMode:"on",trustEmail:$te,storeToken:false,addReadTokenRoleOnCreate:false,authenticateByDefault:false,linkOnly:false,firstBrokerLoginFlowAlias:$fbl,postBrokerLoginFlowAlias:$pbl,config:{clientId:$cid,clientSecret:$csec,defaultScope:"User.Read",tenantId:$tid}}')
+          {{- if $extras }}
+          if [ "$(jq -r '.protocol // empty' <<<"$spec")" = oidc ]; then
+            body=$(entra_oidc_idp "$body" "$tid")
+          fi
+          {{- end }}
+          ;;
+        *)
+          fail "unsupported identity providerId $providerId (google, microsoft)"
+          ;;
+      esac
+      [ "$providerId" != microsoft ] || lock_email "$realm"
+      code=$(api GET "/realms/$realm/identity-provider/instances/$alias")
+      if [ "$code" = 404 ] && [ "$providerId" = microsoft ]; then
+        log "creating identity provider $realm/$alias ($providerId), disabled until its mapper converges"
+        code=$(api POST "/realms/$realm/identity-provider/instances" "$(jq -c '.enabled = false' <<<"$body")")
+        expect "$code" 201 "create idp $realm/$alias"
+        code=$(api GET "/realms/$realm/identity-provider/instances/$alias")
+      fi
+      if [ "$code" = 404 ]; then
+        log "creating identity provider $realm/$alias ($providerId)"
+        code=$(api POST "/realms/$realm/identity-provider/instances" "$body")
+        expect "$code" 201 "create idp $realm/$alias"
+      else
+        expect "$code" 200 "get idp $realm/$alias"
+        existing=$(cat "$WORK/out")
+        {{- if $extras }}
+        if [ "$(jq -r .providerId <<<"$body")" = oidc ]; then
+          [ "$(jq -r .providerId <<<"$existing")" = oidc ] \
+            || fail "identity provider $realm/$alias exists as $(jq -r .providerId <<<"$existing"), not oidc: delete it in the admin console, then re-run"
+          ensure_entra_oidc_mappers "$realm" "$alias" "$spec"
+        else
+          [ "$providerId" != microsoft ] || ensure_upn_email_mapper "$realm" "$alias"
+        fi
+        {{- else }}
+        [ "$providerId" != microsoft ] || ensure_upn_email_mapper "$realm" "$alias"
+        {{- end }}
+        body=$(jq -c --argjson b "$body" '. + $b | .config = ((.config // {}) + ($b.config // {}))' <<<"$existing")
+        code=$(api PUT "/realms/$realm/identity-provider/instances/$alias" "$body")
+        expect "$code" 204 "update idp $realm/$alias"
+      fi
+      log "identity provider $realm/$alias converged"
+    }
+
+    # Realms with a microsoft IdP: users cannot edit their e-mail (admins can).
+    # Keycloak's first-broker-login Review Profile form (shown when a required
+    # name is missing, or on "Review profile info") would otherwise take any
+    # address; Keycloak stores it unverified and never links it, and module
+    # apps that match accounts by e-mail alone (Open WebUI merge, Planka) would
+    # hand that address's existing module account to the new user.
+    lock_email() {
+      local realm=$1 code body
+      code=$(api GET "/realms/$realm/users/profile"); expect "$code" 200 "get user profile $realm"
+      jq -e 'any(.attributes[]?; .name == "email")' "$WORK/out" >/dev/null || fail "user profile of $realm has no email attribute"
+      body=$(jq -c '(.attributes[] | select(.name == "email") | .permissions.edit) = ["admin"]' "$WORK/out")
+      code=$(api PUT "/realms/$realm/users/profile" "$body"); expect "$code" '200|204' "lock email in $realm"
+      log "realm $realm: e-mail editable by admins only"
+    }
+
+    # microsoft: the realm e-mail is the Graph userPrincipalName, not `mail`. A
+    # directory admin can set `mail` to any address, including domains the
+    # tenant does not own, and trustEmail would mark it verified; a UPN is
+    # limited to the tenant's verified domains (a guest's is its #EXT# UPN).
+    # syncMode IMPORT: applied when Keycloak creates the user; an existing user
+    # who links the account keeps its e-mail.
+    ensure_upn_email_mapper() {
+      local realm=$1 alias=$2 code id body
+      body=$(jq -nc --arg a "$alias" '{name:"email-from-upn",identityProviderAlias:$a,identityProviderMapper:"microsoft-user-attribute-mapper",config:{syncMode:"IMPORT",jsonField:"userPrincipalName",userAttribute:"email"}}')
+      code=$(api GET "/realms/$realm/identity-provider/instances/$alias/mappers"); expect "$code" 200 "list mappers of idp $realm/$alias"
+      id=$(jq -r '[.[] | select(.name == "email-from-upn") | .id][0] // empty' "$WORK/out")
+      if [ -z "$id" ]; then
+        code=$(api POST "/realms/$realm/identity-provider/instances/$alias/mappers" "$body"); expect "$code" 201 "create mapper $realm/$alias/email-from-upn"
+      else
+        code=$(api PUT "/realms/$realm/identity-provider/instances/$alias/mappers/$id" "$(jq -c --arg id "$id" '. + {id:$id}' <<<"$body")")
+        expect "$code" 204 "update mapper $realm/$alias/email-from-upn"
+      fi
+    }
+
+    {{- if $extras }}
+    # Entra hub realm (plan unit A9): a microsoft entry with groupClaim is brokered as OpenID Connect against the
+    # tenant's v2.0 endpoints. Keycloak's Microsoft provider builds the identity from Graph /me and never parses the
+    # ID token, so a claim mapper would only ever see the Graph profile, which has no groups. Here the ID token is
+    # validated (tenant JWKS, issuer https://login.microsoftonline.com/<tenant>/v2.0, audience = client id) and its
+    # claims feed the mappers; userinfo is off (the Graph userinfo endpoint adds nothing the ID token lacks).
+    entra_oidc_idp() {
+      local body=$1 tid=$2 base="https://login.microsoftonline.com/$2"
+      jq -c --arg base "$base" '.providerId = "oidc" | .config = {
+        clientId: .config.clientId, clientSecret: .config.clientSecret, clientAuthMethod: "client_secret_post",
+        issuer: ($base + "/v2.0"), authorizationUrl: ($base + "/oauth2/v2.0/authorize"), tokenUrl: ($base + "/oauth2/v2.0/token"),
+        jwksUrl: ($base + "/discovery/v2.0/keys"), useJwksUrl: "true", validateSignature: "true",
+        pkceEnabled: "true", pkceMethod: "S256", defaultScope: "openid profile email",
+        disableUserInfo: "true", syncMode: "IMPORT"}' <<<"$body"
+    }
+
+    # ensure_idp_mapper REALM ALIAS BODY: identity provider mapper converged by name. A mapper of the same name with
+    # another mapper type is deleted and re-created: Keycloak stores any type string without checking it, and a type
+    # no provider factory serves makes every broker login fail with a NullPointerException (EC, C1: the e-mail mapper
+    # was created as oidc-user-attribute-mapper; Keycloak's id is oidc-user-attribute-idp-mapper).
+    ensure_idp_mapper() {
+      local realm=$1 alias=$2 body=$3 name code id have want
+      name=$(jq -r .name <<<"$body")
+      want=$(jq -r .identityProviderMapper <<<"$body")
+      code=$(api GET "/realms/$realm/identity-provider/instances/$alias/mappers"); expect "$code" 200 "list mappers of idp $realm/$alias"
+      id=$(jq -r --arg n "$name" '[.[] | select(.name == $n) | .id][0] // empty' "$WORK/out")
+      have=$(jq -r --arg n "$name" '[.[] | select(.name == $n) | .identityProviderMapper][0] // empty' "$WORK/out")
+      if [ -n "$id" ] && [ -n "$have" ] && [ "$have" != "$want" ]; then
+        code=$(api DELETE "/realms/$realm/identity-provider/instances/$alias/mappers/$id")
+        expect "$code" 204 "delete mapper $realm/$alias/$name ($have)"
+        log "identity provider $realm/$alias: mapper $name re-created as $want (was $have)"
+        id=""
+      fi
+      if [ -z "$id" ]; then
+        code=$(api POST "/realms/$realm/identity-provider/instances/$alias/mappers" "$body"); expect "$code" 201 "create mapper $realm/$alias/$name"
+      else
+        code=$(api PUT "/realms/$realm/identity-provider/instances/$alias/mappers/$id" "$(jq -c --arg id "$id" '. + {id:$id}' <<<"$body")")
+        expect "$code" 204 "update mapper $realm/$alias/$name"
+      fi
+    }
+
+    # The OpenID Connect form of ensure_upn_email_mapper: e-mail from preferred_username (the UPN of a member,
+    # limited to the tenant's verified domains), never the directory-editable `email` claim. The mapper's
+    # preprocessing also sets it before the duplicate-user check of the first broker login.
+    # groupClaim: Advanced Claim to Group, syncMode FORCE, so membership follows the Entra group on every sign-in
+    # (a token without the value removes the user from the group). An Entra account in more than 200 groups gets an
+    # overage marker instead of `groups` and lands outside the group (README "Entra hub realm").
+    ensure_entra_oidc_mappers() {
+      local realm=$1 alias=$2 spec=$3
+      ensure_idp_mapper "$realm" "$alias" "$(jq -nc --arg a "$alias" '{name:"email-from-preferred-username",identityProviderAlias:$a,identityProviderMapper:"oidc-user-attribute-idp-mapper",config:{syncMode:"IMPORT",claim:"preferred_username","user.attribute":"email"}}')"
+      if [ "$(jq -r '.groupClaim // empty | .value // empty' <<<"$spec")" != "" ]; then
+        ensure_idp_mapper "$realm" "$alias" "$(jq -c --arg a "$alias" '{name:"group-from-claim",identityProviderAlias:$a,identityProviderMapper:"oidc-advanced-group-idp-mapper",config:{syncMode:"FORCE",claims:([{key:.groupClaim.claim,value:.groupClaim.value}] | tojson),"are.claim.values.regex":"false",group:.groupClaim.group}}' <<<"$spec")"
+        log "identity provider $realm/$alias: $(jq -r .groupClaim.claim <<<"$spec") claim -> group $(jq -r .groupClaim.group <<<"$spec")"
+      fi
+    }
+    {{- end }}
+
+    # Tenant realm group membership (tenantRealms[].groupMembers): add-only. A declared admin who has not
+    # signed in yet is created with that email and no password (#1246). The broker flow auto-create already
+    # links an existing user with the same email (idp-auto-link), so the first sign-in joins this account
+    # instead of landing as a viewer until the next hub sync. Removing someone from a group stays a manual step.
+    ensure_group_members() {
+      local realm=$1 members=$2 code g gid email uid
+      while read -r g; do
+        [ -n "$g" ] || continue
+        ensure_group "$realm" "$g"
+        code=$(api GET "/realms/$realm/groups?search=$g&exact=true"); expect "$code" 200 "list groups"
+        gid=$(jq -r --arg g "$g" '.[] | select(.name==$g) | .id' "$WORK/out")
+        while read -r email; do
+          [ -n "$email" ] || continue
+          code=$(api GET "/realms/$realm/users?email=$(jq -rn --arg e "$email" '$e|@uri')&exact=true"); expect "$code" 200 "list users"
+          uid=$(jq -r '.[0].id // empty' "$WORK/out")
+          if [ -z "$uid" ]; then
+            log "group $realm/$g: no user with e-mail $email yet; creating the account so the first sign-in can link it"
+            code=$(api POST "/realms/$realm/users" "$(jq -n --arg e "$email" '{username:$e, email:$e, enabled:true, emailVerified:true}')")
+            expect "$code" "201|409" "create user $email"
+            code=$(api GET "/realms/$realm/users?email=$(jq -rn --arg e "$email" '$e|@uri')&exact=true"); expect "$code" 200 "list users"
+            uid=$(jq -r '.[0].id // empty' "$WORK/out")
+            if [ -z "$uid" ]; then log "group $realm/$g: no user with e-mail $email yet (skipped)"; continue; fi
+          fi
+          code=$(api PUT "/realms/$realm/users/$uid/groups/$gid"); expect "$code" 204 "add $email to $g"
+        done < <(jq -r --arg g "$g" '.[$g][]?' <<<"$members")
+      done < <(jq -r 'keys[]' <<<"$members")
+    }
+
+    # Bootstrap user: created once (temporary password from a Kubernetes Secret
+    # synced from Secret Manager, required actions as listed); group membership
+    # is converged on every run. Existing users are never reset.
+    ensure_user() {
+      local realm=$1 spec=$2 code id username rep pw pwsecret
+      login
+      username=$(jq -r .username <<<"$spec")
+      code=$(api GET "/realms/$realm/users?username=$username&exact=true"); expect "$code" 200 "list users"
+      id=$(jq -r '.[0].id // empty' "$WORK/out")
+      if [ -z "$id" ]; then
+        log "creating user $realm/$username"
+        rep=$(jq '{username, email, firstName, lastName, enabled:true, emailVerified:true, requiredActions:(.requiredActions // [])} | with_entries(select(.value != null))' <<<"$spec")
+        code=$(api POST "/realms/$realm/users" "$rep"); expect "$code" 201 "create user $username"
+        code=$(api GET "/realms/$realm/users?username=$username&exact=true"); expect "$code" 200 "list users"
+        id=$(jq -r '.[0].id' "$WORK/out")
+        pwsecret=$(jq -r '.passwordSecret // empty' <<<"$spec")
+        if [ -n "$pwsecret" ]; then
+          pw=$(kubectl -n "$TARGET_NAMESPACE" get secret "$pwsecret" -o jsonpath='{.data.password}' | base64 -d)
+          [ -n "$pw" ] || fail "empty initial password for $username"
+          code=$(api PUT "/realms/$realm/users/$id/reset-password" "$(jq -n --arg v "$pw" '{type:"password", value:$v, temporary:true}')")
+          expect "$code" 204 "set temporary password for $username"
+          unset pw
+        fi
+      fi
+      while read -r g; do
+        [ -n "$g" ] || continue
+        ensure_group "$realm" "$g"
+        code=$(api GET "/realms/$realm/groups?search=$g&exact=true"); expect "$code" 200 "list groups"
+        gid=$(jq -r --arg g "$g" '.[] | select(.name==$g) | .id' "$WORK/out")
+        code=$(api PUT "/realms/$realm/users/$id/groups/$gid"); expect "$code" 204 "add $username to $g"
+      done < <(jq -r '.groups[]?' <<<"$spec")
+      log "user $realm/$username converged (id $id)"
+    }
+
+    # Hub realm browser login. mode password keeps Keycloak's built-in browser
+    # flow (username, password, conditional OTP, IdP buttons). mode sso-only binds
+    # the realm to browser-sso-only: a cookie check, then an unconditional redirect
+    # to the named identity provider. No password form is rendered, so a realm
+    # password can no longer sign anyone in; the master realm admin (this Job's
+    # credential) is the break-glass path and is untouched. Fails closed unless
+    # that provider exists and is enabled, so a typo never locks the realm.
+    ensure_browser_flow() {
+      local realm=$1 spec=$2 code mode idp flow=browser
+      login
+      mode=$(jq -r '.mode // "password"' <<<"$spec")
+      case "$mode" in
+        password) ;;
+        sso-only)
+          idp=$(jq -r '.identityProvider // empty' <<<"$spec")
+          [ -n "$idp" ] || fail "browserLogin sso-only needs identityProvider"
+          code=$(api GET "/realms/$realm/identity-provider/instances/$idp"); expect "$code" 200 "browserLogin sso-only: identity provider $realm/$idp"
+          [ "$(jq -r '.enabled' "$WORK/out")" = true ] || fail "browserLogin sso-only: identity provider $realm/$idp is disabled"
+          ensure_flow "$realm" "$(jq -nc --arg idp "$idp" '{alias:"browser-sso-only",description:"Cookie, then redirect to the identity provider; no password form",executions:[{provider:"auth-cookie",requirement:"ALTERNATIVE"},{provider:"identity-provider-redirector",requirement:"ALTERNATIVE",config:{defaultProvider:$idp}}]}')" >/dev/null
+          flow=browser-sso-only ;;
+        *) fail "browserLogin: unsupported mode $mode (password, sso-only)" ;;
+      esac
+      code=$(api GET "/realms/$realm"); expect "$code" 200 "get realm $realm"
+      if [ "$(jq -r '.browserFlow' "$WORK/out")" != "$flow" ]; then
+        code=$(api PUT "/realms/$realm" "$(jq -nc --arg f "$flow" '{browserFlow:$f}')"); expect "$code" 204 "bind browser flow $flow"
+      fi
+      log "realm $realm: browser login $mode (flow $flow)"
+    }
+
+    # exclusiveUsers: every human account of the realm that values do not declare
+    # is disabled (never deleted; a later declaration re-enables it), declared ones
+    # are enabled. Service-account users of clients are not humans and are skipped.
+    enforce_declared_users() {
+      local realm=$1 declared=$2 code id username enabled
+      login
+      code=$(api GET "/realms/$realm/users?max=1000"); expect "$code" 200 "list users of $realm"
+      [ "$(jq length "$WORK/out")" -lt 1000 ] || fail "realm $realm has too many users to enforce exclusiveUsers"
+      cp "$WORK/out" "$WORK/users"
+      while IFS=$(printf '\t') read -r id username enabled; do
+        [ -n "$id" ] || continue
+        if jq -e --arg u "$username" 'index($u) != null' <<<"$declared" >/dev/null; then
+          [ "$enabled" = true ] && continue
+          code=$(api PUT "/realms/$realm/users/$id" '{"enabled":true}'); expect "$code" 204 "enable $username"
+          log "enabled declared user $realm/$username"
+        else
+          [ "$enabled" = true ] || continue
+          code=$(api PUT "/realms/$realm/users/$id" '{"enabled":false}'); expect "$code" 204 "disable $username"
+          log "disabled undeclared user $realm/$username (exclusiveUsers)"
+        fi
+      done < <(jq -r '.[] | select(.serviceAccountClientId == null) | [.id, .username, (.enabled|tostring)] | @tsv' "$WORK/users")
+      log "realm $realm: only declared users are enabled"
+    }
+
+    HUB=$(jq -r .hubRealm.name "$CFG")
+    ensure_realm "$HUB" "$(jq -r .hubRealm.displayName "$CFG")" "$(jq -r '.hubRealm.smtpFrom // ""' "$CFG")" "$(realm_session "$(jq -c .hubRealm "$CFG")")"
+    ensure_group "$HUB" "$(jq -r .hubRealm.adminGroup "$CFG")"
+    while read -r group; do [ -n "$group" ] && ensure_group "$HUB" "$group"; done < <(jq -r '.hubRealm.groups[]?' "$CFG")
+    if [ "$(jq -r .hubRealm.mfaRequired "$CFG")" = true ]; then require_totp "$HUB"; fi
+    SCOPE=$(ensure_groups_scope "$HUB")
+    DCR_SCOPE=$(ensure_dynamic_client_registration "$HUB" "$(jq -c '.hubRealm.dynamicClientRegistration // null' "$CFG")")
+    ensure_mfa_reset_client "$HUB" "$SCOPE" "$DCR_SCOPE"
+    while read -r c; do ensure_client "$HUB" "$c" "$SCOPE" "$DCR_SCOPE"; done < <(jq -c '.hubRealm.clients[]' "$CFG")
+    while read -r c; do [ -n "$c" ] && ensure_responder_client "$HUB" "$c" "$SCOPE" "$DCR_SCOPE"; done < <(jq -c '.hubRealm.responderClients[]?' "$CFG")
+    DIR_CLIENT=$(jq -c '.hubRealm.directoryClient // empty' "$CFG")
+    if [ -n "$DIR_CLIENT" ]; then ensure_directory_client "$HUB" "$DIR_CLIENT" "$SCOPE" "$DCR_SCOPE"; fi
+    while read -r u; do ensure_user "$HUB" "$u"; done < <(jq -c '.hubRealm.users[]?' "$CFG")
+    while read -r idp; do [ -n "$idp" ] && ensure_idp "$HUB" "$idp"; done < <(jq -c '.hubRealm.identityProviders[]?' "$CFG")
+    ensure_browser_flow "$HUB" "$(jq -c '.hubRealm.browserLogin // {}' "$CFG")"
+    if [ "$(jq -r '.hubRealm.exclusiveUsers // false' "$CFG")" = true ]; then
+      enforce_declared_users "$HUB" "$(jq -c '[.hubRealm.users[]?.username]' "$CFG")"
+    fi
+    # Tenant realms: the realm itself, then the module OIDC clients (secrets land in
+    # TARGET_NAMESPACE under the tenant-prefixed name; the module reads them through
+    # its hub SecretStore). Never a Keycloak credential in a tenant namespace.
+    while read -r r; do
+      [ -n "$r" ] || continue
+      name=$(jq -r .name <<<"$r"); display=$(jq -r '.displayName // .name' <<<"$r")
+      ensure_realm "$name" "$display" "$(jq -r '.smtpFrom // ""' <<<"$r")" "$(realm_session "$r")"
+      # Pulse console groups, plus spoke-admins / spoke-users for production publish and rollback
+      # (docs/runbooks/site-publish-roles.md). Membership is groupMembers, add-only, by e-mail.
+      while read -r g; do [ -n "$g" ] && ensure_group "$name" "$g"; done < <(jq -r '.groups[]?' <<<"$r")
+      ensure_group_members "$name" "$(jq -c '.groupMembers // {}' <<<"$r")"
+      TSCOPE=$(ensure_groups_scope "$name")
+      slug=$(jq -r '.slug // ""' <<<"$r")
+      if [ -z "$slug" ]; then
+        case "$name" in
+          client-*) slug=${name#client-} ;;
+        esac
+      fi
+      case "$slug" in
+        ""|*[!a-z0-9-]*) ;;
+        *) ensure_spoke_claim "$name" "$TSCOPE" "$slug" ;;
+      esac
+      if [ "$(jq -r '.clients | length' <<<"$r")" != 0 ]; then
+        while read -r c; do ensure_client "$name" "$c" "$TSCOPE"; done < <(jq -c '.clients[]' <<<"$r")
+      fi
+      while read -r idp; do
+        [ -n "$idp" ] || continue
+        ensure_idp "$name" "$idp"
+      done < <(jq -c '.identityProviders[]?' <<<"$r")
+    done < <(jq -c '.tenantRealms[]' "$CFG")
+    log "done"
+{{- end }}

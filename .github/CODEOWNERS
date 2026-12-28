@@ -1,0 +1,109 @@
+# Merge policy Red (Trusted Computing Base) paths (MAINTAINER.md, .github/tier-rules.yml).
+# @brightwire-ai/core-owners owns all Red Trusted Computing Base (TCB) paths.
+# Ordinary app code and non-TCB chart templates are Yellow and gated by Software Factory checks.
+
+# Workflows, CI gates, governance, and legal files
+/.github/                                                    @brightwire-ai/core-owners
+/ci/                                                         @brightwire-ai/core-owners
+/tools/ci/                                                   @brightwire-ai/core-owners
+/tools/maintainers/                                          @brightwire-ai/core-owners
+/MAINTAINER.md                                               @brightwire-ai/core-owners
+/AGENTS.md                                                   @brightwire-ai/core-owners
+/SECURITY.md                                                 @brightwire-ai/core-owners
+/LICENSE                                                     @brightwire-ai/core-owners
+/NOTICE                                                      @brightwire-ai/core-owners
+/docs/maintainers/policy.md                                  @brightwire-ai/core-owners
+
+# Infrastructure, kit, schemas, skills/routines, fleet template, and release signing
+/terraform/                                                  @brightwire-ai/core-owners
+/kit/                                                        @brightwire-ai/core-owners
+/schemas/                                                    @brightwire-ai/core-owners
+/docs/skills/                                                @brightwire-ai/core-owners
+/docs/routines/                                              @brightwire-ai/core-owners
+/fleet-template/                                             @brightwire-ai/core-owners
+/services/mcp-axle/                                          @brightwire-ai/core-owners
+/tools/axle-assistant/                                       @brightwire-ai/core-owners
+/tools/release/                                              @brightwire-ai/core-owners
+/keys/                                                       @brightwire-ai/core-owners
+
+# Cluster-wide admission, network baseline, Argo CD bootstrap, and chart security templates
+/charts/axle-platform/                                       @brightwire-ai/core-owners
+/charts/axle-argocd-bootstrap/                               @brightwire-ai/core-owners
+/charts/axle-hub/templates/runners/                          @brightwire-ai/core-owners
+/charts/axle-hub/templates/secrets/                          @brightwire-ai/core-owners
+/charts/axle-hub/templates/*/rbac.yaml                       @brightwire-ai/core-owners
+/charts/axle-hub/templates/*/*-rbac.yaml                     @brightwire-ai/core-owners
+/charts/axle-hub/templates/*/networkpolicy*.yaml             @brightwire-ai/core-owners
+/charts/axle-hub/templates/*/networkpolicies.yaml            @brightwire-ai/core-owners
+/charts/axle-hub/templates/*/*-networkpolicy.yaml            @brightwire-ai/core-owners
+/charts/axle-hub/templates/*/*-network.yaml                  @brightwire-ai/core-owners
+/charts/axle-hub/templates/*/*-egress.yaml                   @brightwire-ai/core-owners
+/charts/axle-hub/templates/*/externalsecret*.yaml            @brightwire-ai/core-owners
+/charts/axle-hub/templates/*/*-externalsecrets.yaml          @brightwire-ai/core-owners
+/charts/axle-hub/templates/governed-gateway/configmap-policy.yaml @brightwire-ai/core-owners
+/charts/axle-hub/templates/chat/channel-autojoin.yaml        @brightwire-ai/core-owners
+/charts/axle-hub/templates/chat/hooks.yaml                   @brightwire-ai/core-owners
+/charts/axle-hub/templates/keycloak/realm-bootstrap-configmap.yaml @brightwire-ai/core-owners
+/charts/axle-hub/templates/keycloak/realm-bootstrap-job.yaml @brightwire-ai/core-owners
+/charts/axle-hub/templates/mail/inbound.yaml                 @brightwire-ai/core-owners
+/charts/axle-hub/templates/mcp-axle/edge.yaml                @brightwire-ai/core-owners
+/charts/axle-hub/templates/mcp/servers.yaml                  @brightwire-ai/core-owners
+/charts/axle-hub/templates/render/render.yaml                @brightwire-ai/core-owners
+/charts/axle-spoke/templates/_helpers.tpl                    @brightwire-ai/core-owners
+/charts/axle-spoke/templates/cronjob-dataset-producer.yaml   @brightwire-ai/core-owners
+/charts/axle-spoke/templates/egress-proxy.yaml               @brightwire-ai/core-owners
+/charts/axle-spoke/templates/networkpolicies.yaml            @brightwire-ai/core-owners
+/charts/axle-spoke/templates/pulse.yaml                      @brightwire-ai/core-owners
+/charts/axle-spoke/templates/rbac.yaml                       @brightwire-ai/core-owners
+/charts/axle-spoke/templates/secrets.yaml                    @brightwire-ai/core-owners
+
+# Control API security, auth, route guards, policy, grants, runner, and merge-gate enforcement
+/services/control-api/src/admission.js                       @brightwire-ai/core-owners
+/services/control-api/src/app.js                             @brightwire-ai/core-owners
+/services/control-api/src/assistant-rate.js                  @brightwire-ai/core-owners
+/services/control-api/src/assistant-session-contract.js      @brightwire-ai/core-owners
+/services/control-api/src/assistant-sessions.js              @brightwire-ai/core-owners
+/services/control-api/src/audit.js                           @brightwire-ai/core-owners
+/services/control-api/src/auth.js                            @brightwire-ai/core-owners
+/services/control-api/src/automerge.js                       @brightwire-ai/core-owners
+/services/control-api/src/breakglass.js                      @brightwire-ai/core-owners
+/services/control-api/src/chat-identities.js                 @brightwire-ai/core-owners
+/services/control-api/src/child-scope.js                     @brightwire-ai/core-owners
+/services/control-api/src/dispatch-grants.js                 @brightwire-ai/core-owners
+/services/control-api/src/github-oidc.js                     @brightwire-ai/core-owners
+/services/control-api/src/hub-admin-policy.js                @brightwire-ai/core-owners
+/services/control-api/src/hub-admins.js                      @brightwire-ai/core-owners
+/services/control-api/src/hub-policy-defaults.js             @brightwire-ai/core-owners
+/services/control-api/src/independent-review.js              @brightwire-ai/core-owners
+/services/control-api/src/jwt.js                             @brightwire-ai/core-owners
+/services/control-api/src/mention-listener.js                @brightwire-ai/core-owners
+/services/control-api/src/mention-loop-guard.js              @brightwire-ai/core-owners
+/services/control-api/src/mention-queue-contract.js          @brightwire-ai/core-owners
+/services/control-api/src/mention-queue.js                   @brightwire-ai/core-owners
+/services/control-api/src/mention-responders.js              @brightwire-ai/core-owners
+/services/control-api/src/mention-router.js                  @brightwire-ai/core-owners
+/services/control-api/src/mergeclasses.js                    @brightwire-ai/core-owners
+/services/control-api/src/oidc.js                            @brightwire-ai/core-owners
+/services/control-api/src/packguard.js                       @brightwire-ai/core-owners
+/services/control-api/src/plans-contract.js                  @brightwire-ai/core-owners
+/services/control-api/src/plans.js                           @brightwire-ai/core-owners
+/services/control-api/src/repomerge.js                       @brightwire-ai/core-owners
+/services/control-api/src/repos.js                           @brightwire-ai/core-owners
+/services/control-api/src/reviews.js                         @brightwire-ai/core-owners
+/services/control-api/src/runner-audit.js                    @brightwire-ai/core-owners
+/services/control-api/src/runners.js                         @brightwire-ai/core-owners
+/services/control-api/src/scopes.js                          @brightwire-ai/core-owners
+/services/control-api/src/secrets.js                         @brightwire-ai/core-owners
+/services/control-api/src/server.js                          @brightwire-ai/core-owners
+/services/control-api/src/site-roles.js                      @brightwire-ai/core-owners
+/services/control-api/src/tokens.js                          @brightwire-ai/core-owners
+/services/control-api/src/toolgrant.js                       @brightwire-ai/core-owners
+
+# Governed gateway auth, policy, guards, JWT, passthrough, private-office, and signing
+/services/governed-gateway/src/auth.ts                       @brightwire-ai/core-owners
+/services/governed-gateway/src/guards.ts                     @brightwire-ai/core-owners
+/services/governed-gateway/src/jwt.ts                        @brightwire-ai/core-owners
+/services/governed-gateway/src/passthrough.ts                @brightwire-ai/core-owners
+/services/governed-gateway/src/policy.ts                     @brightwire-ai/core-owners
+/services/governed-gateway/src/private-office.ts             @brightwire-ai/core-owners
+/services/governed-gateway/src/signing.ts                    @brightwire-ai/core-owners

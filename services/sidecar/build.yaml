@@ -1,0 +1,19 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# Ported from services/sidecar/cloudbuild.yaml, which stays for break-glass hand builds.
+# Republish trigger: the model-usage source is already on main; this comment selects the image.
+version: 1
+image: sidecar
+context: services/sidecar
+buildArgs:
+  NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+test:
+  image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  run: npm test
+smoke:
+  - name: non-root read-only immutable app
+    entrypoint: sh
+    args: ["-c", 'test "$(id -u)" = 1000 && test ! -w /app/src/main.js && tar --version >/dev/null && node --version']
+  - name: refuses to start without a tenant slug
+    expectExit: nonzero
+    expectOutput: AXLE_TENANT_SLUG

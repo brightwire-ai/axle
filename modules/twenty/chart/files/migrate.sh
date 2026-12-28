@@ -1,0 +1,70 @@
+#!/bin/sh
+# Twenty schema migration hook: Sync wave -1, the Twenty image, the module identity.
+# Twenty's image entrypoint runs `database:init:prod` on an empty database, then
+# `command:prod upgrade` between two cache flushes, and turns every failure into a
+# warning ("Upgrade completed with errors", then "Successfully migrated DB!"). A
+# GitOps hook needs the opposite, so this script replays the same sequence under
+# `set -e` and adds two checks:
+#   1. before anything runs, `upgrade:status` tells which Twenty last migrated the
+#      database; a version newer than this image is refused. A restored dump cannot
+#      be downgraded: tenant-c and tenant-d were restored from
+#      v2.15.0 dumps under a v2.12.0 image (2026-09-21), the hook reported success
+#      and /rest/* failed with "column FieldMetadataEntity.isCustom does not exist";
+#   2. afterwards the instance and every workspace must report "Up to date".
+# `database:migrate:prod` (run-instance-commands) is deliberately not called on an
+# existing database: `upgrade` runs the same instance commands inside its sequence,
+# and run-instance-commands refuses the cross-version jumps `upgrade` supports
+# (every workspace must have completed the previous version first).
+# Idempotent: Twenty records each upgrade step and skips the ones already applied.
+set -eu
+log() { printf '[module-migrate] %s\n' "$*"; }
+: "${PG_DATABASE_URL:?}" "${APP_VERSION:?}"
+cd /app/packages/twenty-server
+image=${APP_VERSION#v}
+strip() { sed 's/\x1b\[[0-9;]*m//g'; }
+# newer A B: true when dotted version A is greater than B.
+newer() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'; }
+# summary <report>: the indented Summary block of an upgrade:status report (empty when the format is
+# unknown); bounded because Nest logs shutdown noise after it ("Connection terminated" from a cron).
+summary() { printf '%s\n' "$1" | awk '/^Summary/ { f = 1; print; next } f { if ($0 ~ /^  /) print; else exit }'; }
+# up_to_date <summary>: the instance is up to date and no workspace is behind or failed.
+up_to_date() {
+  printf '%s\n' "$1" | grep -qE '^ *Instance: Up to date' || return 1
+  ! printf '%s\n' "$1" | grep -qE '[1-9][0-9]* (behind|failed)'
+}
+
+has_core=$(psql -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'core')" "$PG_DATABASE_URL")
+if [ "$has_core" = "f" ]; then
+  log "empty database: yarn database:init:prod (schema setup, instance commands)"
+  yarn database:init:prod
+fi
+
+# Redis (a wave -1 Deployment too) may still be starting: the first flush doubles as the wait.
+i=0
+until yarn command:prod cache:flush; do
+  i=$((i + 1)); [ "$i" -lt 12 ] || { log "ERROR: cache:flush failed 12 times (Redis unreachable?)"; exit 1; }
+  log "cache:flush failed, retrying in 10s ($i/12)"; sleep 10
+done
+
+before=$(yarn command:prod upgrade:status 2>&1 | strip)
+db=""
+for v in $(printf '%s\n' "$before" | awk '/Inferred version:/ { print $3 }'); do
+  if [ -z "$db" ] || newer "$v" "$db"; then db=$v; fi
+done
+[ -n "$db" ] || { printf '%s\n' "$before" | tail -30; log "ERROR: no 'Inferred version' in the upgrade:status output (format changed with this image?)"; exit 1; }
+log "image $APP_VERSION; database last migrated by Twenty $db"
+if newer "$db" "$image"; then
+  log "ERROR: the database is ahead of the image (restored dump from a newer Twenty, or a rollback past a schema change). Twenty cannot downgrade: pin an image >= v$db (module.yaml spec.images, chart values image) or restore an older dump."
+  exit 1
+fi
+
+log "yarn command:prod upgrade (instance and workspace upgrade commands up to $APP_VERSION; idempotent)"
+yarn command:prod upgrade
+yarn command:prod cache:flush
+
+after=$(yarn command:prod upgrade:status 2>&1 | strip)
+s=$(summary "$after")
+[ -n "$s" ] || { printf '%s\n' "$after" | tail -30; log "ERROR: no Summary in the upgrade:status output"; exit 1; }
+printf '%s\n' "$s" | sed 's/^/[module-migrate] upgrade:status: /'
+up_to_date "$s" || { printf '%s\n' "$after" | awk '/^Instance/ { f = 1 } f' | head -60; log "ERROR: instance or workspaces not up to date after the upgrade"; exit 1; }
+log "twenty $APP_VERSION: schema up to date"

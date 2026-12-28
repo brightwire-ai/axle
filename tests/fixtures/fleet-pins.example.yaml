@@ -1,0 +1,43 @@
+# Axle release v0.0.0-example imported into acrax1example.azurecr.io/axle by tools/release/import-release.sh; digests unchanged.
+# Test fixture (plan unit A16): placeholder digests, no real release.
+axle:
+  registry: acrax1example.azurecr.io/axle/charts
+  charts:
+    axle-platform: "0.0.0-dev.20261023120000"
+    axle-argocd-bootstrap: "0.0.0-dev.20261023120000"
+    axle-hub: "0.0.0-dev.20261023120000"
+    axle-spoke: "0.0.0-dev.20261023120000"
+modules:
+  planka: "0.0.0-dev.20261023120000"
+  rag-api: "0.0.0-dev.20261023120000"
+  twenty: "0.0.0-dev.20261023120000"
+  docs: "0.0.0-dev.20261023120000"
+  site: "0.0.0-dev.20261023120000"
+images:
+  gateway: acrax1example.azurecr.io/axle/gateway@sha256:1111111111111111111111111111111111111111111111111111111111111111
+  sidecar: acrax1example.azurecr.io/axle/sidecar@sha256:2222222222222222222222222222222222222222222222222222222222222222
+  pulse-spoke: acrax1example.azurecr.io/axle/pulse-spoke@sha256:3333333333333333333333333333333333333333333333333333333333333333
+  control-api: acrax1example.azurecr.io/axle/control-api@sha256:4444444444444444444444444444444444444444444444444444444444444444
+  governed-gateway: acrax1example.azurecr.io/axle/governed-gateway@sha256:5555555555555555555555555555555555555555555555555555555555555555
+  mcp-axle: acrax1example.azurecr.io/axle/mcp-axle@sha256:6666666666666666666666666666666666666666666666666666666666666666
+  runner: acrax1example.azurecr.io/axle/runner@sha256:7777777777777777777777777777777777777777777777777777777777777777
+  mail-inbound: acrax1example.azurecr.io/axle/mail-inbound@sha256:8888888888888888888888888888888888888888888888888888888888888888
+  module-tools: acrax1example.azurecr.io/axle/module-tools@sha256:9999999999999999999999999999999999999999999999999999999999999999
+  rag-api: acrax1example.azurecr.io/axle/rag-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  rag-indexer: acrax1example.azurecr.io/axle/rag-indexer@sha256:1111111111111111111111111111111111111111111111111111111111111112
+  parse: acrax1example.azurecr.io/axle/parse@sha256:1111111111111111111111111111111111111111111111111111111111111113
+  mcp-planka: acrax1example.azurecr.io/axle/mcp-planka@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  mcp-sharepoint: acrax1example.azurecr.io/axle/mcp-sharepoint@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  render: acrax1example.azurecr.io/axle/render@sha256:1111111111111111111111111111111111111111111111111111111111111114
+  render-gotenberg: acrax1example.azurecr.io/axle/render-gotenberg@sha256:1111111111111111111111111111111111111111111111111111111111111115
+packs:
+  spoke-base:
+    version: "0.1.0"
+    image: acrax1example.azurecr.io/axle/packs/spoke-base@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+  hub:
+    version: "0.2.0"
+    image: acrax1example.azurecr.io/axle/packs/hub@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+  # The customer hub pack: three role seats. The generator prefers it over `hub` when a release carries it.
+  hub-customer:
+    version: "0.1.0"
+    image: acrax1example.azurecr.io/axle/packs/hub-customer@sha256:1111111111111111111111111111111111111111111111111111111111111114

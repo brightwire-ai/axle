@@ -1,0 +1,50 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# Ported from services/runner/cloudbuild.yaml, which stays for break-glass hand builds.
+# image is the path under AXLE_REGISTRY. That registry is the axle-images repository, so this
+# publishes the same repo fleet pins as runners.image. The Docker context is services/runner;
+# the Dockerfile copies only package.json and src from that directory, and the unit tests live
+# there too, so nothing outside the context selects this build.
+version: 1
+image: runner
+context: services/runner
+timeoutMinutes: 45
+buildArgs:
+  NODE_IMAGE: "node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f"
+  GH_VERSION: "2.76.2"
+  GH_SHA256: "62544b0f3759bbf1155c0ac3d75838b5fe23d66dfb75cf8368f84fff8f82b93e"
+  CODER_NPM_PACKAGE: ""
+  OPENCLAW_NPM_PACKAGE: "openclaw@2026.9.5"
+test:
+  image: "node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f"
+  dir: services/runner
+  # test/llm.test.mjs and test/lib.test.mjs drive a real git checkout. The slim image ships no git.
+  run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null && npm test && npm run lint
+smoke:
+  # Cloud Build's tool check uses the daemon's default bridge network. openclaw --version is not
+  # asserted offline. The fail-closed check below is the one that runs with no network.
+  - name: non-root read-only tools and openclaw default
+    network: bridge
+    entrypoint: sh
+    tmpfs: ["/tmp", "/work"]
+    args:
+      - -c
+      - |
+        set -e
+        test "$(id -u)" = 1000
+        test "$(pwd)" = /work
+        node --version
+        git --version
+        gh --version | grep -F "gh version 2.76.2"
+        if command -v claude >/dev/null 2>&1; then echo "claude must not ship in the default image" >&2; exit 1; fi
+        command -v openclaw >/dev/null
+        openclaw --version | grep -F "2026.9.5"
+        node --input-type=module -e 'import { defaultCoderCommand, resolveCoderEngine } from "/app/src/llm.mjs"; if (resolveCoderEngine({}) !== "openclaw") process.exit(1); const cmd = defaultCoderCommand(); if (!cmd.startsWith("openclaw ")) process.exit(1);'
+        test ! -w /app/src/llm.mjs
+        test ! -w /app/src/runner.mjs
+        test ! -w /app/src/lib.mjs
+        ! command -v ssh >/dev/null
+  - name: refuses to start without a job id
+    tmpfs: ["/tmp", "/work"]
+    expectExit: 2
+    expectOutput: RUNNER_JOB_ID is required

@@ -1,0 +1,153 @@
+{
+  "spec": "collateral-spec.v1",
+  "asset": "brochure",
+  "template": "brochure/spread",
+  "template_version": "0.1.0",
+  "pages": 2,
+  "external": false,
+  "regions": [
+    {
+      "id": "kicker-audience",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 40,
+        "w": 163.76,
+        "h": 16,
+        "page": 1
+      },
+      "text": "PLACEHOLDER KICKER",
+      "placeholder": true
+    },
+    {
+      "id": "headline-claim",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 72,
+        "w": 251.64,
+        "h": 168,
+        "page": 1
+      },
+      "text": "Placeholder claim headline: the argument in one sentence.",
+      "placeholder": true
+    },
+    {
+      "id": "anchor-hero",
+      "kind": "entry",
+      "box": {
+        "x": 303.64,
+        "y": 104,
+        "w": 251.64,
+        "h": 280,
+        "page": 1
+      },
+      "text": "XX\u00d7",
+      "placeholder": true
+    },
+    {
+      "id": "proof-under-anchor",
+      "kind": "proof",
+      "box": {
+        "x": 303.64,
+        "y": 400,
+        "w": 251.64,
+        "h": 48,
+        "page": 1
+      },
+      "text": "Placeholder proof line \u2014 sourced in phase 1b.",
+      "placeholder": true
+    },
+    {
+      "id": "support-a",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 256,
+        "w": 163.76,
+        "h": 208,
+        "page": 1
+      },
+      "text": "Placeholder opening copy. The claim is restated as a story a reader can follow: the situation, the cost of the status quo, and the turn. The oversized figure to the right is the entry point; this column is what a reader who stays gets next.",
+      "placeholder": true
+    },
+    {
+      "id": "support-b",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 480,
+        "w": 163.76,
+        "h": 160,
+        "page": 1
+      },
+      "text": "Placeholder continuation. The second beat of the argument, shorter than the first, ending on the line that turns the page.",
+      "placeholder": true
+    },
+    {
+      "id": "headline-second",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 72,
+        "w": 339.52,
+        "h": 104,
+        "page": 2
+      },
+      "text": "Placeholder subhead: what the proof adds up to.",
+      "placeholder": true
+    },
+    {
+      "id": "support-c",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 200,
+        "w": 163.76,
+        "h": 328,
+        "page": 2
+      },
+      "text": "Placeholder body. Claim, then support, then the number that proves it, in that order, typeset into the running text rather than boxed beside it. The column keeps one register; evidence arrives as part of the sentence, with the figure set a step heavier so a scanning reader picks it up without hunting.",
+      "placeholder": true
+    },
+    {
+      "id": "support-d",
+      "kind": "support",
+      "box": {
+        "x": 215.76,
+        "y": 200,
+        "w": 163.76,
+        "h": 184,
+        "page": 2
+      },
+      "text": "Placeholder second column. The complementary thread: what it takes to adopt, what stays the same, and the honest limits. It ends where the proof block begins so the evidence sits in the reading order.",
+      "placeholder": true
+    },
+    {
+      "id": "proof-flow",
+      "kind": "proof",
+      "box": {
+        "x": 215.76,
+        "y": 400,
+        "w": 163.76,
+        "h": 80,
+        "page": 2
+      },
+      "text": "Placeholder in-flow proof \u2014 XX figure, phase 1b.",
+      "placeholder": true
+    },
+    {
+      "id": "ask-next-step",
+      "kind": "ask",
+      "box": {
+        "x": 40,
+        "y": 716,
+        "w": 427.4,
+        "h": 48,
+        "page": 2
+      },
+      "text": "Placeholder ask \u2014 the one next step, stated plainly.",
+      "placeholder": true
+    }
+  ]
+}

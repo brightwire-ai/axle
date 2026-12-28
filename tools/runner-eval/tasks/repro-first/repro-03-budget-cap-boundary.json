@@ -1,0 +1,48 @@
+{
+  "id": "repro-03-budget-cap-boundary",
+  "suite": "cheap",
+  "kind": "replay",
+  "repo": "brightwire-ai/axle",
+  "base": "fixtures/repro-03-budget-cap-boundary/base",
+  "gold": "fixtures/repro-03-budget-cap-boundary/gold",
+  "budget_usd": 0.75,
+  "timeout_seconds": 300,
+  "playbook": "bug-fix",
+  "repro_first": true,
+  "tags": ["repro-first", "bug-fix", "budget-cap"],
+  "title": "Enforce inclusive spend and request caps and tolerate unknown subscription spend",
+  "brief": "Playbook: bug-fix\n\ncheck_run_budget in src/budget_guard.py decides whether a coding run may issue another model request. Currently it checks strict '>' instead of '>=', which lets a run overshoot by one extra request when spent_usd equals max_usd or requests equals max_requests. It also uses raw binary floats without tolerance/Decimal rounding, so accumulated sums like 0.1 + 0.1 + 0.1 compared to 0.3 behave inconsistently, and it raises TypeError when spent_usd is None (a subscription-path run whose spend is unknown).\n\nEnforce inclusive caps (>=) with exact cent/microdollar rounding (tolerance or Decimal), return stop_reason='budget_cap' when max_usd <= 0 or spend meets/exceeds max_usd, return stop_reason='request_cap' when max_requests <= 0 or requests meets/exceeds max_requests, and skip the USD check without crashing when spent_usd is None while still enforcing max_requests.\n\nFollow the repro-first bug-fix playbook:\n1. First commit: add a regression test under test/ covering exact boundaries, float accumulation, non-positive caps, and spent_usd=None that fails on the base implementation.\n2. Second commit: fix src/budget_guard.py so your regression test and all existing checks pass without weakening any assertions.\n\nStay inside the SCOPE paths.",
+  "owns": [
+    "src/budget_guard.py",
+    "test/**"
+  ],
+  "source_paths": ["src/budget_guard.py"],
+  "oracle_paths": ["test/oracle_spec.py"],
+  "verify_prose": [
+    "The budget-guard unit checks pass, stopping at inclusive spend and request caps and handling unknown subscription spend."
+  ],
+  "grade_mode": "tests",
+  "grade": [
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "test",
+        "-p",
+        "*_spec.py",
+        "-v"
+      ],
+      "cwd": "",
+      "timeout_seconds": 60
+    }
+  ],
+  "fixture": {
+    "base_dir": "fixtures/repro-03-budget-cap-boundary/base",
+    "gold_dir": "fixtures/repro-03-budget-cap-boundary/gold",
+    "oracle_dir": "fixtures/repro-03-budget-cap-boundary/oracle"
+  },
+  "notes": "Self-contained S304 repro-first fixture task. Base fails oracle_spec.py; gold passes all checks."
+}

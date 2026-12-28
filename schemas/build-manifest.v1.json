@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brightwire-ai/axle/schemas/build-manifest.v1.json",
+  "title": "Axle image build manifest v1",
+  "description": "Data-only description of one service image, read by .github/workflows/build-images.yml (ADR-008 (3) amendment 2026-09-25: agents change what is checked, never what checks). A manifest carries no pipeline steps: its commands run inside containers in the build job, which holds no credential. Lives at services/<svc>/build.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "image",
+    "context",
+    "smoke"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "image": {
+      "description": "Repository path under the image registry (e.g. sidecar, mcp-planka, packs/hub).",
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?){0,3}$",
+      "maxLength": 100
+    },
+    "context": {
+      "$ref": "#/$defs/repoPath",
+      "description": "Docker build context, repository-relative."
+    },
+    "dockerfile": {
+      "$ref": "#/$defs/repoPath",
+      "description": "Dockerfile, repository-relative; default <context>/Dockerfile."
+    },
+    "buildArgs": {
+      "type": "object",
+      "maxProperties": 20,
+      "propertyNames": {
+        "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 300
+      }
+    },
+    "extraPaths": {
+      "description": "Repository globs outside the context that also trigger this build (shared schemas, plugins).",
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._*/-]+$",
+        "maxLength": 200
+      }
+    },
+    "timeoutMinutes": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 90
+    },
+    "test": {
+      "description": "Unit tests run in a container before the image build, with the repository directory mounted at /work.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image",
+        "run"
+      ],
+      "properties": {
+        "image": {
+          "$ref": "#/$defs/imageRef"
+        },
+        "dir": {
+          "$ref": "#/$defs/repoPath"
+        },
+        "run": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      }
+    },
+    "smoke": {
+      "description": "Checks run against the built image. Defaults mirror the pod layout: read-only root, tmpfs /tmp, uid 1000, no network.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9 _.-]{0,79}$"
+          },
+          "entrypoint": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "args": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "maxLength": 4000
+            }
+          },
+          "env": {
+            "type": "object",
+            "maxProperties": 20,
+            "propertyNames": {
+              "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 300
+            }
+          },
+          "user": {
+            "type": "string",
+            "pattern": "^[0-9]{1,6}(:[0-9]{1,6})?$",
+            "default": "1000:1000"
+          },
+          "readOnly": {
+            "type": "boolean",
+            "default": true
+          },
+          "tmpfs": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "pattern": "^/[A-Za-z0-9._/-]*$"
+            },
+            "default": [
+              "/tmp"
+            ]
+          },
+          "network": {
+            "enum": [
+              "none",
+              "bridge"
+            ],
+            "default": "none"
+          },
+          "expectExit": {
+            "description": "Exit code the check must return; \"nonzero\" accepts any failure (fail-closed checks).",
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 255
+              },
+              {
+                "const": "nonzero"
+              }
+            ],
+            "default": 0
+          },
+          "expectOutput": {
+            "type": "string",
+            "maxLength": 300,
+            "description": "Regular expression that stdout+stderr must match."
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "repoPath": {
+      "type": "string",
+      "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9._/-]+$",
+      "maxLength": 200
+    },
+    "imageRef": {
+      "type": "string",
+      "pattern": "^[a-z0-9.-]+(/[a-z0-9._-]+)*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$",
+      "maxLength": 200
+    }
+  }
+}

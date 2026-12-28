@@ -1,0 +1,328 @@
+# module-mattermost values. Neutral defaults; the Argo spoke-modules
+# ApplicationSet loads spokes/<slug>/values.yaml (tenant, platform, network,
+# edge, secrets, sidecar keys are shared with axle-spoke) plus the module
+# entry's `values` from spokes/<slug>/modules.yaml, and injects tenant.slug,
+# module.enabled, module.state and module.retainDataUntil as parameters.
+# Nothing here names a tenant, hostname, project or secret value.
+
+# Shared with axle-spoke (same keys, same meaning). Only the keys this chart
+# reads are listed; unknown keys from the spoke values file are ignored.
+profile: ""
+# Cloud provider (plan unit A2): empty follows secrets.provider (shared spoke values), else gcp.
+# azure: Entra Workload Identity annotations on the module ServiceAccount (tenant.azure.clientId,
+# secrets.azure.tenantId), the webhook pod label, AXLE_CLOUD_PROVIDER on the hook containers and
+# no metadata-server egress.
+cloud:
+  provider: ""
+tenant:
+  slug: example
+  profile: ""
+  hostname: ""
+  gsaEmail: ""
+  # Client id of the tenant user-assigned identity (Azure); the module ServiceAccount binds to it.
+  azure:
+    clientId: ""
+  namespacePrefix: spoke-
+  labelKeys:
+    tenant: axle.dev/tenant
+    profile: axle.dev/profile
+platform:
+  namespace: platform
+  keycloak:
+    url: https://auth.example.com
+edge:
+  # Edge flavour (plan unit A4): gke | agc | ngf. Empty: gke on cloud.provider gcp, agc (Application Gateway
+  # for Containers) on azure; ngf (NGINX Gateway Fabric) for the azure `small` sizing profile. Selects the
+  # health-check and backend-timeout objects beside each route (templates/_edge.tpl); on agc/ngf a route names
+  # no sectionName because the Gateway has one https listener per hostname (axle-platform edge.*).
+  flavor: ""
+  gateway:
+    name: axle-edge
+    namespace: platform
+    sectionName: https
+  gatewayPodLabels: {}
+  healthCheckCidrs: []
+  # Edge backend timeout (gke GCPBackendPolicy, agc RoutePolicy, ngf ProxySettingsPolicy): the web client holds a
+  # WebSocket open; the load balancer default (30 s) drops it.
+  backendTimeoutSeconds: 3600
+network:
+  cloudSql:
+    cidrs: []
+    ports: [5432]
+  # Provider-neutral name of cloudSql (plan unit A5); each key, when set, wins over cloudSql's.
+  # Azure: the delegated subnet CIDR of the Flexible Server (Terraform output postgres_subnet_cidr).
+  database:
+    cidrs: []
+    ports: []
+  googleApis:
+    cidrs:
+      - 199.36.153.4/30
+    ports: [443]
+  # Azure (cloud.provider=azure) counterpart of googleApis (plan unit A3): the Entra token endpoint and the
+  # Blob endpoint (backups, restore, sync, builders). NetworkPolicy takes no hostnames: the private-endpoint
+  # subnet (Terraform output subnet_cidrs.private_endpoints) and the path to login.microsoftonline.com.
+  azureApis:
+    cidrs: []
+    ports: [443]
+  # Public address of the shared edge in front of Keycloak (OpenID discovery,
+  # token, userinfo). Empty renders no allow.
+  keycloak:
+    cidrs: []
+    port: 443
+    # In-cluster Keycloak (plan unit A9): with split-horizon DNS the public hostname resolves to the Keycloak Service,
+    # so module pods reach the Keycloak pods (podLabels in namespace) on httpsPort and cidrs are not rendered.
+    # null: true on cloud.provider azure.
+    inCluster: null
+    namespace: platform
+    podLabels:
+      app.kubernetes.io/name: keycloak
+    httpsPort: 8443
+  metadataServer:
+    cidr: 169.254.169.254/32
+    ports: [80, 988]
+secrets:
+  # gcp | azure (shared with axle-spoke); cloud.provider wins when set.
+  provider: ""
+  azure:
+    # Entra tenant id of the installation.
+    tenantId: ""
+    # Same keys as axle-spoke secrets.azure (the fleet renders a module with its spoke's values file): the tenant
+    # vault and the client id of the tenant external-secrets identity. They configure the store this chart reads
+    # (storeName: the spoke's SecretStore, azurekv on azure); the module renders no Key Vault store of its own. On
+    # azure every remoteRef key is the in-vault name (module.secretRef: slug dropped, KEY with dashes).
+    vaultUrl: ""
+    clientId: ""
+  storeName: gcp-secret-manager
+  refreshInterval: 1h
+  hubHandoff:
+    enabled: true
+    hubNamespace: platform
+    serviceAccount: external-secrets
+    caConfigMap: kube-root-ca.crt
+sidecar:
+  backupBucket: ""
+
+# ---------------------------------------------------------------------------
+# Module contract (PRD 14.2)
+# ---------------------------------------------------------------------------
+module:
+  name: mattermost
+  enabled: true
+  state: ""
+  retainDataUntil: ""
+  # Public hostname; empty = <hostnamePrefix>.<tenant.hostname>.
+  hostname: ""
+  hostnamePrefix: threads
+
+# Digest-pinned images (module.yaml spec.images). Defaults to Mattermost
+# Enterprise Edition under Mattermost commercial terms; without a license file
+# it runs in the free Entry tier, which includes OpenID Connect and MFA
+# enforcement from v11 (hub finding 2026-09-20) with a 10,000-message history
+# limit.
+#
+# Opt-in Team Edition override (MIT-compiled / AGPL-3.0 source; example 11.11.0
+# digest — Enterprise default is 11.11.6):
+#   image: docker.io/mattermost/mattermost-team-edition@sha256:335db2833330323d9a9f43313429f4b16b497067644660acfdfc2424ab04d2de
+# Team Edition has NO OpenID Connect (OIDC) and NO MFA enforcement, so an
+# installation choosing it loses MFA enforcement, must set sso.enabled=false,
+# mattermost.mfaEnforced=false, and verify.checkOpenId=false, and must enable a
+# Team Edition-supported sign-in path (e.g. e-mail/password or GitLab/OAuth via
+# mattermost.extraEnv). See modules/mattermost/README.md.
+image: docker.io/mattermost/mattermost-enterprise-edition@sha256:3f3f0806f07fb0642e0503f31d0dd90a963d10da8e5eb84046ff1ae2843e488e
+tools:
+  image: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+database:
+  # Hostname or IP (fleet): Flexible Server FQDN (Terraform output postgres_fqdn) or Cloud SQL
+  # private IP (sql_private_ip). Required when the module is active.
+  host: ""
+  port: 5432
+  # Defaults: mattermost_<slug> / mattermost_<slug> (data contract).
+  name: ""
+  user: ""
+  passwordKey: MATTERMOST_DB_PASSWORD
+  # Cloud SQL requires TLS (ENCRYPTED_ONLY); lib/pq honours sslmode and sslrootcert in the DSN.
+  # TLS (plan unit A5), libpq names: empty = require on gcp (Cloud SQL, Google-CA certificate on a
+  # private IP: TLS on, chain not verified), verify-full on azure (Flexible Server FQDN, public CA).
+  # verify-ca / verify-full need sslCa.
+  sslMode: ""
+  # PEM CA bundle that signs the server certificate (Terraform output postgres_ca_bundle: DigiCert
+  # Global Root G2 + Microsoft RSA Root CA 2017). Rendered into ConfigMap module-<name>-db-ca and
+  # mounted at /etc/axle/db-ca/ca.crt (PGSSLROOTCERT; NODE_EXTRA_CA_CERTS for Node.js clients).
+  sslCa: ""
+  connectTimeoutSeconds: 10
+
+mattermost:
+  port: 8065
+  replicas: 1
+  # The image runs as uid 2000 (mattermost); all writable paths are volumes.
+  runAsUser: 2000
+  # Boot keys from Secret Manager tenant--<slug>--<key> (module-mattermost-secrets).
+  atRestKeyKey: MATTERMOST_AT_REST_KEY
+  publicLinkSaltKey: MATTERMOST_PUBLIC_LINK_SALT
+  # Configuration of record is the environment (MM_*); the config store itself
+  # lives in the database (MM_CONFIG = the DSN) so no config.json is written and
+  # the root filesystem stays read-only.
+  configInDatabase: true
+  # --- PRD S7: closed registration, domain restriction, MFA
+  # userCreation must stay on for OpenID logins to create accounts (the first
+  # OpenID login becomes system admin); e-mail/username sign-in and sign-up are
+  # off, so the tenant realm is the only door. Domains restrict who may join.
+  userCreation: true
+  restrictCreationToDomains: ""
+  openServer: false
+  mfaEnforced: true
+  requireEmailVerification: true
+  guestAccounts: false
+  # --- agents: bot accounts for the tenant gateway (mmctl --local in the pod)
+  botAccounts: true
+  localMode: true
+  localModeSocket: /var/tmp/mattermost_local.socket
+  # --- plugins: prepackaged only (no marketplace, no uploads; no internet from
+  # the namespace). State map explicit so prepackaged processing knows what to
+  # enable (hub finding 2026-09-21).
+  pluginStates: >-
+    {"playbooks":{"Enable":true},"com.mattermost.calls":{"Enable":false},"com.mattermost.nps":{"Enable":false},"mattermost-ai":{"Enable":false},"focalboard":{"Enable":false}}
+  personalAccessTokens:
+    enabled: false
+  extraEnv: []
+  readOnlyRootFilesystem: true
+  probes:
+    # Schema migration at first start takes ~1 min.
+    startupFailureThreshold: 60
+  # Ephemeral scratch for the unpacked prepackaged plugins, logs, tmp.
+  scratch:
+    pluginsSizeLimit: 512Mi
+    clientPluginsSizeLimit: 256Mi
+    logsSizeLimit: 128Mi
+    tmpSizeLimit: 256Mi
+
+# Outbound mail through the platform relay (axle docs/runbooks/platform-mail.md):
+# notification, invitation and verification mails. The hub (axle-hub mail.*)
+# syncs platform--mail--* into Secret platform/tenant--<slug>--mail and lets this
+# tenant's ESO ServiceAccount read it; the chart pulls it through the hub
+# hand-off SecretStore (module-mattermost-hub) into module-mattermost-mail.
+mail:
+  enabled: false
+  # Hub Secret name; empty = tenant--<slug>--mail.
+  handoffSecretName: ""
+  # From display name (FeedbackName); empty = tenant.displayName, else "Threads".
+  fromName: ""
+  # Per-tenant from-address override: Secret Manager tenant--<slug>--<fromKey>
+  # read through the tenant SecretStore. Empty = the platform SMTP_FROM.
+  fromKey: ""
+  # STARTTLS on 587 (submission) or TLS on 465, as the relay requires.
+  connectionSecurity: STARTTLS
+  # E-mail invitations to the tenant's teams (still domain-restricted).
+  invitations: true
+  # Relay address(es) and port for the egress NetworkPolicy; empty renders no rule.
+  relay:
+    cidrs: []
+    port: 587
+
+sso:
+  enabled: true
+  clientId: mattermost
+  # Realm name; empty = client-<slug>.
+  realm: ""
+  # Issuer; empty = <platform.keycloak.url>/realms/<realm>.
+  issuer: ""
+  # Hub Secret written by the realm bootstrap; empty = tenant--<slug>--keycloak-client-<clientId>.
+  handoffSecretName: ""
+  buttonText: Sign in with SSO
+  buttonColor: "#145DBF"
+  # OpenID callback path (module.yaml sso.redirectPath).
+  redirectPath: /signup/openid/complete
+
+storage:
+  className: standard-rwo
+  # File store (attachments, avatars, plugin bundles synced from the store).
+  size: 10Gi
+  accessModes: [ReadWriteOnce]
+  # Empty: the provisioner binds the claim and Kubernetes records the PV name.
+  # Set this only to keep a restored volume. The name is immutable once bound.
+  # Module charts also load spokes/<slug>/values.yaml, which may set this key
+  # for the gateway disk. Set it on the module entry so this claim keeps its own PV.
+  volumeName: ""
+  mountPath: /mattermost/data
+
+# Agent tool surface (M8): the tenant's own OpenClaw gateway joins Mattermost
+# as a bot over the channel plugin (bot token in Secret Manager
+# tenant--<slug>--MATTERMOST_BOT_TOKEN, synced into the gateway's Secret by
+# the spoke chart's secrets.extra). The chart admits ingress from the gateway
+# pods of the same namespace; the spoke chart owns the gateway's egress rule.
+agentTools:
+  # Opt-in for the governed public-channel reader; credentials stay in its hub-side pod.
+  mcpReaderIngress:
+    enabled: false
+  gatewayIngress:
+    enabled: true
+    podLabels:
+      axle.dev/component: gateway
+
+# Lifecycle hooks (M5). All run as ServiceAccount module-mattermost.
+backup:
+  enabled: true
+  bucket: ""
+  # Object prefix; empty = <slug>/modules/mattermost.
+  prefix: ""
+verify:
+  enabled: true
+  # The verify hook reads the client config and asserts the OpenID button is
+  # on and e-mail sign-in is off.
+  checkOpenId: true
+  forceFail: false
+restore:
+  # Backup object to replay before the migration: gs://<bucket>/<object> or az://<account>/<container>/<object>.
+  fromObject: ""
+# Link restored accounts to their tenant-realm OpenID identities (tenant migration cutover,
+# docs/runbooks/tenant-migration.md "Mattermost OpenID linking"). Sync hook wave -1 (after the
+# restore, before the rollout and verify) runs migrations/authlink.sh as the module identity:
+# for each e-mail, UPDATE users SET authservice='openid', authdata=<sub>, password='' where the
+# account still uses e-mail/password (or a service listed in fromServices). Idempotent; the pod
+# template carries a hash of the map so the server restarts and drops its user cache. Generate
+# the map with tools/migrate/mm-openid-map.sh <slug>. Subs are UUIDs, not secrets.
+authLink:
+  enabled: false
+  # <e-mail>: <Keycloak user id = OIDC sub>
+  users: {}
+  # authservice values the link may replace: '' = e-mail/password, gitlab = the legacy realm
+  # through the GitLab-compatible provider. openid is always accepted (re-runs are no-ops);
+  # ldap/saml accounts are never touched.
+  fromServices: ["", "gitlab"]
+hooks:
+  activeDeadlineSeconds: 900
+  backoffLimit: 0
+  # ttlSecondsAfterFinished is intentionally omitted on BeforeHookCreation
+  # Argo CD hook Jobs so Kubernetes TTL does not deadlock on hook-finalizer.
+  resources:
+    requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 512Mi }
+    limits: { cpu: 500m, memory: 512Mi, ephemeral-storage: 2Gi }
+
+profiles:
+  lite:
+    resources:
+      requests: { cpu: 200m, memory: 512Mi, ephemeral-storage: 1Gi }
+      limits: { cpu: "1", memory: 1536Mi, ephemeral-storage: 2Gi }
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  standard:
+    resources:
+      requests: { cpu: 100m, memory: 512Mi, ephemeral-storage: 1Gi }
+      limits: { cpu: "1", memory: 2Gi, ephemeral-storage: 2Gi }
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  regulated:
+    resources:
+      requests: { cpu: 500m, memory: 1Gi, ephemeral-storage: 1Gi }
+      limits: { cpu: "1", memory: 2Gi, ephemeral-storage: 2Gi }
+    runtimeClassName: gvisor
+    nodeSelector:
+      axle.dev/pool: regulated
+    tolerations:
+      - key: axle.dev/pool
+        operator: Equal
+        value: regulated
+        effect: NoSchedule

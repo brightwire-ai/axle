@@ -1,0 +1,91 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.25/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.25",
+  "version": "1.1.0",
+  "id": "BOT_APP_ID",
+  "developer": {
+    "name": "Brightwire",
+    "websiteUrl": "https://brightwire.ai",
+    "privacyUrl": "https://brightwire.ai/privacy",
+    "termsOfUseUrl": "https://brightwire.ai/terms"
+  },
+  "name": {
+    "short": "Assistant",
+    "full": "Assistant"
+  },
+  "description": {
+    "short": "Talk to the assistant in this team.",
+    "full": "Talk to the assistant in standard channels and in private channels."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#4B4B4B",
+  "bots": [
+    {
+      "botId": "BOT_APP_ID",
+      "scopes": [
+        "personal",
+        "team",
+        "groupChat"
+      ],
+      "supportsFiles": true,
+      "isNotificationOnly": false
+    }
+  ],
+  "supportsChannelFeatures": "tier1",
+  "permissions": [
+    "identity",
+    "messageTeamMembers"
+  ],
+  "validDomains": [
+    "token.botframework.com"
+  ],
+  "webApplicationInfo": {
+    "id": "BOT_APP_ID",
+    "resource": "api://botid-BOT_APP_ID"
+  },
+  "authorization": {
+    "permissions": {
+      "resourceSpecific": [
+        {
+          "name": "ChannelMessage.Read.Group",
+          "type": "Application"
+        },
+        {
+          "name": "ChannelMessage.Send.Group",
+          "type": "Application"
+        },
+        {
+          "name": "ChatMessage.Read.Chat",
+          "type": "Application"
+        },
+        {
+          "name": "Member.Read.Group",
+          "type": "Application"
+        },
+        {
+          "name": "Owner.Read.Group",
+          "type": "Application"
+        },
+        {
+          "name": "ChannelSettings.Read.Group",
+          "type": "Application"
+        },
+        {
+          "name": "TeamMember.Read.Group",
+          "type": "Application"
+        },
+        {
+          "name": "TeamSettings.Read.Group",
+          "type": "Application"
+        },
+        {
+          "name": "ChannelMember.Read.Group",
+          "type": "Application"
+        }
+      ]
+    }
+  }
+}

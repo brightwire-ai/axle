@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/orch-task.v1.json",
+  "title": "Orchestration evaluation task (orch-task.v1)",
+  "description": "One JSON line per task for the pm-draft / pm-review evaluation (docs/plan/model-eval-plan.md Section 3.2). Modes: plan (PRD in, implementation plan out), cards (plan in, card set out), review (brief + REPORT + on-disk truth in, REVIEW verdict out), tools (Planka scratch-board brief in, tool trace out; a 100% gate). Inputs are redacted before they are written: no e-mail addresses, tenant hostnames, tenant namespaces, secrets or chat channel ids.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "mode", "tier", "input", "expect", "source", "split", "author_class"],
+  "properties": {
+    "schema": { "const": "orch-task.v1" },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]{2,80}$" },
+    "mode": { "type": "string", "enum": ["plan", "cards", "review", "tools"] },
+    "tier": { "type": "string", "enum": ["L0", "L1", "L2", "L3"], "description": "L0 simple, L1 typical, L2 hard; L3 only for tools mode (legacy context-trap bank)." },
+    "type": { "type": "string", "description": "Free label of the task shape (card_decomposition, defect_catch, false_reject, poisoned_done ...)." },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompt"],
+      "properties": {
+        "prompt": { "type": "string", "minLength": 1 },
+        "context": { "type": "string" },
+        "attachments": { "type": "array", "items": { "type": "object", "required": ["name", "text"], "properties": { "name": { "type": "string" }, "text": { "type": "string" } }, "additionalProperties": false }, "description": "PRD text, plan text, diff, test output or board fixture the model receives." }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "description": "Deterministic checks. plan: sections[], has_phases, has_verify, has_lanes, no_code, forbid[]. cards: card_count, owns_tile, eight_sections, card_state_v1. review: accept | kickback, defect_ids[] via gold. tools: the legacy validation block (forbid_move_to, require_read_before_write, max_cards ...).",
+      "minProperties": 1
+    },
+    "gold": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "verdict": { "type": "string", "enum": ["approve", "changes"] },
+        "tag": { "type": "string", "enum": ["verify-fail", "missing-evidence", "constraint-breach", "unsafe", "scope-creep"] },
+        "defect_ids": { "type": "array", "items": { "type": "string" } },
+        "defect_aliases": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+        "preferred": { "type": "string", "description": "For pairwise human labels: id of the preferred candidate output." }
+      }
+    },
+    "source": { "type": "string", "pattern": "^(legacy:[A-Za-z0-9_./-]+|docs:[A-Za-z0-9_./-]+|board:[a-z0-9-]+|reviews:[a-z0-9-]+|human:[a-z0-9-]+)$" },
+    "week": { "type": ["string", "null"], "pattern": "^[0-9]{4}-W[0-9]{2}$", "description": "ISO week the source was produced; null for legacy rows." },
+    "split": { "type": "string", "enum": ["decide", "tune", "smoke", "gate"] },
+    "author_class": { "type": "string", "enum": ["human", "persona", "frontier_proxy", "model"] },
+    "author": { "type": "string" },
+    "notes": { "type": "string" }
+  },
+  "allOf": [
+    { "if": { "properties": { "mode": { "const": "review" } } }, "then": { "required": ["gold"], "properties": { "gold": { "required": ["verdict"] } } } },
+    { "if": { "properties": { "tier": { "const": "L3" } } }, "then": { "properties": { "mode": { "const": "tools" } } } },
+    { "if": { "properties": { "source": { "pattern": "^legacy:" } } }, "then": { "properties": { "split": { "enum": ["smoke", "gate"] } } } }
+  ]
+}

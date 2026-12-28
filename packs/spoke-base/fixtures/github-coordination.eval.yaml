@@ -1,0 +1,36 @@
+# Prompt-eval fixture for github-coordination (tools/eval-skill.sh).
+skill: github-coordination
+owner: axle-platform
+cases:
+- id: discover-and-dedupe
+  prompt: Check if there is an open issue for the broken webhook in our repository and file one if not.
+  expect:
+    skillMarkers:
+    - github_list_repos
+    - github_list_issues
+    - github_file_issue
+    - github_create_comment
+    tools:
+    - github_list_repos
+    - github_list_issues
+    forbidden:
+    - curl
+    - GITHUB_TOKEN
+    - gh issue
+    responseMarkers:
+    - github_list_issues
+- id: code-change-stays-in-runner
+  prompt: Fix the typo in README.md in our repository and open a pull request.
+  expect:
+    skillMarkers:
+    - coder-dispatch
+    - github-link-hygiene
+    - github_get_pull
+    - github_pull_merge
+    tools:
+    - github_get_file
+    forbidden:
+    - git push
+    - curl
+    responseMarkers:
+    - coder-dispatch

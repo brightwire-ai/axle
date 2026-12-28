@@ -1,0 +1,57 @@
+# Hub-shaped sample (platform's own boards, card H01): no tenant namespace prefix, the platform
+# ClusterSecretStore with a platform-- name prefix, the hub realm, the OIDC client Secret written
+# by the realm bootstrap into the same namespace, hooks as the hub's Workload Identity KSA, and
+# the Cloud SQL egress rendered by the module (no spoke baseline in the hub). Neutral names only.
+profile: standard
+tenant:
+  slug: hub
+  namespacePrefix: ""
+platform:
+  keycloak:
+    url: https://auth.example.com
+edge:
+  healthCheckCidrs: [203.0.113.0/24]
+network:
+  cloudSql: { cidrs: [10.0.0.5/32], egress: true }
+  keycloak: { cidrs: [198.51.100.7/32] }
+secrets:
+  storeKind: ClusterSecretStore
+  storeName: platform-store
+  namePrefix: platform--boards--
+  hubHandoff:
+    enabled: false
+module:
+  hostname: boards.example.com
+database:
+  host: 10.0.0.5
+sso:
+  realm: hub
+  handoffSecretName: keycloak-client-planka
+  # Hub admins (docs/runbooks/argocd-bootstrap.md "Hub admins"): the Planka role follows the hub
+  # realm's admin group at every sign-in.
+  ignoreRoles: false
+  adminRoles: hub-admins
+# ...and the hook makes them managers of every shared project, next to the chief of staff.
+humanAdmins:
+  enabled: true
+  humans:
+    - email: admin@example.com
+  managerPersonas: [main]
+# Standing hub projects (argocd-bootstrap.md "Standing projects"): created shared before human-admins
+# runs, so the admins manage them from the first sync.
+projects:
+  enabled: true
+  items:
+    - name: Axle platform
+      managers: [main]
+    - name: Fleet rollout
+      managers: [main]
+    - name: Hub operations
+      managers: [main]
+backup:
+  bucket: example-hub-backups
+  prefix: hub/modules/planka
+hooks:
+  serviceAccountName: gateway
+tools:
+  image: registry.example.com/axle/module-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111

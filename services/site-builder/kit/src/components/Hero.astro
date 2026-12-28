@@ -1,0 +1,31 @@
+---
+/** Hero: dark gradient band, display title, subtitle, up to two CTAs (no imagery: brand-neutral). */
+import Button from './Button.astro';
+interface Cta { label: string; href: string }
+interface Props { eyebrow?: string; title: string; subtitle?: string; primaryCta?: Cta; secondaryCta?: Cta }
+const { eyebrow, title, subtitle, primaryCta, secondaryCta } = Astro.props;
+---
+<section class="hero">
+  <div class="hero__content">
+    {eyebrow && <p class="hero__eyebrow">{eyebrow}</p>}
+    <h1 class="hero__title">{title}</h1>
+    <div class="hero__divider"></div>
+    {subtitle && <p class="hero__subtitle">{subtitle}</p>}
+    {(primaryCta || secondaryCta) && (
+      <div class="hero__ctas">
+        {primaryCta && <Button variant="primary" size="lg" href={primaryCta.href}>{primaryCta.label}</Button>}
+        {secondaryCta && <Button variant="ghost" size="lg" href={secondaryCta.href}>{secondaryCta.label}</Button>}
+      </div>
+    )}
+  </div>
+</section>
+<style>
+  .hero { background: var(--gradient-hero); color: var(--brand-white); }
+  .hero__content { max-width: var(--container-max); margin: 0 auto; padding: var(--space-4xl) var(--space-md) var(--space-3xl); }
+  .hero__eyebrow { font-size: var(--text-caption); font-weight: var(--fw-semibold); letter-spacing: var(--ls-wider); text-transform: uppercase; color: var(--brand-accent); margin: 0 0 var(--space-md); }
+  .hero__title { font-size: var(--text-display); font-weight: var(--fw-extrabold); color: var(--brand-white); margin: 0; max-width: 18ch; }
+  .hero__divider { width: 64px; height: 4px; background: var(--brand-accent); border-radius: var(--radius-full); margin: var(--space-lg) 0; }
+  .hero__subtitle { font-size: var(--text-body); color: var(--brand-on-dark); max-width: 52ch; margin: 0 0 var(--space-xl); }
+  .hero__ctas { display: flex; gap: var(--space-sm); flex-wrap: wrap; }
+  @media (max-width: 768px) { .hero__content { padding: var(--space-2xl) var(--space-sm); } .hero__ctas { flex-direction: column; } }
+</style>

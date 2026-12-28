@@ -1,0 +1,71 @@
+{{- if and .Values.verify.enabled .Values.verify.schemaCheck (eq (include "module.state" .) "active") }}
+{{- $full := include "module.fullname" . }}
+{{- $tw := .Values.twenty }}
+# M10: schema verification after the rollout, next to the HTTP suite in
+# hook-verify.yaml. Runs verify/verify-schema.sh with the Twenty image: Twenty's
+# own `upgrade:status` must report the instance and every workspace "Up to date"
+# for this image (it says "Behind" while a restored database and the image
+# disagree, a state in which /healthz is 200 and every /rest query fails).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-verify-schema
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: verify-schema
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        {{- include "module.hookLabels" . | nindent 8 }}
+        axle.dev/component: hook
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $full }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "module.podSecurityContext" . | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: verify-schema
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [sh, /scripts/verify-schema.sh]
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" $tw.readOnlyRootFilesystem) | nindent 12 }}
+          env:
+            {{- include "twenty.appEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.hooks.resources | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            # Read-only check: the storage path exists for the boot, the PVC is not mounted.
+            - name: storage
+              mountPath: {{ $tw.storage.mountPath }}
+            - name: tmp
+              mountPath: /tmp
+            {{- with include "module.dbCaVolumeMount" . }}{{ . | nindent 12 }}{{- end }}
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ $full }}-hooks
+            defaultMode: 0555
+        - name: storage
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi
+        {{- with include "module.dbCaVolume" . }}{{ . | nindent 8 }}{{- end }}
+{{- end }}

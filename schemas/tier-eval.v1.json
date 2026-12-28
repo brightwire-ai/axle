@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/tier-eval.v1.json",
+  "title": "tier-eval.v1",
+  "description": "One item of a per-tier evaluation set for the tier model bake-off (docs/prd/auto-router-prd.md 6.2, A.7). One JSON object per line; redacted; no secrets or personal data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "tier", "messages", "has_tools", "source", "split"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,63}$" },
+    "tier": { "enum": ["simple", "medium", "complex"] },
+    "messages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["role", "content"],
+        "properties": { "role": { "enum": ["system", "user", "assistant", "tool"] }, "content": {} }
+      }
+    },
+    "has_tools": { "type": "boolean" },
+    "tools": { "type": "array", "items": { "type": "object" } },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": {
+          "kind": { "enum": ["json_schema", "tool_call_schema", "regex", "contains"] },
+          "value": {}
+        }
+      }
+    },
+    "reference": { "type": "string" },
+    "source": { "type": "string" },
+    "split": { "enum": ["tune", "decide", "smoke"] }
+  }
+}

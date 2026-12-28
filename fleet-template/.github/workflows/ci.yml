@@ -1,0 +1,188 @@
+# Fleet CI (Axle fleet template, plan unit A16). Every job runs on a freshly generated repository before any
+# customer value is added, and on every pull request afterwards. Template-owned: tools/fleet/new-fleet.py rewrites
+# this file on every run, so change it in the Axle repository (fleet-template/.github/workflows/ci.yml).
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # adopt-release opens its pins PR with GITHUB_TOKEN, which starts no pull_request run; it dispatches this instead
+  # (the checks land on the branch head, so the PR's required checks are met; U17).
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  layering:
+    name: layering law (fleet knows no code)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: no code files in the fleet repo
+        run: |
+          set -euo pipefail
+          # Allowed: yaml, json, md, and repo metadata. Two exemptions, neither ever read by Argo (ADR-005 is about
+          # what the fleet deploys): ci/ (the CI's own PR guards, python + tests) and tools/ (the install and
+          # adopt-release workflow steps, vendored from the Axle release by the generator).
+          EXEMPT='^(ci/([^/]+/)*[a-z_]+\.py|tools/.+)$'
+          if git ls-files | grep -vE "$EXEMPT" \
+               | grep -nE '(\.(ts|js|mjs|cjs|py|go|sh|bash|rb|rs|java)$|(^|/)Dockerfile(\..*)?$|(^|/)Makefile$)'; then
+            echo "::error::code files are not allowed in the fleet repo outside ci/ and tools/ (ADR-005)"; exit 1
+          fi
+          if git ls-files | grep -vE "$EXEMPT" \
+               | grep -vE '\.(ya?ml|json|md|toml)$|(^|/)(CODEOWNERS|\.gitignore|\.gitattributes|\.keep|LICENSE)$'; then
+            echo "::error::only yaml, json, toml and markdown are allowed in the fleet repo"; exit 1
+          fi
+          echo "layering ok"
+  secrets:
+    name: secrets (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The gitleaks CLI container needs no license. Scope: history reachable from the checkout (main plus the
+      # branch under review), not every fetched branch.
+      - name: gitleaks (full history)
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 \
+            detect --source /repo --config /repo/.gitleaks.toml --redact --verbose --exit-code 1 \
+            --log-opts="--full-history HEAD"
+  yamllint:
+    name: yamllint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install --quiet --disable-pip-version-check yamllint==1.35.1
+          yamllint -c .yamllint.yaml .
+  render:
+    name: render and schema check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install kustomize and kubeconform
+        run: |
+          set -euo pipefail
+          KUSTOMIZE=https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.6.0
+          curl -fsSL "$KUSTOMIZE/kustomize_v5.6.0_linux_amd64.tar.gz" | sudo tar -xz -C /usr/local/bin kustomize
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin kubeconform
+      - name: kustomize build every kustomization
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/render"; found=0
+          while IFS= read -r k; do
+            found=1; dir=$(dirname "$k"); echo "== $dir"
+            kustomize build "$dir" > "$RUNNER_TEMP/render/$(echo "$dir" | tr '/' '_').yaml"
+          done < <(git ls-files | grep -E '(^|/)kustomization\.ya?ml$' || true)
+          [ "$found" = 1 ] || echo "no kustomizations; skipping build"
+      - name: kubeconform on bootstrap manifests and kustomize output
+        run: |
+          set -euo pipefail
+          SCHEMAS=(-schema-location default
+                   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json')
+          kubeconform -strict -summary -kubernetes-version 1.31.0 "${SCHEMAS[@]}" bootstrap/*.yaml
+          if ls "$RUNNER_TEMP"/render/*.yaml >/dev/null 2>&1; then
+            kubeconform -strict -summary -kubernetes-version 1.31.0 "${SCHEMAS[@]}" "$RUNNER_TEMP"/render/*.yaml
+          fi
+  guards:
+    # Unit tests of every guard, then the whole-tree guards. no-silent-deletions: shared files (hub/values.yaml,
+    # versions.yaml, llm/models.yaml, spokes/*/modules.yaml, roster.yaml) are edited by several agents; any child
+    # removed from a watched collection needs the literal token [remove:<key>] in the PR title or body.
+    name: guards (unit tests, pins, twenty auth, deletions)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet --disable-pip-version-check 'pyyaml>=6,<7'
+      - name: unit tests
+        run: python3 -m unittest discover -s ci/tests -v
+      - name: pins agree with versions.yaml
+        run: python3 ci/pins_consistent.py
+      - name: hub admin policy matches hub-admin-policy.v1 (axle PRD hub-admin-kit F7)
+        run: python3 ci/hub_admin_policy_guard.py
+      - name: Twenty sign-in settings in the right module; Microsoft spokes carry them
+        run: python3 ci/twenty_auth_guard.py
+      - name: egress allowlists have no Squid dstdomain conflicts
+        run: python3 ci/egress_allowlist_guard.py
+      - name: squid -k parse on changed egress proxy configs
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          base=$(git merge-base "origin/$BASE_REF" "$HEAD_SHA")
+          python3 ci/egress_allowlist_guard.py --base "$base" --head "$HEAD_SHA" --squid-parse --squid-runner docker
+      - name: removed entries carry a [remove:<key>] token
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # fetch-depth: 0 already brought origin/$BASE_REF; a fetch here has no credential (persist-credentials:
+          # false) and fails on a private fleet repository (U17).
+          base=$(git merge-base "origin/$BASE_REF" "$HEAD_SHA")
+          printf '%s\n\n%s\n' "$PR_TITLE" "$PR_BODY" > "$RUNNER_TEMP/pr-text"
+          python3 ci/no_silent_deletions.py --base "$base" --head "$HEAD_SHA" --pr-text-file "$RUNNER_TEMP/pr-text"
+      - name: model catalog and additive review bounds
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          base=$(git merge-base "origin/$BASE_REF" "$HEAD_SHA")
+          python3 ci/model_catalog_guard.py --base "$base" --head "$HEAD_SHA"
+      - name: every teams-app.yaml change raises its version (no downgrades)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          base=$(git merge-base "origin/$BASE_REF" "$HEAD_SHA")
+          python3 ci/teams_app_guard.py --base "$base" --head "$HEAD_SHA"
+  structure:
+    name: fleet structure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: every spoke has values.yaml and is in the roster and the bootstrap tenants, and back
+        run: |
+          set -euo pipefail
+          test -f .axle-fleet.yaml || { echo "::error::.axle-fleet.yaml is missing (not a generated fleet)"; exit 1; }
+          grep -q '^  release: ' .axle-fleet.yaml || { echo "::error::.axle-fleet.yaml has no generated release"; exit 1; }
+          for d in spokes/*/; do
+            [ -d "$d" ] || continue
+            slug=$(basename "$d")
+            test -f "$d/values.yaml" || { echo "::error::$d lacks values.yaml"; exit 1; }
+            grep -qE "^\s*-\s*$slug\s*$" roster.yaml || { echo "::error::$slug missing from roster.yaml"; exit 1; }
+            grep -qE "^\s*-\s*slug:\s*$slug\s*$" bootstrap/values/axle-argocd-bootstrap.yaml \
+              || { echo "::error::$slug missing from bootstrap tenants"; exit 1; }
+          done
+          for slug in $(sed -nE 's/^\s*-\s*([a-z][a-z0-9-]*)\s*$/\1/p' roster.yaml); do
+            test -f "spokes/$slug/values.yaml" || { echo "::error::roster.yaml lists $slug but spokes/$slug/values.yaml is missing"; exit 1; }
+          done
+          echo "structure ok"

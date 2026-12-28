@@ -1,0 +1,74 @@
+<!-- FIX3 embed recipe — SVG-first figure inside PageForge HTML chrome.
+     Hybrid doctrine: multipage brochure stays HTML; the diagram is SVG.
+     Do NOT CSS-scale a 1280×720 master into a smaller box.
+     Do NOT ship Brightwire #331956/#fdc65c as defaults — set --brand-* from BRAND.md.
+-->
+<style>
+@layer pf-fallback {
+  :root {
+    --brand-primary: #1e293b;
+    --brand-accent: #d97706;
+    --brand-accent-dark: #b45309;
+    --brand-muted: #64748b;
+    --brand-border: #e2e8f0;
+    --brand-cream: #f8fafc;
+    --font-heading: "Manrope", "Segoe UI", system-ui, sans-serif;
+    --font-body: "Manrope", "Segoe UI", system-ui, sans-serif;
+  }
+}
+/* FIGURE: reserved band — SVG fills via viewBox meet (no CSS scale hacks) */
+.figure {
+  position: absolute;
+  left: 40px;
+  right: 40px;
+  top: 132px;
+  bottom: 52px;
+  border: 1px solid var(--brand-border);
+  background: var(--brand-cream);
+  overflow: hidden;
+}
+.figure-label {
+  position: absolute;
+  left: 12px; top: 8px;
+  z-index: 2;
+  font: 700 9px/1 var(--font-heading);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--brand-muted);
+  background: color-mix(in srgb, var(--brand-cream) 92%, transparent);
+  padding: 4px 8px;
+}
+.figure-stage {
+  position: absolute;
+  left: 8px; right: 8px;
+  top: 28px; bottom: 8px;
+}
+.figure-stage > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* critical: preserveAspectRatio meet on the SVG element */
+}
+.figure-stage > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+}
+</style>
+
+<figure class="figure">
+  <div class="figure-label">Figure · master.svg · inline</div>
+  <div class="figure-stage">
+    <!-- Inline production master (preferred). -->
+    <svg width="100%" height="100%" preserveAspectRatio="xMidYMid meet"
+         viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img"
+         aria-label="Diagram title">
+      <!-- ... master geometry (tokenized) ... -->
+    </svg>
+    <!-- PNG pin fallback (export artifact; SoT remains SVG):
+    <img src="master-1280.png" alt="Diagram title" />
+    -->
+  </div>
+</figure>

@@ -1,0 +1,14 @@
+# Prompt-eval fixture for marketing-design-qa (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: marketing-design-qa
+owner: quinton-quality
+cases:
+- id: default
+  prompt: QA this exported brochure PDF for craft.
+  expect:
+    skillMarkers:
+    - SHIP
+    - FIX
+    - VETO
+    responseMarkers:
+    - SHIP

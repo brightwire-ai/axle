@@ -1,0 +1,31 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/fireflies/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: fireflies
+spec:
+  description: Fireflies.ai meeting transcripts (list, get) with the tenant's own Fireflies API key. Read-only.
+  port: 8080
+  # Tenant credentials: Secret Manager int--fireflies--<slug>--<KEY>, mounted only into
+  # this server (never a spoke). FIREFLIES_API_KEY is the tenant's Fireflies API key (legacy platform--<slug>--FIREFLIES_API_KEY).
+  credentials:
+    secretPattern: int--fireflies--<slug>--<KEY>
+    keys:
+      - FIREFLIES_API_KEY
+  egress:
+    - description: Fireflies GraphQL API (platform internet:443 baseline; FIREFLIES_API_URL overrides).
+      hosts:
+        - api.fireflies.ai
+  defaults:
+    rateLimitPerMinute: 60
+  # Legacy tool names kept so migrated personas and toolFilters keep working.
+  tools:
+    - name: fireflies_status
+      tier: read
+    - name: fireflies_list_transcripts
+      tier: read
+    - name: fireflies_get_transcript
+      tier: read

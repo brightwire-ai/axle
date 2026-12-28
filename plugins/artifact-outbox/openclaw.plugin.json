@@ -1,0 +1,18 @@
+{
+  "id": "artifact-outbox",
+  "name": "Artifact outbox",
+  "description": "Governed handoff for a file a persona produced. Copies bytes out of that persona's work area into the gateway media store and returns a handle. Teams, SharePoint and Office tools resolve the handle. Arbitrary filesystem paths stay blocked.",
+  "activation": { "onStartup": true },
+  "contracts": { "tools": ["artifact_publish", "artifact_office_package"] },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": true,
+        "description": "When false the tools are not registered and handles are not resolved."
+      }
+    }
+  }
+}

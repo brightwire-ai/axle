@@ -1,0 +1,74 @@
+# Data contract (schemas/data-contract.schema.json). PRD 14.2 M4, M6 and the data-class table.
+apiVersion: axle.dev/v1alpha1
+kind: DataContract
+metadata:
+  module: planka
+spec:
+  resources:
+    - id: database
+      kind: database
+      engine: postgres
+      name: planka_{slug}
+      role: planka_{slug}
+      class: tenant-data
+      description: Boards, cards, comments, memberships, attachment metadata.
+      backup: { method: pg_dump, target: "{slug}/modules/planka/pre-upgrade-<ts>.sql.gz", hook: hook-backup }
+      restore: { method: psql, hook: hook-restore }
+      onDisable: retain
+      onUninstall: retain-until-date-then-platform-job
+    - id: data
+      kind: pvc
+      name: planka-data
+      size: 2Gi
+      mountPath: /app/data
+      class: tenant-data
+      description: Attachments, avatars, background images, favicons.
+      backup: { method: none, note: "Covered by the tenant sidecar backup once module PVCs are added to backupInclude; attachments are re-uploadable content" }
+      restore: { method: recreate-from-backup }
+      onDisable: retain
+      onUninstall: retain-until-date-then-platform-job
+    - id: db-password
+      kind: secret
+      name: tenant--{slug}--PLANKA_DB_PASSWORD
+      class: tenant-credential
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: secret-key
+      kind: secret
+      name: tenant--{slug}--PLANKA_SECRET_KEY
+      class: tenant-credential
+      description: Planka session signing key; rotating it logs every user out.
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: admin-password
+      kind: secret
+      name: tenant--{slug}--PLANKA_ADMIN_PASSWORD
+      class: tenant-credential
+      description: Local break-glass admin (DEFAULT_ADMIN_*); SSO is the normal path.
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: oidc-client
+      kind: k8s-secret
+      name: tenant--{slug}--keycloak-client-planka
+      class: platform-handoff
+      keys: [clientId, clientSecret, issuer]
+      description: Written by the hub realm bootstrap Job in the platform namespace; read into the tenant namespace by the module's hub SecretStore.
+      backup: { method: none, note: "Recreated by the realm bootstrap Job" }
+      restore: { method: none }
+      onDisable: retain
+      onUninstall: delete-with-application
+  backupBucket:
+    purpose: backups
+    prefix: "{slug}/modules/planka"
+  retention:
+    preUpgradeBackups: bucket versioning; prune older than 90 days by lifecycle rule (Terraform)
+    uninstall: retainDataUntil date from the fleet PR, then a platform Job takes a final backup and drops the database, PVC and integration secret
+  costAttribution:
+    labels:
+      axle.dev/module: planka

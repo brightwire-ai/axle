@@ -1,0 +1,22 @@
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: mattermost
+spec:
+  description: Read-only approved public-channel threads from the tenant's Mattermost module. Private channels and DMs are excluded.
+  port: 8080
+  credentials:
+    secretPattern: int--mattermost--<slug>--<KEY>
+    keys: [BOT_TOKEN, CHANNEL_ALLOWLIST, PUBLIC_URL]
+  egress:
+    - description: The tenant's Mattermost module inside its own spoke namespace, port 8065. Requires platform egress and module ingress enrollment.
+      hosts: []
+  defaults:
+    rateLimitPerMinute: 120
+  tools:
+    - name: mattermost_status
+      tier: read
+    - name: mattermost_list_threads
+      tier: read
+    - name: mattermost_get_thread
+      tier: read

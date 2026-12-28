@@ -1,0 +1,36 @@
+{{- if .Values.governedGateway.enabled }}
+{{- $g := .Values.governedGateway }}
+# Gateway policy: MCP servers with tool risk tiers (package manifests), policy
+# sets (fleet policies/tool-policies), tenants (fleet hub values). Read-only in
+# the pod; a change rolls the Deployment through the checksum annotation.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $g.name }}-policy
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: governed-gateway
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+data:
+  policy.json: |-
+    {{- include "axle-hub.gatewayPolicy" . | nindent 4 }}
+{{- if eq (include "axle-hub.gatewayVerifyKey" .) "configmap" }}
+---
+# Public half of the tenant-header signing key, mounted into every MCP server.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $g.name }}-public-key
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: governed-gateway
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+data:
+  public.pem: |-
+    {{- $g.signing.publicKey | nindent 4 }}
+{{- end }}
+{{- end }}

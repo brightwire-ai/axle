@@ -1,0 +1,28 @@
+apiVersion: v2
+name: axle-spoke
+description: >-
+  One Axle tenant namespace (spoke-<slug>): identity, secrets, network baseline,
+  the OpenClaw gateway with its runtime sidecar, and the opt-in Pulse console.
+  Contains no tenant identifiers; the slug, profile, pack pin and hostname come
+  from spokes/<slug>/values.yaml in the fleet repo via the Argo ApplicationSet.
+type: application
+version: 0.0.0-dev
+appVersion: "2026.10.35"
+kubeVersion: ">=1.30.0-0"
+keywords:
+  - axle
+  - spoke
+  - openclaw
+  - multi-tenant
+home: https://github.com/brightwire-ai/axle
+sources:
+  - https://github.com/brightwire-ai/axle/tree/main/charts/axle-spoke
+maintainers:
+  - name: Axle maintainers
+annotations:
+  axle.dev/layer: core
+  # CRDs this chart renders but does not install (installed by axle-hub).
+  axle.dev/requires-crds: external-secrets.io/v1,gateway.networking.k8s.io/v1
+  # Edge policy CRDs by edge.flavor (plan unit A4, templates/_edge.tpl).
+  axle.dev/requires-crds-gke: networking.gke.io/v1
+  axle.dev/requires-crds-agc: alb.networking.azure.io/v1

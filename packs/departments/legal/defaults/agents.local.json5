@@ -1,0 +1,6 @@
+// legal department personas (overlay seed). Seeded on first boot only; the Control API edits it afterwards.
+{
+  entries: {
+    "maria-legal": { name: "Maria — Legal" },
+  },
+}

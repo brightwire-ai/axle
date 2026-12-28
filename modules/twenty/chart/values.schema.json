@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "module-twenty values",
+  "description": "Targeted: only the sign-in block (twenty.auth) and twenty.extraEnv are strict. Every other key stays open because the fleet loads spokes/<slug>/values.yaml unchanged and it carries axle-spoke chart keys. A misplaced top-level auth.<provider> fails in templates/_twenty.tpl (twenty.validateAuth) with a clearer message.",
+  "type": "object",
+  "definitions": {
+    "secretKey": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$"
+    },
+    "url": {
+      "type": "string",
+      "pattern": "^$|^https?://[^\\s]+$"
+    },
+    "envName": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    }
+  },
+  "properties": {
+    "twenty": {
+      "type": "object",
+      "properties": {
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "password": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "google": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "clientIdKey": {
+                  "$ref": "#/definitions/secretKey"
+                },
+                "clientSecretKey": {
+                  "$ref": "#/definitions/secretKey"
+                },
+                "callbackUrl": {
+                  "$ref": "#/definitions/url"
+                }
+              }
+            },
+            "microsoft": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "clientIdKey": {
+                  "$ref": "#/definitions/secretKey"
+                },
+                "clientSecretKey": {
+                  "$ref": "#/definitions/secretKey"
+                },
+                "callbackUrl": {
+                  "$ref": "#/definitions/url"
+                },
+                "apisCallbackUrl": {
+                  "$ref": "#/definitions/url"
+                }
+              }
+            }
+          }
+        },
+        "extraEnv": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/definitions/envName"
+              }
+            }
+          }
+        }
+      }
+    },
+    "cloud": {
+      "type": "object",
+      "description": "Cloud provider (plan unit A2): empty follows secrets.provider, else gcp.",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "",
+            "gcp",
+            "azure"
+          ]
+        }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "",
+            "gcp",
+            "azure"
+          ]
+        },
+        "azure": {
+          "type": "object",
+          "properties": {
+            "tenantId": {
+              "type": "string"
+            },
+            "vaultUrl": {
+              "type": "string",
+              "pattern": "^(https://[a-z0-9-]{3,24}\\.[a-z0-9.-]+/?)?$"
+            },
+            "clientId": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

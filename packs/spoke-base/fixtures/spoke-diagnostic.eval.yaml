@@ -1,0 +1,17 @@
+# Prompt-eval fixture for spoke-diagnostic (tools/eval-skill.sh).
+skill: spoke-diagnostic
+owner: hub-admin
+cases:
+- id: own-spoke
+  prompt: Run the spoke diagnostic for this tenant.
+  expect:
+    skillMarkers:
+    - run-diagnostic
+    - surface.plugins
+    - surface.agents
+    - expectedMismatch
+    forbidden:
+    - kubectl
+    - /api/diagnostics/
+    responseMarkers:
+    - directive id

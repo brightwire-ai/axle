@@ -1,0 +1,68 @@
+{{- /*
+Hostname redirects on the shared Gateway (edge.redirects): one HTTPRoute per entry that answers a
+hostname outside the Axle zone (a tenant's pre-Axle hostname after its cutover) with an HTTP redirect
+to the Axle hostname that serves the surface today, path and query preserved. No backend: the
+redirect is issued by the load balancer (Gateway API RequestRedirect filter, supported by
+gke-l7-global-external-managed). Why a redirect and not a second hostname on the module routes:
+Planka (BASE_URL), Mattermost (SiteURL), Open WebUI (WEBUI_URL) and the oauth2-proxy fronts pin one
+public hostname each for OIDC callbacks, websockets and links; serving a second name would break
+sign-in on it. The route is inert until the hostname's DNS points at the edge address, and it needs
+a certificate for the hostname in the edge certificate map (terraform modules/edge external_hostnames).
+`paths` map a legacy path prefix to another host first (a legacy `/docs-site` mounted under the Pulse
+hostname, for instance); the catch-all rule comes last.
+*/ -}}
+{{- range .Values.edge.redirects }}
+{{- $from := required "edge.redirects[].from is required" .from }}
+{{- $to := required "edge.redirects[].to is required" .to }}
+{{- $code := .statusCode | default 302 }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: redirect-{{ $from | replace "." "-" | trunc 54 | trimSuffix "-" }}
+  namespace: {{ include "axle-spoke.namespace" $ }}
+  labels:
+    {{- include "axle-spoke.labels" $ | nindent 4 }}
+    axle.dev/component: edge-redirect
+  annotations:
+    {{- include "axle-spoke.wave" "5" | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ $.Values.edge.gateway.name }}
+      namespace: {{ $.Values.edge.gateway.namespace }}
+      {{- with include "axle.edge.sectionName" (dict "root" $ "sectionName" $.Values.edge.gateway.sectionName "namespace" (include "axle-spoke.namespace" $) "gatewayNamespace" $.Values.edge.gateway.namespace) }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ $from | quote }}
+  rules:
+    {{- range .paths }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ required "edge.redirects[].paths[].prefix is required" .prefix | quote }}
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            hostname: {{ .to | default $to | quote }}
+            {{- with .replacePrefix }}
+            path:
+              type: ReplacePrefixMatch
+              replacePrefixMatch: {{ . | quote }}
+            {{- end }}
+            statusCode: {{ $code }}
+    {{- end }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            hostname: {{ $to | quote }}
+            statusCode: {{ $code }}
+{{- end }}

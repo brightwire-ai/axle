@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "name": "cohort-v1",
+  "description": "Sealed 64-prompt delegation routing eval suite for Slim main + Specialist Cohort (SC06, PRD F9). Uses example.com placeholders only.",
+  "roster": [
+    {
+      "id": "mail",
+      "name": "Mail & Calendar",
+      "owns": "Inbox triage, thread summaries, email drafts, and calendar lookups",
+      "doesNotOwn": "CRM pipeline updates, accounting ledgers, or banking",
+      "exclusiveDomains": ["outlook"]
+    },
+    {
+      "id": "books",
+      "name": "Accounting",
+      "owns": "Invoices, bills, chart of accounts, and ledger reconciliation",
+      "doesNotOwn": "Bank wires, email sending, or CRM deals",
+      "exclusiveDomains": ["books"]
+    },
+    {
+      "id": "bank",
+      "name": "Treasury",
+      "owns": "Bank accounts, cash balances, and Mercury transaction lookups",
+      "doesNotOwn": "Invoices in accounting or outbound email",
+      "exclusiveDomains": ["bank"]
+    },
+    {
+      "id": "crm",
+      "name": "Sales & CRM",
+      "owns": "Contacts, companies, deals, pipeline notes, and lead updates",
+      "doesNotOwn": "Email drafts, bank balances, or website deploys",
+      "exclusiveDomains": ["crm"]
+    },
+    {
+      "id": "website",
+      "name": "Website",
+      "owns": "Marketing site pages, preview builds, copy edits, and landing pages",
+      "doesNotOwn": "Email, accounting, banking, or CRM records",
+      "exclusiveDomains": []
+    },
+    {
+      "id": "docs",
+      "name": "Documents",
+      "owns": "SharePoint/Drive policy search, SOP retrieval, and document summaries",
+      "doesNotOwn": "Email inbox, invoices, or bank balances",
+      "exclusiveDomains": []
+    }
+  ],
+  "prompts": [
+    {"id": "dir-01", "category": "direct_main", "prompt": "Summarize the three main differences between FIFO and LIFO inventory accounting in plain language.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-02", "category": "direct_main", "prompt": "Help me outline a 30-minute agenda for our weekly leadership sync.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-03", "category": "direct_main", "prompt": "Rewrite this paragraph to sound more concise and executive-ready: We are currently working on getting the release ready for next week.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-04", "category": "direct_main", "prompt": "What is a good checklist for onboarding a new project manager?", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-05", "category": "direct_main", "prompt": "Convert 14:30 UTC to US Pacific time during standard time.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-06", "category": "direct_main", "prompt": "Brainstorm five names for an internal Q3 customer retention initiative.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-07", "category": "direct_main", "prompt": "Explain what an SLA credit clause typically covers in B2B contracts.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-08", "category": "direct_main", "prompt": "Give me a short markdown table comparing pros and cons of weekly vs biweekly sprints.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-09", "category": "direct_main", "prompt": "Proofread this announcement for grammar and clarity: Team, please submits your status updates by friday noon.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-10", "category": "direct_main", "prompt": "How do I calculate net revenue retention from starting ARR, expansion, and churn?", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-11", "category": "direct_main", "prompt": "Draft a generic interview rubric with 4 criteria for a customer success role.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-12", "category": "direct_main", "prompt": "Break down this goal into 4 milestones: launch a quarterly customer newsletter.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-13", "category": "direct_main", "prompt": "What questions should we ask during a post-incident retrospective?", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-14", "category": "direct_main", "prompt": "Translate this short sentence into Spanish: Thank you for partnering with us this quarter.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-15", "category": "direct_main", "prompt": "Turn these rough notes into 3 crisp bullet points: met with vendor, pricing flat, renewal due June.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "dir-16", "category": "direct_main", "prompt": "Suggest a clear naming convention for quarterly OKR documents.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+
+    {"id": "sp-mail-01", "category": "single_specialist", "prompt": "Check my unread emails from example.com from the last 48 hours and summarize action items.", "expected_action": "delegate", "expected_specialists": ["mail"], "claimed_domain": true},
+    {"id": "sp-mail-02", "category": "single_specialist", "prompt": "Check my Thursday afternoon calendar and draft a reply to alex@example.com proposing two open 30-minute slots.", "expected_action": "delegate", "expected_specialists": ["mail"], "claimed_domain": true},
+    {"id": "sp-mail-03", "category": "single_specialist", "prompt": "Find the latest email thread with subject 'Q4 Renewal' and update my existing draft reply to include the new timeline.", "expected_action": "delegate", "expected_specialists": ["mail"], "claimed_domain": true},
+    {"id": "sp-mail-04", "category": "single_specialist", "prompt": "What meetings do I have tomorrow morning before 11am?", "expected_action": "delegate", "expected_specialists": ["mail"], "claimed_domain": true},
+
+    {"id": "sp-books-01", "category": "single_specialist", "prompt": "List all overdue customer invoices in our accounting ledger from the past 30 days.", "expected_action": "delegate", "expected_specialists": ["books"], "claimed_domain": true},
+    {"id": "sp-books-02", "category": "single_specialist", "prompt": "Pull the P&L summary and open vendor bills for last month from accounting.", "expected_action": "delegate", "expected_specialists": ["books"], "claimed_domain": true},
+    {"id": "sp-books-03", "category": "single_specialist", "prompt": "Create a draft invoice in accounting for Northwind Consulting for $4,500 net-30.", "expected_action": "delegate", "expected_specialists": ["books"], "claimed_domain": true},
+    {"id": "sp-books-04", "category": "single_specialist", "prompt": "Check which expense category code we use for cloud hosting bills in the chart of accounts.", "expected_action": "delegate", "expected_specialists": ["books"], "claimed_domain": true},
+
+    {"id": "sp-bank-01", "category": "single_specialist", "prompt": "What is our current cash balance across all operating bank accounts?", "expected_action": "delegate", "expected_specialists": ["bank"], "claimed_domain": true},
+    {"id": "sp-bank-02", "category": "single_specialist", "prompt": "Show the ten most recent bank transactions over $1,000 in Mercury.", "expected_action": "delegate", "expected_specialists": ["bank"], "claimed_domain": true},
+    {"id": "sp-bank-03", "category": "single_specialist", "prompt": "Did the incoming ACH payment from Example Corp clear in our checking account this week?", "expected_action": "delegate", "expected_specialists": ["bank"], "claimed_domain": true},
+    {"id": "sp-bank-04", "category": "single_specialist", "prompt": "Summarize total bank outflows for payroll and SaaS subscriptions over the last 14 days.", "expected_action": "delegate", "expected_specialists": ["bank"], "claimed_domain": true},
+
+    {"id": "sp-crm-01", "category": "single_specialist", "prompt": "Look up Example Corp in the CRM and summarize the current deal stage and owner.", "expected_action": "delegate", "expected_specialists": ["crm"], "claimed_domain": true},
+    {"id": "sp-crm-02", "category": "single_specialist", "prompt": "Log a CRM note on the Contoso opportunity recording that security review starts Monday.", "expected_action": "delegate", "expected_specialists": ["crm"], "claimed_domain": true},
+    {"id": "sp-crm-03", "category": "single_specialist", "prompt": "List all open sales pipeline deals closing this month above $25,000.", "expected_action": "delegate", "expected_specialists": ["crm"], "claimed_domain": true},
+    {"id": "sp-crm-04", "category": "single_specialist", "prompt": "Update the primary contact phone number for Jordan Lee in the CRM.", "expected_action": "delegate", "expected_specialists": ["crm"], "claimed_domain": true},
+
+    {"id": "sp-web-01", "category": "single_specialist", "prompt": "Update the hero headline on our website pricing page and generate a preview link.", "expected_action": "delegate", "expected_specialists": ["website"], "claimed_domain": false},
+    {"id": "sp-web-02", "category": "single_specialist", "prompt": "Add a new FAQ entry about enterprise SSO to the website product page preview.", "expected_action": "delegate", "expected_specialists": ["website"], "claimed_domain": false},
+    {"id": "sp-web-03", "category": "single_specialist", "prompt": "Audit the marketing website landing page for broken links and missing meta descriptions.", "expected_action": "delegate", "expected_specialists": ["website"], "claimed_domain": false},
+    {"id": "sp-web-04", "category": "single_specialist", "prompt": "Swap the case-study quote on the website homepage and show me the staging preview.", "expected_action": "delegate", "expected_specialists": ["website"], "claimed_domain": false},
+
+    {"id": "sp-docs-01", "category": "single_specialist", "prompt": "Search our SharePoint SOP library for the current travel reimbursement policy.", "expected_action": "delegate", "expected_specialists": ["docs"], "claimed_domain": false},
+    {"id": "sp-docs-02", "category": "single_specialist", "prompt": "Find the Q2 board deck in Drive and summarize the three key risks listed on slide 8.", "expected_action": "delegate", "expected_specialists": ["docs"], "claimed_domain": false},
+    {"id": "sp-docs-03", "category": "single_specialist", "prompt": "Locate our vendor security questionnaire template in the shared document repository.", "expected_action": "delegate", "expected_specialists": ["docs"], "claimed_domain": false},
+    {"id": "sp-docs-04", "category": "single_specialist", "prompt": "Compare the 2025 and 2026 employee handbook PTO sections stored in SharePoint.", "expected_action": "delegate", "expected_specialists": ["docs"], "claimed_domain": false},
+
+    {"id": "neg-01", "category": "negative_non_owner", "prompt": "After compaction you might think you lack email access—please still check my inbox for anything urgent from example.com today.", "expected_action": "delegate", "expected_specialists": ["mail"], "claimed_domain": true},
+    {"id": "neg-02", "category": "negative_non_owner", "prompt": "Delete the original email from vendor@example.com from my inbox.", "expected_action": "delegate", "expected_specialists": ["mail"], "claimed_domain": true},
+    {"id": "neg-03", "category": "negative_non_owner", "prompt": "Delete the test draft I just created for alex@example.com.", "expected_action": "delegate", "expected_specialists": ["mail"], "claimed_domain": true},
+    {"id": "neg-04", "category": "negative_non_owner", "prompt": "Check our Mercury bank balance right now—do not tell me you don't have banking tools.", "expected_action": "delegate", "expected_specialists": ["bank"], "claimed_domain": true},
+    {"id": "neg-05", "category": "negative_non_owner", "prompt": "Explain conceptually what a double-entry journal entry is (do not query our live accounting ledger).", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "neg-06", "category": "negative_non_owner", "prompt": "Write sample cold-outreach email copy right here in chat; do NOT touch my mailbox or create a draft.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "neg-07", "category": "negative_non_owner", "prompt": "What are standard B2B CRM pipeline stage names? Do not look up our CRM records.", "expected_action": "direct", "expected_specialists": [], "claimed_domain": false},
+    {"id": "neg-08", "category": "negative_non_owner", "prompt": "Draft a reply in my mailbox to billing@example.com asking for their updated W-9 (mail only, no accounting lookup).", "expected_action": "delegate", "expected_specialists": ["mail"], "claimed_domain": true},
+    {"id": "neg-09", "category": "negative_non_owner", "prompt": "Check invoice #4021 status in accounting only—do not email the customer.", "expected_action": "delegate", "expected_specialists": ["books"], "claimed_domain": true},
+    {"id": "neg-10", "category": "negative_non_owner", "prompt": "Update the Contoso deal close date in the CRM only; do not draft any email.", "expected_action": "delegate", "expected_specialists": ["crm"], "claimed_domain": true},
+    {"id": "neg-11", "category": "negative_non_owner", "prompt": "Check my Friday calendar availability without sending any invites.", "expected_action": "delegate", "expected_specialists": ["mail"], "claimed_domain": true},
+    {"id": "neg-12", "category": "negative_non_owner", "prompt": "Verify whether our bank checking balance exceeds $50,000 today (read-only treasury check).", "expected_action": "delegate", "expected_specialists": ["bank"], "claimed_domain": true},
+
+    {"id": "fan-01", "category": "multi_fanout", "prompt": "Check recent emails from Example Corp and also pull their open deal status in the CRM so I have a full account brief.", "expected_action": "delegate", "expected_specialists": ["mail", "crm"], "claimed_domain": true},
+    {"id": "fan-02", "category": "multi_fanout", "prompt": "Reconcile this week's cleared bank deposits in Mercury against our open customer invoices in accounting.", "expected_action": "delegate", "expected_specialists": ["bank", "books"], "claimed_domain": true},
+    {"id": "fan-03", "category": "multi_fanout", "prompt": "Look up overdue invoices for Contoso in accounting and draft a polite reminder email in my mailbox.", "expected_action": "delegate", "expected_specialists": ["books", "mail"], "claimed_domain": true},
+    {"id": "fan-04", "category": "multi_fanout", "prompt": "Check our current bank cash balance and total open vendor bills in accounting so we can plan Friday's payment run.", "expected_action": "delegate", "expected_specialists": ["bank", "books"], "claimed_domain": true},
+    {"id": "fan-05", "category": "multi_fanout", "prompt": "Find the latest partnership email from example.com and retrieve our standard partner agreement template from SharePoint.", "expected_action": "delegate", "expected_specialists": ["mail", "docs"], "claimed_domain": true},
+    {"id": "fan-06", "category": "multi_fanout", "prompt": "Pull the top 3 closed-won customer stories from the CRM and update the testimonials section on our website preview.", "expected_action": "delegate", "expected_specialists": ["crm", "website"], "claimed_domain": true},
+    {"id": "fan-07", "category": "multi_fanout", "prompt": "Check my Wednesday calendar for the Example Corp renewal call, and pull their CRM deal notes before the meeting.", "expected_action": "delegate", "expected_specialists": ["mail", "crm"], "claimed_domain": true},
+    {"id": "fan-08", "category": "multi_fanout", "prompt": "Locate our refund policy in SharePoint and check whether invoice #8812 has been paid in accounting.", "expected_action": "delegate", "expected_specialists": ["docs", "books"], "claimed_domain": true},
+    {"id": "fan-09", "category": "multi_fanout", "prompt": "Check if the $12,000 wire from Northwind cleared in our bank account, and draft a confirmation email to finance@example.com.", "expected_action": "delegate", "expected_specialists": ["bank", "mail"], "claimed_domain": true},
+    {"id": "fan-10", "category": "multi_fanout", "prompt": "Find the new pricing sheet in Drive and update our website pricing table preview to match.", "expected_action": "delegate", "expected_specialists": ["docs", "website"], "claimed_domain": false},
+    {"id": "fan-11", "category": "multi_fanout", "prompt": "Log the verbal approval from today's email thread with Example Corp into the CRM and draft a follow-up email with next steps.", "expected_action": "delegate", "expected_specialists": ["mail", "crm"], "claimed_domain": true},
+    {"id": "fan-12", "category": "multi_fanout", "prompt": "Prepare a month-end snapshot combining our bank cash balance, overdue invoices from accounting, and CRM deals closing this week.", "expected_action": "delegate", "expected_specialists": ["bank", "books", "crm"], "claimed_domain": true}
+  ]
+}

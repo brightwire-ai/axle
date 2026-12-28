@@ -1,0 +1,15 @@
+# Prompt-eval fixture for marketing-diagram-svg (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: marketing-diagram-svg
+owner: diana-designer
+cases:
+- id: default
+  prompt: Produce the architecture diagram as an SVG asset.
+  expect:
+    skillMarkers:
+    - svg
+    - tokens
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - svg

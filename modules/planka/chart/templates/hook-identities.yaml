@@ -1,0 +1,167 @@
+{{- if and .Values.identities.enabled (eq (include "module.state" .) "active") }}
+{{- $full := include "module.fullname" . }}
+{{- $ns := include "module.namespace" . }}
+{{- $pk := .Values.planka }}
+{{- $id := .Values.identities }}
+{{- include "module.requireDigest" (dict "name" "tools.image" "image" .Values.tools.image) }}
+{{- $roster := concat ($id.personas | default list) (list "coding-agent") | uniq }}
+{{- range $p, $u := ($id.usernames | default dict) }}
+{{- if not (has $p $roster) }}{{ fail (printf "identities.usernames.%s: %q is not a persona of identities.personas (or coding-agent)" $p $p) }}{{ end }}
+{{- if not (regexMatch `^[a-zA-Z0-9]+((_|\.)?[a-zA-Z0-9])*$` (toString $u)) }}{{ fail (printf "identities.usernames.%s: %q is not a Planka username" $p (toString $u)) }}{{ end }}
+{{- end }}
+{{- range $p := ($id.keepKeys | default list) }}
+{{- if not (has $p $roster) }}{{ fail (printf "identities.keepKeys: %q is not a persona of identities.personas (or coding-agent)" $p) }}{{ end }}
+{{- end }}
+{{- $sweepCfg := dict }}
+{{- if and $id.sweepIdentity $id.sweepIdentity.enabled }}
+{{- $sweepUser := $id.sweepIdentity.username | default "axle_sweep" | toString }}
+{{- $sweepName := $id.sweepIdentity.name | default "Axle sweep" | toString }}
+{{- $sweepSecret := $id.sweepIdentity.secretName | default "SWEEP_API_KEY" | toString }}
+{{- if not (regexMatch `^[a-zA-Z0-9]+((_|\.)?[a-zA-Z0-9])*$` $sweepUser) }}{{ fail (printf "identities.sweepIdentity.username: %q is not a valid Planka username" $sweepUser) }}{{ end }}
+{{- if or (eq $sweepUser "main") (eq $sweepUser "coding_agent") (eq $sweepUser ($pk.admin.username | default "axle-admin")) }}{{ fail (printf "identities.sweepIdentity.username: %q collides with a reserved persona or admin username" $sweepUser) }}{{ end }}
+{{- $personaUsers := $id.usernames | default dict }}
+{{- range $p := $roster }}
+{{- $pu := (index $personaUsers $p) | default (replace "-" "_" $p) | toString }}
+{{- if eq $sweepUser $pu }}{{ fail (printf "identities.sweepIdentity.username: %q collides with persona %q username %q" $sweepUser $p $pu) }}{{ end }}
+{{- end }}
+{{- if not (regexMatch `^(API_KEY|[A-Z][A-Z0-9_]*_API_KEY)$` $sweepSecret) }}{{ fail (printf "identities.sweepIdentity.secretName: %q must be API_KEY or <NAME>_API_KEY" $sweepSecret) }}{{ end }}
+{{- if or (hasPrefix "HUMAN_" $sweepSecret) (hasPrefix "SEAT_" $sweepSecret) (eq $sweepSecret "MAIN_API_KEY") (eq $sweepSecret "CODING_AGENT_API_KEY") }}{{ fail (printf "identities.sweepIdentity.secretName: %q collides with a reserved human, seat, or persona key slot" $sweepSecret) }}{{ end }}
+{{- range $p := $roster }}
+{{- $ps := printf "%s_API_KEY" (upper (replace "-" "_" $p)) }}
+{{- if eq $sweepSecret $ps }}{{ fail (printf "identities.sweepIdentity.secretName: %q collides with persona %q key slot %q" $sweepSecret $p $ps) }}{{ end }}
+{{- end }}
+{{- $sweepCfg = dict "username" $sweepUser "name" $sweepName "secretName" $sweepSecret }}
+{{- end }}
+# Identities hook (card C15, PRD 5.5 / D9): roster and script for the PostSync Job below. The roster
+# is the pack persona list from the fleet values plus coding-agent; the templates are the
+# board-conventions lists and fixed labels (spoke-base skill board-conventions, sections 1 and 2).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-identities
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hooks
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  roster.json: |
+    {{- $rosterDoc := dict "personas" $roster
+                           "usernames" ($id.usernames | default dict)
+                           "keepKeys" ($id.keepKeys | default list)
+                           "emailDomain" ($id.emailDomain | default (include "module.hostname" .))
+                           "seedTemplates" $id.seedTemplates
+                           "templates" $id.templates }}
+    {{- if $sweepCfg }}{{- $_ := set $rosterDoc "sweepIdentity" $sweepCfg }}{{- end }}
+    {{- $rosterDoc | toPrettyJson | nindent 4 }}
+  identities.sh: |
+    {{- .Files.Get "scripts/identities.sh" | nindent 4 }}
+  identity-token.sh: |
+    {{- .Files.Get "scripts/identity-token.sh" | nindent 4 }}
+  secret-store.sh: |
+    {{- .Files.Get "scripts/secret-store.sh" | nindent 4 }}
+---
+# One Planka user and API key per persona plus coding-agent, keys into Secret Manager, template
+# boards. PostSync in wave 1: after the verify hook has proven the server and its SSO. Runs as
+# the hook KSA (hooks.serviceAccountName, default the module KSA; Workload Identity to a GSA with
+# secretVersionAdder + viewer on the int--planka--<slug>-- prefix and secretAccessor on exactly
+# int--planka--<slug>--API_KEY for the tenant-key guard, Terraform needs-apply; in the hub KSA
+# gateway -> hub-gateway@). Never mints for the Planka user that owns the tenant key (the persona
+# shares that key instead); owner unknown -> no mint this run. Idempotent; re-run by any sync.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-identities
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: identities
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        {{- include "module.hookLabels" . | nindent 8 }}
+        axle.dev/component: hook
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "module.secretsServiceAccountName" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "module.podSecurityContext" . | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: hook
+          image: {{ .Values.tools.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/bash, /scripts/identities.sh]
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" true) | nindent 12 }}
+          env:
+            - name: HOME
+              value: /tmp
+            {{- with include "module.identityEnv" . }}{{ . | nindent 12 }}{{- end }}
+            - name: MODULE_NAME
+              value: {{ .Values.module.name | quote }}
+            - name: MODULE_VERSION
+              value: {{ .Chart.Version | quote }}
+            - name: TENANT_SLUG
+              value: {{ include "module.slug" . | quote }}
+            - name: PLANKA_URL
+              value: {{ printf "http://planka.%s.svc.cluster.local:%v" $ns $pk.port | quote }}
+            - name: PLANKA_ADMIN_EMAIL
+              value: {{ $pk.admin.email | default (printf "%s@%s" $pk.admin.username (include "module.hostname" .)) | quote }}
+            - name: PLANKA_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $pk.admin.passwordKey }}
+            {{- include "module.secretStoreEnv" (dict "root" . "what" "identities.enabled (Secret Manager project for int--planka--<slug>--* keys)") | nindent 12 }}
+            - name: SECRET_PREFIX
+              value: {{ $id.secretPrefix | default (printf "int--planka--%s--" (include "module.slug" .)) | quote }}
+            - name: ROSTER_FILE
+              value: /config/roster.json
+            - name: IDENTITIES_ROTATE
+              value: {{ $id.rotate | quote }}
+          resources:
+            {{- toYaml .Values.hooks.resources | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ $full }}-identities
+            items:
+              - key: identities.sh
+                path: identities.sh
+              - key: identity-token.sh
+                path: identity-token.sh
+              - key: secret-store.sh
+                path: secret-store.sh
+            defaultMode: 0555
+        - name: config
+          configMap:
+            name: {{ $full }}-identities
+            items:
+              - key: roster.json
+                path: roster.json
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+{{- end }}

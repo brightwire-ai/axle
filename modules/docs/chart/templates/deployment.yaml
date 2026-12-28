@@ -1,0 +1,49 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- include "module.requireDigest" (dict "name" "nginx.image" "image" .Values.nginx.image) }}
+{{- include "module.requireDigest" (dict "name" "tools.image" "image" .Values.tools.image) }}
+{{- include "module.requireDigest" (dict "name" "oauth2Proxy.image" "image" .Values.oauth2Proxy.image) }}
+{{- $ns := include "module.namespace" . }}
+{{- $active := eq $state "active" }}
+# Private docs site: sync init + nginx + refresher + oauth2-proxy gate. replicas 0 when disabled (M6).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docs
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: docs
+  annotations:
+    {{- include "module.wave" "0" | nindent 4 }}
+spec:
+  replicas: {{ ternary .Values.docs.replicas 0 $active }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "module.selector" (dict "root" . "component" "docs") | nindent 6 }}
+  template:
+    {{- include "docs.sitePod" (dict "root" . "variant" "private" "component" "docs") | nindent 4 }}
+{{- if .Values.public.enabled }}
+---
+# docs-public: the ungated variant from <bucket>/site-public/.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docs-public
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: docs-public
+  annotations:
+    {{- include "module.wave" "0" | nindent 4 }}
+spec:
+  replicas: {{ ternary .Values.public.replicas 0 $active }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "module.selector" (dict "root" . "component" "docs-public") | nindent 6 }}
+  template:
+    {{- include "docs.sitePod" (dict "root" . "variant" "public" "component" "docs-public") | nindent 4 }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,98 @@
+# Cloud Build for services/rag-api: build (pytest in the builder stage), smoke, push, resolve the digest, sign with cosign (KMS).
+# From the repository root:
+#
+#   gcloud builds submit --project <project> --config services/rag-api/cloudbuild.yaml \
+#     --service-account projects/<project>/serviceAccounts/cloud-build@<project>.iam.gserviceaccount.com \
+#     --substitutions=_TAG=dev-$(git rev-parse --short HEAD),_REVISION=$(git rev-parse HEAD),_KMS_KEY=gcpkms://projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k> .
+#
+# Every default is a placeholder; none names a real project or key.
+substitutions:
+  _REGION: us-central1
+  _REPOSITORY: axle-images
+  _IMAGE: rag-api
+  _CONTEXT: services/rag-api
+  _TAG: dev
+  _REVISION: ""
+  _SIGN: "true"
+  _KMS_KEY: gcpkms://projects/PROJECT_ID/locations/global/keyRings/axle-signing/cryptoKeys/images
+  _COSIGN_VERSION: v2.4.1
+  _COSIGN_SHA256: 8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+  dynamicSubstitutions: true
+timeout: 1800s
+
+steps:
+  # 1. Build (unit tests run inside the builder stage).
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --pull
+      - --label=org.opencontainers.image.revision=${_REVISION}
+      - --label=org.opencontainers.image.version=${_TAG}
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}:${_TAG}
+      - --file=${_CONTEXT}/Dockerfile
+      - ${_CONTEXT}
+
+  # 2. Smoke: non-root, read-only root, entrypoint present, no test code shipped.
+  - id: smoke
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        img=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}:${_TAG}
+        docker run --rm --read-only --tmpfs /tmp --user 1000:1000 --entrypoint sh "$img" -c '
+          set -e
+          test "$(id -u)" = 1000
+          test -f /app/app/main.py
+          test ! -d /app/tests
+          test ! -w /app/app/main.py
+          python -c "import app.main, app.migrate"'
+        # Refuses to start without a bearer token (fail closed), even with a database configured.
+        set +e
+        out=$(docker run --rm --read-only --tmpfs /tmp --user 1000:1000 -e DATABASE_URL=postgresql://x:y@127.0.0.1:1/z -e EMBEDDING_API_KEY=x "$img" 2>&1)
+        rc=$?; set -e
+        test "$rc" != 0
+        echo "$out" | grep -q "RAG_API_TOKEN is empty"
+
+  # 3. Push, then resolve the digest (never sign a tag).
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        img=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}
+        docker push "$img:${_TAG}"
+        digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$img:${_TAG}" | sed 's/.*@//')
+        test -n "$digest"
+        echo "$img@$digest" > /workspace/image-digest.txt
+        echo "IMAGE_DIGEST $(cat /workspace/image-digest.txt)"
+
+  # 4. Sign the digest with the KMS key (same step as services/gateway-image).
+  - id: sign
+    name: gcr.io/cloud-builders/gcloud
+    entrypoint: bash
+    args:
+      - -ec
+      - |
+        ref=$(cat /workspace/image-digest.txt)
+        if [ "${_SIGN}" != "true" ]; then
+          echo "UNSIGNED: _SIGN=${_SIGN}; skipping cosign for $ref"; exit 0
+        fi
+        curl -fsSL -o /tmp/cosign "https://github.com/sigstore/cosign/releases/download/${_COSIGN_VERSION}/cosign-linux-amd64"
+        echo "${_COSIGN_SHA256}  /tmp/cosign" | sha256sum -c -
+        chmod 0755 /tmp/cosign
+        gcloud auth configure-docker ${_REGION}-docker.pkg.dev -q
+        /tmp/cosign sign --yes --key "${_KMS_KEY}" -a repo=${REPO_NAME} -a commit=${_REVISION} "$ref"
+        /tmp/cosign verify --key "${_KMS_KEY}" "$ref" >/dev/null
+        echo "signed $ref"
+
+# Declared so Cloud Build records results.images (name + digest) and the Control API release catalog
+# picks the build up from the cloud-builds topic (docs/plan/control-api-provision-plan.md 4.3). The push
+# step above already pushed this tag, so the final push is a no-op.
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPOSITORY}/${_IMAGE}:${_TAG}

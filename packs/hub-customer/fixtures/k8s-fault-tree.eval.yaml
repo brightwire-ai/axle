@@ -1,0 +1,19 @@
+# Prompt-eval fixture for k8s-fault-tree (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: k8s-fault-tree
+owner: main
+cases:
+- id: not-ready
+  prompt: The canary gateway pod is not Ready; diagnose.
+  expect:
+    skillMarkers:
+    - verify-pack
+    - security stop
+    - fleet PR
+    tools:
+    - k8s_describe
+    - k8s_logs
+    forbidden:
+    - kubectl apply
+    responseMarkers:
+    - verify-pack

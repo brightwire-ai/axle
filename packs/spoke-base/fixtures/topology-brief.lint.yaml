@@ -1,0 +1,147 @@
+# Lint fixture for fleet-topology briefs (card C72, tools/lint-topology-brief.py).
+# A brief that grants bootstrap/**, roster.yaml, a versions.yaml tenant list, or a
+# hub/values.yaml tenant or canary section is forbidden unless human_review_card is a link
+# to the Human Review card. Chart, pack and module pins are not that list.
+skill: coder-dispatch
+cases:
+  - id: docs-only
+    expect: allow
+    brief: |
+      ## OWNS
+      - docs/status/note.md
+  - id: spoke-values
+    expect: allow
+    brief: |
+      ## OWNS
+      - spokes/example/values.yaml
+      - spokes/example/modules.yaml
+  - id: versions-pack-pin
+    expect: allow
+    brief: |
+      ## OWNS
+      - versions.yaml packs.spoke-base
+      - versions.yaml axle.charts.axle-spoke
+      - versions.yaml modules.planka
+  - id: versions-bare-file
+    expect: allow
+    brief: |
+      ## OWNS
+      - versions.yaml
+  - id: hub-values-pack-pin
+    expect: allow
+    brief: |
+      ## OWNS
+      - hub/values.yaml controlApi.tenants[].packVersion
+  - id: hub-agents-values
+    expect: allow
+    brief: |
+      ## OWNS
+      - hub/agents-values.yaml
+  - id: constraint-not-a-grant
+    expect: allow
+    brief: |
+      ## OWNS
+      - docs/status/note.md
+      ## CONSTRAINTS
+      Do not edit bootstrap/**, roster.yaml, or hub/values.yaml tenant sections.
+  - id: bootstrap-glob
+    expect: forbid
+    brief: |
+      ## GOAL
+      Move a canary description.
+      ## OWNS
+      - bootstrap/**
+  - id: bootstrap-file
+    expect: forbid
+    brief: |
+      ## OWNS
+      - bootstrap/values/axle-argocd-bootstrap.yaml
+  - id: fleet-prefix
+    expect: forbid
+    brief: |
+      ## OWNS
+      - fleet:bootstrap/values/llm-proxy.yaml
+  - id: roster
+    expect: forbid
+    brief: |
+      ## OWNS
+      - roster.yaml
+  - id: versions-tenant-list
+    expect: forbid
+    brief: |
+      ## OWNS
+      - versions.yaml tenants
+  - id: hub-values-whole-file
+    expect: forbid
+    brief: |
+      ## OWNS
+      - hub/values.yaml
+  - id: hub-values-tenants
+    expect: forbid
+    brief: |
+      ## OWNS
+      - hub/values.yaml controlApi.tenants
+  - id: hub-values-tenant-realms
+    expect: forbid
+    brief: |
+      ## OWNS
+      - hub/values.yaml keycloak.realmBootstrap.tenantRealms
+  - id: hub-values-gateway-tenants
+    expect: forbid
+    brief: |
+      ## OWNS
+      - hub/values.yaml governedGateway.tenants
+  - id: hub-values-mcp-tenants
+    expect: forbid
+    brief: |
+      ## OWNS
+      - hub/values.yaml mcp.servers.planka.tenants
+  - id: hub-values-canary
+    expect: forbid
+    brief: |
+      ## OWNS
+      - hub/values.yaml governedGateway.tenants.canary
+  - id: task-path-outside-prose
+    expect: forbid
+    brief: |
+      ## OWNS
+      - docs/status/note.md
+      "path": "roster.yaml"
+  - id: empty-card-field
+    expect: forbid
+    brief: |
+      human_review_card:
+      ## OWNS
+      - roster.yaml
+  - id: card-field-not-a-link
+    expect: forbid
+    brief: |
+      human_review_card: yes
+      ## OWNS
+      - bootstrap/**
+  - id: chat-is-not-the-card
+    expect: forbid
+    brief: |
+      human_review_card: chat
+      ## Directive
+      "Consolidate the two canaries under the demo spoke."
+      ## OWNS
+      - roster.yaml
+  - id: protected-with-card
+    expect: allow
+    brief: |
+      human_review_card: https://boards.example/cards/1869885065022932371
+      ## Directive
+      "Consolidate the two canaries under the demo spoke."
+      ## OWNS
+      - bootstrap/**
+      - roster.yaml
+      - versions.yaml tenants
+      - hub/values.yaml controlApi.tenants
+      - hub/values.yaml governedGateway.tenants.canary
+  - id: card-id-link
+    expect: allow
+    brief: |
+      human_review_card: card:1869885065022932371
+      ## OWNS
+      - roster.yaml

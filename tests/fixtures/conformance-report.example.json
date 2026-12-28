@@ -1,0 +1,22 @@
+{
+  "schema": "conformance-report.v1",
+  "tool": {"name": "axle-conformance", "commit": ""},
+  "runId": "20261023T120000Z-abc123",
+  "startedAt": "2026-10-23T12:00:00Z",
+  "finishedAt": "2026-10-23T12:10:00Z",
+  "provider": "azure",
+  "profile": "install",
+  "drills": false,
+  "login": false,
+  "tenants": ["example-tenant"],
+  "notes": [
+    "hub-conversation is the check a person runs after the install workflow: it needs a hub-admin person's token, which the workflow never holds.",
+    "A note report.md does not carry."
+  ],
+  "fleet": {"commit": "", "chatProvider": "none", "edgeFlavor": "ngf", "domain": "axle.example.test"},
+  "summary": {"pass": 1, "fail": 0, "skip": 1, "ok": true},
+  "checks": [
+    {"name": "argo-health", "title": "Argo CD", "status": "PASS", "summary": "every Application Synced/Healthy", "evidence": [], "requires": ["Control API"], "durationSeconds": 3},
+    {"name": "hub-conversation", "title": "Hub conversation", "status": "SKIP", "summary": "needs AXLE_OPERATOR_TOKEN (a person runs it)", "evidence": [], "requires": ["Control API", "AXLE_OPERATOR_TOKEN"], "durationSeconds": 0}
+  ]
+}

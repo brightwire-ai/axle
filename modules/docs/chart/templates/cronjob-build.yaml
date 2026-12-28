@@ -1,0 +1,34 @@
+{{- $state := include "module.state" . }}
+{{- if and .Values.docs.build.enabled (ne $state "uninstall") }}
+{{- range $variant := (ternary (list "private" "public") (list "private") $.Values.public.enabled) }}
+# Periodic rebuild: no-op when the published documents are unchanged (manifest hash).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: docs-build{{ ternary "-public" "" (eq $variant "public") }}
+  namespace: {{ include "module.namespace" $ }}
+  labels:
+    {{- include "module.labels" $ | nindent 4 }}
+    axle.dev/component: docs-build
+  annotations:
+    {{- include "module.wave" "1" | nindent 4 }}
+spec:
+  schedule: {{ $.Values.docs.build.schedule | quote }}
+  suspend: {{ ne $state "active" }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "module.labels" $ | nindent 8 }}
+        axle.dev/component: docs-build
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $.Values.builder.activeDeadlineSeconds }}
+      template:
+        {{- include "docs.buildPod" (dict "root" $ "variant" $variant) | nindent 8 }}
+---
+{{- end }}
+{{- end }}

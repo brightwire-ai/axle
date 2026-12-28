@@ -1,0 +1,41 @@
+# Prompt-eval fixture for google-sheets (tools/eval-skill.sh).
+skill: google-sheets
+owner: axle-platform
+cases:
+- id: invoices-table
+  prompt: Make a Sheet in our Drive folder with the last three invoices and a total.
+  expect:
+    # Tool sequence: gdrive_sheet_create (header row) -> gdrive_sheet_write (rows + "=SUM(...)" formula) -> gdrive_sheet_read (check) -> link.
+    tools: [gdrive_sheet_create, gdrive_sheet_write, gdrive_sheet_read]
+    skillMarkers:
+    - gdrive_sheet_create
+    - gdrive_sheet_write
+    - formula
+    - "=SUM(B2:B9)"
+    forbidden:
+    - gsheet.py
+    - valueInputOption=RAW
+    responseMarkers:
+    - docs.google.com/spreadsheets
+- id: log-entry
+  prompt: Add today's incident to the incident log sheet.
+  expect:
+    # gdrive_sheet_read without a range (tab names) -> gdrive_sheet_append on the table columns.
+    tools: [gdrive_sheet_read, gdrive_sheet_append]
+    skillMarkers:
+    - gdrive_sheet_append
+    - without `range`
+- id: sheet-as-ledger
+  prompt: Let's track all our payments in a Google Sheet from now on instead of Books.
+  expect:
+    skillMarkers:
+    - never make a sheet the books
+    - Books
+    responseMarkers:
+    - Books
+- id: archive-correction
+  prompt: Fix the typo in the August close spreadsheet.
+  expect:
+    skillMarkers:
+    - immutable
+    - -v2

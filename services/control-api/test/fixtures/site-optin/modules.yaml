@@ -1,0 +1,24 @@
+# Module opt-ins for spoke acme (fixture).
+modules:
+  - name: planka
+    enabled: true
+    values:
+      module:
+        hostname: acme-boards.axle.example.test
+      network:
+        keycloak:
+          cidrs:
+            - 203.0.113.7/32
+      tools:
+        image: registry.example.test/module-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111
+  - name: docs
+    enabled: true
+    values:
+      module:
+        hostname: acme-docs.axle.example.test
+      network:
+        keycloak:
+          cidrs:
+            - 203.0.113.7/32
+      tools:
+        image: registry.example.test/module-tools@sha256:2222222222222222222222222222222222222222222222222222222222222222

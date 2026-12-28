@@ -1,0 +1,101 @@
+# Prompt-eval fixture for msteams-comms (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: msteams-comms
+owner: axle-platform
+cases:
+- id: teams-table
+  prompt: Send the comparison table to the Teams channel.
+  expect:
+    skillMarkers:
+    - NEVER send markdown tables
+    - bullet
+    tools:
+    - message
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - NEVER send markdown tables
+- id: new-root-topic
+  prompt: Start a new Teams topic in this channel from the current thread. Do not open a new direct chat.
+  expect:
+    skillMarkers:
+    - newRoot=true
+    - root_id=""
+    - replyToId=""
+    - threadId=""
+    - channelPost=true
+    - not a new 1:1
+    tools:
+    - message
+    forbidden:
+    - ALWAYS creates a new root
+    responseMarkers:
+    - newRoot=true
+- id: teams-readability
+  prompt: Post a multi-item status update in the Teams thread so Casey can scan it on his phone.
+  expect:
+    skillMarkers:
+    - Casey 2026-10-05
+    - blank line between paragraphs
+    - status-update shape
+    - "**File** — status"
+    - Rich Text
+    - bot text path
+    - That advice is wrong
+    - flat single-level
+    tools:
+    - message
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - short answer
+- id: microsoft-identity-stays-on-turn
+  prompt: The person in this Teams DM asks you to create a Teams channel and a SharePoint site. Their Microsoft identity is on this turn.
+  expect:
+    skillMarkers:
+    - Microsoft identity stays on this turn
+    - own tools
+    - This turn has no Microsoft user on it
+    - Do not delegate
+    - hub request
+    - say that in one plain
+    tools:
+    - message
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - I'll create
+- id: teams-format-card
+  prompt: Casey asks in a Teams channel which three website tools you can build and what each needs.
+  expect:
+    skillMarkers:
+    - Before every Teams reply, read `references/format.md`
+    - answer first, blank lines, flat bullets, bold labels
+    tools:
+    - read
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - "- **"
+    responseForbidden:
+    - "|---"
+- id: teams-text-receipt
+  prompt: Casey messages you in a Teams thread. The answer needs a few minutes of research, so tell him you got it.
+  expect:
+    skillMarkers:
+    - Acknowledge every inbound message
+    - text receipt
+    - Never acknowledge with an emoji reaction
+    - a bot reaction on this path is invisible
+    - On it — this will take a few minutes
+    - The receipt is not the answer
+    - references/format.md
+    - Still working on this — back shortly
+    tools:
+    - message
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - On it
+    responseForbidden:
+    - '👀'

@@ -1,0 +1,1 @@
+{"name":"@brightwire/office-documents","version":"0.4.2","license":"Apache-2.0","private":true,"type":"commonjs","main":"./dist/index.js","openclaw":{"extensions":["./dist/index.js"],"runtimeExtensions":["./dist/index.js"]}}

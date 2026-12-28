@@ -1,0 +1,355 @@
+{
+  "_comment": "Recorded shapes of Drive REST v3 (files.list/get/create/export, comments.create) and Docs REST v1 (documents.get/batchUpdate) and Sheets REST v4 (spreadsheets.get, values get/update/append, batchUpdate) trimmed to the fields mcp-gdrive requests. Two tenants: alpha owns fld-alpha-root, beta owns fld-beta-root; doc-outside lives elsewhere. Synthetic ids; no real Drive.",
+  "tenants": {
+    "alpha": {
+      "folders": [
+        "fld-alpha-root"
+      ]
+    },
+    "beta": {
+      "folders": [
+        "fld-beta-root"
+      ]
+    }
+  },
+  "files": [
+    {
+      "id": "fld-shared-root",
+      "name": "Company",
+      "mimeType": "application/vnd.google-apps.folder",
+      "parents": [],
+      "modifiedTime": "2026-09-01T09:00:00.000Z",
+      "webViewLink": "https://drive.google.com/drive/folders/fld-shared-root"
+    },
+    {
+      "id": "fld-alpha-root",
+      "name": "Alpha Projects",
+      "mimeType": "application/vnd.google-apps.folder",
+      "parents": [
+        "fld-shared-root"
+      ],
+      "modifiedTime": "2026-09-20T10:00:00.000Z",
+      "webViewLink": "https://drive.google.com/drive/folders/fld-alpha-root"
+    },
+    {
+      "id": "fld-alpha-sub",
+      "name": "Runway dashboard",
+      "mimeType": "application/vnd.google-apps.folder",
+      "parents": [
+        "fld-alpha-root"
+      ],
+      "modifiedTime": "2026-09-21T08:30:00.000Z",
+      "webViewLink": "https://drive.google.com/drive/folders/fld-alpha-sub"
+    },
+    {
+      "id": "doc-alpha-prd",
+      "name": "PRD - Runway dashboard",
+      "mimeType": "application/vnd.google-apps.document",
+      "parents": [
+        "fld-alpha-sub"
+      ],
+      "modifiedTime": "2026-09-21T09:12:41.000Z",
+      "webViewLink": "https://docs.google.com/document/d/doc-alpha-prd/edit"
+    },
+    {
+      "id": "doc-alpha-notes",
+      "name": "Meeting notes",
+      "mimeType": "application/vnd.google-apps.document",
+      "parents": [
+        "fld-alpha-root"
+      ],
+      "modifiedTime": "2026-09-19T16:00:00.000Z",
+      "webViewLink": "https://docs.google.com/document/d/doc-alpha-notes/edit"
+    },
+    {
+      "id": "file-alpha-readme",
+      "name": "README.md",
+      "mimeType": "text/markdown",
+      "parents": [
+        "fld-alpha-root"
+      ],
+      "size": "45",
+      "modifiedTime": "2026-09-18T12:00:00.000Z",
+      "webViewLink": "https://drive.google.com/file/d/file-alpha-readme/view"
+    },
+    {
+      "id": "file-alpha-deck",
+      "name": "deck.pdf",
+      "mimeType": "application/pdf",
+      "parents": [
+        "fld-alpha-root"
+      ],
+      "size": "1048576",
+      "modifiedTime": "2026-09-18T12:05:00.000Z",
+      "webViewLink": "https://drive.google.com/file/d/file-alpha-deck/view"
+    },
+    {
+      "id": "doc-alpha-trashed",
+      "name": "Old draft",
+      "mimeType": "application/vnd.google-apps.document",
+      "parents": [
+        "fld-alpha-root"
+      ],
+      "trashed": true,
+      "modifiedTime": "2026-08-01T12:00:00.000Z",
+      "webViewLink": "https://docs.google.com/document/d/doc-alpha-trashed/edit"
+    },
+    {
+      "id": "sheet-alpha-budget",
+      "name": "Budget 2026",
+      "mimeType": "application/vnd.google-apps.spreadsheet",
+      "parents": [
+        "fld-alpha-sub"
+      ],
+      "modifiedTime": "2026-09-21T10:00:00.000Z",
+      "webViewLink": "https://docs.google.com/spreadsheets/d/sheet-alpha-budget/edit"
+    },
+    {
+      "id": "fld-beta-root",
+      "name": "Beta Projects",
+      "mimeType": "application/vnd.google-apps.folder",
+      "parents": [
+        "fld-shared-root"
+      ],
+      "modifiedTime": "2026-09-20T10:00:00.000Z",
+      "webViewLink": "https://drive.google.com/drive/folders/fld-beta-root"
+    },
+    {
+      "id": "doc-beta-board",
+      "name": "Beta board pack",
+      "mimeType": "application/vnd.google-apps.document",
+      "parents": [
+        "fld-beta-root"
+      ],
+      "modifiedTime": "2026-09-20T11:00:00.000Z",
+      "webViewLink": "https://docs.google.com/document/d/doc-beta-board/edit"
+    },
+    {
+      "id": "fld-elsewhere",
+      "name": "Elsewhere",
+      "mimeType": "application/vnd.google-apps.folder",
+      "parents": [
+        "fld-shared-root"
+      ],
+      "modifiedTime": "2026-09-01T09:00:00.000Z",
+      "webViewLink": "https://drive.google.com/drive/folders/fld-elsewhere"
+    },
+    {
+      "id": "doc-outside",
+      "name": "Unrelated memo",
+      "mimeType": "application/vnd.google-apps.document",
+      "parents": [
+        "fld-elsewhere"
+      ],
+      "modifiedTime": "2026-09-10T10:00:00.000Z",
+      "webViewLink": "https://docs.google.com/document/d/doc-outside/edit"
+    },
+    {
+      "id": "sheet-outside",
+      "name": "Payroll",
+      "mimeType": "application/vnd.google-apps.spreadsheet",
+      "parents": [
+        "fld-elsewhere"
+      ],
+      "modifiedTime": "2026-09-10T10:00:00.000Z",
+      "webViewLink": "https://docs.google.com/spreadsheets/d/sheet-outside/edit"
+    }
+  ],
+  "docs": {
+    "doc-alpha-prd": {
+      "documentId": "doc-alpha-prd",
+      "title": "PRD - Runway dashboard",
+      "revisionId": "rev-1",
+      "body": {
+        "content": [
+          {
+            "endIndex": 1,
+            "sectionBreak": {
+              "sectionStyle": {
+                "columnSeparatorStyle": "NONE"
+              }
+            }
+          },
+          {
+            "startIndex": 1,
+            "endIndex": 22,
+            "paragraph": {
+              "elements": [
+                {
+                  "startIndex": 1,
+                  "endIndex": 22,
+                  "textRun": {
+                    "content": "Runway dashboard PRD\n",
+                    "textStyle": {}
+                  }
+                }
+              ],
+              "paragraphStyle": {
+                "namedStyleType": "HEADING_1"
+              }
+            }
+          },
+          {
+            "startIndex": 22,
+            "endIndex": 64,
+            "paragraph": {
+              "elements": [
+                {
+                  "startIndex": 22,
+                  "endIndex": 64,
+                  "textRun": {
+                    "content": "Goal: show runway in months per scenario.\n",
+                    "textStyle": {}
+                  }
+                }
+              ],
+              "paragraphStyle": {
+                "namedStyleType": "NORMAL_TEXT"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "doc-alpha-notes": {
+      "documentId": "doc-alpha-notes",
+      "title": "Meeting notes",
+      "revisionId": "rev-7",
+      "body": {
+        "content": [
+          {
+            "endIndex": 1,
+            "sectionBreak": {}
+          },
+          {
+            "startIndex": 1,
+            "endIndex": 18,
+            "paragraph": {
+              "elements": [
+                {
+                  "startIndex": 1,
+                  "endIndex": 18,
+                  "textRun": {
+                    "content": "Notes 2026-09-19\n",
+                    "textStyle": {}
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "doc-beta-board": {
+      "documentId": "doc-beta-board",
+      "title": "Beta board pack",
+      "revisionId": "rev-2",
+      "body": {
+        "content": [
+          {
+            "endIndex": 1,
+            "sectionBreak": {}
+          },
+          {
+            "startIndex": 1,
+            "endIndex": 32,
+            "paragraph": {
+              "elements": [
+                {
+                  "startIndex": 1,
+                  "endIndex": 32,
+                  "textRun": {
+                    "content": "BETA CONFIDENTIAL board figures\n",
+                    "textStyle": {}
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "doc-outside": {
+      "documentId": "doc-outside",
+      "title": "Unrelated memo",
+      "revisionId": "rev-3",
+      "body": {
+        "content": [
+          {
+            "endIndex": 1,
+            "sectionBreak": {}
+          },
+          {
+            "startIndex": 1,
+            "endIndex": 22,
+            "paragraph": {
+              "elements": [
+                {
+                  "startIndex": 1,
+                  "endIndex": 22,
+                  "textRun": {
+                    "content": "OUTSIDE memo content\n",
+                    "textStyle": {}
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "media": {
+    "file-alpha-readme": "# Alpha\nRunway dashboard readme (markdown).\n",
+    "file-alpha-deck": "%PDF-1.4 synthetic fixture"
+  },
+  "comments": {},
+  "sheets": {
+    "sheet-alpha-budget": {
+      "title": "Budget 2026",
+      "sheets": [
+        {
+          "sheetId": 0,
+          "title": "Plan",
+          "rows": [
+            [
+              "Item",
+              "Q1",
+              "Q2"
+            ],
+            [
+              "Hosting",
+              "120",
+              "130"
+            ],
+            [
+              "Licences",
+              "80",
+              "80"
+            ]
+          ]
+        },
+        {
+          "sheetId": 7,
+          "title": "Q3 plan",
+          "rows": []
+        }
+      ]
+    },
+    "sheet-outside": {
+      "title": "Payroll",
+      "sheets": [
+        {
+          "sheetId": 0,
+          "title": "Sheet1",
+          "rows": [
+            [
+              "SECRET SALARY",
+              "99999"
+            ]
+          ]
+        }
+      ]
+    }
+  }
+}

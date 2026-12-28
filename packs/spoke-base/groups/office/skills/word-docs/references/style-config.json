@@ -1,0 +1,15 @@
+{
+  "fontFamily": "Calibri",
+  "lineSpacing": 115,
+  "styles": {
+    "TITLE":       {"size": 26, "bold": true,  "italic": false, "color": "#1a1a2e", "above": 0,  "below": 2},
+    "SUBTITLE":    {"size": 15, "bold": false, "italic": false, "color": "#4a4a6a", "above": 0,  "below": 14},
+    "HEADING_1":   {"size": 20, "bold": true,  "italic": false, "color": "#1a1a2e", "above": 24, "below": 8},
+    "HEADING_2":   {"size": 16, "bold": true,  "italic": false, "color": "#4a4a6a", "above": 18, "below": 6},
+    "HEADING_3":   {"size": 12, "bold": true,  "italic": false, "color": "#4a4a6a", "above": 14, "below": 4},
+    "NORMAL_TEXT": {"size": 11, "bold": false, "italic": false, "color": "#333333", "above": 0,  "below": 3},
+    "METADATA":    {"size": 10, "bold": false, "italic": true,  "color": "#737373", "above": 0,  "below": 2},
+    "BULLET":      {"size": 11, "bold": false, "italic": false, "color": "#333333", "above": 0,  "below": 2},
+    "NUMBERED":    {"size": 11, "bold": false, "italic": false, "color": "#333333", "above": 0,  "below": 2}
+  }
+}

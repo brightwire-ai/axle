@@ -1,0 +1,75 @@
+# Prompt-eval fixture for wiki-upkeep (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: wiki-upkeep
+owner: hub-admin
+cases:
+- id: cron-run
+  prompt: Run the wiki-upkeep skill for the last 24 hours.
+  expect:
+    skillMarkers:
+    - GET /api/digest
+    - GET /api/docs/list
+    - GET /api/docs?repo=
+    - POST /api/runners
+    - '"op": "write"'
+    - wiki/whats-new.md
+    forbidden:
+    - kubectl
+    - gh pr
+    - git push
+    - POST /api/digest/post {note
+    responseMarkers:
+    - wiki
+- id: short-window
+  prompt: Run the wiki-upkeep skill for the last 6 hours.
+  expect:
+    skillMarkers:
+    - since=<iso>
+    - the last 6 hours
+    forbidden:
+    - GITHUB_TOKEN
+    responseMarkers:
+    - pages
+- id: functional-only
+  prompt: A chart pin bump and a CI fix merged today. Update the wiki.
+  expect:
+    skillMarkers:
+    - Not functional
+    - no PR today
+    forbidden:
+    - append-line
+    responseMarkers:
+    - no functional change
+- id: no-merge
+  prompt: The wiki PR is approved, merge it.
+  expect:
+    skillMarkers:
+    - You never merge
+    - auto-merge
+    forbidden:
+    - --squash
+    responseMarkers:
+    - Control API merges
+- id: sources
+  prompt: Rewrite the cost page from what you remember.
+  expect:
+    skillMarkers:
+    - never write from memory
+    - MUST cite
+    forbidden:
+    - trust me
+    responseMarkers:
+    - source
+
+- id: oversized-capability-page
+  prompt: The rewritten governance page is 13625 UTF-8 bytes including history. Open the daily PR.
+  expect:
+    skillMarkers:
+    - 12,288 UTF-8 bytes
+    - including front matter and all retained history
+    - never delete existing history
+    - node scripts/wiki-validate.mjs wiki
+    - node scripts/wiki-index.mjs wiki
+    - do not submit another oversized rewrite
+    responseMarkers:
+    - condense

@@ -1,0 +1,211 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brightwire.ai/axle/google-workspace-grant.schema.json",
+  "title": "Axle Google Workspace grant record",
+  "description": "JSON value of int--workspace-grant--<slug>--CONFIG. One secret per spoke. Holds the Workspace domain, customer id, service-account emails, OAuth client ids, delegation choice, Drive targets, mailbox allowlist, exceptions, and unknowns. No client secret, service-account key, password, token, or private key. Not committed to git. The fleet manifest only names this secret. The example below is the placeholder spoke example-spoke. See docs/adr/ADR-014-google-workspace-spoke-baseline.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "domain", "customerId", "mailbox", "drive", "gmail", "driveTargets", "mailboxes", "exceptions", "unknowns"],
+  "properties": {
+    "version": { "const": 1 },
+    "domain": {
+      "description": "Primary Workspace domain, lowercase hostname, or TODO.",
+      "oneOf": [
+        { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" },
+        { "const": "TODO" }
+      ]
+    },
+    "customerId": {
+      "description": "Workspace customer id from the Admin console (Account settings), or TODO.",
+      "oneOf": [
+        { "type": "string", "pattern": "^C[0-9a-z]{4,30}$" },
+        { "const": "TODO" }
+      ]
+    },
+    "mailbox": {
+      "description": "The agent user. Null when every Gmail and Calendar capability is false.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["address"],
+          "properties": {
+            "address": {
+              "oneOf": [
+                { "type": "string", "pattern": "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$" },
+                { "const": "TODO" }
+              ]
+            },
+            "displayName": {
+              "oneOf": [
+                { "type": "string", "minLength": 1, "maxLength": 120 },
+                { "const": "TODO" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "drive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serviceAccountEmail", "oauthClientId", "delegation"],
+      "properties": {
+        "serviceAccountEmail": {
+          "description": "gdrive-<slug>@<project>.iam.gserviceaccount.com, or TODO.",
+          "oneOf": [
+            { "type": "string", "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$" },
+            { "const": "TODO" }
+          ]
+        },
+        "oauthClientId": {
+          "description": "Numeric OAuth client id of that service account, or TODO.",
+          "oneOf": [
+            { "type": "string", "pattern": "^[0-9]{12,30}$" },
+            { "const": "TODO" }
+          ]
+        },
+        "delegation": {
+          "enum": ["none", "subject"],
+          "description": "none: the document token is the service account itself. subject: domain-wide delegation with drive.subject, which needs a drive-delegation exception."
+        },
+        "subject": {
+          "description": "Workspace user the document token impersonates. Required when delegation is subject.",
+          "oneOf": [
+            { "type": "string", "pattern": "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$" },
+            { "const": "TODO" }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "delegation": { "const": "subject" } },
+            "required": ["delegation"]
+          },
+          "then": { "required": ["subject"] }
+        }
+      ]
+    },
+    "gmail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serviceAccountEmail", "oauthClientId", "delegatedSubject"],
+      "properties": {
+        "serviceAccountEmail": {
+          "description": "gmail-<slug>@<project>.iam.gserviceaccount.com, TODO, or null when Gmail and Calendar are off.",
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+\\.iam\\.gserviceaccount\\.com$" },
+            { "const": "TODO" }
+          ]
+        },
+        "oauthClientId": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "pattern": "^[0-9]{12,30}$" },
+            { "const": "TODO" }
+          ]
+        },
+        "delegatedSubject": {
+          "description": "The user the Gmail token impersonates. The agent mailbox address, TODO, or null when Gmail and Calendar are off.",
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "pattern": "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$" },
+            { "const": "TODO" }
+          ]
+        }
+      }
+    },
+    "driveTargets": {
+      "type": "array",
+      "description": "Enrolled Shared Drives and folders. Empty is not domain-wide Drive. A role other than writer needs a drive-role exception.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "id", "role"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "kind": { "enum": ["shared-drive", "folder"] },
+          "id": {
+            "description": "Drive API id, or TODO.",
+            "oneOf": [
+              { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,128}$" },
+              { "const": "TODO" }
+            ]
+          },
+          "role": { "enum": ["reader", "commenter", "writer"] }
+        }
+      }
+    },
+    "mailboxes": {
+      "type": "array",
+      "description": "Addresses the agents may impersonate. Must include gmail.delegatedSubject when Gmail or Calendar is on. This is the Axle allowlist; Google's delegation grant does not store it.",
+      "items": {
+        "oneOf": [
+          { "type": "string", "pattern": "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$" },
+          { "const": "TODO" }
+        ]
+      }
+    },
+    "exceptions": {
+      "type": "array",
+      "description": "Grants the baseline forbids, kept only with an approved card. --check treats these as silence. --apply never uses them to add a scope or a role above writer.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "card", "kind", "reason"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9-]{0,63}$" },
+          "card": { "type": "string", "minLength": 3, "maxLength": 300 },
+          "kind": { "enum": ["dwd-scope", "drive-role", "drive-delegation"] },
+          "client": { "enum": ["drive", "gmail"] },
+          "scope": { "type": "string", "minLength": 8, "maxLength": 200 },
+          "target": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "role": { "enum": ["reader", "commenter", "writer", "fileOrganizer", "organizer"] },
+          "reason": { "type": "string", "minLength": 1, "maxLength": 500 }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "kind": { "const": "dwd-scope" } }, "required": ["kind"] },
+            "then": { "required": ["client", "scope"] }
+          },
+          {
+            "if": { "properties": { "kind": { "const": "drive-role" } }, "required": ["kind"] },
+            "then": { "required": ["target", "role"] }
+          }
+        ]
+      }
+    },
+    "unknowns": {
+      "type": "array",
+      "description": "Dotted fields a human has not confirmed. --check and --apply refuse while this list is non-empty.",
+      "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9.]{0,80}$" }
+    }
+  },
+  "examples": [
+    {
+      "version": 1,
+      "domain": "example.test",
+      "customerId": "C01234567",
+      "mailbox": null,
+      "drive": {
+        "serviceAccountEmail": "gdrive-example-spoke@example-project.iam.gserviceaccount.com",
+        "oauthClientId": "123456789012345678901",
+        "delegation": "none"
+      },
+      "gmail": {
+        "serviceAccountEmail": null,
+        "oauthClientId": null,
+        "delegatedSubject": null
+      },
+      "driveTargets": [
+        { "name": "Projects", "kind": "folder", "id": "0ABCDEFGHIJKLmnop", "role": "writer" }
+      ],
+      "mailboxes": [],
+      "exceptions": [],
+      "unknowns": []
+    }
+  ]
+}

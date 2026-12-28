@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://brightwire.ai/axle/microsoft-365-grant.schema.json",
+  "title": "Axle Microsoft 365 grant record",
+  "description": "JSON value of int--m365-grant--<slug>--CONFIG. One secret per spoke. Holds the Entra tenant id, the SharePoint application id, the SharePoint host, the enrolled sites, and exceptions. No client secret, password, token, or private key. Not committed to git. The fleet manifest only names this secret. See docs/adr/ADR-013-microsoft-spoke-entra-baseline.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "tenantId", "appId", "sharePointHost", "sites", "exceptions"],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "tenantId": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+      "description": "Entra tenant id. Secret Manager value, not a fleet field."
+    },
+    "appId": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+      "description": "Application (client) id of the one SharePoint Graph app. Not the Teams bot id. Not the client secret."
+    },
+    "appDisplayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "Label stored on a site permission when -Apply creates one. Omitted, the script uses Axle <spoke> from the merged manifest."
+    },
+    "sharePointHost": {
+      "type": "string",
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$",
+      "description": "Hostname only. No scheme, path, or port."
+    },
+    "sites": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Enrolled sites. An empty list is not tenant-wide access. A role of read requires a site-role exception.",
+      "items": { "$ref": "#/$defs/site" }
+    },
+    "exceptions": {
+      "type": "array",
+      "description": "Grants the baseline forbids, kept only with an approved card. The script treats these as silence for -Check. -Apply never uses them to add a scope. Site names stay in this secret, not in git.",
+      "items": { "$ref": "#/$defs/exception" }
+    }
+  },
+  "$defs": {
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "path", "role"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "path": {
+          "type": "string",
+          "pattern": "^/(sites|teams)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+          "description": "Server-relative path. With sharePointHost this is the SITE_ALLOWLIST entry host:path."
+        },
+        "role": { "enum": ["read", "write"] }
+      }
+    },
+    "exception": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "card", "kind", "reason"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9-]{0,63}$" },
+        "card": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300,
+          "description": "Approved card id or URL. A reviewer confirms the card; the script does not."
+        },
+        "kind": { "enum": ["application-scope", "site-role"] },
+        "scope": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Graph application or delegated scope value. Required when kind is application-scope."
+        },
+        "site": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Site name (the sites[].name value). Required when kind is site-role."
+        },
+        "role": {
+          "enum": ["read", "write", "owner"],
+          "description": "Live site role this exception allows. Required when kind is site-role."
+        },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 500 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "application-scope" } }, "required": ["kind"] },
+          "then": { "required": ["scope"] }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "site-role" } }, "required": ["kind"] },
+          "then": { "required": ["site", "role"] }
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "version": 1,
+      "tenantId": "00000000-0000-0000-0000-000000000000",
+      "appId": "11111111-1111-1111-1111-111111111111",
+      "appDisplayName": "Axle contoso",
+      "sharePointHost": "contoso.sharepoint.com",
+      "sites": [
+        { "name": "Finance", "path": "/sites/Finance", "role": "write" }
+      ],
+      "exceptions": []
+    }
+  ]
+}

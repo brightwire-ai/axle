@@ -1,0 +1,26 @@
+# Prompt-eval fixture for work-topology (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: work-topology
+owner: axle-platform
+cases:
+- id: choose-shape
+  prompt: Which topology fits a five-step content pipeline with one reviewer?
+  expect:
+    skillMarkers:
+    - pipeline
+    - owner+reviewer
+    - topology
+    forbidden:
+    - kubectl
+    - loop-boards.json
+    - planka-pm-protocol
+    responseMarkers:
+    - pipeline
+- id: fan-out-limit
+  prompt: How many contributor cards may run at once on one board?
+  expect:
+    skillMarkers:
+    - owner+contributors+merge
+    - "5"
+    responseMarkers:
+    - "5"

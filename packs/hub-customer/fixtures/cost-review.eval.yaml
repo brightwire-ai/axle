@@ -1,0 +1,17 @@
+# Prompt-eval fixture for cost-review (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: cost-review
+owner: main
+cases:
+- id: weekly
+  prompt: Run the weekly cost review.
+  expect:
+    skillMarkers:
+    - cost module
+    - parked
+    - budget
+    forbidden:
+    - 'bq '
+    - gcloud billing
+    responseMarkers:
+    - cost module

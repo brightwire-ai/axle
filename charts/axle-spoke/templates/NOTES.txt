@@ -1,0 +1,11 @@
+axle-spoke {{ .Chart.Version }} rendered for tenant "{{ include "axle-spoke.slug" . }}"
+  namespace : {{ include "axle-spoke.namespace" . }}  (labels set by Argo managedNamespaceMetadata{{ if .Values.namespace.create }}; Namespace rendered by this chart{{ end }})
+  profile   : {{ include "axle-spoke.profile" . }}
+  pack      : {{ .Values.pack.name }}@{{ .Values.pack.version }}
+  hostname  : {{ .Values.tenant.hostname | default "(none; HTTPRoute not rendered)" }}
+  sidecar   : {{ ternary "enabled" "disabled" .Values.sidecar.enabled }}
+  pulse     : {{ ternary "enabled" "disabled" .Values.pulse.enabled }}
+  modules   : {{- $any := false }}{{ if kindIs "slice" .Values.modules }}{{ range .Values.modules }}{{ if (dig "enabled" true .) }} {{ .name }}{{ $any = true }}{{ end }}{{ end }}{{ else }}{{ range $n, $m := .Values.modules }}{{ if $m.enabled }} {{ $n }}{{ $any = true }}{{ end }}{{ end }}{{ end }}{{ if not $any }} (none opted in){{ end }}
+
+Modules are composed into the Application by the fleet repo; see templates/modules/README.md.
+The Control API needs ignoreDifferences on ConfigMap/{{ .Values.sidecar.directivesConfigMap }} (annotations, data).

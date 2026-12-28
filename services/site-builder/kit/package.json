@@ -1,0 +1,23 @@
+{
+  "name": "axle-site-kit",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "description": "Axle site module: Astro + MDX kit (platform package; tenant content overlays site/ from the tenant content repository). Derived from your-org/agent-first-site-platform.",
+  "type": "module",
+  "scripts": {
+    "build": "astro build",
+    "check": "astro check"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@astrojs/mdx": "8.0.1",
+    "@astrojs/rss": "4.0.19",
+    "@astrojs/sitemap": "3.7.4",
+    "astro": "7.3.3",
+    "js-yaml": "5.4.2",
+    "zod": "4.6.5"
+  }
+}

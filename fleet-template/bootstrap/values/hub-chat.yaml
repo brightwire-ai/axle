@@ -1,0 +1,104 @@
+# Values for module-open-webui as hub Chat (namespace hub, realm hub, hub.enabled=true).
+# Runbook: docs/runbooks/hub-chat.md in axle.
+# Blocks between axle-generated markers are reserved for fleet tooling; everything outside them is yours.
+# Fill in the commented installation-specific coordinates (hostname, database host/CA, Keycloak URL,
+# Pulse frame-ancestors origin, backup bucket, tools.image, and network CIDRs) before enabling the Application.
+profile: standard
+
+tenant:
+  slug: hub
+  profile: standard
+  namespacePrefix: ""
+  # gsaEmail: "<hub-chat workload identity GSA on GCP>"
+  # azure:
+  #   clientId: "<hub-chat managed identity client id on Azure>"
+
+hub:
+  enabled: true
+  realm: hub
+  allowedGroup: hub-admins
+  adminGroup: hub-chat-admins
+  # Must be <= hubRealm.ssoSessionIdleTimeout (43200 s = 12 h by default).
+  sessionExpiresIn: 12h
+  maxSessionSeconds: 43200
+  # Add the hub Pulse origin (https://<pulse-host>) to allow framing hub Chat from hub Pulse.
+  frameAncestors: []
+  controlApi:
+    namespace: platform
+    podLabels:
+      app.kubernetes.io/name: control-api
+    port: 8080
+  # Recommended on a hub that uses the assistant chat: reconcile hub_admin_assistant (and
+  # optional hub_agents) Pipes automatically via an in-cluster Argo CD PostSync Job on every
+  # sync — no kubectl or VM terminal required. Without it a chart upgrade does not update the
+  # installed Pipe. The chart default is false because reconciling overwrites the installed
+  # Pipe and its valves. While it is false the same Job only reports drift: it prints one
+  # PIPE_DRIFT= line to its log and writes nothing (docs/runbooks/hub-chat.md, "Pipe drift
+  # after a chart upgrade").
+  # pipes:
+  #   enabled: true
+  #   hubAgents:
+  #     enabled: true
+  #     personas:
+  #       - id: main
+  #         name: Hub Main
+  #         description: Hub coordinator agent
+
+module:
+  enabled: true
+  # hostname: "<chat-hostname>"
+
+openWebui:
+  name: Hub Chat
+  persistentConfig: false
+  offline: true
+
+# Secrets platform--hub-chat--OPENWEBUI_{DB_PASSWORD,SECRET_KEY} through the platform ClusterSecretStore.
+# No OPENWEBUI_LLM_KEY is needed in the hub profile (LiteLLM and spoke gateway connections are off).
+secrets:
+  storeKind: ClusterSecretStore
+  storeName: axle-platform
+  namePrefix: platform--hub-chat--
+  hubHandoff:
+    enabled: false
+
+# keycloak-client-hub-chat is written into namespace `hub` by the hub realm bootstrap Job
+# (axle-hub keycloak.realmBootstrap.hubRealm.clients).
+sso:
+  enabled: true
+  realm: hub
+  clientId: hub-chat
+  handoffSecretName: keycloak-client-hub-chat
+
+# Hub Chat has no spoke gateway or spoke RAG connections and does not check a LiteLLM model list.
+agents:
+  enabled: false
+rag:
+  enabled: false
+verify:
+  enabled: true
+  checkModels: false
+
+platform:
+  namespace: platform
+  # keycloak:
+  #   url: "https://<keycloak-host>"
+
+# database:
+#   host: "<postgres host or IP>"
+#   sslCa: |
+#     <PEM CA bundle when sslMode is verify-ca or verify-full>
+# network:
+#   database:
+#     cidrs: ["<postgres CIDR>"]
+#     ports: [5432]
+#     egress: true
+#   keycloak:
+#     cidrs: ["<keycloak edge CIDR on GCP>"]
+# sidecar:
+#   backupBucket: "<hub backups bucket or container URL>"
+# tools:
+#   image: "<registry>/axle/module-tools@sha256:<digest>"
+
+# >>> axle-generated: install
+# <<< axle-generated: install

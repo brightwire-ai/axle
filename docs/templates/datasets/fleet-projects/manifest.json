@@ -1,0 +1,168 @@
+{
+  "schema": "pulse.dataset.v1",
+  "name": "fleet-projects",
+  "title": "Fleet projects: board counts per tenant",
+  "source": "fleet-projects dataset producer (hub Pulse plan 4.5, HP05): hourly copy of the Control API fleet projects read model in rows shape (GET /api/fleet/projects?shape=rows, hub token with fleet:read); one row per tenant x board from the latest sweep, counts only: no card titles, descriptions, comment text or finding details",
+  "format": "parquet",
+  "latestVersion": "2026-01-01T00-00-00Z",
+  "columns": [
+    {
+      "name": "tenant",
+      "type": "varchar",
+      "description": "Tenant slug"
+    },
+    {
+      "name": "board_id",
+      "type": "varchar",
+      "description": "Planka board id"
+    },
+    {
+      "name": "board_name",
+      "type": "varchar",
+      "description": "Board name as shown on the board list (never card text)"
+    },
+    {
+      "name": "project_id",
+      "type": "varchar",
+      "description": "Planka project id; null when unknown"
+    },
+    {
+      "name": "profile",
+      "type": "varchar",
+      "description": "Board profile: standard or workflow-v1"
+    },
+    {
+      "name": "phase",
+      "type": "varchar",
+      "description": "EPIC state phase; null when the board has no EPIC state"
+    },
+    {
+      "name": "status",
+      "type": "varchar",
+      "description": "EPIC state status; null when the board has no EPIC state"
+    },
+    {
+      "name": "mode",
+      "type": "varchar",
+      "description": "Sweep mode for the tenant"
+    },
+    {
+      "name": "swept_at",
+      "type": "timestamp",
+      "description": "When the sweep last read this board"
+    },
+    {
+      "name": "cards",
+      "type": "integer",
+      "description": "Work cards on the board (the EPIC excluded)"
+    },
+    {
+      "name": "cards_backlog",
+      "type": "integer",
+      "description": "Cards in Backlog"
+    },
+    {
+      "name": "cards_in_progress",
+      "type": "integer",
+      "description": "Cards in In Progress"
+    },
+    {
+      "name": "cards_qa",
+      "type": "integer",
+      "description": "Cards in QA (Review on workflow boards)"
+    },
+    {
+      "name": "cards_question",
+      "type": "integer",
+      "description": "Cards in Question"
+    },
+    {
+      "name": "cards_blockers",
+      "type": "integer",
+      "description": "Cards in Blockers"
+    },
+    {
+      "name": "cards_human_review",
+      "type": "integer",
+      "description": "Cards in Human Review"
+    },
+    {
+      "name": "cards_done",
+      "type": "integer",
+      "description": "Cards in Done"
+    },
+    {
+      "name": "cards_other",
+      "type": "integer",
+      "description": "Cards in lists outside the standard roles"
+    },
+    {
+      "name": "list_counts",
+      "type": "varchar",
+      "description": "JSON object: exact list name to card count"
+    },
+    {
+      "name": "waiting_on_human",
+      "type": "integer",
+      "description": "Cards at a human gate (Human Review, owner type human, needs-human)"
+    },
+    {
+      "name": "oldest_waiting_hours",
+      "type": "double",
+      "description": "Hours the oldest card has waited on a human; null when none"
+    },
+    {
+      "name": "stalled",
+      "type": "integer",
+      "description": "Distinct cards with a stall finding or an escalation"
+    },
+    {
+      "name": "findings",
+      "type": "integer",
+      "description": "Open sweep findings on the board"
+    },
+    {
+      "name": "over_estimate",
+      "type": "boolean",
+      "description": "Window spend is over the EPIC estimate"
+    },
+    {
+      "name": "over_cap",
+      "type": "boolean",
+      "description": "Window spend is over the EPIC cap (dispatch stops)"
+    },
+    {
+      "name": "estimate_usd",
+      "type": "double",
+      "description": "EPIC estimate in USD; null when unset"
+    },
+    {
+      "name": "cap_usd",
+      "type": "double",
+      "description": "EPIC cap in USD; null when unset"
+    },
+    {
+      "name": "window_spend_usd",
+      "type": "double",
+      "description": "Tenant spend since the EPIC started, from the sweep; null until the first sweep"
+    },
+    {
+      "name": "runners_in_flight",
+      "type": "integer",
+      "description": "Queued or running runners linked to a card of the board; null when runners are unavailable"
+    },
+    {
+      "name": "snapshot_at",
+      "type": "timestamp",
+      "description": "When the Control API built this snapshot"
+    }
+  ],
+  "rowCount": 0,
+  "refresh": {
+    "cadence": "hourly",
+    "lastUpdated": "2026-01-01T00:00:00Z"
+  },
+  "publicSafe": false,
+  "createdAt": "2026-01-01T00:00:00Z",
+  "updatedAt": "2026-01-01T00:00:00Z"
+}

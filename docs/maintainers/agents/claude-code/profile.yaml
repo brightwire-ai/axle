@@ -1,0 +1,32 @@
+schemaVersion: agent-profile.v1
+tool: claude-code
+displayName: Claude Code (local CLI)
+lane: coding-agent
+branchPrefix: agent/claude-code/
+draftPrOnly: true
+requireSignedOffCommits: true
+commentPrefix: "coding-agent(claude-code):"
+boardIsolation: maintenance-spoke-only
+sfContract:
+  runnerName: claude-code
+  requiredSections:
+    - BRIEF
+    - SCOPE
+    - BUDGET
+    - VERIFY
+  stateSchema: card-state.v1
+capabilities:
+  allow:
+    - read-issues-and-prs
+    - read-docs
+    - comment-own-issue-or-card
+    - push-own-agent-branch
+    - open-draft-pr
+  deny:
+    - approve-pr
+    - merge-or-enqueue-pr
+    - mark-pr-ready
+    - force-push
+    - edit-labels-settings-secrets
+    - push-other-agent-branch
+    - access-deployment-hub-planka

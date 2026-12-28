@@ -1,0 +1,150 @@
+# Build-time patches applied by patches/apply.sh, one name per line. Lines
+# starting with # are ignored. Every listed patch must apply cleanly against
+# the pinned OpenClaw version or the image build fails.
+#
+# State for openclaw@2026.10.35 (see patches/<name>/README.md for the assessment):
+#   gaxios-native-fetch          not needed: the spoke gateway holds no Google credential
+#   auto-router-visibility       superseded by LiteLLM/Pulse cost reporting; anchors changed
+#   restart-no-force             candidate; restart is owned by the sidecar (PRD 10.4)
+#   mm-rootid                    moved to @openclaw/mattermost; UNVERIFIED upstream
+#   subagent-settle-retry-backoff superseded upstream in 2026.10.35 (commitRequesterSettleWakeMutation + scheduleRequesterSettleWakeRetry)
+#
+# Uncomment a line to enable it.
+#restart-no-force
+#
+# xAI subscription quota text and HTTP 401 stored only on errorCode must fail
+# over to the next model (hub grok-4.7 chain, 2026-10-03).
+xai-usage-failover
+#
+# A provider HTTP 412 or suspended-account answer names the upstream provider
+# instead of reporting a schema error, and never cools the shared litellm
+# auth profile on an upstream billing failure.
+provider-account-error
+#
+# A user or legacy session pin is the first model only. The agent's configured
+# fallbacks still run (hub lead pin, 2026-10-05). Failover decisions log call kind.
+session-pin-fallback
+#
+# Compaction classifies an auth-profile cooldown as rate_limit so the
+# fallback chain continues (RL02, 2026-10-09).
+preflight-compaction-fallback
+#
+# Compaction starts at 65% of the real turn budget, hops models on timeout,
+# and truncates locally instead of telling the poster to /compact (2026-10-18).
+compaction-reliability
+#
+# Same-channel new root (Mattermost + MS Teams). Core anchors live in the
+# openclaw tarball. The Dockerfile runs the patch again after the channel
+# plugins are copied so the plugin anchors apply. Do not enable mm-rootid.
+channel-new-root
+#
+# msteams-line-breaks is not listed here either: it patches @openclaw/msteams
+# (formatMSTeamsMarkdown). The Dockerfile applies it; cloudbuild.yaml checks and tests it.
+#
+# msteams-private-channel is not listed here. It patches @openclaw/msteams,
+# which is copied into dist/extensions after apply.sh runs. The Dockerfile
+# applies it, and cloudbuild.yaml anchor-checks it.
+#
+# Weekly subscription quota is used up by design (Casey, 2026-10-07). A billing
+# disable follows that profile's reported reset when its snapshot has an
+# exhausted window; otherwise only upstream's short backoff. There is no
+# weekly-clock fallback. A stored Monday pin is released on the next status
+# read for that profile when the snapshot is not exhausted. Another account
+# is not updated. No primary probe; a revoked OAuth sign-in is skipped until
+# re-sign-in and alerts once; quota failover logs at info. `models auth
+# clear-cooldown` and `model-auth-clear-cooldown` clear one profile.
+subscription-quota-cooldown
+#
+# models.authStatus reports each profile's cooldown/disable window from the
+# auth store usageStats (Model sign-ins MS02, 2026-10-08). Hub sign-in health.
+# An active auth cooldown is reported as disabledReason auth (MS12).
+auth-status-health
+#
+# models.authLogout / `openclaw models auth logout` skip the openclaw.json write
+# when OPENCLAW_CONFIG_READONLY=1 and the removed profile is not referenced in
+# config. models.authOrderSet accepts an order that omits profiles (they are
+# not tried). Read-only stays on for every other write.
+auth-logout-readonly
+#
+# Expired-token HTTP 401, and "invalidated oauth token" when a refresh token
+# is stored, forces one refresh-token exchange, persists it on the auth store
+# (not openclaw.json), and retries once. Refresh failure is auth_permanent
+# (Model sign-ins MS12).
+model-probe-serving-attribution
+oauth-expired-refresh
+#
+# Per-turn OAuth token counts and quota-fallback counts on the auth-store
+# usageStats, plus an xAI used-percent when the error body has
+# tokens (actual/limit). models.authStatus profiles carry usageRecord.
+# Sits after subscription-quota-cooldown (apply.sh sorts names).
+usage-oauth-record
+#
+# Subagent settle wake (MR05, 2026-10-08): superseded upstream in 2026.10.35
+# by commitRequesterSettleWakeMutation + scheduleRequesterSettleWakeRetry.
+#subagent-settle-retry-backoff
+
+# Optional actor-bound session-memory search. Runtime flag remains off by default.
+memory-session-isolation
+# Persist async peer handoffs and relay completions to the original requester.
+async-session-reply
+#
+# Browser screenshot capture uses 60s, the same budget as other browser actions.
+# The 20s default timed out after a page had already rendered (HUS 018296b4).
+browser-screenshot-timeout
+#
+# Managed proxy (OPENCLAW_PROXY_ACTIVE=1) blanks NO_PROXY and proxyline ignores
+# it. HTTP and WebSocket to AXLE_MATTERMOST_DIRECT_HOST go direct; every other
+# host, including provider APIs and other private names, stays on the proxy.
+mattermost-proxy-bypass
+#
+# tools.effective provider-only runtimePluginSelections hide custom plugin
+# tools (CI control_api_request). Opt-in AXLE_EFFECTIVE_TOOLS_FULL_REGISTRY=1
+# omits that selection on the effective-tools lease only (default unchanged).
+effective-tools-full-registry
+#
+# Large SQLite session indexing. Inert unless AXLE_MEMORY_SESSION_STREAM_INDEX=1.
+# AXLE_MEMORY_SESSION_INDEX_ONLY=1 is inert unless that stream flag is also 1.
+# Neither flag enables sessionMemory, rememberAcrossConversations, or session search.
+session-stream-index
+#
+# Private human session-tool boundary. Inert unless AXLE_SESSION_TOOL_ISOLATION=1.
+session-tool-isolation
+#
+# Inbound .docx paragraph text joins the agent prompt the same way PDF text
+# does, for every channel. document-extract stays PDF-only. A zip without
+# word/document.xml is refused.
+docx-inbound-text
+#
+# Delivery runs of sessions_send carry the requesting run id in inputProvenance.runId
+# (P10 specialist passthrough binding). Additive; no schema change.
+sessions-send-provenance-run
+#
+# sessions.list shares one model catalog per process (5 minute TTL, stale while
+# a rebuild runs). Heartbeat probes (limit 1, no search) do not start a rebuild.
+# Unchanged provider/model identity does not dirty every session row. Stdio MCP
+# children (mempalace-mcp, service-child-relay, group-anchor) are reaped when a
+# turn ends, a session ends, or maintenance removes the row.
+session-list-catalog
+#
+# Idle session MCP runtimes (mempalace-mcp plus the service-child helpers) are
+# disposed after a bounded idle TTL, and the oldest idle ones are disposed when
+# the live count is above the cap. Active leases are not killed. Defaults:
+# 10 minutes, 4 live runtimes. Chart keys override.
+mcp-child-bounds
+#
+# Tools wrapped by gateAgentToolExecution (e.g. automations on non-owner turns)
+# are marked as pre-execution blocked so ToolSearchRuntime reports the real
+# gating refusal instead of an outputSchema mismatch on { gated: true }.
+gated-tool-output-schema
+#
+# Oversized parentToolCallId (>1024 chars) on deferred tool calls (e.g.
+# control_api_request, sessions_send) is normalized to a deterministic bounded
+# SHA-256 token so nested-tool-activity schema validation succeeds without
+# logging or persisting raw oversized ID content. Valid <=1024 IDs stay untouched.
+parent-tool-call-id-cap
+#
+# Conversation titles and transcript summaries keep the utility-then-regular
+# order, then continue on the agent's configured fallback chain when both fail
+# with a failover-classified provider error. Explicit overrides, bad requests
+# and context overflow stay strict. Hop logs carry callKind, reason and from.
+housekeeping-fallback-coverage

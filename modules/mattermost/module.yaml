@@ -1,0 +1,100 @@
+# Axle module manifest (schemas/module.schema.json). PRD 14.2 M1.
+apiVersion: axle.dev/v1alpha1
+kind: Module
+metadata:
+  name: mattermost
+  displayName: Threads (Mattermost)
+  category: other
+  description: >-
+    Tenant Mattermost for team channels and threads with the tenant's agents present as bots
+    through the OpenClaw Mattermost channel. OpenID Connect against the tenant realm is the only
+    way in; e-mail sign-in is off, registration is domain-restricted, MFA is enforced.
+  upstream: https://github.com/mattermost/mattermost
+  license: >-
+    Mattermost commercial terms (Mattermost Enterprise Edition default; free Entry tier without a
+    license file includes OpenID Connect and MFA enforcement from v11 with a 10,000-message
+    history limit). Opt-in alternative: Mattermost Team Edition (mattermost-team-edition;
+    MIT-compiled / AGPL-3.0 source; no OIDC and no MFA enforcement).
+spec:
+  chart:
+    name: module-mattermost
+    path: chart
+  images:
+    - name: mattermost
+      version: "11.11.6"
+      ref: docker.io/mattermost/mattermost-enterprise-edition@sha256:3f3f0806f07fb0642e0503f31d0dd90a963d10da8e5eb84046ff1ae2843e488e
+      valuesKey: image
+    - name: module-tools
+      version: alpine-3.22/pg16
+      ref: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      valuesKey: tools.image
+  dataContract: data-contract.yaml
+  hostname:
+    prefix: threads
+  sso:
+    mode: native-oidc
+    clientId: mattermost
+    redirectPath: /signup/openid/complete
+    realm: client-{slug}
+    clientSecretHandoff: hub-realm-bootstrap
+  agentToolSurface:
+    type: none
+    status: none
+    upstreamPort: 8065
+    credential: tenant--{slug}--MATTERMOST_BOT_TOKEN
+    notes: >-
+      Not an MCP server: the tenant's own OpenClaw gateway joins as bot `axle-agent` through the
+      Mattermost channel plugin (baseUrl http://mattermost.spoke-<slug>.svc:8065, token synced by
+      the spoke chart's secrets.extra into the gateway Secret). The bot is created after the first
+      install with `mmctl --local` in the module pod (module-authoring runbook); the chart admits
+      ingress from the gateway pods, the spoke chart owns the gateway's egress rule.
+  lifecycle:
+    install:
+      kind: fleet-pr
+      description: "Add {name: mattermost, enabled: true} to spokes/<slug>/modules.yaml; the spoke-modules ApplicationSet creates Application spoke-<slug>-mattermost."
+    upgrade:
+      migrationsReversible: false
+      requiresHubAdminApproval: true
+      preSyncBackup:
+        kind: argo-sync-job
+        description: "Sync hook wave -3 (before restore and rollout): pg_dump of mattermost_<slug> to gs://<backup bucket>/<slug>/modules/mattermost/pre-upgrade-<ts>.sql.gz"
+        template: templates/hook-backup.yaml
+        script: migrations/backup.sh
+      migration:
+        kind: none
+        description: Mattermost applies its own schema migrations at server start (morph); the Deployment uses Recreate so exactly one server migrates and the startup probe waits for it. See migrations/migrate.md.
+        script: migrations/migrate.md
+      postSyncVerify:
+        kind: argo-postsync-job
+        description: server ping, OpenID on with local sign-in off, MFA enforcement; verify.forceFail=true fails it on purpose (drill).
+        template: templates/hook-verify.yaml
+        script: verify/verify.sh
+      rollback:
+        kind: fleet-pr
+        description: Argo cannot revert git. A failed PostSync marks the Application Failed; the fleet pin PR is reverted, Argo syncs the previous chart version, and the restore hook replays the pre-upgrade backup when the migration was not reversible (Mattermost does not support downgrading a migrated schema).
+    backup:
+      kind: argo-sync-job
+      description: Same Job as the pre-upgrade backup; the file store PVC is covered by the tenant sidecar backup once module PVCs are included.
+      script: migrations/backup.sh
+    restore:
+      kind: argo-sync-job
+      description: Set restore.fromObject to a backup object; the restore Job replays it into mattermost_<slug> before the rollout. Unset after the sync.
+      template: templates/hook-restore.yaml
+      script: migrations/restore.sh
+    disable:
+      kind: values
+      description: enabled=false scales the Deployment to zero and removes the HTTPRoute; PVC, database, Secret Manager entries and ExternalSecrets stay. The gateway's Mattermost channel loses its server until re-enable.
+    uninstall:
+      kind: platform-job
+      description: state=uninstall requires retainDataUntil (YYYY-MM-DD); the chart renders only the data resources and a retention marker. Deletion after the date is a platform Job (not implemented); it must also disable the bot token.
+  verification:
+    suite: verify/verify.sh
+    checks:
+      - http 200 with status OK from /api/v4/system/ping on the mattermost Service
+      - client config has EnableSignUpWithOpenId true and e-mail/username sign-in and sign-up false (SSO is the only door)
+      - client config has EnforceMultifactorAuthentication as configured (Entry tier)
+  compatibility:
+    axle: ">=0.0.0-dev"
+    kubernetes: ">=1.30.0"
+  profiles: [lite, standard, regulated]
+  channel: candidate

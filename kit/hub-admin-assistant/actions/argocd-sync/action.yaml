@@ -1,0 +1,19 @@
+schema: kit-action.v1
+id: argocd-sync
+version: 1.0.0
+executor: server
+effect: "Starts a sync operation on the named Argo CD Application."
+risk: medium
+idempotency: key
+params:
+  app:
+    type: string
+    pattern: "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    enum_from: policy.actions.targets.argocd-sync.apps
+  prune:
+    type: boolean
+    optional: true
+preconditions:
+  - application exists and is allowed by policy.actions.targets.argocd-sync.apps
+rollback: "Revert the fleet commit and re-sync the Argo CD Application."
+protected_effect: false

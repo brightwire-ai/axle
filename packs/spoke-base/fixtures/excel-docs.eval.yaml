@@ -1,0 +1,17 @@
+# Prompt-eval fixture for excel-docs (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: excel-docs
+owner: axle-platform
+cases:
+- id: make-xlsx
+  prompt: Build a spreadsheet of the quarterly numbers I paste here.
+  expect:
+    skillMarkers:
+    - xlsx
+    - python3
+    tools:
+    - exec
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - xlsx

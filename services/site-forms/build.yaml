@@ -1,0 +1,18 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# No test block: the Dockerfile's builder stage runs the build and the test suite, so every PR that
+# touches this service runs it. There is no services/build.yaml registry.
+version: 1
+image: site-forms
+context: services/site-forms
+smoke:
+  - name: non-root read-only entrypoint present no test code
+    entrypoint: sh
+    args:
+      - -c
+      - >-
+        test "$(id -u)" = 1000 &&
+        test -f /app/dist/server.js &&
+        test ! -d /app/dist/test &&
+        test ! -w /app/dist/server.js &&
+        node --check /app/dist/server.js

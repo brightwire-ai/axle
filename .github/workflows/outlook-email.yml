@@ -1,0 +1,40 @@
+name: outlook email
+on:
+  pull_request:
+    paths:
+      - 'services/mail-service/**'
+      - 'services/mail-inbound/**'
+      - 'services/control-api/src/email-turn.js'
+      - 'services/control-api/src/server.js'
+      - 'services/control-api/test/email-turn.test.js'
+      - 'services/control-api/test/email-turn-pg.test.js'
+      - '.github/workflows/outlook-email.yml'
+permissions:
+  contents: read
+jobs:
+  mail:
+    # These packages are outside the always-on suite. Run on drafts too: a skipped
+    # job would hide the only check that executes the new mail tests.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: '22' }
+      - run: npm ci --no-audit --no-fund --prefix services/mail-inbound
+      - run: npm run build --prefix services/mail-inbound
+      - run: npm test --prefix services/mail-inbound
+      - run: npm ci --ignore-scripts --no-audit --no-fund --prefix services/control-api
+      - name: Test email turn admission and PostgreSQL replay
+        env:
+          EMAIL_TURN_TEST_SOCKET: ${{ runner.temp }}/email-turn-socket
+        run: |
+          pg_bin="$(pg_config --bindir)"
+          mkdir -m 700 "$EMAIL_TURN_TEST_SOCKET"
+          "$pg_bin/initdb" -A trust -D "$RUNNER_TEMP/email-turn-db"
+          "$pg_bin/pg_ctl" -D "$RUNNER_TEMP/email-turn-db" -l "$RUNNER_TEMP/email-turn-db.log" \
+            -o "-k $EMAIL_TURN_TEST_SOCKET -c listen_addresses=''" -w start
+          trap '"$pg_bin/pg_ctl" -D "$RUNNER_TEMP/email-turn-db" -m fast -w stop' EXIT
+          node --test services/control-api/test/email-turn.test.js services/control-api/test/email-turn-pg.test.js
+      - run: npm ci --ignore-scripts --no-audit --no-fund --prefix services/mail-service
+      - run: npm test --prefix services/mail-service
+      - run: node --test services/mail-service/integration/outlook-channel.test.mjs

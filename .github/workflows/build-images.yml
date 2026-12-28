@@ -1,0 +1,449 @@
+# Service image pipeline (ADR-008 (3) amendment 2026-09-25, EPIC "Agent-first build pipeline", card BP01a).
+#
+# Rule: agents may change anything that is checked afterwards, and nothing that does the checking. This file,
+# .github/scripts/ and schemas/build-manifest.v1.json are the checking side (merge class core / b, human-owned);
+# a service contributes only services/<svc>/build.yaml, data validated by the schema.
+#
+#   plan     validates every manifest and picks the services to build (changed context, manifest or extraPaths;
+#            a pipeline change picks all)
+#   build    per service: tests in a container, docker build, smoke checks. No id-token, contents: read, no
+#            secrets: manifest commands run here and only here.
+#   publish  per service, push / dispatch on main only, and only once the federation exists (repo variable
+#            AXLE_PUBLISH_ENABLED=true, card BP02): the only job that requests an OIDC token. Loads the image the
+#            build job saved, pushes it, cosign-signs the digest with the KMS key, records a build provenance
+#            attestation. Runs no manifest content. With AXLE_DIST_REGISTRY set it also attests an SPDX SBOM
+#            taken from the local image, pushes that image to the distribution registry (same digest; it does
+#            not pull the image back from AXLE_REGISTRY) and signs and attests the copy (plan unit A6, PRD D4).
+#            A merge_group run builds the changed services and does not save or publish an image.
+#   distribute  workflow_dispatch with `refs` on main, AXLE_DIST_REGISTRY set: Artifact Registry digests this file does
+#            not build (agent packs from Cloud Build in agent-packs, axle images still built by `gcloud builds submit`)
+#            are verified with keys/brightwire-release.pub at the source, copied by digest to the distribution registry,
+#            signed and attested there (SLSA distribution provenance + SPDX SBOM): .github/scripts/distribute.sh. It lives
+#            in this file because image-publisher@ federates only from build-images.yml and publish-charts.yml at main.
+#   release  with AXLE_DIST_REGISTRY set: merges this run's images (and distributed refs) onto <dist>/releases:main and
+#            pushes the signed release manifest <dist>/releases:<version> (schemas/release-manifest.v1.json).
+#
+# Project-specific values are repository variables, never literals here (core knows no tenants, ADR-005):
+#   AXLE_PUBLISH_ENABLED  "true" once BP02 is applied
+#   AXLE_REGISTRY         <region>-docker.pkg.dev/<project>/<repository>
+#   AXLE_WIF_PROVIDER     projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>
+#   AXLE_PUBLISHER_SA     image-publisher@<project>.iam.gserviceaccount.com
+#   AXLE_COSIGN_KEY       gcpkms://projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>/cryptoKeyVersions/<n>
+#   AXLE_DIST_REGISTRY    distribution registry base, e.g. ghcr.io/<org>/axle (written with GITHUB_TOKEN, so a GHCR
+#                         path under this repository's owner). Empty (forks, default) = no distribution copy, SBOM
+#                         or release manifest: every step and job of plan unit A6 is gated on it.
+#   AXLE_RELEASES_INTAKE_URL  https://<control api host>/api/releases/intake (plan unit A7): the release job posts the
+#                         manifest there with its OIDC token. Empty (forks, default) = no post.
+#   AXLE_RELEASES_AUDIENCE  token audience the hub expects (controlApi.releases.github.audience); default axle-releases
+name: build-images
+
+on:
+  push:
+    branches: [main]
+    paths: ["services/**", "schemas/build-manifest.v1.json", ".github/workflows/build-images.yml", ".github/scripts/**"]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["services/**", "schemas/build-manifest.v1.json", ".github/workflows/build-images.yml", ".github/scripts/**"]
+  # No path filter: a filtered merge_group workflow does not start, and a required check then stays pending.
+  # checks_requested only: the destroyed activity must not build again.
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      service:
+        description: "Service key under services/ (e.g. sidecar, mcp/planka) or all; empty with refs = distribute only"
+        required: false
+        default: ""
+        type: string
+      refs:
+        description: "Distribute: Artifact Registry refs by digest (<AXLE_REGISTRY>/<path>@sha256:..., packs/<name> = pack), space, comma or newline separated"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Distribute: verify the refs and print the plan; copy, sign and publish nothing"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-images-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet --disable-pip-version-check jsonschema==4.23.0 pyyaml==6.0.2
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          SERVICE: ${{ inputs.service }}
+          REFS: ${{ inputs.refs }}
+        run: |
+          case "$EVENT" in
+            push) python3 .github/scripts/build_plan.py --event push --before "$BEFORE" --after "$AFTER" ;;
+            pull_request|merge_group) python3 .github/scripts/build_plan.py --event "$EVENT" --base "$BASE" --head "$HEAD" ;;
+            workflow_dispatch)
+              [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::dispatch builds run on main only"; exit 1; }
+              if [ -z "$SERVICE" ]; then
+                [ -n "$REFS" ] || { echo "::error::give a service, refs, or both"; exit 1; }
+                printf 'matrix={"service": []}\ncount=0\n' >> "$GITHUB_OUTPUT"; echo "distribute only: nothing to build"
+              else
+                python3 .github/scripts/build_plan.py --event workflow_dispatch --service "$SERVICE"
+              fi ;;
+          esac
+      - name: require publish gate on main
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          github.event_name != 'pull_request' &&
+          github.event_name != 'merge_group' &&
+          inputs.dry_run != true &&
+          (steps.plan.outputs.count != '0' || inputs.refs != '')
+        env:
+          AXLE_PUBLISH_ENABLED: ${{ vars.AXLE_PUBLISH_ENABLED }}
+        run: |
+          [ "$AXLE_PUBLISH_ENABLED" = true ] || { echo "::error::AXLE_PUBLISH_ENABLED is not true"; exit 1; }
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet --disable-pip-version-check jsonschema==4.23.0 pyyaml==6.0.2
+      - id: names
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          echo "artifact=image-$(printf '%s' "$SERVICE" | tr '/' '-')" >> "$GITHUB_OUTPUT"
+          echo "tag=dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: test, build, smoke
+        env:
+          SERVICE: ${{ matrix.service }}
+          TAG: ${{ steps.names.outputs.tag }}
+          SAVE: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
+        run: |
+          if [ "$SAVE" = true ]; then
+            python3 .github/scripts/build_service.py "$SERVICE" --revision "$GITHUB_SHA" --tag "$TAG" --save "$RUNNER_TEMP/image.tar"
+          else
+            python3 .github/scripts/build_service.py "$SERVICE" --revision "$GITHUB_SHA" --tag "$TAG"
+          fi
+      - if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.names.outputs.artifact }}
+          path: |
+            ${{ runner.temp }}/image.tar
+            ${{ runner.temp }}/image.tar.json
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, build]
+    if: >-
+      github.event_name != 'merge_group' &&
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      vars.AXLE_PUBLISH_ENABLED == 'true' && needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      # First: google-github-actions/auth writes its credentials file into the workspace, and a later checkout would
+      # clean it away. Only .github/scripts is needed (the provenance writer).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - id: names
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          echo "artifact=image-$(printf '%s' "$SERVICE" | tr '/' '-')" >> "$GITHUB_OUTPUT"
+          echo "tag=dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.names.outputs.artifact }}
+          path: ${{ runner.temp }}/img
+      - id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.AXLE_WIF_PROVIDER }}
+          service_account: ${{ vars.AXLE_PUBLISHER_SA }}
+          token_format: access_token
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - id: push
+        env:
+          REGISTRY: ${{ vars.AXLE_REGISTRY }}
+          TAG: ${{ steps.names.outputs.tag }}
+          TOKEN: ${{ steps.auth.outputs.access_token }}
+          DIR: ${{ runner.temp }}/img
+        run: |
+          set -euo pipefail
+          image=$(jq -r .image "$DIR/image.tar.json"); local=$(jq -r .local "$DIR/image.tar.json")
+          [[ "$image" =~ ^[a-z0-9][a-z0-9._/-]*$ ]] || { echo "::error::bad image name"; exit 1; }
+          host=${REGISTRY%%/*}
+          printf '%s' "$TOKEN" | docker login -u oauth2accesstoken --password-stdin "https://$host" >/dev/null
+          docker load --input "$DIR/image.tar"
+          ref="$REGISTRY/$image"
+          docker tag "$local" "$ref:$TAG"
+          docker push "$ref:$TAG"
+          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$ref:$TAG" | sed 's/.*@//')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest"; exit 1; }
+          echo "name=$ref" >> "$GITHUB_OUTPUT"; echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "IMAGE_DIGEST $ref@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: sign
+        env:
+          KEY: ${{ vars.AXLE_COSIGN_KEY }}
+          REF: ${{ steps.push.outputs.name }}@${{ steps.push.outputs.digest }}
+          WORKFLOW: ${{ github.workflow_ref }}
+        run: |
+          bash .github/scripts/cosign_retry.sh sign --yes --key "$KEY" -a "repo=$GITHUB_REPOSITORY" -a "commit=$GITHUB_SHA" -a "workflow=$WORKFLOW" "$REF"
+          cosign verify --key "$KEY" "$REF" >/dev/null
+      - name: provenance (SLSA v1, cosign attest with the KMS key)
+        env:
+          KEY: ${{ vars.AXLE_COSIGN_KEY }}
+          SERVICE: ${{ matrix.service }}
+          NAME: ${{ steps.push.outputs.name }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/provenance.py --service "$SERVICE" --image "$NAME" --digest "$DIGEST" > "$RUNNER_TEMP/provenance.json"
+          bash .github/scripts/cosign_retry.sh attest --yes --key "$KEY" --type slsaprovenance1 --predicate "$RUNNER_TEMP/provenance.json" "$NAME@$DIGEST"
+          cosign verify-attestation --key "$KEY" --type slsaprovenance1 "$NAME@$DIGEST" > /dev/null
+          echo "ATTESTED slsaprovenance1 $NAME@$DIGEST builder=$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Distribution registry (plan unit A6, PRD D4); every step below is gated on AXLE_DIST_REGISTRY. The SBOM
+      # is read from the image this job already loaded, and that image is pushed to the distribution registry.
+      # The destination digest must equal the source digest, so one signature payload format verifies everywhere
+      # with keys/brightwire-release.pub, and customers import from the distribution registry by digest.
+      # A run that took this path prints AXLE_REGISTRY_FULL_IMAGE_PULLS=0. How to confirm the registry did not
+      # serve image layers for that run: docs/architecture/release-and-deploy.md.
+      - if: vars.AXLE_DIST_REGISTRY != ''
+        uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
+        with:
+          version: v0.22.1
+      - if: vars.AXLE_DIST_REGISTRY != ''
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: 1.3.1
+      - if: vars.AXLE_DIST_REGISTRY != ''
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.55.0
+      - name: distribute (SBOM from the local image, push by digest, sign and attest)
+        if: vars.AXLE_DIST_REGISTRY != ''
+        env:
+          KEY: ${{ vars.AXLE_COSIGN_KEY }}
+          REGISTRY: ${{ vars.AXLE_REGISTRY }}
+          DIST: ${{ vars.AXLE_DIST_REGISTRY }}
+          SERVICE: ${{ matrix.service }}
+          NAME: ${{ steps.push.outputs.name }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAG: ${{ steps.names.outputs.tag }}
+          ARTIFACT: ${{ steps.names.outputs.artifact }}
+          WORKFLOW: ${{ github.workflow_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dist="${DIST%/}"; image="${NAME#"${REGISTRY%/}/"}"; src="$NAME@$DIGEST"; dst="$dist/$image"
+          # docker login writes the config crane and cosign read. The token stays on stdin.
+          printf '%s' "$GH_TOKEN" | docker login "${dist%%/*}" -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+          # SBOM and the distribution push use the image this job already loaded.
+          env LOCAL="$NAME:$TAG" DST="$dst" TAG="$TAG" DIGEST="$DIGEST" SBOM="$RUNNER_TEMP/sbom.spdx.json" \
+            bash .github/scripts/push_local_dist.sh | tee -a "$GITHUB_STEP_SUMMARY"
+          bash .github/scripts/cosign_retry.sh attest --yes --key "$KEY" --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$src"
+          [ "$(crane digest "$dst:$TAG")" = "$DIGEST" ] || { echo "::error::$dst:$TAG does not have digest $DIGEST"; exit 1; }
+          bash .github/scripts/cosign_retry.sh sign --yes --key "$KEY" -a "repo=$GITHUB_REPOSITORY" -a "commit=$GITHUB_SHA" -a "workflow=$WORKFLOW" "$dst@$DIGEST"
+          python3 .github/scripts/provenance.py --service "$SERVICE" --image "$dst" --digest "$DIGEST" > "$RUNNER_TEMP/provenance-dist.json"
+          bash .github/scripts/cosign_retry.sh attest --yes --key "$KEY" --type slsaprovenance1 --predicate "$RUNNER_TEMP/provenance-dist.json" "$dst@$DIGEST"
+          bash .github/scripts/cosign_retry.sh attest --yes --key "$KEY" --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$dst@$DIGEST"
+          cosign verify --key "$KEY" "$dst@$DIGEST" > /dev/null
+          for t in slsaprovenance1 spdxjson; do cosign verify-attestation --key "$KEY" --type "$t" "$dst@$DIGEST" > /dev/null; done
+          # cosign v3 attaches bundles as OCI referrers; the manifest records those referrer digests.
+          bash .github/scripts/sigstore_refs.sh "$dst@$DIGEST" > "$RUNNER_TEMP/refs.json"
+          mkdir -p "$RUNNER_TEMP/release"
+          python3 .github/scripts/release_manifest.py image --name "$image" --service "$SERVICE" --digest "$DIGEST" \
+            --tag "$TAG" --registry "$dist" --refs "$RUNNER_TEMP/refs.json" > "$RUNNER_TEMP/release/$ARTIFACT.json"
+          echo "DIST_DIGEST $dst@$DIGEST (sbom spdxjson, slsaprovenance1)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: vars.AXLE_DIST_REGISTRY != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ steps.names.outputs.artifact }}
+          path: ${{ runner.temp }}/release/${{ steps.names.outputs.artifact }}.json
+          retention-days: 1
+          if-no-files-found: error
+      # Catalog intake (card BP04) is added here when that card lands.
+
+  distribute:
+    # Plan unit A6 (PRD D4/F7): packs and Cloud Build images into the release. Dispatch with refs by digest, e.g.
+    #   gh workflow run build-images.yml --repo <owner>/axle -f refs="<AXLE_REGISTRY>/packs/hub@sha256:… <AXLE_REGISTRY>/runner@sha256:…"
+    # Each ref must verify with keys/brightwire-release.pub where it is (Cloud Build signs with the same KMS key); its
+    # commit is the image's org.opencontainers.image.revision label, a pack's version its .version label. A copy already
+    # present and verifying is left alone, so a re-dispatch only re-merges the manifest. A failed ref fails the job
+    # after the others are done; the release job still merges the fragments that were written.
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.refs != '' && github.ref == 'refs/heads/main' &&
+      vars.AXLE_PUBLISH_ENABLED == 'true' && vars.AXLE_DIST_REGISTRY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    steps:
+      # First: google-github-actions/auth writes its credentials file into the workspace (see publish).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            schemas
+            keys
+      - id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.AXLE_WIF_PROVIDER }}
+          service_account: ${{ vars.AXLE_PUBLISHER_SA }}
+          token_format: access_token
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: 1.3.1
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.55.0
+      - run: pip install --quiet --disable-pip-version-check jsonschema==4.23.0
+      - name: distribute (verify at the source, copy by digest, sign and attest the copy)
+        env:
+          KEY: ${{ vars.AXLE_COSIGN_KEY }}
+          SOURCE_REGISTRY: ${{ vars.AXLE_REGISTRY }}
+          DIST: ${{ vars.AXLE_DIST_REGISTRY }}
+          REFS: ${{ inputs.refs }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          TOKEN: ${{ steps.auth.outputs.access_token }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # oras writes the docker config, which cosign and syft read too.
+          printf '%s' "$TOKEN" | oras login -u oauth2accesstoken --password-stdin "${SOURCE_REGISTRY%%/*}" > /dev/null
+          printf '%s' "$GH_TOKEN" | oras login -u "$GITHUB_ACTOR" --password-stdin "${DIST%%/*}" > /dev/null
+          flags=(); [ "$DRY_RUN" = true ] && flags=(--dry-run)
+          OUT="$RUNNER_TEMP/release" bash .github/scripts/distribute.sh ${flags[@]+"${flags[@]}"} "$REFS"
+      - if: always() && inputs.dry_run != true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-image-distribute
+          path: ${{ runner.temp }}/release/*.json
+          retention-days: 1
+          if-no-files-found: ignore
+
+  release:
+    # Release manifest (plan unit A6): this run's distributed images (built here or copied by the distribute job)
+    # merged onto <dist>/releases:main, pushed as <dist>/releases:<version>, signed with the KMS key, then tagged main.
+    # RELEASE_SCOPE=both also publishes the allowlisted projection as <dist>/public-releases:<version>. Tenant packs
+    # and excluded paths stay off that package.
+    # A leg that failed keeps its previous digest when that digest exists. A new image with no prior
+    # digest fails this job instead of signing a manifest that omits it. An explicit workflow_dispatch
+    # service must publish in this run. Untouched services keep their previous digest. Serialised with
+    # publish-charts.yml's release job.
+    needs: [plan, publish, distribute]
+    if: >-
+      always() && vars.AXLE_DIST_REGISTRY != '' && github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' && (needs.publish.result == 'success' || needs.publish.result == 'failure' ||
+      (inputs.dry_run != true && (needs.distribute.result == 'success' || needs.distribute.result == 'failure')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    concurrency:
+      group: axle-release-manifest
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-image-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.AXLE_WIF_PROVIDER }}
+          service_account: ${{ vars.AXLE_PUBLISHER_SA }}
+          token_format: access_token
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
+        with:
+          version: v0.22.1
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: 1.3.1
+      - run: pip install --quiet --disable-pip-version-check jsonschema==4.23.0 pyyaml==6.0.2
+      - name: release manifest
+        env:
+          KEY: ${{ vars.AXLE_COSIGN_KEY }}
+          DIST: ${{ vars.AXLE_DIST_REGISTRY }}
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SERVICES: ${{ needs.plan.outputs.matrix }}
+          REQUIRE_FRESH_SERVICE: ${{ github.event_name == 'workflow_dispatch' && inputs.service != 'all' && inputs.service || '' }}
+        run: |
+          set -euo pipefail
+          RELEASE_SCOPE=both VERSION="0.0.0-dev.$(date -u +%Y%m%d%H%M%S)" bash .github/scripts/release_publish.sh "$RUNNER_TEMP/release"
+      # Plan unit A7: the release catalog intake. The hub verifies this job's OIDC token (repository, ref,
+      # job_workflow_ref) and records one row per digest, graded workflow-main.
+      - name: release intake
+        if: vars.AXLE_RELEASES_INTAKE_URL != '' || vars.AXLE_RELEASES_INTAKE_URLS != ''
+        env:
+          AXLE_RELEASES_INTAKE_URL: ${{ vars.AXLE_RELEASES_INTAKE_URL }}
+          AXLE_RELEASES_INTAKE_URLS: ${{ vars.AXLE_RELEASES_INTAKE_URLS }}
+          AXLE_RELEASES_AUDIENCE: ${{ vars.AXLE_RELEASES_AUDIENCE }}
+        run: bash .github/scripts/release_intake.sh "$RUNNER_TEMP/release.json"
+      - name: wake testbed adoption
+        if: vars.AXLE_TESTBED_DISPATCH_REPO != ''
+        env:
+          AXLE_TESTBED_DISPATCH_REPO: ${{ vars.AXLE_TESTBED_DISPATCH_REPO }}
+          AXLE_TESTBED_DISPATCH_TOKEN: ${{ secrets.AXLE_TESTBED_DISPATCH_TOKEN }}
+        run: bash .github/scripts/release_testbed_wake.sh "$RUNNER_TEMP/release.json"

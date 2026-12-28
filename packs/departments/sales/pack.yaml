@@ -1,0 +1,207 @@
+# sales department pack (PRD 14, ADR-004; schemas/pack.schema.json). Composes on spoke-base:
+# inherits its skills, groups (office where the profile enables it) and plugins; replaces the
+# default persona with the department team. Persona templates are tenant-neutral: the tenant
+# fills TENANT_NAME, PRINCIPAL, INDUSTRY, BUSINESS_CONTEXT and PRIMARY_CHANNEL through the
+# persona request's identity field or the tenant overlay. Nothing here may name a tenant.
+apiVersion: axle.dev/v1
+kind: AgentPack
+name: sales
+# 0.1.20: hub-ticket. Every persona escalates to the spoke main agent (spoke-base 0.4.63).
+# 0.1.38: gmail-client 1.3.1 delegates formatting to shared gmail-drafting; retains draft safeguards.
+# 0.1.51: spoke-base mention-skill bake (red/yellow/green + maintainers/@hub-admin-assistant).
+# 0.1.52 (2026-11-20, SALES U1): twenty-crm 1.1.0 keeps the department entry, including delete
+#   under write mode full, beside the spoke-base neutral doctrine. Skills and tool grants unchanged.
+# 0.1.61: gmail-client 1.4.0 supports opt-in persona/allowlist-scoped gmail_send while keeping drafts default.
+# 0.1.62 (2026-12-26): compatibility.openclaw is >=2026.9.5 <2026.11.0, so the range contains the pinned
+#   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
+# 0.1.63 (2026-12-27): persona AGENTS.md routes sub-agent jobs via a Planka card dispatched by main instead of task sessions_spawn. Bakes spoke-base 0.4.118.
+version: 0.1.63
+description: 'Sales department pack: sales engineering and vertical markets personas with CRM, calendar, meeting-analysis,
+  Gmail (read-only reads, governed drafts, opt-in scoped send) and web search doctrine (serpapi and shopping search live here, not in
+  spoke-base). Composes on spoke-base.'
+extends: spoke-base
+inherit:
+  personas: none
+compatibility:
+  openclaw: '>=2026.9.5 <2026.11.0'
+  axleSpokeChart: '>=0.0.0-dev'
+  profiles:
+  - lite
+  - standard
+  - regulated
+channels:
+  supported:
+  - mattermost
+  - msteams
+  required: []
+requiredMcpServers:
+- crm
+- outlook
+- fireflies
+- serpapi
+- gmail
+modelMatrix:
+  default: litellm/default
+  lanes:
+    plan: litellm/default
+    review: litellm/gemini-2.5-pro
+plugins: []
+skills:
+- name: gmail-client
+  owner: santiago-sales
+  description: Read the tenant's Workspace mail and the mailboxes' primary calendars through the governed read-only gmail MCP tools, save drafts with gmail_create_draft / gmail_update_draft, and when hub mailSend explicitly opts this persona in, send via gmail_send from the single allowed mailbox to exact allowlisted recipients only; mailbox allowlist, search syntax, thread before message, summaries not dumps, meeting prep; no label, trash, or message delete.
+  verification: fixtures/gmail-client.eval.yaml
+  origin: "seed spoke gmail-client; REWRITE as MCP doctrine (axle Google Workspace parity plan GW08): gmail.py, send/modify and gcal.py not ported; drafts (mcp-gmail >= 0.3.0) and opt-in scoped gmail_send (mcp-gmail >= 0.5.0)"
+- name: gmail-crm-ingest
+  owner: santiago-sales
+  description: Nightly Workspace mailbox read through the governed read-only gmail MCP tools into CRM companies/people/notes (crm tools); deals as proposals, ambiguous matches as questions; dry run by default.
+  verification: fixtures/gmail-crm-ingest.eval.yaml
+  origin: rewrite of the legacy company automation for Axle (your-org-fleet docs/migration/brightwire-automations.md)
+- name: twenty-crm
+  owner: santiago-sales
+  description: Twenty CRM through the governed MCP server; read first, audited writes, tenant write mode raised
+    by the hub. This department entry keeps delete under write mode full.
+  verification: fixtures/twenty-crm.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: outlook-mcp-client
+  owner: santiago-sales
+  description: Outlook calendar and policy-gated mail through the governed MCP server.
+  verification: fixtures/outlook-mcp-client.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: fireflies-meeting-analysis
+  owner: santiago-sales
+  description: Nightly meeting-transcript analysis into CRM notes and board cards with idempotent state.
+  verification: fixtures/fireflies-meeting-analysis.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: serpapi-search
+  owner: santiago-sales
+  description: Web search through the hub-served serpapi MCP tool; ai and links modes; no keys.
+  verification: fixtures/serpapi-search.eval.yaml
+  origin: seed; KEEP (sanitized)
+- name: google-shopping
+  owner: santiago-sales
+  description: Product and price comparison through the serpapi shopping MCP tool.
+  verification: fixtures/google-shopping.eval.yaml
+  origin: seed; KEEP (sanitized)
+personas:
+- id: santiago-sales
+  name: Santiago — Sales Engineering
+  description: Scoping, SOW drafting, CRM.
+  role: specialist
+  surface: fronted
+  templates:
+    soul: defaults/personas/santiago-sales/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/santiago-sales/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/default
+  tools:
+    allow:
+    - sessions_send
+    - sessions_spawn
+    - sessions_list
+    - message
+    - memory
+    - web_fetch
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    - crm/*
+    - outlook/*
+    - fireflies/*
+    - serpapi/*
+    - planka/*
+    - planka-santiago-sales/*
+    deny:
+    - exec
+    - process
+    - browser
+    byTier: &id001
+      read: allow
+      write: allow
+      destructive: ask
+      financial: deny
+      identity: ask
+      exec: deny
+- id: marcos-markets
+  name: Marcos — Markets
+  description: Vertical domain and commercial aide.
+  role: specialist
+  surface: fronted
+  templates:
+    soul: defaults/personas/marcos-markets/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/marcos-markets/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/default
+  tools:
+    allow:
+    - sessions_send
+    - sessions_list
+    - message
+    - memory
+    - web_fetch
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    - crm/*
+    - outlook/*
+    - serpapi/*
+    - planka/*
+    - planka-marcos-markets/*
+    deny:
+    - exec
+    - process
+    - browser
+    - planka_archive_board
+    - planka_delete_card
+    byTier: *id001
+overlayDefaults:
+- defaults/agents.local.json5
+files:
+  - path: defaults/agents.local.json5
+    sha256: 8a5b3521aad93e84a75cd0b931d7963514e99c01b88fa148399a986c9b6f99f8
+  - path: defaults/personas/AGENTS.md
+    sha256: 889a3e06ff0d7ea0287e96d675a0b1a100e8db200d7310f47cc283502f6266a5
+  - path: defaults/personas/marcos-markets/IDENTITY.md
+    sha256: ce1574205cd1631d6d53c036e909508cfbaa71fe4bf0f9a158a4eefbaf0a0743
+  - path: defaults/personas/marcos-markets/SOUL.md
+    sha256: b3cd8fcec4a7951f625d0f4bb77e17a8520a533cf20e78ac3040558b3ae2374f
+  - path: defaults/personas/santiago-sales/IDENTITY.md
+    sha256: 010fadc521f3153f6f45d3604372bb990e6226d9bed9a8005c52e7144155683b
+  - path: defaults/personas/santiago-sales/SOUL.md
+    sha256: 55215860df1a573ccda68f9449b728be4b2aa639000e950faf9ff7a352b2b56f
+  - path: skills/fireflies-meeting-analysis/SKILL.md
+    sha256: 18d984dd6bd8c0a59031c466b81ca6469f135b37df812ba74679ef5c2bd2ef04
+  - path: skills/gmail-client/SKILL.md
+    sha256: cd7b7c761b4275af34df059ba4713f5903b8a2f5a44cd9a24029645999f36d08
+  - path: skills/gmail-crm-ingest/SKILL.md
+    sha256: c21893806013bb4df15acbbec144d066537952896a8cc9e13826b05d301dfac7
+  - path: skills/google-shopping/SKILL.md
+    sha256: 41f248402fb491f99f0b3d93603326a3f1be2a581dd9dd06ff6e25ec9e591e43
+  - path: skills/outlook-mcp-client/SKILL.md
+    sha256: db40b47568948f4dd79d093741c1809a5a553b480ebd045b214912f77d9c463d
+  - path: skills/serpapi-search/SKILL.md
+    sha256: b6ceb03c7511e5c7bc69ea53bac471c19c704a0e8a641b6cef3a490dfcf06dbc
+  - path: skills/twenty-crm/SKILL.md
+    sha256: a0e0aa88169c39505ea94f8e33a3f5fe10078943c24a3c61e7b1e89a16e4941a

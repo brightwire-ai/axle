@@ -1,0 +1,48 @@
+{{- if .Values.hubApplication.enabled }}
+{{- $h := .Values.hubApplication }}
+# The hub chart with values from <fleet>/<hubPath>/.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $h.name }}
+  namespace: {{ .Values.argocd.namespace }}
+  labels:
+    {{- include "axle-argocd-bootstrap.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $h.syncWave | quote }}
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: {{ .Values.hubProject.name }}
+  sources:
+    - repoURL: {{ .Values.charts.registry }}
+      chart: {{ .Values.charts.hub.name }}
+      targetRevision: {{ .Values.charts.hub.version | quote }}
+      helm:
+        releaseName: {{ .Values.charts.hub.name }}
+        ignoreMissingValueFiles: true
+        valueFiles:
+          {{- range $h.valueFiles }}
+          - $fleet/{{ $.Values.fleet.hubPath }}/{{ . }}
+          {{- end }}
+          {{- range $h.extraValueFiles }}
+          - $fleet/{{ . }}
+          {{- end }}
+    - repoURL: {{ .Values.fleet.repoURL }}
+      targetRevision: {{ .Values.fleet.targetRevision }}
+      ref: fleet
+  destination:
+    server: {{ .Values.argocd.destinationServer }}
+    namespace: {{ $h.destinationNamespace }}
+  syncPolicy:
+    automated:
+      {{- toYaml .Values.syncPolicy.automated | nindent 6 }}
+    syncOptions:
+      - ServerSideApply=true
+      - PrunePropagationPolicy=foreground
+  {{- with $h.ignoreDifferences }}
+  # GKE Autopilot mutates container resources at admission (same finding as the spokes).
+  ignoreDifferences:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}

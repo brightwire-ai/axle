@@ -1,0 +1,32 @@
+# Projects, the hub Application, the spoke and module ApplicationSets, the registry credential refresher and the
+# edge controllers (axle charts/axle-argocd-bootstrap). Wave -20 on azure: cert-manager, the edge controller and
+# the Gateway API CRDs must exist before axle-platform (wave 0) renders the Gateway and the ClusterIssuer.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: axle-argocd-bootstrap
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-20"
+spec:
+  project: default
+  # >>> axle-generated: sources
+  # <<< axle-generated: sources
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 10m
+    syncOptions:
+      - ServerSideApply=true
+      # First wave on an empty cluster: some objects need CRDs that a sibling Application installs in the same sync
+      # (Gateway API, cert-manager); skip their dry run and let the retry apply them once the CRDs exist (U17).
+      - SkipDryRunOnMissingResource=true

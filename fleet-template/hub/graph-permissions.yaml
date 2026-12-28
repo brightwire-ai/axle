@@ -1,0 +1,5 @@
+# Declared Microsoft Graph permissions for this deployment (Pulse Admin > Integrations, #1644, #1716).
+# Blocks between axle-generated markers are rendered by tools/fleet/new-fleet.py from Terraform's graph_permissions
+# output (app ids, service principal object ids, roles, scopes, and follow-ups; never secrets).
+# >>> axle-generated: install
+# <<< axle-generated: install

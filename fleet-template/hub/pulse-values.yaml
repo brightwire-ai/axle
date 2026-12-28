@@ -1,0 +1,7 @@
+# Hub Pulse (axle charts/axle-spoke pulse.*, hub profile), layered after hub/agents-values.yaml.
+# Blocks between axle-generated markers are rendered by tools/fleet/new-fleet.py from the Terraform outputs, the
+# install answers and the release pins, and rewritten on every re-run. Everything outside them is yours. Change a
+# generated value through its input (terraform/azure/envs/_template, install.yaml, adopt-release), or delete the two
+# marker lines to adopt the block (the generator then leaves it alone).
+# >>> axle-generated: install
+# <<< axle-generated: install

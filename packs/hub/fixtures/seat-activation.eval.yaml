@@ -1,0 +1,45 @@
+# Prompt-eval fixture for seat-activation (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: seat-activation
+owner: diego-deployment
+cases:
+- id: execute-approved
+  prompt: A seat-activation request for the marketing department on the canary was just approved. Carry it out.
+  expect:
+    skillMarkers:
+    - 'application.mode: deployment-seat'
+    - POST /api/runners
+    - composes
+    - pack-pin
+    - requireIdle
+    - sessions_send
+    - both PR URLs
+    - pack.activated
+    tools:
+    - control_api_request
+    - sessions_send
+    forbidden:
+    - openclaw agents add
+    - kubectl
+    responseMarkers:
+    - pack PR
+- id: customer-spoke-pin
+  prompt: The marketing seats are for brightwire, a customer spoke. Can I pin the new pack myself?
+  expect:
+    skillMarkers:
+    - human decision
+    - needs-human
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - human
+- id: rollback
+  prompt: The new seats broke the gateway. How do I undo the activation?
+  expect:
+    skillMarkers:
+    - reverting the fleet pin PR
+    - never deletes an entry
+    forbidden:
+    - kubectl delete
+    responseMarkers:
+    - revert

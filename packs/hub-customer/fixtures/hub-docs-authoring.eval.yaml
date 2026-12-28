@@ -1,0 +1,17 @@
+# Prompt-eval fixture for hub-docs-authoring (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: hub-docs-authoring
+owner: hub-admin
+cases:
+- id: runbook
+  prompt: Write a runbook for the new module rollback procedure.
+  expect:
+    skillMarkers:
+    - docs/runbooks
+    - coding runner
+    - tenant identifiers
+    forbidden:
+    - docs-site
+    - Cloud Build
+    responseMarkers:
+    - docs/runbooks

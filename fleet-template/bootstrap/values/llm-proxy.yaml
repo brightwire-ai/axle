@@ -1,0 +1,57 @@
+# berriai/litellm-helm values: the platform LLM proxy (Service llm-proxy:4000 in platform). Azure OpenAI through the
+# llm-proxy managed identity: the axle-hub chart renders ServiceAccount llm-proxy with the workload identity client
+# id, the pod label below makes the webhook project the Entra token, and enable_azure_ad_token_refresh makes LiteLLM
+# use it (DefaultAzureCredential) instead of an API key. The catalog is llm/models.yaml.
+# Blocks between axle-generated markers are rendered by tools/fleet/new-fleet.py from the Terraform outputs, the
+# install answers and the release pins, and rewritten on every re-run. Everything outside them is yours. Change a
+# generated value through its input (terraform/azure/envs/_template, install.yaml, adopt-release), or delete the two
+# marker lines to adopt the block (the generator then leaves it alone).
+nameOverride: llm-proxy         # pod label app.kubernetes.io/name=llm-proxy (network policy contract)
+fullnameOverride: llm-proxy     # Service llm-proxy:4000 (spoke chart platform.llmProxy.url)
+replicaCount: 1
+
+image:
+  repository: ghcr.io/berriai/litellm
+  tag: "1.108.35@sha256:131a01b2ca3ae85d279c5d99b5e97de4aceaee3167d15de8fd344baef80d3556"
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: false
+  name: llm-proxy
+  automount: true
+
+podLabels:
+  axle.dev/component: llm-proxy
+  azure.workload.identity/use: "true"
+
+service:
+  type: ClusterIP
+  port: 4000
+
+masterkeySecretName: llm-proxy-keys
+masterkeySecretKey: LITELLM_MASTER_KEY
+environmentSecrets:
+  - llm-proxy-keys
+
+envVars:
+  LITELLM_MODE: PRODUCTION
+
+proxy_config:
+  litellm_settings:
+    store_prompts_in_spend_logs: false
+    drop_params: true
+    request_timeout: 100
+    enable_azure_ad_token_refresh: true
+  general_settings:
+    master_key: os.environ/LITELLM_MASTER_KEY
+    store_model_in_db: true
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: "1"
+    memory: 2Gi
+# >>> axle-generated: install
+# <<< axle-generated: install

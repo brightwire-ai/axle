@@ -1,0 +1,135 @@
+---
+/** Inline SVG + CSS only. Adapt geometry to meaning; palette comes from the brand.
+ * id must be unique on the page: SVG gradients/filters are document-scoped.
+ * Derived from the homepage ArchitectureDiagram entrance, gradients and dual pulse.
+ */
+export interface DiagramNode { label: string; detail?: string; }
+export interface Props {
+  id: string;
+  title: string;
+  caption: string;
+  shape?: 'flow' | 'stack' | 'hub' | 'comparison' | 'cycle';
+  nodes: DiagramNode[];
+}
+const { id, title, caption, shape = 'flow', nodes } = Astro.props;
+if (!id || nodes.length < 2 || nodes.length > 6) throw new Error('Diagram needs a unique id and 2–6 concise nodes; split denser diagrams.');
+// Preserve ~70ms node stagger and keep the entire entrance below 1.5 seconds.
+if (shape === 'flow' && nodes.length > 4) throw new Error('Use at most four flow nodes or split the process.');
+function wrap(text: string, max: number) {
+  const lines: string[] = [];
+  for (const word of text.split(' ')) {
+    if (lines.length && (lines[lines.length - 1] + ' ' + word).length <= max) lines[lines.length - 1] += ' ' + word;
+    else lines.push(word);
+  }
+  return lines;
+}
+const draw = Math.min(1.1, 1.3 - (nodes.length - 1) * .07);
+const layouts = ['wide', 'narrow'].map((mode) => {
+  const narrow = mode === 'narrow';
+  const vertical = narrow || shape === 'stack';
+  const width = narrow ? 250 : shape === 'stack' ? 560 : 800;
+  const height = vertical ? nodes.length * 128 + 36 : shape === 'flow' ? 250 : 430;
+  const bw = narrow ? 210 : vertical ? 360 : shape === 'flow' ? 170 : 208;
+  const bh = 90;
+  const points = nodes.map((_, i) => {
+    if (vertical) return { x: width / 2, y: 68 + i * 128 };
+    if (shape === 'flow') return { x: 90 + i * 620 / (nodes.length - 1), y: height / 2 };
+    if (shape === 'comparison') return { x: i % 2 === 0 ? 220 : 580, y: 105 + Math.floor(i / 2) * 110 };
+    if (shape === 'hub' && i === 0) return { x: 400, y: 215 };
+    const n = shape === 'hub' ? nodes.length - 1 : nodes.length;
+    const a = -Math.PI / 2 + (shape === 'hub' ? i - 1 : i) * Math.PI * 2 / n;
+    return { x: 400 + Math.cos(a) * 265, y: 215 + Math.sin(a) * 150 };
+  });
+  const edges = shape === 'comparison' ? [] : nodes.slice(1).map((_, i) => [shape === 'hub' ? 0 : i, i + 1]);
+  if (shape === 'cycle') edges.push([nodes.length - 1, 0]);
+  // Clip connectors to the box boundary so the finished line does not cross labels.
+  const paths = edges.map(([a, b]) => {
+    const start = points[a], end = points[b];
+    const dx = end.x - start.x, dy = end.y - start.y;
+    const t = Math.min(dx ? bw / 2 / Math.abs(dx) : Infinity, dy ? bh / 2 / Math.abs(dy) : Infinity);
+    // A cycle's return path runs beside the vertical stack instead of through it.
+    if (vertical && shape === 'cycle' && b === 0) return `M ${start.x + bw / 2} ${start.y} H ${width - 12} V ${end.y} H ${end.x + bw / 2}`;
+    return `M ${start.x + dx * t} ${start.y + dy * t} L ${end.x - dx * t} ${end.y - dy * t}`;
+  });
+  return { mode, width, height, bw, bh, points, paths };
+});
+---
+<figure class="diagram" style={`--diagram-draw: ${draw}s;`}>
+  <div class="diagram__heading">{title}</div>
+  {layouts.map(({ mode, width, height, bw, bh, points, paths }) => (
+    <svg class={`diagram__svg diagram__svg--${mode}`} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${title}. ${caption}`} xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id={`${id}-${mode}-focal`} x2="1" y2="1">
+          <stop stop-color="var(--brand-primary-medium, var(--brand-primary))" />
+          <stop offset="1" stop-color="var(--brand-primary-dark, var(--brand-primary))" />
+        </linearGradient>
+        <linearGradient id={`${id}-${mode}-node`} x2="1" y2="1">
+          <stop stop-color="var(--brand-forest-container, var(--brand-secondary, var(--brand-primary)))" />
+          <stop offset="1" stop-color="var(--brand-forest, var(--brand-primary-dark, var(--brand-primary)))" />
+        </linearGradient>
+        <filter id={`${id}-${mode}-glow`} x="-25%" y="-50%" width="150%" height="200%">
+          <feGaussianBlur stdDeviation="2" result="blur" />
+          <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+        </filter>
+        <marker id={`${id}-${mode}-arrow`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+          <path d="M 1 1 L 9 5 L 1 9" fill="none" stroke="var(--brand-accent)" stroke-width="1.5" />
+        </marker>
+      </defs>
+      {paths.map((d) => <path class="diagram__line" d={d} pathLength="1" marker-end={shape === 'hub' ? undefined : `url(#${id}-${mode}-arrow)`} />)}
+      {points.map(({ x, y }, i) => (
+        <g class:list={['diagram__node', { 'diagram__node--focal': i === 0 }]} style={`--diagram-index: ${i};`}>
+          {i === 0 && [0, 1].map((ring) => <rect class="diagram__ring" x={x - bw / 2} y={y - bh / 2} width={bw} height={bh} rx="14" style={`transform-origin: ${x}px ${y}px; --diagram-ring-delay: ${ring * 1.6}s;`} />)}
+          <rect x={x - bw / 2} y={y - bh / 2} width={bw} height={bh} rx="12" fill={`url(#${id}-${mode}-${i === 0 ? 'focal' : 'node'})`} filter={i === 0 ? `url(#${id}-${mode}-glow)` : undefined} />
+          {(() => {
+            const label = wrap(nodes[i].label, Math.floor((bw - 24) / 8));
+            const detail = nodes[i].detail ? wrap(nodes[i].detail, Math.floor((bw - 24) / 7)) : [];
+            const top = y - (label.length * 19 + detail.length * 17 - 17) / 2;
+            return <text x={x} y={top}>
+              {label.map((line, j) => <tspan class="diagram__label" x={x} dy={j ? 19 : 0}>{line}</tspan>)}
+              {detail.map((line) => <tspan class="diagram__detail" x={x} dy="17">{line}</tspan>)}
+            </text>;
+          })()}
+        </g>
+      ))}
+    </svg>
+  ))}
+  <figcaption>{caption}</figcaption>
+</figure>
+<style>
+  .diagram {
+    --diagram-draw: 1.1s;
+    --diagram-stagger: 70ms;
+    --diagram-fade: 150ms;
+    --diagram-pulse: 3.2s;
+    --diagram-ease: cubic-bezier(.22, 1, .36, 1);
+    margin: 2rem 0; padding: 1.25rem; border: 1px solid var(--brand-border);
+    border-radius: 18px; background: var(--brand-surface, var(--brand-primary-light));
+    color: var(--brand-text, var(--brand-primary));
+  }
+  .diagram__heading { font: 600 1.1rem/1.4 var(--font-sans, sans-serif); }
+  .diagram__svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .diagram__svg--narrow { display: none; max-width: 360px; margin-inline: auto; }
+  .diagram__line { fill: none; stroke: var(--brand-accent); stroke-width: 2; stroke-dasharray: 1; stroke-dashoffset: 0; }
+  .diagram__node > rect:not(.diagram__ring) { stroke: var(--brand-accent); stroke-width: 1; }
+  .diagram__label, .diagram__detail { text-anchor: middle; fill: var(--brand-white, white); font-family: var(--font-sans, sans-serif); }
+  .diagram__label { font-size: 16px; font-weight: 600; }
+  .diagram__detail { font-size: 14px; }
+  .diagram__ring { fill: none; stroke: var(--brand-accent); stroke-width: 1; opacity: 0; transform-box: view-box; }
+  .diagram figcaption { margin-top: .75rem; font-size: .9375rem; line-height: 1.6; }
+  /* Static finished state is the default, including reduced motion. */
+  @media (prefers-reduced-motion: no-preference) {
+    .diagram__line { animation: diagram-draw var(--diagram-draw) var(--diagram-ease) backwards; }
+    .diagram__node { animation: diagram-fade var(--diagram-fade) ease-out backwards; animation-delay: calc(var(--diagram-draw) + var(--diagram-index) * var(--diagram-stagger)); }
+    .diagram__ring { animation: diagram-pulse var(--diagram-pulse) ease-out infinite; animation-delay: calc(1.5s + var(--diagram-ring-delay)); }
+  }
+  @keyframes diagram-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes diagram-fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes diagram-pulse { 0% { opacity: .35; transform: scale(1); } 70%, 100% { opacity: 0; transform: scale(1.15); } }
+  /* Switch on available component width, including beside a Learning Hub sidebar. */
+  .diagram { container-type: inline-size; }
+  @container (max-width: 780px) {
+    .diagram__svg--wide { display: none; }
+    .diagram__svg--narrow { display: block; }
+  }
+  @media (max-width: 640px) { .diagram { padding: .75rem; } }
+</style>

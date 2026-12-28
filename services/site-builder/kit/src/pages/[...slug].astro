@@ -1,0 +1,27 @@
+---
+// Any other page of the pages collection: site/pages/<slug>.mdx -> /<slug>/ (nested ids allowed).
+import { getCollection, render } from 'astro:content';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Hero from '../components/Hero.astro';
+import Section from '../components/Section.astro';
+import FeatureGrid from '../components/FeatureGrid.astro';
+import Prose from '../components/Prose.astro';
+import { pageChrome } from '../lib/chrome';
+
+export async function getStaticPaths() {
+  const pages = await getCollection('pages', ({ id, data }) => id !== 'home' && !data.draft);
+  return pages.map((page) => ({ params: { slug: page.id }, props: { page } }));
+}
+const { page } = Astro.props;
+const { Content } = await render(page);
+const d = page.data;
+const chrome = pageChrome(d.chrome);
+---
+<BaseLayout title={d.title} description={d.description} activeNav={d.navKey ?? `/${page.id}/`} showHeader={chrome.header} showFooter={chrome.footer} showDevbar={chrome.devbar}>
+  {chrome.title && d.hero && <Hero {...d.hero} />}
+  {d.features && <Section tone="light"><FeatureGrid {...d.features} /></Section>}
+  <Prose>
+    {chrome.title && !d.hero && <h1>{d.title}</h1>}
+    <Content />
+  </Prose>
+</BaseLayout>

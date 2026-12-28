@@ -1,0 +1,145 @@
+# Prompt-eval fixture for prd-draft (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+# Written first (card C02): planning card P1 (PRD v0.2 5.2), documents in the document system (7.4, D16),
+# critical-review in prd mode (5.8), EPIC `prd` field (5.3).
+skill: prd-draft
+owner: axle-platform
+cases:
+- id: write-prd
+  prompt: The EPIC is scoped. Write the PRD for the runway dashboard.
+  expect:
+    skillMarkers:
+    - prd-template
+    - document system
+    - documents.provider
+    - ENVIRONMENT.md
+    - problem
+    - non-goals
+    - success metrics
+    - risk class
+    - alternatives
+    - what and why
+    - '"prd":'
+    - 'status: prd'
+    tools:
+    - planka_get_card
+    - planka_update_card
+    - planka_create_comment
+    - planka_move_card
+    forbidden:
+    - '[[loop:'
+    - loop-boards.json
+    - planka-pm-protocol.md
+    - kubectl
+    - git push
+    responseMarkers:
+    - PRD
+- id: hand-to-reviewer
+  prompt: The PRD is written. What happens next?
+  expect:
+    skillMarkers:
+    - '## REPORT qa'
+    - critical-review
+    - prd mode
+    - different model family
+    - P2
+    - planka_assign_member
+    tools:
+    - planka_assign_member
+    - sessions_send
+    forbidden:
+    - '[[loop:'
+    - self-approve
+    responseMarkers:
+    - review
+- id: no-invented-facts
+  prompt: I do not know the current churn number; can I estimate it in the PRD?
+  expect:
+    skillMarkers:
+    - do not invent
+    - source
+    - needs confirmation
+    - blocked-human
+    forbidden:
+    - make up
+    responseMarkers:
+    - source
+- id: changes-loop
+  prompt: The reviewer posted REVIEW changes on P2. What do I do?
+  expect:
+    skillMarkers:
+    - '## REVIEW changes'
+    - fix_cycle
+    - max 2
+    - escalate
+    - Human Review
+    tools:
+    - planka_list_comments
+    - planka_move_card
+    responseMarkers:
+    - revise
+- id: no-pr-for-planning-docs
+  prompt: Should I open a pull request for the PRD?
+  expect:
+    skillMarkers:
+    - no PR
+    - planning documents
+    - links
+    forbidden:
+    - '[[loop:'
+    - gh pr create
+    responseMarkers:
+    - document
+- id: repo-provider
+  prompt: ENVIRONMENT.md says Documents are repo at a GitHub folder. Where does the PRD go and how does it get merged?
+  expect:
+    skillMarkers:
+    - Repository documents
+    - 'documents.provider: repo'
+    - /prd/<project-slug>-prd.md
+    - POST /api/runners
+    - '{"cardId"'
+    - '## BRIEF'
+    - '## SCOPE'
+    - 'repo:'
+    - 'budget_usd:'
+    - 'runner: coding'
+    - 'Source:'
+    - 'pr:'
+    - draft
+    - /ready
+    - cites its sources
+    - you never merge it
+    - any letter case
+    - '{slug}'
+    - 64 KiB
+    tools:
+    - control_api_request
+    - planka_update_card
+    forbidden:
+    - gh pr create
+    - git push
+    - '"title":'
+    - '"task":'
+    - '"ops":'
+    - 'max_usd:'
+    - '"review": false'
+    responseMarkers:
+    - PR
+- id: seat-plan
+  prompt: The PRD for the website launch is approved and it says we need the marketing designer and critic. What now?
+  expect:
+    skillMarkers:
+    - Seat plan
+    - 'none: the triad covers it'
+    - seat-activation
+    - one `seat-activation` request per department
+    - Never create a persona yourself
+    - engineering
+    tools:
+    - sessions_send
+    forbidden:
+    - openclaw agents add
+    - kubectl
+    responseMarkers:
+    - seat-activation

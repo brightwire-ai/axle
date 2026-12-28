@@ -1,0 +1,22 @@
+{{- if eq (include "module.state" .) "uninstall" }}
+# Uninstall guard (M6). The docs module owns no database or PVC: the built site is a
+# derived cache in the tenant docs bucket and the documents are tenant content.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "module.fullname" . }}-retention
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: retention
+  annotations:
+    axle.dev/retain-data-until: {{ .Values.module.retainDataUntil | quote }}
+data:
+  state: uninstall
+  retainDataUntil: {{ .Values.module.retainDataUntil | quote }}
+  moduleVersion: {{ .Chart.Version | quote }}
+  bucket: {{ .Values.docs.bucket | quote }}
+  sitePrefixes: {{ printf "%s,%s" .Values.docs.sitePrefix .Values.public.sitePrefix | quote }}
+  secretManagerPrefix: {{ printf "tenant--%s--DOCS_" (include "module.slug" .) | quote }}
+  deletion: "platform Job after retainDataUntil: delete the site/ and site-public/ prefixes (derived); documents/ stays with the tenant content. Not implemented in this release."
+{{- end }}

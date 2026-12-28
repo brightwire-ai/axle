@@ -1,0 +1,24 @@
+schemaVersion: agent-profile.v1
+tool: grok-bot
+displayName: Grok Bot (independent auditor)
+lane: independent-auditor
+branchPrefix: ""
+draftPrOnly: false
+requireSignedOffCommits: false
+commentPrefix: "maintainer:"
+boardIsolation: read-only-external
+capabilities:
+  allow:
+    - read-issues-and-prs
+    - read-docs
+    - read-hub-status
+    - post-maintainer-audit-comment
+  deny:
+    - approve-pr
+    - merge-or-enqueue-pr
+    - push-any-branch
+    - open-pr
+    - triage-or-accept-issues
+    - dispatch-coding-agent
+    - edit-labels-settings-secrets
+    - deploy-or-operate-hub

@@ -1,0 +1,27 @@
+{{- if and .Values.restore.fromObject (ne (include "module.state" .) "uninstall") }}
+# Restore (data contract): replay a backup object into the module database
+# before the migration hook. Rendered only while restore.fromObject is set.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "module.fullname" . }}-restore
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: restore
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    {{- $pk := .Values.planka }}
+    {{- $env := concat (include "module.dbEnv" . | fromYamlArray) (list
+          (dict "name" "RESTORE_OBJECT" "value" .Values.restore.fromObject)
+          (dict "name" "PLANKA_ADMIN_EMAIL" "value" ($pk.admin.email | default (printf "%s@%s" $pk.admin.username (include "module.hostname" .))))
+          (dict "name" "PLANKA_ADMIN_USERNAME" "value" $pk.admin.username)) }}
+    {{- include "module.hookPod" (dict "root" . "script" "restore.sh" "env" $env) | nindent 4 }}
+{{- end }}

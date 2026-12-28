@@ -1,0 +1,15 @@
+# Argo CD repository registration for the public LiteLLM Helm OCI registry. Anonymous pull; this object carries no
+# credential. Argo needs it to treat the repoURL in llm-proxy.yaml as Helm OCI.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: repo-ghcr-berriai
+  namespace: argocd
+  labels:
+    argocd.argoproj.io/secret-type: repository
+type: Opaque
+stringData:
+  name: ghcr-berriai
+  type: helm
+  url: ghcr.io/berriai
+  enableOCI: "true"

@@ -1,0 +1,53 @@
+{{- if and .Values.admission.enabled .Values.admission.hostAccess.enabled }}
+{{- $name := printf "%s-no-host-access" (include "axle-platform.name" .) }}
+# (f) No hostPath volumes, no privileged containers, no host namespaces.
+# GKE Autopilot already rejects these; this keeps the rule portable and visible.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+spec:
+  failurePolicy: {{ .Values.admission.failurePolicy }}
+  matchConstraints:
+    resourceRules:
+      {{- include "axle-platform.podAndWorkloadRules" . | nindent 6 }}
+  variables:
+    {{- include "axle-platform.podSpecVariables" . | nindent 4 }}
+    - name: hostPathVolumes
+      expression: >-
+        !has(variables.podSpec.volumes) ? [] :
+        variables.podSpec.volumes.filter(v, has(v.hostPath)).map(v, v.name)
+    - name: privilegedContainers
+      expression: >-
+        variables.allContainers.filter(c,
+          has(c.securityContext) && (
+            (has(c.securityContext.privileged) && c.securityContext.privileged == true) ||
+            (has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation == true)
+          )
+        ).map(c, c.name)
+    - name: hostNamespaces
+      expression: >-
+        (has(variables.podSpec.hostNetwork) && variables.podSpec.hostNetwork) ||
+        (has(variables.podSpec.hostPID) && variables.podSpec.hostPID) ||
+        (has(variables.podSpec.hostIPC) && variables.podSpec.hostIPC)
+  validations:
+    - expression: >-
+        size(variables.hostPathVolumes) == 0
+      messageExpression: >-
+        'axle: hostPath volumes are not allowed in tenant namespaces: ' + variables.hostPathVolumes.join(', ')
+      reason: Forbidden
+    - expression: >-
+        size(variables.privilegedContainers) == 0
+      messageExpression: >-
+        'axle: privileged or privilege-escalating containers are not allowed in tenant namespaces: ' +
+        variables.privilegedContainers.join(', ')
+      reason: Forbidden
+    - expression: >-
+        !variables.hostNamespaces
+      message: "axle: hostNetwork, hostPID, and hostIPC are not allowed in tenant namespaces"
+      reason: Forbidden
+---
+{{ include "axle-platform.tenantBinding" (dict "root" . "policy" $name) }}
+{{- end }}

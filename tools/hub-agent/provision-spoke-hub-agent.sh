@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Provision the Hub Agent bot on one spoke's Mattermost (PRD hub-admin-mcp-conversations v0.3 H1/H6, card HA05).
+# Idempotent. Creates the `hub-agent` user, converts it to a bot (mmctl local mode cannot create bots),
+# adds it to the primary team and to a public `hub` channel with the named persona bots, and stores a
+# bot token in Secret Manager as tenant--<slug>--MATTERMOST_HUB_AGENT_TOKEN. The token goes straight
+# from mmctl into `gcloud secrets versions add` and is never printed.
+#
+#   KUBECONFIG=~/.kube/axle-config tools/hub-agent/provision-spoke-hub-agent.sh \
+#     --slug example-tenant --team example-team --personas main-admin [--rotate] [--dry-run]
+#
+# Platform debt (HA09): this runs from the coordinator seat; it becomes a platform job.
+set -euo pipefail
+# PROJECT: the GCP project that holds the hub secrets (required).
+
+slug="" team="" team_display="" personas="" rotate=0 dry=0 project="${PROJECT:-}" channel="hub"
+standard_channels="town-square,off-topic"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --slug) slug="$2"; shift 2;;
+    --team) team="$2"; shift 2;;
+    --team-display) team_display="$2"; shift 2;;
+    --personas) personas="$2"; shift 2;;
+    --channel) channel="$2"; shift 2;;
+    --standard-channels) standard_channels="$2"; shift 2;;
+    --rotate) rotate=1; shift;;
+    --dry-run) dry=1; shift;;
+    *) echo "unknown argument: $1" >&2; exit 2;;
+  esac
+done
+[ -n "$project" ] || { echo "set PROJECT to the GCP project that holds the hub secrets" >&2; exit 2; }
+[ -n "$slug" ] && [ -n "$team" ] || { echo "--slug and --team are required" >&2; exit 2; }
+[ -n "$project" ] || { echo "PROJECT environment variable is required" >&2; exit 2; }
+[ -n "$team_display" ] || team_display="$team"
+
+ns="spoke-$slug"
+# Running pods only: completed hook-job pods (mattermost-authlink, mattermost-backup) share the name prefix.
+pod=$(kubectl -n "$ns" get pods --field-selector=status.phase=Running -o name | grep -E '^pod/mattermost-[0-9a-f]+-[0-9a-z]+$' | head -1)
+[ -n "$pod" ] || { echo "no mattermost pod in $ns" >&2; exit 1; }
+mm() { kubectl -n "$ns" exec "$pod" -c mattermost -- mmctl --local "$@"; }
+run() { if [ "$dry" = 1 ]; then echo "[dry-run] $*" | sed -E 's/(--password )[^ ]+/\1<redacted>/' >&2; else "$@"; fi; }
+secret="tenant--$slug--MATTERMOST_HUB_AGENT_TOKEN"
+
+# 1. Bot account.
+if mm bot list --all 2>/dev/null | grep -q ': hub-agent('; then
+  echo "hub-agent bot exists"
+else
+  if ! mm user search hub-agent >/dev/null 2>&1; then
+    domain=$(mm config get TeamSettings.RestrictCreationToDomains 2>/dev/null | tail -1 | tr -d '"' | cut -d, -f1)
+    [ -n "$domain" ] || domain="hub.invalid"
+    pw="$(openssl rand -hex 16)Aa1!"
+    run mm user create --username hub-agent --email "hub-agent@$domain" --password "$pw" \
+      --firstname Hub --lastname Agent --email-verified >/dev/null
+    unset pw
+  fi
+  run mm user convert hub-agent --bot >/dev/null
+  [ "$dry" = 1 ] || echo "hub-agent converted to bot"
+fi
+
+# mmctl search commands exit 0 with empty/[]/null on no match (or non-zero when the team does not
+# exist yet) and perform substring matching. Require an exact JSON `name` match so no-match and
+# prefix-only hits still trigger creation.
+mm_json_has_name() {
+  local want="$1"
+  python3 -c '
+import json, sys
+
+want = sys.argv[1]
+raw = sys.stdin.read()
+dec = json.JSONDecoder()
+pos = 0
+length = len(raw)
+while pos < length:
+    start = min((i for i in (raw.find("{", pos), raw.find("[", pos)) if i != -1), default=-1)
+    if start == -1:
+        break
+    try:
+        obj, end = dec.raw_decode(raw, start)
+    except ValueError:
+        pos = start + 1
+        continue
+    pos = end
+    items = obj if isinstance(obj, list) else [obj]
+    for item in items:
+        if isinstance(item, dict) and item.get("name") == want:
+            sys.exit(0)
+sys.exit(1)
+' "$want"
+}
+
+team_exists() {
+  local want="$1" out rc=0
+  out=$(mm team search "$want" --json 2>/dev/null) || rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  printf '%s\n' "$out" | mm_json_has_name "$want"
+}
+
+channel_exists() {
+  local target_team="$1" want="$2" out rc=0
+  out=$(mm channel search --team "$target_team" "$want" --json 2>/dev/null) || rc=$?
+  [ "$rc" -eq 0 ] || return 1
+  printf '%s\n' "$out" | mm_json_has_name "$want"
+}
+
+# 2. Team, standard channels, and bot memberships.
+if ! team_exists "$team"; then
+  run mm team create --name "$team" --display-name "$team_display" >/dev/null
+  [ "$dry" = 1 ] || echo "created team $team"
+fi
+
+member_list=("hub-agent")
+IFS=',' read -r -a list <<<"$personas"
+for p in "${list[@]}"; do [ -n "$p" ] && member_list+=("$p"); done
+run mm team users add "$team" "${member_list[@]}" >/dev/null 2>&1 || true
+
+channel_display_name() {
+  case "$1" in
+    town-square) echo "Town Square" ;;
+    off-topic) echo "Off-Topic" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+IFS=',' read -r -a std_list <<<"$standard_channels"
+for ch in "${std_list[@]}"; do
+  [ -n "$ch" ] || continue
+  if ! channel_exists "$team" "$ch"; then
+    run mm channel create --team "$team" --name "$ch" --display-name "$(channel_display_name "$ch")" >/dev/null
+    [ "$dry" = 1 ] || echo "created $team:$ch"
+  fi
+  run mm channel users add "$team:$ch" "${member_list[@]}" >/dev/null 2>&1 || true
+done
+
+if ! channel_exists "$team" "$channel"; then
+  run mm channel create --team "$team" --name "$channel" --display-name "Hub" \
+    --header "Conversations between the hub (Axle platform) and this spoke's agents. Posts by Hub Agent come from the hub." >/dev/null
+  [ "$dry" = 1 ] || echo "created $team:$channel"
+fi
+run mm channel users add "$team:$channel" "${member_list[@]}" >/dev/null 2>&1 || true
+echo "members of $team (standard channels + $channel): ${member_list[*]}"
+
+# 3. Token into Secret Manager.
+if ! gcloud secrets describe "$secret" --project "$project" >/dev/null 2>&1; then
+  run gcloud secrets create "$secret" --project "$project" --replication-policy automatic \
+    --labels "axle-tenant=$slug,axle-managed-by=hub-agent-provision" >/dev/null
+fi
+has_version=$(gcloud secrets versions list "$secret" --project "$project" --filter='state=ENABLED' --format='value(name)' 2>/dev/null | head -1 || true)
+if [ -n "$has_version" ] && [ "$rotate" = 0 ]; then
+  echo "$secret already has an enabled version (use --rotate to replace)"
+else
+  if [ "$dry" = 1 ]; then
+    echo "[dry-run] mmctl token generate hub-agent | gcloud secrets versions add $secret"
+  else
+    mm token generate hub-agent "hub-to-spoke chat turns (sidecar)" --json \
+      | python3 -c 'import sys,json; d=json.load(sys.stdin); d=d[0] if isinstance(d,list) else d; sys.stdout.write(d["token"])' \
+      | gcloud secrets versions add "$secret" --project "$project" --data-file=- >/dev/null
+    echo "stored a new version of $secret"
+  fi
+fi
+echo "done. Next: fleet secrets.extra += MATTERMOST_HUB_AGENT_TOKEN and gateway.channels.mattermost.hubAgent.enabled (runbook spoke-hub-agent)."

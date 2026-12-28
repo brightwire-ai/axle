@@ -1,0 +1,17 @@
+{{- if and .Values.database.sslCa (ne (include "module.state" .) "uninstall") }}
+# Database CA bundle (public certificates, plan unit A5): libpq reads it through PGSSLROOTCERT,
+# Node.js clients through NODE_EXTRA_CA_CERTS. Mounted at /etc/axle/db-ca/ca.crt.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "module.fullname" . }}-db-ca
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: database
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  ca.crt: |
+    {{- .Values.database.sslCa | nindent 4 }}
+{{- end }}

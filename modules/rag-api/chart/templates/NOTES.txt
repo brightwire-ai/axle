@@ -1,0 +1,14 @@
+module-rag-api {{ .Chart.Version }} for tenant {{ include "module.slug" . }} ({{ include "module.profile" . }})
+  state     : {{ include "module.state" . }}
+  api       : {{ include "module.ragUrl" . }} (bearer tenant--{{ include "module.slug" . }}--{{ .Values.ragApi.tokenKey }}; in-namespace only)
+  database  : {{ include "module.dbName" . }} as {{ include "module.dbUser" . }}@{{ .Values.database.host | default "(database.host unset)" }}
+  embedding : {{ .Values.embedding.model }} ({{ .Values.embedding.dimensions }} dims) via {{ .Values.embedding.baseUrl | default (printf "%s/v1" .Values.platform.llmProxy.url) }}
+  indexer   : {{ ternary (printf "%s gs://%s/%s" .Values.indexer.schedule .Values.indexer.bucket .Values.indexer.prefix) "disabled" .Values.indexer.enabled }}
+  backups   : gs://{{ include "module.backupBucket" . | default "(no bucket)" }}/{{ include "module.backupPrefix" . }}
+  identity  : ServiceAccount {{ include "module.serviceAccountName" . }}{{ if not .Values.serviceAccount.create }} (existing KSA; stopgap until Terraform tenant_module_names includes rag-api){{ end }}
+{{- if not (or .Values.network.database.cidrs .Values.network.cloudSql.cidrs) }}
+WARNING: network.database.cidrs (or network.cloudSql.cidrs) is empty; the spoke chart renders no database egress allow and this module cannot reach its database.
+{{- end }}
+{{- if eq (include "module.state" .) "uninstall" }}
+Data retained until {{ .Values.module.retainDataUntil }}; deletion is a platform Job (not implemented).
+{{- end }}

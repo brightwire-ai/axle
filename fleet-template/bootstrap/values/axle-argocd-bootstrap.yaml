@@ -1,0 +1,19 @@
+# Fleet values for axle charts/axle-argocd-bootstrap.
+# Blocks between axle-generated markers are rendered by tools/fleet/new-fleet.py from the Terraform outputs, the
+# install answers and the release pins, and rewritten on every re-run. Everything outside them is yours. Change a
+# generated value through its input (terraform/azure/envs/_template, install.yaml, adopt-release), or delete the two
+# marker lines to adopt the block (the generator then leaves it alone).
+# >>> axle-generated: install
+# <<< axle-generated: install
+hubApplication:
+  enabled: true
+  # After external-secrets (root wave 1): the chart's ClusterSecretStore needs the ESO CRDs.
+  syncWave: "2"
+  # Governed gateway policy sets live under policies/ (hub admin review), not hub/. Every set file a tenant names
+  # in hub/values.yaml governedGateway.tenants.<slug>.policySet must be listed here.
+  extraValueFiles:
+    - policies/tool-policies/default.yaml
+tenantProject:
+  # Argo CreateNamespace does not bypass the project whitelist; the tenant project must be allowed the Namespace
+  # kind for its own namespace to be created.
+  allowNamespaceResource: true

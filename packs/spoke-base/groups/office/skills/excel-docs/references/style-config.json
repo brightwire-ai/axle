@@ -1,0 +1,22 @@
+{
+  "fontFamily": "Calibri",
+  "fontSize": 11,
+  "headerFontSize": 11,
+  "primary": "#1F4E79",
+  "headerText": "#FFFFFF",
+  "bodyColor": "#333333",
+  "border": "#D0D0D0",
+  "freezeHeader": true,
+  "styles": {
+    "HEADER": {
+      "fill": "#1F4E79",
+      "color": "#FFFFFF",
+      "size": 11,
+      "bold": true
+    },
+    "BODY": {
+      "color": "#333333",
+      "size": 11
+    }
+  }
+}

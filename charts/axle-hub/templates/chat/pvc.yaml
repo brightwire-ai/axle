@@ -1,0 +1,21 @@
+{{- if and .Values.chat.enabled .Values.chat.storage.enabled }}
+{{- $c := .Values.chat }}
+# Local file store (attachments, exports). Binds on first consumer on GKE
+# Autopilot; Argo treats Pending as Healthy (fleet argocd override).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $c.storage.pvcName }}
+  namespace: {{ $c.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $c.secretComponent }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ $c.storage.storageClassName }}
+  resources:
+    requests:
+      storage: {{ $c.storage.size }}
+{{- end }}

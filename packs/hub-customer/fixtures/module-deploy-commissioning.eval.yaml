@@ -1,0 +1,16 @@
+# Prompt-eval fixture for module-deploy-commissioning (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: module-deploy-commissioning
+owner: main
+cases:
+- id: commission
+  prompt: The CRM module opt-in was approved for a tenant; commission it.
+  expect:
+    skillMarkers:
+    - G1
+    - verify
+    - tools/list
+    forbidden:
+    - Planka card
+    responseMarkers:
+    - G1

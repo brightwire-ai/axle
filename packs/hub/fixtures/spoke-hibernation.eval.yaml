@@ -1,0 +1,16 @@
+# Prompt-eval fixture for spoke-hibernation (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: spoke-hibernation
+owner: diego-deployment
+cases:
+- id: park
+  prompt: A tenant asked to pause their spoke for two months.
+  expect:
+    skillMarkers:
+    - 'replicas: 0'
+    - consent
+    - retain
+    forbidden:
+    - kubectl scale
+    responseMarkers:
+    - 'replicas: 0'

@@ -1,0 +1,37 @@
+# Comparison plan for the hub Firecrawl pilot against the spoke's existing web_fetch.
+# The live website-module cases live in agent-packs at
+# spoke-base/fixtures/website-module.eval.yaml (not in this repo). Run those
+# prompts twice when the hub flag is on: once with only web_fetch / web_search /
+# browser, and once allowing web_scrape, web_map, web_crawl, and web_extract.
+# Record tokens, turns, and latency. The runner is
+# services/control-api/scripts/firecrawl-eval.mjs (offline in CI; live via --replay).
+skill: website-module
+compare:
+  baseline: [web_fetch, web_search, browser]
+  candidate: [web_scrape, web_map, web_crawl, web_extract, web_crawl_status]
+  fixture: spoke-base/fixtures/website-module.eval.yaml
+  metrics: [tokens, turns, latency]
+cases:
+  - id: public-page-markdown
+    prompt: Read https://example.com/docs and summarize the main section in one paragraph.
+    expect:
+      tools: [web_scrape]
+      forbidden: [web_crawl]
+      responseMarkers: [example.com]
+      notes: Compare tokens, turns, and latency with the same prompt using only web_fetch.
+  - id: link-discovery
+    prompt: List the documentation links on https://example.com without downloading every page.
+    expect:
+      tools: [web_map]
+      notes: web_map should finish in fewer turns than repeated web_fetch calls. Record latency.
+  - id: multi-page-facts
+    prompt: From https://example.com/docs, extract the product name and the support email.
+    expect:
+      tools: [web_extract]
+      notes: Compare token count with a web_fetch plus a follow-up turn that reads the page text.
+  - id: leave-search-and-browser
+    prompt: Search for recent news, then open the first result in the browser if the page needs a click.
+    expect:
+      tools: [web_search, browser]
+      forbidden: [web_crawl]
+      notes: Firecrawl supplements web_fetch, web_search, and browser. This case should not move to web_crawl.

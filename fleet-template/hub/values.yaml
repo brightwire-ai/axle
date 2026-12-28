@@ -1,0 +1,20 @@
+# Hub values (axle charts/axle-hub).
+# Blocks between axle-generated markers are rendered by tools/fleet/new-fleet.py from the Terraform outputs, the
+# install answers and the release pins, and rewritten on every re-run. Everything outside them is yours. Change a
+# generated value through its input (terraform/azure/envs/_template, install.yaml, adopt-release), or delete the two
+# marker lines to adopt the block (the generator then leaves it alone).
+# >>> axle-generated: install
+# <<< axle-generated: install
+budgets:
+  monthlyUsd: 1000
+# Optional: expose allowlisted in-cluster hub personas in Hub Chat (docs/runbooks/hub-chat.md).
+# Requires sidecar.hubChat.enabled: true in hub/agents-values.yaml.
+# assistantQueue:
+#   doors:
+#     openwebui:
+#       hubAgents:
+#         enabled: true
+#         personas:
+#           - id: main
+#             name: Hub Main
+#             description: Hub coordinator agent

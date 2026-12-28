@@ -1,0 +1,23 @@
+{
+  "name": "@axle/site-forms",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "Axle hub-side receiver for spoke website forms: validates a JSON POST, rate-limits on the client address behind the trusted edge, and hands the submission to store and mail interfaces.",
+  "main": "dist/server.js",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "test": "node --test --test-concurrency=1 dist/test/*.test.js"
+  },
+  "dependencies": {
+    "express": "4.22.2"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.20.0",
+    "typescript": "^5.9.3"
+  }
+}

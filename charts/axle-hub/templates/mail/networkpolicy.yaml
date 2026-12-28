@@ -1,0 +1,30 @@
+{{- if and .Values.mail.enabled .Values.mail.relay.cidrs .Values.keycloak.enabled .Values.keycloak.network.enabled }}
+{{- $m := .Values.mail }}
+# Keycloak to the mail relay (password reset, invitation and required-action
+# mails). The platform baseline allows the internet on 443 only; this adds the
+# relay's address(es) on the submission port for the Keycloak pods alone.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-egress-keycloak-mail
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $m.component }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml .Values.keycloak.podLabels | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range $m.relay.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $m.relay.port }}
+          protocol: TCP
+{{- end }}

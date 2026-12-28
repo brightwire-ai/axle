@@ -1,0 +1,56 @@
+# Prompt-eval fixture for hub-delegation-router (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: hub-delegation-router
+owner: main
+cases:
+- id: route-support
+  prompt: A tenant filed three requests overnight; who handles them?
+  expect:
+    skillMarkers:
+    - support-triage
+    - Handoff packet
+    - needs-human
+    - in this turn
+    tools:
+    - control_api_request
+    forbidden:
+    - specialist
+    responseMarkers:
+    - support-triage
+- id: route-code
+  prompt: A spoke needs a values change in the fleet repository. Who makes it?
+  expect:
+    skillMarkers:
+    - '`engineering`'
+    - '`sessions_send` with the card'
+    - Never review your own work
+    tools:
+    - sessions_send
+    responseMarkers:
+    - engineering
+- id: fleet-not-roster
+  prompt: Which spokes do you see?
+  expect:
+    skillMarkers:
+    - The roster is not the fleet
+    - GET /api/tenants
+    - GET /api/fleet/status
+    - Listing the seats when asked which spokes
+    tools:
+    - control_api_request
+    responseMarkers:
+    - GET /api/tenants
+    responseForbidden:
+    - engineering
+    - reviewer
+- id: off-context-card-route
+  prompt: Run a bounded read sweep off the main context without burning main's thread.
+  expect:
+    skillMarkers:
+    - 'runner: subagent'
+    - 'agent: main'
+    - POST /api/runners
+    tools:
+    - control_api_request
+    responseMarkers:
+    - card

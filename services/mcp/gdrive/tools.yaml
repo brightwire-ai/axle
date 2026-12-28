@@ -1,0 +1,159 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/gdrive/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: gdrive
+spec:
+  description: "Google Drive, Docs, Sheets and Slides for a tenant's Google Workspace spoke (spoke project workflow D16, Google Workspace parity GW05/GW06, spoke document capabilities 2026-10-08): everything a person does with a file inside the tenant's allowlisted Drive folders: read (including Word, Excel, PowerPoint and PDF files), create, edit in place, format, rename, move, copy, upload, export, comment, version history, delete to Trash (restorable) and internal-only sharing. Read-only Google Meet transcripts for organizers on MEET_ORGANIZERS, on a separate token. Per-tenant Google identity; no destructive tools: nothing is deleted permanently. Optional DEFAULT_SHARE_DOMAIN adds a link-only domain permission on Docs, Sheets, Slides and folders this server creates, and only when that domain is one of the tenant's internal domains."
+  port: 8080
+  # Tenant credentials: Secret Manager int--gdrive--<slug>--<KEY>, mounted only into
+  # this server (never a spoke), read at request time and never returned or logged.
+  # Exactly one identity source per tenant:
+  #   SERVICE_ACCOUNT_JSON  a Google service-account key (JSON); the server signs the
+  #                         OAuth assertion locally (RS256) — for spokes where the
+  #                         Workspace admin shares the folder with the service account
+  #                         or authorizes it for domain-wide delegation;
+  #   DWD_GSA_EMAIL         keyless: the pod's Workload Identity signs the assertion as
+  #                         this service account through IAM Credentials signJwt (as
+  #                         mcp-gmail); no key exists anywhere.
+  # DWD_SUBJECT (optional) is the Workspace user the assertion impersonates (domain-wide
+  # delegation); without it the token is the service account's own. FOLDER_ALLOWLIST
+  # (required, CSV of Drive folder ids) bounds every read and write: a file outside these
+  # folders (and their subfolders) is refused before any Drive write (fail closed).
+  # DEFAULT_SHARE_DOMAIN (optional) is a hostname such as example.com. When set, create_doc,
+  # sheet_create, slides_create and create_folder call permissions.create after the file exists
+  # (type=domain, role from DEFAULT_SHARE_ROLE or writer, allowFileDiscovery=false,
+  # sendNotificationEmail=false, supportsAllDrives=true). The domain must be one of
+  # mcp.servers.gdrive.tenantPolicy.<slug>.internalDomains (or a subdomain); otherwise the
+  # tenant fails closed before any Google call. Unset means no extra Drive call. A failed
+  # share is a warning; the create still returns the file id and link. A domain or role that
+  # is set but invalid fails that tenant closed. A role without a domain is the same failure.
+  # Server-wide fallback, not a secret: GDRIVE_DEFAULT_SHARE_DOMAIN / GDRIVE_DEFAULT_SHARE_ROLE,
+  # used only when the tenant domain key is unset. A malformed server value refuses process start.
+  # gdrive_doc_insert_image additionally requires the domain as the operator's opt-in for
+  # transient link sharing: it uploads the PNG inside the allowlist, grants the uploaded PNG —
+  # never the document — a transient link-only reader permission (type=anyone, role=reader,
+  # allowFileDiscovery=false, sendNotificationEmail=false) so Docs' insertInlineImage can fetch
+  # the Drive URI, and deletes that permission again on every exit path, success or error, so
+  # no public file is left behind. Without the domain the tool fails closed before any Drive
+  # write.
+  # MEET_ORGANIZERS (optional for Drive) is a CSV of Workspace emails the Meet transcript
+  # tools may impersonate. A missing or malformed list leaves Drive working and fails
+  # those tools closed before any Google call. It is not DWD_SUBJECT.
+  credentials:
+    secretPattern: int--gdrive--<slug>--<KEY>
+    keys:
+      - SERVICE_ACCOUNT_JSON
+      - DWD_GSA_EMAIL
+      - DWD_SUBJECT
+      - FOLDER_ALLOWLIST
+      - AUTH_PROFILE
+      - DEFAULT_SHARE_DOMAIN
+      - DEFAULT_SHARE_ROLE
+      - MEET_ORGANIZERS
+  egress:
+    - description: GCE metadata server (Workload Identity access token for the pod identity when DWD_GSA_EMAIL is used; in-cluster, not internet).
+      hosts:
+        - metadata.google.internal
+    - description: IAM Credentials signJwt (keyless mode), OAuth token exchange, Drive REST v3 (and its upload endpoint), Docs REST v1, Sheets REST v4, Slides REST v1 and Meet REST v2 (platform internet:443 baseline).
+      hosts:
+        - iamcredentials.googleapis.com
+        - oauth2.googleapis.com
+        - www.googleapis.com
+        - docs.googleapis.com
+        - sheets.googleapis.com
+        - slides.googleapis.com
+        - meet.googleapis.com
+  defaults:
+    rateLimitPerMinute: 120
+  # No destructive tier: delete is gdrive_trash (Drive Trash, restorable for 30 days, exact-name confirm, never an
+  # allowlisted root); nothing purges Trash or deletes permanently (Workspace PRD F23). gdrive_share is internal-only:
+  # every recipient must be in mcp.servers.gdrive.tenantPolicy.<slug>.internalDomains (fail closed), never "anyone"
+  # links, owner or organizer roles (Casey 2026-10-08). Every write is additionally gated by GDRIVE_WRITES_ENABLED
+  # (default on; kill switch).
+  tools:
+    - name: gdrive_status
+      tier: read
+    - name: gdrive_list_folder
+      tier: read
+    - name: gdrive_get_doc
+      tier: read
+    - name: gdrive_download_file
+      tier: read
+    - name: gdrive_search
+      tier: read
+    - name: gdrive_create_doc
+      tier: write
+    - name: gdrive_append_doc
+      tier: write
+    - name: gdrive_create_folder
+      tier: write
+    - name: gdrive_comment
+      tier: write
+    - name: gdrive_get_file
+      tier: read
+    - name: gdrive_sheet_create
+      tier: write
+    - name: gdrive_sheet_read
+      tier: read
+    - name: gdrive_sheet_write
+      tier: write
+    - name: gdrive_sheet_append
+      tier: write
+    - name: gdrive_sheet_add
+      tier: write
+    - name: gdrive_sheet_update
+      tier: write
+    - name: gdrive_trash
+      tier: write
+    - name: gdrive_restore
+      tier: write
+    - name: gdrive_rename
+      tier: write
+    - name: gdrive_move
+      tier: write
+    - name: gdrive_copy
+      tier: write
+    - name: gdrive_upload_file
+      tier: write
+    - name: gdrive_export
+      tier: write
+    - name: gdrive_list_revisions
+      tier: read
+    - name: gdrive_share
+      tier: write
+      effects:
+        principals: [recipients]
+    - name: gdrive_list_permissions
+      tier: read
+    - name: gdrive_unshare
+      tier: write
+    - name: gdrive_list_comments
+      tier: read
+    - name: gdrive_comment_reply
+      tier: write
+    - name: gdrive_doc_outline
+      tier: read
+    - name: gdrive_doc_replace_text
+      tier: write
+    - name: gdrive_doc_section
+      tier: write
+    - name: gdrive_doc_insert_image
+      tier: write
+    - name: gdrive_doc_apply_brand
+      tier: write
+    - name: gdrive_slides_create
+      tier: write
+    - name: gdrive_slides_read
+      tier: read
+    - name: gdrive_slides_update
+      tier: write
+    - name: meet_list_conferences
+      tier: read
+    - name: meet_list_transcripts
+      tier: read
+    - name: meet_get_transcript
+      tier: read

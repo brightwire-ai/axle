@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "module-site values",
+  "description": "Validates the site builder watch intervals. Other keys stay open: the fleet loads spokes/<slug>/values.yaml unchanged and it carries axle-spoke keys the module chart does not define.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "site": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "build": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "How the in-cluster site builder notices a content publish. watchSeconds 0 keeps the CronJob at schedule. Any other value runs one watch Deployment per target and does not render the CronJob.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "schedule": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Cron schedule used only when watchSeconds is 0."
+            },
+            "hookOnSync": {
+              "type": "boolean"
+            },
+            "watchSeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3600,
+              "description": "Seconds between GCS generation checks of the publish marker. 0 disables the watch and keeps the CronJob. Default 30."
+            },
+            "debounceSeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 600,
+              "description": "Seconds the marker generation must stay unchanged before a build starts, so a burst of publishes is one build. Default 10."
+            },
+            "fullCheckSeconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 86400,
+              "description": "Seconds between full source checks while the watch is running (scheduled posts, a marker the workflow has not started writing). Default 900, the previous CronJob interval."
+            }
+          }
+        }
+      }
+    },
+    "cloud": {
+      "type": "object",
+      "description": "Cloud provider (plan unit A2): empty follows secrets.provider, else gcp.",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "",
+            "gcp",
+            "azure"
+          ]
+        }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "",
+            "gcp",
+            "azure"
+          ]
+        },
+        "azure": {
+          "type": "object",
+          "properties": {
+            "tenantId": {
+              "type": "string"
+            },
+            "vaultUrl": {
+              "type": "string",
+              "pattern": "^(https://[a-z0-9-]{3,24}\\.[a-z0-9.-]+/?)?$"
+            },
+            "clientId": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

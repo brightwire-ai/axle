@@ -1,0 +1,12 @@
+---
+// A quotation inside long-form MDX. Not a full-width band. QuoteBand is the band.
+// Import as @kit/components/sections/PullQuote.astro. The slot is the sentence.
+import './sections.css';
+
+const { cite } = Astro.props;
+---
+
+<figure class="ax-pull">
+  <blockquote><slot /></blockquote>
+  {cite && <figcaption>{cite}</figcaption>}
+</figure>

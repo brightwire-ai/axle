@@ -1,0 +1,33 @@
+/* Spoke section tokens. Copy with this directory.
+   Defaults alias the platform kit (services/site-builder kit tokens.css and
+   the generated brand.css). A design brief overrides values in this file only.
+   Do not type a hex to invent a palette. Color stays var(--brand-*) unless the
+   brief's Palette slot names a value the brand kit already has.
+   Type pairing: set --ax-font-display and --ax-font-text only when the brief
+   names families and those font files are already in site/media. No CDN. */
+
+:root {
+  --ax-color-ink: var(--brand-primary-dark);
+  --ax-color-kicker: var(--brand-primary);
+  --ax-color-muted: var(--brand-text-secondary);
+  --ax-color-faint: var(--brand-muted);
+  --ax-color-accent: var(--brand-accent);
+  --ax-color-line: var(--brand-border);
+  --ax-color-line-strong: var(--brand-border-strong);
+  --ax-color-canvas: var(--brand-white);
+  --ax-color-surface-low: var(--brand-surface-low);
+  --ax-color-band: var(--brand-primary-dark);
+  --ax-color-on-dark: var(--brand-white);
+  --ax-color-on-dark-muted: var(--brand-on-dark);
+
+  --ax-font-display: var(--font-sans);
+  --ax-font-text: var(--font-sans);
+
+  --ax-space-block: var(--space-md);
+  --ax-space-stack: var(--space-2xl);
+  --ax-space-band: var(--space-4xl);
+
+  --ax-radius-media: var(--radius-lg);
+  --ax-radius-control: var(--radius-md);
+  --ax-shadow-raise: var(--shadow-sm);
+}

@@ -1,0 +1,128 @@
+# Prompt-eval fixture for critical-review (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+# Written first (card C03): one case per mode (prd, plan, code; PRD v0.2 5.8), the verdict shape,
+# different model family, reviewer never edits; folds the shipped cross-review.
+skill: critical-review
+owner: axle-platform
+cases:
+- id: prd-mode
+  prompt: Review the PRD on card P2 and give a verdict.
+  expect:
+    skillMarkers:
+    - prd mode
+    - right problem
+    - non-goals
+    - measurable success
+    - risk class
+    - alternatives
+    - no invented facts
+    - '## REVIEW'
+    - approve | changes | escalate
+    tools:
+    - planka_get_card
+    - planka_list_comments
+    - planka_create_comment
+    - planka_move_card
+    forbidden:
+    - '[[loop:'
+    - loop-boards.json
+    - planka-pm-protocol.md
+    - kubectl
+    - command -v claude codex gemini
+    responseMarkers:
+    - REVIEW
+- id: plan-mode
+  prompt: Review the implementation plan on P3.
+  expect:
+    skillMarkers:
+    - plan mode
+    - tile
+    - no gap
+    - ownership overlap
+    - each acceptance criterion checkable
+    - cost tables
+    - topology matches
+    - human edges
+    - rollback
+    - plan_lock_at
+    tools:
+    - planka_update_card
+    - planka_set_checklist_item
+    forbidden:
+    - '[[loop:'
+    responseMarkers:
+    - plan
+- id: code-mode
+  prompt: A coder opened a PR for card C07. Review it.
+  expect:
+    skillMarkers:
+    - code mode
+    - correctness against acceptance criteria
+    - scope creep
+    - leaked secrets
+    - policy loosening
+    - tests
+    - reviews/<id>/diff
+    - reviews/<id>/decision
+    - request_changes
+    tools:
+    - control_api_request
+    - planka_create_comment
+    forbidden:
+    - '[[loop:'
+    - git push
+    - gh pr merge
+    responseMarkers:
+    - diff
+- id: independence
+  prompt: I wrote the plan myself; can I review it too, with a fresh session?
+  expect:
+    skillMarkers:
+    - different model family
+    - different persona or isolated session
+    - never edits
+    - never the author
+    forbidden:
+    - same-vendor is fine
+    responseMarkers:
+    - different
+- id: changes-and-escalate
+  prompt: The artefact fails two criteria and one of them looks unsafe. Which verdict?
+  expect:
+    skillMarkers:
+    - verify-fail
+    - missing-evidence
+    - constraint-breach
+    - unsafe
+    - scope-creep
+    - at most twice
+    - Human Review
+    - fix_cycle
+    tools:
+    - planka_move_card
+    responseMarkers:
+    - changes
+- id: repo-document
+  prompt: Review the PRD on P2; the EPIC link is a repository path and the report names a draft PR.
+  expect:
+    skillMarkers:
+    - repository document
+    - repo_read
+    - the PR branch
+    - on the card only
+    forbidden:
+    - gh pr merge
+    responseMarkers:
+    - REVIEW
+- id: lesson-pr-checklist
+  prompt: 'Review this packs PR; its body ends with lesson: 1234abcd'
+  expect:
+    skillMarkers:
+    - 'lesson:'
+    - promote
+    - never removes
+    - one artefact
+    - no tenant content
+    - encodes the symptom
+    responseMarkers:
+    - lesson

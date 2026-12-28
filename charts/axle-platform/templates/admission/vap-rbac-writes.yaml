@@ -1,0 +1,106 @@
+{{- if and .Values.admission.enabled .Values.admission.rbac.enabled }}
+{{- $roleName := printf "%s-no-sensitive-write-roles" (include "axle-platform.name" .) }}
+{{- $bindingName := printf "%s-rolebinding-subjects" (include "axle-platform.name" .) }}
+# (c) Write access to secrets, deployments, and externalsecrets inside a tenant
+# namespace is reserved for the sidecar. Admission cannot dereference a
+# RoleBinding's roleRef, so the rule is split in two:
+#   Role:        a Role granting write verbs on a sensitive resource must be
+#                named <sidecarRoleName>; any other Role granting them is denied.
+#   RoleBinding: a RoleBinding to <sidecarRoleName> may bind only the sidecar
+#                ServiceAccount of the same namespace; RoleBindings may reference
+#                ClusterRoles only from an allowlist (default: view).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $roleName }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+spec:
+  failurePolicy: {{ .Values.admission.failurePolicy }}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["roles"]
+  variables:
+    - name: sensitiveResources
+      expression: >-
+        {{ toJson .Values.admission.rbac.sensitiveResources }}
+    - name: writeVerbs
+      expression: >-
+        {{ toJson .Values.admission.rbac.writeVerbs }}
+    - name: rules
+      expression: >-
+        has(object.rules) ? object.rules : []
+    - name: sensitiveWriteRules
+      expression: >-
+        variables.rules.filter(r,
+          has(r.resources) && has(r.verbs) &&
+          r.resources.exists(res, res == '*' || res in variables.sensitiveResources) &&
+          r.verbs.exists(v, v in variables.writeVerbs)
+        )
+  validations:
+    - expression: >-
+        size(variables.sensitiveWriteRules) == 0 || object.metadata.name == {{ .Values.admission.rbac.sidecarRoleName | quote }}
+      messageExpression: >-
+        'axle: Role ' + object.metadata.name + ' grants write verbs on ' +
+        variables.sensitiveWriteRules.map(r, r.resources.join('/')).join(', ') +
+        '; only the Role named ' + {{ .Values.admission.rbac.sidecarRoleName | quote }} + ' may do that in a tenant namespace'
+      reason: Forbidden
+---
+{{ include "axle-platform.tenantBinding" (dict "root" . "policy" $roleName) }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $bindingName }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+spec:
+  failurePolicy: {{ .Values.admission.failurePolicy }}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["rolebindings"]
+  variables:
+    - name: allowedClusterRoles
+      expression: >-
+        {{ toJson .Values.admission.rbac.allowedClusterRoles }}
+    - name: subjects
+      expression: >-
+        has(object.subjects) ? object.subjects : []
+    - name: bindsSidecarRole
+      expression: >-
+        object.roleRef.kind == 'Role' && object.roleRef.name == {{ .Values.admission.rbac.sidecarRoleName | quote }}
+    - name: nonSidecarSubjects
+      expression: >-
+        variables.subjects.filter(s,
+          !(s.kind == 'ServiceAccount' &&
+            s.name == {{ .Values.tenant.sidecarServiceAccount | quote }} &&
+            (!has(s.namespace) || s.namespace == object.metadata.namespace))
+        ).map(s, s.kind + ':' + s.name)
+  validations:
+    - expression: >-
+        object.roleRef.kind != 'ClusterRole' || object.roleRef.name in variables.allowedClusterRoles
+      messageExpression: >-
+        'axle: RoleBinding ' + object.metadata.name + ' references ClusterRole ' + object.roleRef.name +
+        '; tenant namespaces may bind only: ' + variables.allowedClusterRoles.join(', ')
+      reason: Forbidden
+    - expression: >-
+        !variables.bindsSidecarRole || size(variables.nonSidecarSubjects) == 0
+      messageExpression: >-
+        'axle: Role ' + object.roleRef.name + ' may be bound only to ServiceAccount ' +
+        {{ .Values.tenant.sidecarServiceAccount | quote }} + ' in ' + object.metadata.namespace +
+        '; rejected subjects: ' + variables.nonSidecarSubjects.join(', ')
+      reason: Forbidden
+    - expression: >-
+        !variables.subjects.exists(s, s.kind == 'ServiceAccount' && has(s.namespace) && s.namespace != object.metadata.namespace)
+      messageExpression: >-
+        'axle: RoleBinding ' + object.metadata.name + ' grants to a ServiceAccount outside ' + object.metadata.namespace
+      reason: Forbidden
+---
+{{ include "axle-platform.tenantBinding" (dict "root" . "policy" $bindingName) }}
+{{- end }}

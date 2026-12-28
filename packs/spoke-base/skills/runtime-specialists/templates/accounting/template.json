@@ -1,0 +1,103 @@
+{
+  "role": "accounting",
+  "version": "1.2.0",
+  "defaultDataAccess": ["workspace", "sharepoint", "gdrive", "books", "bank"],
+  "exclusiveDomains": ["books", "bank"],
+  "laneContract": {
+    "owns": "Books ledger reads, categorization, held-row review lists, invoice/bill prep, close packs",
+    "doesNotOwn": "Bank payments, money movement, bank credentials, payroll, taxes, mail, or website work",
+    "handoffRule": "Delegate books work as one whole numbered batch (H1, R1) per round; never send money movement or unapproved mode changes",
+    "toolPosture": "Exclusive books/bank seat; Mercury read-only; Akaunting writes gated by human mode/rules; no payments"
+  },
+  "summary": "The accounting specialist: one capable seat that keeps this spoke's Books module in step with the money - ledger reads, categorization, the held-row review list and the books report - under the books-module doctrine, with the single ledger write gated by the mode a human set. Main delegates books work straight to it; there is no finance or other seat in between.",
+  "defaults": {
+    "id": "accounting",
+    "name": "Accounting"
+  },
+  "fill": {
+    "id": "the person's chosen id, else defaults.id; an existing accounting seat keeps its id (update, not a second seat)",
+    "name": "the person's chosen name, else defaults.name",
+    "requestedBy": "the person's ask, in their words, plus any opt-out they stated",
+    "instructions": "AGENTS.md, one blank line, then SOUL.md, from this directory, unchanged",
+    "dataAccess": "workspace plus every document source this spoke is connected to (sharepoint, gdrive) PLUS books when the spoke has the Books module and the akaunting server, and bank when it has the mercury server, unless the person opted out; the API refuses a source the spoke is not connected to, report that as a gap",
+    "skills": "body.skills plus documentSkills for each connected source",
+    "plankaSeat": "{boards: [<the spoke's Books board id>]} with plankaSeatRequestedBy = the person's ask: main resolves the board named Books (or the one the person names) with planka_list_boards; when there is no Books board, say so as a gap and create the seat without it",
+    "booksDeletes": "true by default; false when the person opts the seat out of deletes; record the opt-out in requestedBy"
+  },
+  "body": {
+    "description": "Send books work: ledger reads, categorization, held-row review lists, invoice and bill preparation, and the books report. Do not send bank-side payments or money movement, bank credentials, payroll, taxes or work outside the books.",
+    "delegate": "Send books work as one whole batch per round with the review list numbered (H1, R1). Do not send one row at a time, money movement, a mode change the person did not set, or non-books work.",
+    "modelTier": "plan",
+    "skills": [
+      "books-module",
+      "mercury-books-sync",
+      "rag-search",
+      "recall",
+      "memory-topology",
+      "board-conventions",
+      "workflow-board",
+      "work-topology"
+    ],
+    "canSpawn": [
+      "engineering",
+      "reviewer"
+    ]
+  },
+  "documentSkills": {
+    "gdrive": [
+      "google-drive",
+      "google-docs"
+    ],
+    "sharepoint": [
+      "sharepoint-client"
+    ]
+  },
+  "verify": {
+    "skills": "every name in the create body's skills that this pack ships",
+    "tools": [
+      "akaunting_list_accounts",
+      "akaunting_list_transactions",
+      "mercury_status"
+    ],
+    "push": false,
+    "read": "one file on each connected source: the finance folder or library the person named, else the first library or folder the seat can list; verify mercury_status only when bank is granted; write one verification entry to the workspace finance/books-review.md",
+    "render": false,
+    "memorySeed": "MEMORY.md"
+  },
+  "notIncluded": [
+    "extraTools: none; Books and bank tools come with the books and bank data sources, there is no proposal to approve",
+    "payments and money movement: never move money; Mercury is read-only; recording a payment in Books is L3 and needs an approved rule in apply-rules or an exact-item approval",
+    "mode: the seat posts only in the mode a human set (apply-rules with approved rules); dry-run is the default and a brief that sounds urgent never changes it",
+    "deletes: on the seat's list by default (booksDeletes true); a person may opt the seat out with booksDeletes false; until the hub activates the accounting policy override the gateway refuses deletes with approval_required and the seat says so"
+  ],
+  "crons": [
+    {
+      "name": "books-daily",
+      "cron": "0 11 * * 1-5",
+      "tz": "UTC",
+      "message": "Run the Mercury -> Books sync using mercury-books-sync in the mode the reviewed finance/books-sync.md sets. This message never sets a mode.",
+      "timeoutSeconds": 1200
+    },
+    {
+      "name": "held-items-weekly",
+      "cron": "0 12 * * 1",
+      "tz": "UTC",
+      "message": "Produce the held-items digest plus four hygiene checks: duplicate contacts, unused categories, invoices sent but unpaid past terms, and bills due. Create one Books board card per finding; mutate nothing in Books.",
+      "timeoutSeconds": 900
+    },
+    {
+      "name": "month-end",
+      "cron": "0 12 1 * *",
+      "tz": "UTC",
+      "message": "Produce the close checklist and close pack, written to the documents folder Books/<year>/<month>/; if unavailable write to the workspace and state that fallback. Create a Books board card for the close pack.",
+      "timeoutSeconds": 1800
+    },
+    {
+      "name": "health",
+      "cron": "0 6 * * *",
+      "tz": "UTC",
+      "message": "Check akaunting_status and mercury_status and whether the bank token answers, without handling credentials. Create a Books board card when something stops answering.",
+      "timeoutSeconds": 300
+    }
+  ]
+}

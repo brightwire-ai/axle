@@ -1,0 +1,9 @@
+{{- if and .Values.chat.enabled .Values.chat.backendPolicy.enabled }}
+{{- $c := .Values.chat }}
+{{- $b := $c.backendPolicy }}
+{{- with include "axle.edge.backendPolicy" (dict "root" . "name" $c.service.name "namespace" $c.namespace "service" $c.service.name "route" $c.service.name
+  "timeoutSec" $b.timeoutSec "drainingTimeoutSec" $b.drainingTimeoutSec
+  "labels" (printf "%s\naxle.dev/component: %s" (include "axle-hub.labels" .) $c.secretComponent)) }}
+{{ . }}
+{{- end }}
+{{- end }}

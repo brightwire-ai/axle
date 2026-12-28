@@ -1,0 +1,45 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/crm/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: crm
+spec:
+  description: Twenty CRM for the tenant's Twenty module (module-twenty, twenty-api:3000), generic object CRUD plus schema introspection.
+  port: 8080
+  # Tenant credentials: Secret Manager int--crm--<slug>--<KEY>, mounted only into
+  # this server (never a spoke). API_KEY is a Twenty workspace API key (Settings ->
+  # API & Webhooks) in the tenant's own Twenty; URL is an optional override of
+  # CRM_URL_TEMPLATE (the in-cluster module service).
+  credentials:
+    secretPattern: int--crm--<slug>--<KEY>
+    keys:
+      - API_KEY
+      - URL
+  egress:
+    - description: The tenant's Twenty API Service inside its spoke namespace (platformNetwork.egress.toTenantNamespaces, port 3000; module-twenty admits ingress from app.kubernetes.io/name=mcp-crm).
+      hosts: []
+  defaults:
+    rateLimitPerMinute: 120
+  # Legacy tool names kept so migrated personas and toolFilters keep working.
+  tools:
+    - name: crm_status
+      tier: read
+    - name: crm_list_objects
+      tier: read
+    - name: crm_query_records
+      tier: read
+    - name: crm_get_record
+      tier: read
+    - name: crm_create_record
+      tier: write
+    - name: crm_update_record
+      tier: write
+    - name: crm_create_note
+      tier: write
+    - name: crm_create_task
+      tier: write
+    - name: crm_delete_record
+      tier: destructive

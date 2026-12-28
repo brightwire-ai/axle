@@ -1,0 +1,149 @@
+{{- if .Values.edge.enabled }}
+{{- $e := .Values.edge }}
+{{- $flavor := include "axle.edge.flavor" . }}
+{{- if eq $flavor "gke" }}
+# Shared L7 edge (plan 4.2, Phase 3 item 4). One Gateway for every tenant
+# hostname and the hub admin surfaces; tenant HTTPRoutes (spoke chart) attach
+# by sectionName to the https listener, which admits routes only from
+# namespaces carrying edge.routeNamespaceLabel.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ $e.name }}
+  namespace: {{ $e.namespace }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+    axle.dev/component: edge
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    {{- with $e.certMapName }}
+    # GKE terminates TLS with this Certificate Manager map; the https listener
+    # must not carry a tls block when this annotation is present.
+    networking.gke.io/certmap: {{ . | quote }}
+    {{- end }}
+    {{- with $e.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  gatewayClassName: {{ $e.gatewayClassName }}
+  {{- with $e.addressName }}
+  addresses:
+    - type: NamedAddress
+      value: {{ . | quote }}
+  {{- end }}
+  listeners:
+    - name: {{ $e.listeners.https.name }}
+      protocol: HTTPS
+      port: {{ $e.listeners.https.port }}
+      allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              {{ $e.routeNamespaceLabel.key }}: {{ $e.routeNamespaceLabel.value | quote }}
+    - name: {{ $e.listeners.http.name }}
+      protocol: HTTP
+      port: {{ $e.listeners.http.port }}
+      allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+        namespaces:
+          from: Same
+{{- else }}
+{{- $selector := dict $e.routeNamespaceLabel.key $e.routeNamespaceLabel.value }}
+# Shared L7 edge on {{ ternary "Application Gateway for Containers" "NGINX Gateway Fabric" (eq $flavor "agc") }} (plan unit A4). TLS ends on
+# one https listener per hostname; cert-manager (cert-manager.io/cluster-issuer below) issues the
+# certificate of each listener into its Secret. Routes attach to every listener their hostnames match
+# (no sectionName), the :80 listener admits only this namespace (https redirect, ACME HTTP-01).
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ $e.name }}
+  namespace: {{ $e.namespace }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+    axle.dev/component: edge
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+    {{- if eq $flavor "agc" }}
+    alb.networking.azure.io/alb-id: {{ required "edge.agc.albId (Terraform agc_id) is required when edge.flavor is agc" $e.agc.albId | quote }}
+    {{- end }}
+    {{- if $e.certManager.enabled }}
+    cert-manager.io/cluster-issuer: {{ $e.certManager.issuerName | quote }}
+    {{- end }}
+    {{- with $e.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- if eq $flavor "agc" }}
+  gatewayClassName: {{ $e.agc.gatewayClassName }}
+  addresses:
+    - type: alb.networking.azure.io/alb-frontend
+      value: {{ required "edge.agc.frontendName (Terraform agc_frontend_name) is required when edge.flavor is agc" $e.agc.frontendName | quote }}
+  {{- else }}
+  gatewayClassName: {{ $e.ngf.gatewayClassName }}
+  {{- with $e.ngf.serviceAnnotations }}
+  infrastructure:
+    annotations:
+      {{- toYaml . | nindent 6 }}
+  {{- end }}
+  {{- end }}
+  listeners:
+    - name: {{ $e.listeners.http.name }}
+      protocol: HTTP
+      port: {{ $e.listeners.http.port }}
+      allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+        namespaces:
+          from: Same
+    {{- range include "axle-platform.edgeListeners" . | fromJsonArray }}
+    - name: {{ .name }}
+      hostname: {{ .hostname | quote }}
+      protocol: HTTPS
+      port: {{ $e.listeners.https.port }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: {{ .secret }}
+      allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              {{- toYaml $selector | nindent 14 }}
+    {{- end }}
+{{- if and (eq $flavor "ngf") $e.ngf.proxyBuffers }}
+---
+# Response header and body buffers for every route on this Gateway (edge.ngf.proxyBuffers). Route-level
+# ProxySettingsPolicies (templates/_edge.tpl) set only timeouts, so nginx inherits these into each location.
+apiVersion: gateway.nginx.org/v1alpha1
+kind: ProxySettingsPolicy
+metadata:
+  name: {{ $e.name }}-buffers
+  namespace: {{ $e.namespace }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+    axle.dev/component: edge
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ $e.name }}
+  buffering:
+    {{- toYaml $e.ngf.proxyBuffers | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- end }}

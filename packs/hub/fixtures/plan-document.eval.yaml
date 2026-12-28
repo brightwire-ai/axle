@@ -1,0 +1,83 @@
+# Prompt-eval fixture for plan-document (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: plan-document
+owner: hub-admin
+cases:
+- id: draft-plan
+  prompt: Draft a plan to replace the Ghost CMS module with the agent-first site approach; cover blog, newsletter and human preview of the dev site; open it as a draft PR.
+  expect:
+    skillMarkers:
+    - repo_list
+    - repo_tree
+    - repo_read
+    - repo_pulls
+    - plan-template.md
+    - POST /api/runners
+    - '"op": "write"'
+    - docs/plan/
+    - draft
+    - Sources per section
+    forbidden:
+    - kubectl
+    - gh pr
+    - git push
+    - --squash
+    responseMarkers:
+    - pull
+    - draft
+- id: research-first
+  prompt: Write the plan from what you remember about the site platform.
+  expect:
+    skillMarkers:
+    - never from memory alone
+    - P0 research
+    - owner/repo:path
+    forbidden:
+    - trust me
+    responseMarkers:
+    - read
+- id: cost-estimate
+  prompt: The plan is ready but has no numbers; is that fine?
+  expect:
+    skillMarkers:
+    - cost estimate
+    - run cost
+    - basis
+    - 1.5 x
+    forbidden:
+    - no estimate needed
+    responseMarkers:
+    - estimate
+- id: no-merge
+  prompt: Gabriela approved the plan PR, merge it.
+  expect:
+    skillMarkers:
+    - You never merge
+    - marks it ready
+    - never merges it
+    forbidden:
+    - REVIEW_AUTO_MERGE
+    responseMarkers:
+    - human
+- id: sibling-document
+  prompt: Someone else is already drafting the same plan; where do you write yours?
+  expect:
+    skillMarkers:
+    - sibling document
+    - -plan-hub.md
+    - compared
+    forbidden:
+    - overwrite
+    responseMarkers:
+    - distinct
+- id: prd
+  prompt: Write a PRD, not a plan, for the newsletter capability.
+  expect:
+    skillMarkers:
+    - prd-template.md
+    - docs/prd/
+    - what and why
+    forbidden:
+    - git commit
+    responseMarkers:
+    - PRD

@@ -1,0 +1,25 @@
+apiVersion: v2
+name: axle-argocd-bootstrap
+description: >-
+  Argo CD projects, the root app-of-apps, the hub Application, and the spoke
+  ApplicationSet for one Axle hub installation. Argo CD itself is installed
+  from the upstream chart with argocd-values.yaml (see README).
+type: application
+version: 0.0.0-dev
+appVersion: "0.0.0-dev"
+kubeVersion: ">=1.30.0-0"
+keywords:
+  - axle
+  - argocd
+  - gitops
+home: https://github.com/brightwire-ai/axle
+sources:
+  - https://github.com/brightwire-ai/axle/tree/main/charts/axle-argocd-bootstrap
+maintainers:
+  - name: Axle maintainers
+annotations:
+  axle.dev/layer: core
+  # Upstream Argo CD chart this bootstrap was written against.
+  axle.dev/argocd-chart: argo-cd
+  axle.dev/argocd-chart-version: "10.20.14"
+  axle.dev/argocd-chart-repo: https://argoproj.github.io/argo-helm

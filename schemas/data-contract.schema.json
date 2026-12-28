@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/data-contract.schema.json",
+  "title": "Axle module data contract (modules/<name>/data-contract.yaml)",
+  "description": "Every stateful resource a module owns inside the tenant boundary (PRD 14.2 M1, M4, M6): databases, volumes, buckets, secrets, with the class, the backup and restore procedure and the retention rule. Drives the PreSync backup hook, the restore drill, cost attribution and the uninstall guard.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["apiVersion", "kind", "metadata", "spec"],
+  "$defs": {
+    "resource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "name", "class", "backup", "restore", "onDisable", "onUninstall"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "kind": { "type": "string", "enum": ["database", "pvc", "bucket", "secret", "k8s-secret"] },
+        "name": { "type": "string", "description": "Resource name; {slug} is replaced by the tenant slug" },
+        "class": { "type": "string", "enum": ["tenant-data", "tenant-credential", "derived-cache", "platform-handoff"] },
+        "engine": { "type": "string", "enum": ["postgres", "mysql", "redis"] },
+        "role": { "type": "string", "description": "Database role; {slug} is replaced" },
+        "size": { "type": "string" },
+        "mountPath": { "type": "string" },
+        "keys": { "type": "array", "items": { "type": "string" } },
+        "description": { "type": "string" },
+        "backup": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["method"],
+          "properties": {
+            "method": { "type": "string", "enum": ["pg_dump", "gcs-versioning", "secret-manager-versions", "none", "copy"] },
+            "target": { "type": "string", "description": "Object path template under the tenant backup bucket" },
+            "hook": { "type": "string" },
+            "note": { "type": "string" }
+          }
+        },
+        "restore": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["method"],
+          "properties": {
+            "method": { "type": "string", "enum": ["psql", "recreate-from-backup", "secret-manager-version", "none", "copy"] },
+            "hook": { "type": "string" },
+            "note": { "type": "string" }
+          }
+        },
+        "onDisable": { "type": "string", "enum": ["retain"] },
+        "onUninstall": { "type": "string", "enum": ["retain-until-date-then-platform-job", "retain-forever", "delete-with-application"] }
+      }
+    }
+  },
+  "properties": {
+    "apiVersion": { "const": "axle.dev/v1alpha1" },
+    "kind": { "const": "DataContract" },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["module"],
+      "properties": { "module": { "type": "string" } }
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resources", "backupBucket", "retention"],
+      "properties": {
+        "resources": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/resource" } },
+        "backupBucket": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["purpose", "prefix"],
+          "properties": {
+            "purpose": { "const": "backups" },
+            "prefix": { "type": "string", "description": "Object prefix template, e.g. {slug}/modules/<name>" }
+          }
+        },
+        "retention": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["preUpgradeBackups", "uninstall"],
+          "properties": {
+            "preUpgradeBackups": { "type": "string" },
+            "uninstall": { "type": "string" }
+          }
+        },
+        "costAttribution": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "labels": { "type": "object", "additionalProperties": { "type": "string" } }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "id": "replay-private-office",
+  "suite": "cheap",
+  "kind": "replay",
+  "repo": "brightwire-ai/axle",
+  "base": "32c1715fd020126c17f157b781e33b4afb61ca5a",
+  "gold": "ab30b38637e9335fd6290d912a127c284e079a49",
+  "budget_usd": 1.5,
+  "timeout_seconds": 900,
+  "title": "Forward private Office scope only for this sidecar's active stamp",
+  "brief": "The sidecar MCP proxy forwards a private Office header whenever the caller presents one. It must forward that header only when this process holds an active hub-agent stamp for the turn, the stamp's tenant is this sidecar's slug, the audit header matches the stamp, and the request path is the SharePoint MCP route.\n\nA header that merely has the right shape, a cleared stamp, a stamp written without a turn, a different sidecar slug, a mismatched audit string, a non-hub actor, or any other MCP route must not receive the header. Clearing the stamp revokes the grant. The proxy is constructed with the sidecar slug from main.\n\nThe failing tests are already in services/sidecar/test/mcpjwt.test.js. From services/sidecar, run node --test test/mcpjwt.test.js. You may change services/sidecar/src/hubagentstamp.js, services/sidecar/src/mcpjwt.js, and services/sidecar/src/main.js. Do not weaken the new tests.",
+  "owns": [
+    "services/sidecar/src/hubagentstamp.js",
+    "services/sidecar/src/mcpjwt.js",
+    "services/sidecar/src/main.js",
+    "services/sidecar/test/mcpjwt.test.js"
+  ],
+  "source_paths": [
+    "services/sidecar/src/hubagentstamp.js",
+    "services/sidecar/src/mcpjwt.js",
+    "services/sidecar/src/main.js"
+  ],
+  "oracle_paths": ["services/sidecar/test/mcpjwt.test.js"],
+  "verify_prose": [
+    "The sidecar MCP proxy unit tests pass, and a forged private Office header is not forwarded."
+  ],
+  "grade_mode": "tests",
+  "grade": [
+    {
+      "argv": ["node", "--test", "test/mcpjwt.test.js"],
+      "cwd": "services/sidecar",
+      "timeout_seconds": 120
+    }
+  ],
+  "notes": "Replay of the sidecar half of brightwire-ai/axle#1359. Docs and the workflow file from that commit are out of scope."
+}

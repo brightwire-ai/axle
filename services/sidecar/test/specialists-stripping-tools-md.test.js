@@ -1,0 +1,1033 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { loadConfig } from '../src/config.js';
+import { createHandlers } from '../src/handlers.js';
+import { parseJson5 } from '../src/json5.js';
+import {
+  applySpecialistRegistry,
+  reconcileSpecialists,
+  renderSpecialistDetailMd,
+  renderToolsMd,
+  SPECIALISTS_FILE,
+  TOOLS_MD_MAX,
+  TOOLS_MD_ROW_MAX,
+} from '../src/specialists.js';
+
+const require = createRequire(import.meta.url);
+const policyRedirectUrl = new URL(
+  '../../../plugins/policy-engine/dist/specialist-redirect.js',
+  import.meta.url,
+);
+const policyRedirectPresent = existsSync(policyRedirectUrl);
+
+function makeRow(id, over = {}) {
+  return {
+    id,
+    status: 'active',
+    spec: {
+      id,
+      name: over.name || id.replace(/(^|-)\w/g, (m) => m.toUpperCase()),
+      description:
+        over.description ||
+        `Send ${id} requests and follow-ups. Do not send unrelated domain tasks or admin actions.`,
+      delegate: over.delegate || `Send one complete ${id} task with full context.`,
+      instructions:
+        over.instructions || `Handle ${id} tasks accurately and report results clearly.`,
+      dataAccess: over.dataAccess || ['workspace'],
+      exclusiveDomains: over.exclusiveDomains || [],
+      skills: over.skills || [],
+      canSpawn: over.canSpawn || [],
+      extraTools: over.extraTools || [],
+      modelTier: over.modelTier || 'plan',
+      ...(over.laneContract ? { laneContract: over.laneContract } : {}),
+    },
+  };
+}
+
+async function makeEnv({ mainEntry, packEntries = {}, overlayMcp = null } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'axle-sc03-'));
+  const overlayDir = join(dir, 'overlay');
+  const workspaceDir = join(dir, 'workspace');
+  const packDir = join(dir, 'pack');
+  await mkdir(overlayDir, { recursive: true });
+  await mkdir(workspaceDir, { recursive: true });
+  await mkdir(join(packDir, 'defaults'), { recursive: true });
+
+  const entries = { main: mainEntry, ...packEntries };
+  await writeFile(join(overlayDir, 'agents.local.json5'), JSON.stringify({ entries }, null, 2));
+  await writeFile(
+    join(packDir, 'defaults', 'agents.local.json5'),
+    JSON.stringify({ entries }, null, 2),
+  );
+  if (overlayMcp) {
+    await writeFile(join(overlayDir, 'mcp.local.json5'), JSON.stringify(overlayMcp, null, 2));
+  }
+  return {
+    dir,
+    overlayDir,
+    workspaceDir,
+    packDir,
+    baseConfig: {
+      agents: { ownership: 'explicit' },
+      mcp: { servers: { gmail: {}, mercury: {}, outlook: {}, planka: {} } },
+    },
+  };
+}
+
+test('loadConfig defaults stripExclusiveTools, dropClaimedBaseClients, and specialistRedirects to false', () => {
+  const baseEnv = {
+    AXLE_TENANT_SLUG: 'example',
+    AXLE_CONTROL_API_URL: 'http://control-api.platform.svc:8080',
+  };
+  const def = loadConfig(baseEnv);
+  assert.equal(def.stripExclusiveTools, false);
+  assert.equal(def.dropClaimedBaseClients, false);
+  assert.equal(def.specialistRedirects, false);
+
+  for (const falsy of ['false', '1', 'yes', 'TRUE', '']) {
+    const off = loadConfig({ ...baseEnv, AXLE_SPECIALIST_REDIRECTS: falsy });
+    assert.equal(
+      off.specialistRedirects,
+      false,
+      `AXLE_SPECIALIST_REDIRECTS=${falsy} must fail closed`,
+    );
+  }
+
+  const on = loadConfig({
+    ...baseEnv,
+    AXLE_STRIP_EXCLUSIVE_TOOLS: 'true',
+    AXLE_DROP_CLAIMED_BASE_CLIENTS: 'true',
+    AXLE_SPECIALIST_REDIRECTS: 'true',
+  });
+  assert.equal(on.stripExclusiveTools, true);
+  assert.equal(on.dropClaimedBaseClients, true);
+  assert.equal(on.specialistRedirects, true);
+});
+
+test('stripExclusiveTools defaults false and leaves main and pack personas untouched', async () => {
+  const env = await makeEnv({
+    mainEntry: {
+      name: 'Main',
+      tools: { allow: ['read', 'gmail/*', 'planka__*'], deny: ['gateway'] },
+    },
+    packEntries: {
+      engineering: {
+        name: 'Engineering',
+        tools: { allow: ['read', 'gmail/*'], deny: ['exec'] },
+      },
+    },
+  });
+  try {
+    const mail = makeRow('mail', {
+      dataAccess: ['workspace', 'gmail', 'gcal'],
+      exclusiveDomains: ['gmail'],
+    });
+    await applySpecialistRegistry({
+      rows: [mail],
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+    });
+    const agents = parseJson5(await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8'));
+    assert.ok(agents.entries.main.tools.allow.includes('gmail/*'));
+    assert.deepEqual(agents.entries.main.tools.deny, ['gateway']);
+    assert.deepEqual(agents.entries.engineering.tools.deny, ['exec']);
+  } finally {
+    await rm(env.dir, { recursive: true, force: true });
+  }
+});
+
+test('stripExclusiveTools strips main (explicit, wildcard, omitted allow), pack personas, and sibling seats, and restores cleanly on retire', async () => {
+  const cases = [
+    {
+      name: 'explicit tools.allow',
+      mainEntry: {
+        name: 'Main',
+        tools: {
+          allow: ['read', 'gmail/*', 'gmail__gmail_search', 'mercury__mercury_status', 'planka__*'],
+          deny: ['gateway'],
+        },
+      },
+      expectAllowRemoved: ['gmail/*', 'gmail__gmail_search', 'mercury__mercury_status'],
+      expectAllowKept: ['read', 'planka__*'],
+    },
+    {
+      name: 'wildcard tools.allow ["*"]',
+      mainEntry: {
+        name: 'Main',
+        tools: { allow: ['*'], deny: ['gateway'] },
+      },
+      expectAllowKept: ['*'],
+    },
+    {
+      name: 'omitted tools.allow',
+      mainEntry: {
+        name: 'Main',
+      },
+      expectAllowOmitted: true,
+    },
+  ];
+
+  for (const tc of cases) {
+    const env = await makeEnv({
+      mainEntry: tc.mainEntry,
+      packEntries: {
+        engineering: {
+          name: 'Engineering',
+          tools: { allow: ['read', 'gmail/*', 'mercury/*'], deny: ['exec'] },
+        },
+      },
+    });
+    try {
+      const mail = makeRow('mail', {
+        dataAccess: ['workspace', 'gmail', 'gcal'],
+        exclusiveDomains: ['gmail'],
+      });
+      const accounting = makeRow('accounting', {
+        dataAccess: ['workspace', 'bank'],
+        exclusiveDomains: ['bank'],
+      });
+      const website = makeRow('website', {
+        dataAccess: ['workspace'],
+      });
+      const triage = makeRow('triage', {
+        dataAccess: ['workspace'],
+        extraTools: ['gmail/gmail_search'],
+      });
+
+      await applySpecialistRegistry({
+        rows: [mail, accounting, website, triage],
+        overlayDir: env.overlayDir,
+        workspaceDir: env.workspaceDir,
+        packDir: env.packDir,
+        baseConfig: env.baseConfig,
+        mcpProxyPort: 8090,
+        knownSkills: new Set(),
+        stripExclusiveTools: true,
+      });
+
+      const agents = parseJson5(await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8'));
+      const mainTools = agents.entries.main.tools;
+      for (const pattern of [
+        'gmail__*',
+        'gmail/*',
+        'gmail-mail__*',
+        'gmail-mail/*',
+        'mercury__*',
+        'mercury/*',
+        'mercury-accounting__*',
+        'mercury-accounting/*',
+      ]) {
+        assert.ok(
+          mainTools.deny.includes(pattern),
+          `${tc.name}: main.tools.deny must include ${pattern}`,
+        );
+      }
+      if (tc.expectAllowRemoved) {
+        for (const removed of tc.expectAllowRemoved) {
+          assert.ok(
+            !mainTools.allow.includes(removed),
+            `${tc.name}: main.tools.allow must strip ${removed}`,
+          );
+        }
+      }
+      if (tc.expectAllowKept) {
+        for (const kept of tc.expectAllowKept) {
+          assert.ok(
+            mainTools.allow.includes(kept),
+            `${tc.name}: main.tools.allow must keep ${kept}`,
+          );
+        }
+      }
+      if (tc.expectAllowOmitted) {
+        assert.equal(mainTools.allow, undefined, 'must not invent main.tools.allow when omitted');
+      }
+
+      // Pack persona engineering keeps pack deny ("exec"). gmail is exclusive-write and the pack grants
+      // gmail/*, so it keeps shared read: owner client + write/delete denied, gmail/* allow kept.
+      // mercury is exclusive-all, so base + owner client are denied and the base allow is removed.
+      const engTools = agents.entries.engineering.tools;
+      assert.ok(engTools.deny.includes('exec'), 'pack-authored deny preserved');
+      assert.ok(!engTools.deny.includes('gmail__*'), 'pack read grant on exclusive-write is kept');
+      assert.ok(engTools.deny.includes('gmail-mail__*'));
+      assert.ok(engTools.deny.includes('gmail__gmail_create_draft'));
+      assert.ok(engTools.deny.includes('gmail__gmail_update_draft'));
+      assert.ok(engTools.deny.includes('gmail__gmail_delete_draft'));
+      assert.ok(!engTools.deny.includes('gmail__gmail_search'));
+      assert.ok(engTools.allow.includes('gmail/*'));
+      assert.ok(engTools.deny.includes('mercury__*'));
+      assert.ok(engTools.deny.includes('mercury-accounting__*'));
+      assert.ok(!engTools.allow.includes('mercury/*'));
+
+      // Sibling seat without read grants (website) gets both base + owner denies
+      assert.ok(agents.entries.website.tools.deny.includes('gmail__*'));
+      assert.ok(agents.entries.website.tools.deny.includes('gmail-mail__*'));
+      assert.ok(agents.entries.website.tools.deny.includes('mercury__*'));
+      assert.ok(agents.entries.website.tools.deny.includes('mercury-accounting__*'));
+
+      // Sibling seat WITH approved read-only extraTools on exclusive-write (triage) keeps gmail/gmail_search,
+      // while owner client + write/delete tools are denied and exclusive-all (mercury) is fully denied.
+      assert.ok(agents.entries.triage.tools.allow.includes('gmail/gmail_search'));
+      assert.ok(!agents.entries.triage.tools.deny.includes('gmail__*'));
+      assert.ok(agents.entries.triage.tools.deny.includes('gmail-mail__*'));
+      assert.ok(agents.entries.triage.tools.deny.includes('gmail__gmail_create_draft'));
+      assert.ok(agents.entries.triage.tools.deny.includes('gmail__gmail_delete_draft'));
+      assert.ok(agents.entries.triage.tools.deny.includes('mercury__*'));
+
+      // Owners themselves are NOT denied their own domain
+      assert.ok(!agents.entries.mail.tools.deny.includes('gmail-mail__*'));
+      assert.ok(agents.entries.mail.tools.deny.includes('mercury-accounting__*'));
+      assert.ok(!agents.entries.accounting.tools.deny.includes('mercury-accounting__*'));
+      assert.ok(agents.entries.accounting.tools.deny.includes('gmail-mail__*'));
+
+      // specialists.local.json5 tracks managedDenies
+      const idx = parseJson5(await readFile(join(env.overlayDir, SPECIALISTS_FILE), 'utf8'));
+      assert.ok(Array.isArray(idx.managedDenies?.main) && idx.managedDenies.main.length > 0);
+      assert.ok(
+        Array.isArray(idx.managedDenies?.engineering) && idx.managedDenies.engineering.length > 0,
+      );
+
+      // Retiring mail & accounting removes ONLY sidecar-managed denies, preserves pack denies, and restores allow
+      await applySpecialistRegistry({
+        rows: [
+          { ...mail, status: 'retired' },
+          { ...accounting, status: 'retired' },
+          website,
+          triage,
+        ],
+        overlayDir: env.overlayDir,
+        workspaceDir: env.workspaceDir,
+        packDir: env.packDir,
+        baseConfig: env.baseConfig,
+        mcpProxyPort: 8090,
+        knownSkills: new Set(),
+        stripExclusiveTools: true,
+      });
+      const restored = parseJson5(
+        await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8'),
+      );
+      if (tc.expectAllowOmitted) {
+        assert.equal(restored.entries.main.tools, undefined);
+      } else {
+        assert.deepEqual(restored.entries.main.tools.deny, ['gateway']);
+        if (tc.expectAllowRemoved) {
+          for (const item of tc.expectAllowRemoved) {
+            assert.ok(
+              restored.entries.main.tools.allow.includes(item),
+              `${tc.name}: retire must restore ${item}`,
+            );
+          }
+        }
+      }
+      assert.deepEqual(restored.entries.engineering.tools.deny, ['exec']);
+      assert.ok(restored.entries.engineering.tools.allow.includes('gmail/*'));
+      assert.ok(restored.entries.engineering.tools.allow.includes('mercury/*'));
+    } finally {
+      await rm(env.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('dropClaimedBaseClients removes exclusive-all base MCP client only when flag is true', async () => {
+  const env = await makeEnv({
+    mainEntry: { name: 'Main' },
+    overlayMcp: {
+      mercury: { url: 'http://127.0.0.1:8090/mcp/mercury', transport: 'streamable-http' },
+      gmail: { url: 'http://127.0.0.1:8090/mcp/gmail', transport: 'streamable-http' },
+    },
+  });
+  try {
+    const accounting = makeRow('accounting', {
+      dataAccess: ['workspace', 'bank'],
+      exclusiveDomains: ['bank'],
+    });
+    const mail = makeRow('mail', {
+      dataAccess: ['workspace', 'gmail'],
+      exclusiveDomains: ['gmail'],
+    });
+
+    // Default off keeps base mercury client
+    await applySpecialistRegistry({
+      rows: [accounting, mail],
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+      stripExclusiveTools: true,
+      dropClaimedBaseClients: false,
+    });
+    const kept = parseJson5(await readFile(join(env.overlayDir, 'mcp.local.json5'), 'utf8'));
+    assert.ok(kept.mercury, 'base mercury stays when dropClaimedBaseClients is false');
+    assert.ok(kept.gmail, 'base gmail stays');
+
+    // Enabled drops exclusive-all base mercury while preserving exclusive-write base gmail
+    const droppedRes = await applySpecialistRegistry({
+      rows: [accounting, mail],
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+      stripExclusiveTools: true,
+      dropClaimedBaseClients: true,
+    });
+    assert.equal(droppedRes.needsRestart, true);
+    const after = parseJson5(await readFile(join(env.overlayDir, 'mcp.local.json5'), 'utf8'));
+    assert.equal(after.mercury, undefined, 'exclusive-all base client removed');
+    assert.ok(after['mercury-accounting'], 'owner per-seat client preserved');
+    assert.ok(after.gmail, 'exclusive-write base client preserved for shared read crons');
+  } finally {
+    await rm(env.dir, { recursive: true, force: true });
+  }
+});
+
+test('renderToolsMd fits 12 seats within 1,500 chars and <= 95 chars/row, writes TOOLS.md and specialists/<id>.md', async () => {
+  const rows = Array.from({ length: 12 }, (_, i) =>
+    makeRow(`specialist-${i + 1}`, {
+      description: `Send domain ${i + 1} research, triage, drafting, and reporting work with complete context. Do not send publishing, credential changes, or unrelated departments.`,
+      dataAccess: ['workspace', i % 2 === 0 ? 'gmail' : 'crm'],
+      laneContract:
+        i === 0
+          ? {
+              owns: 'Email triage, calendar availability, and unsent reply drafts.',
+              doesNotOwn: 'Sending mail, Drive edits, or CRM mutations.',
+              handoffRule: 'Pass thread context and constraints in one message.',
+              toolPosture: 'gmail + gcal read/draft only.',
+            }
+          : undefined,
+    }),
+  );
+
+  const toolsMd = renderToolsMd(rows);
+  assert.ok(
+    toolsMd.length <= TOOLS_MD_MAX,
+    `12-seat TOOLS.md (${toolsMd.length} chars) must be <= ${TOOLS_MD_MAX}`,
+  );
+  assert.match(toolsMd, /Never say you lack a tool/i);
+  assert.match(toolsMd, /\| Seat \| Owns \| Do not send \|/);
+  const tableRows = toolsMd.split('\n').filter((line) => line.startsWith('| `'));
+  assert.equal(tableRows.length, 12, 'all 12 seats must appear with zero silent truncation');
+  for (const line of tableRows) {
+    assert.ok(
+      line.length <= TOOLS_MD_ROW_MAX,
+      `row length ${line.length} exceeds ${TOOLS_MD_ROW_MAX}: ${line}`,
+    );
+  }
+  assert.match(tableRows[0], /Email triage/);
+
+  const detail = renderSpecialistDetailMd(rows[0]);
+  assert.match(detail, /^# specialist-1/m);
+  assert.match(detail, /Email triage, calendar availability/);
+
+  const env = await makeEnv({ mainEntry: { name: 'Main' } });
+  try {
+    await applySpecialistRegistry({
+      rows,
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+    });
+    assert.equal(await readFile(join(env.workspaceDir, 'main', 'TOOLS.md'), 'utf8'), toolsMd);
+    assert.equal(await readFile(join(env.workspaceDir, 'TOOLS.md'), 'utf8'), toolsMd);
+    assert.equal(
+      await readFile(join(env.workspaceDir, 'main', 'specialists', 'specialist-1.md'), 'utf8'),
+      detail,
+    );
+
+    // Retiring specialist-1 deletes its detail file cleanly
+    await applySpecialistRegistry({
+      rows: [{ ...rows[0], status: 'retired' }, ...rows.slice(1)],
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+    });
+    await assert.rejects(() =>
+      access(join(env.workspaceDir, 'main', 'specialists', 'specialist-1.md')),
+    );
+  } finally {
+    await rm(env.dir, { recursive: true, force: true });
+  }
+});
+
+test('boot convergence: refreshPersonaFiles (AGENTS.md) + refreshPersonaPolicy preserves TOOLS.md and re-applies stripped denies', async () => {
+  const packAgents = {
+    entries: {
+      main: {
+        name: 'Main',
+        tools: { allow: ['read', 'outlook/*', 'planka__*'], deny: ['gateway'] },
+      },
+      engineering: {
+        name: 'Engineering',
+        tools: { allow: ['read', 'outlook/*'], deny: ['exec'] },
+      },
+    },
+  };
+  const env = await makeEnv({
+    mainEntry: packAgents.entries.main,
+    packEntries: { engineering: packAgents.entries.engineering },
+  });
+  try {
+    const outlook = makeRow('outlook', {
+      dataAccess: ['workspace', 'outlook'],
+      exclusiveDomains: ['outlook'],
+    });
+
+    // Boot 1: sidecar projects TOOLS.md and strips outlook from main & engineering
+    await applySpecialistRegistry({
+      rows: [outlook],
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+      stripExclusiveTools: true,
+    });
+    const toolsBeforeReboot = await readFile(join(env.workspaceDir, 'main', 'TOOLS.md'), 'utf8');
+    assert.match(toolsBeforeReboot, /\| `outlook` \|/);
+
+    // Simulate compose-config reboot:
+    // 1) pack.refreshPersonaFiles: ["AGENTS.md"] overwrites workspace/main/AGENTS.md only (never TOOLS.md)
+    await writeFile(join(env.workspaceDir, 'main', 'AGENTS.md'), '# Main pack refreshed\n');
+    // 2) pack.refreshPersonaPolicy: true resets main & engineering tools from pack defaults
+    const currentAgents = parseJson5(
+      await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8'),
+    );
+    currentAgents.entries.main.tools = structuredClone(packAgents.entries.main.tools);
+    currentAgents.entries.engineering.tools = structuredClone(packAgents.entries.engineering.tools);
+    await writeFile(
+      join(env.overlayDir, 'agents.local.json5'),
+      JSON.stringify(currentAgents, null, 2),
+    );
+
+    // Boot 2: native sidecar initContainer runs reconcileSpecialists() BEFORE gateway starts
+    await applySpecialistRegistry({
+      rows: [outlook],
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+      stripExclusiveTools: true,
+    });
+
+    assert.equal(
+      await readFile(join(env.workspaceDir, 'main', 'TOOLS.md'), 'utf8'),
+      toolsBeforeReboot,
+      'TOOLS.md survives refreshPersonaFiles',
+    );
+    assert.equal(
+      await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8'),
+      '# Main pack refreshed\n',
+    );
+    const afterBoot = parseJson5(
+      await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8'),
+    );
+    assert.ok(afterBoot.entries.main.tools.deny.includes('outlook__*'));
+    assert.ok(afterBoot.entries.main.tools.deny.includes('outlook-outlook__*'));
+    assert.ok(!afterBoot.entries.main.tools.allow.includes('outlook/*'));
+    assert.ok(afterBoot.entries.engineering.tools.deny.includes('exec'));
+    // engineering's pack grants outlook/* (exclusive-write): shared read stays, writes/denied tools do not.
+    assert.ok(!afterBoot.entries.engineering.tools.deny.includes('outlook__*'));
+    assert.ok(afterBoot.entries.engineering.tools.deny.includes('outlook-outlook__*'));
+    assert.ok(afterBoot.entries.engineering.tools.deny.includes('outlook__outlook_send_mail'));
+    assert.ok(afterBoot.entries.engineering.tools.deny.includes('outlook__outlook_create_draft'));
+    assert.ok(afterBoot.entries.engineering.tools.allow.includes('outlook/*'));
+  } finally {
+    await rm(env.dir, { recursive: true, force: true });
+  }
+});
+
+test('SC04: specialists.local.json5 persists single-source routing metadata and active claims', async () => {
+  const env = await makeEnv({
+    mainEntry: { tools: { allow: ['*'] } },
+  });
+  try {
+    const outlook = makeRow('outlook', {
+      name: 'Mail & Calendar',
+      dataAccess: ['outlook'],
+      exclusiveDomains: ['outlook'],
+      laneContract: {
+        owns: 'Email triage, drafts, and calendar lookups',
+        doesNotOwn: 'CRM pipeline writes',
+        handoffRule: 'Include sender and timeframe',
+        toolPosture: 'read + draft only',
+      },
+    });
+    await applySpecialistRegistry({
+      rows: [outlook],
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+      stripExclusiveTools: true,
+    });
+    const idx = parseJson5(await readFile(join(env.overlayDir, 'specialists.local.json5'), 'utf8'));
+    assert.equal(idx.specialists.outlook.owns, 'Email triage, drafts, and calendar lookups');
+    assert.equal(idx.specialists.outlook.doesNotOwn, 'CRM pipeline writes');
+    assert.equal(idx.specialists.outlook.handoffRule, 'Include sender and timeframe');
+    assert.deepEqual(idx.specialists.outlook.exclusiveDomains, ['outlook']);
+    assert.equal(idx.claims.length, 1);
+    assert.equal(idx.claims[0].ownerId, 'outlook');
+    assert.equal(idx.claims[0].server, 'outlook');
+    assert.equal(idx.claims[0].exclusivity, 'exclusive-write');
+    assert.ok(idx.claims[0].writeTools.includes('outlook_create_draft'));
+    assert.ok(idx.claims[0].deniedTools.includes('outlook_send_mail'));
+
+    // Retiring clears claims cleanly
+    await applySpecialistRegistry({
+      rows: [{ ...outlook, status: 'retired' }],
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+      stripExclusiveTools: true,
+    });
+    const afterRetire = parseJson5(
+      await readFile(join(env.overlayDir, 'specialists.local.json5'), 'utf8'),
+    );
+    assert.equal(afterRetire.claims, undefined);
+  } finally {
+    await rm(env.dir, { recursive: true, force: true });
+  }
+});
+
+test('pack personas keep only granted reads on exclusive-write claims (santiago-sales regression, SC10)', async () => {
+  const env = await makeEnv({
+    mainEntry: { name: 'Main', tools: { allow: ['read', 'gmail__gmail_search'] } },
+    packEntries: {
+      'santiago-sales': { name: 'Sales', tools: { allow: ['read', 'gmail__*', 'crm__*'] } },
+      'reader-only': { name: 'Reader', tools: { allow: ['read', 'gmail__gmail_get_thread'] } },
+      'no-mail': { name: 'No mail', tools: { allow: ['read'] } },
+      'owner-scoped': { name: 'Owner scoped', tools: { allow: ['read', 'gmail-gmail__*'] } },
+    },
+  });
+  try {
+    const gmail = makeRow('gmail', {
+      dataAccess: ['workspace', 'gmail', 'gcal'],
+      exclusiveDomains: ['gmail'],
+    });
+    const opts = {
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+      stripExclusiveTools: true,
+    };
+    await applySpecialistRegistry({ rows: [gmail], ...opts });
+    // A second reconcile must not lose the read grant (prior allow entries are tracked as removed).
+    await applySpecialistRegistry({ rows: [gmail], ...opts });
+    const agents = parseJson5(await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8'));
+    const sales = agents.entries['santiago-sales'].tools;
+    assert.ok(sales.allow.includes('gmail__*'), 'santiago-sales keeps gmail__* allow');
+    assert.ok(!sales.deny.includes('gmail__*'));
+    for (const t of [
+      'gmail__gmail_create_draft',
+      'gmail__gmail_update_draft',
+      'gmail__gmail_delete_draft',
+      'gmail-gmail__*',
+    ]) {
+      assert.ok(sales.deny.includes(t), `santiago-sales denies ${t}`);
+    }
+    const reader = agents.entries['reader-only'].tools;
+    assert.ok(reader.allow.includes('gmail__gmail_get_thread'));
+    assert.ok(!reader.deny.includes('gmail__*'));
+    assert.ok(
+      agents.entries['no-mail'].tools.deny.includes('gmail__*'),
+      'no grant, no shared read',
+    );
+    assert.ok(
+      agents.entries['owner-scoped'].tools.deny.includes('gmail__*'),
+      'owner client is not a read grant',
+    );
+    // main is still fully stripped (it delegates to the seat).
+    assert.ok(agents.entries.main.tools.deny.includes('gmail__*'));
+    assert.ok(!agents.entries.main.tools.allow.includes('gmail__gmail_search'));
+  } finally {
+    await rm(env.dir, { recursive: true, force: true });
+  }
+});
+
+test('SC05 gated write visibility: fail-closed when specialistRedirects is false, visible for redirect only when true', async () => {
+  const env = await makeEnv({
+    mainEntry: { name: 'Main', tools: { allow: ['read', 'gmail__gmail_search'] } },
+    packEntries: {
+      sales: { name: 'Sales', tools: { allow: ['read', 'gmail__*', 'crm__*'], deny: ['exec'] } },
+      'explicit-writer': {
+        name: 'Explicit Writer',
+        tools: { allow: ['read', 'gmail__gmail_search', 'gmail__gmail_create_draft'] },
+      },
+      'reader-only': {
+        name: 'Reader Only',
+        tools: { allow: ['read', 'gmail__gmail_get_thread'] },
+      },
+      'pack-denied-writer': {
+        name: 'Pack Denied Writer',
+        tools: { allow: ['read', 'gmail__*'], deny: ['gmail__gmail_create_draft'] },
+      },
+      'no-mail': { name: 'No Mail', tools: { allow: ['read'] } },
+    },
+  });
+  try {
+    const mail = makeRow('mail', {
+      dataAccess: ['workspace', 'gmail', 'gcal'],
+      exclusiveDomains: ['gmail'],
+    });
+    const accounting = makeRow('accounting', {
+      dataAccess: ['workspace', 'bank'],
+      exclusiveDomains: ['bank'],
+    });
+    const triage = makeRow('triage', {
+      dataAccess: ['workspace'],
+      extraTools: ['gmail/gmail_search'],
+    });
+    const website = makeRow('website', {
+      dataAccess: ['workspace'],
+    });
+    const rows = [mail, accounting, triage, website];
+    const baseOpts = {
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+      stripExclusiveTools: true,
+    };
+
+    // 1. Default (specialistRedirects omitted/false): MUST fail closed and deny all claimed write tools.
+    await applySpecialistRegistry({ rows, ...baseOpts });
+    let agents = parseJson5(await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8'));
+    for (const t of [
+      'gmail__gmail_create_draft',
+      'gmail/gmail_create_draft',
+      'gmail__gmail_update_draft',
+      'gmail/gmail_update_draft',
+      'gmail__gmail_delete_draft',
+      'gmail/gmail_delete_draft',
+      'gmail-mail__*',
+      'gmail-mail/*',
+      'mercury__*',
+    ]) {
+      assert.ok(
+        agents.entries.sales.tools.deny.includes(t),
+        `redirects off must deny ${t} on sales`,
+      );
+      assert.ok(
+        agents.entries.triage.tools.deny.includes(t),
+        `redirects off must deny ${t} on triage`,
+      );
+    }
+    assert.ok(
+      !agents.entries['explicit-writer'].tools.allow.includes('gmail__gmail_create_draft'),
+      'redirects off strips explicit write allow',
+    );
+    assert.ok(
+      agents.entries['explicit-writer'].tools.deny.includes('gmail__gmail_create_draft'),
+      'redirects off denies explicit write tool',
+    );
+
+    // 2. Opt-in (stripExclusiveTools=true AND specialistRedirects=true): entitled non-owners see claimed
+    //    write tools so policy-engine before_tool_call can return the specialist redirect.
+    await applySpecialistRegistry({ rows, ...baseOpts, specialistRedirects: true });
+    agents = parseJson5(await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8'));
+    const sales = agents.entries.sales.tools;
+    assert.ok(sales.allow.includes('gmail__*'), 'wildcard allow stays');
+    assert.ok(sales.deny.includes('exec'), 'pack-authored deny preserved');
+    for (const t of [
+      'gmail__gmail_create_draft',
+      'gmail/gmail_create_draft',
+      'gmail__gmail_update_draft',
+      'gmail/gmail_update_draft',
+    ]) {
+      assert.ok(!sales.deny.includes(t), `redirects on exposes write tool for redirect: ${t}`);
+      assert.ok(
+        !agents.entries.triage.tools.deny.includes(t),
+        `redirects on exposes write tool for sibling redirect: ${t}`,
+      );
+    }
+    for (const t of [
+      'gmail__gmail_delete_draft',
+      'gmail/gmail_delete_draft',
+      'gmail-mail__*',
+      'gmail-mail/*',
+      'mercury__*',
+      'mercury-accounting__*',
+    ]) {
+      assert.ok(sales.deny.includes(t), `still denied with redirects on: ${t}`);
+      assert.ok(agents.entries.triage.tools.deny.includes(t), `sibling still denies: ${t}`);
+    }
+    assert.ok(
+      !agents.entries.triage.tools.allow.includes('gmail/gmail_create_draft'),
+      'single read grant on sibling does not add write tool to allow',
+    );
+    assert.ok(
+      agents.entries['explicit-writer'].tools.allow.includes('gmail__gmail_create_draft'),
+      'redirects on restores explicit write allow for redirect',
+    );
+    assert.ok(!agents.entries['explicit-writer'].tools.deny.includes('gmail__gmail_create_draft'));
+    assert.ok(
+      !agents.entries['reader-only'].tools.allow.includes('gmail__gmail_create_draft'),
+      'single read grant on pack persona does not gain write allow',
+    );
+    assert.ok(
+      agents.entries['pack-denied-writer'].tools.deny.includes('gmail__gmail_create_draft'),
+      'pack-authored write deny is never removed by specialistRedirects',
+    );
+    assert.ok(agents.entries['no-mail'].tools.deny.includes('gmail__*'));
+    assert.ok(agents.entries.website.tools.deny.includes('gmail__*'));
+    assert.ok(agents.entries.main.tools.deny.includes('gmail__*'));
+
+    // 3. Toggle back off (true -> false): claimed write tools MUST return to tools.deny (fail-closed).
+    await applySpecialistRegistry({ rows, ...baseOpts, specialistRedirects: false });
+    agents = parseJson5(await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8'));
+    for (const t of [
+      'gmail__gmail_create_draft',
+      'gmail/gmail_create_draft',
+      'gmail__gmail_update_draft',
+      'gmail/gmail_update_draft',
+    ]) {
+      assert.ok(agents.entries.sales.tools.deny.includes(t), `toggle off re-denies ${t} on sales`);
+      assert.ok(
+        agents.entries.triage.tools.deny.includes(t),
+        `toggle off re-denies ${t} on triage`,
+      );
+    }
+    assert.ok(!agents.entries['explicit-writer'].tools.allow.includes('gmail__gmail_create_draft'));
+    assert.ok(agents.entries['explicit-writer'].tools.deny.includes('gmail__gmail_create_draft'));
+  } finally {
+    await rm(env.dir, { recursive: true, force: true });
+  }
+});
+
+test('SC05 cross-package: policy-engine redirects exposed non-owner write tools from sidecar specialists.local.json5', {
+  skip: !policyRedirectPresent && 'policy-engine not in this checkout',
+}, async () => {
+  const { decideSpecialistRedirect, resetCache } = require(fileURLToPath(policyRedirectUrl));
+  const env = await makeEnv({
+    mainEntry: { name: 'Main', tools: { allow: ['read'] } },
+    packEntries: {
+      sales: { name: 'Sales', tools: { allow: ['read', 'gmail__*'] } },
+    },
+  });
+  try {
+    const mail = makeRow('mail', {
+      dataAccess: ['workspace', 'gmail', 'gcal'],
+      exclusiveDomains: ['gmail'],
+    });
+    await applySpecialistRegistry({
+      rows: [mail],
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+      stripExclusiveTools: true,
+      specialistRedirects: true,
+    });
+
+    const specialistsPath = join(env.overlayDir, SPECIALISTS_FILE);
+    resetCache();
+    const redirectOn = { specialistRedirects: true, specialistsPath };
+    const writeDecision = decideSpecialistRedirect(
+      'gmail__gmail_create_draft',
+      'sales',
+      'agent:sales:main',
+      redirectOn,
+    );
+    assert.equal(writeDecision.redirect, true);
+    assert.equal(writeDecision.ownerId, 'mail');
+    assert.match(writeDecision.reason, /specialist "mail"/);
+    assert.match(writeDecision.reason, /delegate_to_specialist\(specialist="mail"/);
+    assert.equal(
+      decideSpecialistRedirect('gmail__gmail_search', 'sales', 'agent:sales:main', redirectOn)
+        .redirect,
+      false,
+    );
+    assert.equal(
+      decideSpecialistRedirect('gmail__gmail_create_draft', 'mail', 'agent:mail:main', redirectOn)
+        .redirect,
+      false,
+    );
+    assert.equal(
+      decideSpecialistRedirect('gmail__gmail_create_draft', 'sales', 'agent:sales:main', {
+        specialistRedirects: false,
+        specialistsPath,
+      }).redirect,
+      false,
+      'policy-engine does not block when specialistRedirects=false, so sidecar must fail closed',
+    );
+  } finally {
+    resetCache();
+    await rm(env.dir, { recursive: true, force: true });
+  }
+});
+
+test('SC05 outlook exclusive-write exposes draft writes only when redirects on and keeps deniedTools stripped', async () => {
+  const env = await makeEnv({
+    mainEntry: { name: 'Main', tools: { allow: ['read', 'outlook/*'] } },
+    packEntries: {
+      engineering: { name: 'Engineering', tools: { allow: ['read', 'outlook/*'], deny: ['exec'] } },
+    },
+  });
+  try {
+    const outlook = makeRow('outlook', {
+      dataAccess: ['workspace', 'outlook'],
+      exclusiveDomains: ['outlook'],
+    });
+    const baseOpts = {
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+      stripExclusiveTools: true,
+    };
+
+    await applySpecialistRegistry({ rows: [outlook], ...baseOpts, specialistRedirects: false });
+    let eng = parseJson5(await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8')).entries
+      .engineering.tools;
+    assert.ok(eng.deny.includes('outlook__outlook_create_draft'));
+    assert.ok(eng.deny.includes('outlook/outlook_create_draft'));
+    assert.ok(eng.deny.includes('outlook__outlook_send_mail'));
+
+    await applySpecialistRegistry({ rows: [outlook], ...baseOpts, specialistRedirects: true });
+    const agents = parseJson5(await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8'));
+    eng = agents.entries.engineering.tools;
+    assert.ok(!eng.deny.includes('outlook__outlook_create_draft'));
+    assert.ok(!eng.deny.includes('outlook/outlook_create_draft'));
+    assert.ok(!eng.deny.includes('outlook__outlook_update_draft'));
+    for (const t of [
+      'outlook-outlook__*',
+      'outlook-outlook/*',
+      'outlook__outlook_send_mail',
+      'outlook/outlook_send_mail',
+      'outlook__outlook_cancel_event',
+      'outlook__outlook_create_event',
+      'outlook__outlook_update_event',
+      'outlook__outlook_save_attachment_to_sharepoint',
+    ]) {
+      assert.ok(eng.deny.includes(t), `outlook denied/owner tool must remain denied: ${t}`);
+    }
+    assert.ok(agents.entries.main.tools.deny.includes('outlook__*'));
+  } finally {
+    await rm(env.dir, { recursive: true, force: true });
+  }
+});
+
+test('reconcileSpecialists and reconcile-specialists handler forward specialistRedirects flag fail-closed', async () => {
+  const env = await makeEnv({
+    mainEntry: { name: 'Main', tools: { allow: ['read'] } },
+    packEntries: {
+      sales: { name: 'Sales', tools: { allow: ['read', 'gmail__*'] } },
+    },
+  });
+  try {
+    const mail = makeRow('mail', {
+      dataAccess: ['workspace', 'gmail', 'gcal'],
+      exclusiveDomains: ['gmail'],
+    });
+    const controlApi = {
+      enabled: true,
+      async getSpecialists() {
+        return { specialists: [mail] };
+      },
+    };
+    const common = {
+      controlApi,
+      overlayDir: env.overlayDir,
+      packDir: env.packDir,
+      workspaceDir: env.workspaceDir,
+      baseConfig: env.baseConfig,
+      floor: { enabled: false },
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+      stripExclusiveTools: true,
+    };
+
+    // reconcileSpecialists defaults specialistRedirects=false (fail-closed)
+    await reconcileSpecialists(common);
+    let sales = parseJson5(await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8'))
+      .entries.sales.tools;
+    assert.ok(sales.deny.includes('gmail__gmail_create_draft'));
+
+    // reconcileSpecialists with specialistRedirects=true exposes writes
+    await reconcileSpecialists({ ...common, specialistRedirects: true });
+    sales = parseJson5(await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8')).entries
+      .sales.tools;
+    assert.ok(!sales.deny.includes('gmail__gmail_create_draft'));
+
+    // createHandlers('reconcile-specialists') forwards cfg.specialistRedirects=false -> re-denies
+    const baseDir = join(env.dir, 'base');
+    await mkdir(baseDir, { recursive: true });
+    await writeFile(join(baseDir, 'openclaw.json'), JSON.stringify(env.baseConfig));
+    const makeHandler = (specialistRedirects) =>
+      createHandlers({
+        config: {
+          overlayDir: env.overlayDir,
+          stateDir: env.dir,
+          layers: { base: baseDir, pack: join(env.packDir, 'pack.yaml') },
+          mcp: { proxyPort: 8090 },
+          stripExclusiveTools: true,
+          dropClaimedBaseClients: false,
+          specialistRedirects,
+          restart: { mode: 'external' },
+        },
+        state: {},
+        gateway: {
+          rpc: { enabled: false },
+          async waitForIdle() {
+            return { idle: true };
+          },
+        },
+        controlApi,
+        backup: null,
+        restart: async () => ({}),
+      })['reconcile-specialists'];
+
+    await makeHandler(false)();
+    sales = parseJson5(await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8')).entries
+      .sales.tools;
+    assert.ok(
+      sales.deny.includes('gmail__gmail_create_draft'),
+      'handler with specialistRedirects=false must keep write tools denied',
+    );
+
+    await makeHandler(true)();
+    sales = parseJson5(await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8')).entries
+      .sales.tools;
+    assert.ok(
+      !sales.deny.includes('gmail__gmail_create_draft'),
+      'handler with specialistRedirects=true must expose write tools for redirect',
+    );
+  } finally {
+    await rm(env.dir, { recursive: true, force: true });
+  }
+});

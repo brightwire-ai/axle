@@ -1,0 +1,74 @@
+name: Deploy support
+description: An install, upgrade, or deployment failed after the documented steps were followed.
+labels:
+  - deploy-support
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this when the documented install or upgrade was followed and the product still failed. A configuration change in a customer fleet belongs in that fleet repository.
+
+        Anyone who can read `brightwire-ai/axle` can read this issue. Remove secrets, tokens, private keys, connection strings, and customer data before you submit. Security vulnerabilities go to [private vulnerability reporting](https://github.com/brightwire-ai/axle/security/advisories/new), not this form.
+
+  - type: input
+    id: source
+    attributes:
+      label: Source spoke or deployment
+      description: The spoke or deployment this report came from.
+      placeholder: tenant-a-energy / spoke name
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Where it runs. Name the installation, cluster, and namespace. No secret values.
+      placeholder: tenant-a-energy production, namespace spoke-ops
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Axle version or image digest
+      description: Release tag (`vX.Y.Z`), chart version, or image digest (`name@sha256:…`). A floating tag is not a pin.
+      placeholder: "vX.Y.Z or gateway@sha256:…"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The documented steps you followed, and the first command or sync that failed.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Paste the redacted logs. Remove secrets, tokens, private keys, certificates, kubeconfigs, connection strings, and Authorization headers. Record JWT claim names (`iss`, `aud`, `azp` or `appid`, `tid`, `oid` or `sub`, `roles` or `groups`, `exp`) and never the token or its signature. Leave out customer data: messages, documents, prompts, mail, and customer records. If a command printed a secret, replace the value with `[redacted]`.
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-changed-for-users
+    attributes:
+      label: What changed for users
+      description: |
+        One to three plain sentences about the behavior change, or "none". State the problem and the behavior only. Leave out customer names, deployment names, and internal identifiers. Required when the change alters behavior, setup, or docs an operator or end user sees.
+      value: "none"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Redaction
+      options:
+        - label: I removed secrets, tokens, and customer data (messages, documents, prompts, mail, customer records) from the fields above.
+          required: true

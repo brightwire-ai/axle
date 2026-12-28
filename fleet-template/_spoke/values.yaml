@@ -1,0 +1,15 @@
+# Spoke ${TENANT_SLUG} (axle charts/axle-spoke). The spokes ApplicationSet reads this file's slug, profile and
+# chartVersion; the module ApplicationSet passes it to every module chart of the tenant.
+# Blocks between axle-generated markers are rendered by tools/fleet/new-fleet.py from the Terraform outputs, the
+# install answers and the release pins, and rewritten on every re-run. Everything outside them is yours. Change a
+# generated value through its input (terraform/azure/envs/_template, install.yaml, adopt-release), or delete the two
+# marker lines to adopt the block (the generator then leaves it alone).
+# >>> axle-generated: install
+# <<< axle-generated: install
+egress:
+  allowlistRef: default
+  # The tenant's own egress proxy (Squid in this namespace, built from egress-allowlist.yaml): the gateway's
+  # HTTP(S)_PROXY points at it. An Azure install deploys no platform egress proxy, so without this the gateway's
+  # outbound calls (the Teams bot's token and reply calls, GitHub) go to a service that does not exist (EC, 2026-10-29).
+  proxy:
+    enabled: true

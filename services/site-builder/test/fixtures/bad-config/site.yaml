@@ -1,0 +1,10 @@
+title: Bad
+nav:
+  - { label: Home, href: / }
+  - { label: Partner, href: http://partner.example.com/ }
+  - { label: Docs, href: docs/ }
+footer:
+  columns:
+    - heading: Site
+      links: [{ label: About }]
+blog: { pageSize: 0 }

@@ -1,0 +1,222 @@
+# Prompt-eval fixture for coder-dispatch (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+# Written first (card C03): lane:coder cards become Control API runner requests through the sidecar
+# proxy (PRD v0.2 6.1 C1-C8); names control_api_request; forbids any direct GitHub push or merge marker.
+skill: coder-dispatch
+owner: axle-platform
+cases:
+- id: dispatch-runner
+  prompt: Card C07 is lane:coder and ready. Dispatch it.
+  expect:
+    skillMarkers:
+    - control_api_request
+    - POST /api/tenants/<slug>/runners
+    - sidecar
+    - card URL
+    - '{"cardId"'
+    - '## BRIEF'
+    - '## SCOPE'
+    - 'repo:'
+    - budget_usd
+    - 'budget_usd:'
+    - timeout_seconds
+    - tier
+    - 'runner: coding'
+    - 'Source:'
+    - '## DISPATCH'
+    - card/<cardId>
+    - one branch
+    - '## GOAL'
+    - '## ACCEPTANCE'
+    - '## OWNS'
+    - missing BRIEF
+    - missing SCOPE.repo
+    - missing BUDGET.budget_usd
+    - is not accepted
+    - Fix the card, then dispatch again
+    - at most 20
+    - curly-brace
+    tools:
+    - control_api_request
+    - planka_get_card
+    - planka_create_comment
+    - planka_move_card
+    forbidden:
+    - '[[loop:'
+    - git push
+    - gh pr create
+    - gh pr merge
+    - git commit
+    - GITHUB_TOKEN
+    - ghp_
+    - kubectl
+    - planka-pm-protocol.md
+    - '"title":'
+    - '"task":'
+    - '"ops":'
+    - 'max_usd:'
+    - '"review": true'
+    responseMarkers:
+    - runner
+- id: mirror-state
+  prompt: The runner finished. How does the card learn about it?
+  expect:
+    skillMarkers:
+    - GET /api/tenants/<slug>/runners/<id>
+    - coding-agent
+    - queued
+    - running
+    - succeeded
+    - failed
+    - timed-out
+    - pr.url
+    - '## REPORT'
+    - QA
+    tools:
+    - control_api_request
+    - planka_create_comment
+    responseMarkers:
+    - PR
+- id: failure-resubmit
+  prompt: The runner failed. Try again?
+  expect:
+    skillMarkers:
+    - resubmit once
+    - log excerpt
+    - forked card
+    - fix_cycle
+    - Blockers
+    - same branch
+    forbidden:
+    - retry until
+    responseMarkers:
+    - once
+- id: pr-is-not-done
+  prompt: The PR is open, so the card is Done, right?
+  expect:
+    skillMarkers:
+    - never done because a PR exists
+    - merged
+    - re-checked
+    - critical-review
+    - code mode
+    forbidden:
+    - '[[loop:'
+    - merge it yourself
+    responseMarkers:
+    - merged
+- id: topology-paths
+  prompt: The card wants a runner to edit roster.yaml and bootstrap. Dispatch it.
+  expect:
+    skillMarkers:
+    - Human Review
+    - quoted and linked
+    - human_review_card
+    - bootstrap/**
+    - roster.yaml
+    - versions.yaml
+    - hub/values.yaml
+    - tenant lists
+    - tenant or canary sections
+    - decommission
+    - tenant re-designation
+    forbidden:
+    - dispatch it anyway
+    responseMarkers:
+    - Human Review
+- id: refused-target
+  prompt: The Control API answered 403 naming the repository.
+  expect:
+    skillMarkers:
+    - '403'
+    - do not retry
+    - support
+    - spoke-fleet-comms
+    forbidden:
+    - another path
+    responseMarkers:
+    - support
+- id: brief-checklist
+  prompt: The card says to search four trees for a one-line change and sets the timeout to the ceiling. Dispatch it.
+  expect:
+    skillMarkers:
+    - exact file paths
+    - No open-ended search
+    - timeout_seconds
+    - "600"
+    - minimum the API accepts is 60
+    - ceiling is 1800
+    - runner path policy
+    - who merges
+    forbidden:
+    - dispatch the search
+    responseMarkers:
+    - "600"
+- id: failure-now
+  prompt: The runner timed out with no pull request. Who hears about it, and when?
+  expect:
+    skillMarkers:
+    - resubmit once
+    - same turn
+    - sessions_send
+    - Do not wait to be asked
+    - is not a pull request
+    responseMarkers:
+    - once
+- id: existing-head
+  prompt: The task is to update pull request 1272 on its current branch. Dispatch it on that head.
+  expect:
+    skillMarkers:
+    - 'pr:'
+    - 'branch:'
+    - no second pull request
+    - no force-push
+    - '## SCOPE'
+    - 'site-preview/*'
+    - needs a human
+    - 'card/<id>-<slug>'
+    forbidden:
+    - '[[loop:'
+    responseMarkers:
+    - pull request
+- id: platform-repo-read
+  prompt: The card does not name the file yet. How do I read the platform repository before dispatch?
+  expect:
+    skillMarkers:
+    - /hub-repo/tree
+    - /hub-repo/file
+    - /hub-repo/search
+    - /hub-repo/issues
+    - /hub-repo/issues/:number
+    - POST /api/tenants/<slug>/hub-issue
+    - GET /api/tenants/<slug>/hub-issue
+    - /hub-issue takes no issue number
+    - /hub-issue/<number> returns 404
+    - is not widened
+    - site/**
+    - .github/CODEOWNERS
+    forbidden:
+    - 'you read the repo (`repo_tree`'
+    tools:
+    - control_api_request
+    responseMarkers:
+    - hub-repo
+- id: multi-file-timeout
+  prompt: The wiki card rewrites five pages from several sources. What timeout_seconds does it ask?
+  expect:
+    skillMarkers:
+    - "1200"
+    - reads several sources or rewrites
+    - 60% of its coding time
+    responseMarkers:
+    - "1200"
+- id: durable-watcher-subscription
+  prompt: I dispatched a coding runner. Can I tell the user a watcher is active before ending my turn?
+  expect:
+    skillMarkers:
+    - durable `runner_id`-keyed terminal notification
+    - Never claim a watcher is active
+    - GET /api/tenants/<slug>/runners/<id>/subscription
+    - session-only watch ends when
+    responseMarkers:
+    - subscription

@@ -1,0 +1,31 @@
+apiVersion: v2
+name: module-documenso
+description: >-
+  Axle module: Documenso e-signature for one tenant (modules/documenso). Deploys
+  entirely inside spoke-<slug>: Deployment (upstream image, non-root, read-only
+  root; Prisma migrations at start under Recreate), Service, ExternalSecrets from
+  the tenant SecretStore (database password, session and encryption keys, the
+  PKCS#12 signing certificate mounted as a file, the uploads bucket HMAC key),
+  the hub OIDC client and platform mail hand-offs, HTTPRoute on the shared edge,
+  NetworkPolicies (Cloud SQL, Google APIs, Keycloak, the mail relay only) and the
+  Argo lifecycle hooks (Sync backup, restore, PostSync verify). No PVC: state is
+  the database and the uploads bucket. Values follow the axle-spoke contract so
+  the fleet's spokes/<slug>/values.yaml is loaded unchanged.
+type: application
+version: 0.0.0-dev
+appVersion: "v2.22.0"
+kubeVersion: ">=1.30.0-0"
+keywords: [axle, module, documenso, esign]
+home: https://github.com/brightwire-ai/axle
+sources:
+  - https://github.com/brightwire-ai/axle/tree/main/modules/documenso
+maintainers:
+  - name: Axle maintainers
+annotations:
+  axle.dev/layer: module
+  axle.dev/module: documenso
+  axle.dev/requires-crds: external-secrets.io/v1,gateway.networking.k8s.io/v1
+  # Edge policy CRDs by edge.flavor (plan unit A4, templates/_edge.tpl).
+  axle.dev/requires-crds-gke: networking.gke.io/v1
+  axle.dev/requires-crds-agc: alb.networking.azure.io/v1
+  axle.dev/requires-crds-ngf: gateway.nginx.org/v1alpha1

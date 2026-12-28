@@ -1,0 +1,60 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Opt-in isolated Python + Chromium runner profile (#2606).
+# Uses services/runner as build context so runner source stays in one place without duplication.
+version: 1
+image: runner-python
+context: services/runner
+dockerfile: services/runner-python/Dockerfile
+timeoutMinutes: 45
+buildArgs:
+  NODE_IMAGE: "node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f"
+  GH_VERSION: "2.76.2"
+  GH_SHA256: "62544b0f3759bbf1155c0ac3d75838b5fe23d66dfb75cf8368f84fff8f82b93e"
+  BIOME_VERSION: "2.6.9"
+  BIOME_SHA256: "5409e32eb17b47e0d1d9bbf213b749eba1f9c35d8b18fbd2ee55971157918a57"
+  CODER_NPM_PACKAGE: ""
+  OPENCLAW_NPM_PACKAGE: "openclaw@2026.9.5"
+extraPaths:
+  - "services/runner/**"
+smoke:
+  - name: non-root read-only python and chromium toolchain
+    network: none
+    entrypoint: sh
+    tmpfs: ["/tmp", "/work", "/dev/shm"]
+    args:
+      - -c
+      - |
+        set -e
+        test "$(id -u)" = 1000
+        test "$(pwd)" = /work
+        test ! -w /app/src/runner.mjs
+        ! command -v ssh >/dev/null
+        node --version
+        git --version
+        gh --version | grep -F "gh version 2.76.2"
+        if command -v claude >/dev/null 2>&1; then echo "claude must not ship in the default image" >&2; exit 1; fi
+        command -v openclaw >/dev/null
+        python --version
+        python3 -m pytest --version
+        chromium --version
+  - name: python drives headless chromium on synthetic html offline
+    network: none
+    entrypoint: python
+    tmpfs: ["/tmp", "/work", "/dev/shm"]
+    args:
+      - -c
+      - |
+        import os, subprocess
+        bin_path = os.environ["CHROMIUM_BIN"]
+        out = subprocess.check_output(
+            [bin_path, "--headless", "--no-sandbox", "--disable-gpu", "--dump-dom", "data:text/html,<h1>synthetic-ok</h1>"],
+            text=True,
+            timeout=30,
+        )
+        assert "synthetic-ok" in out, out
+        print("python-chromium ok")
+    expectOutput: python-chromium ok
+  - name: refuses to start without a job id
+    tmpfs: ["/tmp", "/work", "/dev/shm"]
+    expectExit: 2
+    expectOutput: RUNNER_JOB_ID is required

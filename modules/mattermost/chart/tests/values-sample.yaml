@@ -1,0 +1,21 @@
+# Fleet-shaped sample: what spokes/<slug>/values.yaml plus the module entry values look like. Neutral names only.
+profile: standard
+tenant:
+  slug: alpha
+  displayName: Alpha
+  hostname: alpha.spokes.example.com
+  gsaEmail: tenant-alpha@example-project.iam.gserviceaccount.com
+platform:
+  keycloak:
+    url: https://auth.example.com
+edge:
+  healthCheckCidrs: [203.0.113.0/24]
+network:
+  cloudSql: { cidrs: [10.0.0.5/32] }
+  keycloak: { cidrs: [198.51.100.7/32] }
+sidecar:
+  backupBucket: example-alpha-backups
+database:
+  host: 10.0.0.5
+tools:
+  image: registry.example.com/axle/module-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111

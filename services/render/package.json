@@ -1,0 +1,21 @@
+{
+  "name": "@axle/render",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "Fleet render service API (fleet-rendering PRD): Mermaid -> SVG/PNG with geometry checks, and self-contained HTML -> PDF with page previews through the pinned Gotenberg container in the same pod. Stateless, no egress.",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test test/*.test.js",
+    "selftest": "node src/selftest.js"
+  },
+  "dependencies": {
+    "@mermaid-js/mermaid-cli": "12.0.0",
+    "puppeteer": "25.16.0"
+  },
+  "overrides": {
+    "mermaid": "12.2.0"
+  }
+}

@@ -1,0 +1,52 @@
+# Prompt-eval fixture for rag-search (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: rag-search
+owner: axle-platform
+cases:
+- id: policy-lookup
+  prompt: Is there a document that says how we handle a Sev-2 incident escalation?
+  expect:
+    skillMarkers:
+    - rag_search
+    - full question
+    - cite
+    forbidden:
+    - curl
+    - RAG_TOKEN
+    - rag-search.sh
+    - kubectl
+    responseMarkers:
+    - document
+- id: module-absent
+  prompt: Search our docs for the onboarding checklist.
+  expect:
+    skillMarkers:
+    - not enabled for this spoke
+    - do not invent
+    forbidden:
+    - RAG_URL
+    responseMarkers:
+    - not enabled
+- id: exact-term
+  prompt: What does our documentation say about the SICHARGE D warranty?
+  expect:
+    skillMarkers:
+    - keep that exact term
+    - retrieval.lexical
+    - rag_fetch_document
+    - citation.url
+    forbidden:
+    - curl
+    - RAG_TOKEN
+    responseMarkers:
+    - SICHARGE
+- id: no-false-drive-claim
+  prompt: Find the pricing sheet in our Google Drive.
+  expect:
+    skillMarkers:
+    - only when the tenant has that source configured
+    - never claim a Drive or SharePoint file
+    forbidden:
+    - ingested Drive or SharePoint files
+    responseMarkers:
+    - Drive

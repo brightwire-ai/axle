@@ -1,0 +1,33 @@
+{{- $state := include "module.state" . }}
+{{- $watch := include "site.buildWatchSeconds" . }}
+{{- if and .Values.site.build.enabled (ne $watch "0") (ne $state "uninstall") }}
+{{- $ns := include "module.namespace" . }}
+{{- range $target := (include "site.targets" . | fromJsonArray) }}
+# Marker watch ({{ $target }}): one builder process stats the publish marker and builds when its GCS
+# generation changes. A full check on site.build.fullCheckSeconds is the backstop. Recreate so a rollout
+# does not run two builds. The bucket lock also covers the Sync hook.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: site-build-{{ $target }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" $ | nindent 4 }}
+    axle.dev/component: site-build
+    axle.dev/site-target: {{ $target }}
+  annotations:
+    {{- include "module.wave" "1" | nindent 4 }}
+spec:
+  replicas: {{ ternary 1 0 (eq $state "active") }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "module.selector" (dict "root" $ "component" "site-build") | nindent 6 }}
+      axle.dev/site-target: {{ $target }}
+  template:
+    {{- include "site.buildPod" (dict "root" $ "target" $target "watch" true) | nindent 4 }}
+---
+{{- end }}
+{{- end }}

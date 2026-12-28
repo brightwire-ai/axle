@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Axle break-glass workstation bootstrap. Idempotent; runs on every boot.
+# Installs: gcloud (+ gke auth plugin), kubectl, helm, terraform, gh.
+# TODO(workstation): Claude Code (needs Node.js >= 20). Installed by the
+# operator on first login: `npm install -g @anthropic-ai/claude-code`.
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+log() { echo "[axle-workstation] $*"; }
+
+apt-get update -y
+apt-get install -y --no-install-recommends \
+  apt-transport-https ca-certificates curl gnupg lsb-release git jq unzip tmux
+
+install -d -m 0755 /usr/share/keyrings
+
+# Google Cloud CLI + GKE auth plugin + kubectl
+if [ ! -f /usr/share/keyrings/cloud.google.gpg ]; then
+  curl -fsSL https://packages.cloud.google.com/apt/doc/apt-key.gpg \
+    | gpg --dearmor -o /usr/share/keyrings/cloud.google.gpg
+fi
+echo "deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main" \
+  > /etc/apt/sources.list.d/google-cloud-sdk.list
+
+# HashiCorp (terraform)
+if [ ! -f /usr/share/keyrings/hashicorp-archive-keyring.gpg ]; then
+  curl -fsSL https://apt.releases.hashicorp.com/gpg \
+    | gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+fi
+echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" \
+  > /etc/apt/sources.list.d/hashicorp.list
+
+# GitHub CLI
+if [ ! -f /usr/share/keyrings/githubcli-archive-keyring.gpg ]; then
+  curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+    -o /usr/share/keyrings/githubcli-archive-keyring.gpg
+  chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
+fi
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+  > /etc/apt/sources.list.d/github-cli.list
+
+# Helm
+if [ ! -f /usr/share/keyrings/helm.gpg ]; then
+  curl -fsSL https://baltocdn.com/helm/signing.asc | gpg --dearmor -o /usr/share/keyrings/helm.gpg
+fi
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/helm.gpg] https://baltocdn.com/helm/stable/debian/ all main" \
+  > /etc/apt/sources.list.d/helm-stable-debian.list
+
+apt-get update -y
+apt-get install -y --no-install-recommends \
+  google-cloud-cli google-cloud-cli-gke-gcloud-auth-plugin kubectl \
+  gh helm
+
+# Pin terraform to the version Axle validates against.
+TF_WANT="${terraform_version}"
+if ! command -v terraform >/dev/null 2>&1 || [ "$(terraform version -json | jq -r .terraform_version)" != "$TF_WANT" ]; then
+  apt-get install -y --allow-downgrades "terraform=$TF_WANT-1" || apt-get install -y terraform
+fi
+
+# Never let the VM's own service account be used interactively by mistake:
+# operators must `gcloud auth login` as themselves (OS Login identity).
+cat > /etc/profile.d/axle-workstation.sh <<'PROFILE'
+export USE_GKE_GCLOUD_AUTH_PLUGIN=True
+export CLOUDSDK_CORE_DISABLE_PROMPTS=0
+echo "Axle break-glass workstation. Authenticate as yourself: gcloud auth login --update-adc"
+PROFILE
+
+log "bootstrap complete"

@@ -1,0 +1,189 @@
+# delivery department pack (PRD 14, ADR-004; schemas/pack.schema.json). Composes on spoke-base:
+# inherits its skills, groups (office where the profile enables it) and plugins; replaces the
+# default persona with the department team. Persona templates are tenant-neutral: the tenant
+# fills TENANT_NAME, PRINCIPAL, INDUSTRY, BUSINESS_CONTEXT and PRIMARY_CHANNEL through the
+# persona request's identity field or the tenant overlay. Nothing here may name a tenant.
+apiVersion: axle.dev/v1
+kind: AgentPack
+name: delivery
+# 0.1.16: hub-ticket. Every persona escalates to the spoke main agent (spoke-base 0.4.63).
+# 0.1.47: spoke-base mention-skill bake (red/yellow/green + maintainers/@hub-admin-assistant).
+# 0.1.56 (2026-12-26): compatibility.openclaw is >=2026.9.5 <2026.11.0, so the range contains the pinned
+#   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
+# 0.1.57 (2026-12-27): persona AGENTS.md routes sub-agent jobs via a Planka card dispatched by main instead of task sessions_spawn. Bakes spoke-base 0.4.118.
+version: 0.1.57
+description: 'Delivery department pack: delivery lead, product truth and quality personas for post-signature execution,
+  product claims and cold QA; planning and boards doctrine from spoke-base. Minimal: persona-only.'
+extends: spoke-base
+inherit:
+  personas: none
+compatibility:
+  openclaw: '>=2026.9.5 <2026.11.0'
+  axleSpokeChart: '>=0.0.0-dev'
+  profiles:
+  - lite
+  - standard
+  - regulated
+channels:
+  supported:
+  - mattermost
+  - msteams
+  required: []
+requiredMcpServers:
+- planka
+modelMatrix:
+  default: litellm/default
+  lanes:
+    plan: litellm/default
+    review: litellm/gemini-2.5-pro
+plugins: []
+skills: []
+personas:
+- id: diego-delivery
+  name: Diego — Delivery
+  description: Delivery and client success lead.
+  role: admin
+  surface: fronted
+  templates:
+    soul: defaults/personas/diego-delivery/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/diego-delivery/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/default
+  tools:
+    allow:
+    - sessions_send
+    - sessions_spawn
+    - sessions_list
+    - message
+    - memory
+    - web_fetch
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    - cron
+    - planka/*
+    - crm/*
+    - planka-diego-delivery/*
+    deny:
+    - exec
+    - process
+    - browser
+    byTier: &id001
+      read: allow
+      write: allow
+      destructive: ask
+      financial: deny
+      identity: ask
+      exec: deny
+- id: pedro-product
+  name: Pedro — Chief Product Officer
+  description: Product truth and claim register.
+  role: specialist
+  surface: fronted
+  templates:
+    soul: defaults/personas/pedro-product/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/pedro-product/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/default
+  tools:
+    allow:
+    - sessions_send
+    - sessions_list
+    - message
+    - memory
+    - web_fetch
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    - crm/*
+    - planka/*
+    - planka-pedro-product/*
+    deny:
+    - exec
+    - process
+    - browser
+    - planka_archive_board
+    - planka_delete_card
+    byTier: *id001
+- id: quinton-quality
+  name: Quinton — Quality
+  description: Cold craft QA gate.
+  role: reviewer
+  surface: fronted
+  templates:
+    soul: defaults/personas/quinton-quality/SOUL.md
+    agents: defaults/personas/AGENTS.md
+    identity: defaults/personas/quinton-quality/IDENTITY.md
+  placeholders:
+  - TENANT_NAME
+  - PRINCIPAL
+  - INDUSTRY
+  - BUSINESS_CONTEXT
+  - PRIMARY_CHANNEL
+  model:
+    primary: litellm/gemini-2.5-pro
+  tools:
+    allow:
+    - sessions_send
+    - sessions_list
+    - message
+    - memory
+    - planka/*
+    - planka-quinton-quality/*
+    - web_scrape
+    - web_map
+    - web_crawl
+    - web_extract
+    - web_crawl_status
+    - web_crawl_schedule
+    - web_usage
+    deny:
+    - exec
+    - process
+    - browser
+    - planka_archive_board
+    - planka_delete_card
+    byTier: *id001
+overlayDefaults:
+- defaults/agents.local.json5
+files:
+  - path: defaults/agents.local.json5
+    sha256: b770a61f9ca95aba0b3a5b6762a69345088f245c5c0b01c28bdaa938e81b72c7
+  - path: defaults/personas/AGENTS.md
+    sha256: 4af34af8a324cd848cad112206e88874a215a6869c712f797a46ea96c1e4bf61
+  - path: defaults/personas/diego-delivery/IDENTITY.md
+    sha256: ba48427363d4e1542cd56be1b9be66d15183bc3f585a55225a088b29b63a0e70
+  - path: defaults/personas/diego-delivery/SOUL.md
+    sha256: 10f13a92f96136216a83cc6fff5d8bb7928e86680abde38947fe583665817fde
+  - path: defaults/personas/pedro-product/IDENTITY.md
+    sha256: 144fe4137df5aad8b806d92fdce43ee7fcf0760a20b1576f2e3355a772efb9e9
+  - path: defaults/personas/pedro-product/SOUL.md
+    sha256: d61e207881cd1c103c800a08942672181f72b24ef58f438d4c55ad40912e41ea
+  - path: defaults/personas/quinton-quality/IDENTITY.md
+    sha256: b1a9a11524c3ebe758d503ade543bf0560bade9d6be70002a23ee6bda26a0b3d
+  - path: defaults/personas/quinton-quality/SOUL.md
+    sha256: ad8c0997f853f2ad66214b7a9f4375cd983b572e10675dabee18a9d5f053cf66
+  - path: skills/.gitkeep
+    sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855

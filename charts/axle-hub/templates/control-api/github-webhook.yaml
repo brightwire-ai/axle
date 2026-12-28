@@ -1,0 +1,92 @@
+{{- define "axle-hub.githubWebhookMode" -}}
+{{- $en := ((.Values.controlApi.githubWebhook | default dict).enabled) | toString -}}
+{{- if eq $en "true" }}on{{- else if eq $en "auto" }}auto{{- else }}off{{- end -}}
+{{- end -}}
+
+{{- define "axle-hub.githubWebhookIngress" -}}
+{{- $ing := ((.Values.controlApi.githubWebhook | default dict).ingress) | default dict -}}
+{{- if eq ($ing.enabled | toString) "true" }}true{{- else }}false{{- end -}}
+{{- end -}}
+
+{{- define "axle-hub.githubWebhookSource" -}}
+{{- $src := ((.Values.controlApi.githubWebhook | default dict).secretSource) | default "external" -}}
+{{- if eq $src "existing" }}existing{{- else }}external{{- end -}}
+{{- end -}}
+
+{{- if .Values.controlApi.enabled }}
+{{- $c := .Values.controlApi }}
+{{- $gw := $c.githubWebhook | default dict }}
+{{- $mode := include "axle-hub.githubWebhookMode" . }}
+{{- $ingressOn := eq (include "axle-hub.githubWebhookIngress" .) "true" }}
+{{- $ing := $gw.ingress | default dict }}
+{{- $ns := .Values.platform.namespace }}
+{{- if and $ingressOn (not $ing.hostname) }}
+{{- fail "controlApi.githubWebhook.ingress.hostname is required when ingress is enabled" }}
+{{- end }}
+{{- if and (ne $mode "off") $ingressOn }}
+---
+# Public paths for the GitHub webhook only (/api/github/webhooks and /api/hooks/github).
+# No other Control API route is exposed on this hostname rule.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: control-api-github-webhook
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ (dig "gateway" "name" "axle-edge" $ing) }}
+      namespace: {{ (dig "gateway" "namespace" "platform" $ing) }}
+      {{- with include "axle.edge.sectionName" (dict "root" . "sectionName" (dig "gateway" "sectionName" "https" $ing) "namespace" $ns "gatewayNamespace" (dig "gateway" "namespace" "platform" $ing)) }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ $ing.hostname | quote }}
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /api/github/webhooks
+        - path:
+            type: Exact
+            value: /api/hooks/github
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: control-api
+          port: {{ $c.port }}
+          weight: 1
+{{- if $ing.edgeCidrs }}
+---
+# Ingress from the shared edge on the Control API port. Empty edgeCidrs renders no rule.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-ingress-control-api-github-webhook
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $ing.edgeCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $c.port }}
+          protocol: TCP
+{{- end }}
+{{- end }}
+{{- end }}

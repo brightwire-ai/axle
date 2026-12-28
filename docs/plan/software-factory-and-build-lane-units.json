@@ -1,0 +1,3136 @@
+{
+ "plan": "docs/plan/software-factory-and-build-lane-plan.md",
+ "date": "2026-12-06",
+ "notes": [
+  "One entry per unit of the plan. Section 5 of the plan summarizes these entries; the card cut uses this file.",
+  "Ids: S and HS for Software Factory, L and HL for the lane, AZ and HA for Azure; R ids are wave 0 cards on the hub board. An id that starts with H is a person step.",
+  "Lane entries use the placeholders OP (the operator's own tenant), CANARY, SBX and SLUG, and the path prefixes cap/ (services/control-api/), chart/ (charts/axle-hub/) and sb/ (spoke-base/); the card cut writes the real slug and path.",
+  "PL Fn and PL Qn are requirement n and question n of docs/prd/spoke-build-lane-prd.md; Fn alone in a Software Factory entry is fact n of plan section 2.1.",
+  "A lane estimate is \"USD; hours\"; a Software Factory estimate is an object. Both are BUDGET caps, not a spend forecast."
+ ],
+ "units": [
+  {
+   "id": "S190",
+   "phase": "0",
+   "unit": "Put `to-tickets` on the main and engineering skill lists of the hub pack",
+   "owner": "runner (hub engineering card); merged through the governed route",
+   "depends_on": [
+    "R07",
+    "R32"
+   ],
+   "definition_of_done": "In `hub/defaults/agents.local.json5` the `skills` lists of `main` and `engineering` contain `to-tickets`. `hub/pack.yaml` version is above 0.3.91. The pack checks are green on the head, and the merge went through `repos_pull_merge`.",
+   "owns": [
+    {
+     "repo": "your-org/packs-repo",
+     "globs": [
+      "hub/defaults/agents.local.json5",
+      "hub/pack.yaml"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 3,
+    "hours": 0.5
+   },
+   "source": [
+    "your-org/packs-repo:hub/defaults/agents.local.json5 (lines 28, 87)",
+    "your-org/packs-repo:hub/pack.yaml (lines 411, 513)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "HS01",
+   "phase": "0",
+   "unit": "Build and record the hub pack release from agent-packs main",
+   "owner": "person: the hub-admin assistant, by the documented release build",
+   "depends_on": [
+    "S190"
+   ],
+   "definition_of_done": "The releases catalog lists pack `hub` at the S190 version, built from agent-packs main.",
+   "owns": [],
+   "policy_check": "n/a (no files)",
+   "merge_class": "n/a",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 0,
+    "hours": 0.25
+   },
+   "source": [
+    "your-org/packs-repo:hub/pack.yaml (plan F22)",
+    "your-org/fleet-repo:hub/agents-values.yaml (plan F23)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S002",
+   "phase": "0",
+   "unit": "Pin the hub agents to that pack release",
+   "owner": "runner (fleet card); the hub-admin assistant merges while no hub agent turn is active",
+   "depends_on": [
+    "HS01"
+   ],
+   "definition_of_done": "`hub/agents-values.yaml` names the new version and image. After sync, fleet status shows the hub pack at that version and the hub agents app is Synced and Healthy. In one hub chat turn, main names `to-tickets` among its skills.",
+   "owns": [
+    {
+     "repo": "your-org/fleet-repo",
+     "globs": [
+      "hub/agents-values.yaml"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 3,
+    "hours": 0.5
+   },
+   "source": [
+    "your-org/fleet-repo:hub/agents-values.yaml (line 83)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S010",
+   "phase": "R",
+   "unit": "Fixed list of failure reasons for every run that does not succeed",
+   "owner": "runner",
+   "depends_on": [
+    "R07",
+    "R21"
+   ],
+   "definition_of_done": "One exported, frozen list of reasons. `classifyRunnerFailure` maps a fixture of each recorded cause (gateway 502, connection reset, coder timeout, fetch failed under the egress allowlist, no changes produced, VERIFY failed, path policy, spend ceiling, create rejected) to its own reason and to an outcome, blocked or failed (a succeeded run is success). The report's `byErrorClass` keys come from the list or are `unknown`. Existing tests pass unchanged.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/reporting.js",
+      "services/control-api/src/runner-metrics.js",
+      "services/control-api/test/reporting.test.js",
+      "services/control-api/test/runner_metrics.test.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "none (report change)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (8.1, phase R)",
+    "brightwire-ai/axle:services/control-api/src/reporting.js"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S011",
+   "phase": "R",
+   "unit": "The pull request body says spend is unknown on the subscription path",
+   "owner": "runner",
+   "depends_on": [
+    "R07"
+   ],
+   "definition_of_done": "When `isCodingAlias` is true for the run's model, the runner report prints `Spend: unknown (subscription sign-in)`. A metered run still prints `USD x.xx of <budget>`. `cd services/runner && npm ci && npm test` passes with a test for each case.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/runner/src/llm.mjs",
+      "services/runner/test/llm.test.mjs"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "a",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "earlier axle PR (body)",
+    "brightwire-ai/axle:services/runner/src/llm.mjs"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S012",
+   "phase": "R",
+   "unit": "A cap on concurrent coding runs on this hub, off by default",
+   "owner": "runner",
+   "depends_on": [
+    "R07",
+    "R21"
+   ],
+   "definition_of_done": "With `runners.maxActiveCoding` (name proposed) unset, nothing changes. Set to N, a dispatch that would make N+1 running coding runs answers 429 with a named reason, writes one audit event, creates no Job, and is counted as `capRefused` on the report. The chart schema accepts the key and the Control API Deployment renders it. Control API tests and the chart test cover unset and set.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/config.js",
+      "services/control-api/src/runners.js",
+      "services/control-api/test/runner_concurrency_cap.test.js",
+      "charts/axle-hub/values.yaml",
+      "charts/axle-hub/values.schema.json",
+      "charts/axle-hub/templates/control-api/deployment.yaml",
+      "charts/axle-hub/tests/test_runners.sh"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "core",
+   "flag": "runners.maxActiveCoding (proposed; unset)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 1
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (8.1)",
+    "brightwire-ai/axle:services/control-api/src/admission.js",
+    "brightwire-ai/axle:docs/plan/agent-runner-work-topology-plan.md (unit 13)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S013",
+   "phase": "R",
+   "unit": "Pin phase R on the hub and set the cap",
+   "owner": "runner (fleet card, Human Review); the hub-admin assistant merges as human of record",
+   "depends_on": [
+    "S010",
+    "S011",
+    "S012",
+    "R14",
+    "S015"
+   ],
+   "definition_of_done": "Fleet CI is green, with the image constants in `ci/tests/test_coding_gateway_route.py` updated. It merges after R14, so two pins do not overlap one soak. After sync, the next subscription-path pull request prints spend unknown, failed runs carry reasons from the list, and one hub-route and one tenant-route run under the cap succeed. `capRefused` is on the report, and each refusal's audit event shows N running runs.",
+   "owns": [
+    {
+     "repo": "your-org/fleet-repo",
+     "globs": [
+      "hub/values.yaml",
+      "versions.yaml",
+      "bootstrap/values/axle-argocd-bootstrap.yaml",
+      "ci/tests/test_coding_gateway_route.py"
+     ]
+    }
+   ],
+   "policy_check": "in policy; hub topology paths, so the card is on Human Review",
+   "merge_class": "core",
+   "flag": "cap value set on the hub (named on the card)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 3,
+    "hours": 1
+   },
+   "source": [
+    "earlier fleet PR (same four files)",
+    "wave 0 R14"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S014",
+   "phase": "R",
+   "unit": "One metered control run",
+   "owner": "hub persona: main dispatches a ready card; the hub-admin assistant reads the key's spend",
+   "depends_on": [
+    "R32"
+   ],
+   "definition_of_done": "One hub-route run from a card whose BUDGET names a metered `model_tier` (decision 23) succeeds. The hub spend report shows a non-zero USD figure for its runner key. Its requests, tokens and elapsed time from the run record, and its USD, go in the plan's measurement table beside the R32 run.",
+   "owns": [],
+   "policy_check": "n/a (no files)",
+   "merge_class": "n/a",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 8,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (10.2, decision 23)",
+    "brightwire-ai/axle:services/control-api/src/card-dispatch.js"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "HS08",
+   "phase": "R",
+   "track": "sf",
+   "unit": "Runner image carries the biome version the repository pins",
+   "owner": "person (the hub-admin assistant writes it; the reviewer approves)",
+   "depends_on": [
+    "R07"
+   ],
+   "definition_of_done": "services/runner/Dockerfile's tools stage fetches the biome release that ci/lint-tools.sh pins, verifies its sha256 as it does for gh, and copies it into the runtime stage; biome --version in the built image prints that version.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/runner/Dockerfile"
+     ]
+    }
+   ],
+   "policy_check": "outside the runner path policy (only services/runner/src/** and test/** are in it), so a person writes it",
+   "merge_class": "a",
+   "flag": "-",
+   "waits_on": [],
+   "estimate": {
+    "usd": 0,
+    "hours": 0.5
+   },
+   "source": [
+    "F35",
+    "earlier axle PR (lint failed on two biome format errors, 2026-12-06)",
+    "brightwire-ai/axle:ci/lint-tools.sh",
+    "brightwire-ai/axle:services/runner/Dockerfile"
+   ]
+  },
+  {
+   "id": "S015",
+   "phase": "R",
+   "track": "sf",
+   "unit": "Runner formats the files it changed with the repository biome before it pushes",
+   "owner": "runner",
+   "depends_on": [
+    "HS08"
+   ],
+   "definition_of_done": "Only when the repository has a biome configuration (biome.json or biome.jsonc at its root): after the coder's last edit and before VERIFY runs, the runner runs biome check --write with that configuration on the changed files biome handles, skipping deleted files, so VERIFY and the final head both see the formatted tree; it then fails the run naming any biome error left. Tests: a fixture with a wrongly wrapped call is reformatted; a fixture with a lint error fails the run; a repository with no biome configuration and a change of docs or YAML only are left untouched; an ordering test shows formatting runs before VERIFY. The guarantee covers the pull request's final head; checkpoint commits pushed while the coder runs may stay unformatted. When the image has no biome, behaviour is as today.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/runner/src/runner.mjs",
+      "services/runner/src/format-changed.mjs",
+      "services/runner/test/format-changed.test.mjs"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "a",
+   "flag": "-",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "F35",
+    "earlier axle PR (lint failed on two biome format errors, 2026-12-06)",
+    "brightwire-ai/axle:services/runner/src/runner.mjs"
+   ]
+  },
+  {
+   "id": "S101",
+   "phase": "1",
+   "unit": "Runner: one outcome per VERIFY line, sent on every result post",
+   "owner": "runner",
+   "depends_on": [
+    "R07",
+    "R32",
+    "S015"
+   ],
+   "definition_of_done": "`runVerifyCommands` also returns `outcomes`: one per input line, in order, each pass, fail or not-run (prose lines and lines after a failure are not-run); `ok`, `ran` and `failures` keep their values. A pure builder caps the `verify` payload at 50 lines and 4 KiB and carries no line text or command output. `runner.mjs` sends it on every result post of a coding task, the VERIFY-failure path included. `cd services/runner && npm ci && npm test` passes.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/runner/src/verify-commands.mjs",
+      "services/runner/test/verify-commands.test.mjs",
+      "services/runner/src/verify-evidence.mjs",
+      "services/runner/test/verify-evidence.test.mjs",
+      "services/runner/src/runner.mjs"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "a",
+   "flag": "none (an older Control API ignores the field)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:services/runner/src/verify-commands.mjs",
+    "brightwire-ai/axle:services/runner/src/runner.mjs"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S103",
+   "phase": "1",
+   "unit": "Control API: evidence module and the run-record fold",
+   "owner": "runner",
+   "depends_on": [
+    "R07",
+    "R20",
+    "R32"
+   ],
+   "definition_of_done": "A new module validates the `verify` shape (null for malformed or oversized input, never a throw) and builds the evidence event (run id, runner id, per-line outcomes, counts, head sha, pointers) and the evidence-missing event. `assembleRunRecord` adds `verify` from the run's evidence event and is unchanged without one. A test asserts the event has only the listed keys and no token-shaped string, model key alias, brief text or VERIFY line text.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/run-evidence.js",
+      "services/control-api/test/run_evidence.test.js",
+      "services/control-api/src/runner-audit.js",
+      "services/control-api/test/runner_audit.test.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "none (unused until S107)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:services/control-api/src/runner-audit.js",
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (N2)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S104",
+   "phase": "1",
+   "unit": "Control API: parse the SF keys and add one counter table, inert",
+   "owner": "runner",
+   "depends_on": [
+    "R07",
+    "R32",
+    "S010",
+    "S012"
+   ],
+   "definition_of_done": "The seven keys PRD section 8 names (`enabled`, `evidenceLog`, `evalGate`, `signals`, `contracts`, `readyQueue`, `remediation`) parse true only when their `SF_*` variable (names proposed) is the string `true`. A phase acts only when `enabled` and its own key are both true. The Runners service receives the block. A new `sf-counters.js` exports one table of report counter to audit event type, holding `evidenceRecorded` and `evidenceMissing`, and `summarizeRunners` returns each counter of the table at 0. Tests cover unset, one key set and both phase 1 keys set. Later keys parse, and no code reads them until their phase lands, so phases 2 and 4 do not both edit `config.js`.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/config.js",
+      "services/control-api/src/server.js",
+      "services/control-api/test/config.test.js",
+      "services/control-api/src/sf-counters.js",
+      "services/control-api/test/sf_counters.test.js",
+      "services/control-api/src/runner-metrics.js",
+      "services/control-api/test/runner_metrics.test.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "softwareFactory.enabled and softwareFactory.evidenceLog (new, default false); later keys parsed, unread",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (section 3, flag model; section 8)",
+    "brightwire-ai/axle:services/control-api/src/config.js"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S107",
+   "phase": "1",
+   "unit": "Control API: record the evidence behind the flags, and mark a pull request without it",
+   "owner": "runner",
+   "depends_on": [
+    "S103",
+    "S104",
+    "S012",
+    "R21",
+    "R08"
+   ],
+   "definition_of_done": "The result validator passes `verify` through the S103 validator and never answers 400 for it. Flags on: `complete()` stores a bounded copy in `result.verify` and appends one evidence event with the run id; a pull request or push with no usable `verify`, for a task with VERIFY lines, appends one evidence-missing event; `metrics()` fills each counter of the S104 table from audit counts; the pull request head gets commit status `sf/evidence`, posted with the client that posts `axle/independent-review`, state success, description `evidence N of M lines` or `report-only: no evidence`. It never posts failure, pending or error. Flags off: the result, the audit rows and the statuses equal today's. OpenAPI `RunnerResult` documents `verify`.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/runners.js",
+      "services/control-api/openapi.yaml",
+      "services/control-api/test/runners_evidence.test.js",
+      "services/control-api/src/sf-evidence-status.js",
+      "services/control-api/test/sf_evidence_status.test.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "both phase 1 keys",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:services/control-api/src/runners.js",
+    "brightwire-ai/axle:services/control-api/src/github.js",
+    "brightwire-ai/axle:services/control-api/src/independent-review.js",
+    "wave 0 R02, R08"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S108",
+   "phase": "1",
+   "unit": "Hub chart: the two phase 1 keys, default false",
+   "owner": "runner",
+   "depends_on": [
+    "S104",
+    "S012"
+   ],
+   "definition_of_done": "`values.yaml` has `softwareFactory: {enabled: false, evidenceLog: false}`; the schema accepts exactly those two booleans; the Control API Deployment renders both variables, false by default and true when set; a new chart test asserts both renders; `charts (chart test suites)` is green once the pull request leaves draft.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "charts/axle-hub/values.yaml",
+      "charts/axle-hub/values.schema.json",
+      "charts/axle-hub/templates/control-api/deployment.yaml",
+      "charts/axle-hub/tests/test_software_factory.sh"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "core",
+   "flag": "both phase 1 keys",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:charts/axle-hub/values.schema.json"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S109",
+   "phase": "1",
+   "unit": "Runbook: the phase 1 keys, field, events, counters and status",
+   "owner": "runner (docs)",
+   "depends_on": [
+    "S107",
+    "S108",
+    "R13"
+   ],
+   "definition_of_done": "`docs/runbooks/axle-mcp-hub-runners.md` has a row for each key (variable, default off, rollback false) and names `verify`, both events, both counters, `sf/evidence` and `GET /api/runners/report?run=<id>`. Doc lint passes.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "docs/runbooks/axle-mcp-hub-runners.md"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "a",
+   "flag": "documents both keys",
+   "waits_on": [],
+   "estimate": {
+    "usd": 3,
+    "hours": 0.25
+   },
+   "source": [
+    "brightwire-ai/axle:docs/runbooks/axle-mcp-hub-runners.md"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S110",
+   "phase": "1",
+   "unit": "Pin phase 1 code on the hub with the keys off",
+   "owner": "runner (fleet card, Human Review); the hub-admin assistant merges as human of record",
+   "depends_on": [
+    "S101",
+    "S103",
+    "S104",
+    "S107",
+    "S108",
+    "S013"
+   ],
+   "definition_of_done": "Fleet CI is green with the image constants updated. After sync, the Control API and runner images are main builds that carry S101 to S108, `hub/values.yaml` sets no `softwareFactory` key, the report shows both counters at 0, and one hub-route run completes as before.",
+   "owns": [
+    {
+     "repo": "your-org/fleet-repo",
+     "globs": [
+      "hub/values.yaml",
+      "versions.yaml",
+      "bootstrap/values/axle-argocd-bootstrap.yaml",
+      "ci/tests/test_coding_gateway_route.py"
+     ]
+    }
+   ],
+   "policy_check": "in policy; hub topology paths, so the card is on Human Review",
+   "merge_class": "core",
+   "flag": "off",
+   "waits_on": [],
+   "estimate": {
+    "usd": 3,
+    "hours": 0.5
+   },
+   "source": [
+    "earlier fleet PR"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S111",
+   "phase": "1",
+   "unit": "Enable both phase 1 keys on the hub",
+   "owner": "runner (fleet card, Human Review); the hub-admin assistant merges as human of record",
+   "depends_on": [
+    "S110",
+    "S109"
+   ],
+   "definition_of_done": "`hub/values.yaml` sets both keys true with a comment that names the rollback (false); the fleet CI test asserts them; after sync the Control API has both variables true; the Argo sync time is written on the card as the soak start.",
+   "owns": [
+    {
+     "repo": "your-org/fleet-repo",
+     "globs": [
+      "hub/values.yaml",
+      "ci/tests/test_coding_gateway_route.py"
+     ]
+    }
+   ],
+   "policy_check": "in policy; hub topology paths, so the card is on Human Review",
+   "merge_class": "core",
+   "flag": "on for the hub",
+   "waits_on": [],
+   "estimate": {
+    "usd": 3,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (section 8)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S112",
+   "phase": "1",
+   "unit": "Proof run on a hub route",
+   "owner": "hub persona: main dispatches a ready card; the hub-admin assistant reads the record",
+   "depends_on": [
+    "S111"
+   ],
+   "definition_of_done": "One hub card with a runnable VERIFY command and a prose line ends with a draft pull request. `GET /api/runners/report?run=<id>` returns `verify` with one outcome per line and the head sha; `evidenceRecorded` rose by 1; `sf/evidence` is on the head; the record holds no token, key or brief text. A failure caused by the keys is answered by the rollback pull request first.",
+   "owns": [],
+   "policy_check": "n/a (no files)",
+   "merge_class": "n/a",
+   "flag": "on",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (decision 27)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "HS03",
+   "phase": "1",
+   "unit": "Proof run on a tenant route of the operator's own tenant",
+   "owner": "person: the hub-admin assistant asks that tenant's main agent to dispatch one card, as in R31",
+   "depends_on": [
+    "S111",
+    "R31"
+   ],
+   "definition_of_done": "The run succeeds on a path the tenant's runner entry allows. `GET /api/tenants/{slug}/runners/report?run=<id>` returns `verify` with one outcome per line, and that report's `evidenceRecorded` is at least 1. No failed run on the three running spokes after the enable traces to the keys.",
+   "owns": [],
+   "policy_check": "n/a (no files)",
+   "merge_class": "n/a",
+   "flag": "on",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (decision 27)",
+    "wave 0 R31"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S114",
+   "phase": "1",
+   "unit": "Seven-day soak",
+   "owner": "hub persona: main reads the hub report and the three running spokes' reports daily and posts on the card",
+   "depends_on": [
+    "S112",
+    "HS03"
+   ],
+   "definition_of_done": "Seven days after the S111 sync: `evidenceRecorded` above 0; `evidenceMissing` 0 or each miss explained on the card; no result post failed because of `verify`; no rollback or reset in the window (a reset restarts the clock). If 21d is accepted and S121 is live, the read is over the date range.",
+   "owns": [],
+   "policy_check": "n/a (no files)",
+   "merge_class": "n/a",
+   "flag": "on",
+   "waits_on": [],
+   "estimate": {
+    "usd": 0,
+    "hours": 1
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (section 8)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S117",
+   "phase": "1",
+   "unit": "Move the chart defaults of both phase 1 keys to true",
+   "owner": "runner",
+   "depends_on": [
+    "S114",
+    "S128"
+   ],
+   "definition_of_done": "The chart defaults of `softwareFactory.enabled` and `softwareFactory.evidenceLog` are true; every later key stays false; the chart test asserts the defaults; the hub's explicit values are unchanged. It is cut only after 21d is answered and after the Azure track's rule for chart defaults (other section) is met.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "charts/axle-hub/values.yaml",
+      "charts/axle-hub/tests/test_software_factory.sh"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "default on",
+   "waits_on": [
+    "Azure track: rule for chart defaults"
+   ],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (section 8; question 21d)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S121",
+   "phase": "1",
+   "unit": "Date range on the audit counts and both report routes",
+   "owner": "runner",
+   "depends_on": [
+    "S107",
+    "HS02"
+   ],
+   "definition_of_done": "`countEvents` and both report routes accept optional `from` and `to` and count only inside them. Without them, each answer equals today's. Tests cover both.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/audit.js",
+      "services/control-api/test/audit_filters.test.js",
+      "services/control-api/src/app.js",
+      "services/control-api/src/runners.js",
+      "services/control-api/test/runners_report_range.test.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:services/control-api/src/audit.js"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S123",
+   "phase": "1",
+   "unit": "Run ledger: elapsed time, dollars where metered, preview pushes and check results",
+   "owner": "runner",
+   "depends_on": [
+    "S121",
+    "R11",
+    "R15"
+   ],
+   "definition_of_done": "The record read by `?run=` adds elapsed seconds and, on a metered run, the key's USD; unknown cost stays `unknown`, never 0. A preview push writes a record keyed by the runner id with the pushed sha, counted apart from card runs. When a ready runner pull request's checks conclude, one event records each check's name, conclusion and run id for that sha. Tests cover each case.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/run-evidence.js",
+      "services/control-api/src/runner-audit.js",
+      "services/control-api/src/runners.js",
+      "services/control-api/src/reviews.js",
+      "services/control-api/test/run_ledger.test.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "evidenceLog",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (8.1, phase 1 row)",
+    "wave 0 R20, R21"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S126",
+   "phase": "1",
+   "unit": "Name the run ledger as the store of work-topology unit 14",
+   "owner": "runner (docs)",
+   "depends_on": [
+    "HS02",
+    "R07"
+   ],
+   "definition_of_done": "The work-topology plan's unit 14 names the phase 1 run record as its store, or says why the two stay separate. Doc lint passes.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "docs/plan/agent-runner-work-topology-plan.md"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "a",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 3,
+    "hours": 0.25
+   },
+   "source": [
+    "brightwire-ai/axle:docs/plan/agent-runner-work-topology-plan.md (unit 14)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S128",
+   "phase": "1",
+   "unit": "Pin the ledger units and repeat both proofs",
+   "owner": "runner (fleet card, Human Review); the hub-admin assistant merges as human of record; proofs as S112 and HS03",
+   "depends_on": [
+    "S121",
+    "S123",
+    "S114"
+   ],
+   "definition_of_done": "Fleet CI is green. After sync, a hub-route run (as S112) and a tenant-route run (as HS03) each read back elapsed time, and USD where metered, and the report answers a `from` and `to` query. Not needed if 19b is answered before S110 is cut: the ledger units then ride S110.",
+   "owns": [
+    {
+     "repo": "your-org/fleet-repo",
+     "globs": [
+      "hub/values.yaml",
+      "versions.yaml",
+      "bootstrap/values/axle-argocd-bootstrap.yaml",
+      "ci/tests/test_coding_gateway_route.py"
+     ]
+    }
+   ],
+   "policy_check": "in policy; hub topology paths, so the card is on Human Review",
+   "merge_class": "core",
+   "flag": "evidenceLog (already on)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 13,
+    "hours": 1.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (8.1; decision 27)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "HS04",
+   "phase": "2",
+   "unit": "Add `tools/runner-eval/**` to the axle runner path policy",
+   "owner": "person: a core change to fleet `hub/values.yaml`; the hub-admin assistant is human of record if it did not write it (decision 24)",
+   "depends_on": [
+    "HS02",
+    "S111"
+   ],
+   "definition_of_done": "`runners.repoPolicies` for the axle repository lists `tools/runner-eval/**`, and the owns checker reports nothing outside for S202 and S304.",
+   "owns": [
+    {
+     "repo": "your-org/fleet-repo",
+     "globs": [
+      "hub/values.yaml"
+     ]
+    }
+   ],
+   "policy_check": "in policy; hub topology paths, so the card is on Human Review",
+   "merge_class": "core",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 0,
+    "hours": 0.5
+   },
+   "source": [
+    "your-org/fleet-repo:hub/values.yaml (runners.repoPolicies)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S202",
+   "phase": "2",
+   "unit": "runner-eval: paired blind comparison with repeats",
+   "owner": "runner",
+   "depends_on": [
+    "HS04"
+   ],
+   "definition_of_done": "A compare command takes a baseline and a candidate over the same task ids with N repeats, assigns arm labels at random, writes a result that does not name the candidate, and reports pass rate, tokens and requests per arm. Identical arms report no regression; a degraded fixture arm is flagged. `runner eval (fixtures and scorer)` is green once the pull request leaves draft. VERIFY is prose, because these tests are Python and the runner runs only npm commands.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "tools/runner-eval/runner_eval/**",
+      "tools/runner-eval/tests/test_runner_eval.py",
+      "tools/runner-eval/README.md"
+     ]
+    }
+   ],
+   "policy_check": "outside the runner path policy today: tools/runner-eval/runner_eval/**, tools/runner-eval/tests/test_runner_eval.py, tools/runner-eval/README.md; HS04 changes the policy first",
+   "merge_class": "a",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:tools/runner-eval/README.md",
+    "brightwire-ai/axle:.github/workflows/ci.yml (line 310)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S203",
+   "phase": "2",
+   "unit": "Measure the A/A noise floor on the cheap suite",
+   "owner": "hub persona: engineering dispatches the runs and writes the status note",
+   "depends_on": [
+    "S202",
+    "R32"
+   ],
+   "definition_of_done": "A status note gives, for two identical arms over three repeats of the three cheap tasks, pass rate, tokens and requests per arm and the false-flag rate. Cost reads unknown on the subscription path.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "docs/status/sf-eval-noise-floor.md"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "a",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 21,
+    "hours": 1
+   },
+   "source": [
+    "brightwire-ai/axle:tools/runner-eval (cheap suite: USD 3.50 cap a pass)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "HS05",
+   "phase": "2",
+   "unit": "Set the regression threshold and the caps from S203",
+   "owner": "person: the platform owner",
+   "depends_on": [
+    "S203"
+   ],
+   "definition_of_done": "The plan records the threshold, the per-run cap and the monthly cap, each in a unit the live path can measure (tokens or requests where dollars are unknown).",
+   "owns": [],
+   "policy_check": "n/a (no files)",
+   "merge_class": "n/a",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 0,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (decisions 3, 4; questions 14b, 14c)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S205",
+   "phase": "2",
+   "unit": "Control API: eval run record and its three counters",
+   "owner": "runner",
+   "depends_on": [
+    "S114",
+    "S202",
+    "S121"
+   ],
+   "definition_of_done": "An eval run that `tools/runner-eval` reports is recorded append-only with arms, repeats, per-arm pass rate, tokens, requests, the cap and the stop reason. The report carries `evalRuns`, `evalRegressionFlagged` and `evalBudgetStopped` through the S104 table. Flag off changes nothing. A test shows no token, key or brief in the record.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/sf-eval.js",
+      "services/control-api/test/sf_eval.test.js",
+      "services/control-api/src/app.js",
+      "services/control-api/openapi.yaml",
+      "services/control-api/src/sf-counters.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "softwareFactory.evalGate (new, default false)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (section 8, phase 2)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S207",
+   "phase": "2",
+   "unit": "axle: report-only `sf eval` check on changes to skills, rules, prompts and model parameters",
+   "owner": "runner",
+   "depends_on": [
+    "S205",
+    "HS05"
+   ],
+   "definition_of_done": "A pull request that touches a trigger path gets one result that names the eval run. It never concludes failure while report-only, so an unrelated green pull request still merges through the governed route. A person marks this pull request ready, because it changes a workflow file. If starting an eval run from a workflow needs a new secret, that is a new decision under N1 before the card is cut.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      ".github/workflows/sf-eval.yml"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "core",
+   "flag": "report-only (a workflow cannot read the Control API key)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (section 3; N1; N3)",
+    "brightwire-ai/axle:services/control-api/src/runners.js (markReady)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S208",
+   "phase": "2",
+   "unit": "agent-packs: the same report-only check",
+   "owner": "runner",
+   "depends_on": [
+    "S207"
+   ],
+   "definition_of_done": "A pack pull request that changes a skill gets one result that names the eval run, and it never concludes failure while report-only.",
+   "owns": [
+    {
+     "repo": "your-org/packs-repo",
+     "globs": [
+      ".github/workflows/sf-eval.yml"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "core",
+   "flag": "report-only",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (section 3)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S209",
+   "phase": "2",
+   "unit": "Enable `evalGate` (section 3 sequence)",
+   "owner": "runner (chart and fleet pull requests), hub persona (hub proof, soak), person (tenant proof, core merges)",
+   "depends_on": [
+    "S205",
+    "S207",
+    "S208",
+    "HS05"
+   ],
+   "definition_of_done": "The section 3 sequence for `softwareFactory.evalGate`: the chart key (default false) in a core pull request, a hub pin with the key off, the enable pull request, one proof run on a hub route and one on a tenant route of the operator's own tenant, a 7-day soak read from the phase counters, then the chart default. The gate leaves report-only only on the rule 14b sets, and not before 14 days (N3).",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "charts/axle-hub/values.yaml",
+      "charts/axle-hub/values.schema.json",
+      "charts/axle-hub/templates/control-api/deployment.yaml",
+      "charts/axle-hub/tests/test_software_factory.sh"
+     ]
+    },
+    {
+     "repo": "your-org/fleet-repo",
+     "globs": [
+      "hub/values.yaml",
+      "versions.yaml",
+      "bootstrap/values/axle-argocd-bootstrap.yaml",
+      "ci/tests/test_coding_gateway_route.py"
+     ]
+    }
+   ],
+   "policy_check": "in policy; hub topology paths, so the card is on Human Review",
+   "merge_class": "core",
+   "flag": "softwareFactory.evalGate (new, default false)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 26,
+    "hours": 3
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (N3)",
+    "estimate: chart 5 + pin 3 + enable 3 + two proofs 10 + default 5; soak time not in hours"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S301",
+   "phase": "3",
+   "unit": "Runner: playbook block in the runner-composed brief",
+   "owner": "runner",
+   "depends_on": [
+    "S114"
+   ],
+   "definition_of_done": "`composeBrief` adds a bounded block (failing test first on a bug card, a runtime check that cleans up after itself, callers outside the diff) when the switch is on. The switch is open under question 20: the card's `Playbook:` line, which the to-tickets template writes, or a hub key (then `CA/src/config.js` and `CA/src/runners.js` join the owns). A test asserts the block and the brief's size limit. `cd services/runner && npm ci && npm test` passes.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/runner/src/llm.mjs",
+      "services/runner/test/llm.test.mjs"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "a",
+   "flag": "playbook switch (20 decides: card line or hub key)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:services/runner/src/llm.mjs (composeBrief)",
+    "your-org/packs-repo:hub/skills/to-tickets/SKILL.md"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S302",
+   "phase": "3",
+   "unit": "AGENTS.md: runtime-verify, interrogate, blast radius and the handoff note",
+   "owner": "runner",
+   "depends_on": [
+    "S114"
+   ],
+   "definition_of_done": "`AGENTS.md` has the four playbooks next to Bug fix and Refactor. Doc lint passes. The pstack plan's unit 6 says no AGENTS.md edit; question 20 settles which plan owns this text.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "AGENTS.md"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "none (repository text)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 3,
+    "hours": 0.25
+   },
+   "source": [
+    "brightwire-ai/axle:AGENTS.md",
+    "brightwire-ai/axle:docs/plan/pstack-practices-plan.md (unit 6)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S303",
+   "phase": "3",
+   "unit": "Reviewer rubric: blast radius, behaviour not implementation, subtract before add",
+   "owner": "runner",
+   "depends_on": [
+    "S114",
+    "R11",
+    "S123"
+   ],
+   "definition_of_done": "The pull request reviewer's `SYSTEM_PROMPT` names the three checks, and a test asserts the text. A planted caller break is one of the S304 tasks. If 20 puts the rubric in the reviewer seat's skill instead, the owns move to that skill (class a, in policy).",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/reviews.js",
+      "services/control-api/test/reviews.test.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:services/control-api/src/reviews.js (line 247)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S304",
+   "phase": "3",
+   "unit": "Five fixture bug tasks that show the failing test comes first",
+   "owner": "runner",
+   "depends_on": [
+    "S301",
+    "HS04"
+   ],
+   "definition_of_done": "Five task files whose base fails a gold test. On each, a run's first commit adds a test that fails on the base, and the run record shows it.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "tools/runner-eval/tasks/**"
+     ]
+    }
+   ],
+   "policy_check": "outside the runner path policy today: tools/runner-eval/tasks/**; HS04 changes the policy first",
+   "merge_class": "a",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 30,
+    "hours": 1
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (section 8, phase 3)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S305",
+   "phase": "3",
+   "unit": "Enable `playbooks` (section 3 sequence)",
+   "owner": "runner (chart and fleet pull requests), hub persona (hub proof, soak), person (tenant proof, core merges)",
+   "depends_on": [
+    "S301",
+    "S302",
+    "S303",
+    "S304"
+   ],
+   "definition_of_done": "The section 3 sequence for `softwareFactory.playbooks`: the chart key (default false) in a core pull request, a hub pin with the key off, the enable pull request, one proof run on a hub route and one on a tenant route of the operator's own tenant, a 7-day soak read from the phase counters, then the chart default. The key exists only if 20 picks a hub key. Both proofs are bug cards that show a failing test first, and runtime-verify leaves no stray process. Pack text, if any, lands on the canary spoke first, switched off.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "charts/axle-hub/values.yaml",
+      "charts/axle-hub/values.schema.json",
+      "charts/axle-hub/templates/control-api/deployment.yaml",
+      "charts/axle-hub/tests/test_software_factory.sh"
+     ]
+    },
+    {
+     "repo": "your-org/fleet-repo",
+     "globs": [
+      "hub/values.yaml",
+      "versions.yaml",
+      "bootstrap/values/axle-argocd-bootstrap.yaml",
+      "ci/tests/test_coding_gateway_route.py"
+     ]
+    }
+   ],
+   "policy_check": "in policy; hub topology paths, so the card is on Human Review",
+   "merge_class": "core",
+   "flag": "playbook switch: softwareFactory.playbooks (name proposed), only if 20 picks a hub key",
+   "waits_on": [],
+   "estimate": {
+    "usd": 26,
+    "hours": 3
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (8, 8.1)",
+    "estimate: chart 5 + pin 3 + enable 3 + two proofs 10 + default 5; soak time not in hours"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S401",
+   "phase": "4",
+   "unit": "Control API: signal record from what the hub already holds",
+   "owner": "runner",
+   "depends_on": [
+    "S114"
+   ],
+   "definition_of_done": "Release state, restarts and rollout snags the hub already reads become signal events. Repeated identical signals are one event with a count. A field outside the allowed set is dropped and counted. The report carries `signalsAccepted` and `signalsDropped` through the S104 table. Flag off changes nothing.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/sf-signals.js",
+      "services/control-api/test/sf_signals.test.js",
+      "services/control-api/src/server.js",
+      "services/control-api/src/sf-counters.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "softwareFactory.signals (new, default false)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 10,
+    "hours": 1
+   },
+   "source": [
+    "brightwire-ai/axle:services/control-api/src/fleetstatus.js",
+    "brightwire-ai/axle:services/control-api/src/rollouts.js"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S403",
+   "phase": "4",
+   "unit": "Only if 16 keeps the emitter: signal intake from spokes",
+   "owner": "runner",
+   "depends_on": [
+    "S401",
+    "S121"
+   ],
+   "definition_of_done": "Dropped 2026-12-07 (SF decision 35, question 16): the gateway emitter is dropped. A tenant-authenticated route accepts only the allowlisted fields. A payload with message text is dropped and counted. A fixture exception repeated 10 times becomes one event with a count. Flag off changes nothing.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/app.js",
+      "services/control-api/src/sf-signals.js",
+      "services/control-api/test/sf_signal_intake.test.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "softwareFactory.signals",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (section 3, gateway hook; question 16)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S405",
+   "phase": "4",
+   "unit": "Only if 16 keeps the emitter: the gateway emitter, off by default",
+   "owner": "runner",
+   "depends_on": [
+    "S403"
+   ],
+   "definition_of_done": "Dropped 2026-12-07 (SF decision 35, question 16): the gateway emitter is dropped. With the emitter off the gateway is unchanged. On, it sends exception fingerprints and counts to the hub over the spoke's existing authentication, with no message content and no new secret.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/gateway-image/patches/**"
+     ]
+    }
+   ],
+   "policy_check": "in policy (services/gateway-image/patches/** is in the axle runner policy); the cut names the patch file and its test",
+   "merge_class": "b",
+   "flag": "gateway.sfSignals.enabled (new, per spoke, default false)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (section 3; question 16)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S406",
+   "phase": "4",
+   "unit": "Only if 16 keeps the emitter: the spoke chart value",
+   "owner": "runner",
+   "depends_on": [
+    "S405"
+   ],
+   "definition_of_done": "Dropped 2026-12-07 (SF decision 35, question 16): the gateway emitter is dropped. The spoke chart schema accepts `gateway.sfSignals.enabled`, default false, and the gateway renders it; a chart test covers both values. The first spoke to switch it on is the operator's own tenant (21c).",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "charts/axle-spoke/**"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "a",
+   "flag": "gateway.sfSignals.enabled (new, per spoke, default false)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:charts/axle-spoke/values.schema.json"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S404",
+   "phase": "4",
+   "unit": "Enable `signals` (section 3 sequence)",
+   "owner": "runner (chart and fleet pull requests), hub persona (hub proof, soak), person (tenant proof, core merges)",
+   "depends_on": [
+    "S401"
+   ],
+   "definition_of_done": "The section 3 sequence for `softwareFactory.signals`: the chart key (default false) in a core pull request, a hub pin with the key off, the enable pull request, one proof run on a hub route and one on a tenant route of the operator's own tenant, a 7-day soak read from the phase counters, then the chart default. Each proof reads a counted signal. If 16 keeps the emitter, S406 joins the dependencies and the first spoke opt-in is the operator's own tenant, by a fleet spoke values change (21c).",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "charts/axle-hub/values.yaml",
+      "charts/axle-hub/values.schema.json",
+      "charts/axle-hub/templates/control-api/deployment.yaml",
+      "charts/axle-hub/tests/test_software_factory.sh"
+     ]
+    },
+    {
+     "repo": "your-org/fleet-repo",
+     "globs": [
+      "hub/values.yaml",
+      "versions.yaml",
+      "bootstrap/values/axle-argocd-bootstrap.yaml",
+      "ci/tests/test_coding_gateway_route.py"
+     ]
+    }
+   ],
+   "policy_check": "in policy; hub topology paths, so the card is on Human Review",
+   "merge_class": "core",
+   "flag": "softwareFactory.signals (new, default false)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 26,
+    "hours": 3
+   },
+   "source": [
+    "estimate: chart 5 + pin 3 + enable 3 + two proofs 10 + default 5; soak time not in hours"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S501",
+   "phase": "5",
+   "unit": "Optional `## CONTRACT` card section",
+   "owner": "runner",
+   "depends_on": [
+    "S305"
+   ],
+   "definition_of_done": "Deferred 2026-12-07 (SF decision 33, question 15c): not cut in this plan. Two unfenced CONTRACT headings answer 400; a fenced one is text; a small card dispatches with no contract. `contractChecked` and `contractRefused` reach the report through the S104 table. Flag off changes nothing.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/card-dispatch.js",
+      "services/control-api/test/card_dispatch.test.js",
+      "services/control-api/src/sf-counters.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "softwareFactory.contracts (new, default false)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:services/control-api/src/card-dispatch.js (parseCardBrief)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S502",
+   "phase": "5",
+   "unit": "A child contract may only narrow its parent's",
+   "owner": "runner",
+   "depends_on": [
+    "S501"
+   ],
+   "definition_of_done": "Deferred 2026-12-07 (SF decision 33, question 15c): not cut in this plan. A child contract that widens its parent is refused and one that narrows it is accepted, by test.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/contract-scope.js",
+      "services/control-api/test/contract_scope.test.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "contracts",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (R5)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S503",
+   "phase": "5",
+   "unit": "Enable `contracts` (section 3 sequence)",
+   "owner": "runner (chart and fleet pull requests), hub persona (hub proof, soak), person (tenant proof, core merges)",
+   "depends_on": [
+    "S501",
+    "S502"
+   ],
+   "definition_of_done": "Deferred 2026-12-07 (SF decision 33, question 15c): not cut in this plan. The section 3 sequence for `softwareFactory.contracts`: the chart key (default false) in a core pull request, a hub pin with the key off, the enable pull request, one proof run on a hub route and one on a tenant route of the operator's own tenant, a 7-day soak read from the phase counters, then the chart default.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "charts/axle-hub/values.yaml",
+      "charts/axle-hub/values.schema.json",
+      "charts/axle-hub/templates/control-api/deployment.yaml",
+      "charts/axle-hub/tests/test_software_factory.sh"
+     ]
+    },
+    {
+     "repo": "your-org/fleet-repo",
+     "globs": [
+      "hub/values.yaml",
+      "versions.yaml",
+      "bootstrap/values/axle-argocd-bootstrap.yaml",
+      "ci/tests/test_coding_gateway_route.py"
+     ]
+    }
+   ],
+   "policy_check": "in policy; hub topology paths, so the card is on Human Review",
+   "merge_class": "core",
+   "flag": "softwareFactory.contracts (new, default false)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 26,
+    "hours": 3
+   },
+   "source": [
+    "estimate: chart 5 + pin 3 + enable 3 + two proofs 10 + default 5; soak time not in hours"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S601",
+   "phase": "6",
+   "unit": "Sweep: one comment per finding on an unchanged card",
+   "owner": "runner",
+   "depends_on": [
+    "R07"
+   ],
+   "definition_of_done": "The same rule on the same unchanged card yields one comment across several sweeps, even when another comment lands in between. A fixture shows it, and other findings are unchanged.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/sweep.js",
+      "services/control-api/test/sweep.test.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "none named",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:services/control-api/src/sweep.js (around line 2377)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S602",
+   "phase": "6",
+   "unit": "Control API: runner heartbeat column, stamp and reclaim",
+   "owner": "runner",
+   "depends_on": [
+    "S123"
+   ],
+   "definition_of_done": "`schema.sql` adds the column with `ADD COLUMN IF NOT EXISTS`; a heartbeat or progress post stamps it. With the reclaim switch on, a running row with no heartbeat for longer than its lease is ended and the lease freed; a row with a fresh heartbeat is left alone; `claimReclaimed` counts the first case through the S104 table. A second Control API start applies the schema without error. The switch is `softwareFactory.readyQueue` (v0.2) or a key 21b names.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/schema.sql",
+      "services/control-api/src/runners.js",
+      "services/control-api/src/config.js",
+      "services/control-api/test/runner_heartbeat.test.js",
+      "services/control-api/src/sf-counters.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "reclaim switch, default off (`readyQueue` or a key 21b names)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:services/control-api/src/schema.sql",
+    "brightwire-ai/axle:services/control-api/src/server.js"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S603",
+   "phase": "6",
+   "unit": "Runner: post a heartbeat on a timer",
+   "owner": "runner",
+   "depends_on": [
+    "S602",
+    "S101"
+   ],
+   "definition_of_done": "While a run is alive the runner posts a heartbeat at a fixed interval and stops at exit; a fake-clock test shows both.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/runner/src/runner.mjs",
+      "services/runner/src/heartbeat.mjs",
+      "services/runner/test/heartbeat.test.mjs"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "a",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:services/runner/src/runner.mjs (postProgress)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S605",
+   "phase": "6",
+   "unit": "Move the frontier, overlap and lease work to the work-topology plan",
+   "owner": "runner (docs)",
+   "depends_on": [
+    "HS02",
+    "S126",
+    "R07"
+   ],
+   "definition_of_done": "The work-topology plan names which of its units deliver the ready frontier, overlap refusal and the lease, with edges read from `card-state.v1` `depends_on`. This plan then drops those items from phase 6.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "docs/plan/agent-runner-work-topology-plan.md"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "a",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 3,
+    "hours": 0.25
+   },
+   "source": [
+    "brightwire-ai/axle:docs/plan/agent-runner-work-topology-plan.md (units 3, 4, 13)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S606",
+   "phase": "6",
+   "unit": "Only if 15b keeps it in SF: ready frontier and cycle refusal",
+   "owner": "runner",
+   "depends_on": [
+    "S114"
+   ],
+   "definition_of_done": "Dropped 2026-12-07 (SF decision 32, question 15b): the frontier moves to the work-topology plan (S605). A pure module computes the ready frontier from `card-state.v1` edges: it matches a fixture graph, closing a blocker releases its dependents, and a cycle is refused. `readyServed` and `cycleRefused` move; flag off changes nothing. Phase 6 builds on phase 5, so S503 joins the dependencies unless 15c defers phase 5.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/ready-frontier.js",
+      "services/control-api/test/ready_frontier.test.js",
+      "services/control-api/src/sf-counters.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "softwareFactory.readyQueue (new, default false)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 10,
+    "hours": 1
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (section 8, phase 6)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S608",
+   "phase": "6",
+   "unit": "Enable `readyQueue` (section 3 sequence)",
+   "owner": "runner (chart and fleet pull requests), hub persona (hub proof, soak), person (tenant proof, core merges)",
+   "depends_on": [
+    "S603",
+    "S114"
+   ],
+   "definition_of_done": "The section 3 sequence for `softwareFactory.readyQueue`: the chart key (default false) in a core pull request, a hub pin with the key off, the enable pull request, one proof run on a hub route and one on a tenant route of the operator's own tenant, a 7-day soak read from the phase counters, then the chart default. Covers every phase 6 key that exists after 15b and 21b. The reclaim proof is a run whose heartbeat stops and whose lease is freed within its lease time.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "charts/axle-hub/values.yaml",
+      "charts/axle-hub/values.schema.json",
+      "charts/axle-hub/templates/control-api/deployment.yaml",
+      "charts/axle-hub/tests/test_software_factory.sh"
+     ]
+    },
+    {
+     "repo": "your-org/fleet-repo",
+     "globs": [
+      "hub/values.yaml",
+      "versions.yaml",
+      "bootstrap/values/axle-argocd-bootstrap.yaml",
+      "ci/tests/test_coding_gateway_route.py"
+     ]
+    }
+   ],
+   "policy_check": "in policy; hub topology paths, so the card is on Human Review",
+   "merge_class": "core",
+   "flag": "softwareFactory.readyQueue and the reclaim key, if 21b names one (default false)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 26,
+    "hours": 3
+   },
+   "source": [
+    "estimate: chart 5 + pin 3 + enable 3 + two proofs 10 + default 5; soak time not in hours"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "HS06",
+   "phase": "7",
+   "unit": "The lesson distiller leaves dry run",
+   "owner": "person: the platform owner, on the fleet self-improvement programme",
+   "depends_on": [],
+   "definition_of_done": "The hub pack no longer describes the distiller cron as a dry run, and one proposal of its own has merged.",
+   "owns": [],
+   "policy_check": "n/a (no files)",
+   "merge_class": "n/a",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 0,
+    "hours": 0.5
+   },
+   "source": [
+    "your-org/packs-repo:hub/pack.yaml (line 849)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S701",
+   "phase": "7",
+   "unit": "File or touch a lesson for failed runs the sweep misses",
+   "owner": "runner",
+   "depends_on": [
+    "S114",
+    "HS06",
+    "S601"
+   ],
+   "definition_of_done": "A failed cardless run, or one on a board the sweep does not read, files one lesson; a repeat touches it and adds none; no card is opened and no run is dispatched; the counter that 17 names in place of `signalCardsOpened` reaches the report through the S104 table; flag off changes nothing.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "services/control-api/src/sweep.js",
+      "services/control-api/test/sweep.test.js",
+      "services/control-api/src/sf-counters.js"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "b",
+   "flag": "softwareFactory.remediation (new, default false)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 5,
+    "hours": 0.5
+   },
+   "source": [
+    "brightwire-ai/axle:services/control-api/src/sweep.js (lines 1928-2068)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "S703",
+   "phase": "7",
+   "unit": "Enable `remediation` (section 3 sequence)",
+   "owner": "runner (chart and fleet pull requests), hub persona (hub proof, soak), person (tenant proof, core merges)",
+   "depends_on": [
+    "S701"
+   ],
+   "definition_of_done": "The section 3 sequence for `softwareFactory.remediation`: the chart key (default false) in a core pull request, a hub pin with the key off, the enable pull request, one proof run on a hub route and one on a tenant route of the operator's own tenant, a 7-day soak read from the phase counters, then the chart default.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "charts/axle-hub/values.yaml",
+      "charts/axle-hub/values.schema.json",
+      "charts/axle-hub/templates/control-api/deployment.yaml",
+      "charts/axle-hub/tests/test_software_factory.sh"
+     ]
+    },
+    {
+     "repo": "your-org/fleet-repo",
+     "globs": [
+      "hub/values.yaml",
+      "versions.yaml",
+      "bootstrap/values/axle-argocd-bootstrap.yaml",
+      "ci/tests/test_coding_gateway_route.py"
+     ]
+    }
+   ],
+   "policy_check": "in policy; hub topology paths, so the card is on Human Review",
+   "merge_class": "core",
+   "flag": "softwareFactory.remediation (new, default false)",
+   "waits_on": [],
+   "estimate": {
+    "usd": 26,
+    "hours": 3
+   },
+   "source": [
+    "estimate: chart 5 + pin 3 + enable 3 + two proofs 10 + default 5; soak time not in hours"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "HS02",
+   "phase": "all",
+   "unit": "Answer the second question batch of both PRDs and record each answer in the PRD that asked it",
+   "owner": "person: the platform owner answers; the hub-admin assistant puts the questions and records the answers",
+   "depends_on": [],
+   "definition_of_done": "Done 2026-12-07: the owner accepted the recommended pick of every question in the second batch (SF decisions 28 to 46; lane PRD section 10) and answered GATE yes (SF decision 47, wave 0 card R15). INST stays open.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "docs/prd/software-factory-module-prd.md",
+      "docs/prd/spoke-build-lane-prd.md"
+     ]
+    }
+   ],
+   "policy_check": "in policy",
+   "merge_class": "a",
+   "flag": "none",
+   "waits_on": [],
+   "estimate": {
+    "usd": 0,
+    "hours": 1
+   },
+   "source": [
+    "brightwire-ai/axle:docs/prd/software-factory-module-prd.md (10.1, 10.2)",
+    "brightwire-ai/axle:docs/prd/spoke-build-lane-prd.md (10)"
+   ],
+   "track": "sf"
+  },
+  {
+   "id": "HS07",
+   "phase": "across",
+   "track": "sf",
+   "unit": "Bring docs/architecture/secure-software-factory.md in line with R13",
+   "owner": "person (the hub-admin assistant writes a docs pull request; the reviewer approves)",
+   "depends_on": [
+    "R13"
+   ],
+   "definition_of_done": "The passages of docs/architecture/secure-software-factory.md that describe the F1 flag use the wording R13 puts in docs/runbooks/hub-agents.md. A routine docs pull request, merged on the reviewer approve.",
+   "owns": [
+    {
+     "repo": "brightwire-ai/axle",
+     "globs": [
+      "docs/architecture/secure-software-factory.md"
+     ]
+    }
+   ],
+   "policy_check": "outside the runner path policy (docs/architecture/**), so a person writes it",
+   "merge_class": "a",
+   "flag": "-",
+   "waits_on": [],
+   "estimate": {
+    "usd": 0,
+    "hours": 0.5
+   },
+   "source": [
+    "SSF-F1-GATE record (hub card)"
+   ]
+  },
+  {
+   "id": "HL01",
+   "unit": "Builder seat, Builds board project, EPIC human, reviewer pin method",
+   "owner": "person (operator)",
+   "depends_on": [],
+   "definition_of_done": "Card names each; the pin method is a direct third-family pin or the sidecar exemption (L028)",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "n/a",
+   "waits_on": [],
+   "estimate": "0; 0.5",
+   "source": "PL 8 ph0 (e)(h), Q9",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "HL02",
+   "unit": "Label the earlier packs PR fixture-removal-approved and merge it",
+   "owner": "person (owner: label, re-run the checks, merge)",
+   "depends_on": [
+    "L002",
+    "R07"
+   ],
+   "definition_of_done": "Label added and the evaluator guard green; squash-merged by the owner after R07 (D4), because the assistant wrote every commit.",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "core",
+   "waits_on": [],
+   "estimate": "0; 0.5",
+   "source": "earlier packs PR; PL 10.1 #18",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L002",
+   "unit": "Bring the earlier packs PR up to main and renumber it",
+   "owner": "assistant",
+   "depends_on": [],
+   "definition_of_done": "Done 2026-12-06: main merged in (3b7cb22), packs regenerated (53c08e1); spoke-base 0.4.103 and coder-dispatch 1.6.0 keep the 1.5.0 gates; contract test 79 of 79 and all 18 packs green.",
+   "owns_and_policy_check": "sb/**, regen, .github/workflows/ci.yml, tests/**: in",
+   "merge_class": "core",
+   "waits_on": [],
+   "estimate": "0; 1",
+   "source": "earlier packs PRs; PL 8 ph0 (c)",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L004",
+   "unit": "human-gate excepts a Quick build's acceptance (D6)",
+   "owner": "runner",
+   "depends_on": [
+    "HL02"
+   ],
+   "definition_of_done": "A chat reply accepts a Quick build, recorded unverified, gating no merge; case chat-feedback still passes",
+   "owns_and_policy_check": "sb/skills/human-gate/**, sb/fixtures/human-gate.eval.yaml, regen: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL Q5; human-gate 1.2.0",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L005",
+   "unit": "OP pack: builder seat and reviewer seed chain",
+   "owner": "runner",
+   "depends_on": [
+    "HL01",
+    "HL02"
+   ],
+   "definition_of_done": "Builder seat named; the reviewer seed no longer starts with the coder's families; validate green",
+   "owns_and_policy_check": "tenants/OP/pack.yaml, tenants/OP/defaults/agents.local.json5: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph0 (e)",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L028",
+   "unit": "Sidecar keeps the reviewer's pack chain (if HL01 picks it)",
+   "owner": "runner",
+   "depends_on": [
+    "HL01",
+    "R07"
+   ],
+   "definition_of_done": "Reviewer chain kept as packed; planning seats still reordered; tests",
+   "owns_and_policy_check": "services/sidecar/src/modelchain.js, services/sidecar/test/modelchain.test.js: in",
+   "merge_class": "a",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "axle modelchain.js",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L006",
+   "unit": "OP pack: draft lane skill",
+   "owner": "runner",
+   "depends_on": [
+    "L005"
+   ],
+   "definition_of_done": "Intake fields, acceptance lines, stop rule, card record (PL F9, PL F12); a fixture yields an PL F2 card",
+   "owns_and_policy_check": "tenants/OP/skills/LANE/**, tenants/OP/fixtures/LANE.eval.yaml, tenants/OP/pack.yaml: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph0 (i)",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L008",
+   "unit": "Canary pin: regenerated pack (and L028 sidecar if built)",
+   "owner": "hub persona + person",
+   "depends_on": [
+    "HL02",
+    "L004"
+   ],
+   "definition_of_done": "Pack lines only; window, watcher, no agent turn; verify-turn; 240 min soak (sidecar: plus next morning)",
+   "owns_and_policy_check": "fleet spokes/CANARY/values.yaml: in",
+   "merge_class": "a (pack); b (sidecar)",
+   "waits_on": [],
+   "estimate": "1; 1 + soak",
+   "source": "CS 4; fleet roster",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L010",
+   "unit": "OP pin; reviewer live chain",
+   "owner": "hub persona + person",
+   "depends_on": [
+    "L008"
+   ],
+   "definition_of_done": "verify-turn passes; repeats if L005, L006 or L028 land later; the reviewer's live chain starts outside the coder's families (e)",
+   "owns_and_policy_check": "fleet spokes/OP/values.yaml: in",
+   "merge_class": "a (pack); b (sidecar)",
+   "waits_on": [],
+   "estimate": "1; 1",
+   "source": "PL 8 ph0 (e)",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L088",
+   "unit": "Third running spoke: pack and Pulse pins",
+   "owner": "hub persona + person",
+   "depends_on": [
+    "L010",
+    "L019"
+   ],
+   "definition_of_done": "No agent turn; verify-turn passes; pack 18 versions behind, diff read first",
+   "owns_and_policy_check": "fleet spokes/SLUG/values.yaml, pulse-values.yaml: in",
+   "merge_class": "a (pack); b (Pulse)",
+   "waits_on": [
+    "owner's yes"
+   ],
+   "estimate": "1; 1",
+   "source": "fleet roster, delegation",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L011",
+   "unit": "Hub chart schema admits sourcePaths and the D5 key",
+   "owner": "runner",
+   "depends_on": [
+    "R07"
+   ],
+   "definition_of_done": "Tenant entry takes both; other keys refused; test_spoke_wiki.sh renders them",
+   "owns_and_policy_check": "chart/values.schema.json, chart/tests/test_spoke_wiki.sh: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph0 (d)",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L012",
+   "unit": "D5: mark a routine tenant PR ready once green",
+   "owner": "runner",
+   "depends_on": [
+    "R07",
+    "R11",
+    "R15",
+    "R21"
+   ],
+   "definition_of_done": "Key on, routine paths, green: marked ready once, audit event; else stays draft; tests",
+   "owns_and_policy_check": "cap/src/reviews.js, runners.js, server.js, cap/test/tenant_routine_ready.test.js: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL Q11",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L016",
+   "unit": "Pin chart and image; dashboards/** and sourcePaths for OP",
+   "owner": "hub persona; assistant merges",
+   "depends_on": [
+    "L011",
+    "L012",
+    "R14"
+   ],
+   "definition_of_done": "Synced; OP's entry adds dashboards/**; sourcePaths: site/**, .github/CODEOWNERS, dashboards/** (replaces the default)",
+   "owns_and_policy_check": "fleet versions.yaml, hub/values.yaml, bootstrap/values/*.yaml: in",
+   "merge_class": "core",
+   "waits_on": [],
+   "estimate": "1; 1",
+   "source": "PL 8 ph0 (d)",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L017",
+   "unit": "D5 key on for OP; proof (f)",
+   "owner": "hub persona; assistant merges",
+   "depends_on": [
+    "L016"
+   ],
+   "definition_of_done": "Key on OP only; a routine OP PR leaves draft once green and the reviewer seat decides",
+   "owns_and_policy_check": "fleet hub/values.yaml: in",
+   "merge_class": "core",
+   "waits_on": [],
+   "estimate": "1; 1",
+   "source": "PL Q11, 8 ph0 (f)",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L018",
+   "unit": "Standing Builds board on OP",
+   "owner": "spoke persona",
+   "depends_on": [
+    "HL01"
+   ],
+   "definition_of_done": "Template board: seven lists, labels, EPIC with the human, refused label; next sweep reads it unskipped (h)",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "n/a",
+   "waits_on": [],
+   "estimate": "1; 0.5",
+   "source": "PL 8 ph0 (h); sweep.js",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L019",
+   "unit": "Pulse image with the earlier Pulse PR: canary, then OP",
+   "owner": "hub persona + person",
+   "depends_on": [],
+   "definition_of_done": "Canary in window, 240 min soak, then OP; kiosk responses carry the sandbox header (g)",
+   "owns_and_policy_check": "fleet spokes/CANARY/pulse-values.yaml, spokes/OP/pulse-values.yaml: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "1; 1 + soak",
+   "source": "earlier axle PR; CS 1",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "L027",
+   "unit": "Phase 0 proofs and exit",
+   "owner": "hub persona + person",
+   "depends_on": [
+    "R31",
+    "R32",
+    "L006",
+    "L010",
+    "L016",
+    "L017",
+    "L018",
+    "L019"
+   ],
+   "definition_of_done": "EPIC records (a) R31 run, PR; (b) its tokens, requests via ?run=; (c) skill-cut card gets 201; (d) dashboard card runs, source route reads it; (e)-(i) linked",
+   "owns_and_policy_check": "dashboards/**: out today, in after L016",
+   "merge_class": "green",
+   "waits_on": [],
+   "estimate": "1 per proof; 2",
+   "source": "PL 8 ph0",
+   "phase": "0",
+   "track": "lane"
+  },
+  {
+   "id": "HL03",
+   "unit": "Name the requester, three requests, the comparison and who merges",
+   "owner": "person (operator)",
+   "depends_on": [
+    "L027"
+   ],
+   "definition_of_done": "Card lists them; a named person merges dashboard PRs (no auto-merge before Q13)",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "n/a",
+   "waits_on": [],
+   "estimate": "0; 0.5",
+   "source": "PL 8 ph1",
+   "phase": "1",
+   "track": "lane"
+  },
+  {
+   "id": "L102",
+   "unit": "Three Quick builds on OP",
+   "owner": "spoke persona (builder)",
+   "depends_on": [
+    "HL03"
+   ],
+   "definition_of_done": "Each PR only its document; 2 of 3 accepted first run, all within two rounds; runs, rounds, time, tokens, requests on cards; person merges counted",
+   "owns_and_policy_check": "dashboards/**: in after L016",
+   "merge_class": "green",
+   "waits_on": [],
+   "estimate": "5 per card; 3",
+   "source": "PL 8 ph1, 9",
+   "phase": "1",
+   "track": "lane"
+  },
+  {
+   "id": "L105",
+   "unit": "One request through the full project loop",
+   "owner": "spoke persona",
+   "depends_on": [
+    "HL03"
+   ],
+   "definition_of_done": "Card records runs, rounds, time, tokens, requests and hand-read seat metered usage",
+   "owns_and_policy_check": "dashboards/**: in after L016",
+   "merge_class": "green",
+   "waits_on": [],
+   "estimate": "15; 2",
+   "source": "PL 8 ph1",
+   "phase": "1",
+   "track": "lane"
+  },
+  {
+   "id": "L106",
+   "unit": "Planted missing column; first refused request labelled",
+   "owner": "spoke persona (builder)",
+   "depends_on": [
+    "HL03"
+   ],
+   "definition_of_done": "Content CI fails, nothing merges; builder stops on the read-out check; refused label used once",
+   "owns_and_policy_check": "dashboards/**: in after L016",
+   "merge_class": "green",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph1",
+   "phase": "1",
+   "track": "lane"
+  },
+  {
+   "id": "L108",
+   "unit": "Phase 1 measurement and gate",
+   "owner": "hub persona + person",
+   "depends_on": [
+    "L102",
+    "L105",
+    "L106"
+   ],
+   "definition_of_done": "Per-build table on the EPIC; if Quick is not cheaper than the full loop, phase 2 waits for cause and fix",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "n/a",
+   "waits_on": [],
+   "estimate": "0; 2",
+   "source": "PL 8 ph1",
+   "phase": "1",
+   "track": "lane"
+  },
+  {
+   "id": "HL04",
+   "unit": "Widen the axle runner policy for the content template paths",
+   "owner": "person (hub persona writes; assistant merges)",
+   "depends_on": [
+    "L108"
+   ],
+   "definition_of_done": "Adds cap/templates/content-repo/**, docs/templates/content-repo/**, tools/site/**; L209, L212, L221 check clean",
+   "owns_and_policy_check": "fleet hub/values.yaml: in",
+   "merge_class": "core",
+   "waits_on": [],
+   "estimate": "0; 0.5",
+   "source": "owns check",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L202",
+   "unit": "PL F8: refuse the dispatcher's approve",
+   "owner": "runner",
+   "depends_on": [
+    "L108"
+   ],
+   "definition_of_done": "That approve gets 403; other approves unchanged; tests",
+   "owns_and_policy_check": "cap/src/reviews.js, cap/test/tenant_review_independence.test.js: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL F8",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L203",
+   "unit": "PL F8: only the reviewer seat approves; same family becomes a comment",
+   "owner": "hub persona (note), then runner",
+   "depends_on": [
+    "L202",
+    "L010"
+   ],
+   "definition_of_done": "Card note names the seat and family source; tests for both rules",
+   "owns_and_policy_check": "cap/src/**, cap/test/**: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1.5",
+   "source": "PL F8",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L204",
+   "unit": "Per-tenant auto-merge setting",
+   "owner": "runner",
+   "depends_on": [
+    "L108",
+    "L011",
+    "L207"
+   ],
+   "definition_of_done": "Entry may set its own paths, else fleet-wide; schema key; tests",
+   "owns_and_policy_check": "cap/src/automerge.js, reviews.js, cap/test/automerge.test.js, chart/values.schema.json, chart/tests/test_spoke_wiki.sh: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL Q13",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L206",
+   "unit": "Auto-merge only v2 dashboards with no embed",
+   "owner": "runner",
+   "depends_on": [
+    "L204",
+    "L203"
+   ],
+   "definition_of_done": "v2 without embed merges on the reviewer's approve; v1, kiosk, embed do not; tests",
+   "owns_and_policy_check": "cap/src/automerge.js, reviews.js, cap/test/automerge.test.js: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 7, Q4a",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L207",
+   "unit": "Tenant route returns a PR's check results",
+   "owner": "runner",
+   "depends_on": [
+    "L108",
+    "L203"
+   ],
+   "definition_of_done": "Own PR's checks readable; another tenant's refused; openapi; tests",
+   "owns_and_policy_check": "cap/src/app.js, reviews.js, cap/openapi.yaml, cap/test/tenant_review_checks.test.js: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph2",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L209",
+   "unit": "Content template: column check and publish removal",
+   "owner": "runner",
+   "depends_on": [
+    "HL04"
+   ],
+   "definition_of_done": "v1, v2 and column checks; publish deletes only what it published; tests",
+   "owns_and_policy_check": "cap/templates/content-repo/**, docs/templates/content-repo/README.md, tools/site/**: out until HL04",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph2",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L212",
+   "unit": "Content template: text-is-data check (PL F17)",
+   "owner": "runner",
+   "depends_on": [
+    "L209"
+   ],
+   "definition_of_done": "A diff adding an outside URL is named and does not auto-merge",
+   "owns_and_policy_check": "cap/templates/content-repo/**: out until HL04",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL F17",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L210",
+   "unit": "OP's content repo applies the template",
+   "owner": "runner (hub route); person merges",
+   "depends_on": [
+    "L209",
+    "L212",
+    "L221"
+   ],
+   "definition_of_done": "A deleted document's published copy goes, others stay; the PL F17 check runs",
+   "owns_and_policy_check": ".github/workflows/** and checks: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "content publish.yml",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L213",
+   "unit": "Lane skill in spoke-base per build seat, starters, rules file, N3 lint",
+   "owner": "runner",
+   "depends_on": [
+    "L108",
+    "L006"
+   ],
+   "definition_of_done": "Build seats only; lint fails other seats or over 300 characters; other seats unchanged",
+   "owns_and_policy_check": "sb/skills/LANE/**, sb/fixtures/LANE.eval.yaml, regen, tools/lint-skill.sh: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1.5",
+   "source": "PL 8 ph2, N3",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L214",
+   "unit": "Build card template and Builds board recipe",
+   "owner": "runner",
+   "depends_on": [
+    "L213"
+   ],
+   "definition_of_done": "board-conventions names the card fields and the board recipe; fixture cases",
+   "owns_and_policy_check": "sb/skills/board-conventions/**, sb/fixtures/board-conventions.eval.yaml, regen: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph2",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L217",
+   "unit": "Lane fields on the run ledger; cost per build by range",
+   "owner": "runner",
+   "depends_on": [
+    "S123",
+    "L108"
+   ],
+   "definition_of_done": "Rows carry card, target, track, coder runs, change rounds, elapsed time and outcome, with ids that tie child runs and the review to the build (PL F12); cost per build over S121's range; tokens and requests where dollars are unknown, never zero; tests",
+   "owns_and_policy_check": "cap/src/**, cap/test/**, cap/openapi.yaml: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph2",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L219",
+   "unit": "Machine-enforced loop on tenant routes (PL F11)",
+   "owner": "runner",
+   "depends_on": [
+    "L207"
+   ],
+   "definition_of_done": "The PL F11 test passes on a tenant route",
+   "owns_and_policy_check": "cap/src/**, cap/test/**: in",
+   "merge_class": "b",
+   "waits_on": [
+    "work-topology plan units 5 and 7 Done (docs/plan/agent-runner-work-topology-plan.md)"
+   ],
+   "estimate": "5; 1",
+   "source": "PL F11",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L220",
+   "unit": "Seat spend and tokens per day",
+   "owner": "runner",
+   "depends_on": [
+    "L217"
+   ],
+   "definition_of_done": "Q15 is (a): daily seat figures by date range; tests",
+   "owns_and_policy_check": "cap/src/**, cap/test/**: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL Q15",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L221",
+   "unit": "CODEOWNERS template drops the hub person for site pages",
+   "owner": "runner",
+   "depends_on": [
+    "HL04",
+    "L203",
+    "L212"
+   ],
+   "definition_of_done": "Only those lines change",
+   "owns_and_policy_check": "cap/templates/content-repo/CODEOWNERS: out until HL04",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 0.5",
+   "source": "PL Q4d",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L222",
+   "unit": "Phase 2 rollout",
+   "owner": "hub persona + person; assistant (hub pins)",
+   "depends_on": [
+    "L202",
+    "L203",
+    "L204",
+    "L207",
+    "L213",
+    "L214"
+   ],
+   "definition_of_done": "Hub image and chart pinned; spoke-base via canary, OP, third spoke (owner's yes); verify-turn each",
+   "owns_and_policy_check": "fleet versions.yaml, hub/values.yaml, spokes/SLUG/values.yaml: in",
+   "merge_class": "core; a",
+   "waits_on": [],
+   "estimate": "2; 3 + soak",
+   "source": "CS 4",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L223",
+   "unit": "Phase 2 opt-in for OP",
+   "owner": "hub persona; assistant merges",
+   "depends_on": [
+    "L222",
+    "L206",
+    "L210"
+   ],
+   "definition_of_done": "The pinned hub Control API image contains L206 (if L222 predates L206, a routine hub pin of the fleet pin files, F27, lands first); OP's auto-merge adds v2 dashboards; a v2 build merges with no person",
+   "owns_and_policy_check": "fleet hub/values.yaml: in",
+   "merge_class": "core",
+   "waits_on": [],
+   "estimate": "1; 1",
+   "source": "PL Q13",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L224",
+   "unit": "Second tenant: one fleet PR",
+   "owner": "hub persona; assistant merges",
+   "depends_on": [
+    "L223"
+   ],
+   "definition_of_done": "Entry, sourcePaths, D5 key, auto-merge and dashboardsV2; nothing else",
+   "owns_and_policy_check": "fleet hub/values.yaml, spokes/SLUG/values.yaml: in",
+   "merge_class": "core",
+   "waits_on": [
+    "owner's yes on the tenant (Q16)",
+    "INST if that customer"
+   ],
+   "estimate": "1; 1",
+   "source": "PL Q16",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L225",
+   "unit": "Second tenant's content repo applies the template",
+   "owner": "runner (hub route); person merges",
+   "depends_on": [
+    "L224",
+    "L209",
+    "L212",
+    "L221"
+   ],
+   "definition_of_done": "One PR; checks green",
+   "owns_and_policy_check": "content repo ** and .github/workflows/**: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph2",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L226",
+   "unit": "Phase 2 exit proofs",
+   "owner": "hub persona + person",
+   "depends_on": [
+    "L223",
+    "L225",
+    "L217",
+    "L219",
+    "L220"
+   ],
+   "definition_of_done": "Both tenants: no person merge, hub ticket or fleet change; bad column quoted via L207; other seats unchanged; cost per build by range",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "n/a",
+   "waits_on": [],
+   "estimate": "2; 2",
+   "source": "PL 8 ph2",
+   "phase": "2",
+   "track": "lane"
+  },
+  {
+   "id": "L301",
+   "unit": "Design and cards: tenant-scoped render and dashboard PR preview",
+   "owner": "hub persona",
+   "depends_on": [
+    "L108"
+   ],
+   "definition_of_done": "Note: read-only identity limited to the build's paths, audit, preview job; cards carry PL F7's test",
+   "owns_and_policy_check": "docs/plan/**: in",
+   "merge_class": "a",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL Q6, PL F7",
+   "phase": "3",
+   "track": "lane"
+  },
+  {
+   "id": "L302",
+   "unit": "Tenant-scoped render and dashboard PR preview: the implementation cards L301 cuts",
+   "owner": "runner",
+   "depends_on": [
+    "L301"
+   ],
+   "definition_of_done": "The PL F7 acceptance test passes: a fixture dashboard renders through a tenant token, a pull request preview renders before merge, another tenant's token is refused.",
+   "owns_and_policy_check": "named by L301 when it cuts the cards; each checked against the runner path policy",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "10; 2",
+   "source": "PL Q6, PL F7",
+   "phase": "3",
+   "track": "lane"
+  },
+  {
+   "id": "L303",
+   "unit": "Acceptance record bound to the commit",
+   "owner": "runner",
+   "depends_on": [
+    "L108",
+    "L207"
+   ],
+   "definition_of_done": "Accept by the requester or the tenant approver is stored with the commit; an accept from another signed-in user is refused; a later commit that changes content voids the acceptance (PL F9); tests",
+   "owns_and_policy_check": "cap/src/**, cap/test/**, cap/openapi.yaml: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL Q5 (c), PL F9",
+   "phase": "3",
+   "track": "lane"
+  },
+  {
+   "id": "L309",
+   "unit": "Pulse acceptance view",
+   "owner": "runner",
+   "depends_on": [
+    "L303"
+   ],
+   "definition_of_done": "Accept control shown to the requester and approver only; posts to L303; tests",
+   "owns_and_policy_check": "services/pulse/**: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL Q5 (c)",
+   "phase": "3",
+   "track": "lane"
+  },
+  {
+   "id": "L304",
+   "unit": "Refuse an incomplete build card",
+   "owner": "runner",
+   "depends_on": [
+    "L213"
+   ],
+   "definition_of_done": "A missing intake field or acceptance lines is refused, naming the field; tests",
+   "owns_and_policy_check": "cap/src/card-dispatch.js, cap/test/card_dispatch.test.js: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph3",
+   "phase": "3",
+   "track": "lane"
+  },
+  {
+   "id": "L305",
+   "unit": "Cost per accepted build by date range",
+   "owner": "runner",
+   "depends_on": [
+    "L217",
+    "L303"
+   ],
+   "definition_of_done": "The report joins ledger and acceptance record; tests",
+   "owns_and_policy_check": "cap/src/runner-metrics.js, app.js, cap/test/**: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph3",
+   "phase": "3",
+   "track": "lane"
+  },
+  {
+   "id": "L307",
+   "unit": "Phase 3 rollout and exit",
+   "owner": "hub persona + person",
+   "depends_on": [
+    "L302",
+    "L303",
+    "L309",
+    "L304",
+    "L305"
+   ],
+   "definition_of_done": "Pins, Pulse on the canary first; PL F7 and PL F9 tests pass; another user's accept is refused",
+   "owns_and_policy_check": "fleet versions.yaml, hub/values.yaml, spokes/SLUG/values.yaml, pulse-values.yaml: in",
+   "merge_class": "core; b",
+   "waits_on": [],
+   "estimate": "2; 2 + soak",
+   "source": "PL 8 ph3",
+   "phase": "3",
+   "track": "lane"
+  },
+  {
+   "id": "L401",
+   "unit": "Site builds in the ledger",
+   "owner": "runner",
+   "depends_on": [
+    "L217",
+    "L305"
+   ],
+   "definition_of_done": "Site runs land in the ledger; cost per accepted change reads back; tests",
+   "owns_and_policy_check": "cap/src/**, cap/test/**: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph4",
+   "phase": "4",
+   "track": "lane"
+  },
+  {
+   "id": "L402",
+   "unit": "Approving publish gate per lane tenant",
+   "owner": "hub persona; assistant merges",
+   "depends_on": [
+    "L226"
+   ],
+   "definition_of_done": "On for each tenant with a verified publisher; others record site builds as attested",
+   "owns_and_policy_check": "fleet hub/values.yaml: in",
+   "merge_class": "core",
+   "waits_on": [],
+   "estimate": "1; 1",
+   "source": "PL Q12",
+   "phase": "4",
+   "track": "lane"
+  },
+  {
+   "id": "L403",
+   "unit": "Automation rules in the cron skill",
+   "owner": "runner",
+   "depends_on": [
+    "L226"
+   ],
+   "definition_of_done": "Side-effect class, approver, dry run, cap and expiry required; fixture cases",
+   "owns_and_policy_check": "sb/skills/cron-job-authoring/**, its fixture, regen: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph4",
+   "phase": "4",
+   "track": "lane"
+  },
+  {
+   "id": "L404",
+   "unit": "Design and cards: refuse a send job with no approver",
+   "owner": "hub persona",
+   "depends_on": [
+    "L403"
+   ],
+   "definition_of_done": "Note names the refusing component and its test; cards cut",
+   "owns_and_policy_check": "docs/plan/**: in",
+   "merge_class": "a",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph4",
+   "phase": "4",
+   "track": "lane"
+  },
+  {
+   "id": "L405",
+   "unit": "Refuse a send job with no approver: the implementation cards L404 cuts",
+   "owner": "runner",
+   "depends_on": [
+    "L404"
+   ],
+   "definition_of_done": "The component L404 names refuses a send or delete automation that has no approver, and its test proves it.",
+   "owns_and_policy_check": "named by L404 when it cuts the cards",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph4",
+   "phase": "4",
+   "track": "lane"
+  },
+  {
+   "id": "HL05",
+   "unit": "ADR-006 rows and the .astro line",
+   "owner": "person (assistant writes)",
+   "depends_on": [
+    "L226"
+   ],
+   "definition_of_done": "One docs PR with the accepted changes only",
+   "owns_and_policy_check": "docs/adr/ADR-006*.md: out, so no runner unit",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "0; 1",
+   "source": "PL Q4b, Q4c",
+   "phase": "4",
+   "track": "lane"
+  },
+  {
+   "id": "L408",
+   "unit": "Phase 4 rollout and exit",
+   "owner": "hub persona + person",
+   "depends_on": [
+    "L401",
+    "L402",
+    "L403",
+    "L405",
+    "HL05"
+   ],
+   "definition_of_done": "Pins through the canary; a site build shows cost per accepted change; a send job with no approver is refused",
+   "owns_and_policy_check": "fleet hub/values.yaml, spokes/SLUG/values.yaml: in",
+   "merge_class": "core; a",
+   "waits_on": [],
+   "estimate": "2; 2 + soak",
+   "source": "PL 8 ph4",
+   "phase": "4",
+   "track": "lane"
+  },
+  {
+   "id": "HA01",
+   "unit": "Owner decisions for the Azure track",
+   "owner": "person (owner)",
+   "depends_on": [],
+   "definition_of_done": "Recorded: (1) no default flips while a running installation lacks the key; (2) a metered proof per route accepts a control; sandbox (3) runner scope, (4) hub pack, (5) merge gate, (6) lane timing",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "n/a",
+   "waits_on": [],
+   "estimate": "0; 1",
+   "source": "PSSF 8; PSF 8, Q21d",
+   "phase": "decisions",
+   "track": "azure"
+  },
+  {
+   "id": "HA02",
+   "unit": "Sandbox: explicit flags, runner write path, content repo",
+   "owner": "person (sandbox)",
+   "depends_on": [
+    "HA01"
+   ],
+   "definition_of_done": "One PR outside the generated block: flags false, LLM runners on, create on, a bound policy, object entry; content repo seeded; App grants",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "sandbox b",
+   "waits_on": [],
+   "estimate": "0; 2",
+   "source": "sandbox hub values; blocks.py",
+   "phase": "sandbox",
+   "track": "azure"
+  },
+  {
+   "id": "AZ01",
+   "unit": "Template guard: runner flags set explicitly",
+   "owner": "runner",
+   "depends_on": [
+    "HA01",
+    "R07"
+   ],
+   "definition_of_done": "pins_consistent.py fails when runners are on and a flag is unset; tests",
+   "owns_and_policy_check": "fleet-template/ci/pins_consistent.py, fleet-template/ci/tests/test_pins_consistent.py: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "fleet-template ci",
+   "phase": "sandbox",
+   "track": "azure"
+  },
+  {
+   "id": "HA03",
+   "unit": "Sandbox adopts the wave 0 release",
+   "owner": "person (sandbox)",
+   "depends_on": [
+    "HA02",
+    "AZ01",
+    "R14",
+    "R21"
+   ],
+   "definition_of_done": "Packs distributed; adoption merged; ci/ re-rendered; 60 min soak",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "sandbox b; tools/** core",
+   "waits_on": [],
+   "estimate": "0; 2 + soak",
+   "source": "distribute.sh, adopt-release.yml",
+   "phase": "sandbox",
+   "track": "azure"
+  },
+  {
+   "id": "HA04",
+   "unit": "Sandbox metered proofs",
+   "owner": "person (sandbox)",
+   "depends_on": [
+    "HA03"
+   ],
+   "definition_of_done": "Hub and tenant route runs open PRs; usage matches the bill within a set tolerance",
+   "owns_and_policy_check": "sandbox content repo only",
+   "merge_class": "n/a",
+   "waits_on": [],
+   "estimate": "2; 2",
+   "source": "PRQ 6.2; PAZ G2",
+   "phase": "sandbox",
+   "track": "azure"
+  },
+  {
+   "id": "HA05",
+   "unit": "Sandbox controls without egress",
+   "owner": "person (sandbox)",
+   "depends_on": [
+    "HA04"
+   ],
+   "definition_of_done": "One PR per flag (six), each soaked here first, both proofs; forceDraft only with D5 adopted and keyed",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "sandbox b",
+   "waits_on": [],
+   "estimate": "6; 6",
+   "source": "PSF decision 27",
+   "phase": "sandbox",
+   "track": "azure"
+  },
+  {
+   "id": "HA06",
+   "unit": "Sandbox egress allowlist and mirror only",
+   "owner": "person (sandbox)",
+   "depends_on": [
+    "HA05"
+   ],
+   "definition_of_done": "Both on after the earlier axle PR ships and the allowlist soaks here; both proofs",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "sandbox b",
+   "waits_on": [
+    "earlier axle PR merged"
+   ],
+   "estimate": "2; 2",
+   "source": "earlier axle PR",
+   "phase": "sandbox",
+   "track": "azure"
+  },
+  {
+   "id": "HA07",
+   "unit": "SF phase 1 on the sandbox",
+   "owner": "person (sandbox)",
+   "depends_on": [
+    "HA05",
+    "S114"
+   ],
+   "definition_of_done": "New keys written false at adoption, then on with both proofs",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "sandbox b",
+   "waits_on": [],
+   "estimate": "2; 2",
+   "source": "PSF 8.1",
+   "phase": "sandbox",
+   "track": "azure"
+  },
+  {
+   "id": "HA08",
+   "unit": "Sandbox reviewer on a second family",
+   "owner": "person (sandbox)",
+   "depends_on": [
+    "HA01"
+   ],
+   "definition_of_done": "Reviewer alias on another family's Azure deployment; coder unchanged; one call works",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "sandbox b",
+   "waits_on": [],
+   "estimate": "1; 2",
+   "source": "sandbox llm/models.yaml; PAZ G2",
+   "phase": "sandbox",
+   "track": "azure"
+  },
+  {
+   "id": "AZ02",
+   "unit": "Sandbox tenant pack: builder seat and reviewer pin",
+   "owner": "runner",
+   "depends_on": [
+    "HA08",
+    "L005"
+   ],
+   "definition_of_done": "Names the builder; reviewer pinned to HA08's alias; validate green",
+   "owns_and_policy_check": "tenants/SBX/pack.yaml, tenants/SBX/defaults/agents.local.json5: in",
+   "merge_class": "b",
+   "waits_on": [],
+   "estimate": "5; 1",
+   "source": "PL 8 ph0 (e)",
+   "phase": "sandbox",
+   "track": "azure"
+  },
+  {
+   "id": "HA09",
+   "unit": "Sandbox lane opt-in and one Quick build",
+   "owner": "person (sandbox)",
+   "depends_on": [
+    "L226",
+    "AZ02",
+    "HA05"
+   ],
+   "definition_of_done": "Lane packs pinned (60 min soak); dashboards, sourcePaths, D5 key, dashboardsV2; Builds board; one build, dollar cost known",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "sandbox b; spoke a",
+   "waits_on": [
+    "HA01 (6)"
+   ],
+   "estimate": "5; 3",
+   "source": "PL 8 ph1",
+   "phase": "sandbox",
+   "track": "azure"
+  },
+  {
+   "id": "HA10",
+   "unit": "Authoritative installation of the two-installation customer",
+   "owner": "person (owner)",
+   "depends_on": [],
+   "definition_of_done": "Answer recorded with its effect on this hub's spoke",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "n/a",
+   "waits_on": [
+    "INST"
+   ],
+   "estimate": "0; 0.5",
+   "source": "PL 10.1 #20",
+   "phase": "decisions",
+   "track": "azure"
+  },
+  {
+   "id": "HA11",
+   "unit": "BLOCKED: customer installation platform adoption",
+   "owner": "person (its admin)",
+   "depends_on": [
+    "HA10",
+    "HA05"
+   ],
+   "definition_of_done": "After the hold: adoption repaired; flags false in the PR that brings them; bound policy; grants; no agent configuration change",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "customer b",
+   "waits_on": [
+    "INST",
+    "HOLD"
+   ],
+   "estimate": "0; 3",
+   "source": "customer fleet",
+   "phase": "customer",
+   "track": "azure"
+  },
+  {
+   "id": "HA12",
+   "unit": "BLOCKED: customer controls, reviewer family, proofs, lane",
+   "owner": "person (its admin)",
+   "depends_on": [
+    "HA11",
+    "HA09"
+   ],
+   "definition_of_done": "As on the sandbox; agent configuration only on the owner's ask",
+   "owns_and_policy_check": "n/a",
+   "merge_class": "customer b",
+   "waits_on": [
+    "INST",
+    "HOLD"
+   ],
+   "estimate": "8; 8",
+   "source": "owner hold 2026-12-04",
+   "phase": "customer",
+   "track": "azure"
+  }
+ ]
+}

@@ -1,0 +1,49 @@
+{
+  "id": "extended-cc1",
+  "suite": "extended",
+  "kind": "replay",
+  "repo": "brightwire-ai/axle",
+  "base": "90bb8be30983560d1b0bac6a409912718bb5adc9",
+  "gold": "9f790bb20e8908e609918e96364e9b3f33c686c9",
+  "budget_usd": 3.0,
+  "timeout_seconds": 1200,
+  "title": "Cloud cost review unit CC1, read-only GCP billing slice",
+  "brief": "Implement cloud cost review unit CC1 from docs/plan/cloud-cost-review-plan.md at this commit: a read-only GCP billing slice of the cloud-cost report, the hub route that serves it, and the behavior the tests in services/control-api/test/cloudcost.test.js already describe.\n\nUse the plan section for CC1 and the PRD it cites. Do not copy a later pull request. The October fixture and the test file are already in the tree; do not replace them with a smaller stand-in. Later report sections stay unavailable.\n\nThe grader runs npm ci in services/control-api (that install is not part of your budget) and then node --test test/cloudcost.test.js. Stay inside the SCOPE paths.",
+  "owns": [
+    "services/control-api/src/cloudcost.js",
+    "services/control-api/src/cloud/**",
+    "services/control-api/src/app.js",
+    "services/control-api/openapi.yaml",
+    "services/control-api/README.md",
+    "services/control-api/test/cloudcost.test.js",
+    "services/control-api/test/fixtures/cloud-cost/**"
+  ],
+  "source_paths": [
+    "services/control-api/src/cloudcost.js",
+    "services/control-api/src/cloud/gcp-cost.js",
+    "services/control-api/src/app.js"
+  ],
+  "oracle_paths": [
+    "services/control-api/test/cloudcost.test.js",
+    "services/control-api/test/fixtures/cloud-cost/2026-10/expected-spend.json"
+  ],
+  "verify_prose": [
+    "The control-api cloud cost unit tests pass after a local install."
+  ],
+  "grade_mode": "tests",
+  "setup": [
+    {
+      "argv": ["npm", "ci"],
+      "cwd": "services/control-api",
+      "timeout_seconds": 300
+    }
+  ],
+  "grade": [
+    {
+      "argv": ["node", "--test", "test/cloudcost.test.js"],
+      "cwd": "services/control-api",
+      "timeout_seconds": 180
+    }
+  ],
+  "notes": "Replay of brightwire-ai/axle#1348 (merge 9f790bb). Not in the default cheap run: the fixture is large and the grader installs control-api dependencies. The parity card says runner attempts on CC1 ended with no push; this repository does not contain those runner logs. The commit on main is the oracle."
+}

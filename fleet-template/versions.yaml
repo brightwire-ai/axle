@@ -1,0 +1,5 @@
+# Release pins: the single source of the versions every bootstrap Application, the bootstrap chart values and each
+# spoke run. Written by tools/fleet/new-fleet.py from the pins of tools/release/import-release.sh and changed only by
+# the adopt-release pins PR (.github/workflows/adopt-release.yml); ci/pins_consistent.py fails any drift.
+# >>> axle-generated: pins
+# <<< axle-generated: pins

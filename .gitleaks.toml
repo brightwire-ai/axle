@@ -1,0 +1,66 @@
+title = "axle"
+[extend]
+useDefault = true
+[[rules]]
+id = "anthropic-api-key"
+description = "Anthropic API key"
+regex = '''sk-ant-[A-Za-z0-9_\-]{20,}'''
+[[rules]]
+id = "xai-api-key"
+description = "xAI API key"
+regex = '''xai-[A-Za-z0-9]{40,}'''
+[[rules]]
+id = "litellm-virtual-key"
+description = "LiteLLM virtual key"
+regex = '''sk-[A-Za-z0-9]{20,}'''
+[allowlist]
+# tools/conformance/tests carries synthetic tokens and a hand-made JWT for the redaction
+# and probe tests (plan unit A15); none is a credential.
+paths = ['''docs/.*\.md$''', '''tools/conformance/tests/.*\.py$''']
+# resolveAssistantCredential is a function name (26 letters). The default
+# Mattermost rule treats that length, next to the word mattermost, as a token.
+# The name remains in commit f17b388; history is not rewritten.
+# 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d is the placeholder Teams team id in
+# charts/axle-hub/tests/test_hub_teams.sh (plan unit A11), not a credential; the
+# default generic-api-key rule flags it next to the word teamId. It remains in
+# commit history; history is not rewritten.
+# TENANTKEY-0123456789abcdef was the fake tenant key of the planka azure hook test (plan unit A1c), flagged by the
+# default generic-api-key rule; the test now uses tenant-key-value. It remains in that PR's branch history; history
+# is not rewritten.
+# verify-turn-d-verify-0001 is a fixture idempotency id next to idempotencyKey
+# in services/sidecar/test/verifyturn.test.js. generic-api-key flags it because
+# the id contains digits. The fixture in the tree is verify-turn-d-verify-aaaa;
+# the earlier id remains in this branch's history. History is not rewritten.
+# 8080/api/tenants/canary/web/scrape is the loopback control-api path in
+# services/sidecar/test/web-smoke.test.js. generic-api-key treats the characters
+# after control-api: as a token because they are base64-shaped. The assertion in
+# the tree splits the path so it is not one token; the earlier string remains in
+# commit 611a1e25. History is not rewritten.
+# 8080/api/tenants/acme/integrations/mercury is the same false positive in the
+# Mercury tile route test (services/pulse/app/api/admin/integrations/mercury).
+# The assertions now split the host from the path; the one-string form remains
+# in commit a99c1a53. History is not rewritten.
+# p1-entra-verify is an install-card key in deploy/templates/azure-customer.yaml.
+# generic-api-key flags it because it sits after "key:" and its entropy is just
+# over 3.5. It is not a credential.
+# mmroot00000000000000000001 is a fake 26-char test root id next to the word
+# mattermost in services/control-api/test/ax4_provider_neutral_queue.test.js.
+# The test now uses mmroot12345; the earlier string remains in commit a48df972.
+# History is not rewritten.
+regexes = ['''sk-ant-api03-\.\.\.''', '''EXAMPLE''', '''REDACTED''', '''resolveAssistantCredential''', '''9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d''', '''TENANTKEY-0123456789abcdef''', '''verify-turn-d-verify-0001''', '''8080/api/tenants/canary/web/scrape''', '''8080/api/tenants/acme/integrations/mercury''', '''p1-entra-verify''', '''mmroot00000000000000000001''']
+# becfcde1 put the chart test's fake board token on a curl -H line. The next
+# commit moved it into a variable. Full-history scan still sees the old line;
+# history is not rewritten. The token is the fake's, not a credential.
+# c2742fb7 and bd3f01f6 introduced fake test-fixture values for axle#2016.
+# The fixtures in the tree no longer contain those strings. History is not
+# rewritten.
+commits = [
+  "becfcde1520444dc153994223745c473390637c3",
+  "c2742fb7428022db9997a549e4e0793f10a18ab2",
+  "bd3f01f666334e36ef3cd22827aa6e73092c92c9",
+  # 60a20e60 put a fake JWT fixture literal in build_acceptance.test.js for axle#2074.
+  "60a20e60ed8b856785ca00708711fc07d22ef23e",
+  # fee3d5a6 put synthetic unsigned JWT fixture literals in observer_tokens.test.js for axle#2122.
+  # The test now builds them dynamically; history is not rewritten.
+  "fee3d5a6f78ba00ebb0bdf115f19d7f1a3758755",
+]

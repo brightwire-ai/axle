@@ -1,0 +1,115 @@
+{{- include "module.hubPipesValidate" . }}
+{{- $mode := include "module.hubPipesMode" . }}
+{{- if and $mode (eq (include "module.state" .) "active") }}
+{{- include "module.requireDigest" (dict "name" "image" "image" .Values.image) }}
+{{- $full := include "module.fullname" . }}
+{{- $ow := .Values.openWebui }}
+{{- $sslMode := include "module.dbSslMode" . }}
+{{- $dbUrl := printf "postgresql://%s:$(PGPASSWORD)@%s:%v/%s?sslmode=%s" (include "module.dbUser" .) (include "module.dbHost" .) .Values.database.port (include "module.dbName" .) $sslMode }}
+{{- with include "module.dbCaPath" . }}{{ $dbUrl = printf "%s&sslrootcert=%s" $dbUrl . }}{{ end }}
+# PostSync Hub Chat Pipe reconciler (wave 1, after verify): registers and
+# drift-checks hub_admin_assistant and optional hub_agents against Open WebUI
+# inside the cluster using the digest-pinned Open WebUI image, with zero
+# Kubernetes API token, zero kubectl exec, and zero new NetworkPolicies.
+# With hub.pipes.enabled=false (mode "report") the same Job is read-only: it
+# compares the installed hub_admin_assistant Pipe with the bundled source,
+# prints one PIPE_DRIFT= line, and exits 0 unless the Pipe is stale and
+# hub.pipes.driftReport.failOnStale is true.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $full }}-hub-pipes
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: hub-pipes
+    axle.dev/hub-pipes-mode: {{ $mode }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        {{- include "module.hookLabels" . | nindent 8 }}
+        axle.dev/component: hook
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $full }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "module.podSecurityContext" . | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: hub-pipes
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [python3, /pipes/reconcile_pipes.py]
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" true) | nindent 12 }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: DATA_DIR
+              value: {{ .Values.storage.mountPath | quote }}
+            - name: PYTHONPATH
+              value: /app/backend
+            - name: APP_URL
+              value: {{ printf "http://open-webui.%s.svc.cluster.local:%v" (include "module.namespace" .) $ow.port | quote }}
+            - name: PIPES_DIR
+              value: /pipes
+            - name: PIPES_CONFIG_PATH
+              value: /pipes/pipes-config.json
+            - name: WEBUI_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $ow.secretKeyKey }}
+            {{- include "module.dbEnvWith" (dict "root" . "sslMode" $sslMode) | nindent 12 }}
+            - name: DATABASE_URL
+              value: {{ $dbUrl | quote }}
+            - name: ENABLE_PERSISTENT_CONFIG
+              value: "false"
+            - name: OFFLINE_MODE
+              value: "true"
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: ENABLE_VERSION_UPDATE_CHECK
+              value: "false"
+            - name: ANONYMIZED_TELEMETRY
+              value: "false"
+            - name: DO_NOT_TRACK
+              value: "true"
+            - name: SCARF_NO_ANALYTICS
+              value: "true"
+          resources:
+            {{- toYaml .Values.hooks.resources | nindent 12 }}
+          volumeMounts:
+            - name: pipes
+              mountPath: /pipes
+              readOnly: true
+            # Ephemeral data dir only: never mount the RWO open-webui-data PVC.
+            - name: data
+              mountPath: {{ .Values.storage.mountPath }}
+            - name: tmp
+              mountPath: /tmp
+            {{- with include "module.dbCaVolumeMount" . }}{{ . | nindent 12 }}{{- end }}
+      volumes:
+        - name: pipes
+          configMap:
+            name: {{ $full }}-hub-pipes
+            defaultMode: 0444
+        - name: data
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        {{- with include "module.dbCaVolume" . }}{{ . | nindent 8 }}{{- end }}
+{{- end }}

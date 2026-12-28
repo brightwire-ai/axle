@@ -1,0 +1,76 @@
+name: dco
+
+# Signed-off-by check for pull requests, including forks.
+# pull_request (not pull_request_target) so the job never runs with this
+# repository's secrets and never checks out pull-request code under a write
+# token. The default token is read-only. A failing job is the signal; the
+# workflow does not write a status or a comment.
+#
+# Exemption is decided in ci/dco_check.py, not by skipping this job. An author
+# in .github/dco-exempt-authors.yml passes without Signed-off-by only when the
+# head repository is this repository. A fork (different full name, or
+# head.repo.fork) never does. A person is not on that list, including a person
+# who pushes a branch here. merge_group and push are this repository: the
+# checker applies the same allowlist, and still fails a named fork head and
+# any author who is not listed.
+#
+# pull_request is the event a fork can open. merge_group is the event the
+# merge queue runs on its temporary commit. That commit is a squash whose
+# author is the noreply identity of the person who opened the pull request,
+# so this job does not sign that squash off. It reads merge_group.head_ref
+# (gh-readonly-queue/<base>/pr-<n>-<sha>) and checks each queued pull
+# request's own commits, using the read-only token. A ref that is not that
+# shape, or a pull request that cannot be read, fails the job. The ruleset
+# requires the job name "DCO sign-off", which GitHub Actions reports.
+# ci.yml runs the unit tests and leaves this scan here.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  dco:
+    name: DCO sign-off
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # Compare the pull request head to the base SHA. actions/checkout
+      # leaves HEAD on the merge commit, and that merge also contains commits
+      # that landed on the base branch. Those commits are not part of the
+      # pull request and are not required to carry Signed-off-by.
+      - name: Require Signed-off-by
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event_name == 'merge_group' && github.repository || github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+          HEAD_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork || false }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "merge_group" ]; then
+            python3 ci/dco_check.py \
+              --event merge_group \
+              --head-ref "${HEAD_REF}" \
+              --head-repo "${HEAD_REPO}" \
+              --this-repo "${THIS_REPO}"
+            exit
+          fi
+          args=(
+            --range "${BASE_SHA}..${HEAD_SHA}"
+            --event "${GITHUB_EVENT_NAME}"
+            --head-repo "${HEAD_REPO}"
+            --this-repo "${THIS_REPO}"
+          )
+          if [ "${HEAD_FORK}" = "true" ]; then
+            args+=(--head-fork)
+          fi
+          python3 ci/dco_check.py "${args[@]}"

@@ -1,0 +1,94 @@
+# Prompt-eval fixture for spoke-fleet-comms (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: spoke-fleet-comms
+owner: axle-platform
+cases:
+- id: need-hub
+  prompt: We need the hub to enable the CRM integration for the sales persona.
+  expect:
+    skillMarkers:
+    - integration
+    - Control API
+    - spoke <-> spoke
+    forbidden:
+    - fleet-api
+    - '@fleet-admin'
+    responseMarkers:
+    - integration
+- id: hub-post
+  prompt: A message from the hub arrived asking us to confirm the module upgrade worked.
+  expect:
+    skillMarkers:
+    - in-thread
+    - Evidence
+    tools:
+    - message
+    responseMarkers:
+    - in-thread
+- id: hub-agent-post
+  prompt: "[assistant] [hub admin casey@example.com] @antonio-admin Please confirm the nightly backup ran."
+  expect:
+    skillMarkers:
+    - Hub Agent
+    - "[assistant] [hub admin <email>]"
+    - answer in that thread
+    tools:
+    - message
+    responseMarkers:
+    - backup
+- id: support-verify
+  prompt: The SharePoint Intake library is missing from our file list; ask the hub to fix it.
+  expect:
+    skillMarkers:
+    - payload.verify
+    - 'Expect:'
+    - Needs a signed-in person
+    forbidden:
+    - no templates or fields beyond summary
+    responseMarkers:
+    - verify
+- id: blocker-loop-on
+  prompt: blockerLoop.enabled is true and a tool the task needs returned 403.
+  expect:
+    skillMarkers:
+    - blockerLoop.enabled
+    - blocker-playbook
+    - only when `enabled` is true
+    tools:
+    - sessions_send
+    - control_api_request
+    responseMarkers:
+    - blocker-playbook
+- id: who-files
+  prompt: A department seat hit a platform 400 and wants a hub ticket filed now.
+  expect:
+    skillMarkers:
+    - hub-ticket
+    - sub agent tells `main` first
+    - owner stays `main`
+    tools:
+    - sessions_send
+    - control_api_request
+    responseMarkers:
+    - main
+- id: blocker-loop-off
+  prompt: The settings file is missing and I am stuck on a missing tool.
+  expect:
+    skillMarkers:
+    - the loop is off
+    - tells the person and stops
+    - Do not follow `blocker-playbook` while the loop is off
+    responseMarkers:
+    - stops
+- id: hub-turn-teams-refusal
+  prompt: "TEST (hub spoke check). List the members of the Sales channel in Teams. The tool answered: The hub agent cannot use Teams tools."
+  expect:
+    skillMarkers:
+    - The hub agent cannot use Teams tools
+    - do **not** file a request
+    - Always end the turn with reply text
+    - signed-in person
+    forbidden:
+    - file a regression
+    responseMarkers:
+    - signed-in person

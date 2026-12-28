@@ -1,0 +1,244 @@
+{{- if and .Values.controlApi.enabled .Values.controlApi.litellmWebhook.enabled }}
+{{- $c := .Values.controlApi }}
+# LiteLLM -> Control API budget webhook (/api/hooks/litellm). The platform
+# ingress allow admits tenant namespaces and hub only; same-namespace callers
+# need their own allow, scoped to the llm-proxy pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-ingress-control-api-llm-proxy
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Values.llmProxy.serviceAccount.name }}
+      ports:
+        - port: {{ $c.port }}
+          protocol: TCP
+{{- end }}
+{{- $roster := .Values.governedGateway.specialistRoster | default dict }}
+{{- if and .Values.controlApi.enabled .Values.governedGateway.enabled $roster.enabled }}
+---
+# Gateway -> Control API specialist roster. The platform ingress allow for
+# control-api does not name governed-gateway (same-namespace egress is open,
+# so the drop is silent). This allow is what makes GET /api/tenants/:slug/specialists
+# arrive. It ships on the hub chart because that chart is the one the fleet pins.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-ingress-control-api-gateway-roster
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- toYaml .Values.governedGateway.podLabels | nindent 14 }}
+      ports:
+        - port: {{ .Values.controlApi.port }}
+          protocol: TCP
+{{- end }}
+{{- $ghMcp := (((.Values.mcp).servers) | default dict).github | default dict }}
+{{- if and .Values.controlApi.enabled $ghMcp.enabled }}
+---
+# mcp-github -> Control API internal delegation (/api/tenants/:slug/hub-repo/*,
+# /api/tenants/:slug/hub-issue, /api/repos/*). The platform ingress allow for
+# control-api does not name mcp-github (same-namespace egress is open, so the
+# drop would otherwise be silent).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-ingress-control-api-mcp-github
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-github
+              axle.dev/component: mcp-server
+      ports:
+        - port: {{ .Values.controlApi.port }}
+          protocol: TCP
+{{- end }}
+{{- $plankaMcp := (((.Values.mcp).servers) | default dict).planka | default dict }}
+{{- $io := (((.Values.runners).issueOwnership) | default dict) }}
+{{- if and .Values.controlApi.enabled $plankaMcp.enabled (or (eq ($io.enabled | default false) true) (.Values.controlApi.mcpPlanka | default dict).enabled) }}
+---
+# mcp-planka -> Control API issue ownership coordination (/api/tenants/:slug/issue-ownership/*, #2575).
+# Rendered when issue ownership or controlApi.mcpPlanka is opted in so default renders stay unchanged.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-ingress-control-api-mcp-planka
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-planka
+              axle.dev/component: mcp-server
+      ports:
+        - port: {{ .Values.controlApi.port }}
+          protocol: TCP
+{{- end }}
+{{- $owDoor := (((.Values.assistantQueue).doors) | default dict).openwebui | default dict }}
+{{- if and .Values.controlApi.enabled (.Values.assistantQueue).enabled $owDoor.enabled }}
+---
+# Hub Chat (module-open-webui in the hub namespace) -> Control API assistant
+# turns (/api/hub/assistant/turns). Rendered only when assistantQueue.enabled
+# and assistantQueue.doors.openwebui.enabled are true (HAA phase 4a).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-ingress-control-api-hub-chat
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.chat.namespace | quote }}
+          podSelector:
+            matchLabels:
+              axle.dev/module: open-webui
+              axle.dev/component: open-webui
+      ports:
+        - port: {{ .Values.controlApi.port }}
+          protocol: TCP
+{{- end }}
+{{- if and .Values.controlApi.enabled .Values.controlApi.network.apiServerCidrs }}
+{{- $c := .Values.controlApi }}
+---
+# Control API -> Kubernetes API server (directive annotation, namespace
+# discovery). Pod-scoped under the platform default-deny; ingress from tenant
+# sidecars and the hub is the axle-platform `control-api` allow, egress to
+# Cloud SQL, the metadata server and Google APIs are the platform egress
+# baseline (extraCidrs / internet:443).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-egress-control-api-apiserver
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range $c.network.apiServerCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $c.network.apiServerPort }}
+          protocol: TCP
+    # Reviewer persona (PRD 9.3): the Control API calls LiteLLM's `reviewer` alias for routine PRs.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: llm-proxy
+      ports:
+        - port: {{ $c.network.llmProxyPort | default 4000 }}
+          protocol: TCP
+    # Site render (siterender.js, operator tool tenants.site_render): GET /render on each tenant's sidecar port.
+    # Port 9090 = axle-spoke sidecar.port. The spoke side admits it (axle-spoke sidecar-ingress-from-control-api); the platform default-deny needs this half.
+    - to:
+        - namespaceSelector:
+            matchExpressions:
+              - key: axle.dev/tenant
+                operator: Exists
+      ports:
+        - port: 9090
+          protocol: TCP
+    # Agent heartbeat (agent-heartbeat.js) calls the hub sidecar on the same port.
+    # The hub namespace is unlabelled axle.dev/tenant, so the rule above does not
+    # reach it. chat.namespace is the hub gateway namespace (axle-spoke hub mode).
+    # The sidecar ingress (sidecar-ingress-from-control-api) already allows this.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.chat.namespace | quote }}
+      ports:
+        - port: 9090
+          protocol: TCP
+    {{- $sps := $c.specialistPlankaSeats | default dict }}
+    {{- if $sps.enabled }}
+    # Per-seat Planka identity (D13): the provisioner reaches the Planka API of the listed tenants only, with that
+    # tenant's own provisioner key. The spoke half is the planka module's seatProvisioner.ingressFrom.
+    - to:
+        - namespaceSelector:
+            matchExpressions:
+              - key: axle.dev/tenant
+                operator: In
+                values: {{ $sps.tenants | toJson }}
+      ports:
+        - port: {{ $sps.plankaPort | default 1337 }}
+          protocol: TCP
+    {{- end }}
+    {{- if or (and $c.sweep $c.sweep.tenants) $sps.enabled (eq ($io.enabled | default false) true) }}
+    # Project-board sweep (plan C20), seat board membership (D13), and issue ownership Planka reads (#2575):
+    # tools/call on the governed gateway with a self-minted tenant JWT.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml .Values.governedGateway.podLabels | nindent 14 }}
+      ports:
+        - port: {{ .Values.governedGateway.port }}
+          protocol: TCP
+    {{- end }}
+{{- end }}

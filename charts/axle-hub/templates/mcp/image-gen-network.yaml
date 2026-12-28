@@ -1,0 +1,62 @@
+{{- $s := index .Values.mcp.servers "image-gen" | default dict }}
+{{- if $s.enabled }}
+# The image service calls only the hub proxy and explicitly configured spoke sidecars.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-image-gen-egress
+  namespace: {{ .Values.platform.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-image-gen
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: llm-proxy
+      ports:
+        - port: 4000
+          protocol: TCP
+    {{- range $slug := $s.handoffTenants | default list }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ printf "spoke-%s" $slug }}
+          podSelector:
+            matchLabels:
+              axle.dev/component: gateway
+      ports:
+        - port: {{ $s.handoffPort | default 9090 }}
+          protocol: TCP
+    {{- end }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: llm-proxy-ingress-image-gen
+  namespace: {{ .Values.platform.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: llm-proxy
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-image-gen
+      ports:
+        - port: 4000
+          protocol: TCP
+{{- end }}

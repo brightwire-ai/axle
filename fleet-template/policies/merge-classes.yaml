@@ -1,0 +1,21 @@
+# Merge classes for the hub repositories (ADR-006). Read by the Control API (mergeclasses.js).
+#
+# A PR's class is the HIGHEST class of any file it touches:
+#   core  always needs a human decision on the record; the reviewer may not `approve` (recorded as `comment`)
+#   b     needs one human decision
+#   a     merges on the reviewer's `approve` plus green required checks, no human
+# Paths not listed anywhere default to `b`. Globs are gitignore-style (`**` crosses directories). Precedence inside
+# one repo: the most specific glob wins (longest literal prefix before the first wildcard), ties core > b > a.
+# The generated block names this repository (and the packs repository when the install answers name one); add other
+# repositories outside it.
+version: 1
+defaults:
+  unlisted: b
+
+# Explicit repos_pull_merge only; does not change reviewer auto-merge or other callers.
+# Hub-admin sessions may merge any class after green checks, without a GitHub approval.
+hubAdmin:
+  mergeWithoutApproval: true
+
+# >>> axle-generated: classes
+# <<< axle-generated: classes

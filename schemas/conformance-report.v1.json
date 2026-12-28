@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brightwire-ai/axle/schemas/conformance-report.v1.json",
+  "title": "axle-conformance report v1",
+  "description": "report.json written by tools/conformance/run.py (PRD F16, plan unit 25). The install workflow (plan unit 26) posts report.md as the job summary and reads summary.ok; vendor issue filing (plan unit 28) may quote checks[].evidence after its own redaction. Evidence lines never carry a secret value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "tool", "runId", "startedAt", "finishedAt", "provider", "profile", "drills", "login", "tenants", "notes", "fleet", "summary", "checks"],
+  "properties": {
+    "schema": { "const": "conformance-report.v1" },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "commit"],
+      "properties": {
+        "name": { "const": "axle-conformance" },
+        "commit": { "type": "string", "description": "axle commit the tool ran from, empty outside a git checkout" }
+      }
+    },
+    "runId": { "type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$" },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "finishedAt": { "type": "string", "format": "date-time" },
+    "provider": { "enum": ["gcp", "azure"] },
+    "profile": { "enum": ["install", "release", "weekly"] },
+    "drills": { "type": "boolean" },
+    "login": { "type": "boolean" },
+    "tenants": {
+      "description": "tenant slugs the tenant-scoped checks ran against (--tenant, else the roster canary)",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,30}[a-z0-9]$" }
+    },
+    "notes": {
+      "description": "run-level notes for the reader; when hub-conversation is in the run, that it is the check a person runs after the install workflow (it needs a hub-admin person's token, which the workflow never holds)",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "fleet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit", "chatProvider", "edgeFlavor", "domain"],
+      "properties": {
+        "commit": { "type": "string" },
+        "chatProvider": { "enum": ["mattermost", "teams", "none"] },
+        "edgeFlavor": { "enum": ["gke", "agc", "ngf"] },
+        "domain": { "type": "string" }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pass", "fail", "skip", "ok"],
+      "properties": {
+        "pass": { "type": "integer", "minimum": 0 },
+        "fail": { "type": "integer", "minimum": 0 },
+        "skip": { "type": "integer", "minimum": 0 },
+        "ok": { "type": "boolean", "description": "true when no check FAILed; the exit code is 0 exactly then" }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/check" }
+    }
+  },
+  "$defs": {
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "title", "status", "summary", "evidence", "requires", "durationSeconds"],
+      "properties": {
+        "name": {
+          "enum": ["argo-health", "admission", "secrets-isolation", "identity-tokens", "objects-roundtrip", "edge-certificates",
+                   "keycloak-brokering", "axle-mcp", "gateway-signing", "litellm-probe-gate", "operator-principal", "hub-conversation", "backup-restore", "spend-report",
+                   "release-pins", "secrets-synced", "tenant-acceptance", "axle-mcp-reads"]
+        },
+        "title": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["PASS", "FAIL", "SKIP"] },
+        "summary": { "type": "string", "description": "one line: the result, or the SKIP reason" },
+        "evidence": { "type": "array", "items": { "type": "string" } },
+        "requires": { "type": "array", "items": { "type": "string" } },
+        "durationSeconds": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# operator-kit: Mattermost as the person (OP07a / F15 / OP-D10).
+# Credential only from macOS keychain service mm-pat, account = chat host.
+set -euo pipefail
+
+MARKER='_(via Claude Code)_'
+UA='operator-kit/0.1 (axle OP07a)'
+
+usage() {
+  cat <<'EOF'
+Usage:
+  chat thread-read <permalink>
+  chat post <permalink> <text...>
+  chat post --host <hostname> <~channel|channel_id> <text...>
+
+Credential: security find-generic-password -s mm-pat -a <host> -w
+Never prints the credential. Every post ends with _(via Claude Code)_
+EOF
+  exit 2
+}
+
+die() { echo "chat: $*" >&2; exit 1; }
+
+require_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "missing command: $1"
+}
+
+parse_permalink() {
+  local url="$1"
+  [[ "$url" =~ ^https://([^/]+)/.+ ]] || die "permalink must be https://host/..."
+  HOST="${BASH_REMATCH[1]}"
+  # Mattermost permalinks are /<team>/pl/<post-id>.  Accept the older
+  # /pl/<team>/<channel>/<post-id> shape too so existing operator notes keep
+  # working, but neither team nor channel is trusted for API routing.
+  if [[ "$url" =~ ^https://[^/]+/([^/?#]+)/pl/([^/?#]+)([/?#]|$) ]]; then
+    TEAM_NAME="${BASH_REMATCH[1]}"
+    POST_ID="${BASH_REMATCH[2]}"
+    CHANNEL_NAME=""
+  elif [[ "$url" =~ /pl/([^/]+)/([^/]+)/([^/?#]+) ]]; then
+    TEAM_NAME="${BASH_REMATCH[1]}"
+    CHANNEL_NAME="${BASH_REMATCH[2]}"
+    POST_ID="${BASH_REMATCH[3]}"
+  else
+    die "permalink must contain /TEAM/pl/POST"
+  fi
+}
+
+get_cred() {
+  local host="$1"
+  local c=""
+  if [[ -n "${OPERATOR_KIT_TOKEN:-}" ]]; then
+    c="$OPERATOR_KIT_TOKEN"
+  elif [[ -n "${OPERATOR_KIT_TOKEN_FILE:-}" ]]; then
+    c="$(cat "$OPERATOR_KIT_TOKEN_FILE")"
+  else
+    require_cmd security
+    c="$(security find-generic-password -s mm-pat -a "$host" -w 2>/dev/null || true)"
+  fi
+  [[ -n "$c" ]] || die "no mm-pat keychain entry for host $host (and no test override)"
+  printf '%s' "$c"
+}
+
+# HTTP helper. $4 is the API credential (not printed).
+# Use curl --oauth2-bearer so we never assemble a redact-prone Authorization line in source.
+api() {
+  local method="$1" path="$2" host="$3" cred="$4"
+  shift 4
+  local base="${OPERATOR_KIT_BASE_URL:-https://$host}"
+  local url="${base}${path}"
+  if [[ "$method" == GET ]]; then
+    curl -fsS --oauth2-bearer "$cred" -H "User-Agent: ${UA}" "$url"
+  else
+    local body="$1"
+    curl -fsS -X "$method" \
+      --oauth2-bearer "$cred" \
+      -H "Content-Type: application/json" \
+      -H "User-Agent: ${UA}" \
+      -d "$body" \
+      "$url"
+  fi
+}
+
+cmd_thread_read() {
+  [[ $# -eq 1 ]] || usage
+  local url="$1"
+  parse_permalink "$url"
+  local cred
+  cred="$(get_cred "$HOST")"
+  api GET "/api/v4/posts/${POST_ID}/thread" "$HOST" "$cred"
+}
+
+cmd_post() {
+  local host="" permalink="" channel_arg="" text=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --host) host="${2:-}"; shift 2 ;;
+      -h|--help) usage ;;
+      *) break ;;
+    esac
+  done
+  [[ $# -ge 2 ]] || usage
+
+  local root_id="" channel_id=""
+  if [[ "$1" == https://* ]]; then
+    permalink="$1"; shift
+    parse_permalink "$permalink"
+    if [[ -n "$host" && "$host" != "$HOST" ]]; then
+      die "cross-host refused: --host $host != permalink host $HOST"
+    fi
+    host="$HOST"
+    text="$*"
+    local cred post_json
+    cred="$(get_cred "$host")"
+    post_json="$(api GET "/api/v4/posts/${POST_ID}" "$host" "$cred")"
+    channel_id="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["channel_id"])' <<<"$post_json")"
+    root_id="$(python3 -c 'import json,sys; p=json.load(sys.stdin); print(p.get("root_id") or p["id"])' <<<"$post_json")"
+  else
+    channel_arg="$1"; shift
+    text="$*"
+    [[ -n "$host" ]] || die "channel post requires --host <hostname>"
+    HOST="$host"
+    local cred
+    cred="$(get_cred "$host")"
+    if [[ "$channel_arg" == ~* ]]; then
+      local name="${channel_arg#~}"
+      local team="${OPERATOR_KIT_TEAM:-}"
+      if [[ -z "$team" ]]; then
+        die "set OPERATOR_KIT_TEAM=<team_name> when posting by ~channel without permalink"
+      fi
+      local ch_json
+      ch_json="$(api GET "/api/v4/teams/name/${team}/channels/name/${name}" "$host" "$cred")"
+      channel_id="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<<"$ch_json")"
+    else
+      channel_id="$channel_arg"
+    fi
+  fi
+
+  [[ -n "$text" ]] || die "empty message"
+  local body_msg
+  body_msg="${text}"$'
+
+'"${MARKER}"
+  local payload cred
+  if [[ -n "$root_id" ]]; then
+    payload="$(python3 -c 'import json,sys; c,r,m=sys.argv[1],sys.argv[2],sys.argv[3]; print(json.dumps({"channel_id":c,"root_id":r,"message":m}))' "$channel_id" "$root_id" "$body_msg")"
+  else
+    payload="$(python3 -c 'import json,sys; c,m=sys.argv[1],sys.argv[2]; print(json.dumps({"channel_id":c,"message":m}))' "$channel_id" "$body_msg")"
+  fi
+  cred="$(get_cred "$host")"
+  api POST "/api/v4/posts" "$host" "$cred" "$payload"
+  echo
+}
+
+main() {
+  require_cmd curl
+  require_cmd python3
+  [[ $# -ge 1 ]] || usage
+  case "$1" in
+    thread-read) shift; cmd_thread_read "$@" ;;
+    post) shift; cmd_post "$@" ;;
+    -h|--help) usage ;;
+    *) usage ;;
+  esac
+}
+
+main "$@"

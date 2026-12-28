@@ -1,0 +1,13 @@
+{
+  "schema": "pulse.dataset.v1",
+  "ref": "orders-sample",
+  "file": "orders_sample.csv",
+  "columns": [
+    {"name": "order_id", "type": "string"},
+    {"name": "order_date", "type": "date"},
+    {"name": "region", "type": "string"},
+    {"name": "status", "type": "string"},
+    {"name": "amount_usd", "type": "number"},
+    {"name": "units", "type": "integer"}
+  ]
+}

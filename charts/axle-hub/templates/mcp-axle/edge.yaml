@@ -1,0 +1,423 @@
+{{- include "axle-hub.validateAssistantQueue" . }}
+{{- if .Values.mcpAxle.enabled }}
+{{- $m := .Values.mcpAxle }}
+{{- if not (regexMatch "@sha256:[a-fA-F0-9]{64}$" $m.image) }}{{ fail (printf "mcpAxle.image must be pinned by digest, got %q" $m.image) }}{{ end }}
+{{- $ns := .Values.platform.namespace }}
+{{- $name := "mcp-axle" }}
+{{- $labels := dict "app.kubernetes.io/name" $name "axle.dev/component" $name }}
+{{- $host := $m.hostname | default (printf "mcp.%s" (required "mcpAxle.hostname or domain is required when mcpAxle.enabled" .Values.domain)) }}
+{{- $resource := $m.resource | default (printf "https://%s/mcp" $host) }}
+{{- $issuer := $m.issuer | default (printf "https://%s/realms/%s" (include "axle-hub.keycloakHostname" .) (dig "realmBootstrap" "hubRealm" "name" "hub" .Values.keycloak)) }}
+{{- $controlApiBase := $m.controlApiBase | default (printf "http://control-api.%s.svc.cluster.local:%d" $ns (.Values.controlApi.port | default 8080 | int)) }}
+{{- /* scopes_supported in the protected-resource metadata. While anonymous registration is open, a
+  scope its allowedScopes does not list is dropped, so a self-registering client (Claude) never asks
+  for a scope that registration refuses. Closed registration: the list as given. */}}
+{{- $dcr := include "axle-hub.dynamicClientRegistration" . | fromJson }}
+{{- $scopes := list }}
+{{- range ($m.scopesSupported | default (list "openid" "profile" "email" "offline_access" "axle-mcp")) }}
+{{- if not (regexMatch "^[A-Za-z0-9._:-]{1,64}$" (toString .)) }}{{ fail (printf "mcpAxle.scopesSupported entry %q is not a client scope name" (toString .)) }}{{ end }}
+{{- if and (or (not $dcr.enabled) (has . $dcr.allowedScopes)) (not (has . $scopes)) }}{{ $scopes = append $scopes . }}{{ end }}
+{{- end }}
+{{- if not $scopes }}{{ fail "mcpAxle.scopesSupported: no entry is in keycloak.realmBootstrap.hubRealm.dynamicClientRegistration.allowedScopes" }}{{ end }}
+# OP04 read-only operator MCP edge. Public HTTP MCP server on the shared edge;
+# exchanges the caller's mcp-axle audience token for a control-api audience and
+# forwards only that to the Control API. No ingress on control-api itself.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-8"
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+  annotations:
+    # After the realm bootstrap Sync hook (wave 4), which creates the exchange client's Secret this pod mounts. At
+    # wave 0 a first rollout waited on that Secret while the sync waited on this Deployment, and the hook never ran
+    # (EC, 2026-10-29).
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  replicas: {{ $m.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "axle-hub.restrictedPodSecurityContext" . | nindent 8 }}
+      containers:
+        - name: mcp-axle
+          image: {{ $m.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "axle-hub.restrictedContainerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $m.port }}
+              protocol: TCP
+          env:
+            - name: PORT
+              value: {{ $m.port | quote }}
+            - name: HOME
+              value: /tmp
+            - name: MCP_RESOURCE
+              value: {{ $resource | quote }}
+            - name: OIDC_ISSUER
+              value: {{ $issuer | quote }}
+            - name: CONTROL_API_BASE
+              value: {{ $controlApiBase | quote }}
+            - name: CONTROL_API_AUDIENCE
+              value: {{ $m.audience | default "control-api" | quote }}
+            # RFC 9728 scopes_supported (space-separated): what a self-registering MCP client asks for.
+            - name: MCP_SCOPES_SUPPORTED
+              value: {{ join " " $scopes | quote }}
+            {{- $hp := .Values.hubPlanka | default dict }}
+            # Same switches as control-api. The catalog hides tools until enabled.
+            - name: MCP_AXLE_PLANKA_ENABLED
+              value: {{ ternary "true" "false" (eq $hp.enabled true) | quote }}
+            - name: MCP_AXLE_PLANKA_ALLOW_WRITES
+              value: {{ ternary "true" "false" (eq $hp.allowWrites true) | quote }}
+            {{- $hm := .Values.hubMattermost | default dict }}
+            - name: MCP_AXLE_MATTERMOST_ENABLED
+              value: {{ ternary "true" "false" (eq $hm.enabled true) | quote }}
+            - name: MCP_AXLE_MATTERMOST_ALLOW_WRITES
+              value: {{ ternary "true" "false" (eq $hm.allowWrites true) | quote }}
+            {{- $hcp := (.Values.controlApi.chat).provider | default "mattermost" }}
+            {{- if ne $hcp "mattermost" }}
+            # Hub chat (plan unit A11): hub_chat_* replace mattermost_* on a Teams hub; none advertises neither.
+            - name: MCP_AXLE_HUB_CHAT_PROVIDER
+              value: {{ $hcp | quote }}
+            - name: MCP_AXLE_HUB_CHAT_ENABLED
+              value: {{ ternary "true" "false" (eq (dig "teams" "tools" "enabled" false .Values.controlApi.chat) true) | quote }}
+            - name: MCP_AXLE_HUB_CHAT_ALLOW_WRITES
+              value: {{ ternary "true" "false" (eq (dig "teams" "tools" "allowWrites" false .Values.controlApi.chat) true) | quote }}
+            {{- end }}
+            # diagram_render / html_render exist only where the hub runs the render service.
+            - name: MCP_AXLE_RENDER_ENABLED
+              value: {{ ternary "true" "false" (eq (include "axle-hub.renderClientOn" .) "true") | quote }}
+            {{- /* The queue can run without a Mattermost intake. */}}
+            {{- $mrEnabled := and (eq ((.Values.mentionRouter).enabled) true) (eq $hcp "mattermost") }}
+            {{- $aqEnabled := eq ((.Values.assistantQueue).enabled) true }}
+            - name: MCP_AXLE_MENTION_QUEUE_ENABLED
+              value: {{ ternary "true" "false" (or $aqEnabled $mrEnabled) | quote }}
+            {{- $queueCallers := list }}
+            {{- if $mrEnabled }}
+            {{- $queueCallers = (((.Values.mentionRouter).queue) | default dict).callers | default list }}
+            {{- else if $aqEnabled }}
+            {{- $queueCallers = (((.Values.assistantQueue).queue) | default dict).callers | default list }}
+            {{- end }}
+            {{- $saCallers := list }}
+            {{- range $c := $queueCallers }}
+            {{- if eq ($c.kind | default "") "service-account" }}
+            {{- $saCallers = append $saCallers $c }}
+            {{- end }}
+            {{- end }}
+            {{- if $saCallers }}
+            - name: MCP_AXLE_SERVICE_ACCOUNT_CALLERS
+              value: {{ toJson $saCallers | quote }}
+            {{- end }}
+            {{- $ca := .Values.controlApi | default dict }}
+            {{- $hap := $ca.hubAdminPolicy | default dict }}
+            {{- $hmem := $ca.hubMemory | default dict }}
+            {{- if or (and (($ca.fleet | default dict).enabled) $hap.enabled) $hmem.enabled }}
+            {{- $policySaCallers := list }}
+            {{- range $pc := ($hap.callers | default list) }}
+            {{- if eq ($pc.kind | default "") "service-account" }}
+            {{- $policySaCallers = append $policySaCallers $pc }}
+            {{- end }}
+            {{- end }}
+            {{- if $policySaCallers }}
+            - name: MCP_AXLE_POLICY_CALLERS
+              value: {{ toJson $policySaCallers | quote }}
+            {{- end }}
+            {{- end }}
+            {{- $hr := .Values.hubRunners | default dict }}
+            - name: MCP_AXLE_RUNNERS_ENABLED
+              value: {{ ternary "true" "false" (eq $hr.enabled true) | quote }}
+            - name: MCP_AXLE_RUNNERS_ALLOW_WRITES
+              value: {{ ternary "true" "false" (eq $hr.allowWrites true) | quote }}
+            {{- $rw := ((.Values.controlApi | default dict).repos | default dict).workflowAllowlist | default list }}
+            - name: MCP_AXLE_WORKFLOWS_ENABLED
+              value: {{ ternary "true" "false" (gt (len $rw) 0) | quote }}
+            {{- if (.Values.assistantKit).enabled }}
+            - name: MCP_AXLE_KIT_ENABLED
+              value: "true"
+            {{- end }}
+            {{- if (.Values.assistantKit).plansEnabled }}
+            - name: MCP_AXLE_PLANS_ENABLED
+              value: "true"
+            {{- end }}
+            {{- $ot := $.Values.observerTokens | default dict }}
+            {{- $hubTier := ($.Values.hub | default dict).deploymentTier | default "production" }}
+            {{- $tv := $.Values.testbedVerification | default dict }}
+            {{- $tvActive := and (eq $hubTier "testbed") (eq $tv.enabled true) }}
+            {{- if eq $hubTier "testbed" }}
+            - name: HUB_DEPLOYMENT_TIER
+              value: "testbed"
+            {{- end }}
+            {{- if eq $ot.enabled true }}
+            # Opt-in read-only observer MCP tokens (axo_...); off by default.
+            - name: MCP_AXLE_OBSERVER_TOKENS_ENABLED
+              value: "true"
+            {{- if $ot.consentUrl }}
+            - name: MCP_AXLE_OBSERVER_CONSENT_URL
+              value: {{ $ot.consentUrl | quote }}
+            {{- end }}
+            {{- if and (eq $hubTier "testbed") (not $tvActive) (eq $ot.testbedAutoVerify true) }}
+            - name: MCP_AXLE_OBSERVER_TESTBED_VERIFY
+              value: "true"
+            {{- end }}
+            {{- if and (eq $hubTier "testbed") (eq $ot.testbedLeaseEnabled true) }}
+            - name: MCP_AXLE_OBSERVER_TESTBED_LEASE
+              value: "true"
+            {{- end }}
+            {{- if and (eq $hubTier "testbed") (not $tvActive) (eq $ot.allowWorkflowDispatch true) }}
+            - name: MCP_AXLE_OBSERVER_WORKFLOW_DISPATCH
+              value: "true"
+            {{- end }}
+            {{- if and (eq $hubTier "testbed") (not $tvActive) (eq $ot.allowRepoWrites true) }}
+            - name: MCP_AXLE_OBSERVER_REPO_WRITES
+              value: "true"
+            {{- end }}
+            {{- if eq $ot.handoffEnabled true }}
+            # Opt-in cross-hub observer async handoff MCP tools (#2263); requires both flags true.
+            - name: MCP_AXLE_OBSERVER_HANDOFF_ENABLED
+              value: "true"
+            {{- end }}
+            {{- end }}
+            {{- $pt := $.Values.partnerTelemetry | default dict }}
+            {{- if eq $pt.enabled true }}
+            # Opt-in partner telemetry MCP tokens (axp_...); isolated from observerTokens, off by default.
+            - name: MCP_AXLE_PARTNER_TELEMETRY_ENABLED
+              value: "true"
+            {{- end }}
+            {{- $fc := .Values.hubFirecrawl | default dict }}
+            {{- if and (eq $fc.enabled true) (not $fc.url) }}
+            {{- fail "hubFirecrawl.url is required when hubFirecrawl.enabled is true" }}
+            {{- end }}
+            # Spoke Firecrawl tools. Off unless hubFirecrawl.enabled. The Control API is the authority.
+            - name: MCP_AXLE_FIRECRAWL_ENABLED
+              value: {{ ternary "true" "false" (eq $fc.enabled true) | quote }}
+            {{- $foundry := .Values.cloud.azure.foundry | default dict }}
+            {{- if or $foundry.resourceGroup $foundry.account $foundry.location $foundry.project }}
+            # Same Foundry read settings as control-api. foundry_* stay off tools/list until these are set.
+            - name: AXLE_CLOUD_PROVIDER
+              value: {{ .Values.cloud.provider | default "gcp" | quote }}
+            {{- with .Values.cloud.azure.subscriptionId }}
+            - name: AZURE_SUBSCRIPTION_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $foundry.resourceGroup }}
+            - name: FOUNDRY_RESOURCE_GROUP
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $foundry.account }}
+            - name: FOUNDRY_ACCOUNT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $foundry.location }}
+            - name: FOUNDRY_LOCATION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $foundry.project }}
+            - name: FOUNDRY_PROJECT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            - name: MCP_AXLE_CLIENT_ID
+              value: {{ $m.clientId | default "mcp-axle" | quote }}
+            {{- $ac := $m.assistantClients | default list }}
+            {{- if $ac }}
+            {{- range $ac }}
+            {{- if not (regexMatch "^[A-Za-z0-9._:-]{1,64}$" (toString .)) }}{{ fail (printf "mcpAxle.assistantClients entry %q is not a client id" (toString .)) }}{{ end }}
+            {{- end }}
+            - name: MCP_AXLE_ASSISTANT_CLIENTS
+              value: {{ join "," $ac | quote }}
+            - name: CONTROL_API_ASSISTANT_JWKS_URL
+              value: {{ printf "%s/api/hub/assistant/jwks" $controlApiBase | quote }}
+            {{- end }}
+            {{- $ap := .Values.agentProfiles | default dict }}
+            {{- $apClients := $ap.clients | default list }}
+            {{- if $apClients }}
+            - name: MCP_AXLE_CODING_AGENT_CLIENTS
+              value: {{ toJson $apClients | quote }}
+            {{- end }}
+            {{- if eq $ap.enabled true }}
+            - name: MCP_AXLE_AGENT_PROFILES_ENABLED
+              value: "true"
+            {{- if eq $ap.gitPushEnabled true }}
+            - name: MCP_AXLE_AGENT_GIT_PUSH_ENABLED
+              value: "true"
+            {{- end }}
+            {{- end }}
+            {{- $gpe := $.Values.githubPlatformExtensions | default dict }}
+            {{- if eq $gpe.enabled true }}
+            # Opt-in Phase 3 GitHub Platform Extensions MCP tools (#2493); off by default.
+            - name: MCP_AXLE_GITHUB_PLATFORM_EXTENSIONS_ENABLED
+              value: "true"
+            {{- end }}
+            - name: MCP_AXLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "mcpAxle.clientSecretName is required" $m.clientSecretName | quote }}
+                  key: {{ $m.clientSecretKey | default "clientSecret" | quote }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- toYaml $labels | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $m.port }}
+      targetPort: http
+      protocol: TCP
+{{- if $m.httpRoute.enabled }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ $m.httpRoute.gateway.name }}
+      namespace: {{ $m.httpRoute.gateway.namespace }}
+      {{- with include "axle.edge.sectionName" (dict "root" . "sectionName" $m.httpRoute.gateway.sectionName "namespace" $ns "gatewayNamespace" $m.httpRoute.gateway.namespace) }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ $host | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: {{ $name }}
+          port: {{ $m.port }}
+          weight: 1
+{{- end }}
+{{- if or $m.network.edgeCidrs $m.network.edgePodLabels }}
+---
+# Ingress from the shared edge (HTTPRoute traffic and LB health checks): the load-balancer ranges on GKE,
+# the NGF data-plane pods of this namespace on Azure (without this rule the default deny drops the edge's
+# upstream connects and mcp.<zone> times out, U17 2026-10-30).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-ingress-{{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $m.network.edgeCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+        {{- with $m.network.edgePodLabels }}
+        - podSelector:
+            matchLabels:
+              {{- toYaml . | nindent 14 }}
+        {{- end }}
+      ports:
+        - port: {{ $m.port }}
+          protocol: TCP
+{{- end }}
+{{- if $m.healthCheckPolicy.enabled }}
+{{- $h := $m.healthCheckPolicy }}
+{{- with include "axle.edge.healthCheckPolicy" (dict "root" . "name" $name "namespace" $ns "service" $name
+  "port" $m.port "path" $h.requestPath "apiVersion" $h.apiVersion
+  "labels" (printf "%s\naxle.dev/component: %s" (include "axle-hub.labels" .) $name)
+  "checkIntervalSec" $h.checkIntervalSec "timeoutSec" $h.timeoutSec "healthyThreshold" $h.healthyThreshold "unhealthyThreshold" $h.unhealthyThreshold) }}
+---
+# GKE Gateway health check: probe /healthz instead of / on the serving port.
+{{ . }}
+{{- end }}
+{{- end }}
+{{- if and .Values.controlApi.enabled }}
+---
+# mcp-axle -> control-api (platform ingress allows do not admit same-namespace
+# callers of control-api by default; mirror the llm-proxy webhook allow).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-ingress-control-api-{{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $labels | nindent 14 }}
+      ports:
+        - port: {{ .Values.controlApi.port | default 8080 }}
+          protocol: TCP
+{{- end }}
+{{- end }}

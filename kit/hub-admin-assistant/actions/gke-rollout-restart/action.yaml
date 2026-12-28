@@ -1,0 +1,21 @@
+schema: kit-action.v1
+id: gke-rollout-restart
+version: 1.0.0
+executor: server
+effect: "Patches the Deployment's pod template with a restart timestamp; Kubernetes replaces every Pod."
+risk: medium
+idempotency: key
+params:
+  namespace:
+    type: string
+    pattern: "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    enum_from: policy.actions.targets.gke-rollout-restart.namespaces
+  deployment:
+    type: string
+    pattern: "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+preconditions:
+  - deployment exists and is not in policy.actions.targets.gke-rollout-restart.exclude
+  - no rollout of the same deployment in the last policy.actions.cooldown_seconds
+  - availableReplicas >= 1
+rollback: "None restores the old Pods. If the new Pods fail, `kubectl rollout undo` is a separate plan."
+protected_effect: false

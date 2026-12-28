@@ -1,0 +1,14 @@
+Axle drawio-editor NOTICE
+==========================
+
+This image redistributes unmodified static web assets from:
+  jgraph/drawio release v33.0.2 (draw.war)
+  Source: https://github.com/jgraph/drawio
+  License: Apache License, Version 2.0
+
+No files from jgraph/docker-drawio (GPL-3.0) are included in this image.
+
+Third-party stencil and icon assets bundled inside jgraph/drawio's draw.war
+remain subject to their respective upstream licenses and trademark notices
+documented by jgraph/drawio. Server-side Java servlets (WEB-INF/META-INF),
+export/proxy endpoints, and cloud connector pages are removed at build time.

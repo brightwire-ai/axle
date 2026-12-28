@@ -1,0 +1,27 @@
+{{- $s := index .Values.mcp.servers "drawio" | default dict }}
+{{- if $s.enabled }}
+# Egress-denied draw.io MCP server (PageForge 2.0 D04): zero outbound traffic, ingress from governed-gateway only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-drawio-strict
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: mcp-server
+    axle.dev/mcp-server: drawio
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-drawio
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: governed-gateway
+      ports:
+        - port: {{ $s.port | default 8080 }}
+          protocol: TCP
+  egress: []
+{{- end }}

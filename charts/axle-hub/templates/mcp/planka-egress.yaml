@@ -1,0 +1,46 @@
+{{- $servers := .Values.mcp.servers | default dict }}
+{{- if and (hasKey $servers "planka") (index $servers "planka").enabled }}
+# Egress half of mcp-planka -> Planka. The module chart admits platform/mcp-planka on port 1337
+# (module-planka-ingress). The platform namespace denies egress by default, and same-namespace
+# egress does not reach namespace hub or a spoke. This policy is the chart copy of the fleet
+# workaround NetworkPolicy mcp-planka-egress-planka (bootstrap/hub-sidecar-egress). The spec matches
+# that workaround, so both can exist together (NetworkPolicy allows are additive) and the fleet
+# copy can be deleted once this chart is the one Argo syncs. Name and namespace stay
+# mcp-planka-egress-planka / platform so the deletion does not leave a gap.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-planka-egress-planka
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: mcp-server
+    axle.dev/mcp-server: planka
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-planka
+  policyTypes: [Egress]
+  egress:
+    - to:
+        # Hub boards (namespace hub is not labelled axle.dev/tenant).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.chat.namespace | quote }}
+          podSelector:
+            matchLabels:
+              axle.dev/component: planka
+        # Spoke boards. The label value is the tenant slug, so the key's presence is the selector.
+        - namespaceSelector:
+            matchExpressions:
+              - key: axle.dev/tenant
+                operator: Exists
+          podSelector:
+            matchLabels:
+              axle.dev/component: planka
+      ports:
+        - port: 1337
+          protocol: TCP
+{{- end }}

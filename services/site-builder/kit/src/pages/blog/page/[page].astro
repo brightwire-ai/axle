@@ -1,0 +1,33 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import Section from '../../../components/Section.astro';
+import PostList from '../../../components/PostList.astro';
+import { site } from '../../../lib/site';
+import { publishedPosts, authorNames } from '../../../lib/blog';
+
+export async function getStaticPaths() {
+  const all = await publishedPosts();
+  const size = site.blog.pageSize;
+  const pages = Math.ceil(all.length / size);
+  const out = [];
+  for (let n = 2; n <= pages; n++) out.push({ params: { page: String(n) }, props: { n, pages, posts: all.slice((n - 1) * size, n * size) } });
+  return out;
+}
+const { n, pages, posts } = Astro.props;
+const authors = await authorNames();
+---
+<BaseLayout title={`${site.blog.title} (page ${n})`} description={site.blog.description} activeNav="/blog/">
+  <Section tone="light">
+    <h1 class="blog__title">{site.blog.title}</h1>
+    <PostList posts={posts} authors={authors} />
+    <nav class="pager" aria-label="Pagination">
+      <a href={n === 2 ? '/blog/' : `/blog/page/${n - 1}/`}>Newer posts</a>
+      <span>Page {n} of {pages}</span>
+      {n < pages && <a href={`/blog/page/${n + 1}/`}>Older posts</a>}
+    </nav>
+  </Section>
+</BaseLayout>
+<style>
+  .blog__title { font-size: var(--text-h1); margin: 0 0 var(--space-lg); }
+  .pager { margin-top: var(--space-lg); display: flex; gap: var(--space-md); font-size: var(--text-body-sm); }
+</style>

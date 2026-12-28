@@ -1,0 +1,53 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# Data only: the pipeline that builds, signs and publishes it is human-owned (ADR-008 (3), 2026-09-25).
+# Ported from services/control-api/cloudbuild.yaml, which stays for break-glass hand builds.
+# Republish trigger: the model-usage source is already on main; this comment selects the image.
+version: 1
+image: control-api
+context: .
+dockerfile: services/control-api/Dockerfile
+buildArgs:
+  NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+# The suite reads services/mcp/planka/tools.yaml and docs/templates/site from the
+# repo root (hub_planka.test.js, fleet.test.js). The test mount is the repo, not
+# the image context.
+extraPaths:
+  - kit/**
+  # model_auth_registry_2282.test.js checks parity across the shared provider registry copies and spoke schema.
+  - schemas/model-providers.v1.json
+  - services/sidecar/src/model-providers.v1.json
+  - services/pulse/lib/model-providers.v1.json
+  - charts/axle-spoke/values.schema.json
+  - services/mcp/planka/tools.yaml
+  - docs/templates/site/site.yaml
+  - docs/templates/site/redirects.yaml
+  # renderservice.test.js checks Control API render tokens against render-api's own verifier.
+  - services/render/src/auth.js
+  - services/render/src/errors.js
+  # Template contract tests compare API validation with the sidecar's real scanner.
+  - services/sidecar/src/templates.js
+  # Baked maintainer agent profiles and shared maintainer skills served by MCP agent_profile.
+  - docs/maintainers/**
+  # Shipped hub skills served by docs_read / docs_list for repo `platform`.
+  - docs/skills/**
+  # deploy_seed drift test reads both copies of the install manifests.
+  - deploy/templates/install-manifest.schema.json
+  - deploy/templates/azure-customer.yaml
+  - deploy/templates/gcp-hub.yaml
+  - deploy/templates/spoke-deployment.yaml
+  - services/mcp/planka/templates/**
+test:
+  image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  dir: .
+  # python3 is required by haa-access.test.js (generated Cloud Shell grant scripts and fake gcloud/az stubs).
+  run: apt-get update && apt-get install -y --no-install-recommends git python3 && rm -rf /var/lib/apt/lists/* && cd services/control-api && npm ci --ignore-scripts --no-audit --no-fund && npm test
+smoke:
+  - name: refuses to start without a hub token
+    env:
+      DB_HOST: x
+      DB_PASSWORD: x
+    expectExit: 2
+    expectOutput: HUB_TOKEN is required
+  - name: non-root read-only immutable app and baked kit
+    entrypoint: sh
+    args: ["-c", 'test "$(id -u)" = 1000 && test ! -w /app/src/server.js && test -f /app/docs/skills/hub-admin/premium-model-use/SKILL.md && test ! -w /app/docs/skills/hub-admin/premium-model-use/SKILL.md && test -f /kit/hub-admin-assistant/security-floor.yaml && test ! -w /kit/hub-admin-assistant/security-floor.yaml && test -f /kit/maintainers/roles.md && test ! -w /kit/maintainers/roles.md && test -f /kit/maintainers/spoke/README.md && test ! -w /kit/maintainers/spoke/README.md && test -f /kit/maintainers/engineering-guardrails.md && test ! -w /kit/maintainers/engineering-guardrails.md && node --version']

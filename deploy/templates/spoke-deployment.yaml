@@ -1,0 +1,340 @@
+# Spoke deployment manifest. Canonical file: deploy/templates/spoke-deployment.yaml
+# services/mcp/planka/templates is a byte copy so the image can read it.
+apiVersion: axle.dev/v1
+kind: InstallManifest
+metadata:
+  name: spoke-deployment
+  title: Spoke deployment
+  summary: >
+    Gated 6-stage Planka deployment board for onboarding a new Axle spoke from
+    request to "a person mentions the bot and gets a reply": Infrastructure ->
+    Identity & SSO -> Chat -> Models & Agents -> Acceptance -> Handoff.
+    Every stage card carries an explicit owner:* label and named assignee; the
+    hub watchdog flags any open stage card with no owner and routes it to main
+    for immediate triage or hub-escalation. No stage may close on Argo CD
+    Synced/Healthy, login-button rendering, CLI-only agent turns, or CLI
+    --deliver outbound posts alone.
+  sources:
+    - docs/runbooks/spoke-creation.md
+    - docs/runbooks/spoke-onboarding-checklist.md
+    - docs/skills/hub-agent/spoke-verification/SKILL.md
+    - docs/runbooks/spoke-hub-agent.md
+    - docs/runbooks/channels.md
+spec:
+  phases:
+    - key: s1-infrastructure
+      title: "Stage 1: Infrastructure"
+      cards:
+        - key: s1-intake
+          title: Spoke request, inputs check, and stage ownership
+          owner: hub-agent
+          dependsOn: []
+          description: >
+            Record the spoke request on this board before dispatching any coding
+            runner: cloud provider (azure or gcp), path (new spoke or migration),
+            stable slug, display name, profile, monthly budget, fronted persona,
+            opted-in modules, and chat channel scope. On an installed hub, verify
+            current Terraform outputs (fleet-inputs.json) and install answers
+            (install.yaml) exist in the authorized infrastructure workspace; if
+            missing, stop on this card and name the authorized infrastructure
+            executor rather than running a fleet-only coding runner.
+            Watchdog rule: every open stage card across Stages 1 to 6 must carry
+            its owner:* label and a named active assignee. Any unowned open
+            stage card is flagged by the hub watchdog and routed to main.
+          checklist:
+            - Provider, path (new spoke vs migration), slug, display name, profile, budget, modules, and chat scope recorded on this card
+            - Authorized infrastructure workspace inputs (fleet-inputs.json and install.yaml) verified present before any coding run, or stopped with executor named
+            - Every stage card on this board has an owner:* label and named assignee so the watchdog sees zero unowned stages
+            - No secrets, raw Terraform state, plans, or install answers pasted on this board
+        - key: s1-terraform
+          title: Terraform-first tenant cloud resources
+          owner: human-gate
+          dependsOn: [s1-intake]
+          description: >
+            Provision tenant service accounts or managed identities, IAM bindings,
+            backup buckets, and secret containers through Terraform only (scoped
+            add-only plan and human-approved apply driven by roster.yaml or
+            install.yaml). Stop immediately on any destroy or change affecting an
+            existing tenant. Do NOT create tenant cloud resources by hand outside
+            Terraform with the intent to import them later.
+          checklist:
+            - Scoped Terraform plan adds only the target slug and preserves every existing tenant, endpoint, and writer
+            - Plan contains zero destroys (any destroy stops this stage)
+            - Human operator approved and ran Terraform apply; zero hand-created cloud resources exist outside Terraform
+            - Outputs needed for fleet rendering recorded in the authorized workspace without secrets on this card
+          verify:
+            id: spoke-terraform-ownership
+            evidence:
+              - Scoped add-only Terraform plan/apply summary showing zero destroys and existing tenants preserved
+              - Confirmation that all tenant cloud resources (identities, IAM, buckets, secret containers) are Terraform-owned with zero manual console resources
+        - key: s1-fleet-sync
+          title: Fleet PR, signed pack pin, secrets, LiteLLM key, and Argo sync
+          owner: hub-agent
+          dependsOn: [s1-terraform]
+          description: >
+            Open one fleet PR for one slug (spokes/<slug>/, roster.yaml,
+            hub-registration.yaml, hub/spoke-registrations.yaml) plus the signed
+            pack digest pin (class a). Any fleet-topology edit (roster.yaml,
+            bootstrap/**, hub/values.yaml) carries a Human Review card first.
+            Provision tenant secrets out of band and mint the spoke LiteLLM key
+            via POST /api/tenants/<slug>/llm-key so main runs on litellm/default
+            without asking a human for OpenAI or xAI subscription sign-ins.
+            Watch Argo CD Application spoke-<slug> converge to Synced/Healthy and
+            verify gateway pod init logs and fresh telemetry.
+            Gate rule: Argo Synced/Healthy closes Stage 1 infrastructure
+            convergence only — NEVER declare the spoke "ready" from this stage.
+          checklist:
+            - One fleet PR for this slug merged with green CI checks (existing tenants untouched)
+            - Signed pack digest pinned in spokes/<slug>/values.yaml (not 0.0.0-dev)
+            - Tenant secrets provisioned out of band and POST /api/tenants/<slug>/llm-key succeeded (no human OpenAI/xAI subscription sign-in requested)
+            - Argo CD Application spoke-<slug> is Synced/Healthy, gateway pod Ready with pack signature ok and compose-config ok, and telemetry heartbeat fresh
+            - Stage comment explicitly records that infrastructure sync alone does NOT make the spoke ready
+          verify:
+            id: spoke-infra-sync
+            evidence:
+              - Fleet PR URL, pack pin PR URL, and workflow run id (if applicable)
+              - Confirmation that POST /api/tenants/<slug>/llm-key provisioned tenant--<slug>--LLM_PROXY_KEY (no secret values)
+              - Argo Synced/Healthy status, gateway init log confirmation, and telemetry health ok with zero drift
+    - key: s2-identity-sso
+      title: "Stage 2: Identity & SSO"
+      cards:
+        - key: s2-realm-idp
+          title: Realm, platform IdP broker, OAuth redirect URI, and non-bot test user
+          owner: human-gate
+          dependsOn: [s1-fleet-sync]
+          description: >
+            Verify Keycloak realm client-<slug> exists with the platform and/or
+            customer identity provider broker enabled (Google, Entra, or customer
+            OIDC) and that the OAuth redirect URI for client-<slug> is registered
+            at the upstream IdP (until the central login realm removes per-spoke
+            redirect URIs). Confirm a dedicated non-bot test user exists in the
+            tenant IdP and group (spoke-users or spoke-admins) to run Stage 5
+            real human-path acceptance.
+          checklist:
+            - Realm client-<slug> exists and has the platform/customer IdP broker enabled
+            - Upstream IdP OAuth redirect URI for client-<slug> is registered and matches the realm callback URL
+            - Chat, Pulse, and Threads/Mattermost (or Teams) OIDC clients are configured on realm client-<slug> with local login form and signup off
+            - Dedicated non-bot test user exists in the tenant IdP and group for real human-path acceptance
+          verify:
+            id: spoke-realm-idp
+            evidence:
+              - Realm client-<slug> name, enabled IdP broker alias, and registered redirect URI confirmation (no secrets)
+              - Dedicated non-bot test user identifier and group membership recorded (no passwords or tokens)
+        - key: s2-sso-signin
+          title: Completed end-to-end SSO sign-in across Chat, Pulse, and Threads
+          owner: haa
+          dependsOn: [s2-realm-idp]
+          description: >
+            Complete a real interactive SSO sign-in through the identity provider
+            into Chat, Pulse, and Threads/Mattermost (or Teams).
+            Forbidden shortcut: seeing the login button render or checking an
+            HTTP 200/302 redirect is NOT a pass. Sign-in must complete all the
+            way into a usable Chat session, working Pulse console, and populated
+            spoke team (an empty team list fails this gate).
+          checklist:
+            - Full SSO sign-in through the IdP completed into Chat (session opens; not login-button-only)
+            - Full SSO sign-in through the IdP completed into Pulse (console loads)
+            - Full SSO sign-in through the IdP completed into Threads/Mattermost (lands on populated spoke team, not an empty team list) or Teams
+            - Keycloak brokering check and human/test-user sign-in evidence recorded as a comment on this card
+          verify:
+            id: spoke-sso-complete
+            evidence:
+              - Timestamped confirmation of completed SSO sign-in into Chat, Pulse, and Threads/Teams with landing state (explicitly not login-button-only)
+    - key: s3-chat
+      title: "Stage 3: Chat"
+      cards:
+        - key: s3-chat-team
+          title: Spoke chat team, standard channels, and bot memberships
+          owner: hub-agent
+          dependsOn: [s2-sso-signin]
+          description: >
+            Ensure the spoke chat surface is provisioned and ready before
+            acceptance. For Mattermost (Threads): create the spoke team, standard
+            channels (town-square, off-topic, hub), and add hub-agent plus all
+            spoke persona bots to the team and each standard channel. For Teams:
+            reconcile existing bots/apps without duplicates, generate the package
+            via GET /api/tenants/<slug>/teams/package?meta=1, publish to the
+            catalog, install in the target team/channels, and confirm
+            channelReady is true (a downloadable zip or disabled listener does
+            not close this card).
+          checklist:
+            - Mattermost spoke team, standard channels (town-square, off-topic, hub), and hub-agent + spoke bot memberships provisioned; OR Teams appId/version/botId/sha256, catalog publication, and team installation recorded
+            - Channel listener is active and connected (channelReady true on Teams; connected bot on Mattermost)
+            - Re-entry check confirmed zero duplicate bots, duplicate catalog apps, or duplicate teams
+          verify:
+            id: spoke-chat-surface
+            evidence:
+              - Mattermost team, standard channels, and bot channel memberships confirmed; OR Teams package metadata, catalog id, installed scope, and channelReady true
+        - key: s3-chat-policy
+          title: Seeded default->main route binding and explicit DM/group policy
+          owner: hub-agent
+          dependsOn: [s3-chat-team]
+          description: >
+            Verify the chat default account has an explicit route binding to
+            agentId main in bindings.local.json5 (and that a gateway restart
+            directive applied the binding, since hybrid reload alone does not
+            apply bindings) so OpenClaw does not drop inbound posts with
+            AgentSelectionRequiredError and outbound-identity-guard does not
+            block main's replies. Verify dmPolicy and groupPolicy (and
+            allowFrom/groupAllowFrom when allowlisted) are explicitly configured
+            (e.g. open or populated allowlist) and NEVER left at pairing or an
+            empty allowlist by accident.
+          checklist:
+            - Seeded route binding maps the default chat account to agentId main in bindings.local.json5
+            - Gateway restart directive applied after any binding change so routes are active at runtime
+            - dmPolicy is explicitly configured (open or populated allowFrom) and NOT left at pairing
+            - groupPolicy is explicitly configured (open or populated groupAllowFrom) and NOT left at empty allowlist
+          verify:
+            id: spoke-chat-routing-policy
+            evidence:
+              - Route bindings check PASS (default account bound to main; restart directive id if applied)
+              - Effective dmPolicy, groupPolicy, and allowlist settings recorded from the spoke config
+    - key: s4-models-agents
+      title: "Stage 4: Models & Agents"
+      cards:
+        - key: s4-models
+          title: Multi-provider model chain, compatible fallback, and primary-model check
+          owner: hub-agent
+          dependsOn: [s3-chat-policy]
+          description: >
+            Verify the model routing chain for every core seat (main, engineering,
+            reviewer) does not depend on a single upstream provider and carries a
+            cross-provider fallback that accepts the gateway's configured request
+            parameters without parameter rejection. Pay explicit attention to
+            engineering (coding model) and main. Run a verify-turn per core seat
+            via POST /api/tenants/<slug>/verify-turns with surface "hub",
+            onBehalfOf, and an explicit read-only expectTool (backplane seats
+            engineering and reviewer have no external channel session, and
+            verify-turn requires non-empty toolCalls to pass). Because
+            verify-turn and run-turn do not return served model, provider, or
+            fallback count in data.result, pair each passing turn with clean
+            primary-model serving evidence from GET /api/tenants/<slug>/model-auth,
+            gateway logs, or LiteLLM spend/routing logs confirming zero
+            error-then-fallback. Do not ask a human for OpenAI or xAI
+            subscription sign-ins when litellm/default works.
+          checklist:
+            - Multi-provider model chain and cross-provider compatible fallback verified for main, engineering, and reviewer
+            - Engineering coding model is not stranded on an unavailable single upstream provider or incompatible fallback parameters
+            - Each core seat (main, engineering, reviewer) passes POST /api/tenants/<slug>/verify-turns (surface "hub", explicit read-only expectTool; directive data.result has toolPolicySource "hub-session", non-empty toolCalls, channelPostAttempted false, passed true)
+            - Clean serving on each seat's primary model (zero error-then-fallback) confirmed alongside each turn via GET /api/tenants/<slug>/model-auth, gateway logs, or LiteLLM spend/routing logs
+            - No unnecessary human subscription sign-in requested when litellm/default is healthy
+          verify:
+            id: spoke-models-primary
+            evidence:
+              - Configured primary and cross-provider fallback models per core seat (main, engineering, reviewer)
+              - Directive id and data.result status (toolPolicySource, toolCalls, passed true) for every core seat plus model-auth/gateway/LiteLLM log confirmation of clean primary-model serving with zero error-then-fallback
+        - key: s4-agents-planka
+          title: Core trio agentToAgent.allow, core-seat handoff, and standing Planka project
+          owner: hub-agent
+          dependsOn: [s4-models]
+          description: >
+            Verify the spoke's core agent roster (main, engineering, reviewer) is
+            active, gateway.agents.agentToAgent.enabled is true,
+            sessionsVisibility is all, and agentToAgent.allow includes the full
+            core trio [main, engineering, reviewer] (never left at [main] alone).
+            Verify a standing Planka project exists on the spoke with main
+            granted boardRole editor. Prove both via POST
+            /api/tenants/<slug>/verify-turns request body ({ persona, surface,
+            onBehalfOf, expectTool, message } using surface "hub" before Stage 5
+            inbound traffic or surface "mattermost"/"msteams" plus channel once
+            an external channel session exists) and grade strictly from GET
+            /api/tenants/<slug>/directives/<directiveId> data.result predicates
+            (toolPolicySource matching surface, non-empty toolCalls,
+            expectToolPresent true, expectToolCalled true, channelPostAttempted
+            false, passed true, expected reply in expectToolReply; never model
+            prose alone and zero tool calls is a FAIL).
+          checklist:
+            - Core agent roster active (main, engineering, reviewer) and agentToAgent.allow includes all three seats
+            - Standing Planka project exists on the spoke with main granted editor access
+            - Core-seat handoff verify-turn (expectTool sessions_send, surface "hub" pre-traffic or channel surface once a channel session exists) returns directive data.result with non-empty toolCalls, passed true, channelPostAttempted false, and expected expectToolReply
+            - main lists the standing Planka project and board via Planka MCP tool (verify-turn with read-only Planka expectTool) with verified readback (not prose alone)
+          verify:
+            id: spoke-a2a-and-planka
+            evidence:
+              - Effective agentToAgent.allow list confirming main, engineering, and reviewer
+              - Core-seat sessions_send verify-turn directive id and data.result predicates (toolPolicySource, non-empty toolCalls, expectToolPresent, expectToolCalled, channelPostAttempted false, passed true, expectToolReply)
+              - Directive id and non-empty Planka MCP readback showing main listed the standing Planka board
+    - key: s5-acceptance
+      title: "Stage 5: Acceptance"
+      cards:
+        - key: s5-test-spoke
+          title: Run test-spoke.sh and record DM/group policy verification
+          owner: haa
+          dependsOn: [s4-agents-planka]
+          description: >
+            Run tools/migrate/test-spoke.sh <slug> (which checks Argo, gateway,
+            sidecar telemetry, overlay files, mattermost route bindings, persona
+            roster, policy exec denied, MCP, modules, Pulse, LiteLLM, backups,
+            audit, and secrets). Copy every PASS, FAIL, and SKIP row visibly into
+            a comment on this card and into the commissioning record; any FAIL
+            blocks Stage 5 and every SKIP must carry an accepted reason. Because
+            tools/migrate/test-spoke.sh does not yet emit an automated row for
+            dmPolicy/groupPolicy/allowFrom/groupAllowFrom (tracked with child
+            defaults work), explicitly inspect and record the spoke's effective
+            DM/group policy values from accounts.local.json5 / live gateway
+            config alongside the test-spoke.sh report table.
+          checklist:
+            - tools/migrate/test-spoke.sh <slug> executed against the live spoke
+            - mattermost route bindings row in test-spoke.sh is PASS (or Teams binding equivalent verified)
+            - Effective dmPolicy, groupPolicy, allowFrom, and groupAllowFrom explicitly verified from accounts.local.json5 / live gateway config alongside the test-spoke.sh report (no accidental pairing or empty allowlist)
+            - Every PASS, FAIL, and SKIP row from test-spoke.sh copied visibly onto this card (zero hidden failures)
+          verify:
+            id: spoke-test-suite
+            evidence:
+              - test-spoke.sh <slug> report table with PASS/FAIL/SKIP counts and mattermost route bindings PASS
+              - Explicit DM/group policy verification record from accounts.local.json5 / live gateway config (dmPolicy, groupPolicy, allowFrom/groupAllowFrom confirming neither pairing nor empty allowlist) alongside the test-spoke.sh report
+        - key: s5-human-path
+          title: Mandatory real human-path acceptance (non-bot test user @mention and DM)
+          owner: hub-agent
+          dependsOn: [s5-test-spoke]
+          description: >
+            Strict Definition of Done gate: prove "a person mentions the bot and
+            gets a reply" and receives a DM reply on the real inbound human path
+            using a dedicated non-bot test user.
+            EXPLICITLY FORBIDDEN as substitutes: CLI-only turns, CLI --deliver
+            outbound posts, login-button-only checks, Argo CD Synced/Healthy
+            alone, or team-channel-only post inventories that omit DM channels.
+            If any human-path evidence item is missing, leave this card open and
+            name the owner; NEVER declare the spoke ready.
+          checklist:
+            - Dedicated non-bot test user posted a real inbound channel @mention and the spoke bot replied in thread
+            - Dedicated non-bot test user sent a real inbound DM and the spoke bot replied (no "access not configured" or pairing code)
+            - Post inventory explicitly includes DM channels alongside team/public channels
+            - Stage 2 completed SSO sign-in, Stage 4 standing Planka board listing by main, core-seat handoff, and clean primary-model answers are all green and linked
+            - Zero CLI-only turns, CLI --deliver outbound posts, login-button-only checks, or Argo-only claims were used as acceptance evidence
+          verify:
+            id: spoke-human-path-dod
+            evidence:
+              - Non-bot test user inbound channel @mention evidence (channel, post id, spoke bot reply post id, timestamp)
+              - Non-bot test user inbound DM evidence (DM channel id, post id, spoke bot reply post id, timestamp)
+              - Post inventory output explicitly listing both team channels and DM channels
+              - Explicit attestation linking Stage 2 SSO completion, Stage 4 standing Planka board readback, core-seat handoff, and primary-model clean answers with zero CLI-only/--deliver substitutions
+    - key: s6-handoff
+      title: "Stage 6: Handoff"
+      cards:
+        - key: s6-commission
+          title: Commissioning record (M10), customer admin sign-in, and handoff
+          owner: human-gate
+          dependsOn: [s5-human-path]
+          description: >
+            Record the Control API M10 commissioning record aggregating all PR
+            links, Terraform apply summary, workflow run ids, test-spoke.sh
+            report (FAIL/SKIP visible), and Stage 5 non-bot test user mention
+            and DM replies. Confirm zero unowned open cards remain on this board
+            (watchdog check). Confirm a customer admin in spoke-admins completes
+            first sign-in into working Chat, Pulse, and Threads/Teams, and post
+            the handoff notice through hub-fleet-comms (Pulse URL,
+            spoke-fleet-comms usage, persona limit, budget, support path). Only
+            after this card closes is the spoke commissioned and ready.
+          checklist:
+            - Control API M10 commissioning record written with all PR links, stage evidence, test-spoke.sh rows, and non-bot test user @mention + DM evidence
+            - "Watchdog ownership check passed: every open follow-up card has an explicit owner:* label and named assignee"
+            - Customer admin in spoke-admins signed in with their own IdP account and opened Chat, Pulse, and Threads/Teams
+            - Handoff notice sent once via hub-fleet-comms with Pulse URL, spoke-fleet-comms instructions, persona limit, budget, and support path
+            - Zero secrets, tokens, raw Terraform state, or install answers appear in PRs, cards, commissioning record, or chat
+          verify:
+            id: spoke-commissioned-handoff
+            evidence:
+              - Control API M10 commissioning record id/reference
+              - Confirmation of zero unowned open cards on the spoke-deployment board
+              - Customer spoke-admins sign-in confirmation and hub-fleet-comms handoff post reference

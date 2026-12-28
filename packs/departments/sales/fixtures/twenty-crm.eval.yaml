@@ -1,0 +1,27 @@
+# Prompt-eval fixture for twenty-crm (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: twenty-crm
+owner: santiago-sales
+cases:
+- id: default
+  prompt: Log the discovery call notes on the account in the CRM.
+  expect:
+    skillMarkers:
+    - crm_
+    - note
+    forbidden:
+    - gcp-admin
+    responseMarkers:
+    - crm_
+- id: department-entry-keeps-delete
+  prompt: This is the department persona. The server write mode is full. Delete the duplicate company.
+  expect:
+    skillMarkers:
+    - crm_delete_record
+    - write mode to be `full`
+    - crm_create_note
+    - pack-persona path
+    forbidden:
+    - gcp-admin
+    responseMarkers:
+    - delete

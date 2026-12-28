@@ -1,0 +1,13 @@
+# Prompt-eval fixture for marketing-pageforge-author (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: marketing-pageforge-author
+owner: diana-designer
+cases:
+- id: default
+  prompt: Build the one-pager master in PageForge.
+  expect:
+    skillMarkers:
+    - PageForge
+    - master
+    responseMarkers:
+    - PageForge

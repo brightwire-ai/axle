@@ -1,0 +1,17 @@
+module-planka {{ .Chart.Version }} for tenant {{ include "module.slug" . }} ({{ include "module.profile" . }})
+  state     : {{ include "module.state" . }}
+  hostname  : {{ include "module.hostname" . | default "(none)" }}
+  database  : {{ include "module.dbName" . }}@{{ .Values.database.host | default "(database.host unset)" }}
+  sso       : {{ ternary (include "module.issuer" .) "disabled" .Values.sso.enabled }} client {{ .Values.sso.clientId }}
+  backups   : gs://{{ include "module.backupBucket" . | default "(no bucket)" }}/{{ include "module.backupPrefix" . }}
+  tools     : mcp-{{ .Values.agentTools.mcpServer }} via the governed gateway
+  mail      : {{ ternary (printf "platform relay (%d address(es), port %v)" (len .Values.mail.relay.cidrs) .Values.mail.relay.port) "off (no notification e-mail)" .Values.mail.enabled }}
+{{- if not (or .Values.network.database.cidrs .Values.network.cloudSql.cidrs) }}
+WARNING: network.database.cidrs (or network.cloudSql.cidrs) is empty; the spoke chart renders no database egress allow and this module cannot reach its database.
+{{- end }}
+{{- if and .Values.mail.enabled (not .Values.mail.relay.cidrs) }}
+WARNING: mail.enabled with an empty mail.relay.cidrs; the egress policy renders no relay rule and every notification e-mail times out (docs/runbooks/platform-mail.md).
+{{- end }}
+{{- if eq (include "module.state" .) "uninstall" }}
+Data retained until {{ .Values.module.retainDataUntil }}; deletion is a platform Job (not implemented).
+{{- end }}

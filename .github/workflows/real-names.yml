@@ -1,0 +1,64 @@
+name: real-name guard
+# Real customer names are never checked in. The public guards (the layering
+# PATTERN in ci.yml, ci/pack_public_guard.py, packs/tools/lint-skill.sh and the
+# fleet layering test) hold placeholders only, and pull request CI runs those.
+# This workflow adds the real names from the SCRUB_DENYLIST repository secret
+# (format: tools/oss/scan.sh) and runs the same guards against them.
+#
+# It is not triggered by pull_request, so a pull request from a fork never
+# reaches the secret (.github/scripts/test_public_release_guards.py requires
+# that no pull_request workflow references secrets). It runs on the merge
+# queue, on main and on a schedule. On these events the secret must be set:
+# a missing secret fails the job instead of passing without the check.
+# Hits are reported by path and line only; the matched text is never printed.
+on:
+  push:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+  schedule:
+    - cron: "23 11 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-names-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real-names:
+    name: real-name guard (SCRUB_DENYLIST)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SCRUB_DENYLIST: ${{ secrets.SCRUB_DENYLIST }}
+    steps:
+      - name: the secret is set
+        run: |
+          if [ -z "${SCRUB_DENYLIST:-}" ]; then
+            echo "::error::SCRUB_DENYLIST is not set: the real-name check cannot run (repository secret, format in tools/oss/scan.sh)"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: every tracked file (tools/oss/scan.sh)
+        run: bash ci/private_denylist.sh
+      - name: pack public guard
+        run: python3 ci/pack_public_guard.py
+      - name: pack skill lint
+        run: |
+          set -euo pipefail
+          for d in packs/spoke-base packs/hub packs/hub-customer packs/departments/*/; do
+            bash packs/tools/lint-skill.sh --pack "${d%/}"
+          done
+      - name: fleet layering test
+        run: |
+          set -euo pipefail
+          pip install -q "pyyaml>=6,<7" "jsonschema>=4.18,<5"
+          python3 -m unittest discover -v -s tools/fleet/tests -p 'test_new_fleet.py' -k LayeringTest -k PrivateDenylistTest

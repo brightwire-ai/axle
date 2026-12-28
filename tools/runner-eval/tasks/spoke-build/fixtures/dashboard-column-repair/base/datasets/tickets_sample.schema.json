@@ -1,0 +1,13 @@
+{
+  "schema": "pulse.dataset.v1",
+  "ref": "tickets-sample",
+  "file": "tickets_sample.jsonl",
+  "columns": [
+    {"name": "ticket_id", "type": "string"},
+    {"name": "opened_date", "type": "date"},
+    {"name": "queue", "type": "string"},
+    {"name": "priority", "type": "string"},
+    {"name": "state", "type": "string"},
+    {"name": "resolution_hours", "type": "number"}
+  ]
+}

@@ -1,0 +1,42 @@
+{{- if include "module.authLinkEnabled" . }}
+# Auth link (tenant migration cutover): bind restored accounts to their tenant-realm OpenID
+# identities. Inputs (e-mail -> OIDC sub; UUIDs, not secrets) in a ConfigMap; the Sync hook runs
+# migrations/authlink.sh as the module identity in wave -1: after the restore (-2), before the
+# rollout (0, which the pod-template stamp axle.dev/auth-link forces) and the PostSync verify.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "module.fullname" . }}-authlink
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hooks
+  annotations:
+    {{- include "module.wave" "-9" | nindent 4 }}
+data:
+  users.json: {{ .Values.authLink.users | toJson | quote }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "module.fullname" . }}-authlink
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: authlink
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    {{- $env := concat (include "module.dbEnv" . | fromYamlArray) (list
+          (dict "name" "AUTHLINK_FILE" "value" "/config/users.json")
+          (dict "name" "AUTHLINK_FROM_SERVICES" "value" (join "," .Values.authLink.fromServices))) }}
+    {{- $mounts := list (dict "name" "authlink" "mountPath" "/config" "readOnly" true) }}
+    {{- $vols := list (dict "name" "authlink" "configMap" (dict "name" (printf "%s-authlink" (include "module.fullname" .)) "defaultMode" 0444)) }}
+    {{- include "module.hookPod" (dict "root" . "script" "authlink.sh" "env" $env "tmpSize" "64Mi" "extraVolumeMounts" $mounts "extraVolumes" $vols) | nindent 4 }}
+{{- end }}

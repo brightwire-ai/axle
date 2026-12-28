@@ -1,0 +1,74 @@
+# Data contract (schemas/data-contract.schema.json). PRD 14.2 M4, M6 and the data-class table.
+apiVersion: axle.dev/v1alpha1
+kind: DataContract
+metadata:
+  module: open-webui
+spec:
+  resources:
+    - id: database
+      kind: database
+      engine: postgres
+      name: openwebui_{slug}
+      role: openwebui_{slug}
+      class: tenant-data
+      description: Users, chats, messages, prompts, knowledge metadata, model settings.
+      backup: { method: pg_dump, target: "{slug}/modules/open-webui/pre-upgrade-<ts>.sql.gz", hook: hook-backup }
+      restore: { method: psql, hook: hook-restore }
+      onDisable: retain
+      onUninstall: retain-until-date-then-platform-job
+    - id: data
+      kind: pvc
+      name: open-webui-data
+      size: 5Gi
+      mountPath: /app/backend/data
+      class: tenant-data
+      description: Uploaded files, the Chroma vector store for knowledge, caches.
+      backup: { method: none, note: "Covered by the tenant sidecar backup once module PVCs are added to backupInclude; the vector store is derived from the uploads" }
+      restore: { method: recreate-from-backup }
+      onDisable: retain
+      onUninstall: retain-until-date-then-platform-job
+    - id: db-password
+      kind: secret
+      name: tenant--{slug}--OPENWEBUI_DB_PASSWORD
+      class: tenant-credential
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: secret-key
+      kind: secret
+      name: tenant--{slug}--OPENWEBUI_SECRET_KEY
+      class: tenant-credential
+      description: Session/JWT signing key; rotating it logs every user out.
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: llm-key
+      kind: secret
+      name: tenant--{slug}--OPENWEBUI_LLM_KEY
+      class: tenant-credential
+      description: Dedicated LiteLLM virtual key (alias tenant-{slug}-chat, metadata.tenant={slug}, model allowlist and budget set at mint time); revoked by the platform on uninstall.
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: oidc-client
+      kind: k8s-secret
+      name: tenant--{slug}--keycloak-client-open-webui
+      class: platform-handoff
+      keys: [clientId, clientSecret, issuer]
+      description: Written by the hub realm bootstrap Job in the platform namespace; read into the tenant namespace by the module's hub SecretStore.
+      backup: { method: none, note: "Recreated by the realm bootstrap Job" }
+      restore: { method: none }
+      onDisable: retain
+      onUninstall: delete-with-application
+  backupBucket:
+    purpose: backups
+    prefix: "{slug}/modules/open-webui"
+  retention:
+    preUpgradeBackups: bucket versioning; prune older than 90 days by lifecycle rule (Terraform)
+    uninstall: retainDataUntil date from the fleet PR, then a platform Job takes a final backup, drops the database and PVC and revokes the LiteLLM key
+  costAttribution:
+    labels:
+      axle.dev/module: open-webui

@@ -1,0 +1,15 @@
+{
+  "mcpBase": "https://mcp.axle.example",
+  "responder": "claude-code",
+  "tokenCommand": ["/opt/homebrew/bin/python3", "examples/print-client-credentials-token.py", "--issuer", "https://auth.axle.example/realms/hub", "--client-id", "axle-responder-claude-code"],
+  "timeoutSeconds": 25,
+  "harness": [
+    "claude", "-p",
+    "--strict-mcp-config",
+    "--mcp-config", "mcp-axle.json",
+    "--tools", "",
+    "--permission-mode", "dontAsk",
+    "--no-session-persistence",
+    "--append-system-prompt-file", "prompt.md"
+  ]
+}

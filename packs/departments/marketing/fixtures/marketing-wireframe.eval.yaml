@@ -1,0 +1,13 @@
+# Prompt-eval fixture for marketing-wireframe (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: marketing-wireframe
+owner: diana-designer
+cases:
+- id: default
+  prompt: Wireframe the pricing page before build.
+  expect:
+    skillMarkers:
+    - wireframe
+    - hierarchy
+    responseMarkers:
+    - wireframe

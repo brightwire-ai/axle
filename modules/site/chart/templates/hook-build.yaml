@@ -1,0 +1,26 @@
+{{- $state := include "module.state" . }}
+{{- if and .Values.site.build.enabled .Values.site.build.hookOnSync (eq $state "active") }}
+{{- range $target := (include "site.targets" . | fromJsonArray) }}
+# M5 "migration" step for a content module: build the {{ $target }} site before the rollout
+# (Sync hook, wave -1), so the first pod finds a manifest to sync.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "module.fullname" $ }}-build-{{ $target }}
+  namespace: {{ include "module.namespace" $ }}
+  labels:
+    {{- include "module.labels" $ | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: build-{{ $target }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: {{ $.Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ $.Values.builder.activeDeadlineSeconds }}
+  template:
+    {{- include "site.buildPod" (dict "root" $ "target" $target) | nindent 4 }}
+---
+{{- end }}
+{{- end }}

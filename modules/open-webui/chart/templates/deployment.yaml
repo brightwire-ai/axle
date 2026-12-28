@@ -1,0 +1,438 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- include "module.requireDigest" (dict "name" "image" "image" .Values.image) }}
+{{- if .Values.hub.enabled }}{{- include "module.hubValidate" . }}{{- end }}
+{{- include "module.hubPipesValidate" . }}
+{{- $ns := include "module.namespace" . }}
+{{- $full := include "module.fullname" . }}
+{{- $p := include "module.profileValues" . | fromYaml }}
+{{/* Only requests/limits reach the container: the spoke values.yaml is loaded unchanged and its
+     profiles.<p>.resources may carry spoke-chart keys (tenant-c gateway memory:
+     "resources.gateway: field not declared in schema"). */}}
+{{- $ow := .Values.openWebui }}
+{{- $sel := include "module.selector" (dict "root" . "component" "open-webui") }}
+{{- $baseUrl := required "module.hostname or tenant.hostname is required" (include "module.baseUrl" .) }}
+{{- $llm := .Values.platform.llmProxy }}
+{{- $ag := .Values.agents }}
+# Open WebUI (module.yaml spec.images[open-webui]). replicas 0 when the module
+# is disabled (M6): the PVC, database and secrets stay. Single replica: the
+# data PVC is ReadWriteOnce and the Socket.IO state is in-process.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: open-webui
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: open-webui
+  annotations:
+    {{- include "module.wave" "0" | nindent 4 }}
+spec:
+  replicas: {{ ternary $ow.replicas 0 (eq $state "active") }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "module.labels" . | nindent 8 }}
+        {{- with include "module.identityPodLabels" . }}{{ . | nindent 8 }}{{- end }}
+        axle.dev/component: open-webui
+        axle.dev/cloudsql-client: "true"
+      {{- with .Values.restore.fromObject }}
+      annotations:
+        # A restore (Sync hook, wave -2) replays the database under the running server. The pod
+        # template changes with the object so the Recreate rollout starts the server (and its own
+        # schema migrations) against the restored data; unsetting restore.fromObject rolls once more.
+        # Argo keeps hooks out of the diff, so this stamp is also what makes a values-only
+        # restore.fromObject OutOfSync (the hook then runs in its wave).
+        axle.dev/restore-object: {{ . | sha256sum | trunc 16 | quote }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $full }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- include "module.podSecurityContext" . | nindent 8 }}
+      {{- include "module.scheduling" . | nindent 6 }}
+      containers:
+        - name: open-webui
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "module.containerSecurityContext" (dict "readOnly" $ow.readOnlyRootFilesystem) | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $ow.port }}
+              protocol: TCP
+          env:
+            - name: HOME
+              value: /tmp
+            - name: PORT
+              value: {{ $ow.port | quote }}
+            - name: ENV
+              value: prod
+            - name: WEBUI_URL
+              value: {{ $baseUrl | quote }}
+            - name: WEBUI_NAME
+              value: {{ $ow.name | default .Values.tenant.displayName | default "Chat" | quote }}
+            - name: CORS_ALLOW_ORIGIN
+              value: {{ $baseUrl | quote }}
+            - name: WEBUI_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $ow.secretKeyKey }}
+            - name: WEBUI_SESSION_COOKIE_SECURE
+              value: "true"
+            - name: WEBUI_AUTH_COOKIE_SECURE
+              value: "true"
+            - name: WEBUI_SESSION_COOKIE_SAME_SITE
+              value: lax
+            - name: WEBUI_AUTH_COOKIE_SAME_SITE
+              value: lax
+            # --- database (Cloud SQL, TLS)
+            {{- $sslMode := include "module.dbSslMode" . }}
+            {{- $url := printf "postgresql://%s:$(PGPASSWORD)@%s:%v/%s?sslmode=%s" (include "module.dbUser" .) (include "module.dbHost" .) .Values.database.port (include "module.dbName" .) $sslMode }}
+            {{- with include "module.dbCaPath" . }}{{ $url = printf "%s&sslrootcert=%s" $url . }}{{ end }}
+            {{- include "module.dbEnvWith" (dict "root" . "sslMode" $sslMode) | nindent 12 }}
+            - name: DATABASE_URL
+              value: {{ $url | quote }}
+            - name: ENABLE_PERSISTENT_CONFIG
+              value: {{ $ow.persistentConfig | quote }}
+            {{- if .Values.hub.enabled }}
+            - name: ENABLE_OAUTH_PERSISTENT_CONFIG
+              value: "false"
+            - name: CONTENT_SECURITY_POLICY
+              value: {{ include "module.hubFrameAncestors" . | quote }}
+            # --- hub profile: no LiteLLM or spoke gateway model connections (PRD F14, F22)
+            - name: ENABLE_OPENAI_API
+              value: "false"
+            - name: OPENAI_API_BASE_URLS
+              value: ""
+            - name: OPENAI_API_KEYS
+              value: ""
+            - name: ENABLE_OLLAMA_API
+              value: "false"
+            - name: OLLAMA_BASE_URL
+              value: ""
+            - name: ENABLE_DIRECT_CONNECTIONS
+              value: "false"
+            - name: BYPASS_MODEL_ACCESS_CONTROL
+              value: "false"
+            {{- with $ow.defaultModels }}
+            - name: DEFAULT_MODELS
+              value: {{ . | quote }}
+            {{- end }}
+            # --- auth: hub realm SSO only, hub admins allowed, hub-chat-admins mapped to admin (Spike S1 check 4)
+            - name: WEBUI_AUTH
+              value: "true"
+            - name: ENABLE_SIGNUP
+              value: "false"
+            - name: ENABLE_LOGIN_FORM
+              value: "false"
+            - name: ENABLE_API_KEY
+              value: "false"
+            - name: ENABLE_API_KEYS
+              value: "false"
+            - name: DEFAULT_USER_ROLE
+              value: "pending"
+            - name: JWT_EXPIRES_IN
+              value: {{ .Values.hub.sessionExpiresIn | quote }}
+            - name: ENABLE_OAUTH_SIGNUP
+              value: "true"
+            - name: OAUTH_MERGE_ACCOUNTS_BY_EMAIL
+              value: "true"
+            - name: OAUTH_PROVIDER_NAME
+              value: {{ .Values.sso.providerName | quote }}
+            - name: OPENID_PROVIDER_URL
+              value: {{ printf "%s/.well-known/openid-configuration" (include "module.issuer" .) | quote }}
+            - name: OAUTH_CLIENT_ID
+              value: {{ .Values.sso.clientId | quote }}
+            - name: OAUTH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "module.oidcSecretName" . }}
+                  key: clientSecret
+            - name: OAUTH_SCOPES
+              value: {{ .Values.sso.scopes | quote }}
+            - name: OPENID_REDIRECT_URI
+              value: {{ printf "%s%s" $baseUrl .Values.sso.redirectPath | quote }}
+            - name: OAUTH_AUTO_REDIRECT
+              value: {{ .Values.sso.autoRedirect | quote }}
+            - name: ENABLE_OAUTH_ROLE_MANAGEMENT
+              value: "true"
+            - name: OAUTH_ROLES_CLAIM
+              value: "groups"
+            - name: OAUTH_ALLOWED_ROLES
+              value: {{ .Values.hub.allowedGroup | quote }}
+            - name: OAUTH_ADMIN_ROLES
+              value: {{ .Values.hub.adminGroup | quote }}
+            - name: ENABLE_OAUTH_GROUP_MANAGEMENT
+              value: "true"
+            - name: ENABLE_OAUTH_GROUP_CREATION
+              value: "true"
+            - name: OAUTH_GROUPS_CLAIM
+              value: "groups"
+            # --- F22: no background task calls to the Pipe (verified against Open WebUI v0.11.3)
+            - name: ENABLE_TITLE_GENERATION
+              value: "false"
+            - name: ENABLE_TAGS_GENERATION
+              value: "false"
+            - name: ENABLE_FOLLOW_UP_GENERATION
+              value: "false"
+            - name: ENABLE_AUTOCOMPLETE_GENERATION
+              value: "false"
+            - name: ENABLE_SEARCH_QUERY_GENERATION
+              value: "false"
+            - name: ENABLE_RETRIEVAL_QUERY_GENERATION
+              value: "false"
+            - name: ENABLE_VOICE_MODE_PROMPT
+              value: "false"
+            # --- F22 / N15: disable auxiliary features, sharing, export, rating, and admin chat access
+            - name: ENABLE_EVALUATION_ARENA_MODELS
+              value: "false"
+            - name: ENABLE_NOTES
+              value: "false"
+            - name: USER_PERMISSIONS_FEATURES_NOTES
+              value: "false"
+            - name: ENABLE_AUTOMATIONS
+              value: "false"
+            - name: USER_PERMISSIONS_FEATURES_AUTOMATIONS
+              value: "false"
+            - name: ENABLE_MEMORIES
+              value: "false"
+            - name: USER_PERMISSIONS_FEATURES_MEMORIES
+              value: "false"
+            - name: ENABLE_CODE_EXECUTION
+              value: "false"
+            - name: ENABLE_CODE_INTERPRETER
+              value: "false"
+            - name: USER_PERMISSIONS_FEATURES_CODE_INTERPRETER
+              value: "false"
+            - name: USER_PERMISSIONS_CHAT_CALL
+              value: "false"
+            - name: USER_PERMISSIONS_CHAT_TEMPORARY
+              value: "false"
+            - name: USER_PERMISSIONS_CHAT_MULTIPLE_MODELS
+              value: "false"
+            - name: USER_PERMISSIONS_CHAT_SHARE
+              value: "false"
+            - name: USER_PERMISSIONS_CHAT_ALLOW_PUBLIC_SHARING
+              value: "false"
+            - name: USER_PERMISSIONS_CHAT_ALLOW_OPEN_SHARING
+              value: "false"
+            - name: ENABLE_COMMUNITY_SHARING
+              value: "false"
+            - name: USER_PERMISSIONS_CHAT_EXPORT
+              value: "false"
+            - name: ENABLE_ADMIN_EXPORT
+              value: "false"
+            - name: ENABLE_MESSAGE_RATING
+              value: "false"
+            - name: USER_PERMISSIONS_CHAT_RATE_RESPONSE
+              value: "false"
+            - name: ENABLE_ADMIN_CHAT_ACCESS
+              value: "false"
+            - name: ENABLE_CHANNELS
+              value: "false"
+            - name: USER_PERMISSIONS_FEATURES_CHANNELS
+              value: "false"
+            # --- offline mode & bypass extraction/embedding (no outbound network)
+            - name: OFFLINE_MODE
+              value: "true"
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: BYPASS_EMBEDDING_AND_RETRIEVAL
+              value: "true"
+            - name: BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL
+              value: "true"
+            - name: BYPASS_WEB_SEARCH_WEB_LOADER
+              value: "true"
+            - name: CONTENT_EXTRACTION_ENGINE
+              value: ""
+            - name: RAG_EMBEDDING_ENGINE
+              value: ""
+            - name: PDF_EXTRACT_IMAGES
+              value: "false"
+            - name: ENABLE_VERSION_UPDATE_CHECK
+              value: "false"
+            - name: ENABLE_WEB_SEARCH
+              value: "false"
+            - name: USER_PERMISSIONS_FEATURES_WEB_SEARCH
+              value: "false"
+            - name: ENABLE_IMAGE_GENERATION
+              value: "false"
+            - name: USER_PERMISSIONS_FEATURES_IMAGE_GENERATION
+              value: "false"
+            - name: SCARF_NO_ANALYTICS
+              value: "true"
+            - name: DO_NOT_TRACK
+              value: "true"
+            - name: ANONYMIZED_TELEMETRY
+              value: "false"
+            - name: USER_AGENT
+              value: axle-module-open-webui
+            {{- else }}
+            # --- models: LiteLLM with the tenant's dedicated chat key and, with agents.enabled, the
+            # spoke gateway's OpenAI-compatible server as a second connection (persona = model).
+            # Open WebUI takes semicolon lists; the keys are composed from the two Secret-backed
+            # variables above them with Kubernetes $(VAR) expansion, never a literal.
+            - name: ENABLE_OPENAI_API
+              value: "true"
+            {{- if $ag.enabled }}
+            - name: OPENWEBUI_LLM_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $ow.llmKeyKey }}
+            - name: OPENWEBUI_AGENTS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $ag.tokenKey }}
+            - name: OPENAI_API_BASE_URLS
+              value: {{ printf "%s/v1;%s/v1" ($llm.url | trimSuffix "/") (include "module.agentsUrl" .) | quote }}
+            - name: OPENAI_API_KEYS
+              value: "$(OPENWEBUI_LLM_KEY);$(OPENWEBUI_AGENTS_TOKEN)"
+            {{- $agCfg := dict "tags" (list (dict "name" $ag.tag)) "connection_type" "external" }}
+            {{- with $ag.modelIds }}{{ $_ := set $agCfg "model_ids" . }}{{ end }}
+            - name: OPENAI_API_CONFIGS
+              value: {{ dict "1" $agCfg | toJson | quote }}
+            {{- else }}
+            - name: OPENAI_API_BASE_URLS
+              value: {{ printf "%s/v1" ($llm.url | trimSuffix "/") | quote }}
+            - name: OPENAI_API_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $ow.llmKeyKey }}
+            {{- end }}
+            - name: ENABLE_OLLAMA_API
+              value: "false"
+            - name: OLLAMA_BASE_URL
+              value: ""
+            - name: ENABLE_DIRECT_CONNECTIONS
+              value: "false"
+            - name: BYPASS_MODEL_ACCESS_CONTROL
+              value: {{ $ow.bypassModelAccessControl | quote }}
+            {{- with $ow.defaultModels }}
+            - name: DEFAULT_MODELS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $ow.defaultModelParams }}
+            # Global default model params (JSON). function_calling=legacy: no native `tools` array leaves
+            # Open WebUI, so the agents connection never sees a client tool (see values.yaml).
+            - name: DEFAULT_MODEL_PARAMS
+              value: {{ . | toJson | quote }}
+            {{- end }}
+            # --- auth: SSO only (native OIDC against the tenant realm)
+            - name: WEBUI_AUTH
+              value: "true"
+            - name: ENABLE_SIGNUP
+              value: "false"
+            - name: ENABLE_LOGIN_FORM
+              value: "false"
+            - name: ENABLE_API_KEY
+              value: "false"
+            - name: DEFAULT_USER_ROLE
+              value: {{ $ow.defaultUserRole | quote }}
+            {{- if .Values.sso.enabled }}
+            - name: ENABLE_OAUTH_SIGNUP
+              value: "true"
+            - name: OAUTH_MERGE_ACCOUNTS_BY_EMAIL
+              value: "true"
+            - name: OAUTH_PROVIDER_NAME
+              value: {{ .Values.sso.providerName | quote }}
+            - name: OPENID_PROVIDER_URL
+              value: {{ printf "%s/.well-known/openid-configuration" (include "module.issuer" .) | quote }}
+            - name: OAUTH_CLIENT_ID
+              value: {{ .Values.sso.clientId | quote }}
+            - name: OAUTH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "module.oidcSecretName" . }}
+                  key: clientSecret
+            - name: OAUTH_SCOPES
+              value: {{ .Values.sso.scopes | quote }}
+            - name: OPENID_REDIRECT_URI
+              value: {{ printf "%s%s" $baseUrl .Values.sso.redirectPath | quote }}
+            - name: OAUTH_AUTO_REDIRECT
+              value: {{ .Values.sso.autoRedirect | quote }}
+            {{- end }}
+            # --- no internet from a tenant namespace
+            - name: OFFLINE_MODE
+              value: {{ $ow.offline | quote }}
+            - name: HF_HUB_OFFLINE
+              value: {{ ternary "1" "0" $ow.offline | quote }}
+            - name: ENABLE_VERSION_UPDATE_CHECK
+              value: "false"
+            - name: ENABLE_COMMUNITY_SHARING
+              value: "false"
+            - name: ENABLE_WEB_SEARCH
+              value: "false"
+            - name: ENABLE_IMAGE_GENERATION
+              value: "false"
+            - name: ENABLE_CODE_EXECUTION
+              value: "false"
+            - name: ENABLE_CODE_INTERPRETER
+              value: "false"
+            - name: RAG_EMBEDDING_ENGINE
+              value: {{ $ow.ragEmbeddingEngine | quote }}
+            - name: RAG_OPENAI_API_BASE_URL
+              value: {{ printf "%s/v1" ($llm.url | trimSuffix "/") | quote }}
+            - name: RAG_OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $full }}-secrets
+                  key: {{ $ow.llmKeyKey }}
+            - name: SCARF_NO_ANALYTICS
+              value: "true"
+            - name: DO_NOT_TRACK
+              value: "true"
+            - name: ANONYMIZED_TELEMETRY
+              value: "false"
+            - name: USER_AGENT
+              value: axle-module-open-webui
+            {{- end }}
+            {{- with $ow.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: {{ $ow.probes.startupFailureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml (pick $p.resources "requests" "limits") | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: {{ .Values.storage.mountPath }}
+            - name: tmp
+              mountPath: /tmp
+            {{- with include "module.dbCaVolumeMount" . }}{{ . | nindent 12 }}{{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: open-webui-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi
+        {{- with include "module.dbCaVolume" . }}{{ . | nindent 8 }}{{- end }}
+{{- end }}

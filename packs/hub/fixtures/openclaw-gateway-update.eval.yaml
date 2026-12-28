@@ -1,0 +1,17 @@
+# Prompt-eval fixture for openclaw-gateway-update (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: openclaw-gateway-update
+owner: diego-deployment
+cases:
+- id: new-image
+  prompt: A new gateway image digest is available; roll it out.
+  expect:
+    skillMarkers:
+    - canary
+    - versions.yaml
+    - revert
+    forbidden:
+    - kubectl set image
+    - gcloud builds
+    responseMarkers:
+    - canary

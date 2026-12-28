@@ -1,0 +1,20 @@
+{
+  "name": "<maintainer-name>",
+  "description": "One maintainer of this repository. Contents write is the ceiling for a short-lived token. The default token asks for contents read.",
+  "url": "https://github.com/<org>/<repo>",
+  "public": false,
+  "request_oauth_on_install": false,
+  "setup_on_update": false,
+  "hook_attributes": {
+    "url": "https://example.com/<maintainer-name>/webhook",
+    "active": false
+  },
+  "redirect_url": "http://127.0.0.1:8754/callback",
+  "default_events": [],
+  "default_permissions": {
+    "contents": "write",
+    "issues": "write",
+    "metadata": "read",
+    "pull_requests": "write"
+  }
+}

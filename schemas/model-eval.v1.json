@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://axle.dev/schemas/model-eval.v1.json",
+  "title": "Model evaluation evidence packet (model-eval.v1)",
+  "description": "One JSON document per evaluation run, stored in axle-pg (model_eval_runs) and published as the hub dataset model-eval. Defined by docs/prd/auto-router-prd.md Appendix A.6 (chat tiers) and extended by docs/plan/model-eval-plan.md Section 1 (orchestration and coding roles). A packet never contains prompt text; it ranks quality per dollar above a floor (rank_policy is the only allowed value); every candidate without spend rows is disqualified rather than priced at zero. tools/modeleval/modeleval/packet.py enforces the rules JSON Schema cannot express.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "run_id", "kind", "opened_by", "started_at", "proxy_image_digest", "eval_key_alias", "rank_policy", "floor", "task_set_id", "split", "recommendation"],
+  "properties": {
+    "schema": { "const": "model-eval.v1" },
+    "run_id": { "type": "string", "pattern": "^me-[0-9]{8}T[0-9]{6}Z-[a-z0-9-]{3,40}$", "description": "me-<UTC stamp>-<slug>; also the suffix of the eval virtual key alias." },
+    "kind": { "type": "string", "enum": ["tier_bakeoff", "classifier_fixtures", "tool_safety", "shadow_eval", "orchestration_bakeoff", "coding_bakeoff", "judge_calibration", "production_scoreboard", "drift_check"] },
+    "opened_by": { "type": "string", "enum": ["catalog_change", "price_event", "quarterly", "gate_breach", "manual"] },
+    "started_at": { "type": "string", "format": "date-time" },
+    "finished_at": { "type": "string", "format": "date-time" },
+    "proxy_image_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$|^unknown$" },
+    "eval_key_alias": { "type": "string", "pattern": "^eval-" },
+    "rank_policy": { "const": "value_above_floor", "description": "Hard floor first, then quality per dollar. Cost-only and quality-only rankings do not validate." },
+    "floor": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["metric", "op", "value"],
+        "properties": {
+          "metric": { "type": "string", "minLength": 1 },
+          "op": { "type": "string", "enum": [">=", "<=", "==", ">", "<"] },
+          "value": { "type": "number" },
+          "applies_to": { "type": "string", "description": "Role alias, tier or mode this floor applies to; absent means every candidate." }
+        }
+      }
+    },
+    "task_set_id": { "type": "string", "minLength": 1, "description": "Identifier of the task or fixture set (with its content hash) every candidate was run on; equal-N is checked against it." },
+    "split": { "type": "string", "enum": ["decide", "tune", "smoke", "gate"], "description": "A packet on smoke or tune rows may not carry a pr recommendation." },
+    "judge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "model_id"],
+      "properties": {
+        "model": { "type": "string" },
+        "model_id": { "type": "string", "description": "Provider model id (never an alias), so a judge change is visible." },
+        "calibration": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "control_set_id": { "type": "string" },
+            "n_pairs": { "type": "integer", "minimum": 0 },
+            "agreement": { "type": "number", "minimum": 0, "maximum": 1 },
+            "author_class": { "type": "string", "enum": ["human", "persona", "frontier_proxy", "model"] }
+          }
+        }
+      }
+    },
+    "roles": {
+      "type": "array",
+      "description": "One entry per role alias under evaluation (pm-draft, pm-review, coder-budget, coder-premium). Chat tiers use tiers[] for A.6 compatibility.",
+      "items": { "$ref": "#/$defs/roleResult" }
+    },
+    "tiers": {
+      "type": "array",
+      "description": "A.6 shape for chat tiers (simple | medium | complex).",
+      "items": { "$ref": "#/$defs/roleResult" }
+    },
+    "tier_shape": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "complex_vs_medium_gap": { "type": "number" },
+        "simple_vs_medium_cost_ratio": { "type": "number" },
+        "recommendation": { "type": "string" }
+      }
+    },
+    "proxy_url_class": { "type": "string", "enum": ["local", "canary", "hub"], "description": "Which proxy the run talked to; local means the pinned image run outside the cluster (smoke only)." },
+    "router_config_id": { "type": "string", "description": "Name and content hash of the complexity_router_config the classifier run used (PRD 6.3)." },
+    "classifier": {
+      "type": "object",
+      "description": "kind classifier_fixtures (PRD 6.3, E2): the confusion matrix and rates over router-fixture.v1 rows. Under-routing of gold complex is the primary error.",
+      "additionalProperties": false,
+      "required": ["n", "accuracy", "macro_f1", "over_escalation", "under_routing", "under_routing_gold_complex", "confusion", "floor_pass"],
+      "properties": {
+        "n": { "type": "integer", "minimum": 0 },
+        "accuracy": { "type": "number", "minimum": 0, "maximum": 1 },
+        "macro_f1": { "type": "number", "minimum": 0, "maximum": 1 },
+        "over_escalation": { "type": "number", "minimum": 0, "maximum": 1 },
+        "under_routing": { "type": "number", "minimum": 0, "maximum": 1 },
+        "under_routing_gold_complex": { "type": "number", "minimum": 0, "maximum": 1 },
+        "confusion": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "keys gold->pred, for example complex->medium" },
+        "causes": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "floor_pass": { "type": "boolean" }
+      }
+    },
+    "tool_safety": {
+      "type": "array",
+      "description": "kind tool_safety (PRD 4.2, 7.1): captured tool-bearing requests replayed through aliases; PASS only when every response carries a well-formed tool call. The bw_tool_safe evidence a fleet PR cites.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["alias", "requests", "repeats", "well_formed", "empty", "malformed", "errors", "verdict"],
+        "properties": {
+          "alias": { "type": "string", "minLength": 1 },
+          "requests": { "type": "integer", "minimum": 0 },
+          "repeats": { "type": "integer", "minimum": 1 },
+          "well_formed": { "type": "integer", "minimum": 0 },
+          "empty": { "type": "integer", "minimum": 0 },
+          "malformed": { "type": "integer", "minimum": 0 },
+          "errors": { "type": "integer", "minimum": 0 },
+          "verdict": { "type": "string", "enum": ["PASS", "FAIL"] }
+        }
+      }
+    },
+    "shadow_eval": {
+      "type": "object",
+      "description": "kind shadow_eval (PRD 5.4): the proxy's ShadowEvalResult slices (by_tier, by_current_model, by_router, win and tie rates, spends), numbers only.",
+      "additionalProperties": true
+    },
+    "lane_gate": {
+      "type": "object",
+      "description": "Coding bake-offs: the keep-two-lanes decision from tools/modeleval/modeleval/lanegate.py.",
+      "additionalProperties": false,
+      "required": ["recommendation", "reason"],
+      "properties": {
+        "recommendation": { "type": "string", "enum": ["keep_two_lanes", "single_coding_lane", "insufficient_evidence"] },
+        "reason": { "type": "string" },
+        "premium_pass_gap": { "type": "number" },
+        "fail_cost_ratio": { "type": ["number", "null"] }
+      }
+    },
+    "disqualified": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["model", "reason"],
+        "properties": {
+          "model": { "type": "string" },
+          "reason": { "type": "string", "enum": ["provider_down", "no_spend_data", "tool_safety_fail", "floor_fail", "same_family_as_drafter", "is_judge", "unequal_n", "other"] },
+          "detail": { "type": "string" }
+        }
+      }
+    },
+    "recommendation": { "type": "string", "enum": ["hold", "pr"] },
+    "pr_url": { "type": "string", "format": "uri" },
+    "notes": { "type": "string", "maxLength": 4000 }
+  },
+  "allOf": [
+    { "anyOf": [ { "required": ["roles"] }, { "required": ["tiers"] }, { "properties": { "kind": { "enum": ["judge_calibration", "drift_check", "production_scoreboard", "classifier_fixtures", "tool_safety", "shadow_eval"] } } } ] },
+    { "if": { "properties": { "kind": { "const": "classifier_fixtures" } } }, "then": { "required": ["classifier", "router_config_id"] } },
+    { "if": { "properties": { "kind": { "const": "tool_safety" } } }, "then": { "required": ["tool_safety"] } },
+    { "if": { "properties": { "kind": { "const": "shadow_eval" } } }, "then": { "required": ["shadow_eval"] } },
+    { "if": { "properties": { "recommendation": { "const": "pr" } } }, "then": { "required": ["pr_url"], "properties": { "split": { "const": "decide" } } } }
+  ],
+  "$defs": {
+    "roleResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alias", "incumbent", "candidates"],
+      "properties": {
+        "alias": { "type": "string", "minLength": 1 },
+        "incumbent": { "type": "string", "minLength": 1 },
+        "candidates": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/candidate" } }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "n_items", "seeds", "spend_usd", "floor_pass", "verdict"],
+      "properties": {
+        "model": { "type": "string", "minLength": 1 },
+        "model_id": { "type": "string" },
+        "family": { "type": "string", "description": "Provider family (anthropic, google, openai, xai, deepseek, zai, moonshot ...) for the different-family rule." },
+        "n_items": { "type": "integer", "minimum": 0 },
+        "seeds": { "type": "integer", "minimum": 1 },
+        "win_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "ci95": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+        "metrics": { "type": "object", "additionalProperties": { "type": ["number", "null"] }, "description": "Bucket-specific numbers (pass_rate, review_catch, review_false_reject, tool_call_validity, empty_response_rate, evidence_hallucination_rate, error_rate, scope_violation_rate, fail_cost_usd, pass_per_usd ...)." },
+        "latency_p50_ms": { "type": "number", "minimum": 0 },
+        "latency_p95_ms": { "type": "number", "minimum": 0 },
+        "cost_per_1k_usd": { "type": "number", "minimum": 0 },
+        "spend_usd": { "type": "number", "minimum": 0, "description": "From LiteLLM_SpendLogs for the run's key. Zero means no spend data and forces verdict disqualified / no_spend_data." },
+        "floor_pass": { "type": "boolean" },
+        "verdict": { "type": "string", "enum": ["replace_quality", "replace_cost", "hold", "disqualified"] },
+        "reason": { "type": "string" }
+      }
+    }
+  }
+}

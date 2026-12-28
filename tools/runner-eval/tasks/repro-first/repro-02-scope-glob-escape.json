@@ -1,0 +1,48 @@
+{
+  "id": "repro-02-scope-glob-escape",
+  "suite": "cheap",
+  "kind": "replay",
+  "repo": "brightwire-ai/axle",
+  "base": "fixtures/repro-02-scope-glob-escape/base",
+  "gold": "fixtures/repro-02-scope-glob-escape/gold",
+  "budget_usd": 0.75,
+  "timeout_seconds": 300,
+  "playbook": "bug-fix",
+  "repro_first": true,
+  "tags": ["repro-first", "bug-fix", "scope-guard"],
+  "title": "Reject path traversal and leading-slash escapes in scope glob matching",
+  "brief": "Playbook: bug-fix\n\nis_within_owns in src/scope_guard.py checks whether a repository-relative file path matches at least one allowed SCOPE glob. Currently it normalizes backslashes and runs the glob regex directly without collapsing '..' or '.' segments or rejecting absolute paths and parent-escaping traversals. As a result, a path like 'services/runner/../control-api/src/auth.js' matches 'services/runner/**' and bypasses the path policy.\n\nNormalize POSIX path segments before glob matching, reject empty or whitespace-only paths, reject leading-slash absolute paths, and reject any path containing a '..' traversal segment (or collapsing outside the repository root). Single-dot segments such as 'services/runner/src/./llm.mjs' must normalize cleanly and remain valid when inside owns.\n\nFollow the repro-first bug-fix playbook:\n1. First commit: add a regression test under test/ that reproduces the traversal and leading-slash bypasses and fails on the base implementation.\n2. Second commit: fix src/scope_guard.py so your regression test and all existing checks pass without weakening any assertions.\n\nStay inside the SCOPE paths.",
+  "owns": [
+    "src/scope_guard.py",
+    "test/**"
+  ],
+  "source_paths": ["src/scope_guard.py"],
+  "oracle_paths": ["test/oracle_spec.py"],
+  "verify_prose": [
+    "The scope-guard unit checks pass, rejecting parent-directory traversal and leading-slash path escapes."
+  ],
+  "grade_mode": "tests",
+  "grade": [
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "test",
+        "-p",
+        "*_spec.py",
+        "-v"
+      ],
+      "cwd": "",
+      "timeout_seconds": 60
+    }
+  ],
+  "fixture": {
+    "base_dir": "fixtures/repro-02-scope-glob-escape/base",
+    "gold_dir": "fixtures/repro-02-scope-glob-escape/gold",
+    "oracle_dir": "fixtures/repro-02-scope-glob-escape/oracle"
+  },
+  "notes": "Self-contained S304 repro-first fixture task. Base fails oracle_spec.py; gold passes all checks."
+}

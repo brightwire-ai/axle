@@ -1,0 +1,142 @@
+{
+  "unit": "pt",
+  "template": "brochure/spread",
+  "template_version": "0.1.0",
+  "columns_x": [
+    40.0,
+    115.88,
+    127.88,
+    203.76,
+    215.76,
+    291.64,
+    303.64,
+    379.52,
+    391.52,
+    467.4,
+    479.4,
+    555.28
+  ],
+  "regions": [
+    {
+      "id": "kicker-audience",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 40,
+        "w": 163.76,
+        "h": 16,
+        "page": 1
+      }
+    },
+    {
+      "id": "headline-claim",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 72,
+        "w": 251.64,
+        "h": 168,
+        "page": 1
+      }
+    },
+    {
+      "id": "anchor-hero",
+      "kind": "entry",
+      "box": {
+        "x": 303.64,
+        "y": 104,
+        "w": 251.64,
+        "h": 280,
+        "page": 1
+      }
+    },
+    {
+      "id": "proof-under-anchor",
+      "kind": "proof",
+      "box": {
+        "x": 303.64,
+        "y": 400,
+        "w": 251.64,
+        "h": 48,
+        "page": 1
+      }
+    },
+    {
+      "id": "support-a",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 256,
+        "w": 163.76,
+        "h": 208,
+        "page": 1
+      }
+    },
+    {
+      "id": "support-b",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 480,
+        "w": 163.76,
+        "h": 160,
+        "page": 1
+      }
+    },
+    {
+      "id": "headline-second",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 72,
+        "w": 339.52,
+        "h": 104,
+        "page": 2
+      }
+    },
+    {
+      "id": "support-c",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 200,
+        "w": 163.76,
+        "h": 328,
+        "page": 2
+      }
+    },
+    {
+      "id": "support-d",
+      "kind": "support",
+      "box": {
+        "x": 215.76,
+        "y": 200,
+        "w": 163.76,
+        "h": 184,
+        "page": 2
+      }
+    },
+    {
+      "id": "proof-flow",
+      "kind": "proof",
+      "box": {
+        "x": 215.76,
+        "y": 400,
+        "w": 163.76,
+        "h": 80,
+        "page": 2
+      }
+    },
+    {
+      "id": "ask-next-step",
+      "kind": "ask",
+      "box": {
+        "x": 40,
+        "y": 716,
+        "w": 427.4,
+        "h": 48,
+        "page": 2
+      }
+    }
+  ]
+}

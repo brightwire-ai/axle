@@ -1,0 +1,109 @@
+// Hub agent team (overlay seed, hub pack 0.3.0; gateway templates ADR-009, PRD F3/F4). One fronted seat (`main`),
+// six backplane seats with no chat account. First boot seeds this file whole; with the chart value
+// pack.refreshPersonaPolicy, compose-config also copies `skills`, `tools` and `subagents` of every entry below onto
+// the live overlay at each boot and adds missing entries. The Control API (sidecar apply-overlay-patch: name, model,
+// description, identity, skills) edits the rest; `tools` and `subagents` are pack-owned and cannot be patched.
+// Per-agent `skills` is the final skill set (OpenClaw 2026.9.5; replaces, never merges): the seat's own list plus the
+//   pack's sharedSkills. OpenClaw puts every allowed skill's description into the prompt, so lists stay short.
+// Per-agent `tools.allow` narrows the base policy (the base still denies exec, process, openclaw, gateway). MCP tools use
+//   OpenClaw's provider-safe names `<server>__<tool>`; globs match anywhere (`*__planka_delete_card`).
+// Tool inheritance on sessions_spawn (OpenClaw 2026.9.5): a child gets only the overlap of the requester's effective tools
+//   and its own, and the requester's denies pass down. So main holds what its children need and must deny none of it;
+//   main's AGENTS.md tells it never to call a child's tools itself. Children lose cron, message, session_status,
+//   agents_list and sessions_send.
+// Tool cap (Casey 2026-10-13, MS10.2): no seat ships more than 350 tool schemas (xAI's hard limit). main keeps its own
+//   planka-main__* whole, and for its children only the 22 everyday card tools on every seat client
+//   (`planka-*__planka_<tool>`: reads, cards, comments, checklists, labels, members, due dates). Board, list, label and
+//   project administration stays with a seat's own session. No seat allows the shared `planka__*` server: each persona
+//   uses its own planka-<self> identity (plan C13), and the shared copy doubled every seat's Planka tools.
+// subagents.allowAgents: main may spawn any seat (tier 2); the others spawn only bare workers on their own id (tier 3;
+//   reviewer spawns nothing). No subagents.model here: the leaf model is a fleet value
+//   (gateway.agents.subagents.model), so a cross-agent spawn uses it, then the target seat's model.
+// tools.fs.workspaceOnly: read/write/edit stay inside the seat's own workspace; loaded skill directories stay readable.
+// No mempalace write tools are denied: the live palace is the hub's own memory; `mempalace-legacy` is read-only.
+{
+  entries: {
+    main: {
+      name: "Carlos — Chief of Staff",
+      skills: ["hub-delegation-router", "agentops", "agent-security-hardening", "hub-fleet-comms", "mattermost-comms", "msteams-comms", "plan-document", "project-intake", "prd-draft", "implementation-plan", "cards-from-plan", "human-gate", "project-close", "workflow-board", "cron-job-authoring", "spoke-acceptance-test", "specialist-verification", "hub-operating-reference", "delegation-tiers", "board-conventions", "memory-topology", "session-concurrency-guardrails", "github-link-hygiene", "hub-ticket", "hub-escalation", "platform-issue", "to-tickets"],
+      tools: {
+        allow: ["read", "write", "edit", "ls", "memory_search", "memory_get", "sessions_list", "sessions_history", "session_status", "agents_list", "control_api_request", "diagram_render", "html_render", "repo_list", "repo_tree", "repo_read", "repo_search", "repo_pulls", "mempalace__*", "mempalace-legacy__*", "sessions_send", "cron", "message", "web_fetch", "sessions_spawn", "sessions_yield", "planka-main__*", "planka-*__planka_get_card", "planka-*__planka_list_boards", "planka-*__planka_list_cards", "planka-*__planka_list_comments", "planka-*__planka_list_labels", "planka-*__planka_list_lists", "planka-*__planka_list_mentions", "planka-*__planka_list_projects", "planka-*__planka_list_board_members", "planka-*__planka_search_cards", "planka-*__planka_board_summary", "planka-*__planka_status", "planka-*__planka_create_card", "planka-*__planka_update_card", "planka-*__planka_move_card", "planka-*__planka_create_comment", "planka-*__planka_add_checklist_item", "planka-*__planka_set_checklist_item", "planka-*__planka_add_label", "planka-*__planka_remove_label", "planka-*__planka_assign_member", "planka-*__planka_set_due_date", "serpapi__*"],
+        deny: ["exec", "process", "gateway", "browser", "*__planka_archive_board", "*__planka_delete_card", "*__planka_delete_list", "*__planka_delete_label", "*__planka_delete_board", "*__planka_delete_project"],
+        fs: {
+          workspaceOnly: true,
+        },
+      },
+      subagents: {
+        allowAgents: ["sonya-support", "mateo-reliability", "diego-deployment", "miguel-model-ops", "engineering", "reviewer"],
+      },
+    },
+    "sonya-support": {
+      name: "Sonya — Support",
+      skills: ["support-triage", "support-sso-password-reset", "hub-fleet-comms", "agent-security-hardening", "card-execute", "hub-operating-reference", "delegation-tiers", "board-conventions", "memory-topology", "session-concurrency-guardrails", "github-link-hygiene", "hub-ticket", "hub-escalation", "platform-issue"],
+      tools: {
+        allow: ["read", "write", "edit", "ls", "memory_search", "memory_get", "sessions_list", "sessions_history", "session_status", "agents_list", "control_api_request", "diagram_render", "html_render", "repo_list", "repo_tree", "repo_read", "repo_search", "repo_pulls", "mempalace__*", "mempalace-legacy__*", "sessions_send", "cron", "sessions_spawn", "sessions_yield", "planka-sonya-support__*"],
+        deny: ["exec", "process", "gateway", "browser", "*__planka_archive_board", "*__planka_delete_card", "*__planka_delete_list", "*__planka_delete_label", "*__planka_delete_board", "*__planka_delete_project", "message"],
+        fs: {
+          workspaceOnly: true,
+        },
+      },
+    },
+    "mateo-reliability": {
+      name: "Mateo — Reliability",
+      skills: ["fleet-health", "k8s-fault-tree", "openclaw-diagnostics", "hub-diagnostic", "incident-commander", "agentops", "hub-fleet-comms", "card-execute", "cron-job-authoring", "wiki-upkeep", "hub-operating-reference", "delegation-tiers", "board-conventions", "memory-topology", "session-concurrency-guardrails", "github-link-hygiene", "hub-ticket", "hub-escalation", "platform-issue"],
+      tools: {
+        allow: ["read", "write", "edit", "ls", "memory_search", "memory_get", "sessions_list", "sessions_history", "session_status", "agents_list", "control_api_request", "diagram_render", "html_render", "repo_list", "repo_tree", "repo_read", "repo_search", "repo_pulls", "mempalace__*", "mempalace-legacy__*", "sessions_send", "cron", "sessions_spawn", "sessions_yield", "planka-mateo-reliability__*"],
+        deny: ["exec", "process", "gateway", "browser", "*__planka_archive_board", "*__planka_delete_card", "*__planka_delete_list", "*__planka_delete_label", "*__planka_delete_board", "*__planka_delete_project", "message"],
+        fs: {
+          workspaceOnly: true,
+        },
+      },
+    },
+    "diego-deployment": {
+      name: "Diego — Deployment",
+      skills: ["spoke-onboarding", "openclaw-gateway-update", "module-deploy-commissioning", "spoke-hibernation", "pack-authoring", "github-agent-lifecycle", "card-execute", "seat-activation", "hub-operating-reference", "delegation-tiers", "board-conventions", "memory-topology", "session-concurrency-guardrails", "github-link-hygiene", "hub-ticket", "hub-escalation", "platform-issue"],
+      tools: {
+        allow: ["read", "write", "edit", "ls", "memory_search", "memory_get", "sessions_list", "sessions_history", "session_status", "agents_list", "control_api_request", "diagram_render", "html_render", "repo_list", "repo_tree", "repo_read", "repo_search", "repo_pulls", "mempalace__*", "mempalace-legacy__*", "sessions_send", "cron", "sessions_spawn", "sessions_yield", "planka-diego-deployment__*"],
+        deny: ["exec", "process", "gateway", "browser", "*__planka_archive_board", "*__planka_delete_card", "*__planka_delete_list", "*__planka_delete_label", "*__planka_delete_board", "*__planka_delete_project", "message"],
+        fs: {
+          workspaceOnly: true,
+        },
+      },
+    },
+    "miguel-model-ops": {
+      name: "Miguel — Model Ops",
+      skills: ["model-perf-audit", "cost-review", "mcp-tool-description-testing", "agentops", "cron-job-authoring", "card-execute", "harness-review", "hub-operating-reference", "delegation-tiers", "board-conventions", "memory-topology", "session-concurrency-guardrails", "github-link-hygiene", "hub-ticket", "hub-escalation", "platform-issue"],
+      tools: {
+        allow: ["read", "write", "edit", "ls", "memory_search", "memory_get", "sessions_list", "sessions_history", "session_status", "agents_list", "control_api_request", "diagram_render", "html_render", "repo_list", "repo_tree", "repo_read", "repo_search", "repo_pulls", "mempalace__*", "mempalace-legacy__*", "sessions_send", "cron", "sessions_spawn", "sessions_yield", "planka-miguel-model-ops__*", "serpapi__*"],
+        deny: ["exec", "process", "gateway", "browser", "*__planka_archive_board", "*__planka_delete_card", "*__planka_delete_list", "*__planka_delete_label", "*__planka_delete_board", "*__planka_delete_project", "message"],
+        fs: {
+          workspaceOnly: true,
+        },
+      },
+    },
+    engineering: {
+      name: "Elena — Engineering",
+      description: "Hub engineering seat: coding-runner loop for platform, packs and chart changes",
+      skills: ["coder-dispatch", "card-execute", "github-agent-lifecycle", "pack-authoring", "hub-docs-authoring", "plan-document", "cron-job-authoring", "mermaid", "spoke-acceptance-test", "specialist-verification", "hub-operating-reference", "delegation-tiers", "board-conventions", "memory-topology", "session-concurrency-guardrails", "github-link-hygiene", "hub-ticket", "hub-escalation", "platform-issue", "to-tickets"],
+      tools: {
+        allow: ["read", "write", "edit", "ls", "memory_search", "memory_get", "sessions_list", "sessions_history", "session_status", "agents_list", "control_api_request", "diagram_render", "html_render", "repo_list", "repo_tree", "repo_read", "repo_search", "repo_pulls", "mempalace__*", "mempalace-legacy__*", "sessions_send", "cron", "sessions_spawn", "sessions_yield", "planka-engineering__*", "web_fetch", "serpapi__*"],
+        deny: ["exec", "process", "gateway", "browser", "*__planka_archive_board", "*__planka_delete_card", "*__planka_delete_list", "*__planka_delete_label", "*__planka_delete_board", "*__planka_delete_project", "message"],
+        fs: {
+          workspaceOnly: true,
+        },
+      },
+    },
+    reviewer: {
+      name: "Gabriela — Reviewer",
+      description: "Hub reviewer seat: review of runner PRs, plans and PRDs; audit and policy",
+      skills: ["critical-review", "agent-security-hardening", "card-execute", "spoke-acceptance-test", "specialist-verification", "hub-operating-reference", "delegation-tiers", "board-conventions", "memory-topology", "session-concurrency-guardrails", "github-link-hygiene", "hub-ticket", "hub-escalation", "platform-issue"],
+      tools: {
+        allow: ["read", "write", "edit", "ls", "memory_search", "memory_get", "sessions_list", "sessions_history", "session_status", "agents_list", "control_api_request", "diagram_render", "html_render", "repo_list", "repo_tree", "repo_read", "repo_search", "repo_pulls", "mempalace__*", "mempalace-legacy__*", "sessions_send", "cron", "planka-reviewer__*"],
+        deny: ["exec", "process", "gateway", "browser", "*__planka_archive_board", "*__planka_delete_card", "*__planka_delete_list", "*__planka_delete_label", "*__planka_delete_board", "*__planka_delete_project", "message", "sessions_spawn"],
+        fs: {
+          workspaceOnly: true,
+        },
+      },
+    },
+  },
+}

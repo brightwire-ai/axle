@@ -1,0 +1,4 @@
+- { from: /a/, to: /b/ }
+- { from: /b, to: /c/ }
+- { from: /c/, to: /a/ }
+- { from: /ok/, to: https://example.com/ok/ }

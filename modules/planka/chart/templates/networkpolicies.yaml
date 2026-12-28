@@ -1,0 +1,193 @@
+{{- if ne (include "module.state" .) "uninstall" }}
+{{- $ns := include "module.namespace" . }}
+{{- $sel := include "module.selector" (dict "root" . "component" "planka") }}
+{{- $hook := include "module.hookLabels" . | fromYaml }}
+{{- $n := .Values.network }}
+{{- /* Cloud APIs (identity token, backups, object storage): network.googleApis on gcp, network.azureApis
+     (Entra token endpoint + Blob endpoint CIDRs) on azure (plan unit A3). */}}
+{{- $cloudApis := ternary $n.azureApis $n.googleApis (eq (include "module.cloudProvider" .) "azure") }}
+# Module network (M3), on top of the spoke baseline (default deny, DNS,
+# Cloud SQL for axle.dev/cloudsql-client pods). Planka is reached by the shared
+# edge, by mcp-planka (agent tool surface) and by the module's own hook Jobs;
+# it reaches Keycloak through the edge address, its database and (mail.enabled)
+# the platform mail relay. Nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-planka-ingress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- include "module.nsPeer" (dict "namespace" .Values.edge.gateway.namespace "podLabels" .Values.edge.gatewayPodLabels) | nindent 8 }}
+        {{- range .Values.edge.healthCheckCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.planka.port }}
+          protocol: TCP
+    {{- with .Values.agentTools.ingressFrom.podLabels }}
+    - from:
+        {{- include "module.nsPeer" (dict "namespace" $.Values.platform.namespace "podLabels" .) | nindent 8 }}
+      ports:
+        - port: {{ $.Values.planka.port }}
+          protocol: TCP
+    {{- end }}
+    {{- with ((.Values.seatProvisioner | default dict).ingressFrom | default dict).podLabels }}
+    # Hub Control API seat provisioner (D13), only when the fleet names its pod labels.
+    - from:
+        {{- include "module.nsPeer" (dict "namespace" $.Values.platform.namespace "podLabels" .) | nindent 8 }}
+      ports:
+        - port: {{ $.Values.planka.port }}
+          protocol: TCP
+    {{- end }}
+    - from:
+        - podSelector:
+            matchLabels:
+              axle.dev/module: {{ .Values.module.name }}
+              axle.dev/module-hook: "true"
+      ports:
+        - port: {{ .Values.planka.port }}
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-planka-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $sel | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    {{- $kc := and .Values.sso.enabled (include "module.keycloakOn" $) }}
+    {{- $relay := and .Values.mail.enabled .Values.mail.relay.cidrs }}
+    {{- if $kc }}
+    {{- include "module.keycloakEgress" $ | nindent 4 }}
+    {{- end }}
+    {{- if $relay }}
+    # Platform mail relay (mail.relay, docs/runbooks/platform-mail.md): notification
+    # e-mail from the server pod only; the hook Jobs never send.
+    - to:
+        {{- range .Values.mail.relay.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.mail.relay.port }}
+          protocol: TCP
+    {{- end }}
+    {{- if not (or $kc $relay) }}
+    []
+    {{- end }}
+---
+# Hook Jobs: metadata server (Workload Identity token), Google APIs (backup
+# bucket), the governed gateway (tool-surface check), the module itself.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-planka-hooks-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/module: {{ .Values.module.name }}
+      axle.dev/module-hook: "true"
+  policyTypes: [Egress]
+  egress:
+    {{- if ne (include "module.cloudProvider" $) "azure" }}
+    - to:
+        - ipBlock:
+            cidr: {{ $n.metadataServer.cidr }}
+      ports:
+        {{- range $n.metadataServer.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- if $cloudApis.cidrs }}
+    - to:
+        {{- range $cloudApis.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $cloudApis.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    - to:
+        {{- include "module.nsPeer" (dict "namespace" .Values.platform.namespace "podLabels" .Values.platform.governedGateway.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ .Values.platform.governedGateway.port }}
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- $sel | nindent 14 }}
+      ports:
+        - port: {{ .Values.planka.port }}
+          protocol: TCP
+    {{- if and .Values.sso.enabled (include "module.keycloakOn" $) }}
+    {{- include "module.keycloakEgress" $ | nindent 4 }}
+    {{- end }}
+{{- /* Plan unit A5: network.database (provider-neutral; Azure: the Flexible Server subnet CIDR)
+     wins key by key over network.cloudSql, and either egress flag renders the allow. */}}
+{{- $dbCidrs := $n.database.cidrs | default $n.cloudSql.cidrs }}
+{{- $dbPorts := $n.database.ports | default $n.cloudSql.ports }}
+{{- if and (or $n.database.egress $n.cloudSql.egress) $dbCidrs }}
+---
+# Cloud SQL private IP for the module's database clients (server and hook Jobs,
+# label axle.dev/cloudsql-client). Tenants get this from the spoke baseline
+# (allow-cloudsql-clients); the hub namespace has no such baseline, so the
+# module renders it when network.cloudSql.egress is set.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: module-planka-cloudsql-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: network
+  annotations:
+    {{- include "module.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/cloudsql-client: "true"
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range $dbCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $dbPorts }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720"
+     role="img" aria-label="Fleet diagram kit v0 symbol sheet (tokenized)">
+  <!--
+    Fleet kit v0 — TOKENIZED. Defaults are neutral slate/amber, NOT Brightwire.
+    Prefer inject-brand-tokens.py (BRAND.md → hex rewrite) for portable pins / PDF.
+    When inlined in HTML shells, host page may also set matching —brand-* CSS vars.
+  -->
+  <defs>
+    <style type="text/css"><![CDATA[
+      :root, svg {
+        --brand-primary: #1e293b;
+        --brand-primary-dark: #0f172a;
+        --brand-accent: #d97706;
+        --brand-accent-dark: #b45309;
+        --brand-soft: #e2e8f0;
+        --brand-cream: #f8fafc;
+        --brand-muted: #64748b;
+        --brand-white: #ffffff;
+        --brand-forest: #334155;
+        --brand-on-primary: #f8fafc;
+        --brand-on-primary-muted: #cbd5e1;
+      }
+    ]]></style>
+
+    <marker id="kit-marker-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="var(--brand-primary, #1e293b)"/>
+    </marker>
+
+    <symbol id="kit-hub-disc" viewBox="0 0 200 200">
+      <circle cx="100" cy="100" r="92" fill="var(--brand-primary, #1e293b)"/>
+      <circle cx="100" cy="100" r="78" fill="none" stroke="var(--brand-accent, #d97706)" stroke-width="3"/>
+      <circle cx="100" cy="100" r="54" fill="var(--brand-primary-dark, #0f172a)"/>
+    </symbol>
+
+    <symbol id="kit-spoke-card" viewBox="0 0 200 120">
+      <rect x="4" y="4" width="192" height="112" rx="14" fill="var(--brand-white, #ffffff)" stroke="var(--brand-primary, #1e293b)" stroke-width="2.5"/>
+      <rect x="4" y="4" width="192" height="28" rx="14" fill="var(--brand-soft, #e2e8f0)"/>
+      <path d="M4 32 H196" stroke="var(--brand-primary, #1e293b)" stroke-width="1" opacity=".25"/>
+    </symbol>
+
+    <symbol id="kit-boundary" viewBox="0 0 1104 540">
+      <rect x="1" y="1" width="1102" height="538" rx="18" fill="none" stroke="var(--brand-primary, #1e293b)" stroke-width="2" stroke-dasharray="8 6" opacity=".45"/>
+    </symbol>
+
+    <symbol id="kit-label-callout" viewBox="0 0 160 36">
+      <rect x="1" y="1" width="158" height="34" rx="6" fill="var(--brand-cream, #f8fafc)" stroke="var(--brand-primary, #1e293b)" stroke-width="1.5"/>
+    </symbol>
+
+    <symbol id="kit-annotation-slot" viewBox="0 0 140 28">
+      <rect x="1" y="1" width="138" height="26" rx="8" fill="none" stroke="var(--brand-muted, #64748b)" stroke-width="1.25" stroke-dasharray="4 4" opacity=".55"/>
+    </symbol>
+
+    <symbol id="kit-connector-straight" viewBox="0 0 100 4">
+      <line x1="0" y1="2" x2="100" y2="2" stroke="var(--brand-primary, #1e293b)" stroke-width="2.5" fill="none"/>
+    </symbol>
+  </defs>
+
+  <rect width="1280" height="720" fill="var(--brand-cream, #f8fafc)"/>
+  <text x="48" y="56" font-family="Manrope, Segoe UI, sans-serif" font-size="22" font-weight="700" fill="var(--brand-primary, #1e293b)">Diagram kit v0 — symbols (tokenized)</text>
+  <text x="48" y="84" font-family="Manrope, Segoe UI, sans-serif" font-size="13" fill="var(--brand-muted, #64748b)">Neutral defaults · inject BRAND.md tokens before tenant publish · not Brightwire hex</text>
+
+  <use href="#kit-hub-disc" x="80" y="140" width="160" height="160"/>
+  <text x="160" y="330" text-anchor="middle" font-family="Manrope, sans-serif" font-size="12" fill="var(--brand-primary, #1e293b)">kit-hub-disc</text>
+
+  <use href="#kit-spoke-card" x="320" y="160" width="200" height="120"/>
+  <text x="420" y="330" text-anchor="middle" font-family="Manrope, sans-serif" font-size="12" fill="var(--brand-primary, #1e293b)">kit-spoke-card</text>
+
+  <use href="#kit-boundary" x="560" y="140" width="368" height="180"/>
+  <text x="744" y="350" text-anchor="middle" font-family="Manrope, sans-serif" font-size="12" fill="var(--brand-primary, #1e293b)">kit-boundary</text>
+
+  <use href="#kit-label-callout" x="80" y="400" width="160" height="36"/>
+  <text x="160" y="460" text-anchor="middle" font-family="Manrope, sans-serif" font-size="12" fill="var(--brand-primary, #1e293b)">kit-label-callout</text>
+
+  <use href="#kit-annotation-slot" x="320" y="406" width="140" height="28"/>
+  <text x="390" y="460" text-anchor="middle" font-family="Manrope, sans-serif" font-size="12" fill="var(--brand-primary, #1e293b)">kit-annotation-slot</text>
+
+  <line x1="560" y1="420" x2="720" y2="420" stroke="var(--brand-primary, #1e293b)" stroke-width="2.5" marker-end="url(#kit-marker-arrow)"/>
+  <text x="640" y="460" text-anchor="middle" font-family="Manrope, sans-serif" font-size="12" fill="var(--brand-primary, #1e293b)">kit-marker-arrow</text>
+</svg>

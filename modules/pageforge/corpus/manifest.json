@@ -1,0 +1,371 @@
+{
+  "corpus": "pageforge-defect-corpus/1",
+  "spec_prd": "docs/prd/pageforge-2-prd.md (section 6.4; fail ids from section 6.1)",
+  "plan_row": "docs/plans/pageforge-implementation-plan.md row 1a.4 (card C07)",
+  "status_note": "Fixture design precedes the checker (PRD 6.4 allows this). No fixture here has been rendered or run through the PDF/raster checker; that is C06+CI work and no such claim is made. Where a defect is render-level rather than spec-level, the fixture is a spec plus a defect.md declaring precisely what the render must exhibit and why the spec alone cannot carry it. What IS provable today is enforced in modules/pageforge/tests/test_corpus.py: C03 validation round-trips with the declared result, C05 arrow-direction checks on sidecars, and declared-geometry arithmetic for collision, grid-of-boxes, dominant-entry and alignment.",
+  "fail_ids_active": [
+    "fonts-embedded",
+    "pages",
+    "overflow",
+    "collision",
+    "ink-outside-regions",
+    "arrow-direction",
+    "alignment",
+    "contrast-tokens",
+    "contrast-raster",
+    "grid-of-boxes",
+    "dominant-entry",
+    "chrome",
+    "edge-label-collision",
+    "widow-orphan",
+    "type-size",
+    "claims",
+    "pdf-meta"
+  ],
+  "fixtures": [
+    {
+      "id": "fonts-embedded",
+      "kind": "seeded",
+      "intended_fail_id": "fonts-embedded",
+      "defect": {
+        "spec": "seeded/fonts-embedded/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/fonts-embedded/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/fonts-embedded/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/fonts-embedded/fixed.md"
+      }
+    },
+    {
+      "id": "pages",
+      "kind": "seeded",
+      "intended_fail_id": "pages",
+      "defect": {
+        "spec": "seeded/pages/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/pages/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/pages/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/pages/fixed.md"
+      }
+    },
+    {
+      "id": "overflow",
+      "kind": "seeded",
+      "intended_fail_id": "overflow",
+      "defect": {
+        "spec": "seeded/overflow/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/overflow/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/overflow/fixed.json",
+        "expected_validate": "pass"
+      }
+    },
+    {
+      "id": "collision",
+      "kind": "seeded",
+      "intended_fail_id": "collision",
+      "defect": {
+        "spec": "seeded/collision/spec.json",
+        "expected_validate": "pass"
+      },
+      "counterpart": {
+        "spec": "seeded/collision/fixed.json",
+        "expected_validate": "pass"
+      }
+    },
+    {
+      "id": "ink-outside-regions",
+      "kind": "seeded",
+      "intended_fail_id": "ink-outside-regions",
+      "defect": {
+        "spec": "seeded/ink-outside-regions/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/ink-outside-regions/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/ink-outside-regions/fixed.json",
+        "expected_validate": "pass"
+      }
+    },
+    {
+      "id": "arrow-direction",
+      "kind": "seeded",
+      "intended_fail_id": "arrow-direction",
+      "defect": {
+        "spec": "seeded/arrow-direction/spec.json",
+        "expected_validate": "pass",
+        "sidecar": "seeded/arrow-direction/edges.json",
+        "render_declaration": "seeded/arrow-direction/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/arrow-direction/spec.json",
+        "expected_validate": "pass",
+        "sidecar": "seeded/arrow-direction/edges-fixed.json"
+      }
+    },
+    {
+      "id": "alignment",
+      "kind": "seeded",
+      "intended_fail_id": "alignment",
+      "defect": {
+        "spec": "seeded/alignment/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/alignment/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/alignment/fixed.json",
+        "expected_validate": "pass"
+      }
+    },
+    {
+      "id": "contrast-tokens",
+      "kind": "seeded",
+      "intended_fail_id": "contrast-tokens",
+      "defect": {
+        "spec": "seeded/contrast-tokens/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/contrast-tokens/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/contrast-tokens/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/contrast-tokens/fixed.md"
+      }
+    },
+    {
+      "id": "contrast-raster",
+      "kind": "seeded",
+      "intended_fail_id": "contrast-raster",
+      "defect": {
+        "spec": "seeded/contrast-raster/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/contrast-raster/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/contrast-raster/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/contrast-raster/fixed.md"
+      }
+    },
+    {
+      "id": "grid-of-boxes",
+      "kind": "seeded",
+      "intended_fail_id": "grid-of-boxes",
+      "defect": {
+        "spec": "seeded/grid-of-boxes/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/grid-of-boxes/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/grid-of-boxes/fixed.json",
+        "expected_validate": "pass"
+      }
+    },
+    {
+      "id": "grid-of-boxes-unbordered-columns",
+      "kind": "seeded",
+      "intended_fail_id": "grid-of-boxes",
+      "defect": {
+        "spec": "seeded/grid-of-boxes-unbordered-columns/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/grid-of-boxes-unbordered-columns/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/grid-of-boxes-unbordered-columns/fixed.json",
+        "expected_validate": "pass"
+      }
+    },
+    {
+      "id": "grid-of-boxes-unbordered-bands",
+      "kind": "seeded",
+      "intended_fail_id": "grid-of-boxes",
+      "defect": {
+        "spec": "seeded/grid-of-boxes-unbordered-bands/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/grid-of-boxes-unbordered-bands/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/grid-of-boxes-unbordered-bands/fixed.json",
+        "expected_validate": "pass"
+      }
+    },
+    {
+      "id": "dominant-entry",
+      "kind": "seeded",
+      "intended_fail_id": "dominant-entry",
+      "defect": {
+        "spec": "seeded/dominant-entry/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/dominant-entry/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/dominant-entry/fixed.json",
+        "expected_validate": "pass"
+      }
+    },
+    {
+      "id": "chrome",
+      "kind": "seeded",
+      "intended_fail_id": "chrome",
+      "defect": {
+        "spec": "seeded/chrome/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/chrome/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/chrome/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/chrome/fixed.md"
+      }
+    },
+    {
+      "id": "edge-label-collision",
+      "kind": "seeded",
+      "intended_fail_id": "edge-label-collision",
+      "defect": {
+        "spec": "seeded/edge-label-collision/spec.json",
+        "expected_validate": "pass",
+        "sidecar": "seeded/edge-label-collision/edges.json",
+        "render_declaration": "seeded/edge-label-collision/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/edge-label-collision/spec.json",
+        "expected_validate": "pass",
+        "sidecar": "seeded/edge-label-collision/edges-fixed.json"
+      }
+    },
+    {
+      "id": "widow-orphan",
+      "kind": "seeded",
+      "intended_fail_id": "widow-orphan",
+      "defect": {
+        "spec": "seeded/widow-orphan/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/widow-orphan/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/widow-orphan/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/widow-orphan/fixed.md"
+      }
+    },
+    {
+      "id": "type-size",
+      "kind": "seeded",
+      "intended_fail_id": "type-size",
+      "defect": {
+        "spec": "seeded/type-size/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/type-size/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/type-size/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/type-size/fixed.md"
+      }
+    },
+    {
+      "id": "claims",
+      "kind": "seeded",
+      "intended_fail_id": "claims",
+      "defect": {
+        "spec": "seeded/claims/spec.json",
+        "expected_validate": "fail",
+        "render_declaration": "seeded/claims/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/claims/fixed.json",
+        "expected_validate": "pass"
+      }
+    },
+    {
+      "id": "pdf-meta",
+      "kind": "seeded",
+      "intended_fail_id": "pdf-meta",
+      "defect": {
+        "spec": "seeded/pdf-meta/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/pdf-meta/defect.md"
+      },
+      "counterpart": {
+        "spec": "seeded/pdf-meta/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "seeded/pdf-meta/fixed.md"
+      }
+    },
+    {
+      "id": "mutation-copy-growth",
+      "kind": "mutation",
+      "intended_fail_id": "overflow",
+      "generator": "copy-growth",
+      "artifact": "collateral-spec.v1 JSON generated by modules/pageforge/corpus/mutate.py; generated output is not committed",
+      "counterpart": {
+        "generator": "golden_spec_bytes",
+        "expected_validate": "pass"
+      }
+    },
+    {
+      "id": "mutation-edge-reversal",
+      "kind": "mutation",
+      "intended_fail_id": "arrow-direction",
+      "generator": "edge-reversal",
+      "artifact": "edges.json payload (C05 shape) generated by modules/pageforge/corpus/mutate.py; generated output is not committed",
+      "counterpart": {
+        "generator": "golden_edges_bytes"
+      }
+    },
+    {
+      "id": "mutation-region-nudge",
+      "kind": "mutation",
+      "intended_fail_id": "alignment",
+      "generator": "region-nudge",
+      "artifact": "collateral-spec.v1 JSON generated by modules/pageforge/corpus/mutate.py; generated output is not committed",
+      "counterpart": {
+        "generator": "golden_spec_bytes",
+        "expected_validate": "pass"
+      }
+    },
+    {
+      "id": "mutation-contrast-swap",
+      "kind": "mutation",
+      "intended_fail_id": "contrast-tokens",
+      "generator": "contrast-swap",
+      "artifact": "render-override declaration generated by modules/pageforge/corpus/mutate.py (the spec schema forbids colors); generated output is not committed",
+      "counterpart": {
+        "generator": "golden_spec_bytes",
+        "expected_validate": "pass"
+      }
+    },
+    {
+      "id": "vision-box-collage",
+      "kind": "vision",
+      "intended_fail_id": "density",
+      "needs_casey_label": true,
+      "defect": {
+        "spec": "vision/box-collage/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "vision/box-collage/defect.md"
+      },
+      "counterpart": "provisional vision golden: Casey-labeled good peer-reference page (PRD 6.4); external reference, not a repo file"
+    },
+    {
+      "id": "vision-no-entry",
+      "kind": "vision",
+      "intended_fail_id": "hierarchy",
+      "needs_casey_label": true,
+      "defect": {
+        "spec": "vision/no-entry/spec.json",
+        "expected_validate": "pass",
+        "render_declaration": "vision/no-entry/defect.md"
+      },
+      "counterpart": "provisional vision golden: Casey-labeled good peer-reference page (PRD 6.4); external reference, not a repo file"
+    }
+  ]
+}

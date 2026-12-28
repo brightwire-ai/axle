@@ -1,0 +1,33 @@
+# Generic pack image. Build context is a tools/compose-pack.sh output directory
+# (pack.yaml, pack.sig, skills/, groups/, plugins/, defaults/, templates/). Layout /pack/... is
+# what charts/axle-spoke's unpack-pack init container copies and verify-pack
+# hashes (files listed in pack.yaml, nothing unlisted). The base is busybox so
+# the init container has /bin/sh, cp, chmod and ls; it runs as uid 1000 with a
+# read-only root, so every file is owned by 1000 (OpenClaw refuses plugin
+# directories owned by any other non-root uid).
+#
+#   docker build -f tools/Dockerfile.pack --build-arg PACK=<name> -t <ref> .build/<name>
+FROM busybox:1.37.0-musl@sha256:fc6dddc4c44b1bfe37f41cae8e67d1693828e8f42a91862816d7953e2c9d3f23
+ARG PACK=pack
+
+LABEL org.opencontainers.image.title="axle-pack-${PACK}" \
+      org.opencontainers.image.description="Axle agent pack ${PACK} (skills, groups, plugins, personas, overlay defaults)" \
+      org.opencontainers.image.source="https://github.com/your-org/packs-repo" \
+      org.opencontainers.image.licenses="Apache-2.0"
+
+# pack.sig is `cosign sign-blob` over pack.yaml with the KMS key, written by the
+# release pipeline (tools/sign-pack.sh) just before this build. The glob keeps
+# unsigned local builds working; verify-pack requires the file only when
+# pack.verify.signature.enabled=true.
+COPY --chown=1000:1000 pack.yaml pack.sig* /pack/
+COPY --chown=1000:1000 skills/ /pack/skills/
+COPY --chown=1000:1000 groups/ /pack/groups/
+COPY --chown=1000:1000 plugins/ /pack/plugins/
+COPY --chown=1000:1000 defaults/ /pack/defaults/
+COPY --chown=1000:1000 templates/ /pack/templates/
+
+RUN chmod -R a-w,a+rX /pack
+
+USER 1000:1000
+WORKDIR /pack
+CMD ["/bin/sh", "-c", "ls -la /pack && cat /pack/pack.yaml"]

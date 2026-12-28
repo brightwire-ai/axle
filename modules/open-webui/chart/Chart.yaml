@@ -1,0 +1,30 @@
+apiVersion: v2
+name: module-open-webui
+description: >-
+  Axle module: Open WebUI chat for one tenant (modules/open-webui). Deploys
+  entirely inside spoke-<slug>: Deployment (read-only root, non-root), Service,
+  PVC for uploads and the vector store, ExternalSecrets from the tenant
+  SecretStore (database password, session key, the tenant's own LiteLLM virtual
+  key), the hub OIDC client hand-off, HTTPRoute on the shared edge with a long
+  backend timeout for streaming, NetworkPolicies (LiteLLM, Cloud SQL, Keycloak
+  only) and the Argo lifecycle hooks (Sync backup, PostSync verify, restore).
+  Values follow the axle-spoke contract so the fleet's spokes/<slug>/values.yaml
+  is loaded unchanged.
+type: application
+version: 0.0.0-dev
+appVersion: "v0.13.5"
+kubeVersion: ">=1.30.0-0"
+keywords: [axle, module, open-webui, chat]
+home: https://github.com/brightwire-ai/axle
+sources:
+  - https://github.com/brightwire-ai/axle/tree/main/modules/open-webui
+maintainers:
+  - name: Axle maintainers
+annotations:
+  axle.dev/layer: module
+  axle.dev/module: open-webui
+  axle.dev/requires-crds: external-secrets.io/v1,gateway.networking.k8s.io/v1
+  # Edge policy CRDs by edge.flavor (plan unit A4, templates/_edge.tpl).
+  axle.dev/requires-crds-gke: networking.gke.io/v1
+  axle.dev/requires-crds-agc: alb.networking.azure.io/v1
+  axle.dev/requires-crds-ngf: gateway.nginx.org/v1alpha1

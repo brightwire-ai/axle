@@ -1,0 +1,101 @@
+{
+  "spec": "collateral-spec.v1",
+  "asset": "brochure",
+  "template": "brochure/spread",
+  "template_version": "0.1.0",
+  "pages": 2,
+  "external": false,
+  "regions": [
+    {
+      "id": "kicker-audience",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 40,
+        "w": 163.76,
+        "h": 16,
+        "page": 1
+      },
+      "text": "PLACEHOLDER KICKER",
+      "placeholder": true
+    },
+    {
+      "id": "entry-headline",
+      "kind": "entry",
+      "box": {
+        "x": 40,
+        "y": 180,
+        "w": 427.4,
+        "h": 240,
+        "page": 1
+      },
+      "text": "A headline that names this offer, set large and off axis.",
+      "placeholder": true
+    },
+    {
+      "id": "deck-subline",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 444,
+        "w": 251.64,
+        "h": 72,
+        "page": 1
+      },
+      "text": "Placeholder deck. One or two quieter sentences that say who this is for and what changes for them.",
+      "placeholder": true
+    },
+    {
+      "id": "kicker-footline",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 760,
+        "w": 163.76,
+        "h": 16,
+        "page": 1
+      },
+      "text": "PLACEHOLDER TAGLINE",
+      "placeholder": true
+    },
+    {
+      "id": "support-long",
+      "kind": "support",
+      "box": {
+        "x": 40,
+        "y": 72,
+        "w": 163.76,
+        "h": 488,
+        "page": 2
+      },
+      "text": "Placeholder long column. The argument of the spread runs down this single column at reading size, in short paragraphs. Each paragraph carries one idea and hands off to the next. The column is deliberately narrow so the line length stays comfortable and the right-hand field stays quiet. Placeholder copy continues at the same register for the length a real draft would need, so the composition can be judged with honest text pressure rather than with three convenient lines.",
+      "placeholder": true
+    },
+    {
+      "id": "support-offset",
+      "kind": "support",
+      "box": {
+        "x": 215.76,
+        "y": 160,
+        "w": 163.76,
+        "h": 320,
+        "page": 2
+      },
+      "text": "Placeholder offset column. A second, shorter run of copy starts lower than the first, which keeps the spread asymmetric and gives the page a direction of travel. It holds the secondary material: what the offer includes, how it starts, what the reader should compare it against.",
+      "placeholder": true
+    },
+    {
+      "id": "ask-next-step",
+      "kind": "ask",
+      "box": {
+        "x": 303.64,
+        "y": 716,
+        "w": 251.64,
+        "h": 48,
+        "page": 2
+      },
+      "text": "Placeholder ask \u2014 the one next step, stated plainly.",
+      "placeholder": true
+    }
+  ]
+}

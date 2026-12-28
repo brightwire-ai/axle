@@ -1,0 +1,26 @@
+{{- if and .Values.restore.fromObject (ne (include "module.state" .) "uninstall") }}
+{{- if not (or (hasPrefix "gs://" .Values.restore.fromObject) (hasPrefix "az://" .Values.restore.fromObject)) }}{{ fail "restore.fromObject must be gs://<bucket>/<object> or az://<account>/<container>/<object> (file:// is for local dry runs of restore.sh only)" }}{{ end }}
+# Restore (data contract): replay a backup object or a sanitized legacy dump into the module
+# database before the rollout (wave 0); the server's own Prisma migrations then bring an older
+# dump forward. Rendered only while restore.fromObject is set.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "module.fullname" . }}-restore
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: restore
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    {{- $env := concat (include "module.dbEnv" . | fromYamlArray) (list
+          (dict "name" "RESTORE_OBJECT" "value" .Values.restore.fromObject)) }}
+    {{- include "module.hookPod" (dict "root" . "script" "restore.sh" "env" $env) | nindent 4 }}
+{{- end }}

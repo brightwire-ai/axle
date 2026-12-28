@@ -1,0 +1,2 @@
+- { from: /old-about/, to: /about/ }
+- { from: /rss/, to: /rss.xml, code: 302 }

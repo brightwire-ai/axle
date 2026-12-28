@@ -1,0 +1,8 @@
+# Cloud Build source upload. Without this file gcloud falls back to .gitignore,
+# which excluded plugins/*/dist and shipped a policy-engine without its code.
+.git/
+.github/
+node_modules/
+.terraform/
+*.tfstate*
+*.tfplan

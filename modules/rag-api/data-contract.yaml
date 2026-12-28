@@ -1,0 +1,71 @@
+# Data contract (schemas/data-contract.schema.json). PRD 14.2 M4, M6 and the data-class table.
+apiVersion: axle.dev/v1alpha1
+kind: DataContract
+metadata:
+  module: rag-api
+spec:
+  resources:
+    - id: database
+      kind: database
+      engine: postgres
+      name: "{slug}_rag"
+      role: "rag_{slug}"
+      class: tenant-data
+      description: documents and chunks (text + vector(768) embeddings + generated tsvector) of the tenant's indexed content, sync_state (per-source cursors and counts), eval_questions and eval_runs (retrieval quality); extension vector created by the provisioning Job. One role per tenant (hub audit finding 8).
+      backup: { method: pg_dump, target: "{slug}/modules/rag-api/pre-upgrade-<ts>.sql.gz", hook: hook-backup }
+      restore: { method: psql, hook: hook-restore, note: "Alternatively re-embed from the docs bucket with indexer.forceReindex=true" }
+      onDisable: retain
+      onUninstall: retain-until-date-then-platform-job
+    - id: docs-bucket
+      kind: bucket
+      name: "<project>-{slug}-docs"
+      class: tenant-data
+      description: Source of the indexed corpus (prefix documents/, published by the tenant content repo CI). Owned by Terraform (storage module) and the content repo, read by the indexer; the module never writes to it.
+      backup: { method: gcs-versioning, note: "Bucket versioning + lifecycle in Terraform; the content repo is the source of truth" }
+      restore: { method: none, note: "Re-publish from the content repo" }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: db-password
+      kind: secret
+      name: tenant--{slug}--RAG_DB_PASSWORD
+      class: tenant-credential
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: api-token
+      kind: secret
+      name: tenant--{slug}--RAG_API_TOKEN
+      class: tenant-credential
+      description: Bearer the gateway pod (rag-search skill), the indexer and the hooks present to rag-api. Rotating it requires a gateway env refresh.
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: llm-proxy-key
+      kind: secret
+      name: tenant--{slug}--LLM_PROXY_KEY
+      class: tenant-credential
+      description: The tenant's LiteLLM virtual key (shared with the gateway); its allowlist must include the embedding model. Owned by the LLM plane, only read here.
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+    - id: control-api-token
+      kind: secret
+      name: tenant--{slug}--CONTROL_API_TOKEN
+      class: tenant-credential
+      description: Rendered only when a governed connector is enabled (connectors.*). The connector CronJobs use it to mint a short-lived tenant JWT for the governed gateway (POST /api/tenants/<slug>/mcp-token); connector credentials stay in the MCP servers. Owned by the Control API, only read here.
+      backup: { method: secret-manager-versions }
+      restore: { method: secret-manager-version }
+      onDisable: retain
+      onUninstall: retain-forever
+  backupBucket:
+    purpose: backups
+    prefix: "{slug}/modules/rag-api"
+  retention:
+    preUpgradeBackups: bucket versioning; prune older than 90 days by lifecycle rule (Terraform)
+    uninstall: retainDataUntil date from the fleet PR, then a platform Job takes a final backup, drops the database and disables the API token
+  costAttribution:
+    labels:
+      axle.dev/module: rag-api

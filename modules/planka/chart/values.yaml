@@ -1,0 +1,530 @@
+# module-planka values. Neutral defaults; the Argo spoke-modules ApplicationSet
+# loads spokes/<slug>/values.yaml (tenant, platform, network, edge, secrets,
+# sidecar keys are shared with axle-spoke) plus the module entry's `values`
+# from spokes/<slug>/modules.yaml, and injects tenant.slug, module.enabled,
+# module.state and module.retainDataUntil as parameters. Nothing here names a
+# tenant, hostname, project or secret value.
+
+# Shared with axle-spoke (same keys, same meaning). Only the keys this chart
+# reads are listed; unknown keys from the spoke values file are ignored.
+profile: ""
+# Cloud provider (plan unit A2): empty follows secrets.provider (shared spoke values), else gcp.
+# azure: Entra Workload Identity annotations on the module ServiceAccount (tenant.azure.clientId,
+# secrets.azure.tenantId), the webhook pod label, AXLE_CLOUD_PROVIDER on the hook containers and
+# no metadata-server egress.
+cloud:
+  provider: ""
+tenant:
+  slug: example
+  profile: ""
+  hostname: ""
+  gsaEmail: ""
+  # Client id of the tenant user-assigned identity (Azure); the module ServiceAccount binds to it.
+  azure:
+    clientId: ""
+  namespacePrefix: spoke-
+  labelKeys:
+    tenant: axle.dev/tenant
+    profile: axle.dev/profile
+platform:
+  namespace: platform
+  governedGateway:
+    podLabels:
+      app.kubernetes.io/name: governed-gateway
+    port: 8080
+    url: http://governed-gateway.platform.svc.cluster.local:8080
+  keycloak:
+    url: https://auth.example.com
+edge:
+  # Edge flavour (plan unit A4): gke | agc | ngf. Empty: gke on cloud.provider gcp, agc (Application Gateway
+  # for Containers) on azure; ngf (NGINX Gateway Fabric) for the azure `small` sizing profile. Selects the
+  # health-check and backend-timeout objects beside each route (templates/_edge.tpl); on agc/ngf a route names
+  # no sectionName because the Gateway has one https listener per hostname (axle-platform edge.*).
+  flavor: ""
+  gateway:
+    name: axle-edge
+    namespace: platform
+    sectionName: https
+  gatewayPodLabels: {}
+  healthCheckCidrs: []
+network:
+  # Cloud SQL private address(es). The spoke chart renders the egress allow
+  # for pods labelled axle.dev/cloudsql-client="true" from the same key; this
+  # chart only labels its pods and warns in NOTES when the list is empty.
+  cloudSql:
+    cidrs: []
+    ports: [5432]
+    # Render the Cloud SQL egress allow for axle.dev/cloudsql-client pods here.
+    # Off for tenants (the spoke baseline renders it); on in namespaces without
+    # that baseline (the hub, card H01).
+    egress: false
+  # Provider-neutral name of cloudSql (plan unit A5); each key, when set, wins over cloudSql's.
+  # Azure: the delegated subnet CIDR of the Flexible Server (Terraform output postgres_subnet_cidr).
+  database:
+    cidrs: []
+    ports: []
+    egress: false
+  googleApis:
+    cidrs:
+      - 199.36.153.4/30
+    ports: [443]
+  # Azure (cloud.provider=azure) counterpart of googleApis (plan unit A3): the Entra token endpoint and the
+  # Blob endpoint (backups, restore, sync, builders). NetworkPolicy takes no hostnames: the private-endpoint
+  # subnet (Terraform output subnet_cidrs.private_endpoints) and the path to login.microsoftonline.com.
+  azureApis:
+    cidrs: []
+    ports: [443]
+  # Public address of the shared edge in front of Keycloak (OIDC discovery,
+  # token endpoint). Module pods egress here on 443; empty renders no allow.
+  keycloak:
+    cidrs: []
+    port: 443
+    # In-cluster Keycloak (plan unit A9): with split-horizon DNS the public hostname resolves to the Keycloak Service,
+    # so module pods reach the Keycloak pods (podLabels in namespace) on httpsPort and cidrs are not rendered.
+    # null: true on cloud.provider azure.
+    inCluster: null
+    namespace: platform
+    podLabels:
+      app.kubernetes.io/name: keycloak
+    httpsPort: 8443
+  # GKE metadata server (Workload Identity for the hook Jobs). Autopilot
+  # answers on 169.254.169.254; the token endpoint is redirected to 988.
+  metadataServer:
+    cidr: 169.254.169.254/32
+    ports: [80, 988]
+secrets:
+  # gcp | azure (shared with axle-spoke); cloud.provider wins when set.
+  provider: ""
+  azure:
+    # Entra tenant id of the installation.
+    tenantId: ""
+    # Same keys as axle-spoke secrets.azure (the fleet renders a module with its spoke's values file): the tenant
+    # vault and the client id of the tenant external-secrets identity. They configure the store this chart reads
+    # (storeName: the spoke's SecretStore, azurekv on azure); the module renders no Key Vault store of its own. On
+    # azure every remoteRef key is the in-vault name (module.secretRef: slug dropped, KEY with dashes).
+    vaultUrl: ""
+    clientId: ""
+  # GCP project holding Secret Manager (same key as axle-spoke; fleet values from the
+  # Terraform output). Required by the identities hook, which writes persona keys.
+  projectId: ""
+  # Store the ExternalSecrets read from. Tenants: the namespaced SecretStore the
+  # spoke chart renders (kind SecretStore). The hub's own instance (card H01):
+  # storeKind ClusterSecretStore + the platform store name.
+  storeKind: SecretStore
+  storeName: gcp-secret-manager
+  # Secret Manager name prefix; empty = tenant--<slug>-- (PRD T5). The hub sets
+  # a platform-- prefix (platform--hub-boards--); the admission policy that
+  # pins tenant-- names binds to tenant namespaces only.
+  namePrefix: ""
+  refreshInterval: 1h
+  # OIDC client secret hand-off: the hub realm bootstrap Job writes
+  # tenant--<slug>--keycloak-client-<clientId> into hubNamespace; a
+  # kubernetes-provider SecretStore authenticating as the tenant's ESO
+  # ServiceAccount reads that one Secret (Role in the hub namespace).
+  # enabled=false (hub): the bootstrap writes the client Secret into this
+  # namespace already; the Deployment reads sso.handoffSecretName directly.
+  hubHandoff:
+    enabled: true
+    hubNamespace: platform
+    serviceAccount: external-secrets
+    caConfigMap: kube-root-ca.crt
+sidecar:
+  # Tenant backup bucket (same key as axle-spoke); backup.bucket overrides.
+  backupBucket: ""
+
+# ---------------------------------------------------------------------------
+# Module contract (PRD 14.2)
+# ---------------------------------------------------------------------------
+module:
+  name: planka
+  # Injected by the ApplicationSet from spokes/<slug>/modules.yaml.
+  enabled: true
+  # "" (active) | uninstall. uninstall requires retainDataUntil (YYYY-MM-DD)
+  # and renders only the data resources plus a retention marker (M6).
+  state: ""
+  retainDataUntil: ""
+  # Public hostname; empty = <hostnamePrefix>.<tenant.hostname>.
+  hostname: ""
+  hostnamePrefix: boards
+
+# Digest-pinned images (module.yaml spec.images). The fleet may override
+# tools.image; the Planka image is the module release and is not overridable
+# per tenant (M7).
+image: ghcr.io/plankanban/planka@sha256:19b507ae3ab5cb1855c3f6984249e4a4881ed0b912febdfd492139c29bf10f39
+tools:
+  image: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+database:
+  # Hostname or IP (fleet): Flexible Server FQDN (Terraform output postgres_fqdn) or Cloud SQL
+  # private IP (sql_private_ip). Required when the module is active.
+  host: ""
+  port: 5432
+  # Defaults: planka_<slug> / planka_<slug> (PRD T6, data contract).
+  name: ""
+  user: ""
+  # Secret Manager key under tenant--<slug>--; synced into Secret module-planka-db.
+  passwordKey: PLANKA_DB_PASSWORD
+  # Cloud SQL presents a Google-CA certificate on a private IP; TLS is required
+  # by the instance (ENCRYPTED_ONLY). knex (migrations) reads
+  # KNEX_REJECT_UNAUTHORIZED_SSL_CERTIFICATE; Sails' datastore parses only
+  # host/port/user/database out of DATABASE_URL (query parameters are dropped)
+  # and node-postgres then reads PGSSLMODE: "no-verify" = TLS on, certificate
+  # not verified (live finding UNABLE_TO_VERIFY_LEAF_SIGNATURE with "require").
+  # The hook Jobs (libpq) use sslMode. Both app knobs follow sslMode when unset:
+  # verify-ca / verify-full -> rejectUnauthorizedTls true, appSslMode verify-full
+  # (node-postgres verifies against the default store plus NODE_EXTRA_CA_CERTS = sslCa);
+  # otherwise false / no-verify.
+  rejectUnauthorizedTls: null
+  appSslMode: ""
+  # TLS (plan unit A5), libpq names: empty = require on gcp (Cloud SQL, Google-CA certificate on a
+  # private IP: TLS on, chain not verified), verify-full on azure (Flexible Server FQDN, public CA).
+  # verify-ca / verify-full need sslCa.
+  sslMode: ""
+  # PEM CA bundle that signs the server certificate (Terraform output postgres_ca_bundle: DigiCert
+  # Global Root G2 + Microsoft RSA Root CA 2017). Rendered into ConfigMap module-<name>-db-ca and
+  # mounted at /etc/axle/db-ca/ca.crt (PGSSLROOTCERT; NODE_EXTRA_CA_CERTS for Node.js clients).
+  sslCa: ""
+
+planka:
+  port: 1337
+  replicas: 1
+  trustProxy: true
+  # Local break-glass admin created by Planka at first start (DEFAULT_ADMIN_*).
+  # Password from Secret Manager tenant--<slug>--<adminPasswordKey>.
+  admin:
+    email: ""
+    username: axle-admin
+    name: Axle admin
+    passwordKey: PLANKA_ADMIN_PASSWORD
+  secretKeyKey: PLANKA_SECRET_KEY
+  # The image runs on a read-only root with /app/data (PVC), /app/.tmp, /app/logs
+  # (winston file transport, live finding) and /tmp as writable mounts.
+  readOnlyRootFilesystem: true
+  # Planka 2.1 starts an internal squid for outgoing requests unless the block
+  # list is explicitly empty; egress is governed by NetworkPolicy here.
+  disableOutgoingProxy: true
+  extraEnv: []
+  probes:
+    startupFailureThreshold: 30
+
+# Outbound mail (docs/runbooks/platform-mail.md, card C14). Planka 2.1 e-mails
+# every notification it creates (mention in a comment, new comment, card moved,
+# added to a card) to the user's address when SMTP_HOST is set; SSO users carry
+# their address from OIDC, local bot users have none and receive nothing. Off by
+# default: no SMTP_* is rendered and nothing leaves the namespace. On: the five
+# relay values reach the server from Secret module-planka-mail by secretKeyRef
+# only, and the egress policy opens mail.relay.cidrs:port for the server pod.
+mail:
+  enabled: false
+  # Tenant: hub hand-off Secret read through SecretStore module-planka-hub;
+  # empty = tenant--<slug>--mail (written by the hub realm bootstrap).
+  handoffSecretName: ""
+  # Without the hub hand-off (secrets.hubHandoff.enabled=false: the hub's own
+  # instance) the values are read from secrets.storeKind/storeName as
+  # <platformPrefix><KEY> (platform--mail--SMTP_HOST, ...).
+  platformPrefix: platform--mail--
+  # Per-tenant from-address override: Secret Manager <namePrefix><fromKey>
+  # (default tenant--<slug>--<fromKey>) through the module's own store. Empty =
+  # the platform SMTP_FROM.
+  fromKey: ""
+  # SMTP_SECURE: false = STARTTLS on the submission port (587, the platform
+  # relay); true = implicit TLS (465). Certificate verification stays on
+  # (Planka's SMTP_TLS_REJECT_UNAUTHORIZED default).
+  secure: false
+  # SMTP_NAME: client hostname in the EHLO greeting; empty = the module hostname.
+  clientName: ""
+  # Relay address(es) and port for the egress rule; empty renders no rule and
+  # NOTES warns (sends would time out).
+  relay:
+    cidrs: []
+    port: 587
+
+sso:
+  enabled: true
+  clientId: planka
+  # Realm name; empty = client-<slug>.
+  realm: ""
+  # Issuer; empty = <platform.keycloak.url>/realms/<realm>.
+  issuer: ""
+  # Hub Secret written by the realm bootstrap; empty = tenant--<slug>--keycloak-client-<clientId>.
+  handoffSecretName: ""
+  # true hides the local login form (SSO only). Kept off so the local admin
+  # can mint the tenant's Planka API key for mcp-planka and act as break-glass.
+  enforced: false
+  scopes: openid email profile
+  rolesAttribute: groups
+  # Planka role from the groups claim at every SSO sign-in (OIDC_IGNORE_ROLES=false): members of
+  # an adminRoles group (comma-separated) become admins, everyone else a board user, and Planka
+  # then refuses role changes on SSO users in the UI and API. true keeps roles local (tenant
+  # default). The hub sets false with adminRoles = its hub admin group (hub-admins), so hub
+  # admins are Planka admins by construction; see humanAdmins below and
+  # docs/runbooks/argocd-bootstrap.md "Hub admins".
+  adminRoles: planka-admin
+  ignoreRoles: true
+  # true (OIDC_IGNORE_USERNAME) stops Planka copying preferred_username from the token. A user
+  # first created through a brokered IdP (Google, Microsoft) gets username = email in Keycloak,
+  # and Planka rejects '@' in usernames, so the sign-in fails with a 500. SSO users then sign in
+  # by email and keep any username they already had; local accounts (admin, personas) are not
+  # affected.
+  ignoreUsername: true
+
+storage:
+  className: standard-rwo
+  size: 2Gi
+  accessModes: [ReadWriteOnce]
+  # Empty: the provisioner binds the claim and Kubernetes records the PV name.
+  # Set this only to keep a restored volume. The name is immutable once bound.
+  # Module charts also load spokes/<slug>/values.yaml, which may set this key
+  # for the gateway disk. Set it on the module entry so this claim keeps its own PV.
+  volumeName: ""
+
+# Agent tool surface (M8): mcp-planka in the platform namespace reaches this
+# Service; the verify hook lists the tools through the governed gateway with
+# the tenant's own MCP token (Secret gateway-tokens from axle-spoke).
+agentTools:
+  mcpServer: planka
+  ingressFrom:
+    podLabels:
+      app.kubernetes.io/name: mcp-planka
+  tokenSecret:
+    name: gateway-tokens
+    key: MCP_TOKEN
+
+# Runtime specialist seat identities (runtime-specialists D13): the hub Control API creates the seat's non-admin
+# user and key with this tenant's own provisioner key (int--planka--<slug>--SEAT_ADMIN_API_KEY). Empty = no
+# ingress (the default). The hub turns it on with controlApi.specialistPlankaSeats, e.g.
+#   podLabels: { app.kubernetes.io/name: control-api }
+seatProvisioner:
+  ingressFrom:
+    podLabels: {}
+
+# Lifecycle hooks (M5). All run as ServiceAccount module-planka.
+backup:
+  enabled: true
+  bucket: ""
+  # Object prefix; empty = <slug>/modules/planka.
+  prefix: ""
+migrate:
+  enabled: true
+verify:
+  enabled: true
+  checkToolSurface: true
+  # Drill switch: run every check, then fail the PostSync hook.
+  forceFail: false
+restore:
+  # gs://<bucket>/<object> or az://<account>/<container>/<object> of a backup to replay before the migration hook.
+  # Set for one sync, then unset.
+  fromObject: ""
+hooks:
+  # KSA the hook Jobs run as; empty = the module ServiceAccount (module-planka,
+  # Workload Identity to tenant.gsaEmail). The hub runs them as its existing
+  # Workload Identity KSA (`gateway`, objectAdmin on the hub backup bucket) and
+  # keeps the server on the identity-less module KSA.
+  serviceAccountName: ""
+  activeDeadlineSeconds: 900
+  backoffLimit: 0
+  # ttlSecondsAfterFinished is intentionally omitted on BeforeHookCreation
+  # Argo CD hook Jobs so Kubernetes TTL does not deadlock on hook-finalizer.
+  resources:
+    requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 512Mi }
+    limits: { cpu: 500m, memory: 512Mi, ephemeral-storage: 2Gi }
+
+# Persona identities and board templates (card C15, PRD 5.5 / D9): a PostSync
+# Job (module-tools image, module KSA) creates one Planka user per pack persona
+# plus coding-agent, mints a user API key each and writes it as a new version of
+# Secret Manager int--planka--<slug>--<PERSONA>_API_KEY (persona id upper-cased,
+# '-' -> '_'; read by mcp-planka per persona), then seeds the board-conventions
+# lists and fixed labels as two hidden template boards. Idempotent; a key is
+# minted only when its container has no version (rotate: true re-mints all).
+# The container and the grant (secretVersionAdder + viewer on the prefix for the
+# tenant GSA) come from the Terraform env (tenant_planka_personas, needs-apply).
+# Tenant-key guard: the hook never mints for the Planka user that owns the tenant key
+# <PREFIX>API_KEY (Planka 2.1 holds one key per user; a mint would break mcp-planka's
+# tenant calls); that persona's secret gets a copy of the tenant key instead. When the
+# owner cannot be established (no read access to <PREFIX>API_KEY, Planka error) no key
+# is minted that run and the hook warns. Read access: same Terraform variables.
+identities:
+  enabled: false
+  # KSA of the hooks that read or write int--planka--<slug>--* keys (identities, private projects, human API keys);
+  # empty = the hook KSA. With azureClientId set on azure the chart renders it, annotated with that Entra identity:
+  # the hub boards' writer (Terraform hub-boards-secrets, Key Vault Secrets Officer on the platform vault), so the
+  # Planka server and the hub gateway hold no vault write (plan unit A1c).
+  serviceAccount:
+    name: ""
+    azureClientId: ""
+  # Pack persona ids for this tenant (fleet spokes/<slug>/modules.yaml). coding-agent
+  # is always appended. Planka usernames replace '-' with '_'.
+  personas: []
+  # Persona id -> existing Planka username to adopt instead of creating <id with '_'>
+  # (e.g. the hub: {main: carlos}). The key secret stays named after the persona id
+  # (<PREFIX>MAIN_API_KEY), which is what mcp-planka reads for X-Axle-Persona: main.
+  usernames: {}
+  # Persona ids whose key is never minted nor written (their user must already exist):
+  # Planka 2.1 holds one API key per user, so minting replaces the key in use. The hub
+  # keeps carlos's key (int--planka--hub--API_KEY) this way; axle-hub
+  # mcp.servers.planka.personaKeyAliases points persona main at it.
+  keepKeys: []
+  # E-mail domain of the local bot users (mailbox-less); empty = the module hostname.
+  emailDomain: ""
+  # Secret Manager name prefix; empty = int--planka--<slug>--.
+  secretPrefix: ""
+  # Re-mint every persona key on the next sync (then set back to false).
+  rotate: false
+  # Dedicated non-human sweep identity for Planka watchdog/fastpath reads (issue #1490).
+  # Off by default so existing deployments stay unchanged until adopted. When enabled, the
+  # identities hook creates a separate non-human Planka boardUser (never aliased to main,
+  # coding-agent, or any human/worker persona), refuses to mint for an SSO/admin account or
+  # overwrite an existing API_KEY owned by another user, and stores its key in
+  # <identities.secretPrefix><secretName> (default SWEEP_API_KEY). When projects.enabled is
+  # also true, the projects hook seats it as a read-only viewer on converged shared projects
+  # (never a project manager, never promoted to projectOwner, never on private projects).
+  sweepIdentity:
+    enabled: false
+    username: axle_sweep
+    name: Axle sweep
+    secretName: SWEEP_API_KEY
+  seedTemplates: true
+  # board-conventions sections 1 and 2 (spoke-base skill): names and colours are
+  # identical everywhere; colours are Planka 2.1 label colour names.
+  templates:
+    projectName: Axle templates
+    boards:
+      - name: "Template: project board"
+        lists: [Backlog, In Progress, QA, Question, Blockers, Human Review, Done]
+      - name: "Template: workflow board"
+        lists: [Backlog, This Week, In Progress, Review, Published]
+    labels:
+      - { name: epic, color: berry-red }
+      - { name: planning, color: lagoon-blue }
+      - { name: "lane:persona", color: lilac-eyes }
+      - { name: "lane:coder", color: navy-blue }
+      - { name: "tier:budget", color: light-concrete }
+      - { name: "tier:premium", color: egg-yellow }
+      - { name: "artifact:doc", color: morning-sky }
+      - { name: "artifact:deck", color: antique-blue }
+      - { name: "artifact:page", color: summer-sky }
+      - { name: "artifact:dashboard", color: turquoise-sea }
+      - { name: "artifact:dataset", color: deep-ocean }
+      - { name: "artifact:code", color: midnight-blue }
+      - { name: "risk:R0", color: fresh-salad }
+      - { name: "risk:R1", color: light-orange }
+      - { name: "risk:R2", color: apricot-red }
+      - { name: needs-human, color: pumpkin-orange }
+      - { name: over-estimate, color: orange-peel }
+      - { name: stalled, color: dark-granite }
+      - { name: residual, color: desert-sand }
+      - { name: retro, color: sugar-plum }
+
+# Human admins (Casey 2026-09-23: the human super admins are default managers on every board). A
+# PostSync Job (wave 3, after identities and projects; module-tools image, identity-less module KSA) converges
+# through the local admin, on every sync:
+#   - humans: Planka admins (with SSO roles on, the role comes from sso.adminRoles and is only
+#     reported here, since Planka refuses role writes on SSO users)
+#   - managerPersonas: project owners (Planka 2.1 admits only admins and project owners as managers)
+#   - the local admin's own private projects that are not hidden become shared (shareAdminProjects),
+#     so every admin sees them; the hidden template project stays private
+#   - every shared project: the humans and manager personas are project managers, and with
+#     boardRole also members of every board (in Planka 2.1 only board members edit cards)
+# Private projects owned by another user are invisible to the local admin and stay as they are:
+# create hub projects as shared. Planka 2.1.1 rules: modules/planka/chart/scripts/human-admins.sh.
+humanAdmins:
+  enabled: false
+  # {email, username?, name?}; matched by e-mail (case-insensitive) against Planka users, which SSO
+  # creates at the first sign-in. The hub lists its hub-admins realm users (fleet hub/values.yaml
+  # keycloak.realmBootstrap.hubRealm.users).
+  humans: []
+  #  - email: admin@example.test
+  # Persona ids (Planka username, '-' -> '_', or <id>@<identities.emailDomain>) that manage every
+  # shared project next to the humans, e.g. the hub's chief of staff.
+  managerPersonas: []
+  # Create a human who has never signed in as a local admin with a random password (SSO links the
+  # account by e-mail at the first sign-in). Off: they are skipped until then and the next sync
+  # converges them.
+  createMissing: false
+  shareAdminProjects: true
+  # editor | viewer | "" (no board memberships).
+  boardRole: editor
+  # Mint int--planka--<slug>--HUMAN_<LOCAL>_<HASH>_API_KEY for each human who already
+  # has a Planka user. Off: the hook does not call Secret Manager, and Axle MCP writes
+  # stay fail-closed. Turn on only after Terraform has created those secret containers.
+  # The Planka user that owns the tenant API key is never minted.
+  apiKeys: false
+
+# Standing projects (Casey 2026-09-23: a Planka project is a standing area of ownership, a board is a
+# deliverable or stream). Personas are board users and no MCP tool manages projects, so the module
+# provisions them: a PostSync Job (wave 2, after identities, before humanAdmins; module-tools image,
+# identity-less module KSA) converges through the local admin, on every sync, for every item:
+#   - the project exists: created as a shared project when no project visible to the local admin has
+#     that exact name; a private one of the local admin with that name becomes shared
+#   - managers (persona ids) are project owners, managers of that project, and with boardRole members
+#     of every board in it
+#   - coding-agent, created by the identities hook, is a board editor on those boards and is never
+#     a project manager (a boardUser cannot manage a project). The seat does not depend on boardRole.
+# It never deletes a project, renames only through renameFrom, and never touches one not listed. humanAdmins (wave 3)
+# then makes the humans and managerPersonas managers of these projects too, in the same sync.
+# A spoke lists one project per pack department (lead persona as manager) plus Cross-department
+# (the spoke admin persona, normally main); the hub lists its platform areas. The pack does not carry
+# department leads in a form the chart receives, so the list is explicit in the fleet values.
+# renameFrom (shared items only): legacy project names. When no visible project has the item's name and
+# exactly one visible, shared, not hidden project has a renameFrom name, it is renamed (same id, boards,
+# members); both present or several matches: nothing renamed, a WARNING in the hook log. A legacy
+# private project owned by another user is invisible to the local admin: its owner shares it first.
+# private: true items (e.g. a coach persona's own space with one human) are created and owned by the
+# owner persona itself with its own API key, and only the listed humans are added, as members of its
+# boards: Planka 2.1 hides a private project from everyone else, admins included, and human-admins
+# never touches it. Needs identities (the key), secrets.projectId, and the Terraform grant
+# tenant_planka_private_owners (secretAccessor on that persona's key, needs-apply).
+# Details: docs/runbooks/argocd-bootstrap.md "Standing projects".
+projects:
+  enabled: false
+  items: []
+  #  - name: Marketing
+  #    managers: [sophia-marketing]
+  #    renameFrom: [Marketing Ops]    # legacy names: renamed to name when name is missing (shared only)
+  #    boardMembers:                  # optional explicit non-manager board seats (stays boardUser, never promoted or broadened)
+  #      - persona: engineering
+  #        role: editor               # editor | viewer
+  #  - name: Cross-department
+  #    managers: [main]
+  #  - name: "Coaching — <human>"
+  #    private: true
+  #    owner: <coach persona>          # in identities.personas
+  #    humans: [<human e-mail>]         # board members of every board in it; skipped until they sign in
+  #    humanRole: editor                # editor | viewer
+  # editor | viewer | "" (no board memberships) for the item's managers on the boards of its project.
+  boardRole: editor
+  # Explicit expected-board role list for non-manager specialists, checked read-only against provisioned
+  # boards without ever auto-granting memberships or broadening roles:
+  #   - project: Delivery
+  #     persona: engineering
+  #     role: editor                   # editor | viewer (optional board: "<board name>")
+  expectedBoardRoles: []
+  strictExpectedBoardRoles: false
+
+profiles:
+  lite:
+    resources:
+      requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 256Mi }
+      limits: { cpu: 500m, memory: 512Mi, ephemeral-storage: 1Gi }
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  standard:
+    resources:
+      requests: { cpu: 100m, memory: 512Mi, ephemeral-storage: 256Mi }
+      limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 1Gi }
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  regulated:
+    resources:
+      requests: { cpu: 100m, memory: 512Mi, ephemeral-storage: 256Mi }
+      limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 1Gi }
+    runtimeClassName: gvisor
+    nodeSelector:
+      axle.dev/pool: regulated
+    tolerations:
+      - key: axle.dev/pool
+        operator: Equal
+        value: regulated
+        effect: NoSchedule

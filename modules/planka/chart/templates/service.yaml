@@ -1,0 +1,70 @@
+{{- $state := include "module.state" . }}
+{{- if ne $state "uninstall" }}
+{{- $ns := include "module.namespace" . }}
+# Service name `planka` is the mcp-planka upstream contract:
+# http://planka.<namespace>.svc.cluster.local:<port>/api (PLANKA_URL_TEMPLATE).
+apiVersion: v1
+kind: Service
+metadata:
+  name: planka
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: planka
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "module.selector" (dict "root" . "component" "planka") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.planka.port }}
+      targetPort: http
+      protocol: TCP
+{{- if and (eq $state "active") (include "module.hostname" .) }}
+---
+# Tenant module hostname on the shared Gateway (Phase 3 item 4). Removed when
+# the module is disabled so the hostname answers 404 instead of 503.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: planka
+  namespace: {{ $ns }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: planka
+  annotations:
+    {{- include "module.wave" "5" | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ .Values.edge.gateway.name }}
+      namespace: {{ .Values.edge.gateway.namespace }}
+      {{- with include "axle.edge.sectionName" (dict "root" . "sectionName" .Values.edge.gateway.sectionName "namespace" $ns "gatewayNamespace" .Values.edge.gateway.namespace) }}
+      sectionName: {{ . }}
+      {{- end }}
+  hostnames:
+    - {{ include "module.hostname" . | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - group: ""
+          kind: Service
+          name: planka
+          port: {{ .Values.planka.port }}
+          weight: 1
+{{- with include "axle.edge.healthCheckPolicy" (dict "root" . "name" "planka" "namespace" $ns "service" "planka"
+  "port" .Values.planka.port "path" "/"
+  "labels" (printf "%s\naxle.dev/component: %s" (include "module.labels" .) "planka") "annotations" (include "module.wave" "5")
+  "checkIntervalSec" 15 "timeoutSec" 5 "healthyThreshold" 1 "unhealthyThreshold" 3) }}
+---
+# GKE Gateway health check: Planka serves 200 on / once the schema is ready.
+{{ . }}
+{{- end }}
+{{- end }}
+{{- end }}

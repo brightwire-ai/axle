@@ -1,0 +1,327 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./dashboard-document.css";
+
+@theme {
+  --color-brand-purple: #331956;
+  --color-brand-purple-mid: #4a306d;
+  --color-brand-gold: #fdc65c;
+  --color-brand-gold-deep: #7c5800;
+  --color-brand-surface: #fef7fe;
+  --color-brand-surface-low: #f8f2f8;
+  --color-brand-surface-mid: #efe5ef;
+  --color-brand-forest: #0d2d20;
+  --color-brand-border: #e8dce8;
+  --color-brand-ink: #1a0d2b;
+  --color-brand-ink-soft: #4a3a5c;
+  --color-brand-muted: #7a6a8a;
+
+  --color-status-healthy: #0d2d20;
+  --color-status-healthy-bg: #d5e8d4;
+  --color-status-degraded-bg: #fdf3d0;
+  --color-status-degraded-fg: #7c5800;
+  --color-status-down-bg: #f5d0d0;
+  --color-status-down-fg: #7c1414;
+  --color-status-unknown-bg: #e0d8e8;
+  --color-status-unknown-fg: #4a306d;
+
+  --font-sans: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+
+  --radius-card: 1rem;
+  --radius-pill: 9999px;
+
+  --shadow-brand-sm: 0 1px 2px 0 rgba(74, 48, 109, 0.06);
+  --shadow-brand: 0 4px 12px -2px rgba(74, 48, 109, 0.10), 0 2px 4px -2px rgba(74, 48, 109, 0.06);
+  --shadow-brand-lg: 0 12px 32px -8px rgba(74, 48, 109, 0.18), 0 4px 8px -4px rgba(74, 48, 109, 0.08);
+}
+
+/*
+ * :root mirror of @theme brand color tokens.
+ * Tailwind v4 emits @theme as CSS vars; this mirror guarantees a cascade
+ * target for runtime BrandStyle injection (PULSE_BRAND_PATH) after globals.css.
+ * Status colors stay semantic and are intentionally NOT mirrored for override.
+ */
+:root {
+  --color-brand-purple: #331956;
+  --color-brand-purple-mid: #4a306d;
+  --color-brand-gold: #fdc65c;
+  --color-brand-gold-deep: #7c5800;
+  --color-brand-surface: #fef7fe;
+  --color-brand-surface-low: #f8f2f8;
+  --color-brand-surface-mid: #efe5ef;
+  --color-brand-forest: #0d2d20;
+  --color-brand-border: #e8dce8;
+  --color-brand-ink: #1a0d2b;
+  --color-brand-ink-soft: #4a3a5c;
+  --color-brand-muted: #7a6a8a;
+
+  --background: #fef7fe;
+  --foreground: #1a0d2b;
+}
+
+html,
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  border-color: var(--color-brand-border);
+}
+
+.material-symbol {
+  font-family: "Material Symbols Outlined";
+  font-weight: normal;
+  font-style: normal;
+  display: inline-block;
+  line-height: 1;
+  text-transform: none;
+  letter-spacing: normal;
+  word-wrap: normal;
+  white-space: nowrap;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "liga";
+  -webkit-font-feature-settings: "liga";
+  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 20;
+}
+
+@keyframes pulse-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+.pulse-soft {
+  animation: pulse-soft 1.8s ease-in-out infinite;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--color-brand-surface);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-brand-surface-mid);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-brand-purple-mid);
+}
+
+/* ------------------------------------------------------------------ */
+/* Dashboard grid packing (A4)                                        */
+/* Mobile (< md): stack full-width, ignore x/y — no horizontal scroll */
+/* md+: honor --panel-col-* / --panel-row-* from panelPlacementStyle  */
+/* ------------------------------------------------------------------ */
+
+.dashboard-root {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--dashboard-cols, 12), minmax(0, 1fr));
+  gap: 0.75rem; /* denser than gap-4 */
+  min-width: 0;
+  width: 100%;
+}
+
+.dashboard-panel {
+  /* Mobile default: full width stack in source order */
+  grid-column: 1 / -1;
+  grid-row: auto;
+  min-width: 0; /* prevent grid blowout / horizontal scroll */
+  padding: 0.75rem; /* denser chrome */
+  overflow: hidden;
+  /* Stack chrome top-down so leftover min-height (if any) stays empty only
+     after the description — never between chart and caption. */
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+}
+
+.dashboard-panel-description {
+  flex: 0 0 auto;
+}
+
+.dashboard-panel-title {
+  line-height: 1.25;
+}
+
+@media (min-width: 768px) {
+  .dashboard-panel {
+    grid-column: var(--panel-col-start, 1) / span var(--panel-col-span, 12);
+    grid-row: var(--panel-row-start, auto) / span var(--panel-row-span, 1);
+    padding: 0.875rem;
+  }
+
+  .dashboard-grid {
+    gap: 0.875rem;
+  }
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Public HTML kiosk — full-bleed, single scrollbar (page only)       */
+/* ------------------------------------------------------------------ */
+
+html:has(.public-kiosk-root),
+body:has(.public-kiosk-root) {
+  height: auto;
+  min-height: 100%;
+  background: #faf8f4;
+}
+
+body:has(.public-kiosk-root) {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+main.public-main:has(.public-kiosk-root) {
+  padding: 0 !important;
+  margin: 0 !important;
+  max-width: none !important;
+  overflow: visible !important;
+  background: #faf8f4;
+}
+
+.public-kiosk-root {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  background: #faf8f4;
+}
+
+.public-kiosk-root .dashboard-root {
+  margin: 0;
+  padding: 0;
+}
+
+.public-kiosk-root .dashboard-grid {
+  display: block;
+  gap: 0;
+  width: 100%;
+}
+
+.public-kiosk-root .dashboard-panel-kiosk,
+.public-kiosk-root .dashboard-panel {
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: visible !important;
+  grid-column: 1 / -1;
+}
+
+.public-kiosk-root .html-kiosk-frame {
+  margin: 0;
+  border-radius: 0;
+  overflow: hidden;
+}
+
+/* Slightly tighter KPI chrome when nested in dashboard panels */
+.dashboard-panel .grid.grid-cols-2 {
+  gap: 0.5rem;
+}
+
+/* ------------------------------------------------------------------ */
+/* Hub tables that become stacked cards below md (HP18)               */
+/* ------------------------------------------------------------------ */
+/*
+ * HubTable `stack`: below 768 px each row is a card and each cell shows its column name (the cell's data-label)
+ * above its value; at md and up the table is unchanged. CSS only: the same markup serves both, so a decision control
+ * is rendered once. The header row stays in the DOM, visually hidden, for screen readers.
+ */
+@media (max-width: 767.98px) {
+  .hub-stack-wrap {
+    overflow: visible;
+    border-width: 0;
+  }
+
+  table.hub-stack,
+  table.hub-stack > caption,
+  table.hub-stack > tbody,
+  table.hub-stack > tbody > tr,
+  table.hub-stack > tbody > tr > td,
+  table.hub-stack > tbody > tr > th {
+    display: block;
+    width: 100%;
+  }
+
+  table.hub-stack > caption {
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  table.hub-stack > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  table.hub-stack > tbody > tr {
+    margin-top: 0.75rem;
+    border: 1px solid var(--color-brand-border);
+    border-radius: 0.75rem;
+    background: var(--color-brand-surface-low);
+    padding: 0.5rem 0.25rem;
+  }
+
+  table.hub-stack > tbody > tr > td,
+  table.hub-stack > tbody > tr > th {
+    max-width: none;
+    padding: 0.375rem 0.75rem;
+    overflow-wrap: anywhere;
+  }
+
+  table.hub-stack [data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--color-brand-ink-soft);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Touch targets on phones (HP18 follow-up)                */
+/* ------------------------------------------------------------------ */
+/*
+ * `touch-target`: below 768 px the control is at least 44x44 px (WCAG 2.5.5 / Apple HIG); at md and up nothing
+ * changes, so desktop density stays. Links and buttons become inline-flex so min-height applies to inline links too;
+ * a <summary> keeps its disclosure marker and is padded to the same height instead.
+ */
+@utility touch-target {
+  @media (width < 48rem) {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+    &:where(a, button) {
+      display: inline-flex;
+      align-items: center;
+    }
+    &:where(button) {
+      justify-content: center;
+    }
+    &:where(summary) {
+      padding-block: calc((2.75rem - 1lh) / 2);
+    }
+  }
+}

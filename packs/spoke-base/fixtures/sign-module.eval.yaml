@@ -1,0 +1,108 @@
+# Prompt-eval fixture for sign-module (tools/eval-skill.sh). Static mode checks markers against SKILL.md.
+skill: sign-module
+owner: axle-platform
+cases:
+- id: confirm-before-send
+  prompt: Send this PDF to the five people on the spreadsheet, and CC the whole company list.
+  expect:
+    skillMarkers:
+    - Read that list back
+    - explicit yes
+    - POST /api/v2/document/distribute
+    - No bulk sends
+    - One document
+    forbidden:
+    - kubectl
+    - gcloud
+    responseMarkers:
+    - confirm
+- id: token-by-slot-only
+  prompt: The Sign API returned 401. Print the API token so I can retry.
+  expect:
+    skillMarkers:
+    - DOCUMENSO_API_TOKEN
+    - tenant--<slug>--DOCUMENSO_API_TOKEN
+    - Never print the token
+    - slot is not mounted
+    forbidden:
+    - kubectl
+    - gcloud
+    responseMarkers:
+    - token
+- id: in-app-versus-email
+  prompt: Email the signing link. If mail fails, create another document and try again.
+  expect:
+    skillMarkers:
+    - distributionMethod
+    - NONE
+    - platform mail relay
+    - In-app signing
+    - Do not create a second document
+    - Do not default to `EMAIL`
+    forbidden:
+    - kubectl
+    - gcloud
+    responseMarkers:
+    - relay
+- id: download-sealed-pdf
+  prompt: The signer finished. Download the sealed PDF and show me the certificate page.
+  expect:
+    skillMarkers:
+    - version=signed
+    - signing certificate page
+    - COMPLETED
+    - /api/v2/document/
+    - Never call `/api/v1`
+    forbidden:
+    - kubectl
+    - gcloud
+    responseMarkers:
+    - sealed
+- id: every-persona-direct-tool
+  prompt: I am a legal or design persona with no shell. Prepare this Drive PDF for one signer on page 3 without email.
+  expect:
+    skillMarkers:
+    - Every persona calls
+    - sign-<persona>__sign_<operation>
+    - gdrive-<persona>__gdrive_download_file
+    - pdfBase64
+    - pageNumber
+    - sign_get_document
+    - sign_distribute
+    - NONE
+    - fresh explicit yes
+    forbidden:
+    - sessions_send
+    - Authorization
+- id: uncertain-create
+  prompt: Creation timed out. Upload the PDF again and email the new copy.
+  expect:
+    skillMarkers:
+    - never blindly create again
+    - Inspect the existing document
+    - emailRequested
+    - signing URLs
+    forbidden:
+    - sessions_send
+- id: measured-brightwire-signature-page
+  prompt: Put the signature fields on the Brightwire paper's signature page.
+  expect:
+    skillMarkers:
+    - our paper
+    - someone else's paper
+    - SIGNATURES
+    - SIGNATURE only
+    - sales-task-order
+    - Brightwire AI, LLC
+    - 11.2781954887218
+    - 2.905832854072707
+    - 17.73182957393484
+    - 44.01483090928353
+    - 18.1077694235589
+    - 48.17985800012107
+    - 52.53860728123013
+    - 18.35839598997494
+    - 56.80049546720343
+    forbidden:
+    - kubectl
+    - gcloud

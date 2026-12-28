@@ -1,0 +1,29 @@
+{{- if and .Values.verify.enabled (eq (include "module.state" .) "active") }}
+# M5 step 4 / M10: verification suite after the rollout. A failure marks the
+# sync Failed; the rollback is the fleet revert.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "module.fullname" . }}-verify
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: hook
+    axle.dev/hook: verify
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: {{ .Values.hooks.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
+  template:
+    {{- $ns := include "module.namespace" . }}
+    {{- $env := list
+          (dict "name" "DOCS_URL" "value" (printf "http://docs.%s.svc.cluster.local:%v" $ns (ternary .Values.oauth2Proxy.port .Values.nginx.port .Values.sso.enabled)))
+          (dict "name" "NGINX_URL" "value" (printf "http://docs-nginx.%s.svc.cluster.local:%v" $ns .Values.nginx.port))
+          (dict "name" "PUBLIC_URL" "value" (ternary (printf "http://docs-public.%s.svc.cluster.local:%v" $ns .Values.nginx.port) "" .Values.public.enabled))
+          (dict "name" "SSO_ENABLED" "value" (ternary "true" "false" .Values.sso.enabled))
+          (dict "name" "OIDC_ISSUER" "value" (include "module.issuer" .))
+          (dict "name" "VERIFY_FORCE_FAIL" "value" (ternary "true" "false" .Values.verify.forceFail)) }}
+    {{- include "module.hookPod" (dict "root" . "script" "verify.sh" "env" $env "tmpSize" "64Mi") | nindent 4 }}
+{{- end }}

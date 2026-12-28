@@ -1,0 +1,29 @@
+# Tenant data (M4, data contract id `local-storage`). Never pruned by Argo.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: twenty-local-storage
+  namespace: {{ include "module.namespace" . }}
+  labels:
+    {{- include "module.labels" . | nindent 4 }}
+    axle.dev/component: twenty
+    axle.dev/data-class: tenant-data
+  annotations:
+    {{- /* Wave 0, same wave as the Deployment: Azure managed-csi and GKE standard-rwo bind on first consumer, so a PVC alone in an earlier wave stays Pending and blocks every later wave (U17, Tenant A hub-boards). */}}
+    {{- include "module.wave" "0" | nindent 4 }}
+    argocd.argoproj.io/sync-options: Prune=false
+    {{- with .Values.module.retainDataUntil }}
+    axle.dev/retain-data-until: {{ . | quote }}
+    {{- end }}
+spec:
+  accessModes:
+    {{- toYaml .Values.twenty.storage.accessModes | nindent 4 }}
+  storageClassName: {{ .Values.twenty.storage.className }}
+  {{- with .Values.twenty.storage.volumeName }}
+  # A bound claim's volumeName is immutable. Set it for a restored disk so a
+  # server-side apply does not try to clear the live PV name.
+  volumeName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.twenty.storage.size }}

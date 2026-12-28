@@ -1,0 +1,13 @@
+---
+// MDX aside inside a prose column or a section. tone is note (default) or caution.
+// Import as @kit/components/sections/Callout.astro. Do not use it as a card grid.
+import './sections.css';
+
+const { tone = 'note', title } = Astro.props;
+const safe = tone === 'caution' ? 'caution' : 'note';
+---
+
+<aside class:list={['ax-callout', `ax-callout--${safe}`]}>
+  {title && <p class="ax-callout__title">{title}</p>}
+  <div class="ax-callout__body"><slot /></div>
+</aside>

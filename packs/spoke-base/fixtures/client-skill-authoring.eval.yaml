@@ -1,0 +1,18 @@
+# Prompt-eval fixture for client-skill-authoring (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: client-skill-authoring
+owner: axle-platform
+cases:
+- id: new-skill
+  prompt: Create a skill for our weekly invoice reminder process.
+  expect:
+    skillMarkers:
+    - tenant-skills
+    - frontmatter
+    - skill-promotion
+    forbidden:
+    - skills/auto/<
+    - skill-seed init
+    - rm -rf then copy
+    responseMarkers:
+    - tenant-skills

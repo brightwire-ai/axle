@@ -1,0 +1,61 @@
+{
+  "spec": "collateral-spec.v1",
+  "asset": "brochure",
+  "template": "brochure/spread",
+  "template_version": "0.1.0",
+  "pages": 2,
+  "external": false,
+  "regions": [
+    {
+      "id": "entry-message",
+      "kind": "entry",
+      "box": {"x": 40, "y": 48, "w": 515.28, "h": 128, "page": 1},
+      "text": "The one claim this diagram makes, as the title.",
+      "placeholder": true
+    },
+    {
+      "id": "diagram-hero",
+      "kind": "diagram",
+      "box": {"x": 40, "y": 200, "w": 515.28, "h": 520, "page": 1},
+      "text": "",
+      "placeholder": true
+    },
+    {
+      "id": "caption-integrated",
+      "kind": "support",
+      "box": {"x": 40, "y": 728, "w": 339.52, "h": 32, "page": 1},
+      "text": "Placeholder caption. The sentence a reader takes away from the diagram, written under it, not floated beside it.",
+      "placeholder": true
+    },
+    {
+      "id": "support-reading",
+      "kind": "support",
+      "box": {"x": 40, "y": 72, "w": 251.64, "h": 360, "page": 2},
+      "text": "Placeholder support. The copy on this page exists to make the diagram's claim concrete: what each stage means for the reader, what changes when the path is in place, and what it replaces. Short paragraphs, reading order top to bottom, no competing graphic.",
+      "placeholder": true
+    },
+    {
+      "id": "proof-flow",
+      "kind": "proof",
+      "box": {"x": 303.64, "y": 240, "w": 251.64, "h": 160, "page": 2},
+      "text": "Placeholder proof block — the sourced evidence line lands here from the claims file in phase 1b. XX placeholder, no real number in a wireframe.",
+      "placeholder": true
+    },
+    {
+      "id": "ask-next-step",
+      "kind": "ask",
+      "box": {"x": 40, "y": 716, "w": 339.52, "h": 48, "page": 2},
+      "text": "Placeholder ask — the one next step, stated plainly.",
+      "placeholder": true
+    }
+  ],
+  "diagram": {
+    "nodes": ["signal", "decision", "action", "evidence"],
+    "edges": [
+      {"from": "signal", "to": "decision", "label": "feeds"},
+      {"from": "evidence", "to": "decision", "label": "informs"},
+      {"from": "decision", "to": "action", "label": "hands off"},
+      {"from": "action", "to": "evidence", "label": "records"}
+    ]
+  }
+}

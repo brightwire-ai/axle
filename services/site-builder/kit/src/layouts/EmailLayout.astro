@@ -1,0 +1,40 @@
+---
+/**
+ * EmailLayout: one-column, table-based, inline-CSS HTML for newsletter issues. The builder
+ * publishes each rendered issue as website/email/<issue>.html (and .txt); nothing is sent
+ * from the module (P7). The web archive page uses BaseLayout, not this.
+ */
+import { site } from '../lib/site';
+interface Props { title: string; preheader?: string; issueDate: string; issueNumber?: number }
+const { title, preheader = '', issueDate, issueNumber } = Astro.props;
+const primary = '#1f3a5f';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="x-apple-disable-message-reformatting" />
+    <title>{title}</title>
+  </head>
+  <body style="margin:0;padding:0;background:#f4f6fa;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1c2431;">
+    {preheader && <div style="display:none;max-height:0;overflow:hidden;opacity:0;">{preheader}</div>}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6fa;">
+      <tr><td align="center" style="padding:24px 12px;">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:10px;overflow:hidden;">
+          <tr><td style={`background:${primary};padding:20px 28px;color:#ffffff;font-size:18px;font-weight:700;`}>{site.newsletter.fromName || site.title}</td></tr>
+          <tr><td style="padding:28px 28px 8px 28px;">
+            <p style="margin:0 0 6px 0;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#6b7a90;">{site.newsletter.title}{issueNumber != null ? ` · Issue #${issueNumber}` : ''} · {issueDate}</p>
+            <h1 style={`margin:0 0 16px 0;font-size:26px;line-height:1.2;color:${primary};`}>{title}</h1>
+          </td></tr>
+          <tr><td style="padding:0 28px 28px 28px;font-size:16px;line-height:1.6;color:#1c2431;"><slot /></td></tr>
+          <tr><td style="padding:20px 28px;background:#f4f6fa;font-size:12px;line-height:1.5;color:#6b7a90;">
+            You are receiving this because you subscribed to {site.title}. {site.newsletter.address || ''}
+            <br />Unsubscribe: %unsubscribe_url%
+          </td></tr>
+        </table>
+      </td></tr>
+    </table>
+  </body>
+</html>

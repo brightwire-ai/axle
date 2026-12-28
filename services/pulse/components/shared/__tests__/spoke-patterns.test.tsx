@@ -1,0 +1,679 @@
+// @vitest-environment jsdom
+/**
+ * Issue #2299 Phase 1 repro tests:
+ * - Shared UI primitives (Notice, StackTable, ExportLink) promoted from Hub Pulse with Hub re-exports intact.
+ * - Spoke /admin: stacking cards at 375 px, CSV export links on Audit & Requests, touch-target utility on all tabs,
+ *   shared plain notices on empty / error / forbidden states.
+ * - Spoke /dashboards, /website, /specialists: touch-target utility, stacking cards, shared plain notices.
+ */
+
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AdminPanel } from '@/app/admin/admin-panel';
+import { InventoryView } from '@/app/website/inventory';
+import { PreviewFrameView } from '@/app/website/preview-frame';
+import { TimelineView } from '@/app/website/timeline';
+import { WebsiteReview } from '@/app/website/website-review';
+import { WebsiteSetup } from '@/app/website/website-setup';
+import { DashboardHeader } from '@/components/dashboards/dashboard-header';
+import { DashboardManager } from '@/components/dashboards/manager';
+import { DocumentsPanel } from '@/components/documents-panel';
+import * as hubUi from '@/components/hub/hub-ui';
+import { RemoteMcpTileView } from '@/components/remote-mcp-tile';
+import { ExportLink, Notice, StackTable } from '@/components/shared/pulse-ui';
+import { SpecialistActorAudit } from '@/components/specialists/actor-audit';
+import { SpecialistDecision } from '@/components/specialists/decision-buttons';
+import { STATUS_FIXTURE } from '@/lib/__tests__/fixtures/site-review';
+import { normalizeSiteReviewStatus } from '@/lib/control-api-types';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => '/dashboards',
+}));
+
+let container: HTMLDivElement;
+let root: Root;
+
+const flush = async () => {
+  for (let i = 0; i < 8; i += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+};
+
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+describe('shared UI primitives and hub re-exports (#2299)', () => {
+  it('re-exports Notice, StackTable, and ExportLink from components/hub/hub-ui.tsx unchanged', () => {
+    expect(hubUi.HubNotice).toBe(Notice);
+    expect(hubUi.HubTable).toBe(StackTable);
+    expect(hubUi.ExportLink).toBe(ExportLink);
+  });
+
+  it('renders Notice with Details disclosure for technical messages and role="alert" for errors', () => {
+    const html = renderToStaticMarkup(
+      createElement(Notice, {
+        role: 'alert',
+        tone: 'error',
+        notice: 'Unexpected response (HTTP 502)',
+      }),
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Pulse received an unexpected response');
+    expect(html).toContain('<summary class="touch-target cursor-pointer">Details</summary>');
+    expect(html).toContain('Unexpected response (HTTP 502)');
+  });
+});
+
+describe('Spoke /admin: stacking tables, CSV export, touch targets, plain notices (#2299)', () => {
+  const BASE_PROPS = {
+    isAdmin: true,
+    tenant: { slug: 'acme', displayName: 'Acme Corp', profile: 'standard' },
+    modules: ['planka', 'rag-api'],
+    features: { dashboards: true, integrations: false },
+    controlApiConfigured: true,
+    accountUrl: 'https://auth.example.test/realms/client-acme/account/',
+  };
+
+  function stubAdminFetch(overrides: Record<string, () => Response> = {}) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        for (const [k, fn] of Object.entries(overrides)) {
+          if (u.startsWith(k)) return fn();
+        }
+        if (u.startsWith('/api/admin/tenant')) {
+          return new Response(JSON.stringify({ tenant: { slug: 'acme', status: 'active' } }), {
+            status: 200,
+          });
+        }
+        if (u.startsWith('/api/admin/requests')) {
+          return new Response(
+            JSON.stringify({
+              requests: [
+                {
+                  id: 'req-1',
+                  slug: 'acme',
+                  kind: 'support',
+                  summary: 'Check quota',
+                  status: 'open',
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.startsWith('/api/admin/audit')) {
+          return new Response(
+            JSON.stringify({
+              events: [
+                {
+                  id: 'evt-1',
+                  at: '2026-10-08T12:00:00Z',
+                  event: 'request.created',
+                  actor: 'admin@example.test',
+                  subject: 'req-1',
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.startsWith('/api/admin/documents')) {
+          return new Response(JSON.stringify({ documents: null }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+  }
+
+  async function clickTab(label: string) {
+    const tab = [...container.querySelectorAll('[role="tab"]')].find(
+      (el) => el.textContent?.trim() === label,
+    );
+    expect(tab, `tab ${label}`).toBeTruthy();
+    await act(async () => {
+      tab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      tab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flush();
+  }
+
+  it('applies touch-target to header links, wrapping tablist, and tab triggers', async () => {
+    stubAdminFetch();
+    await act(async () => {
+      root.render(createElement(AdminPanel, BASE_PROPS));
+    });
+    await flush();
+
+    const accountLink = container.querySelector('a[href*="account"]');
+    expect(accountLink?.className).toContain('touch-target');
+
+    const tabList = container.querySelector('[role="tablist"]');
+    expect(tabList?.className).toContain('flex-wrap');
+    expect(tabList?.className).toContain('max-w-full');
+
+    const tabs = [...container.querySelectorAll('[role="tab"]')];
+    expect(tabs.length).toBeGreaterThanOrEqual(5);
+    for (const tab of tabs) {
+      expect(tab.className).toContain('touch-target');
+    }
+  });
+
+  it('stacks Requests table into labelled mobile cards and wires Export CSV link', async () => {
+    stubAdminFetch();
+    await act(async () => {
+      root.render(createElement(AdminPanel, BASE_PROPS));
+    });
+    await flush();
+    await clickTab('Requests');
+
+    const wrap = container.querySelector('.hub-stack-wrap');
+    const table = container.querySelector('table.hub-stack');
+    expect(wrap).toBeTruthy();
+    expect(table).toBeTruthy();
+    const row = table?.querySelector('tbody tr');
+    expect(
+      [...(row?.querySelectorAll('th, td') ?? [])].map((c) => c.getAttribute('data-label')),
+    ).toEqual(['Kind', 'Summary', 'Status']);
+
+    const exportLink = container.querySelector('a[href="/api/admin/export/requests"]');
+    expect(exportLink).toBeTruthy();
+    expect(exportLink?.hasAttribute('download')).toBe(true);
+    expect(exportLink?.className).toContain('touch-target');
+
+    const submitBtn = [...container.querySelectorAll('button[type="submit"]')].find((b) =>
+      b.textContent?.includes('Submit'),
+    );
+    expect(submitBtn?.className).toContain('touch-target');
+  });
+
+  it('stacks Audit stream into labelled mobile cards and wires Export CSV link for admins', async () => {
+    stubAdminFetch();
+    await act(async () => {
+      root.render(createElement(AdminPanel, BASE_PROPS));
+    });
+    await flush();
+    await clickTab('Audit');
+
+    const table = container.querySelector('table.hub-stack');
+    expect(table).toBeTruthy();
+    const row = table?.querySelector('tbody tr');
+    expect(
+      [...(row?.querySelectorAll('th, td') ?? [])].map((c) => c.getAttribute('data-label')),
+    ).toEqual(['Time', 'Event', 'Actor', 'Subject']);
+
+    const exportLink = container.querySelector('a[href="/api/admin/export/audit"]');
+    expect(exportLink).toBeTruthy();
+    expect(exportLink?.hasAttribute('download')).toBe(true);
+    expect(exportLink?.className).toContain('touch-target');
+  });
+
+  it('uses shared plain Notice on unconfigured Control API, 403 forbidden, and technical 502 errors', async () => {
+    stubAdminFetch({
+      '/api/admin/tenant': () => new Response('<html>Bad Gateway</html>', { status: 502 }),
+      '/api/admin/audit': () =>
+        new Response(JSON.stringify({ error: 'Forbidden: pulse-admin role required' }), {
+          status: 403,
+        }),
+    });
+    await act(async () => {
+      root.render(createElement(AdminPanel, { ...BASE_PROPS, isAdmin: false }));
+    });
+    await flush();
+
+    // Status tab Tenant 502 -> plain wording + Details disclosure hiding raw HTTP 502
+    const tenantAlert = container.querySelector('[role="alert"]');
+    expect(tenantAlert?.textContent).toContain('Pulse received an unexpected response');
+    expect(tenantAlert?.querySelector('summary')?.textContent).toBe('Details');
+    expect(tenantAlert?.textContent).toContain('HTTP 502');
+
+    // Audit tab 403 -> shared plain Notice (role="alert"), no Export CSV link
+    await clickTab('Audit');
+    const auditAlert = container.querySelector('[role="alert"]');
+    expect(auditAlert?.textContent).toContain('Forbidden: pulse-admin role required');
+    expect(container.querySelector('a[href="/api/admin/export/audit"]')).toBeNull();
+
+    // Unconfigured Control API -> plain Notice hides CONTROL_API_TOKEN inside Details disclosure
+    await act(async () => {
+      root.render(createElement(AdminPanel, { ...BASE_PROPS, controlApiConfigured: false }));
+    });
+    await flush();
+    const statusNotice = container.querySelector('[role="status"]');
+    expect(statusNotice?.querySelector('p')?.textContent).not.toContain('CONTROL_API_TOKEN');
+    expect(statusNotice?.querySelector('summary')?.textContent).toBe('Details');
+  });
+
+  it('stacks DocumentsPanel Collections and Retrieval eval tables into mobile cards', () => {
+    const html = renderToStaticMarkup(
+      createElement(DocumentsPanel, {
+        documents: {
+          collections: {
+            handbook: {
+              documents: 12,
+              embedded_chunks: 140,
+              unembedded_documents: 0,
+              stale_profile_documents: 0,
+              last_updated: '2026-10-08T10:00:00Z',
+            },
+          },
+          sources: {},
+          eval: {
+            questions: 20,
+            last_runs: [
+              {
+                mode: 'hybrid',
+                rerank: true,
+                n: 20,
+                recall_at_5: 0.9,
+                recall_at_10: 0.95,
+                mrr: 0.85,
+                p95_ms: 120,
+                ran_at: '2026-10-08T06:00:00Z',
+              },
+            ],
+          },
+        },
+      }),
+    );
+    expect(html.match(/class="w-full text-left text-sm hub-stack"/g)).toHaveLength(2);
+    expect(html).toContain('data-label="Collection"');
+    expect(html).toContain('data-label="Recall@5"');
+    // Empty sources uses shared plain Notice
+    expect(html).toContain('role="status"');
+  });
+});
+
+describe('Spoke /dashboards: touch targets and shared plain notices (#2299)', () => {
+  it('applies touch-target to filter tabs and header controls, and uses shared Notice for empty & error states', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('<html>Bad Gateway</html>', { status: 502 })),
+    );
+    await act(async () => {
+      root.render(createElement(DashboardManager, { isAdmin: true }));
+    });
+    await flush();
+
+    const buttons = [...container.querySelectorAll('button')];
+    expect(buttons.length).toBeGreaterThanOrEqual(3);
+    for (const b of buttons) {
+      expect(b.className).toContain('touch-target');
+    }
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('Could not load dashboards right now');
+    expect(alert?.querySelector('summary')?.textContent).toBe('Details');
+
+    const emptyHtml = renderToStaticMarkup(
+      createElement(DashboardManager, {
+        isAdmin: false,
+        initialData: { items: [], sections: [] },
+      }),
+    );
+    expect(emptyHtml).toContain('data-testid="dashboards-empty-state"');
+    expect(emptyHtml).toContain('role="status"');
+
+    const headerHtml = renderToStaticMarkup(
+      createElement(DashboardHeader, {
+        section: 'ops',
+        id: 'health',
+        title: 'Health',
+        visibility: 'shared',
+      }),
+    );
+    expect(headerHtml).toContain('touch-target');
+  });
+});
+
+describe('Spoke /website: touch targets, stacking inventory table, and shared notices (#2299)', () => {
+  it('applies touch-target across WebsiteReview, PreviewFrameView, InventoryView, TimelineView, and WebsiteSetup', async () => {
+    const status = normalizeSiteReviewStatus(STATUS_FIXTURE);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('<html>Error</html>', { status: 502 })),
+    );
+    await act(async () => {
+      root.render(
+        createElement(WebsiteReview, {
+          tenant: { slug: 'acme', displayName: 'Acme Corp' },
+          pulseUrl: 'https://pulse.example.test',
+          pageGroups: [],
+          controlApiConfigured: true,
+        }),
+      );
+    });
+    await flush();
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('Pulse received an unexpected response');
+    expect(alert?.querySelector('summary')?.textContent).toBe('Details');
+
+    const invHtml = renderToStaticMarkup(
+      createElement(InventoryView, {
+        inventory: {
+          collections: ['pages'],
+          rows: [
+            {
+              path: 'site/pages/about.mdx',
+              route: '/about/',
+              title: 'About',
+              collection: 'pages',
+              type: 'page',
+              states: ['live'],
+              titleSource: 'frontmatter',
+              building: false,
+              author: 'editor',
+              pr: null,
+              prs: [],
+              groups: [],
+              pubDate: null,
+            },
+          ],
+        },
+        status,
+        pageGroups: [],
+      }),
+    );
+    expect(invHtml).toContain('table class="w-full text-left text-sm hub-stack"');
+    expect(invHtml).toContain('data-label="Route"');
+    expect(invHtml).toContain('touch-target');
+
+    const previewHtml = renderToStaticMarkup(
+      createElement(PreviewFrameView, {
+        devUrl: 'https://dev.example.test',
+        pulseUrl: 'https://pulse.example.test',
+        path: '/',
+        mode: 'desktop',
+        state: 'signed-in',
+        manifest: null,
+        copied: false,
+        routes: [{ route: '/', path: 'site/pages/index.mdx', kind: 'page' }],
+        onPathChange: () => {},
+        onMode: () => {},
+        onRetry: () => {},
+        onCopy: () => {},
+        onFrameLoad: () => {},
+      }),
+    );
+    expect(previewHtml).toContain('touch-target');
+
+    const timelineEmpty = renderToStaticMarkup(
+      createElement(TimelineView, {
+        entries: [],
+        selected: [],
+        onSelect: () => {},
+        compare: null,
+      }),
+    );
+    expect(timelineEmpty).toContain('role="status"');
+    expect(timelineEmpty).toContain('No history entries match.');
+
+    const setupHtml = renderToStaticMarkup(
+      createElement(WebsiteSetup, {
+        tenantName: 'Acme',
+        canRequest: true,
+        setup: null,
+        trackRequestId: null,
+      }),
+    );
+    expect(setupHtml).toContain('touch-target');
+  });
+});
+
+describe('Spoke /specialists: stacking tables, touch targets, and shared notices (#2299)', () => {
+  it('stacks SpecialistActorAudit into mobile cards and uses shared plain notices', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              ingestConfigured: true,
+              events: [
+                {
+                  id: 'evt-1',
+                  ts: '2026-10-08T12:00:00Z',
+                  tenant: 'acme',
+                  persona: 'ops',
+                  specialist: 'ops',
+                  actor: 'actor-1',
+                  actorState: 'passed',
+                  via: 'delegated',
+                  turn: 't-1',
+                  sourceMessage: 'm-1',
+                  decision: 'allow',
+                  status: 200,
+                  sourceReadAttempts: 1,
+                },
+              ],
+            }),
+          ),
+      ),
+    );
+    await act(async () => {
+      root.render(createElement(SpecialistActorAudit));
+    });
+    await flush();
+    expect(container.querySelector('table.hub-stack')).toBeTruthy();
+    expect(container.querySelector('th[data-label="Time"], td[data-label="Time"]')).toBeTruthy();
+
+    const decisionHtml = renderToStaticMarkup(
+      createElement(SpecialistDecision, {
+        action: '/api/specialists/ops/decision',
+        id: 'ops',
+        touchTarget: true,
+      }),
+    );
+    expect(decisionHtml).toContain('touch-target');
+  });
+});
+
+describe('Mobile touch-target & overflow regressions (#2299 review)', () => {
+  it('WebsiteReview route button keeps touch-target min-width without bare min-w-0/truncate on button', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        if (u.startsWith('/api/website/status')) {
+          const normalized = normalizeSiteReviewStatus({
+            ...STATUS_FIXTURE,
+            candidate: {
+              ...STATUS_FIXTURE.candidate,
+              changedRoutes: [
+                { route: '/', path: 'site/pages/index.mdx', kind: 'page' },
+                {
+                  route: '/services/very-long-unbroken-segment-example/',
+                  path: 'site/pages/services.mdx',
+                  kind: 'page',
+                },
+              ],
+            },
+          });
+          return new Response(
+            JSON.stringify({
+              status: normalized,
+              viewer: { email: 'casey@example.test', isAdmin: true, canPublish: true },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        createElement(WebsiteReview, {
+          tenant: { slug: 'acme', displayName: 'Acme Corp' },
+          pulseUrl: 'https://pulse.example.test',
+          pageGroups: [],
+          controlApiConfigured: true,
+        }),
+      );
+    });
+    await flush();
+
+    const routeButtons = [
+      ...container.querySelectorAll(
+        '#changed-routes ~ ul button, section[aria-labelledby="changed-routes-title"] button',
+      ),
+    ];
+    expect(routeButtons.length).toBeGreaterThanOrEqual(2);
+    for (const btn of routeButtons) {
+      const tokens = btn.className.split(/\s+/);
+      expect(tokens).toContain('touch-target');
+      expect(tokens).not.toContain('min-w-0');
+      expect(tokens).not.toContain('truncate');
+      const inner = btn.querySelector('span');
+      expect(inner?.className).toContain('truncate');
+    }
+  });
+
+  it('DashboardManager PublicTab puts min-w-0 on card and inner span truncate inside touch-target link', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        if (u.startsWith('/api/dashboards/public/list')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  token: `tok_${'a'.repeat(48)}`,
+                  section: 'operations',
+                  id: 'ops-overview',
+                  title: 'Operations Overview',
+                  mintedAt: '2026-10-08T10:00:00Z',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify({ items: [], sections: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        createElement(DashboardManager, {
+          isAdmin: true,
+          initialData: { items: [], sections: [] },
+        }),
+      );
+    });
+    await flush();
+
+    const publicTabBtn = [...container.querySelectorAll('button')].find((b) =>
+      b.textContent?.startsWith('Public'),
+    );
+    expect(publicTabBtn).toBeTruthy();
+    await act(async () => {
+      publicTabBtn?.click();
+    });
+    await flush();
+
+    const publicLink = container.querySelector('a[href*="/public/d/"]');
+    expect(publicLink).toBeTruthy();
+    const linkTokens = (publicLink?.className ?? '').split(/\s+/);
+    expect(linkTokens).toContain('touch-target');
+    expect(linkTokens).not.toContain('min-w-0');
+    expect(linkTokens).not.toContain('truncate');
+    expect(publicLink?.querySelector('span')?.className).toContain('truncate');
+    const card = publicLink?.closest('div.rounded-\\[var\\(--radius-card\\)\\]');
+    expect(card?.className).toContain('min-w-0');
+  });
+
+  it('RemoteMcpTileView applies break-all on URL, shared Notice for lastError, and touch-target on radios & checkboxes', () => {
+    const html = renderToStaticMarkup(
+      createElement(RemoteMcpTileView, {
+        enabled: true,
+        loading: false,
+        isAdmin: true,
+        adding: true,
+        draftName: 'linear-ro',
+        draftUrl: 'https://mcp.example.test/very/long/path',
+        draftAuthType: 'bearer',
+        discoverResult: {
+          url: 'https://mcp.example.test/mcp',
+          host: 'mcp.example.test',
+          hostAllowed: true,
+          requiresAuth: false,
+          authHint: { type: 'bearer', axleObserverConsentUrl: null, oauthResource: null },
+          tools: [{ name: 'list_issues', description: 'List issues', readOnly: true }],
+          readOnlyCount: 1,
+          writeCount: 0,
+        },
+        selectedTools: ['list_issues'],
+        editingConnectorId: 'rmcp_1',
+        editingTools: ['list_issues'],
+        connectors: [
+          {
+            id: 'rmcp_1',
+            slug: 'acme',
+            name: 'linear-ro',
+            url: `https://mcp.example.test/${'segment'.repeat(12)}`,
+            host: 'mcp.example.test',
+            authType: 'bearer',
+            hasSecret: true,
+            mode: 'read-only',
+            allowedTools: ['list_issues'],
+            allowedPersonas: ['main'],
+            discoveredTools: [{ name: 'list_issues', description: 'List issues', readOnly: true }],
+            status: 'needs_reauth',
+            lastError: 'Unexpected response (HTTP 502)',
+          },
+        ],
+      }),
+    );
+
+    const host = document.createElement('div');
+    host.innerHTML = html;
+
+    const urlP = [...host.querySelectorAll('p')].find((p) =>
+      p.textContent?.includes('https://mcp.example.test/segment'),
+    );
+    expect(urlP?.className).toContain('break-all');
+
+    const lastErrorAlert = host.querySelector('[role="alert"]');
+    expect(lastErrorAlert?.textContent).toContain('Pulse received an unexpected response');
+    expect(lastErrorAlert?.querySelector('summary')?.textContent).toBe('Details');
+
+    const radioLabels = [...host.querySelectorAll('input[type="radio"]')].map((el) =>
+      el.closest('label'),
+    );
+    expect(radioLabels.length).toBe(3);
+    for (const lbl of radioLabels) {
+      expect(lbl?.className).toContain('touch-target');
+    }
+
+    const checkboxLabels = [...host.querySelectorAll('input[type="checkbox"]')].map((el) =>
+      el.closest('label'),
+    );
+    expect(checkboxLabels.length).toBe(2);
+    for (const lbl of checkboxLabels) {
+      expect(lbl?.className).toContain('touch-target');
+    }
+  });
+});

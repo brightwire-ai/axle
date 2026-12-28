@@ -1,0 +1,16 @@
+schema: kit-action.v1
+id: argocd-hard-refresh
+version: 1.0.0
+executor: server
+effect: "Sets argocd.argoproj.io/refresh=hard on the named Argo CD Application."
+risk: low
+idempotency: natural
+params:
+  app:
+    type: string
+    pattern: "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"
+    enum_from: policy.actions.targets.argocd-hard-refresh.apps
+preconditions:
+  - application exists and is allowed by policy.actions.targets.argocd-hard-refresh.apps
+rollback: "None required; refresh only re-reads desired and live state."
+protected_effect: false

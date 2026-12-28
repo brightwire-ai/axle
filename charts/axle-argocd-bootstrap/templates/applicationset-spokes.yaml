@@ -1,0 +1,112 @@
+{{- if .Values.spokeApplicationSet.enabled }}
+{{- $s := .Values.spokeApplicationSet }}
+{{- $t := .Values.tenant }}
+{{- $slug := `{{ .path.basename }}` }}
+# One Application per spokes/<slug>/ directory that contains a values file.
+# A git *files* generator is used instead of the directory generator so the
+# spoke's profile (and an optional per-spoke chartVersion) can be read into the
+# namespace labels and chart pin. Directories without the file are not spokes.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: {{ $s.name }}
+  namespace: {{ .Values.argocd.namespace }}
+  labels:
+    {{- include "axle-argocd-bootstrap.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $s.syncWave | quote }}
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  syncPolicy:
+    preserveResourcesOnDeletion: {{ $s.preserveResourcesOnDeletion }}
+    applicationsSync: {{ $s.applicationsSync }}
+  generators:
+    - git:
+        repoURL: {{ .Values.fleet.repoURL }}
+        revision: {{ .Values.fleet.targetRevision }}
+        files:
+          - path: {{ printf "%s/*/%s" .Values.fleet.spokesPath .Values.fleet.spokeValuesFile | quote }}
+  template:
+    metadata:
+      name: '{{ $t.namespacePrefix }}{{ $slug }}'
+      labels:
+        {{ $t.tenantLabelKey }}: '{{ $slug }}'
+        {{ $t.managedByLabelKey }}: {{ $t.managedByValue }}
+      annotations:
+        argocd.argoproj.io/sync-wave: {{ $s.syncWave | quote }}
+        {{- range $k, $v := $s.applicationAnnotations }}
+        {{ $k }}: {{ $v | quote }}
+        {{- end }}
+      # No resources-finalizer on generated Applications: removing a spokes/<slug>/
+      # directory or a modules.yaml entry deletes the Application object only.
+      # Tenant objects (namespace, PVCs, Secrets) stay until an operator deletes
+      # them explicitly (migration README 9, status 2026-09-21 incident: a values
+      # overwrite removed two module entries and the finalizer cascaded to their
+      # PVCs even with preserveResourcesOnDeletion=true).
+    spec:
+      project: '{{ $t.namespacePrefix }}{{ $slug }}'
+      sources:
+        - repoURL: {{ .Values.charts.registry }}
+          chart: {{ .Values.charts.spoke.name }}
+          # spokes/<slug>/values.yaml may set chartVersion to run ahead (canary channel).
+          targetRevision: '{{ printf `{{ dig "chartVersion" %q . }}` .Values.charts.spoke.version }}'
+          helm:
+            releaseName: {{ .Values.charts.spoke.name }}
+            ignoreMissingValueFiles: true
+            valueFiles:
+              {{- range $s.valueFiles }}
+              - '$fleet/{{ $.Values.fleet.spokesPath }}/{{ $slug }}/{{ . }}'
+              {{- end }}
+            parameters:
+              - name: tenant.slug
+                value: '{{ $slug }}'
+              - name: tenant.profile
+                value: '{{ printf `{{ dig "profile" %q . }}` $t.defaultProfile }}'
+        - repoURL: {{ .Values.fleet.repoURL }}
+          targetRevision: {{ .Values.fleet.targetRevision }}
+          ref: fleet
+      destination:
+        server: {{ .Values.argocd.destinationServer }}
+        namespace: '{{ $t.namespacePrefix }}{{ $slug }}'
+      # GKE Autopilot mutates container resources (minimums, ephemeral-storage) at admission;
+      # ignore that field so selfHeal does not fight the platform.
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jqPathExpressions:
+            - .spec.template.spec.containers[].resources
+            - .spec.template.spec.initContainers[].resources
+        # Same for spoke CronJobs (dataset producers, C50): Autopilot rewrites the ephemeral-storage limit and adds the
+        # kubernetes.io/arch toleration to the job template, which left spoke-canary OutOfSync on
+        # dataset-producer-projects for good (2026-09-22 release). Mirrors applicationset-spoke-modules.yaml.
+        - group: batch
+          kind: CronJob
+          jqPathExpressions:
+            - .spec.jobTemplate.spec.template.spec.containers[].resources
+            - .spec.jobTemplate.spec.template.spec.initContainers[].resources
+            - .spec.jobTemplate.spec.template.spec.tolerations
+        - group: ""
+          kind: ConfigMap
+          name: axle-directives
+          jsonPointers:
+            - /data
+            - /metadata/annotations
+      syncPolicy:
+        automated:
+          {{- toYaml .Values.syncPolicy.automated | nindent 10 }}
+        syncOptions:
+          {{- toYaml $s.syncOptions | nindent 10 }}
+        managedNamespaceMetadata:
+          labels:
+            {{ $t.tenantLabelKey }}: '{{ $slug }}'
+            {{ $t.profileLabelKey }}: '{{ printf `{{ dig "profile" %q . }}` $t.defaultProfile }}'
+            {{ $t.managedByLabelKey }}: {{ $t.managedByValue }}
+            {{- with $t.edgeLabelKey }}
+            {{ . }}: {{ $t.edgeLabelValue | quote }}
+            {{- end }}
+        {{- with $s.retry }}
+        retry:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+{{- end }}

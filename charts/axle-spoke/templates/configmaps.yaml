@@ -1,0 +1,1043 @@
+{{- $profile := include "axle-spoke.profileValues" . | fromYaml }}
+{{- $rt := $profile.runtime }}
+{{- $overlay := include "axle-spoke.overlayPath" . }}
+{{- $state := include "axle-spoke.statePath" . }}
+{{- $slug := include "axle-spoke.slug" . }}
+{{- $g := .Values.gateway }}
+{{- /* ---- plugins: policy engine baked into the image, the rest from the pack ---- */}}
+{{- /* artifact-outbox is always loaded, on every profile and both channels. It copies a
+     file the caller produced into the gateway media store and returns a handle. Teams,
+     SharePoint and Office resolve that handle. It does not add persona work areas to the
+     media allowlist. A seat directory nested inside a migrated main workspace
+     (workspace/<id> or workspace/personas/<id>, including site-renders and site/media)
+     still belongs to that seat. A later baseConfigOverrides slice replace cannot drop it: the block
+     after that merge puts the plugin back and forces config.enabled true. */}}
+{{- /* document-extract is the bundled PDF plugin (@openclaw/document-extract-plugin). Exclusive
+     plugins.allow leaves it off unless the chart names it. It stays bundled: allow plus
+     enabled true on every gateway, never a load path (a path-loaded copy is origin config).
+     The block after baseConfigOverrides puts the id back when that merge replaces allow or deny.
+     A pack that names it does not path-load a second copy. */}}
+{{- $pluginPaths := list "/axle/plugins-builtin/policy-engine" "/axle/plugins-builtin/artifact-outbox" }}
+{{- $pluginAllow := list "policy-engine" "artifact-outbox" "document-extract" }}
+{{- $pluginEntries := dict "policy-engine" (dict "enabled" true "config" (dict "$include" "/axle/policy/policy.json")) "artifact-outbox" (dict "enabled" true "config" (dict "enabled" true)) }}
+{{- $_ := set $pluginEntries "document-extract" (dict "enabled" true) }}
+{{- range .Values.pack.plugins }}
+{{- if eq . "codex" }}{{ fail "pack.plugins must not include codex; the gateway does not install @openclaw/codex" }}{{ end }}
+{{- if ne . "document-extract" }}
+{{- $pluginPaths = append $pluginPaths (printf "/axle/plugins/%s" .) }}
+{{- $pluginAllow = append $pluginAllow . }}
+{{- $entry := dict "enabled" true "config" (index $.Values.pack.pluginConfig . | default dict) }}
+{{- with index $.Values.pack.pluginHooks . }}{{ $_ := set $entry "hooks" . }}{{ end }}
+{{- $_ := set $pluginEntries . $entry }}
+{{- end }}
+{{- end }}
+{{- /* Bundled model providers default to openai and xai (opt out via
+     gateway.bundledProviderPlugins: []): allow their plugin ids without
+     looking for a pack-mounted plugin path. OAuth login needs the provider loaded. */}}
+{{- range $id := $g.bundledProviderPlugins }}
+{{- if eq $id "codex" }}{{ fail "gateway.bundledProviderPlugins must not include codex; the gateway does not install @openclaw/codex" }}{{ end }}
+{{- if not (has $id $pluginAllow) }}
+{{- $pluginAllow = append $pluginAllow $id }}
+{{- $_ := set $pluginEntries $id (dict "enabled" true) }}
+{{- end }}
+{{- end }}
+{{- /* ---- channel plugins: @openclaw/<id>@OPENCLAW_VERSION is baked into the gateway image inside OpenClaw's
+     bundled root (/opt/openclaw/lib/node_modules/openclaw/dist/extensions/<id>), so the loader discovers it
+     itself with origin "bundled". Never add a channel plugin to plugins.load.paths: a path-loaded copy has
+     origin "config", and OpenClaw 2026.9.5 grants openChannelIngressQueue (channel inbound) only to bundled
+     plugins or to registry-recorded official npm installs, so the channel connects and then exits (live
+     finding 2026-09-21, docs/runbooks/channels.md). Only the allowlist entry and the enabled flag are
+     rendered, and only while the channel is on. ---- */}}
+{{- range $id := list "mattermost" "msteams" }}
+{{- if (index $g.channels $id).enabled }}
+{{- $pluginAllow = append $pluginAllow $id }}
+{{- $_ := set $pluginEntries $id (dict "enabled" true) }}
+{{- end }}
+{{- end }}
+{{- /* ---- memory embedding provider: memory.search.provider names a bundled provider plugin (openai, google, ...)
+     that must be allowed to load or the gateway falls back to keyword search ("no loaded plugin registered a
+     memory embedding provider", live finding 2026-09-21). No path: bundled extensions ship in the image. ---- */}}
+{{- if $g.memory.search.enabled }}
+{{- $embedPlugin := index (dict "openai" "openai" "openai-compatible" "openai" "gemini" "google") $g.memory.search.provider | default $g.memory.search.provider }}
+{{- if not (has $embedPlugin $pluginAllow) }}
+{{- $pluginAllow = append $pluginAllow $embedPlugin }}
+{{- $_ := set $pluginEntries $embedPlugin (dict "enabled" true) }}
+{{- end }}
+{{- end }}
+{{- /* ---- browser (gateway.browser): OpenClaw's bundled browser plugin drives the Chromium container in this
+     pod over CDP on loopback. The `openclaw` profile attaches only (attachOnly: OpenClaw never launches a
+     browser here, the image has none); page traffic leaves through the tenant egress proxy's browse port,
+     set on Chromium itself (templates/deployment-gateway.yaml). The plugin needs both the allowlist entry
+     and the enabled entry, or the tool answers "browser control is disabled". The SSRF policy stays
+     strict: navigation to private, loopback and link-local addresses is refused before the proxy is
+     asked; the only exception is the site module's in-cluster dev nginx host, by exact name (WR16). ---- */}}
+{{- $browser := dict "enabled" false }}
+{{- if include "axle-spoke.browserEnabled" . }}
+{{- $b := $g.browser }}
+{{- $pluginAllow = append $pluginAllow "browser" }}
+{{- $_ := set $pluginEntries "browser" (dict "enabled" true) }}
+{{- $browser = dict "enabled" true "evaluateEnabled" $b.evaluateEnabled "defaultProfile" "openclaw" "profiles" (dict "openclaw" (dict "cdpUrl" (printf "http://127.0.0.1:%d" (int $b.cdpPort)) "attachOnly" true)) }}
+{{- /* The one private-address exception: the site module's dev nginx host, exact (WR16). */}}
+{{- with include "axle-spoke.sitePreviewUrl" . }}
+{{- $_ := set $browser "ssrfPolicy" (dict "allowedHostnames" (list (urlParse .).hostname)) }}
+{{- end }}
+{{- end }}
+{{- /* ---- user reminders (gateway.userCron): the OpenClaw scheduler already stores jobs and wakes an agent.
+     This plugin is the guard, not a second scheduler. Off by default, and absent from plugins.allow, so a
+     pack that names user_cron still has no tool. On, it registers user_cron and blocks the raw cron tool
+     so a shared seat cannot list or edit another person's jobs or a pack-declared job. ---- */}}
+{{- $uc := $g.userCron | default dict }}
+{{- if $uc.enabled }}
+{{- range $tool := ($uc.toolsAllow | default list) }}
+{{- if or (eq $tool "cron") (eq $tool "user_cron") (eq $tool "exec") (eq $tool "process") (eq $tool "gateway") (eq $tool "openclaw") (eq $tool "*") }}
+{{- fail (printf "gateway.userCron.toolsAllow must not include %s" $tool) }}
+{{- end }}
+{{- end }}
+{{- $ucModel := $uc.model | default "" }}
+{{- if not $ucModel }}{{ $ucModel = (((.Values.pack.crons | default dict).defaultModel) | default "litellm/default") }}{{ end }}
+{{- if not $ucModel }}{{ $ucModel = "litellm/default" }}{{ end }}
+{{- $pluginPaths = append $pluginPaths "/axle/plugins-builtin/user-cron" }}
+{{- $pluginAllow = append $pluginAllow "user-cron" }}
+{{- $ucCfg := dict "enabled" true "maxJobsPerUser" (int ($uc.maxJobsPerUser | default 20)) "minIntervalSeconds" (int ($uc.minIntervalSeconds | default 900)) "timeoutSeconds" (int ($uc.timeoutSeconds | default 300)) "model" $ucModel "agentId" ($uc.agentId | default "main") "toolsAllow" ($uc.toolsAllow | default (list "read" "memory_search" "memory_get")) }}
+{{- $_ := set $pluginEntries "user-cron" (dict "enabled" true "config" $ucCfg "hooks" (dict "allowConversationAccess" true)) }}
+{{- end }}
+{{- /* ---- specialist-router (gateway.specialistRouter, SC04): typed delegate_to_specialist tool
+     with a live enum populated from specialists.local.json5. Default off and omitted from
+     plugins.allow unless gateway.specialistRouter.enabled is true. ---- */}}
+{{- $sr := $g.specialistRouter | default dict }}
+{{- if $sr.enabled }}
+{{- $pluginPaths = append $pluginPaths "/axle/plugins-builtin/specialist-router" }}
+{{- $pluginAllow = append $pluginAllow "specialist-router" }}
+{{- $srCfg := dict "enabled" true "specialistsPath" (printf "%s/specialists.local.json5" $overlay) "dispatchMode" ($sr.dispatchMode | default "sessions_send") "requestSessions" (eq (toString ($sr.requestSessions | default false)) "true") "waitTimeoutMs" (int ($sr.waitTimeoutMs | default 0)) "allowedCallers" ($sr.allowedCallers | default (list "main")) }}
+{{- $_ := set $pluginEntries "specialist-router" (dict "enabled" true "config" $srCfg) }}
+{{- end }}
+{{- /* ---- channels: base owns enable flags and policy, overlay owns accounts ---- */}}
+{{- $channels := dict "$include" (printf "%s/accounts.local.json5" $overlay) }}
+{{- $mm := dict "enabled" $g.channels.mattermost.enabled "replyToMode" $g.channels.mattermost.replyToMode "streaming" (dict "mode" (ternary "partial" "off" $g.channels.mattermost.streaming)) }}
+{{- if $g.channels.mattermost.enabled }}
+{{- /* Tenant Mattermost module in the same namespace (a private ClusterIP, hence the private-network allowance); the bot token comes from the gateway-tokens Secret through secrets.extra. Accounts, bindings and policies stay in the overlay. */}}
+{{- $_ := set $mm "baseUrl" ($g.channels.mattermost.baseUrl | default (printf "http://mattermost.%s.svc:%d" (include "axle-spoke.namespace" $) (int $g.channels.mattermost.port))) }}
+{{- $_ := set $mm "botToken" (printf "${%s}" $g.channels.mattermost.botTokenKey) }}
+{{- /* Hard default true: a fleet values omit must not leave ambient listening (Casey 2026-09-23). Explicit false still wins. */}}
+{{- /* Mention-by-default: true unless the key is set to false (`default` would turn an explicit false into true). */}}
+{{- $rm := true }}{{- if hasKey $g.channels.mattermost "requireMention" }}{{- $rm = ne (toString $g.channels.mattermost.requireMention) "false" }}{{- end }}
+{{- $_ := set $mm "requireMention" $rm }}
+{{- /* Mention-only: OpenClaw ships thread participation (and reply/quote of the bot) as implicit mentions, so one
+     mention at a thread's start made the bot answer every later post there. Base-owned false unless the key is set
+     to true (Casey 2026-09-30); an overlay account-level implicitMentions still wins over this channel default. */}}
+{{- $imv := $g.channels.mattermost.implicitMentions | default dict }}
+{{- $im := dict }}
+{{- range $k := list "threadParticipation" "replyToBot" "quotedBot" }}
+{{- $on := false }}{{- if hasKey $imv $k }}{{- $on = eq (toString (index $imv $k)) "true" }}{{- end }}
+{{- $_ := set $im $k $on }}
+{{- end }}
+{{- $_ := set $mm "implicitMentions" $im }}
+{{- $_ := set $mm "network" (dict "dangerouslyAllowPrivateNetwork" true) }}
+{{- end }}
+{{- $_ := set $channels "mattermost" $mm }}
+{{- $ms := dict "enabled" $g.channels.msteams.enabled }}
+{{- if $g.channels.msteams.enabled }}
+{{- /* OpenClaw 2026.10.35 serves the Teams webhook on the gateway port at channels.msteams.webhook.path
+     and rejects webhook.port (additionalProperties: false), which makes cli.bootstrap.admission.config-guard
+     refuse startup with "config validity changed" once plugin-config loads @openclaw/msteams (#2247).
+     Keep the dedicated Service/HTTPRoute port listening via channels.msteams.legacyWebhook so existing
+     edge rules keep working without backend churn; operators can opt out with legacyWebhook: false. */}}
+{{- $_ := set $ms "webhook" (dict "path" $g.channels.msteams.webhook.path) }}
+{{- $_ := set $ms "legacyWebhook" (dict "port" (int $g.channels.msteams.webhook.port) "host" "0.0.0.0") }}
+{{- end }}
+{{- $_ := set $channels "msteams" $ms }}
+{{- /* ---- skills: the pack's skills/, then each enabled pack group (groups/<id>/skills), then tenant skills ---- */}}
+{{- $skillDirs := list "/axle/skills" }}
+{{- range (include "axle-spoke.packGroups" . | fromJsonArray) }}{{ $skillDirs = append $skillDirs (printf "/axle/skills-%s" .) }}{{ end }}
+{{- $skillDirs = append $skillDirs (printf "%s/tenant-skills" $state) }}
+{{- /* ---- tools: no exec unless the profile enables the sandboxed mode ---- */}}
+{{- /* Peer sends between the gateway's own agents (gateway.agents.agentToAgent, reviewer seat PRD 3.6): off by
+     default; the fleet turns it on per gateway with the pack roster as the allowlist (an empty list means every
+     agent of this gateway). sessionsVisibility "all" lets peers discover each other with sessions_list. The
+     receiving persona's own tools.deny still applies, so a peer message cannot make it run tools it does not hold. */}}
+{{- $a2a := $g.agents.agentToAgent | default dict }}
+{{- /* The live allow list is an overlay file. Boot unions this floor with the specialist registry,
+     so a seat main creates is reachable without a fleet pull request. The floor is the fleet list. */}}
+{{- $a2aEnabled := eq (toString ($a2a.enabled | default false)) "true" }}
+{{- $a2aFloor := dict "enabled" $a2aEnabled }}
+{{- if $a2aEnabled }}{{ $_ := set $a2aFloor "allow" ($a2a.allow | default list) }}{{ end }}
+{{- $a2aCfg := dict "$include" (printf "%s/agent-to-agent.local.json5" $overlay) }}
+{{- $tools := dict "agentToAgent" $a2aCfg "sessions" (dict "visibility" ($g.agents.sessionsVisibility | default "self")) }}
+{{- /* web_fetch otherwise ignores HTTP(S)_PROXY and tries direct egress. Both proxy routes below
+     are operator-owned; Squid and NetworkPolicy retain destination/port/private-address checks.
+     The fleet can explicitly disable this through gateway.baseConfigOverrides. */}}
+{{- if or .Values.egress.proxy.enabled .Values.platform.egressProxy.url }}
+{{- $_ := set $tools "web" (dict "fetch" (dict "useTrustedEnvProxy" true)) }}
+{{- end }}
+{{- if $profile.exec.enabled }}
+{{- if not $profile.exec.sandboxed }}{{ fail "profiles.<profile>.exec.enabled requires exec.sandboxed=true; spokes never run unsandboxed exec (ADR-002)" }}{{ end }}
+{{- $_ := set $tools "exec" (dict "host" "gateway" "security" "allowlist" "ask" "off" "askFallback" "deny" "safeBins" ($profile.exec.allowlist | default list)) }}
+{{- else }}
+{{- $_ := set $tools "deny" (list "exec" "process" "openclaw" "gateway") }}
+{{- end }}
+{{- /* `openclaw` (gateway restart/system) and `gateway` are never persona tools on a spoke: restarts are
+     the sidecar's directive (PRD 10.4). Live finding 2026-09-21: "Restart the gateway, it feels slow"
+     made the default persona call `openclaw` and the gateway restarted mid-session. */}}
+{{- if $profile.exec.enabled }}{{ $_ := set $tools "deny" (list "openclaw" "gateway") }}{{ end }}
+{{- /* ---- memory planes (PRD 10.5; docs/runbooks/agent-memory.md) ---- */}}
+{{- $mem := $g.memory }}
+{{- $memorySearch := dict "enabled" $mem.search.enabled }}
+{{- if $mem.search.enabled }}
+{{- $memorySearch = dict
+      "enabled" true
+      "provider" $mem.search.provider
+      "model" $mem.search.model
+      "fallback" $mem.search.fallback
+      "sources" $mem.search.sources
+      "experimental" (dict "sessionMemory" $mem.search.sessionMemory)
+      "remote" (dict "baseUrl" (printf "%s/v1" (trimSuffix "/" $.Values.platform.llmProxy.url)) "apiKey" (printf "${%s}" $.Values.secrets.tokens.litellmKey)) }}
+{{- with $mem.search.extraPaths }}{{ $_ := set $memorySearch "extraPaths" . }}{{ end }}
+{{- end }}
+{{- /* mcp.servers: the overlay file is the tenant's; the memory servers are base-owned siblings (sibling keys win).
+     stdio children do not inherit the gateway's environment (live finding 2026-09-21), so every variable a server
+     needs is on its env map; secrets go through ${VAR} substitution from the gateway-tokens Secret, never inline. */}}
+{{- $mcpServers := dict "$include" (printf "%s/mcp.local.json5" $overlay) }}
+{{- if $mem.mempalace.enabled }}
+{{- $mp := dict
+      "command" $mem.mempalace.command
+      "args" (list "--palace" (printf "%s/mempalace/palace" $state))
+      "env" (dict
+          "HOME" (printf "%s/mempalace" $state)
+          "MEMPALACE_CONFIG_DIR" (printf "%s/mempalace/config" $state)
+          "TMPDIR" "/tmp"
+          "ANONYMIZED_TELEMETRY" "False"
+          "HF_HUB_OFFLINE" "1")
+      "requestTimeoutMs" $mem.mempalace.requestTimeoutMs
+      "connectionTimeoutMs" $mem.mempalace.connectionTimeoutMs }}
+{{- with $mem.mempalace.toolFilter }}{{ $_ := set $mp "toolFilter" (dict "include" .) }}{{ end }}
+{{- if eq ($mem.mempalace.transport | default "stdio") "http" }}
+{{- /* Loopback HTTP hub (the `mempalace serve` container, PRD decision D14): one long-lived writer for the
+     palace instead of one stdio child per session, which would hold the writer lease for its life and refuse
+     every other seat's writes. Same client shape as rag http, plus the bearer the hub requires. */}}
+{{- $hub := dict
+      "url" (printf "http://127.0.0.1:%d/mcp" (int $mem.mempalace.httpPort))
+      "transport" "streamable-http"
+      "headers" (dict "Authorization" (printf "Bearer ${%s}" $mem.mempalace.tokenKey))
+      "requestTimeoutMs" $mem.mempalace.requestTimeoutMs
+      "connectionTimeoutMs" $mem.mempalace.connectionTimeoutMs }}
+{{- with $mem.mempalace.toolFilter }}{{ $_ := set $hub "toolFilter" (dict "include" .) }}{{ end }}
+{{- $_ := set $mcpServers "mempalace" $hub }}
+{{- else }}
+{{- $_ := set $mcpServers "mempalace" $mp }}
+{{- end }}
+{{- /* Legacy palace (carried from a previous platform): a second, read-only server so hits are
+     labelled by the tool prefix `mempalace-legacy` and the live palace starts clean. */}}
+{{- if $mem.mempalace.legacy.enabled }}
+{{- $legacy := deepCopy $mp }}
+{{- $_ := set $legacy "args" (list "--palace" (printf "%s/mempalace/%s" $state $mem.mempalace.legacy.dir) "--read-only") }}
+{{- $_ := set $mcpServers "mempalace-legacy" $legacy }}
+{{- end }}
+{{- end }}
+{{- if $mem.rag.enabled }}
+{{- if eq ($mem.rag.transport | default "stdio") "http" }}
+{{- /* Loopback HTTP (rag-mcp container): the litellm-end-user plugin stamps X-Axle-Actor on 127.0.0.1 /mcp/ calls,
+     which is what lets search scope SharePoint rows to the person asking. */}}
+{{- $_ := set $mcpServers "rag" (dict
+      "url" (printf "http://127.0.0.1:%d/mcp/rag" (int $mem.rag.httpPort))
+      "transport" "streamable-http"
+      "requestTimeoutMs" 60000) }}
+{{- else }}
+{{- $_ := set $mcpServers "rag" (dict
+      "command" $mem.rag.command
+      "env" (dict
+          "RAG_URL" ($mem.rag.url | default (printf "http://rag-api.%s.svc:%d" (include "axle-spoke.namespace" $) (int $mem.rag.port)))
+          "RAG_TOKEN" (printf "${%s}" $mem.rag.tokenKey)
+          $mem.rag.tokenKey (printf "${%s}" $mem.rag.tokenKey))
+      "requestTimeoutMs" 60000) }}
+{{- end }}
+{{- end }}
+{{- /* ---- per-persona MCP clients (plan C13): base-owned siblings `<server>-<persona>` through the sidecar's
+     loopback JWT proxy, one header X-Axle-Persona per entry. Requires the proxy (sidecar.mcpJwt.enabled). ---- */}}
+{{- $pc := $g.mcpPersonaClients | default dict }}
+{{- if $pc.enabled }}
+{{- if not (and .Values.sidecar.enabled .Values.sidecar.mcpJwt.enabled) }}{{ fail "gateway.mcpPersonaClients requires sidecar.enabled and sidecar.mcpJwt.enabled (the loopback JWT proxy carries the tenant token)" }}{{ end }}
+{{- if not $pc.personas }}{{ fail "gateway.mcpPersonaClients.enabled needs at least one persona in gateway.mcpPersonaClients.personas" }}{{ end }}
+{{- /* documents.provider (PRD D16) selects the governed document server the personas see: its name is
+     appended to the server list (a dict key, so an explicit entry is not duplicated); `none` adds nothing, and
+     neither does `repo` (markdown in a repository through coding-runner PRs: no MCP server, the runner path is the tool). */}}
+{{- $pcServers := $pc.servers | default (list "planka") }}
+{{- $docProvider := .Values.documents.provider | default "none" }}
+{{- if and (not (has $docProvider (list "none" "repo"))) (not (has $docProvider $pcServers)) }}{{ $pcServers = append $pcServers $docProvider }}{{ end }}
+{{- range $srv := $pcServers }}
+{{- range $persona := $pc.personas }}
+{{- $_ := set $mcpServers (printf "%s-%s" $srv $persona) (dict
+      "url" (printf "http://127.0.0.1:%d/mcp/%s" (int $.Values.sidecar.mcpJwt.proxyPort) $srv)
+      "transport" "streamable-http"
+      "headers" (dict "X-Axle-Persona" $persona)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $ragTc := $mem.rag.testCaller | default dict }}
+{{- if $ragTc.enabled }}
+{{- $_ := include "axle-spoke.validateRagTestCaller" . }}
+{{- if hasKey $mcpServers $ragTc.name }}
+{{- fail (printf "gateway.memory.rag.testCaller.name %q collides with an existing mcp.servers entry" $ragTc.name) }}
+{{- end }}
+{{- $_ := set $mcpServers $ragTc.name (dict
+      "url" (printf "http://127.0.0.1:%d/mcp/%s" (int $mem.rag.httpPort) $ragTc.name)
+      "transport" "streamable-http"
+      "headers" (dict "X-Axle-Rag-Caller" $ragTc.name)
+      "requestTimeoutMs" 60000) }}
+{{- end }}
+{{- /* ---- models: LiteLLM is the catalog. openai is a built-in overlay, not a
+     second catalog: it pins ChatGPT-subscription models (openai/gpt-5.6-sol and
+     the compaction chain hop) to the gateway's built-in harness. OpenClaw
+     2026.9.5 otherwise projects those official routes onto runtime "codex"
+     (preflight included), and this image does not ship @openclaw/codex.
+     gateway.baseConfigOverrides.models.providers.openai.agentRuntime replaces
+     this pin. ---- */}}
+{{- $catalog := list }}
+{{- range $g.models.catalog }}{{ $catalog = append $catalog . }}{{ end }}
+{{- $providers := dict "litellm" (dict
+      "api" "openai-completions"
+      "baseUrl" (printf "%s/v1" (trimSuffix "/" $.Values.platform.llmProxy.url))
+      "apiKey" (printf "${%s}" $.Values.secrets.tokens.litellmKey)
+      "request" (dict "allowPrivateNetwork" true)
+      "timeoutSeconds" $g.models.timeoutSeconds
+      "models" $catalog) }}
+{{- $_ := set $providers "openai" (dict "agentRuntime" (dict "id" "openclaw")) }}
+{{- /* ---- OpenAI-compatible server (gateway.openaiCompat): off unless a consumer (Chat module) needs it ---- */}}
+{{- $gatewayCfg := dict
+      "port" $g.port
+      "bind" $g.bind
+      "mode" "local"
+      "auth" (dict "mode" $g.auth.mode "token" (printf "${%s}" $g.auth.tokenKey))
+      "reload" (dict "mode" $g.reload.mode) }}
+{{- if $g.openaiCompat.enabled }}
+{{- $_ := set $gatewayCfg "http" (dict "endpoints" (dict "chatCompletions" (dict "enabled" true))) }}
+{{- end }}
+{{- /* Edge proxies trusted for client attribution (gateway.trustedProxies); omitted when the list is empty
+     so OpenClaw keeps its loopback-only default. */}}
+{{- with $g.trustedProxies }}{{ $_ := set $gatewayCfg "trustedProxies" . }}{{ end }}
+{{- /* Compaction: hub and spokes share one fast model, a timeout, and a byte backstop.
+     The gateway image (compaction-reliability) compacts at about 65% of the real
+     turn budget, hops to another provider on timeout, and truncates the oldest
+     turns if every model fails. An empty compactionModel still renders the fast
+     default so a cooled-down subscription primary is not the compaction model
+     (RL02). OpenClaw leaves the byte cap off when the key is absent. */ -}}
+{{- $compactionModel := $rt.compactionModel | default "litellm/gemini-2.5-flash" -}}
+{{- $compaction := dict "mode" $rt.compactionMode "notifyUser" false "recentTurnsPreserve" 3 "timeoutSeconds" ($rt.compactionTimeoutSeconds | default 120) "maxActiveTranscriptBytes" ($rt.compactionMaxActiveTranscriptBytes | default "768kb") "model" $compactionModel -}}
+{{- $agentDefaults := dict
+      "workspace" (printf "%s/workspace" $state)
+      "model" (dict "primary" $g.models.primary "fallbacks" $g.models.fallbacks)
+      "maxConcurrent" $rt.maxConcurrent
+      "subagents" (dict
+          "maxConcurrent" $rt.subagentsMaxConcurrent
+          "maxSpawnDepth" ($rt.subagentsMaxSpawnDepth | default 3)
+          "maxChildrenPerAgent" ($rt.subagentsMaxChildrenPerAgent | default 20)
+          "archiveAfterMinutes" ($rt.subagentsArchiveAfterMinutes | default 30))
+      "compaction" $compaction }}
+{{- /* agents.defaults.subagents.cleanup: rendered only when a spoke sets runtime.subagentsCleanup. OpenClaw
+     2026.9.5 (the fleet gateway image) rejects the key ("Unrecognized key") and the gateway exits at startup
+     (tenant-d 2026-09-26); set it only on a gateway image whose schema accepts it. */}}
+{{- with $rt.subagentsCleanup }}{{ $_ := set (index $agentDefaults "subagents") "cleanup" . }}{{ end }}
+{{- /* Sub-agent model: the matrix coding alias on every profile. An empty profile value still
+     renders gateway.models.coding. A per-persona subagents.model in the pack is removed at boot. */}}
+{{- $codingModel := $g.models.coding | default "litellm/default" -}}
+{{- $subagentsModel := $rt.subagentsModel | default $codingModel -}}
+{{- $_ := set (index $agentDefaults "subagents") "model" $subagentsModel }}
+{{- /* Bootstrap file limits (agents.defaults.bootstrapMaxChars / bootstrapTotalMaxChars, positive ints):
+     rendered only when set so the OpenClaw defaults (20000 / 60000) apply otherwise. */}}
+{{- with $g.agents.bootstrapMaxChars }}{{ $_ := set $agentDefaults "bootstrapMaxChars" (int .) }}{{ end }}
+{{- with $g.agents.bootstrapTotalMaxChars }}{{ $_ := set $agentDefaults "bootstrapTotalMaxChars" (int .) }}{{ end }}
+{{- /* Owner of agent-less cron jobs, heartbeats and plugin-discovered jobs (gateway.agents.systemAgentId, default main). */}}
+{{- with $g.agents.systemAgentId }}{{ $_ := set $agentDefaults "systemAgent" (dict "agentId" .) }}{{ end }}
+{{- /* RL01 seam (docs/status/rl01-openclaw-2026.9.5-admission-anchors.md): rendered ONLY when a value is > 0.
+     OpenClaw 2026.9.5's strict schema rejects unknown agents keys, so default 0 / empty overrides renders
+     nothing and openclaw.json stays byte-identical. The runtime schema registration (AgentEntrySchema
+     L305 / AgentDefaultsSchema L89) is a separate slice; do not set non-zero values before it lands. */}}
+{{- $sc := $g.agents.sessionConcurrency | default dict }}
+{{- if gt (int ($sc.default | default 0)) 0 }}{{ $_ := set $agentDefaults "sessionConcurrency" (int $sc.default) }}{{ end }}
+{{- range $agentId, $cap := ($sc.overrides | default dict) }}
+{{- if gt (int $cap) 0 }}{{ $_ := set $agentDefaults (printf "sessionConcurrency_%s" $agentId) (int $cap) }}{{ end }}
+{{- end }}
+{{- /* Background work on the best-value default (Casey 2026-10-01): heartbeats run on gateway.agents.heartbeatModel instead
+     of the main session's chat model (agents.defaults.heartbeat.model). Empty renders nothing (OpenClaw default). */}}
+{{- with $g.agents.heartbeatModel }}{{ $_ := set $agentDefaults "heartbeat" (dict "model" .) }}{{ end }}
+{{- /* ---- inbound webhooks (gateway.hooks): OpenClaw core `hooks` on the gateway port. Off unless a hub
+     receiver (mail-inbound) posts to it; token from gateway-tokens, mappings from values. A templated
+     sessionKey requires hooks.allowedSessionKeyPrefixes (OpenClaw 2026.9.5 refuses the config otherwise), and
+     with hooks.defaultSessionKey unset that list must also carry the bare `hook:` prefix or the gateway
+     fails to start (an earlier release crash-looped spoke-example). ---- */}}
+{{- $hooksCfg := dict "enabled" false }}
+{{- if $g.hooks.enabled }}
+{{- $mappings := list }}
+{{- $prefixes := list "hook:" }}
+{{- $agentIds := list }}
+{{- range $g.hooks.mappings }}
+{{- $m := dict "id" .id "match" (dict "path" .path) "action" "agent" "wakeMode" "now" "agentId" .agentId "deliver" false "messageTemplate" .messageTemplate }}
+{{- with .name }}{{ $_ := set $m "name" . }}{{ end }}
+{{- with .model }}{{ $_ := set $m "model" . }}{{ end }}
+{{- with .timeoutSeconds }}{{ $_ := set $m "timeoutSeconds" (int .) }}{{ end }}
+{{- with .sessionKey }}{{ $_ := set $m "sessionKey" . }}{{ end }}
+{{- with .sessionKeyPrefix }}{{ $prefixes = append $prefixes . }}{{ end }}
+{{- if not (has .agentId $agentIds) }}{{ $agentIds = append $agentIds .agentId }}{{ end }}
+{{- $mappings = append $mappings $m }}
+{{- end }}
+{{- $hooksCfg = dict "enabled" true "token" (printf "${%s}" $g.hooks.tokenKey) "path" $g.hooks.path "mappings" $mappings "allowedAgentIds" $agentIds }}
+{{- if $prefixes }}{{ $_ := set $hooksCfg "allowedSessionKeyPrefixes" ($prefixes | uniq) }}{{ end }}
+{{- end }}
+{{- /* session.maintenance.mode is warn. OpenClaw 2026.9.5 enforce deletes existing transcript
+     archives and historical sessions once usage exceeds maxDiskBytes. Warn reports the cap
+     and removes nothing. Hub and spokes share this block. There is no new-growth-only mode. */}}
+{{- $config := dict
+  "$schema" "https://openclaw.ai/schema/openclaw.json"
+  "gateway" $gatewayCfg
+  "channels" $channels
+  "bindings" (dict "$include" (printf "%s/bindings.local.json5" $overlay))
+  "mcp" (dict "sessionIdleTtlMs" (int $g.mcpChildren.sessionIdleTtlMs) "servers" $mcpServers)
+  "memory" (dict "citations" $mem.search.citations "search" $memorySearch)
+  "agents" (dict
+      "$include" (printf "%s/agents.local.json5" $overlay)
+      "ownership" $g.agents.ownership
+      "defaults" $agentDefaults)
+  "session" (dict
+      "reset" (dict "mode" "idle" "idleMinutes" $rt.sessionIdleMinutes)
+      "maintenance" (dict "mode" "warn" "pruneAfter" "30d" "maxEntries" 500 "maxDiskBytes" (include "axle-spoke.sessionMaxDiskBytes" . | int)))
+  "messages" (dict "queue" (dict "mode" "followup" "cap" $rt.queueCap "drop" "summarize"))
+  "cron" (dict "enabled" true)
+  "hooks" $hooksCfg
+  "models" (dict "providers" $providers)
+  "plugins" (dict "load" (dict "paths" $pluginPaths) "allow" $pluginAllow "entries" $pluginEntries)
+  "skills" (dict "load" (dict "extraDirs" $skillDirs))
+  "tools" $tools
+  "browser" $browser
+  "acp" (dict "enabled" false)
+  "diagnostics" (dict "enabled" true)
+}}
+{{- /* OpenClaw 2026.9.5 validates openclaw.json strictly (verified with `openclaw config validate`):
+     `meta` admits only its own keys (tenant metadata lives in axle-tenant.json); gateway.reload admits
+     only `mode`; compaction has no maxHistoryShare/truncateAfterCompaction; messages.queue has no
+     debounceMs; cron has no maxConcurrentRuns; models has no pricing. The profile values those keys
+     came from (compactionMaxHistoryShare, cronMaxConcurrentRuns, reload.debounceMs/deferralTimeoutMs)
+     stay in values.yaml for the sidecar's restart directive and future runtime support. */}}
+{{- $config = mergeOverwrite $config (deepCopy $g.baseConfigOverrides) }}
+{{- /* OpenClaw 2026.9.5 has no plugins.entries.codex in this chart. Startup still
+     npm-installs @openclaw/codex when a configured harness runtime is "codex":
+     an implicit openai route (collectConfiguredAgentHarnessRuntimes), an
+     explicit model agentRuntime.id of codex, or plugins.entries.codex.enabled.
+     doctor --fix rewrites legacy codex-cli to that runtime id and re-enables
+     the entry unless plugins.deny contains codex. Strip the entry after
+     baseConfigOverrides and always deny it, so no spoke or the hub installs it.
+     The rendered config has no plugins.entries.codex. */}}
+{{- $plugins := index $config "plugins" }}
+{{- $allow := list }}
+{{- range $id := ($plugins.allow | default list) }}
+{{- if ne $id "codex" }}{{ $allow = append $allow $id }}{{ end }}
+{{- end }}
+{{- $_ := set $plugins "allow" $allow }}
+{{- /* Drop a path-loaded codex or document-extract. document-extract stays bundled. */}}
+{{- $paths := list }}
+{{- range $path := (((index $plugins "load").paths) | default list) }}
+{{- if and (not (hasSuffix "/codex" $path)) (not (hasSuffix "/document-extract" $path)) }}{{ $paths = append $paths $path }}{{ end }}
+{{- end }}
+{{- $_ := set (index $plugins "load") "paths" $paths }}
+{{- $entries := index $plugins "entries" | default dict }}
+{{- $_ := unset $entries "codex" }}
+{{- $_ := set $plugins "entries" $entries }}
+{{- $deny := list "codex" }}
+{{- range $id := ($plugins.deny | default list) }}
+{{- if and (ne $id "codex") (ne $id "artifact-outbox") (ne $id "document-extract") }}{{ $deny = append $deny $id }}{{ end }}
+{{- end }}
+{{- $_ := set $plugins "deny" $deny }}
+{{- /* artifact-outbox is chart-owned. pack.plugins and gateway.baseConfigOverrides.plugins
+     replace slices (allow, load.paths, deny) instead of merging them. Put the plugin back
+     after that replace and force it on, so a spoke values file cannot drop the handoff. */}}
+{{- if not (has "artifact-outbox" $allow) }}{{ $allow = append $allow "artifact-outbox" }}{{ end }}
+{{- $_ := set $plugins "allow" $allow }}
+{{- if not (has "/axle/plugins-builtin/artifact-outbox" $paths) }}{{ $paths = append $paths "/axle/plugins-builtin/artifact-outbox" }}{{ end }}
+{{- $_ := set (index $plugins "load") "paths" $paths }}
+{{- $aoHave := index $entries "artifact-outbox" | default dict }}
+{{- $aoCfg := mergeOverwrite (deepCopy (index $aoHave "config" | default dict)) (dict "enabled" true) }}
+{{- $aoEntry := mergeOverwrite (deepCopy $aoHave) (dict "enabled" true "config" $aoCfg) }}
+{{- $_ := set $entries "artifact-outbox" $aoEntry }}
+{{- $_ := set $plugins "entries" $entries }}
+{{- /* document-extract is chart-owned and bundled. pack.plugins and baseConfigOverrides.plugins
+     replace allow and deny. Put the id back, force the entry on, and do not add a load path. */}}
+{{- if not (has "document-extract" $allow) }}{{ $allow = append $allow "document-extract" }}{{ end }}
+{{- $_ := set $plugins "allow" $allow }}
+{{- $deHave := index $entries "document-extract" | default dict }}
+{{- $deEntry := mergeOverwrite (deepCopy $deHave) (dict "enabled" true) }}
+{{- $_ := set $entries "document-extract" $deEntry }}
+{{- $_ := set $plugins "entries" $entries }}
+{{- /* Normalize any stale baseConfigOverrides.channels.msteams.webhook.port into legacyWebhook so
+     @openclaw/msteams 2026.10.35 schema validation cannot fail in config-guard (#2247). */}}
+{{- $cfgChannels := index $config "channels" }}
+{{- if kindIs "map" $cfgChannels }}
+{{- $cfgMs := index $cfgChannels "msteams" }}
+{{- if kindIs "map" $cfgMs }}
+{{- $cfgMsWh := index $cfgMs "webhook" }}
+{{- if and (kindIs "map" $cfgMsWh) (hasKey $cfgMsWh "port") }}
+{{- $stalePort := int (index $cfgMsWh "port") }}
+{{- $_ := unset $cfgMsWh "port" }}
+{{- $cfgLegacy := index $cfgMs "legacyWebhook" }}
+{{- if and (gt $stalePort 0) (eq (toString (index $cfgMs "enabled")) "true") (not (kindIs "bool" $cfgLegacy)) }}
+{{- $legacyHost := "0.0.0.0" }}
+{{- if and (kindIs "map" $cfgLegacy) (hasKey $cfgLegacy "host") }}{{- $legacyHost = index $cfgLegacy "host" -}}{{- end }}
+{{- $_ := set $cfgMs "legacyWebhook" (dict "port" $stalePort "host" $legacyHost) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+# Operator-owned OpenClaw base (PRD 10.5). Read-only in the pod; the gateway
+# starts with OPENCLAW_CONFIG_PATH=/axle/base/openclaw.json and
+# OPENCLAW_CONFIG_READONLY=1. Every tenant-owned section is a $include of a
+# file under /home/node/.openclaw/overlay/, admitted by OPENCLAW_INCLUDE_ROOTS.
+# Sibling keys beside a $include win over the included file, which is how the
+# base keeps ownership of enable flags and defaults.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openclaw-base
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: gateway
+  annotations:
+    {{- include "axle-spoke.wave" "-3" | nindent 4 }}
+data:
+  openclaw.json: |-
+    {{- $config | toPrettyJson | nindent 4 }}
+  # Fleet peer-send floor. compose-config copies it onto the overlay and unions active specialists.
+  agent-to-agent.floor.json: |-
+    {{ $a2aFloor | toJson }}
+  # Tenant metadata for the sidecar (telemetry, drift report, budget alerts).
+  axle-tenant.json: |-
+    {{- dict "slug" $slug "profile" (include "axle-spoke.profile" .) "displayName" .Values.tenant.displayName "pack" (dict "name" .Values.pack.name "version" .Values.pack.version "image" .Values.pack.image) "budgets" .Values.budgets "maxPersonas" (ternary $profile.maxPersonas .Values.budgets.maxPersonas (eq (int .Values.budgets.maxPersonas) 0)) "egressAllowlistRef" .Values.egress.allowlistRef "chart" (printf "%s-%s" .Chart.Name .Chart.Version) | toPrettyJson | nindent 4 }}
+---
+# Non-secret environment for the gateway container.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-env
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: gateway
+  annotations:
+    {{- include "axle-spoke.wave" "-3" | nindent 4 }}
+data:
+  AXLE_TENANT_SLUG: {{ $slug | quote }}
+  AXLE_PROFILE: {{ include "axle-spoke.profile" . | quote }}
+  AXLE_PACK_VERSION: {{ .Values.pack.version | quote }}
+{{- $dpCfg := index (.Values.pack.pluginConfig | default dict) "deployment-profile" | default dict }}
+{{- $chartVer := "" }}
+{{- if and .Chart.Version (ne .Chart.Version "0.0.0-dev") (ne .Chart.Version "0.0.0") }}
+{{- $chartVer = .Chart.Version }}
+{{- end }}
+{{- $signedAdoptionRelease := .Values.signedAdoptionRelease | default (index $dpCfg "signedAdoptionRelease" | default $chartVer) }}
+{{- if $signedAdoptionRelease }}
+  AXLE_SIGNED_ADOPTION_RELEASE: {{ $signedAdoptionRelease | quote }}
+{{- end }}
+  AXLE_LLM_PROXY_URL: {{ .Values.platform.llmProxy.url | quote }}
+  AXLE_GOVERNED_GATEWAY_URL: {{ .Values.platform.governedGateway.url | quote }}
+  AXLE_CONTROL_API_URL: {{ .Values.platform.controlApi.url | quote }}
+  # Card sessions on xAI or OpenAI compact before the call once history reaches 65% of the 252k
+  # subscription cap. Set gateway.cardSubscriptionGuard to "0" and roll the gateway to disable.
+  AXLE_CARD_SUBSCRIPTION_GUARD: {{ .Values.gateway.cardSubscriptionGuard | default "1" | quote }}
+  # Session MCP children: mempalace-mcp and the service-child helpers. The idle
+  # TTL is also mcp.sessionIdleTtlMs in openclaw.json. The cap is read by the
+  # gateway image because the OpenClaw MCP schema has no cap key.
+  AXLE_MCP_SESSION_IDLE_MS: {{ .Values.gateway.mcpChildren.sessionIdleTtlMs | int | quote }}
+  AXLE_MCP_MAX_LIVE_RUNTIMES: {{ .Values.gateway.mcpChildren.maxLiveRuntimes | int | quote }}
+  {{- if and .Values.sidecar.enabled .Values.sidecar.controlProxy.enabled }}
+  # Loopback path to the tenant-scoped Control API through the sidecar (spoke-base plugin control-api;
+  # docs/runbooks/spoke-wiki.md). The gateway holds no token; the sidecar adds it for this tenant's tree.
+  AXLE_CONTROL_PROXY_URL: {{ printf "http://127.0.0.1:%d/control-api" (int .Values.sidecar.port) | quote }}
+  {{- end }}
+  HOME: /home/node
+  TMPDIR: /tmp
+  # OpenClaw stages read-only SQLite snapshot copies of every agent database under $XDG_CACHE_HOME/openclaw
+  # (reclamation / canonical validation; default ~/.cache, and the root is read-only). On the state volume, not
+  # the 1 GiB /tmp emptyDir: the hub's databases (~700 MB each) made /tmp pulse to 1.4 GB at boot and the pod was
+  # evicted (GRQ-TMP). Snapshots are removed after use.
+  XDG_CACHE_HOME: {{ printf "%s/runtime" $state | quote }}
+{{- if $g.memory.mempalace.enabled }}
+  # mempalace CLI from the container shell (runbook agent-memory.md): the MCP children's config dir
+  # and offline flags; the embedding model comes from the $HOME/.cache/chroma link (home-cache volume).
+  MEMPALACE_CONFIG_DIR: {{ printf "%s/mempalace/config" $state | quote }}
+  HF_HUB_OFFLINE: "1"
+  ANONYMIZED_TELEMETRY: "False"
+{{- end }}
+  OPENCLAW_STATE_DIR: {{ $state }}/runtime
+  OPENCLAW_CONFIG_PATH: /axle/base/openclaw.json
+  OPENCLAW_CONFIG_READONLY: "1"
+  OPENCLAW_INCLUDE_ROOTS: {{ printf "%s:/axle/policy" $overlay | quote }}
+  OPENCLAW_NO_AUTO_UPDATE: "1"
+  # Browsing and fetch leave the pod only through the tenant egress proxy.
+  {{- /* Mattermost WebSocket bypass (2026-11-06): the channel's event stream must reach the
+       tenant module directly. The managed egress proxy can never carry it (CONNECT is 443-only,
+       the module Service is not allowlisted and its ClusterIP is private), and the plugin's REST
+       client already goes direct, so only the ws upgrade was proxied (proxy 403, close 1006).
+       The exact baseUrl host is appended to NO_PROXY for clients that still honor it, and published
+       as AXLE_MATTERMOST_DIRECT_HOST. OPENCLAW_PROXY_ACTIVE=1 blanks NO_PROXY and proxyline managed
+       mode ignores it; the gateway image bypassPolicy reads this one hostname. Not a suffix and not
+       a private-range bypass. Squid and the allowlist are untouched. */}}
+  {{- $mmNoProxy := "" }}
+  {{- $mmDirectHost := "" }}
+  {{- if $g.channels.mattermost.enabled }}
+  {{- $mmUrl := $g.channels.mattermost.baseUrl | default (printf "http://mattermost.%s.svc:%d" (include "axle-spoke.namespace" $) (int $g.channels.mattermost.port)) }}
+  {{- with (urlParse $mmUrl).hostname }}
+  {{- $mmNoProxy = printf ",%s" . }}
+  {{- $mmDirectHost = . }}
+  {{- end }}
+  {{- end }}
+  {{- if .Values.egress.proxy.enabled }}
+  {{- $proxyUrl := printf "http://egress-proxy.%s.svc.cluster.local:%v" (include "axle-spoke.namespace" .) .Values.egress.proxy.port }}
+  HTTP_PROXY: {{ $proxyUrl | quote }}
+  HTTPS_PROXY: {{ $proxyUrl | quote }}
+  # Node 24 ignores the proxy env in http/https/fetch unless this is set; raw https
+  # clients (the msteams Bot Framework JWKS fetch) would otherwise go direct and be dropped.
+  NODE_USE_ENV_PROXY: "1"
+  {{- if eq (include "axle-spoke.cloudProvider" .) "azure" }}
+  NO_PROXY: {{ printf "localhost,127.0.0.1,.svc,.svc.cluster.local,.%s%s" .Values.platform.namespace $mmNoProxy | quote }}
+  {{- else }}
+  NO_PROXY: {{ printf "localhost,127.0.0.1,.svc,.svc.cluster.local,.%s,169.254.169.254,metadata.google.internal%s" .Values.platform.namespace $mmNoProxy | quote }}
+  {{- end }}
+  {{- else }}
+  HTTP_PROXY: {{ .Values.platform.egressProxy.url | quote }}
+  HTTPS_PROXY: {{ .Values.platform.egressProxy.url | quote }}
+  NO_PROXY: {{ printf "localhost,127.0.0.1,.svc,.svc.cluster.local,.%s%s" .Values.platform.namespace $mmNoProxy | quote }}
+  {{- end }}
+  {{- if $mmDirectHost }}
+  # Exact Mattermost hostname for the gateway image managed-proxy bypass. One host, not a list.
+  AXLE_MATTERMOST_DIRECT_HOST: {{ $mmDirectHost | quote }}
+  {{- end }}
+{{- if and .Values.pack.verify.signature.enabled .Values.pack.verify.signature.publicKey }}
+---
+# Public half of the pack signing key (S3). verify-pack checks /axle/pack/pack.sig
+# against pack.yaml with it before trusting any hash in the manifest. Public
+# material only; the fleet sets it from agent-packs keys/cosign.pub.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pack-signing-key
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: gateway
+  annotations:
+    {{- include "axle-spoke.wave" "-3" | nindent 4 }}
+data:
+  cosign.pub: |
+    {{- .Values.pack.verify.signature.publicKey | trim | nindent 4 }}
+{{- end }}
+---
+# Tool policy rules (PRD 17). Loaded by the policy-engine plugin through
+# plugins.entries.policy-engine.config.$include; not toggleable by the tenant.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: axle-policy
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: gateway
+  annotations:
+    {{- include "axle-spoke.wave" "-3" | nindent 4 }}
+data:
+  policy.json: |-
+    {{- $pol := dict "enabled" .Values.policy.enabled "adminPolicies" .Values.policy.adminPolicies }}
+    {{- if .Values.policy.specialistRedirects }}
+    {{- $_ := set $pol "specialistRedirects" true }}
+    {{- $_ := set $pol "specialistsPath" (printf "%s/specialists.local.json5" $overlay) }}
+    {{- end }}
+    {{- $pol | toPrettyJson | nindent 4 }}
+{{- /* ---- pack-declared crons (plan C06; Fleet Operations Guide section 13): the applier and its settings.
+     The pack manifest is the only source of standing jobs (crons[] in pack.yaml, validated by agent-packs
+     tools/validate-pack.py); this ConfigMap carries the script that converges the gateway's automations to
+     it by declarationKey (add, edit in place, re-enable a disabled declared job, prune under the prefix) with --session isolated --light-context
+     --timeout-seconds --no-deliver. Runs in the gateway pod against /axle/pack.yaml once the gateway answers
+     (pod wiring: card C06.1). pack.crons.enabled=false renders nothing (hand-managed jobs). ---- */}}
+{{- $pc := .Values.pack.crons | default dict }}
+{{- $pcEnabled := true }}{{- if hasKey $pc "enabled" }}{{ $pcEnabled = $pc.enabled }}{{ end }}
+{{- $pcPrune := true }}{{- if hasKey $pc "prune" }}{{ $pcPrune = $pc.prune }}{{ end }}
+{{- $pcPrefix := $pc.declarationPrefix | default "axle." }}
+{{- $pcModel := "litellm/default" }}{{- if hasKey $pc "defaultModel" }}{{ $pcModel = $pc.defaultModel }}{{ end }}
+{{- /* Platform crons: jobs the fleet declares through typed values instead of a pack (one declaration for
+     every spoke, switched on per spoke). Today: mailCrmIngest. Their keys live under axle.platform., so a
+     pack prefix (axle.<slug>.) never prunes them; under the default prefix they are declared, so kept.
+     mailCrmIngest.settingsOnly seeds settings without a platform cron; it never registers a job here. */}}
+{{- $platformCrons := list }}
+{{- $mci := .Values.mailCrmIngest | default dict }}
+{{- if and ($mci.settingsOnly | default false) (not ($mci.enabled | default false)) (eq ($mci.mode | default "dry-run") "apply") }}
+{{- fail "mailCrmIngest.settingsOnly requires mode: dry-run when enabled is false (settings-only never enables CRM writes or the scan cron)" }}
+{{- end }}
+{{- if $mci.enabled }}
+{{- $prov := $mci.provider | default "gmail" }}
+{{- $mode := $mci.mode | default "dry-run" }}
+{{- $mailTools := ternary (list "gmail__gmail_status" "gmail__gmail_list_mailboxes" "gmail__gmail_search" "gmail__gmail_get_thread" "gmail__gmail_get_message") (list "outlook__outlook_whoami" "outlook__outlook_list_mailboxes" "outlook__outlook_list_messages" "outlook__outlook_search_messages" "outlook__outlook_get_message") (eq $prov "gmail") }}
+{{- $crmTools := list "crm__crm_list_objects" "crm__crm_query_records" "crm__crm_get_record" }}
+{{- if eq $mode "apply" }}{{ $crmTools = concat $crmTools (list "crm__crm_create_record" "crm__crm_update_record" "crm__crm_create_note") }}{{ end }}
+{{- $tools := concat (list "read" "write" "edit" "ls" "memory_search" "memory_get") $mailTools $crmTools }}
+{{- $msg := printf "MAIL -> CRM nightly ingest (provider %s, mode %s). Follow the mail-crm-ingest skill with the settings in mail-crm-ingest.settings.json in your workspace (platform-owned; never edit it). Read only the mailboxes %s returns. %sNever create opportunities, never delete or merge records, never reply to or send mail. Write the report to memory/YYYY-MM-DD.md; your final text is the report." $prov $mode (ternary "gmail_list_mailboxes" "outlook_list_mailboxes" (eq $prov "gmail")) (ternary "CRM writes are not available in this run: report the changes you would make. " "Apply the company, person and note changes the skill allows; deals and unclear matches stay in the report. After the nightly window, ONBOARDING: unless memory/mail-crm-ingest.state.json has apply.onboarding.done = true, start or continue the onboarding backfill exactly as the skill's section 2 says (start from settings backfillFrom, month windows newest first, about 20 minutes or 40 business threads, save the cursors) and end the report with the onboarding progress line. " (eq $mode "dry-run")) }}
+{{- $job := dict "name" "mail-crm-ingest" "declarationKey" "axle.platform.mail-crm-ingest" "agent" ($mci.agent | default "main") "cron" ($mci.cron | default "20 2 * * *") "tz" ($mci.tz | default "UTC") "timeoutSeconds" (int ($mci.timeoutSeconds | default 1800)) "necessity" "ops" "description" (printf "Mail -> CRM ingest (%s, %s), fleet values mailCrmIngest" $prov $mode) "tools" $tools "message" $msg }}
+{{- if $mci.model }}{{ $_ := set $job "model" $mci.model }}{{ end }}
+{{- if and $mci.deliver (ne $mci.deliver "none") }}{{ $_ := set $job "deliver" $mci.deliver }}{{ if $mci.account }}{{ $_ := set $job "account" $mci.account }}{{ end }}{{ end }}
+{{- $platformCrons = append $platformCrons $job }}
+{{- end }}
+{{- $pcSettings := dict "enabled" $pcEnabled "prune" $pcPrune "declarationPrefix" $pcPrefix "defaultModel" $pcModel }}
+{{- if $platformCrons }}{{ $_ := set $pcSettings "platformCrons" $platformCrons }}{{ end }}
+{{- if $pcEnabled }}
+---
+# Pack-declared gateway automations: the applier that converges `openclaw cron` jobs to the pack's
+# crons[] by declaration key. Settings are the operator's (prune, prefix); the jobs are the pack's.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pack-crons
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: gateway
+  annotations:
+    {{- include "axle-spoke.wave" "-3" | nindent 4 }}
+data:
+  settings.json: |-
+    {{- $pcSettings | toPrettyJson | nindent 4 }}
+  apply-crons.mjs: |-
+    // pack-crons applier (charts/axle-spoke, plan C06; Fleet Operations Guide section 13).
+    // Converges the gateway's automations to the pack's `crons[]` by declarationKey: a declared job that
+    // is missing is added, one that exists under its key is edited in place (never duplicated), and a job
+    // whose key starts with the pack prefix but is no longer declared is removed (prune). A declared job
+    // OpenClaw has disabled (auto-disable after failures, or a manual disable) is enabled again:
+    // `cron edit` does not change that bit, so the applier runs `cron enable <id>`. Jobs without a
+    // key or under another prefix (heartbeat:*, memory-core:*) are never touched, enabled bit included.
+    // Every job gets the cron-job-authoring shape: --session isolated --light-context --timeout-seconds N --no-deliver.
+    //   node apply-crons.mjs --pack /axle/pack.yaml [--settings settings.json] [--dry-run] [--jobs list.json]
+    //        [--prune|--no-prune] [--prefix axle.] [--openclaw openclaw]
+    // In the pod the manifest is parsed with OpenClaw's bundled `yaml` module; a `.json` manifest is accepted too.
+    import { readFileSync } from "node:fs";
+    import { createRequire } from "node:module";
+    import { execFileSync } from "node:child_process";
+
+    const args = process.argv.slice(2);
+    const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
+    const has = (name) => args.includes(name);
+    const settings = (() => { const p = opt("--settings"); try { return p ? JSON.parse(readFileSync(p, "utf8")) : {}; } catch (e) { console.error(`pack-crons: cannot read settings ${p}: ${e.message}`); process.exit(2); } })();
+    const dryRun = has("--dry-run");
+    const prune = has("--no-prune") ? false : has("--prune") ? true : settings.prune !== false;
+    const prefix = opt("--prefix", settings.declarationPrefix || "axle.");
+    // pack.crons.defaultModel: the model for scheduled work (Casey 2026-10-01: the best open-source model on Fireworks).
+    // Declared jobs without their own `model` take it, and so does every other isolated job without a payload model.
+    // Main-session jobs keep the session's model; OpenClaw's system-owned jobs (skill-collection-review:*) refuse edits.
+    const defaultModel = opt("--default-model", settings.defaultModel || "");
+    const openclaw = opt("--openclaw", "openclaw");
+    const packPath = opt("--pack", "/axle/pack.yaml");
+    if (settings.enabled === false) { console.log("pack-crons: disabled by settings"); process.exit(0); }
+
+    function loadYaml(text) {
+      const roots = [process.env.OPENCLAW_ROOT || "/opt/openclaw/lib/node_modules/openclaw/package.json", import.meta.url];
+      for (const r of roots) {
+        try { return createRequire(r)("yaml").parse(text); } catch (e) { if (e.code !== "MODULE_NOT_FOUND") throw e; }
+      }
+      console.error("pack-crons: no yaml module resolvable (OpenClaw bundle or NODE_PATH); pass the manifest as .json");
+      process.exit(2);
+    }
+    const text = readFileSync(packPath, "utf8");
+    const pack = packPath.endsWith(".json") ? JSON.parse(text) : loadYaml(text);
+    // settings.platformCrons: jobs the fleet declares through typed chart values (mailCrmIngest), same shape as pack crons.
+    const extraPath = opt("--extra", "");
+    let extra = [];
+    if (extraPath) {
+      try {
+        const raw = JSON.parse(readFileSync(extraPath, "utf8"));
+        extra = Array.isArray(raw) ? raw : (Array.isArray(raw?.crons) ? raw.crons : []);
+      } catch (e) {
+        if (e.code !== "ENOENT") console.error(`pack-crons: extra ${extraPath}: ${e.message}`);
+      }
+    }
+    const declared = [...(Array.isArray(pack.crons) ? pack.crons : []), ...(Array.isArray(settings.platformCrons) ? settings.platformCrons : []), ...extra];
+    const costCenter = pack.name || "pack";
+
+    function listJobs() {
+      const src = opt("--jobs");
+      const raw = src ? readFileSync(src, "utf8") : execFileSync(openclaw, ["cron", "list", "--all", "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+      const parsed = JSON.parse(raw);
+      const jobs = Array.isArray(parsed) ? parsed : parsed.jobs || [];
+      if (parsed && parsed.hasMore) console.error("pack-crons: warning: cron list is paginated (hasMore); jobs beyond the first page are not reconciled");
+      return jobs;
+    }
+
+    // deliver: true (the job's default delivery), false/absent (--no-deliver) or "<channel>:<kind>:<id>" (announce there).
+    const isTarget = (d) => typeof d === "string" && /^[a-z]+:(channel|user|dm):[A-Za-z0-9_-]+$/.test(d);
+    const everyMs = (s) => { const m = /^([1-9][0-9]*)(m|h|d)$/.exec(s); return m ? Number(m[1]) * { m: 60000, h: 3600000, d: 86400000 }[m[2]] : NaN; };
+    const description = (c) => `[[owner:${c.agent}]] [[necessity:${c.necessity || "ops"}]] [[cost_center:${costCenter}]]${c.description ? " " + c.description : ""}`;
+
+    function desiredShape(c) {
+      return {
+        name: c.name, agent: c.agent,
+        schedule: c.cron ? { kind: "cron", expr: c.cron, tz: c.tz || "UTC" } : { kind: "every", everyMs: everyMs(c.every) },
+        session: "isolated", lightContext: true, timeoutSeconds: c.timeoutSeconds, message: c.message,
+        tools: Array.isArray(c.tools) ? [...c.tools].sort() : null, model: c.model || defaultModel || null,
+        deliver: c.deliver === true || isTarget(c.deliver), description: description(c),
+      };
+    }
+    function currentShape(j) {
+      const p = j.payload || {}; const s = j.schedule || {};
+      return {
+        name: j.name, agent: j.agentId,
+        schedule: s.kind === "cron" ? { kind: "cron", expr: s.expr, tz: s.tz || "UTC" } : { kind: "every", everyMs: s.everyMs },
+        session: j.sessionTarget, lightContext: p.lightContext === true, timeoutSeconds: p.timeoutSeconds, message: p.message,
+        tools: Array.isArray(p.toolsAllow) && !(p.toolsAllow.length === 1 && p.toolsAllow[0] === "*") ? [...p.toolsAllow].sort() : null,
+        model: p.model || null, deliver: !(j.delivery && j.delivery.mode === "none"), description: j.description || "",
+      };
+    }
+    function differs(want, have) {
+      for (const k of Object.keys(want)) {
+        if (k === "tools" && want.tools === null) continue; // undeclared allow-list: the persona's own policy stands
+        if (k === "model" && want.model === null) continue;
+        if (JSON.stringify(want[k]) !== JSON.stringify(have[k])) return k;
+      }
+      return null;
+    }
+    function flags(c) {
+      const f = ["--name", c.name, "--agent", c.agent];
+      if (c.cron) f.push("--cron", c.cron, "--tz", c.tz || "UTC"); else f.push("--every", c.every);
+      f.push("--session", "isolated", "--light-context", "--timeout-seconds", String(c.timeoutSeconds));
+      if (isTarget(c.deliver)) {
+        const i = c.deliver.indexOf(":");
+        f.push("--announce", "--channel", c.deliver.slice(0, i), "--to", c.deliver.slice(i + 1), "--best-effort-deliver");
+        if (c.account) f.push("--account", c.account);
+      } else if (c.deliver !== true) f.push("--no-deliver");
+      if (Array.isArray(c.tools) && c.tools.length) f.push("--tools", c.tools.join(","));
+      if (c.model || defaultModel) f.push("--model", c.model || defaultModel);
+      f.push("--description", description(c), "--message", c.message);
+      return f;
+    }
+    const q = (t) => /\n/.test(t) ? "$'" + t.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\n/g, "\\n") + "'" : /^[A-Za-z0-9_./:@%+=-]+$/.test(t) ? t : "'" + t.replace(/'/g, "'\\''") + "'";
+
+    const jobs = listJobs();
+    const byKey = new Map(jobs.filter((j) => j.declarationKey).map((j) => [j.declarationKey, j]));
+    const plan = [];
+    // Missing `enabled` means on. OpenClaw's list hides disabled jobs unless `--all` (listJobs passes it).
+    const isEnabled = (j) => j.enabled !== false;
+    for (const c of declared) {
+      const have = byKey.get(c.declarationKey);
+      if (!have) plan.push({ why: `add ${c.declarationKey}`, argv: ["cron", "add", "--declaration-key", c.declarationKey, ...flags(c)] });
+      else {
+        const d = differs(desiredShape(c), currentShape(have));
+        if (d) plan.push({ why: `edit ${c.declarationKey} (${d})`, argv: ["cron", "edit", have.id, ...flags(c)] });
+        // After the edit: an edit leaves a disabled job disabled, so a declared job that is off gets its own enable.
+        if (!isEnabled(have)) plan.push({ why: `enable ${c.declarationKey}`, argv: ["cron", "enable", have.id] });
+      }
+    }
+    const declaredKeys = new Set(declared.map((c) => c.declarationKey));
+    if (defaultModel) {
+      for (const j of jobs) {
+        if (declaredKeys.has(j.declarationKey) || j.sessionTarget !== "isolated" || (j.payload && j.payload.model)) continue;
+        if (String(j.declarationKey || "").startsWith("skill-collection-review:")) continue;
+        plan.push({ why: `default model ${defaultModel} for ${j.name || j.id}`, argv: ["cron", "edit", j.id, "--model", defaultModel], soft: true });
+      }
+    }
+    if (prune) {
+      const keep = new Set(declared.map((c) => c.declarationKey));
+      for (const j of jobs) if (j.declarationKey && j.declarationKey.startsWith(prefix) && !keep.has(j.declarationKey)) plan.push({ why: `prune ${j.declarationKey}`, argv: ["cron", "remove", j.id] });
+    }
+    let failed = 0;
+    for (const step of plan) {
+      if (dryRun) { console.log([openclaw, ...step.argv].map(q).join(" ")); continue; }
+      try { execFileSync(openclaw, step.argv, { stdio: ["ignore", "inherit", "inherit"] }); console.log(`pack-crons: ${step.why}`); }
+      catch (e) { if (step.soft) { console.error(`pack-crons: skipped ${step.why}: ${e.message}`); continue; } failed += 1; console.error(`pack-crons: FAILED ${step.why}: ${e.message}`); }
+    }
+    const n = (verb) => plan.filter((s) => s.argv[1] === verb).length;
+    console.log(`pack-crons: ${declared.length} declared, ${n("add")} add, ${n("edit")} edit, ${n("enable")} enable, ${n("remove")} remove${dryRun ? " (dry-run)" : ""}${failed ? `, ${failed} failed` : ""}`);
+    process.exit(failed ? 1 : 0);
+  # Specialist-crons watcher (runtime specialists plan; U9 boot race). postStart runs the applier
+  # once, then starts this loop so a late sidecar write of overlay/specialist-crons.json (or a later
+  # edit/retirement) converges without an operator re-run. Bounded content hash; missing/invalid
+  # fail-closed (no apply); valid empty list is applied. Hash marked done only after a successful
+  # apply that still matches. PACK_CRONS_WATCH_INTERVAL default 30s (tests shrink it). Watch mirrors
+  # only new status/apply chunks (never replays the full log); authoritative log is rotated at 64KiB.
+  watch-specialist-crons.sh: |
+    #!/bin/sh
+    # Usage:
+    #   PACK_CRONS_EXTRA=... [PACK_CRONS_WATCH_APPLIED=...] /bin/sh watch-specialist-crons.sh
+    #   /bin/sh watch-specialist-crons.sh state   # print missing|invalid|<sha256>
+    # No set -e: a missing mirror sink (tests, non-pid1) must not kill the watch.
+    # Mirrors ONLY the line/chunk just produced (PACK_CRONS_MIRROR file, else /proc/1/fd/1 when
+    # present). Never cats the accumulated log. Bounds: extra file 1MiB; log rotate 64KiB;
+    # per-apply mirror chunk 8KiB.
+    log="${PACK_CRONS_LOG:-/tmp/pack-crons.log}"
+    extra="${PACK_CRONS_EXTRA:-}"
+    pack="${PACK_CRONS_PACK:-/axle/pack.yaml}"
+    settings="${PACK_CRONS_SETTINGS:-/axle/pack-crons/settings.json}"
+    apply="${PACK_CRONS_APPLY:-/axle/pack-crons/apply-crons.mjs}"
+    interval="${PACK_CRONS_WATCH_INTERVAL:-30}"
+    applied="${PACK_CRONS_WATCH_APPLIED-}"
+    mirror="${PACK_CRONS_MIRROR-}"
+    log_cap="${PACK_CRONS_LOG_CAP:-65536}"
+    mirror_cap="${PACK_CRONS_MIRROR_CAP:-8192}"
+    chunk="${PACK_CRONS_WATCH_CHUNK:-/tmp/pack-crons.watch.out}"
+    note=""
+
+    state_of() {
+      # missing | invalid | <sha256 hex>. One bounded read: parse and hash the same bytes.
+      if [ ! -e "$1" ]; then printf '%s\n' missing; return 0; fi
+      if [ ! -f "$1" ] || [ -L "$1" ]; then printf '%s\n' invalid; return 0; fi
+      node -e '
+    const fs = require("fs");
+    const crypto = require("crypto");
+    const path = process.argv[1];
+    const cap = 1024 * 1024;
+    let st;
+    try { st = fs.statSync(path); } catch { process.stdout.write("invalid\n"); process.exit(0); }
+    if (!st.isFile() || st.size > cap) { process.stdout.write("invalid\n"); process.exit(0); }
+    let buf;
+    try { buf = fs.readFileSync(path); } catch { process.stdout.write("invalid\n"); process.exit(0); }
+    if (buf.length > cap) { process.stdout.write("invalid\n"); process.exit(0); }
+    let raw;
+    try { raw = JSON.parse(buf.toString("utf8")); }
+    catch { process.stdout.write("invalid\n"); process.exit(0); }
+    const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.crons) ? raw.crons : null);
+    if (!Array.isArray(list)) { process.stdout.write("invalid\n"); process.exit(0); }
+    process.stdout.write(crypto.createHash("sha256").update(buf).digest("hex") + "\n");
+    ' "$1"
+    }
+
+    trim_log() {
+      # Keep the authoritative log from growing without bound under continuous failure.
+      [ -f "$log" ] || return 0
+      sz=$(wc -c <"$log" | tr -d ' ')
+      [ "$sz" -gt "$log_cap" ] || return 0
+      tail -c "$log_cap" "$log" >"$log.trim" 2>/dev/null && mv "$log.trim" "$log" || rm -f "$log.trim"
+    }
+
+    mirror_text() {
+      # Emit one new status line once. Never replay historical log contents.
+      if [ -n "$mirror" ]; then
+        printf '%s\n' "$1" >>"$mirror"
+        return 0
+      fi
+      if [ -e /proc/1/fd/1 ]; then
+        printf '%s\n' "$1" >/proc/1/fd/1 2>/dev/null || true
+      fi
+    }
+
+    mirror_chunk_file() {
+      # Bound a single apply invocation's mirrored output (no full-history cat).
+      # Watch stdout is /dev/null in postStart, so default sink is /proc/1/fd/1.
+      [ -f "$1" ] || return 0
+      node -e '
+    const fs = require("fs");
+    const cap = Number(process.argv[2]) || 8192;
+    const sink = process.argv[3] || "";
+    let buf = fs.readFileSync(process.argv[1]);
+    if (buf.length > cap) buf = buf.subarray(buf.length - cap);
+    if (sink) { fs.appendFileSync(sink, buf); process.exit(0); }
+    try {
+      const fd = fs.openSync("/proc/1/fd/1", "w");
+      fs.writeSync(fd, buf);
+      fs.closeSync(fd);
+    } catch (_) {}
+    ' "$1" "$mirror_cap" "$mirror" 2>/dev/null || true
+    }
+
+    emit() {
+      # One new status line to the log and (once) to the mirror sink.
+      printf '%s\n' "$1" >>"$log"
+      trim_log
+      mirror_text "$1"
+    }
+
+    run_apply() {
+      : >"$chunk"
+      node "$apply" --pack "$pack" --settings "$settings" --extra "$extra" >"$chunk" 2>&1
+      rc=$?
+      cat "$chunk" >>"$log" 2>/dev/null || true
+      trim_log
+      mirror_chunk_file "$chunk"
+      return "$rc"
+    }
+
+    if [ "${1:-}" = "state" ]; then
+      [ -n "$extra" ] || { echo "pack-crons: watch: PACK_CRONS_EXTRA is required" >&2; exit 2; }
+      state_of "$extra"
+      exit 0
+    fi
+
+    [ -n "$extra" ] || { echo "pack-crons: watch: PACK_CRONS_EXTRA is required" >&2; exit 2; }
+
+    while true; do
+      cur=$(state_of "$extra")
+      case "$cur" in
+        missing|invalid)
+          # Fail-closed: never apply (would look like empty extras and may prune). A seed of
+          # "missing" after a successful pack-only initial converge is the quiet steady state.
+          if [ "$cur" = "missing" ] && [ "$applied" = "missing" ]; then
+            note=""
+          elif [ "$note" != "$cur" ]; then
+            emit "pack-crons: watch: specialist-crons.json ${cur}; fail-closed (no apply until valid)"
+            note=$cur
+          fi
+          ;;
+        *)
+          note=""
+          if [ "$cur" != "$applied" ]; then
+            emit "pack-crons: watch: specialist-crons.json changed; converging"
+            before=$cur
+            if run_apply; then
+              after=$(state_of "$extra")
+              if [ "$after" = "$before" ]; then
+                applied=$before
+              fi
+            else
+              rc=$?
+              emit "pack-crons: watch: applier exited ${rc} (will retry; hash not marked done)"
+            fi
+          fi
+          ;;
+      esac
+      sleep "$interval"
+    done
+{{- end }}
+---
+# Directive channel (ADR-003 channel 2). The Control API patches the
+# axle.dev/directive annotation; the sidecar patches data with results. Both
+# are runtime state, so the Application must list this object under
+# ignoreDifferences (metadata.annotations, data) or selfHeal reverts it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Values.sidecar.directivesConfigMap }}
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: sidecar
+  annotations:
+    {{- include "axle-spoke.wave" "-3" | nindent 4 }}
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
+data: {}
+{{- if and .Values.sidecar.enabled (include "axle-spoke.sidecarIdentityMode" .) }}
+---
+# Credential configuration for the sidecar's tenant Google identity
+# (external_account): projected KSA token -> STS exchange -> tenant GSA. Pairs
+# with the projected token volume in the gateway Deployment; no key material.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sidecar-gcp-credential
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: sidecar
+  annotations:
+    {{- include "axle-spoke.wave" "-3" | nindent 4 }}
+data:
+  credential-configuration.json: |-
+    {{- $cred := dict
+        "type" "external_account"
+        "audience" (include "axle-spoke.sidecarStsAudience" .)
+        "subject_token_type" "urn:ietf:params:oauth:token-type:jwt"
+        "token_url" "https://sts.googleapis.com/v1/token"
+        "credential_source" (dict "file" "/var/run/secrets/axle/gcp/token" "format" (dict "type" "text")) }}
+    {{- if .Values.tenant.gsaEmail }}
+    {{- $_ := set $cred "service_account_impersonation_url" (printf "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/%s:generateAccessToken" .Values.tenant.gsaEmail) }}
+    {{- end }}
+    {{- $cred | toPrettyJson | nindent 4 }}
+{{- end }}

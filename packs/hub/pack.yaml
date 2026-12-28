@@ -1,0 +1,1079 @@
+# hub agent pack manifest (PRD 9.2, 11; schemas/pack.schema.json). Composes on spoke-base:
+# inherits its plugins and the comms/planning/review doctrine skills, none of its personas
+# (the hub team replaces the default assistant) and none of the spoke self-service skills.
+# Nothing here may name a tenant, a hostname, a cloud project, or a credential. The hub
+# agents act through the Control API (scoped tokens, tool control_api_request from the control-api
+# plugin below), coding runners (PRs) and read-only Kubernetes tools; no exec, no secrets. Deployed by
+# the axle-spoke chart in hub mode (Phase 6). 0.1.2: daily-digest skill, control-api plugin, MEMORY seeds
+# link the Fleet Operations Guide (ADR-006). 0.1.3: wiki-upkeep replaces daily-digest (the product wiki in the
+# docs repo, `{DOCS_REPO}`, is the daily output; guide section 13), MEMORY seeds name the wiki. 0.1.4: read-only
+# repository tools (repo_list/tree/read/search/pulls over GET /api/repos, scope repos:read) and the plan-document
+# skill (plans and PRDs as draft runner PRs with cited sources; ADR-006 Stage 1 planning from hub chat).
+# 0.1.5: planka tools for Carlos and Gabriela (hub project boards, card C10). 0.1.6: the inherit list follows
+# spoke-base 0.2.0 (agent-collab, cross-review, multi-agent-orchestration and project-planning retired for their
+# successors, #25) and declares the hub-wiki-upkeep cron (#26); the skill list changed under 0.1.5 without a bump.
+# 0.2.1: every hub persona holds the Planka read and write tools (planka/*): Sonya, Mateo, Diego and Miguel gain them,
+# and the write tier is allow for all of them (planka is the only write-tier MCP server a hub persona reaches; the
+# Control API stays bounded by controlApiScopes); planka_archive_board and planka_delete_card are denied by name.
+# Each persona also allows its own per-persona client planka-<id>/* (plan C13); planka/* stays until the hub enables it.
+# files[] regenerated for pack-authoring, spoke-onboarding and support-triage (changed in #51 without a hash refresh).
+# 0.2.2: spoke-base 0.3.4 (documents provider `repo`: the hub's project PRDs and plans are platform-repo files written as
+# runner PRs by prd-draft / implementation-plan, drafts until the card review approves, then marked ready and merged by
+# the platform reviewer as merge class a); no hub-own file changed.
+# 0.3.0 (gateway templates GT09, ADR-009, PRD F1/F3/F4/F6): the hub is rebuilt from this template. One fronted seat
+# (`main`); Sonya becomes backplane (HR01 O1) and no seat but `main` has a chat account (O4). Each seat gets its own
+# skills allowlist plus sharedSkills, and defaults/agents.local.json5 carries the OpenClaw policy (skills, tools,
+# subagents) that compose-config refreshes every boot under pack.refreshPersonaPolicy. MEMORY.md seeds shrink to
+# role, levers, doc map and links; the shared reference moved into the new skill `hub-operating-reference`. Every
+# seat fits the bootstrap budget (main 8K, others 16K), so the budget exemption is gone. The wiki-upkeep cron moves
+# from `main` to `engineering` (engineering gains digest:read). No sub-agent model is set here: the leaf model is a
+# fleet value (O3). TENANT_ROSTER is no longer used (live truth: GET /api/tenants).
+# 0.3.1: hub-diagnostic, the fixed hub-gateway run (Mateo). Spoke checks stay on openclaw-diagnostics.
+# 0.3.2: the same run also covers hub Applications, platform connections, LiteLLM, and the agent roster.
+# 0.3.3: hub-diagnostic discovers namespaces and Applications, then checks the hub or one spoke. No fixed inventory.
+# 0.3.4: the probe surface (plugins, channels, cron, roster) replaces the log scrape and agents_list.
+# 0.3.10: every hub persona states the fleet-topology Human Review card rule (C72). The runner
+# guard in the Control API is a separate change.
+# 0.3.11: module-deploy-commissioning and spoke-onboarding state the CRM Microsoft sign-in procedure (Twenty block
+# under the twenty entry, separate multi-tenant Entra app, two secrets).
+apiVersion: axle.dev/v1
+kind: AgentPack
+name: hub
+# 0.3.12: spoke-base 0.4.21, mattermost-comms 1.5.0 (the live hub ran 1.3.0 without the newRoot recipe).
+# 0.3.13: spoke-base 0.4.22 (outbound-identity-guard 0.1.1 reads the resolved runtime config).
+# 0.3.14 (LM05): the five kept hub pack-crons are declared here, so the applier owns them instead of the
+# gateway: fleet-health (hourly, Mateo, exception-only to #fleet-health), hub-diagnostic-nightly and
+# spoke-diagnostic (nightly, Mateo), cost-review (weekly, Mateo) and contract-weekly (weekly, main), all
+# #hub-ops. Agent turns on the budget lane with lightContext and a bounded timeout (cron-job-authoring).
+# The billing timers (prepaid, spend-friction) are parked on LM13 and are deliberately not declared.
+# 0.3.15: spoke-base 0.4.27 (mattermost-comms 1.6.0 team-qualified channel targets).
+# 0.3.16: hub-wiki-upkeep timeoutSeconds 900 -> 1800. Its good runs took 760-825s (about 55 merged PRs a day);
+#   six of the last nine timed out mid model call at 900s (2026-10-04..10-08).
+# 0.3.17: every hub persona also denies planka_delete_list / _label / _board / _project by name (mcp-planka 0.8.1,
+#), matching the existing planka_delete_card / planka_archive_board denies. Before this a persona could
+#   not delete a card but could delete a whole board once the governed gateway approval was granted.
+# 0.3.18 (rebase of #198): the daily wiki upkeep moves from engineering to mateo-reliability - the
+#   hub-wiki-upkeep cron agent, the wiki-upkeep skill in the seat lists, and the seat descriptions. No new
+#   token scope: the skill reads GET /api/digest under digest:read or telemetry:read, and Mateo already holds
+#   telemetry:read (the reviewer's digest:read point on #198, resolved).
+# 0.3.19: seat spend attribution plugin (spoke-base 0.4.32).
+# 0.3.20 (MS10.2, Casey 2026-10-13: no seat over 350 tools): main measured 388 tools because `planka*__*` matched
+#   all eight Planka clients (36 tools each). No seat allows the shared `planka__*` any more (each persona uses
+#   planka-<self>); main keeps planka-main__* whole plus the 22 everyday card tools on the other seat clients, which
+#   is all a spawned child inherits (OpenClaw 2026.9.5 overlap rule). Expected: main ~268, engineering ~135.
+# 0.3.23: lesson-distiller sends `draft: true` inside the runner `task` object. A top-level `draft` next to
+#   `repo` and `title` is ignored by the Control API, so the F5 dry run was opening ready-for-review PRs.
+# 0.3.24: each cron carries costEstimateUsdMonthly (cron-job-authoring light formula, 1.00 USD per
+#   million tokens). No schedule change. Hourly fleet-health is 17.28, under the 25 USD admin-OK line.
+# 0.3.25 (Casey 2026-10-19): spoke-acceptance-test, one hub-agent test turn on a spoke through POST /api/conversations
+#   with the evidence on the card (main, engineering, reviewer). plan-document 1.1.0 adds a Spoke check per
+#   work-breakdown row; github-agent-lifecycle 1.2.0 runs it after merge; engineering and reviewer SOULs: no Done
+#   without spoke-check evidence or a named human verifier.
+# 0.3.27: support-triage 1.1.0 runs a spoke request's payload.verify as a spoke conversation turn before closing it
+#   as fixed (asks the spoke for one when missing); spoke-acceptance-test 1.1.0 uses payload.verify as the brief.
+# 0.3.29 (axle plan unit A11, PRD D9): the hub runs on Mattermost or on Teams. channels.supported adds msteams and
+#   nothing is required; main loads msteams-comms next to mattermost-comms; hub-fleet-comms 1.1.0 names the hub chat
+#   targets (ops = HUB_CHAT_URL, on Teams the hub bot's ops channel with the **persona** (hub): relay prefix), and the
+#   cron reports go to the hub ops channel through it instead of a hard-coded #hub-ops. spoke-base 0.4.47
+#   (msteams-comms 1.5.0 hub note).
+# 0.3.41: hub chat status and thread hygiene (mattermost-comms 1.8.0, hub-fleet-comms 1.2.0,
+#   hub-delegation-router 1.1.0, Carlos and Elena). support-triage 1.2.0: payload.blocker is the
+#   report Sonya already verifies (payload.blocker.verify); cron bounds hub-support-triage to
+#   classify and route at most 8, no runner and no spoke verify inside the cron turn, an open
+#   request with no note after three hours is handed off before the turn ends. spoke-base 0.4.62
+#   (blocker-playbook).
+# 0.3.42: hub-ticket on every hub seat (spoke-base 0.4.63). support-triage 1.3.0 expects
+#   the spoke main agent as filer, pushes a near-duplicate back, and merges it onto the open ticket.
+# 0.3.46: support-triage 1.4.0 follows the platform skill hub-tickets: first response within an hour in hub hours, never approve support, hand off to the hub admin assistant with a Decision needed comment plus a @hub-admin-assistant line main posts; hub-support-triage runs hourly 05:20 to 19:20 America/Chicago.
+# 0.3.47: hub-escalation 1.0.0 on every seat (sharedSkills). Blocked, Human Review, merge-needed, red-check and failed-runner
+#   work is one @hub-admin-assistant post plus a ## ESCALATION card comment, then the human hub admin after 30 minutes in
+#   hub hours (or at once for cost, trade-off or core); dedupe per item and state, the loop guard, and the card leaves Blockers
+#   when it clears (Casey 2026-10-28). main's status shape points at it; hub-operating-reference 1.0.2.
+# 0.3.48: hub-operating-reference 1.0.3 points hub-agent seats at the shared platform skill project-sweep via docs_read / GET /api/docs; hub-admin role of that skill is not a hub-agent seat.
+# 0.3.49: support-triage 1.5.0 pickup order matches the live hub-support-triage job: untouched open
+#   (commentCount 0 and no decisionNote), then other open, then needs-human; never approve support.
+#   Schedule stays hourly 05:20 to 19:20 America/Chicago.
+# 0.3.50: hub-support-triage cron removed. Ticket create and spoke comments wake sonya-support (platform skill hub-support-triage). The weekday project-sweep is the safety net. The 900s cron timeout is not raised.
+# 0.3.57 (Casey 2026-11-02): support-triage 2.0.0 works a hub ticket end to end in the wake turn —
+#   assess, write the fix (dispatch a runner or edit), merge the pull request when it is merge class a
+#   (yellow) and checks are green, mark the request applied, ask the filing spoke agent to run a
+#   verification turn and post the result back, close. The push-back-to-spoke and hand-up-by-default
+#   triage desk is removed; `Decision needed:` hand-ups stay only for policy.escalation.ask_only_for
+#   items (cost, platform trade-offs, publish, secrets, IAM/tool grants, deletes), a class b or core
+#   merge goes through hub-escalation, and every open ticket ends its turn with an owner and a concrete
+#   next step. sonya-support SOUL/AGENTS/MEMORY follow; hub-operating-reference 1.0.4.
+# 0.3.63: nightly PR + hub ticket/requests sweep on main at 23:00 America/Chicago;
+# hub-owned gateway cron, with mandatory assistant escalation on every blocked action.
+# 0.3.66: main owns routine project/thread/PR/decision sweeps; assistant wakes only on blockers.
+# 0.3.70: fleet-health 1.1.0 membership check (roster retired record, migration records, read-only cluster check) before
+#   any RED or directive; hub-fleet-health cron text and mateo-reliability AGENTS follow (a migrated tenant is its new hub's).
+# 0.3.83: remove the five daily project crons; the hourly unblock-pass replaces them. Monday housekeeping stays.
+# 0.3.88: 15-minute project driver owns advancement; Monday/nightly jobs are hygiene only.
+# 0.3.87: a red pull request or a blocker mentions maintainers and @hub-admin-assistant
+#   (hub-operating-reference 1.1.0, hub-fleet-comms 1.3.0, github-agent-lifecycle 1.3.0,
+#   plan-document 1.2.0). Carlos and Elena say the color, not the class token.
+# 0.3.90: vendored Matt Pocock engineering skills pinned to mattpocock/skills
+#   e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1 (wayfinder, grill-with-docs, to-spec,
+#   to-tickets, triage, tdd, implement, pr, code-review), adapted so hub Planka is the tracker.
+# 0.3.95: platform-issue 1.0.0 on every seat (sharedSkills): file an Axle issue with control_api_request and the exact audit line.
+# 0.3.100: spoke-onboarding 1.1.0 provisions tenant--<slug>--LLM_PROXY_KEY via POST /api/tenants/<slug>/llm-key and clarifies OpenAI/xAI sign-ins are optional upgrades.
+# 0.3.101: platform-issue and main AGENTS.md clarify GitHub issues and issue comments are pre-approved and encouraged without asking permission.
+# 0.3.102: spoke-onboarding 1.2.0 executes the 6-stage Planka spoke-deployment board, verifies day-1 invariants, requires real non-bot test user @mention and DM evidence (with DM channels in post inventory), and forbids declaring ready on Argo health or CLI-only/--deliver checks alone.
+# 0.3.103: platform-issue 1.1.0 clarifies control_api_request is the hub agent route and to check local support evidence and source before requesting a transcript or diagnosing a missing admin MCP tool.
+# 0.3.104 (2026-12-26): compatibility.openclaw is >=2026.9.5 <2026.11.0, so the range contains the pinned
+#   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
+# 0.3.105 (2026-12-27): replace task sessions_spawn and bare-worker guidance with the card route
+#   (BRIEF, BUDGET runner: subagent + budget_usd, SCOPE agent: <seat>, control_api_request POST /api/runners;
+#   async ## REPORT comment); harness-review 1.1.0 reads gateways sequentially in-seat. Bakes spoke-base 0.4.118.
+version: 0.3.105
+description: >-
+  The Axle hub agent team, built from the gateway template (ADR-009): Carlos (chief of staff, the only
+  fronted seat), and six backplane seats: Sonya (service desk), Mateo (reliability), Diego (deployment),
+  Miguel (model ops), Gabriela (reviewer seat: review, audit and policy) and Elena (engineering), with the
+  doctrine they act on: request triage and delegated approvals, telemetry-driven reliability,
+  canary-first releases by PR, model and cost review, audit and policy PRs. Extends spoke-base.
+extends: spoke-base
+inherit:
+  # spoke-base 0.2.0 (plan C04): agent-collab, cross-review, multi-agent-orchestration and project-planning are
+  # retired; the hub inherits their successors (PRD v0.2 9.1) so the platform boards run on the same doctrine.
+  skills: [mattermost-comms, msteams-comms, memory-topology, work-topology, cron-job-authoring,
+           github-link-hygiene, mermaid, session-concurrency-guardrails,
+           board-conventions, project-intake, prd-draft, implementation-plan, cards-from-plan,
+           critical-review, card-execute, coder-dispatch, human-gate, project-close, workflow-board,
+           delegation-tiers, hub-ticket]
+  groups: none
+  plugins: all
+  # Reviewer seat PRD D3/D4/D7 (hub pack 0.2.0): the standard `engineering` and `reviewer` seats come from
+  # spoke-base; the hub merges Gabriela's charter over `reviewer` below. `governance` is retired.
+  personas: [engineering, reviewer]
+  overlayDefaults: [accounts.local.json5, bindings.local.json5, mcp.local.json5]
+  # The hub declares its own crons (below); the spoke-base wiki-upkeep (axle.spoke.wiki-upkeep, spoke-base 0.4.30) is a
+  # spoke job. The hub inherits neither the job nor the spoke wiki-upkeep skill, so no version bump or rebuild.
+  crons: none
+compatibility:
+  openclaw: ">=2026.9.5 <2026.11.0"
+  axleSpokeChart: ">=0.0.0-dev"
+  axleHubChart: ">=0.0.0-dev"
+  profiles: [standard]
+channels:
+  # A Mattermost hub or a Teams hub (one hub bot, PRD D9); the gateway's own channel values decide which.
+  supported: [mattermost, msteams]
+  required: []
+# The hub's tool surface: the Control API through the pack's control-api plugin (per-persona scoped
+# tokens from AXLE_CONTROL_API_TOKEN_<PERSONA>), GitHub through coding runners, Planka (shared and per-persona
+# clients) and serpapi search. 0.3.0 drops k8s-read: it was never deployed (Phase 6 decision: no kubectl on the hub).
+requiredMcpServers: [planka, serpapi]
+modelMatrix:
+  default: litellm/default
+  lanes:
+    budget: litellm/default
+    plan: litellm/default
+    review: litellm/gemini-2.5-pro
+plugins:
+  - id: control-api
+    path: plugins/control-api
+    purpose: control_api_request tool (GET/POST the Control API as the calling persona with its own token) and the read-only repository tools repo_list, repo_tree, repo_read, repo_search, repo_pulls over GET /api/repos (ADR-006, guide sections 4 and 5)
+skills:
+  - name: agent-security-hardening
+    owner: reviewer
+    description: Prompt-injection defence rules, multi-tenant boundary table, Axle audit posture and the owned static-checks catalogue.
+    verification: fixtures/agent-security-hardening.eval.yaml
+    origin: seed hub; KEEP (kubectl audit scripts replaced by the Axle posture table)
+  - name: agentops
+    owner: hub-admin
+    description: Portable AgentOps checklist; plan stamps, Done-gate ladder, residual classes.
+    verification: fixtures/agentops.eval.yaml
+    origin: seed shared; KEEP
+  - name: hub-delegation-router
+    owner: hub-admin
+    description: Symptom-to-owner matrix, handoff packet and red lines for routing hub work to specialists and runners. A request just learned about is a sessions_send in this turn.
+    verification: fixtures/hub-delegation-router.eval.yaml
+    origin: seed hub; KEEP (rewritten for the Axle specialist set)
+  - name: mcp-tool-description-testing
+    owner: hub-admin
+    description: Propose-only eval loop for MCP tool descriptions, run as a coding-runner job; regression-aware acceptance.
+    verification: fixtures/mcp-tool-description-testing.eval.yaml
+    origin: hub skills/auto; KEEP
+  - name: hub-escalation
+    owner: hub-admin
+    description: "Stuck hub work escalates directly to the human hub admin: move to Blockers, assign the human hub admin, write a keyed ## ESCALATION card comment, and post @<hub admin> Escalation: in the origin thread; never mention the hub admin assistant."
+    verification: fixtures/hub-escalation.eval.yaml
+    origin: "Hub Admin Assistant kit AP1 (PRD 6.1, A16): direct human @<hub admin> escalation"
+  - name: platform-issue
+    owner: hub-admin
+    description: File, find or update an Axle platform-repo GitHub issue with control_api_request (POST /api/repos/axle/issues; no issue tool, no gh, no token). Only for a maintainer change after a duplicate search; exact audit line "Hub agent (<agent id>) for <person>" ending at the name; labels bug/docs/enhancement/question; public-safe body; coordination comment on own issues; every refusal mapped.
+    verification: fixtures/platform-issue.eval.yaml
+    origin: "Casey 2026-12-09: a customer hub agent could not file an Axle issue (tool and audit line unknown); NEW"
+  - name: support-triage
+    owner: sonya-support
+    description: >-
+      Work one hub ticket end to end per Sonya wake (create, spoke comment or main
+      dispatch): classify, assess, write the fix via runner or edit, merge class a
+      (yellow) on green checks, mark applied, get filing-spoke verification
+      posted, then close. Follow hub-tickets and hub-support-triage; never approve
+      support. Take untouched open first in batches, merge near-duplicates, and
+      treat payload.blocker as the report from spoke main. Decision needed only
+      for policy.escalation.ask_only_for items. Excludes hourly queue drains and
+      Reliability incidents.
+    verification: fixtures/support-triage.eval.yaml
+    origin: seed hub; REWRITE (absorbs skill-feedback-triage); 2.0.0 one path in one turn (Casey 2026-11-02)
+  - name: lesson-distiller
+    owner: engineering
+    description: Weekly dry run over the Control API lessons queue; cluster by dedupeKey, one draft runner PR per eligible cluster, lessons decided proposed, cap 5 per run.
+    verification: fixtures/lesson-distiller.eval.yaml
+    origin: "fleet self-improvement F5; NEW"
+  - name: support-sso-password-reset
+    owner: sonya-support
+    description: Identity-tier SSO password reset prepared by Support, approved by a human, applied by the Control API, delivered out of band.
+    verification: fixtures/support-sso-password-reset.eval.yaml
+    origin: hub skills/auto; REWRITE
+  - name: hub-fleet-comms
+    owner: hub-admin
+    description: Hub to spoke communication planes; directives, request decisions, chat notices; never spoke to spoke. Hub chat targets on Mattermost or Teams (ops = HUB_CHAT_URL). Status says what is live, what is running in America/Chicago, and who acts next. A red pull request or a blocker mentions maintainers (@<hub admin>), never the hub admin assistant.
+    verification: fixtures/hub-fleet-comms.eval.yaml
+    origin: seed hub; REWRITE
+  - name: fleet-health
+    owner: mateo-reliability
+    description: Telemetry-driven fleet health; signals, classification, heal ladder within directives, nightly rollup.
+    verification: fixtures/fleet-health.eval.yaml
+    origin: seed shared+hub; REWRITE
+  - name: k8s-fault-tree
+    owner: mateo-reliability
+    description: Read-only diagnostic trees for unhealthy spoke and module workloads; every leaf is a directive, a PR or a human.
+    verification: fixtures/k8s-fault-tree.eval.yaml
+    origin: seed hub; REWRITE
+  - name: openclaw-diagnostics
+    owner: mateo-reliability
+    description: Gateway health checklist read from the diagnostic directive, telemetry and read-only logs.
+    verification: fixtures/openclaw-diagnostics.eval.yaml
+    origin: seed shared; REWRITE
+  - name: hub-diagnostic
+    owner: mateo-reliability
+    description: Diagnostic for the hub or one spoke. Discover namespaces and Applications, then check what is in scope. Same rules on every deployment.
+    verification: fixtures/hub-diagnostic.eval.yaml
+    origin: legacy openclaw-diagnostics customized for the hub (ADR-009)
+  - name: incident-commander
+    owner: mateo-reliability
+    description: Severity workflow for platform incidents with the Control API record as the system of record; security stops freeze, not heal.
+    verification: fixtures/incident-commander.eval.yaml
+    origin: seed spoke; REWRITE
+  - name: spoke-onboarding
+    owner: diego-deployment
+    description: End-to-end new spoke onboarding across the 6-stage Planka spoke-deployment board (Terraform-first infra, fleet PR, day-1 invariants, non-bot test user @mention and DM acceptance, M10 commissioning record); never ready on Argo health or CLI-only checks alone.
+    verification: fixtures/spoke-onboarding.eval.yaml
+    origin: hub spoke-deploy-lifecycle; REWRITE; 1.2.0 end-to-end human-path DoD
+  - name: openclaw-gateway-update
+    owner: diego-deployment
+    description: Canary-first pin bumps for images, packs, charts and modules by PR; rollback is a revert.
+    verification: fixtures/openclaw-gateway-update.eval.yaml
+    origin: seed hub; REWRITE
+  - name: module-deploy-commissioning
+    owner: diego-deployment
+    description: Module commissioning gates G1 to G6 with the Control API record; upgrades follow the data contract.
+    verification: fixtures/module-deploy-commissioning.eval.yaml
+    origin: seed hub; REWRITE
+  - name: seat-activation
+    owner: diego-deployment
+    description: Carry out an approved seat-activation request; pack PR, build and pin, restart between turns, verify, applied with both PR links.
+    verification: fixtures/seat-activation.eval.yaml
+    origin: new in 0.3.6 (gateway templates GT17)
+  - name: spoke-hibernation
+    owner: diego-deployment
+    description: Park and wake a spoke by fleet PR with tenant consent; modules disabled and retained per contract.
+    verification: fixtures/spoke-hibernation.eval.yaml
+    origin: hub skills/auto; REWRITE
+  - name: model-perf-audit
+    owner: miguel-model-ops
+    description: Weekly model performance and cost audit from LiteLLM telemetry; packets with HOLD default; policy PRs.
+    verification: fixtures/model-perf-audit.eval.yaml
+    origin: seed hub; REWRITE
+  - name: cost-review
+    owner: miguel-model-ops
+    description: Weekly cost review on the cost module; LLM spend, waste candidates, security-relevant anomalies; fleet PRs for configuration levers.
+    verification: fixtures/cost-review.eval.yaml
+    origin: hub bq-billing-cost-attribution + cloud-waste-scan + gcp-cost-security; REWRITE (merged)
+  - name: pack-authoring
+    owner: hub-admin
+    description: How skills, personas and plugins ship; packs PR with fixture, CI, signed Cloud Build release, canary-first pin.
+    verification: fixtures/pack-authoring.eval.yaml
+    origin: seed hub create-global-skill; REWRITE
+  - name: github-agent-lifecycle
+    owner: hub-admin
+    description: Ticket-to-PR loop through coding runners with a GitHub App token; review by a different model or a human; never merge. A red pull request is marked ready, then handed to main for human @<hub admin> escalation.
+    verification: fixtures/github-agent-lifecycle.eval.yaml
+    origin: seed hub github-agent-lifecycle + github-write; REWRITE (merged)
+  - name: hub-docs-authoring
+    owner: hub-admin
+    description: Platform documentation changes as coding-runner PRs with the docs conventions.
+    verification: fixtures/hub-docs-authoring.eval.yaml
+    origin: seed hub gcp-docs; REWRITE
+  - name: wiki-upkeep
+    owner: hub-admin
+    description: Daily product-wiki upkeep from the digest (GET /api/digest) and the current pages (GET /api/docs/list, GET /api/docs); functional changes become one runner PR of rewritten wiki pages (write ops on wiki/**) for governance review and the Control API's auto-merge.
+    verification: fixtures/wiki-upkeep.eval.yaml
+    origin: replaces daily-digest (0.1.2); ADR-006 amended 2026-09-21
+  - name: plan-document
+    owner: hub-admin
+    description: Research a change with the repository tools, memory and the wiki, write a plan or PRD from docs/templates (P0 research, work breakdown, dev and run cost estimate), and open it as a draft runner PR against the platform repo with per-section sources; a human marks it ready and merges.
+    verification: fixtures/plan-document.eval.yaml
+    origin: new in 0.1.4 (Stage-1 planning work from hub chat; Casey, 2026-09-21)
+  - name: hub-operating-reference
+    owner: hub-admin
+    description: Shared reference for every hub seat; planes, Control API conventions, runner PRs, repository and docs map, memory planes, models, team. Red and blocked work mentions maintainers (@<hub admin>), never the hub admin assistant; chat says red, yellow, or green.
+    verification: fixtures/hub-operating-reference.eval.yaml
+    origin: new in 0.3.0 (the shared half of the 0.2.x MEMORY.md seeds, gateway templates GT09)
+  - name: harness-review
+    owner: miguel-model-ops
+    description: Nightly read-only harness review of every gateway; one review card with trims and retirements as suggestions.
+    verification: fixtures/harness-review.eval.yaml
+    origin: new in 0.3.8 (gateway templates GT19, PRD F12)
+  - name: spoke-acceptance-test
+    owner: hub-admin
+    description: One test turn on a spoke persona through the Control API conversation path after a change lands; pass or fail from the reply and the spoke audit; canary first, read-only on customer spokes; evidence on the card or a named human verifier.
+    verification: fixtures/spoke-acceptance-test.eval.yaml
+    origin: new in 0.3.25 (Casey 2026-10-19)
+  - name: specialist-verification
+    owner: hub-admin
+    description: Verify a runtime specialist seat from the hub through the spoke's main agent using one delegate_to_specialist turn and audit-backed evidence (router audit ok, real tool calls in governed gateway audit, zero calls is fail, denied tools absent, non-owner write refused 403 persona_server_denied); per-template step lists for outlook, gmail, website, accounting and sales.
+    verification: skills/specialist-verification/check.sh
+    origin: "hub-agent runbook for runtime specialist verification (companion to spoke-acceptance-test)"
+  - name: wayfinder
+    owner: engineering
+    description: >-
+      Chart a large effort as decision cards on hub Planka and resolve one decision per session
+      until the route is clear. Use when the destination is still foggy. Do not use it to implement
+      the destination or to file work on any tracker but hub Planka.
+    verification: skills/wayfinder/check.sh
+    requires:
+      mcpServers: [planka]
+    origin: "vendored from mattpocock/skills@e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1; hub Planka tracker"
+  - name: grill-with-docs
+    owner: engineering
+    description: >-
+      Interview a plan or design one question at a time and write the decisions into the repo's
+      glossary or ADRs. Use when a design is still vague. Do not use it to implement the design
+      or to download skills.
+    verification: skills/grill-with-docs/check.sh
+    origin: "vendored from mattpocock/skills@e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1; hub Planka tracker"
+  - name: to-spec
+    owner: engineering
+    description: >-
+      Turn the current conversation into a spec and publish it as a hub Planka card on the Ready
+      list. Use when the discussion is already enough to synthesize. Do not interview from scratch
+      and do not file the spec on any tracker but hub Planka.
+    verification: skills/to-spec/check.sh
+    requires:
+      mcpServers: [planka]
+    origin: "vendored from mattpocock/skills@e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1; hub Planka tracker"
+  - name: to-tickets
+    owner: engineering
+    description: >-
+      Break a plan or spec into tracer-bullet hub Planka cards in the runner-ready brief, one slice
+      per card, with blockers in STATE.depends_on and a Blocked by line. Use after the slice list
+      is approved. Do not write a combined card or file work on any other tracker.
+    verification: skills/to-tickets/check.sh
+    requires:
+      mcpServers: [planka]
+    origin: "vendored from mattpocock/skills@e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1; hub Planka tracker"
+  - name: triage
+    owner: engineering
+    description: >-
+      Move hub Planka cards through triage roles onto the Ready, Human Review, In Progress, and
+      Done lists, and write an agent brief when a card is ready for an agent. Use when a maintainer
+      asks what needs attention or names a card. Do not use any tracker but hub Planka.
+    verification: skills/triage/check.sh
+    requires:
+      mcpServers: [planka]
+    origin: "vendored from mattpocock/skills@e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1; hub Planka tracker"
+  - name: tdd
+    owner: engineering
+    description: >-
+      Red-green test-driven development at pre-agreed public seams. Use when building a feature or
+      fixing a bug test-first. Do not write implementation-coupled tests or download skills.
+    verification: skills/tdd/check.sh
+    origin: "vendored from mattpocock/skills@e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1; hub Planka tracker"
+  - name: implement
+    owner: engineering
+    description: >-
+      Implement a hub Planka card or spec with the tdd skill, then review with the code-review skill.
+      Use when the user names a card or spec to build. Do not file work on any tracker but hub Planka
+      and do not download skills.
+    verification: skills/implement/check.sh
+    requires:
+      mcpServers: [planka]
+    origin: "vendored from mattpocock/skills@e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1; hub Planka tracker"
+  - name: pr
+    owner: engineering
+    description: >-
+      Write a pull request body with a summary diagram, evidence, and merge danger. Use when opening
+      or updating a pull request. Do not install another skill to get this template; it is already
+      in this pack.
+    verification: skills/pr/check.sh
+    origin: "vendored from mattpocock/skills@e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1; hub Planka tracker"
+  - name: code-review
+    owner: engineering
+    description: >-
+      Review a diff on two axes, standards and the originating hub Planka card or spec. Use when the
+      user asks to review a branch or pull request. Do not merge, and do not use any tracker but
+      hub Planka.
+    verification: skills/code-review/check.sh
+    requires:
+      mcpServers: [planka]
+    origin: "vendored from mattpocock/skills@e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1; hub Planka tracker"
+# Loaded by every seat on top of its own personas[].skills (gateway templates PRD F3).
+sharedSkills: [hub-operating-reference, delegation-tiers, board-conventions, memory-topology, session-concurrency-guardrails, github-link-hygiene, hub-ticket, hub-escalation, platform-issue]
+personas:
+  - id: main
+    name: Carlos — Chief of Staff
+    description: Accountable chief of staff of the hub team; human front door (Path A); delegates code to the engineering seat and verification to the reviewer seat; delegated approvals within fleet delegation bounds; never reviews his own team's work.
+    role: admin
+    surface: fronted
+    skills: [hub-delegation-router, agentops, agent-security-hardening, hub-fleet-comms, mattermost-comms, msteams-comms, plan-document, project-intake, prd-draft, implementation-plan, cards-from-plan, human-gate, project-close, workflow-board, cron-job-authoring, spoke-acceptance-test, specialist-verification, wayfinder, grill-with-docs, to-spec, to-tickets, triage]
+    templates:
+      soul: defaults/personas/main/SOUL.md
+      agents: defaults/personas/main/AGENTS.md
+      identity: defaults/personas/main/IDENTITY.md
+      memory: defaults/personas/main/MEMORY.md
+    placeholders: [HUB_OPERATOR, AXLE_PROJECT, AXLE_CLUSTER, AXLE_REGION, HUB_CHAT_URL, AXLE_REPO, FLEET_REPO, PACKS_REPO, DOCS_REPO]
+    model:
+      primary: litellm/default
+      lanes: { plan: litellm/default, review: litellm/default }
+    tools:
+      allow: [sessions_send, sessions_spawn, sessions_list, message, memory, web_fetch, cron, control-api/*, planka/*, planka-main/*, serpapi/*]
+      deny: [exec, process, browser, gateway, planka_archive_board, planka_delete_card]
+      byTier: { read: allow, write: allow, destructive: deny, financial: deny, identity: ask, exec: deny }
+    controlApiScopes: [telemetry:read, tenants:read, requests:read, requests:approve, requests:create, directives:restart, directives:diagnostic, runners:create, audit:read, fleet:read, cost:read, policy:propose, repos:read]
+    delegation:
+      mayApprove: [budget, persona, module-optin, seat-activation]
+      spawnTargets: [sonya-support, mateo-reliability, diego-deployment, miguel-model-ops, engineering, reviewer]
+  - id: sonya-support
+    name: Sonya — Support
+    description: Service desk (backplane, no chat account); drains the request queue, known fixes, delegated approvals, identity-tier runbooks.
+    role: specialist
+    surface: backplane
+    skills: [support-triage, support-sso-password-reset, hub-fleet-comms, agent-security-hardening, card-execute]
+    templates:
+      soul: defaults/personas/sonya-support/SOUL.md
+      agents: defaults/personas/sonya-support/AGENTS.md
+      identity: defaults/personas/sonya-support/IDENTITY.md
+      memory: defaults/personas/sonya-support/MEMORY.md
+    placeholders: [HUB_OPERATOR, AXLE_PROJECT, AXLE_CLUSTER, AXLE_REGION, HUB_CHAT_URL, AXLE_REPO, FLEET_REPO, PACKS_REPO, DOCS_REPO]
+    model: { primary: litellm/default }
+    tools:
+      allow: [sessions_send, sessions_spawn, sessions_list, memory, cron, control-api/*, planka/*, planka-sonya-support/*]
+      deny: [exec, process, browser, gateway, message, planka_archive_board, planka_delete_card]
+      byTier: { read: allow, write: allow, destructive: deny, financial: deny, identity: ask, exec: deny }
+    controlApiScopes: [telemetry:read, tenants:read, requests:read, requests:approve, requests:create, directives:diagnostic, runners:create, repos:read]
+    delegation:
+      accountable: main
+      mayApprove: [budget, persona, module-optin, seat-activation]
+  - id: mateo-reliability
+    name: Mateo — Reliability
+    description: SRE/NOC backplane; telemetry-driven detection, directives within rate limits, incidents, the daily product-wiki upkeep.
+    role: specialist
+    surface: backplane
+    skills: [fleet-health, k8s-fault-tree, openclaw-diagnostics, hub-diagnostic, incident-commander, agentops, hub-fleet-comms, card-execute, cron-job-authoring, wiki-upkeep]
+    templates:
+      soul: defaults/personas/mateo-reliability/SOUL.md
+      agents: defaults/personas/mateo-reliability/AGENTS.md
+      identity: defaults/personas/mateo-reliability/IDENTITY.md
+      memory: defaults/personas/mateo-reliability/MEMORY.md
+    placeholders: [HUB_OPERATOR, AXLE_PROJECT, AXLE_CLUSTER, AXLE_REGION, HUB_CHAT_URL, AXLE_REPO, FLEET_REPO, PACKS_REPO, DOCS_REPO]
+    model: { primary: litellm/default }
+    tools:
+      allow: [sessions_send, sessions_spawn, sessions_list, memory, cron, control-api/*, planka/*, planka-mateo-reliability/*]
+      deny: [exec, process, browser, gateway, message, planka_archive_board, planka_delete_card]
+      byTier: { read: allow, write: allow, destructive: deny, financial: deny, identity: deny, exec: deny }
+    controlApiScopes: [telemetry:read, tenants:read, requests:read, requests:create, directives:restart, directives:diagnostic, runners:create, fleet:read, repos:read]
+    delegation: { accountable: main }
+  - id: diego-deployment
+    name: Diego — Deployment
+    description: Spoke factory and release executor backplane; onboarding, canary-first pins, module commissioning, hibernation by PR.
+    role: specialist
+    surface: backplane
+    skills: [spoke-onboarding, openclaw-gateway-update, module-deploy-commissioning, spoke-hibernation, pack-authoring, github-agent-lifecycle, card-execute, seat-activation]
+    templates:
+      soul: defaults/personas/diego-deployment/SOUL.md
+      agents: defaults/personas/diego-deployment/AGENTS.md
+      identity: defaults/personas/diego-deployment/IDENTITY.md
+      memory: defaults/personas/diego-deployment/MEMORY.md
+    placeholders: [HUB_OPERATOR, AXLE_PROJECT, AXLE_CLUSTER, AXLE_REGION, HUB_CHAT_URL, AXLE_REPO, FLEET_REPO, PACKS_REPO, DOCS_REPO]
+    model: { primary: litellm/default }
+    tools:
+      allow: [sessions_send, sessions_spawn, sessions_list, memory, cron, control-api/*, planka/*, planka-diego-deployment/*]
+      deny: [exec, process, browser, gateway, message, planka_archive_board, planka_delete_card]
+      byTier: { read: allow, write: allow, destructive: deny, financial: deny, identity: deny, exec: deny }
+    controlApiScopes: [tenants:read, requests:read, requests:create, runners:create, fleet:read, directives:diagnostic, repos:read]
+    delegation: { accountable: main }
+  - id: miguel-model-ops
+    name: Miguel — Model Ops
+    description: Model platform backplane; performance and cost audits, allowlist and budget policy PRs.
+    role: specialist
+    surface: backplane
+    skills: [model-perf-audit, cost-review, mcp-tool-description-testing, agentops, cron-job-authoring, card-execute, harness-review]
+    templates:
+      soul: defaults/personas/miguel-model-ops/SOUL.md
+      agents: defaults/personas/miguel-model-ops/AGENTS.md
+      identity: defaults/personas/miguel-model-ops/IDENTITY.md
+      memory: defaults/personas/miguel-model-ops/MEMORY.md
+    placeholders: [HUB_OPERATOR, AXLE_PROJECT, AXLE_CLUSTER, AXLE_REGION, HUB_CHAT_URL, AXLE_REPO, FLEET_REPO, PACKS_REPO, DOCS_REPO]
+    model: { primary: litellm/default }
+    tools:
+      allow: [sessions_send, sessions_spawn, sessions_list, memory, cron, control-api/*, planka/*, planka-miguel-model-ops/*, serpapi/*]
+      deny: [exec, process, browser, gateway, message, planka_archive_board, planka_delete_card]
+      byTier: { read: allow, write: allow, destructive: deny, financial: deny, identity: deny, exec: deny }
+    controlApiScopes: [telemetry:read, tenants:read, cost:read, policy:propose, runners:create, requests:create, repos:read]
+    delegation: { accountable: main }
+  # Hub overrides of the two inherited seats (compose merges key by key over the spoke-base persona).
+  - id: engineering
+    name: Elena — Engineering
+    description: Hub engineering seat (backplane); owns the ticket-to-PR loop for code and config changes in the platform, packs and hub charts through coding runners; reads repositories; never reviews its own work, never merges.
+    role: specialist
+    surface: backplane
+    skills: [coder-dispatch, card-execute, github-agent-lifecycle, pack-authoring, hub-docs-authoring, plan-document, cron-job-authoring, mermaid, lesson-distiller, spoke-acceptance-test, specialist-verification, wayfinder, grill-with-docs, to-spec, to-tickets, triage, tdd, implement, pr, code-review]
+    templates:
+      soul: defaults/personas/engineering/SOUL.md
+      agents: defaults/personas/engineering/AGENTS.md
+      identity: defaults/personas/engineering/IDENTITY.md
+      memory: defaults/personas/engineering/MEMORY.md
+    placeholders: [HUB_OPERATOR, AXLE_PROJECT, AXLE_CLUSTER, AXLE_REGION, HUB_CHAT_URL, AXLE_REPO, FLEET_REPO, PACKS_REPO, DOCS_REPO]
+    model:
+      primary: litellm/default
+      lanes: { plan: litellm/default }
+    tools:
+      allow: [sessions_send, sessions_spawn, sessions_list, memory, cron, control-api/*, planka/*, planka-engineering/*, serpapi/*]
+      deny: [exec, process, browser, gateway, message, planka_archive_board, planka_delete_card]
+      byTier: { read: allow, write: allow, destructive: deny, financial: deny, identity: deny, exec: deny }
+    controlApiScopes: [tenants:read, requests:read, requests:create, runners:create, runners:read, fleet:read, repos:read, digest:read]
+    delegation: { accountable: main }
+  - id: reviewer
+    name: Gabriela — Reviewer
+    description: Hub reviewer seat (backplane) on the review model lane; reviews runner PRs, plans and PRDs with critical-review; audit stream review, posture reports and tightening policy PRs (PRD 9.2 Governance folded in); never implements, never merges, never approves tenant requests.
+    role: reviewer
+    surface: backplane
+    skills: [critical-review, agent-security-hardening, card-execute, spoke-acceptance-test, specialist-verification, code-review]
+    templates:
+      soul: defaults/personas/reviewer/SOUL.md
+      agents: defaults/personas/reviewer/AGENTS.md
+      identity: defaults/personas/reviewer/IDENTITY.md
+      memory: defaults/personas/reviewer/MEMORY.md
+    placeholders: [HUB_OPERATOR, AXLE_PROJECT, AXLE_CLUSTER, AXLE_REGION, HUB_CHAT_URL, AXLE_REPO, FLEET_REPO, PACKS_REPO, DOCS_REPO]
+    model: { primary: litellm/gemini-2.5-pro }
+    tools:
+      allow: [sessions_send, sessions_list, memory, cron, control-api/*, planka/*, planka-reviewer/*]
+      deny: [exec, process, browser, gateway, message, sessions_spawn, planka_archive_board, planka_delete_card]
+      byTier: { read: allow, write: allow, destructive: deny, financial: deny, identity: deny, exec: deny }
+    controlApiScopes: [reviews:post, audit:read, policy:propose, cost:read, fleet:read, requests:read, requests:create, runners:create, runners:read, repos:read]
+    delegation: { accountable: main }
+overlayDefaults:
+  - defaults/agents.local.json5
+policy:
+  riskTiers: { read: allow, write: ask, destructive: deny, financial: deny, identity: ask, exec: deny }
+  adminPolicies:
+    - type: approve_gate
+      tools: [control-api/approve_request, control-api/issue_directive]
+    - type: tool_cap
+      max_calls: 300
+# Pack-declared gateway automations (plan C06; Fleet Operations Guide section 13). The chart's pack-crons
+# applier converges the hub gateway's job set to this list by declarationKey at every boot: a job below
+# replaces its hand-created namesake (same key, so it is edited in place, never duplicated) and anything
+# not listed here is pruned. Every entry is an agent turn on the budget lane with lightContext, an
+# isolated session and a bounded timeout (cron-job-authoring); each one names the skill it runs.
+crons:
+  # Continuous advancement belongs to the Control API project-driver routine.
+  # Monday housekeeping and nightly PR cleanup below are hygiene only.
+  - name: hub-weekly-housekeeping
+    declarationKey: axle.hub.weekly-housekeeping
+    agent: main
+    cron: "0 5 * * 1"
+    tz: America/Chicago
+    session: isolated
+    lightContext: true
+    timeoutSeconds: 900
+    model: litellm/default
+    necessity: ops
+    costEstimateUsdMonthly: 0.1
+    description: "Monday project housekeeping proposals only; no live-card bumps. Replaces five daily project jobs after earlier soak gates."
+    message: >-
+      Read the shared platform project-sweep skill through GET /api/docs,
+      docs/skills/shared/project-sweep/SKILL.md, and current operator policy.
+      This Monday run proposes only; it does not execute archive, ticket-close,
+      PR-close or merge batches. Read PR overview, all open/needs-human tickets
+      (split on limit), board archive candidates and stale project threads.
+      Do not bump live cards without a concrete PR, ticket or archive reason.
+      Reuse origin threads; no digest root. Read card comments and active Mac
+      jobs first; never duplicate work. Retry Planka 429 with bounded backoff.
+      Each batch must name its executor: owning persona handles suggest: merge
+      only through the returned mergePath; reviewer handles request-review;
+      assistant in session handles evidence-only ticket closes, close notices,
+      and eligible epic_done/all_cards_done archives; Casey approves idle and
+      superseded archives, PR closes, and restricted decisions before execution.
+      Cap 10 proposals and 15 thread replies, stop at 900 seconds and record
+      overflow on the standing sweep card for the next run. Dedupe by item/state
+      and existing proposal key; no second open proposal per card. Reply in the
+      same thread and record exact scope, evidence, next actor and source on the
+      card. Persist every open proposal in the MONDAY PROPOSALS index on the standing
+      sweep card before announcing it. Each row saves key, card id/link, origin
+      root, exact scope, named executor, created time, last-raised time, lifecycle
+      status, initial comment id and job/event id if dispatched. Resolve the saved
+      standing-card id; if absent or ambiguous, stop and report. Reconcile partial
+      writes by key on restart; never repeat an initial proposal comment. The
+      hourly unblock-pass reads this index even for cards outside gate lists,
+      copies explicit Casey approval/rejection verbatim onto each proposal card
+      as DECIDED with author, timestamp and source link, re-raises after two
+      business days at most once per business day in the same thread, and starts
+      approved batches via their named executor after event/job and authority
+      checks. Persist dispatch intent and job id, reconcile uncertain launches,
+      never dispatch twice. Retain dispatched rows until report/failure then mark
+      terminal. Rejection is terminal. Index failure stops dependent actions.
+      Monday itself never starts a batch. Keep initial proposal comments unique;
+      DECIDED copies and UNBLOCKED are quiet after an earlier change.
+      No assistant mentions: stuck work moves to Blockers (leave existing Human
+      Review there) with a keyed ESCALATION packet, origin, attempted action,
+      evidence and exact ask. The independent hourly pass answers within one hour, 24/7;
+      red urgency and Casey-only decisions go directly to Casey in the origin
+      thread. Check tenant membership before RED. Use headed non-report card
+      bookkeeping; the pass skips pending/claimed events. Never launch Mac work
+      from this proposal-only job. No release, pin, deletes, secrets or publishing.
+  - name: hub-harness-review
+    declarationKey: axle.hub.harness-review
+    agent: main
+    cron: 30 6 * * *
+    tz: UTC
+    session: isolated
+    lightContext: true
+    timeoutSeconds: 900
+    necessity: ops
+    costEstimateUsdMonthly: 0.72
+    description: Nightly read-only harness review (skill harness-review, gateway templates PRD F12); one card on the Harness review board.
+    message: |-
+      Run the harness-review skill for the last 24 hours (idle check over 7 days): read each gateway sequentially in-seat, then one card 'Harness review <UTC date>' on the Harness review board in Hub operations. Suggestions only; no PRs, requests, directives or chat.
+      BLOCKER-ONLY ESCALATION (AP1 human escalation; never mention the hub admin assistant):
+      Main runs the sweep itself; load any named skill via GET /api/docs if needed.
+      For a blocked project, policy refusal, missing permission, failed run with no
+      path forward, or a decision main cannot make: reuse/create its card, move it to
+      Blockers (leave Human Review there), assign the human hub admin, and record
+      ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
+      action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
+      card link and exact blocker. Never mention the hub admin assistant.
+      For linked ask_only_for requests also post a "Decision needed:" request comment
+      with that packet. Dedupe unchanged delivered blockers; re-ping at most once per
+      working day. If loop-guarded, retain the card packet and await a human post.
+      Site publishing stays human-only: never approve a production site publish,
+      never indirectly publish. Never print or handle secret values.
+  - name: hub-wiki-upkeep
+    declarationKey: axle.hub.wiki-upkeep
+    agent: main
+    cron: "0 13 * * *"
+    tz: UTC
+    session: isolated
+    lightContext: true
+    timeoutSeconds: 1800
+    necessity: ops
+    costEstimateUsdMonthly: 0.72
+    description: Daily product-wiki upkeep from the digest (skill wiki-upkeep, guide section 13), on main since hub pack 0.3.66; one runner PR of rewritten pages.
+    message: >-
+      Run the wiki-upkeep skill for the last 24 hours: read GET /api/digest, read the affected wiki pages,
+      rewrite them fully in the style guide and brief exactly one runner PR against the docs repo with
+      review true; when practiceChanges is non-empty brief the second runner against the Fleet Operations
+      Guide. Record the window, pages, runner and review ids in today's memory file.
+      BLOCKER-ONLY ESCALATION (AP1 human escalation; never mention the hub admin assistant):
+      Main runs the sweep itself; load any named skill via GET /api/docs if needed.
+      For a blocked project, policy refusal, missing permission, failed run with no
+      path forward, or a decision main cannot make: reuse/create its card, move it to
+      Blockers (leave Human Review there), assign the human hub admin, and record
+      ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
+      action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
+      card link and exact blocker. Never mention the hub admin assistant.
+      For linked ask_only_for requests also post a "Decision needed:" request comment
+      with that packet. Dedupe unchanged delivered blockers; re-ping at most once per
+      working day. If loop-guarded, retain the card packet and await a human post.
+      Site publishing stays human-only: never approve a production site publish,
+      never indirectly publish. Never print or handle secret values.
+  - name: hub-fleet-health
+    declarationKey: axle.hub.fleet-health
+    agent: main
+    cron: "7 * * * *"
+    tz: UTC
+    session: isolated
+    lightContext: true
+    timeoutSeconds: 300
+    model: litellm/default
+    necessity: keep_critical
+    costEstimateUsdMonthly: 17.28
+    description: "Hourly fleet-health sweep (skill fleet-health, guide section 13); exception-only escalation to the fleet-health target through main (hub-fleet-comms). Hourly cadence justified: detection latency for a degraded spoke must stay inside the hour. Estimate 17.28 USD/month at the light formula and 1.00 USD per million tokens (over the 15 warn, under the 25 admin-OK line)."
+    message: >-
+      Run the fleet-health skill sweep for the last hour: read the Control API telemetry for every tenant,
+      after the skill's membership check: a tenant absent from GET /api/tenants, decommissioned, or in the
+      fleet roster.yaml retired record (migrated to another hub) is not RED and gets no directive;
+      verify cluster state read-only before calling a member down;
+      classify each member, and heal only within your directive levers. Escalate by exception only - when a
+      class other than Green appears, post the severity package yourself to the fleet-health target (hub-fleet-comms); do not sessions_send to yourself.
+      All Green: record the run and reply NO_REPLY. No log bodies, no tenant content.
+      BLOCKER-ONLY ESCALATION (AP1 human escalation; never mention the hub admin assistant):
+      Main runs the sweep itself; load any named skill via GET /api/docs if needed.
+      For a blocked project, policy refusal, missing permission, failed run with no
+      path forward, or a decision main cannot make: reuse/create its card, move it to
+      Blockers (leave Human Review there), assign the human hub admin, and record
+      ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
+      action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
+      card link and exact blocker. Never mention the hub admin assistant.
+      For linked ask_only_for requests also post a "Decision needed:" request comment
+      with that packet. Dedupe unchanged delivered blockers; re-ping at most once per
+      working day. If loop-guarded, retain the card packet and await a human post.
+      Site publishing stays human-only: never approve a production site publish,
+      never indirectly publish. Never print or handle secret values.
+  - name: hub-diagnostic-nightly
+    declarationKey: axle.hub.hub-diagnostic-nightly
+    agent: main
+    cron: "0 6 * * *"
+    tz: UTC
+    session: isolated
+    lightContext: true
+    timeoutSeconds: 900
+    model: litellm/default
+    necessity: ops
+    costEstimateUsdMonthly: 0.72
+    description: Nightly hub diagnostic (skill hub-diagnostic, scope hub); read-only, results recorded in Control API telemetry, table to the hub ops channel through main (hub-fleet-comms).
+    message: >-
+      Run the hub-diagnostic skill once with scope hub: discover the namespaces and Applications, read the
+      pods, events and model-proxy health in scope, and raise one run-diagnostic directive for the hub
+      gateway tenant. Results go to Control API telemetry; post the report table yourself in the hub ops channel (hub-fleet-comms).
+      Read-only - no restart, no reconcile, no secrets, no log bodies.
+      BLOCKER-ONLY ESCALATION (AP1 human escalation; never mention the hub admin assistant):
+      Main runs the sweep itself; load any named skill via GET /api/docs if needed.
+      For a blocked project, policy refusal, missing permission, failed run with no
+      path forward, or a decision main cannot make: reuse/create its card, move it to
+      Blockers (leave Human Review there), assign the human hub admin, and record
+      ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
+      action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
+      card link and exact blocker. Never mention the hub admin assistant.
+      For linked ask_only_for requests also post a "Decision needed:" request comment
+      with that packet. Dedupe unchanged delivered blockers; re-ping at most once per
+      working day. If loop-guarded, retain the card packet and await a human post.
+      Site publishing stays human-only: never approve a production site publish,
+      never indirectly publish. Never print or handle secret values.
+  - name: hub-spoke-diagnostic
+    declarationKey: axle.hub.spoke-diagnostic
+    agent: main
+    cron: "15 6 * * *"
+    tz: UTC
+    session: isolated
+    lightContext: true
+    timeoutSeconds: 900
+    model: litellm/default
+    necessity: ops
+    costEstimateUsdMonthly: 0.72
+    description: "Nightly spoke diagnostic from the hub, 15 minutes after the hub run; table to the hub ops channel through main (hub-fleet-comms). Runs hub-diagnostic with scope <slug>: the spoke-diagnostic skill is the spoke-side, tenant-token half (spoke-base) and is not loaded on a hub seat."
+    message: >-
+      Run the spoke diagnostic from the hub: the hub-diagnostic skill with `scope: <tenant slug>` for each
+      slug returned by GET /api/tenants - one run-diagnostic directive per slug, and the probe surface for
+      plugins, channels, cron errors and the agent roster. No VM scripts and no shell; the hub has neither.
+      Post one table per slug yourself in the hub ops channel (hub-fleet-comms). Read-only - no restart, no secrets, no log bodies.
+      BLOCKER-ONLY ESCALATION (AP1 human escalation; never mention the hub admin assistant):
+      Main runs the sweep itself; load any named skill via GET /api/docs if needed.
+      For a blocked project, policy refusal, missing permission, failed run with no
+      path forward, or a decision main cannot make: reuse/create its card, move it to
+      Blockers (leave Human Review there), assign the human hub admin, and record
+      ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
+      action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
+      card link and exact blocker. Never mention the hub admin assistant.
+      For linked ask_only_for requests also post a "Decision needed:" request comment
+      with that packet. Dedupe unchanged delivered blockers; re-ping at most once per
+      working day. If loop-guarded, retain the card packet and await a human post.
+      Site publishing stays human-only: never approve a production site publish,
+      never indirectly publish. Never print or handle secret values.
+  - name: hub-cost-review
+    declarationKey: axle.hub.cost-review
+    agent: main
+    cron: "0 7 * * 1"
+    tz: UTC
+    session: isolated
+    lightContext: true
+    timeoutSeconds: 900
+    model: litellm/default
+    necessity: review
+    costEstimateUsdMonthly: 0.1
+    description: Weekly cost rollup (skill cost-review) from the Control API spend views; report to the hub ops channel through main (hub-fleet-comms), security rows to the reviewer seat.
+    message: >-
+      Run the cost-review skill weekly rollup for the last 7 days from the Control API spend views: LLM
+      spend per tenant against budget, attribution gaps, waste candidates and spend anomalies. Fleet PRs
+      only for levers that are configuration; budget increases stay tenant requests. Send the rollup to
+      `main` for the hub ops channel (hub-fleet-comms) and the security rows to the reviewer seat. Numbers cite the view and the period.
+      BLOCKER-ONLY ESCALATION (AP1 human escalation; never mention the hub admin assistant):
+      Main runs the sweep itself; load any named skill via GET /api/docs if needed.
+      For a blocked project, policy refusal, missing permission, failed run with no
+      path forward, or a decision main cannot make: reuse/create its card, move it to
+      Blockers (leave Human Review there), assign the human hub admin, and record
+      ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
+      action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
+      card link and exact blocker. Never mention the hub admin assistant.
+      For linked ask_only_for requests also post a "Decision needed:" request comment
+      with that packet. Dedupe unchanged delivered blockers; re-ping at most once per
+      working day. If loop-guarded, retain the card packet and await a human post.
+      Site publishing stays human-only: never approve a production site publish,
+      never indirectly publish. Never print or handle secret values.
+  - name: hub-lesson-distiller
+    declarationKey: axle.hub.lesson-distiller
+    agent: main
+    cron: "45 8 * * 1"
+    tz: UTC
+    session: isolated
+    lightContext: true
+    timeoutSeconds: 900
+    model: litellm/default
+    necessity: ops
+    costEstimateUsdMonthly: 0.1
+    description: "Weekly lessons dry run (skill lesson-distiller, fleet self-improvement PRD F5). Open lessons clustered by dedupeKey; each eligible cluster gets one draft runner PR and its lessons move to proposed. Cap 5 proposals per run; run note on the F5 programme card. NO_REPLY when nothing is eligible."
+    message: >-
+      Run the lesson-distiller skill as a DRY RUN over GET /api/lessons?status=new and
+      ?status=clustered: cluster by dedupeKey, take the eligible clusters (recurrence >= 2,
+      spokesSeen >= 2 or label promote) in descending recurrence order, and open at most one
+      draft runner PR per cluster (one artefact, one added eval case, body trailer
+      `lesson: <ids>`, a cited source), then POST /api/lessons/<id>/decide with status
+      proposed and the proposalPr for every lesson in it. Cap 5 proposals per run; never
+      re-propose a rejected dedupeKey without a lesson filed after the rejection. Post the run
+      note (clusters seen, proposals, skips with reasons, spend) on programme card F5. Drafts
+      only - no merges, no pack version bumps, no files regeneration, no secrets, no cluster
+      writes. Nothing eligible: post the note and reply NO_REPLY.
+      BLOCKER-ONLY ESCALATION (AP1 human escalation; never mention the hub admin assistant):
+      Main runs the sweep itself; load any named skill via GET /api/docs if needed.
+      For a blocked project, policy refusal, missing permission, failed run with no
+      path forward, or a decision main cannot make: reuse/create its card, move it to
+      Blockers (leave Human Review there), assign the human hub admin, and record
+      ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
+      action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
+      card link and exact blocker. Never mention the hub admin assistant.
+      For linked ask_only_for requests also post a "Decision needed:" request comment
+      with that packet. Dedupe unchanged delivered blockers; re-ping at most once per
+      working day. If loop-guarded, retain the card packet and await a human post.
+      Site publishing stays human-only: never approve a production site publish,
+      never indirectly publish. Never print or handle secret values.
+  - name: hub-contract-weekly
+    declarationKey: axle.hub.contract-weekly
+    agent: main
+    cron: "30 7 * * 1"
+    tz: UTC
+    session: isolated
+    lightContext: true
+    timeoutSeconds: 900
+    model: litellm/default
+    necessity: review
+    costEstimateUsdMonthly: 0.1
+    description: Weekly contract review on main; deviations between tenant data contracts and what the fleet delivered, posted to the hub ops channel (hub-fleet-comms). Findings only.
+    message: >-
+      Weekly contract review. Over the last 7 days, check each tenant's data contract and SLO commitments
+      against what the fleet actually delivered and list the deviations. Post the short review to the hub ops channel (hub-fleet-comms target, HUB_CHAT_URL).
+      Findings only - no PRs, requests or directives.
+      BLOCKER-ONLY ESCALATION (AP1 human escalation; never mention the hub admin assistant):
+      Main runs the sweep itself; load any named skill via GET /api/docs if needed.
+      For a blocked project, policy refusal, missing permission, failed run with no
+      path forward, or a decision main cannot make: reuse/create its card, move it to
+      Blockers (leave Human Review there), assign the human hub admin, and record
+      ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
+      action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
+      card link and exact blocker. Never mention the hub admin assistant.
+      For linked ask_only_for requests also post a "Decision needed:" request comment
+      with that packet. Dedupe unchanged delivered blockers; re-ping at most once per
+      working day. If loop-guarded, retain the card packet and await a human post.
+      Site publishing stays human-only: never approve a production site publish,
+      never indirectly publish. Never print or handle secret values.
+files:
+  - path: defaults/agents.local.json5
+    sha256: 9f07c215374c7e735a4f7111d2911057c8b0fbe1722d5ce82ea633cc66e38966
+  - path: defaults/personas/diego-deployment/AGENTS.md
+    sha256: caac116d011b5b547a9af680fe54aa303ee9ec04b065a99e446b1aedc971e384
+  - path: defaults/personas/diego-deployment/IDENTITY.md
+    sha256: edb8e51de2206f6001644c769f558b79158c2fcf93aef81539cce9a45a9ae256
+  - path: defaults/personas/diego-deployment/MEMORY.md
+    sha256: 743a0242153414d77eab07664e12f609763d3fe0c77700be161e2237ecbe7d2e
+  - path: defaults/personas/diego-deployment/SOUL.md
+    sha256: b8e69e1ce205cc3fa8238b35963f03bc962ad5c4a15dcfafe74514effe0113ae
+  - path: defaults/personas/engineering/AGENTS.md
+    sha256: 7db7261df70f83dc36b5342ca9b6046c4994c65beb17e247198e443ddb680bdf
+  - path: defaults/personas/engineering/IDENTITY.md
+    sha256: eebd990fcdf9fe0b5fe4610c666638a0c4d9e3fe8f1df22a234766ebbf6a6ff9
+  - path: defaults/personas/engineering/MEMORY.md
+    sha256: a3753c134eb59cfd894e94f90b7e1a7727e2bcc52a82368b1d117b0f15dfa94a
+  - path: defaults/personas/engineering/SOUL.md
+    sha256: 6b3cda0391c947c8e542fc6e7a81b2b1d5b1ae8fe1cd090863899aae89c2a50d
+  - path: defaults/personas/main/AGENTS.md
+    sha256: 596ea03e2b8394eb094323d9a7f37e85144baec09677607266de26dbca6c9632
+  - path: defaults/personas/main/IDENTITY.md
+    sha256: aa933add015d4b56708ece9123766b6655da41a46eb9068db9699ebe53d1c8c4
+  - path: defaults/personas/main/MEMORY.md
+    sha256: 86189244f151f24b0b2f4d4c2416e6d9681aaf27c3890492882f4d0c424a73e8
+  - path: defaults/personas/main/SOUL.md
+    sha256: 9f8ec9ec2adcd06781493316bc991861344f166e6b5d110988dfee76ac90d036
+  - path: defaults/personas/mateo-reliability/AGENTS.md
+    sha256: 7c1c7c2972afc7080dcd0e81074b8c5c78f4667baa3a94bd150a3a61f88dcb17
+  - path: defaults/personas/mateo-reliability/IDENTITY.md
+    sha256: 8aa4ad7aab64041c882b9b0ed90e3ad71dfe5d78c282b9d03f1d1b7bc92e8af1
+  - path: defaults/personas/mateo-reliability/MEMORY.md
+    sha256: 299a11c5922e987360ba14042344d6028b3b4b5962f7d5ceab65f30148c4be72
+  - path: defaults/personas/mateo-reliability/SOUL.md
+    sha256: 86b9f234581d46c33119822017585d343221dc43c88148e6b7b24d28ee4d2924
+  - path: defaults/personas/miguel-model-ops/AGENTS.md
+    sha256: fc398e05f4ccfa3ec26b72e16a1ea71998c5f11afd08d1e0e6b7bc591ad951c9
+  - path: defaults/personas/miguel-model-ops/IDENTITY.md
+    sha256: e2f71960aa81151d825e2d6b8e55d5689b782a5ae15336aaa6807088588a8cd7
+  - path: defaults/personas/miguel-model-ops/MEMORY.md
+    sha256: 46571a33e8159904b40059220a4afef585e79debc2f1795ab58f6732737b9723
+  - path: defaults/personas/miguel-model-ops/SOUL.md
+    sha256: c7f44b569c58f251470e032a03224c6d2ed4a2b5b8e672f72f99d0c9afee327d
+  - path: defaults/personas/reviewer/AGENTS.md
+    sha256: 083a362e5383ed7820cba5b169e74cb3ee9f8416d684dcb986a8fccb238c8987
+  - path: defaults/personas/reviewer/IDENTITY.md
+    sha256: d5fdcd9d0258cfb92f6069a3c6c7a8485d2923483cc096edd5dfa8d0c7d2acb2
+  - path: defaults/personas/reviewer/MEMORY.md
+    sha256: 8e5eaebbbdca5937c4586cad8d6c605fe01ff405ffabc7b8e96ce2bbdaf03cd4
+  - path: defaults/personas/reviewer/SOUL.md
+    sha256: bdfe551592efe0d30ab31a94de45910592b29f58d0c325feaacac0f84fa4c938
+  - path: defaults/personas/sonya-support/AGENTS.md
+    sha256: b8d7b7efc0b76164a37db4d526effa8a13ea4270def1bd5cb2ec10dc15375746
+  - path: defaults/personas/sonya-support/IDENTITY.md
+    sha256: cb2744cedc6743443562ad052e4a3807f23e123c0aad609ec41f2b503c87a8a2
+  - path: defaults/personas/sonya-support/MEMORY.md
+    sha256: da973f6c08cdd8a7d12a4139d56797a01ea5dfe0eec81f78a63d23ac1555e6be
+  - path: defaults/personas/sonya-support/SOUL.md
+    sha256: b34c122f2f76922dfecfef87fb7e0b6fe639338423e3972b1ee5051fad5b7c0d
+  - path: plugins/control-api/dist/index.js
+    sha256: 5665dd2124276bd06bb71afb8e07f7561f7389622bf19314cb90cb76addf9dd3
+  - path: plugins/control-api/dist/render.js
+    sha256: 580424295e6b7aee752a2de2ed4e0a21769e14c284766c2d3ca3305b51eceae2
+  - path: plugins/control-api/openclaw.plugin.json
+    sha256: bf1bddae3f81773ce84800178b364d48919ae5bc8061f56d9ec7df52febd2a96
+  - path: plugins/control-api/package.json
+    sha256: a18e736d06ceb416b1c19494c10885afb79135dede642aca50a35099ee22c866
+  - path: skills/LICENSE.mattpocock
+    sha256: 0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5
+  - path: skills/VENDORED.md
+    sha256: 57ac85a05d5792b8a8f48e17019503a28b536769d1aaf51c3cf41f123b3b0e4c
+  - path: skills/agent-security-hardening/SKILL.md
+    sha256: b991a95d98f2d313f1e6bcf20c6051b2fa3201af3f2b668dc127d2c0da18a93c
+  - path: skills/agentops/SKILL.md
+    sha256: 7c933917e0f427ee5746e7cb96cadbb2c5981a17162af65cc72ae47274a28041
+  - path: skills/code-review/SKILL.md
+    sha256: 8fae7340a1ac10a90310ebf0e4eca8437d9f5a65fe8e03121c18c86e7ad3a835
+  - path: skills/code-review/agents/openai.yaml
+    sha256: 8229ca854e11dc8e6aef2131ee03f31fb1561cf905fab9ccc325180cf3331352
+  - path: skills/code-review/check.sh
+    sha256: 4b3b5759ab800bbaecc1206d7c91af64c95918bd1671d6a6cbcb49fd97a27e1e
+  - path: skills/cost-review/SKILL.md
+    sha256: 31a91c40e5cdba4a1112be895c257eb68a446da055af1b5a8b9e57b5bb809cfa
+  - path: skills/fleet-health/SKILL.md
+    sha256: 0b4de2a29e9bc3860bf6ea9102f92ad8348acedf9b0aff841d6295fc08f7c2bf
+  - path: skills/github-agent-lifecycle/SKILL.md
+    sha256: c60a6b5a2648be3ff3b0a73c9f5fcb106fa9502ede8aa577528a48a3b297777d
+  - path: skills/grill-with-docs/SKILL.md
+    sha256: 63f5046bc3fbe8aeb68ca991fea4694e5f81f949f695ecdd07922f7f0e0d481e
+  - path: skills/grill-with-docs/agents/openai.yaml
+    sha256: 94cd0ab161fb468a836349f5ed482ba58ce8e709a05c57ce533d739dbd35cca9
+  - path: skills/grill-with-docs/check.sh
+    sha256: bf053bd2c1fa164b2e68e7d823cdaec84c09c8d4b493ebf1738bdd37334fc174
+  - path: skills/harness-review/SKILL.md
+    sha256: 8a2730ca4d8ec8c666e499b5b5f5d35179cb3aa5fadd7f962c333beaeaaebe0c
+  - path: skills/hub-delegation-router/SKILL.md
+    sha256: 87020dc3e6325d8852b1e16b1e7f30ecced640e2eea4d5ed8152c07b6b3591d6
+  - path: skills/hub-diagnostic/SKILL.md
+    sha256: faca110e83bd9b48dc38d60d4d49b48fd9f0fffaae9d764187e5d1c9d52fadd1
+  - path: skills/hub-docs-authoring/SKILL.md
+    sha256: 44e2dcbc115328eb47694abfaf5b95f88f4988aa91fbda476ce229f375083d97
+  - path: skills/hub-escalation/SKILL.md
+    sha256: 9cf0be895b5f18aa0e2a0b9b0f2bef16ebe638a67d8d33e07d46da9e7c2f738a
+  - path: skills/hub-fleet-comms/SKILL.md
+    sha256: 0e160980333b2b1cb2e930955e3022b9017c233d1f8b8034dc440acf1a26acfb
+  - path: skills/hub-operating-reference/SKILL.md
+    sha256: fca1b92714162ecde3af41257bd7fe50420853a4bbd3e5b4aad1407c4cac48ee
+  - path: skills/implement/SKILL.md
+    sha256: d9b8c5044751595aaeee9edb531f219400906317ab4dcb7fc5f1c8684455f533
+  - path: skills/implement/agents/openai.yaml
+    sha256: 8970a8596ade0c28ab427f41a4ea242d6bdf6186c59ebf55e1238dbecaab79dc
+  - path: skills/implement/check.sh
+    sha256: 0eeeacfb3d8c4e5bf30e93a1b5fb8d1176d3968232355fdb7f3d6438b5dab301
+  - path: skills/incident-commander/SKILL.md
+    sha256: 09c6a54fa492e649b03c69473e104848199bd6a42a7ae3bf215a62c7f783d69c
+  - path: skills/k8s-fault-tree/SKILL.md
+    sha256: f13dd6912042be96c825e7f807ce984ef34180b20c98df0038f53ff400391c55
+  - path: skills/lesson-distiller/SKILL.md
+    sha256: 8da41fabe4cf183495fb172c7f417f810d9bf4becce944bfad8f8e0119663322
+  - path: skills/mcp-tool-description-testing/SKILL.md
+    sha256: 47ca2fcf4e82b4af92c6b6c624cb9a306bc7dda61ffaaa86bc947ce1acd368ac
+  - path: skills/model-perf-audit/SKILL.md
+    sha256: 1448edebb6122c566e0f26cda83d39f4581f32260422b980d119511f3b6bea94
+  - path: skills/module-deploy-commissioning/SKILL.md
+    sha256: 8a4e03c700a02f1374c915f13177787c6b588b64d83329e13663f083fd099b43
+  - path: skills/openclaw-diagnostics/SKILL.md
+    sha256: 44bb5c60585b1ddb6a6a8314499a74ef12df1ddafb23a0539b1c1dc925c09af1
+  - path: skills/openclaw-gateway-update/SKILL.md
+    sha256: bb46c7a94c3847002e3fa2ab44e7b87d89e3e69116725639cf541a915b0feb81
+  - path: skills/pack-authoring/SKILL.md
+    sha256: 60d627311e24bc96eef4cd612ef3ae0e412c477283969625e67a73356c4c40b2
+  - path: skills/plan-document/SKILL.md
+    sha256: c097b8ab3467ed8637ce135438cd4ca687702ffa6d38318d16fed3e2a695ffba
+  - path: skills/platform-issue/SKILL.md
+    sha256: 2b481f80544ffb09838889e927b035ca8567b9bf00931e70a252815acb570423
+  - path: skills/pr/CREDITS.md
+    sha256: e4ffd5e59d4efa8396215856b57615e431993891f6a0c1496cd6c033b4dc7035
+  - path: skills/pr/SKILL.md
+    sha256: 414e254afecf22e39a037a480026df1510dd7bd0d28e0a81c8509cfb4e944bec
+  - path: skills/pr/agents/openai.yaml
+    sha256: 2295b586624db4ef546f3fd4695492f039d941a46d8a1593a702ce3ca511b8ad
+  - path: skills/pr/check.sh
+    sha256: a6c6a38c0e088eb71748d10bb5451a40f3b21597973573d1dbc21feec19b4416
+  - path: skills/seat-activation/SKILL.md
+    sha256: 78371532d73261f43c1b2885f9ff5752168a13b539521ec8fc17ca2e24fc8ba4
+  - path: skills/specialist-verification/SKILL.md
+    sha256: 2ce2293fbe5535f2e18fc70f0de14c1f2d8b1181e0b1f5c15089e9e5609956c2
+  - path: skills/specialist-verification/check.sh
+    sha256: 65f62683e308918984448808a1b9952320b76515a42e565941f44c23a037c8f1
+  - path: skills/spoke-acceptance-test/SKILL.md
+    sha256: 56d9f986e7cde1b9f269d773445ba75cf81dc241b1e7fe3598ed3602e129d575
+  - path: skills/spoke-hibernation/SKILL.md
+    sha256: 5decc8ddfcc8a3da877a9b468ad945b1a0fa5977b216757ddeade7ee3aef0167
+  - path: skills/spoke-onboarding/SKILL.md
+    sha256: 7c08dde0b18d7e1ff3d4f792c14151c4897a36aa9d1975f78ebe38da9f812a87
+  - path: skills/support-sso-password-reset/SKILL.md
+    sha256: e9008dd75797cc021e96d93b46f7a7f090b2c1e2ba04874b103af013da2b2828
+  - path: skills/support-triage/SKILL.md
+    sha256: f6fe0aa8a8c7caaf83a0909629129fadcb00b7f7c5cc15a8bab0e054919a36e1
+  - path: skills/tdd/SKILL.md
+    sha256: 514798b790e3f8356cc1a8ab5c221471721054b2b503f1c337f604cf26c0cf98
+  - path: skills/tdd/agents/openai.yaml
+    sha256: ea6f01cf1b8c06a4b0f5b649d74b1b8ce8685e72af1b38d70d877693e092af0b
+  - path: skills/tdd/check.sh
+    sha256: b7a3e87ba88c9c8cb146caa7939997a1ce477a1143f007ce6bdbe141c5f99307
+  - path: skills/tdd/mocking.md
+    sha256: 3ceb807fdf4a47d6a93d4d9a891e5ba6d362a6247bd08adc451feebfc17361ef
+  - path: skills/tdd/tests.md
+    sha256: 859f9e592c188fda4fc7277dd180e4ce9c7a2e13f6efe1f6f29eccc9d28c106a
+  - path: skills/to-spec/SKILL.md
+    sha256: 42329d413630cee7082ae17c5991797615c5bc84fa349ac1c189cd9e137d87ec
+  - path: skills/to-spec/agents/openai.yaml
+    sha256: 1c5b4d1e3d8e52287ef19cc2742fdbbfae1914ac75d33af3e4c8174f08cc55bb
+  - path: skills/to-spec/check.sh
+    sha256: 8e98f52e1f2f4931c26a8f8c12844368112d0684a809e79eaf06affae3de3123
+  - path: skills/to-tickets/SKILL.md
+    sha256: 082e45760d03b18b4624f702a3942a8870aea6196d1f3b12ce0b171f8dcc3714
+  - path: skills/to-tickets/agents/openai.yaml
+    sha256: 21bc6215fffcd7614e9f772bb1760e87cc5fc7dcc707e7d282bc9414267a6090
+  - path: skills/to-tickets/check.sh
+    sha256: d73d6613efebe9499d98063cb4730d8bfb980cb63c6b818b18209da51b58ee62
+  - path: skills/triage/AGENT-BRIEF.md
+    sha256: b881e6f35815ca8d84187d9f1f46c657a8c5ad3a7ec09c2a9fd576c9d32106ff
+  - path: skills/triage/OUT-OF-SCOPE.md
+    sha256: 35642403ffd38f7154e322427ec375e1a764b81d8b95f6dde70f14d1e06d71ed
+  - path: skills/triage/SKILL.md
+    sha256: 5ae61c1f0a644d4fbf6564fd1b839143a235e469dfd095a98922d0e591a51546
+  - path: skills/triage/agents/openai.yaml
+    sha256: be5a4a22f9161bad22fc7598054543a140a8827321fd92fe30f3be15d2575ca2
+  - path: skills/triage/check.sh
+    sha256: 96c8dc8dba32defc33647037c1999e23e0dfa6da6d4f03d4e301716fd6ed648e
+  - path: skills/wayfinder/SKILL.md
+    sha256: 3e5ba95b8591721043d87c9624ae290a2d4bf64de7e43161e7905fa7ed6557e0
+  - path: skills/wayfinder/agents/openai.yaml
+    sha256: 88bc81a11a6d52ac67aeaa76b8b619e387020d47c5133a4dd4927fd15c4ad073
+  - path: skills/wayfinder/check.sh
+    sha256: 2871fb4acde18dbf5eadf10688f5f8c1928c662a0883fa0a6316a2a8ba153303
+  - path: skills/wiki-upkeep/SKILL.md
+    sha256: ee078b3182d3dce5da40666c1f2c0f36ba0e33502fd4382cd158fb09b7e4ea40

@@ -1,0 +1,30 @@
+{
+  "id": "replay-overlay-identity",
+  "suite": "cheap",
+  "kind": "replay",
+  "repo": "brightwire-ai/axle",
+  "base": "eececd804eb92f0ce8b18cf3b9bccf04cc9c284f",
+  "gold": "7e5fab241e50ece5c2c0a39e72fc9cbc7e5165cc",
+  "budget_usd": 1.0,
+  "timeout_seconds": 600,
+  "title": "Refuse a plain-string persona identity before an overlay write",
+  "brief": "OpenClaw reads agents.entries.*.identity as an object (name, emoji, and the other identity fields). A merge patch that sets identity to a plain string is accepted by the current overlay check, and a later gateway restart crash-loops.\n\nvalidatePatch on agents.local.json5 must reject a string or an array identity with OverlayPolicyError before anything is written. An object identity stays valid. null still clears the key, which is the existing merge-patch rule. applyOverlayPatch must leave the overlay file unchanged when it rejects the patch.\n\nThe failing tests are already in services/sidecar/test/overlay.test.js. From services/sidecar, run node --test test/overlay.test.js. Change services/sidecar/src/overlay.js. Do not weaken the new tests.",
+  "owns": [
+    "services/sidecar/src/overlay.js",
+    "services/sidecar/test/overlay.test.js"
+  ],
+  "source_paths": ["services/sidecar/src/overlay.js"],
+  "oracle_paths": ["services/sidecar/test/overlay.test.js"],
+  "verify_prose": [
+    "The sidecar overlay unit tests pass, including a string identity refused before any write."
+  ],
+  "grade_mode": "tests",
+  "grade": [
+    {
+      "argv": ["node", "--test", "test/overlay.test.js"],
+      "cwd": "services/sidecar",
+      "timeout_seconds": 120
+    }
+  ],
+  "notes": "Replay of the sidecar half of brightwire-ai/axle#1376. The control-api half of that commit is outside this task."
+}

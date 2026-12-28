@@ -1,0 +1,59 @@
+name: Feature
+description: A product or platform change. The Axle Maintenance Spoke evaluates and designs it once filed.
+labels:
+  - feature
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the outcome you want. The Axle Maintenance Spoke evaluates trade-offs, writes acceptance criteria, and accepts or defers this issue once filed.
+
+        Do not include secrets or customer data.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Who hits this, and what they cannot do today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The change you want, and what should stay the same.
+    validations:
+      required: true
+
+  - type: input
+    id: source
+    attributes:
+      label: Source spoke or deployment
+      description: Which installation or spoke is asking, if this came from one.
+      placeholder: tenant-a-energy
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Suggested acceptance criteria
+      description: Optional. Write checks an outsider can verify, not an implementation plan.
+
+  - type: textarea
+    id: what-changed-for-users
+    attributes:
+      label: What changed for users
+      description: |
+        One to three plain sentences about the behavior change, or "none". State the problem and the behavior only. Leave out customer names, deployment names, and internal identifiers. Required when the change alters behavior, setup, or docs an operator or end user sees.
+      value: "none"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Redaction
+      options:
+        - label: I removed secrets, tokens, and customer data from this report.
+          required: true

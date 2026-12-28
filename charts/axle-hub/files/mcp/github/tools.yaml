@@ -1,0 +1,125 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/github/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: github
+spec:
+  description: Governed GitHub repository reads, issue/PR coordination, reviews, and lifecycle operations delegated through the hub Control API.
+  port: 8080
+  # Axle-managed repositories delegate to the hub Control API via a scoped platform
+  # service token (CONTROL_API_TOKEN / CONTROL_API_TOKEN_FILE); this pod never mounts
+  # or reads the fleet GitHub App private key. Per-tenant BYO credentials under
+  # int--github--<slug>--* are read at request time only when
+  # MCP_GITHUB_CUSTOMER_ORGS_ENABLED=true and allow a tenant to access its own
+  # customer-owned GitHub orgs/repos directly via https://api.github.com.
+  credentials:
+    secretPattern: int--github--<slug>--<KEY>
+    keys:
+      - GITHUB_TOKEN
+      - APP_ID
+      - INSTALLATION_ID
+      - PRIVATE_KEY
+      - ORGS
+      - REPOS
+  egress:
+    - description: Hub Control API inside the platform namespace (admitted by control-api ingress NetworkPolicy).
+      hosts: []
+    - description: Customer-owned GitHub REST/GraphQL API (platform internet:443 baseline; used only when MCP_GITHUB_CUSTOMER_ORGS_ENABLED=true and tenant int--github--<slug>--* credentials are present).
+      hosts:
+        - api.github.com
+  defaults:
+    rateLimitPerMinute: 120
+  # effects (optional, per tool): every repo-scoped tool declares `repository: [repo]`
+  # so the governed gateway's `repo-in-spoke-allowlist` guard fails closed on any
+  # missing, malformed, or unlisted `owner/name` repository before the request reaches
+  # this server.
+  tools:
+    - name: github_status
+      tier: read
+    - name: github_list_repos
+      tier: read
+    - name: github_get_tree
+      tier: read
+      effects:
+        repository: [repo]
+    - name: github_get_file
+      tier: read
+      effects:
+        repository: [repo]
+    - name: github_search_code
+      tier: read
+      effects:
+        repository: [repo]
+    - name: github_list_issues
+      tier: read
+      effects:
+        repository: [repo]
+    - name: github_get_issue
+      tier: read
+      effects:
+        repository: [repo]
+    - name: github_list_comments
+      tier: read
+      effects:
+        repository: [repo]
+    - name: github_get_comment
+      tier: read
+      effects:
+        repository: [repo]
+    - name: github_list_pulls
+      tier: read
+      effects:
+        repository: [repo]
+    - name: github_get_pull
+      tier: read
+      effects:
+        repository: [repo]
+    - name: github_get_pull_diff
+      tier: read
+      effects:
+        repository: [repo]
+    - name: github_issue_status
+      tier: read
+    - name: github_file_issue
+      tier: write
+      effects:
+        repository: [repo]
+    - name: github_create_comment
+      tier: write
+      effects:
+        repository: [repo]
+    - name: github_update_comment
+      tier: write
+      effects:
+        repository: [repo]
+    - name: github_manage_labels
+      tier: write
+      effects:
+        repository: [repo]
+    - name: github_pull_draft_ready
+      tier: write
+      effects:
+        repository: [repo]
+    - name: github_pull_review
+      tier: write
+      effects:
+        repository: [repo]
+    - name: github_delete_comment
+      tier: destructive
+      effects:
+        repository: [repo]
+    - name: github_pull_merge
+      tier: destructive
+      effects:
+        repository: [repo]
+    - name: github_close_issue
+      tier: destructive
+      effects:
+        repository: [repo]
+    - name: github_close_pull
+      tier: destructive
+      effects:
+        repository: [repo]

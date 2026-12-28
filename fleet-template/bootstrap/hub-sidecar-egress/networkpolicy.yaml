@@ -1,0 +1,23 @@
+# Egress half of tenants_pulse_render for the hub tenant. Pod selector matches the control-api Deployment. Port 9090
+# is axle-spoke sidecar.port. Namespace hub is selected by name because it is not labelled axle.dev/tenant.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: control-api-egress-hub-sidecar
+  namespace: platform
+  labels:
+    axle.dev/component: control-api
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: hub
+      ports:
+        - port: 9090
+          protocol: TCP

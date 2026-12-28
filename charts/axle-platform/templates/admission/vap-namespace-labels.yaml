@@ -1,0 +1,85 @@
+{{- if and .Values.admission.enabled .Values.admission.namespaceLabels.enabled }}
+{{- $name := printf "%s-tenant-namespace-labels" (include "axle-platform.name" .) }}
+{{- $t := .Values.tenant }}
+# (g) Tenant namespaces carry the full label contract (PRD T1), in both directions:
+#   - a namespace named <namespacePrefix><slug> must carry tenant=<slug>, a known
+#     profile, and managed-by=<managedByValue>;
+#   - a namespace carrying the tenant label must be named <namespacePrefix><slug>.
+# This policy matches all Namespaces (the binding has no namespaceSelector) and
+# is a no-op for namespaces outside the contract.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+spec:
+  failurePolicy: {{ .Values.admission.failurePolicy }}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["namespaces"]
+  variables:
+    - name: labels
+      expression: >-
+        has(object.metadata.labels) ? object.metadata.labels : {}
+    - name: prefix
+      expression: >-
+        {{ $t.namespacePrefix | quote }}
+    - name: looksLikeTenant
+      expression: >-
+        object.metadata.name.startsWith(variables.prefix)
+    - name: hasTenantLabel
+      expression: >-
+        {{ $t.tenantLabelKey | quote }} in variables.labels
+    - name: isTenant
+      expression: >-
+        variables.looksLikeTenant || variables.hasTenantLabel
+    - name: slug
+      expression: >-
+        variables.hasTenantLabel ? variables.labels[{{ $t.tenantLabelKey | quote }}] : ''
+    - name: profiles
+      expression: >-
+        {{ toJson $t.profiles }}
+  validations:
+    - expression: >-
+        !variables.isTenant || variables.hasTenantLabel
+      messageExpression: >-
+        'axle: namespace ' + object.metadata.name + ' must carry label ' + {{ $t.tenantLabelKey | quote }}
+      reason: Invalid
+    - expression: >-
+        !variables.isTenant || object.metadata.name == variables.prefix + variables.slug
+      messageExpression: >-
+        'axle: tenant namespace name must be ' + variables.prefix + '<' + {{ $t.tenantLabelKey | quote }} + '>; got ' +
+        object.metadata.name + ' with slug "' + variables.slug + '"'
+      reason: Invalid
+    - expression: >-
+        !variables.isTenant || ({{ $t.profileLabelKey | quote }} in variables.labels &&
+        variables.labels[{{ $t.profileLabelKey | quote }}] in variables.profiles)
+      messageExpression: >-
+        'axle: namespace ' + object.metadata.name + ' must carry label ' + {{ $t.profileLabelKey | quote }} +
+        ' with one of: ' + variables.profiles.join(', ')
+      reason: Invalid
+    - expression: >-
+        !variables.isTenant || ({{ $t.managedByLabelKey | quote }} in variables.labels &&
+        variables.labels[{{ $t.managedByLabelKey | quote }}] == {{ $t.managedByValue | quote }})
+      messageExpression: >-
+        'axle: namespace ' + object.metadata.name + ' must carry label ' + {{ $t.managedByLabelKey | quote }} +
+        '=' + {{ $t.managedByValue | quote }} + ' (tenant namespaces are created only by Argo CD)'
+      reason: Invalid
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "axle-platform.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions:
+    {{- toYaml .Values.admission.validationActions | nindent 4 }}
+  # Deliberately no namespaceSelector: the policy must see a namespace that is
+  # missing its tenant label. The expressions gate on name prefix or label.
+{{- end }}

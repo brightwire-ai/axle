@@ -1,0 +1,51 @@
+{
+  "spec": "collateral-spec.v1",
+  "asset": "brochure",
+  "template": "brochure/spread",
+  "template_version": "corpus-1",
+  "pages": 2,
+  "regions": [
+    {
+      "id": "quad-a",
+      "kind": "support",
+      "box": {"x": 15, "y": 63.5, "w": 85, "h": 42.333, "page": 1},
+      "text": "Requests arrive at the gateway and are checked against spoke policy.",
+      "placeholder": true
+    },
+    {
+      "id": "quad-b",
+      "kind": "proof",
+      "box": {"x": 110, "y": 63.5, "w": 85, "h": 42.333, "page": 1},
+      "text": "Approvals are recorded with their reason in the hub ledger.",
+      "placeholder": true
+    },
+    {
+      "id": "quad-c",
+      "kind": "support",
+      "box": {"x": 15, "y": 127.0, "w": 85, "h": 42.333, "page": 1},
+      "text": "The runner executes inside the tenant boundary.",
+      "placeholder": true
+    },
+    {
+      "id": "quad-d",
+      "kind": "proof",
+      "box": {"x": 110, "y": 127.0, "w": 85, "h": 42.333, "page": 1},
+      "text": "Records land signed and searchable within seconds.",
+      "placeholder": true
+    },
+    {
+      "id": "flow",
+      "kind": "diagram",
+      "box": {"x": 15, "y": 63.5, "w": 180, "h": 127.0, "page": 2},
+      "text": "",
+      "placeholder": true
+    },
+    {
+      "id": "ask",
+      "kind": "cta",
+      "box": {"x": 15, "y": 232.833, "w": 180, "h": 21.167, "page": 2},
+      "text": "Book the walkthrough",
+      "placeholder": true
+    }
+  ]
+}

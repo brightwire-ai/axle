@@ -1,0 +1,73 @@
+# Hub Admin Assistant kit security floor (PRD hub-admin-assistant-kit 8.2, 7.1, 7.7, 9.7).
+# Non-removable by any deployment overlay: an overlay may add protection, never weaken or remove it.
+schema: kit-security-floor.v1
+version: v1
+plans:
+  min_ttl_seconds: 60
+  max_ttl_seconds: 259200
+auto_run:
+  required_risk: low
+  required_idempotency: natural
+  allow_protected_effect: false
+  require_targets: true
+  require_cooldown: true
+protected_effects:
+  - request-approve
+  - request-reject
+  - breakglass
+  - terraform-apply
+  - irreversible-delete
+  - iam-change
+  - role-change
+  - network-change
+  - firewall-change
+  - data-restore
+  - site-publish
+# Cloud power stops and starts this installation. Never auto_run. A human hub admin approves.
+# An installation opts in by listing the actions in its policy overlay. The default allow list is empty.
+restricted_action_classes:
+  - id: cloud-power
+    auto_run: never
+    approval: human
+    actions:
+      - cloud-power-pause
+      - cloud-power-resume
+restricted_writes:
+  - mattermost_reply
+  - hub_chat_reply
+  - planka_comment
+  - planka_card_move
+  - plan_record
+  - plan_close
+  - hub_memory_note
+  - repos_issue_create
+  - repos_issue_comment
+assistant_merge:
+  allowed_core_modes:
+    - never
+  protected_paths:
+    - "policies/**"
+    - "kit/**"
+    - "schemas/**"
+    - "docs/skills/**"
+    - "docs/routines/**"
+    - "tools/axle-assistant/**"
+    - "services/mcp-axle/**"
+    - "services/control-api/src/auth*"
+    - "services/control-api/src/oidc*"
+    - "services/control-api/src/scopes*"
+    - "services/control-api/src/allowed-tools*"
+    - "services/control-api/src/repomerge*"
+    - "services/control-api/src/repos*"
+    - "services/control-api/src/hub-admin-policy*"
+    - "services/control-api/src/mention-*"
+    - "services/control-api/src/plans*"
+    - "services/control-api/src/audit*"
+    - "charts/**"
+    - "fleet-template/**"
+    - "ci/**"
+    - ".github/**"
+    - "hub/**"
+    - "bootstrap/**"
+    - "versions.yaml"
+    - "roster.yaml"

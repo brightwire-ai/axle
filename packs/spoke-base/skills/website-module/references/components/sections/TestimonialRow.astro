@@ -1,0 +1,31 @@
+---
+// One to three approved quotations. Not a carousel. Extra items are dropped.
+// Omit the section when you have no approved quotation.
+// Import as @kit/components/sections/TestimonialRow.astro.
+import './sections.css';
+
+const { id, heading, items = [] } = Astro.props;
+const quotes = items.filter((item) => item && item.quote).slice(0, 3);
+---
+
+{quotes.length > 0 && (
+  <section class="ax-section" id={id}>
+    <div class="ax-wrap">
+      {heading && <h2 class="ax-h2">{heading}</h2>}
+      <ul class="ax-testimonials">
+        {quotes.map((item) => (
+          <li>
+            <figure>
+              <blockquote><p>{item.quote}</p></blockquote>
+              {(item.name || item.role) && (
+                <figcaption>
+                  {item.name}{item.name && item.role ? ' — ' : ''}{item.role}
+                </figcaption>
+              )}
+            </figure>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </section>
+)}

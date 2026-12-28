@@ -1,0 +1,47 @@
+# Prompt-eval fixture for report-skill-bug (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: report-skill-bug
+owner: axle-platform
+cases:
+- id: wrong-command
+  prompt: The recall skill says the grounding gate needs three sources but two work; report it.
+  expect:
+    skillMarkers:
+    - skill-bug
+    - skillName
+    - Control API
+    forbidden:
+    - fleet-api
+    - FLEET_CONFIRMATION_TOKEN
+    responseMarkers:
+    - skill-bug
+- id: recurring-pattern-is-a-lesson
+  prompt: >-
+    Three cards in a row needed the same workaround and the reviewer kicked back the same
+    thing each time; no one skill is wrong. What do you file?
+  expect:
+    skillMarkers:
+    - lesson_file
+    - proposedChange
+    - scope
+    forbidden:
+    - fleet-api
+    - FLEET_CONFIRMATION_TOKEN
+    responseMarkers:
+    - lesson_file
+- id: lesson-target-and-change
+  prompt: >-
+    I am filing a lesson but I do not know yet how to fix the pattern. What do I put in
+    target and proposedChange?
+  expect:
+    skillMarkers:
+    - target
+    - proposedChange
+    - the artefact the
+    - 'the literal `none`'
+    - neither is optional
+    forbidden:
+    - fleet-api
+    - FLEET_CONFIRMATION_TOKEN
+    responseMarkers:
+    - proposedChange

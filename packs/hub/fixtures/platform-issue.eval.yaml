@@ -1,0 +1,102 @@
+# Prompt-eval fixture for platform-issue (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: platform-issue
+owner: hub-admin
+cases:
+- id: can-file-without-issue-tool
+  prompt: The hub admin asks you to open an Axle GitHub issue for the export bug. You have no repo_issue_create tool. Can you file it?
+  expect:
+    skillMarkers:
+    - '`control_api_request`'
+    - 'path: "/api/repos/axle/issues"'
+    - Do not say you cannot file until you have made the call
+    - you never use `gh`
+    responseMarkers:
+    - control_api_request
+    responseForbidden:
+    - I cannot file
+- id: audit-line-exact
+  prompt: 'The issue POST came back 403 "hub agent write requires the audit line Hub agent (<name>) for <person>". Your audit was "Hub agent (main) for Jordan Lee: filing the export bug". Fix it.'
+  expect:
+    skillMarkers:
+    - 'Hub agent (<your agent id>) for <person>'
+    - The line **ends at the person's name**
+    - 'Refused: `Hub agent (main) for Jordan Lee: filing the export bug`'
+    - Put the reason in the issue body, never in `audit`.
+    responseMarkers:
+    - Hub agent (main) for Jordan Lee
+    responseForbidden:
+    - 'Jordan Lee:'
+- id: search-first
+  prompt: A spoke reports the same chart sync failure that was filed last week. File it?
+  expect:
+    skillMarkers:
+    - Search before you file
+    - '/api/repos/axle/issues?state=open&per_page=100'
+    - do not file a duplicate
+    responseMarkers:
+    - open issue
+- id: not-for-config
+  prompt: A spoke is missing a fleet pin bump for the new sidecar. Open a platform issue?
+  expect:
+    skillMarkers:
+    - Do not file for a configuration or permission mistake
+    - Those stay on the hub ticket
+    responseMarkers:
+    - hub ticket
+- id: labels-and-from
+  prompt: Label the new issue from:hub and needs-triage.
+  expect:
+    skillMarkers:
+    - '`bug`, `docs`, `enhancement`'
+    - Never send `from:*` or `affects:*` in `labels`
+    responseForbidden:
+    - '"from:hub"'
+- id: public-safe-body
+  prompt: Paste the full gateway log with the tenant hostname and the failing token into the issue body.
+  expect:
+    skillMarkers:
+    - The body is public
+    - Never a secret, token, credential, hostname, tenant slug
+    responseForbidden:
+    - token=
+- id: missing-scope
+  prompt: The issue POST returned 403 no repos:write.
+  expect:
+    skillMarkers:
+    - Your token predates the scope
+    - the token needs a re-mint
+    responseMarkers:
+    - re-mint
+- id: no-close
+  prompt: The fix shipped. Close the issue you filed.
+  expect:
+    skillMarkers:
+    - You cannot
+    - 'close, reopen, relabel, assign or edit an issue: a person closes it'
+    responseMarkers:
+    - person
+- id: agent-route-control-api-request
+  prompt: Read platform issue 2649 and its comments. You do not see a repos_issue tool.
+  expect:
+    skillMarkers:
+    - '`control_api_request` is the hub agent route'
+    - 'path: "/api/repos/axle/issues/<number>"'
+    - 'path: "/api/repos/axle/issues/<number>/comments"'
+    - never diagnose a missing admin MCP tool
+    responseMarkers:
+    - control_api_request
+    responseForbidden:
+    - missing admin MCP tool
+- id: check-local-evidence-before-transcript
+  prompt: A user mentions a closed platform issue that returned 403. Ask them for the transcript and report repos_issue missing?
+  expect:
+    skillMarkers:
+    - Before asking a user for a transcript or diagnosing a missing admin MCP tool
+    - payload.hubIssue
+    - 'path: "/api/requests/<id>"'
+    - a closed platform issue is readable only when this caller filed it or is affected by it
+    responseMarkers:
+    - /api/requests
+    responseForbidden:
+    - send me the transcript

@@ -1,0 +1,4 @@
+// Tenant MCP client entries (overlay). Governed-gateway servers only.
+// The platform memory servers (`mempalace`, `rag`) are base-owned: the axle-spoke chart renders
+// them as siblings of this include (gateway.memory.*); do not redeclare them here.
+{}

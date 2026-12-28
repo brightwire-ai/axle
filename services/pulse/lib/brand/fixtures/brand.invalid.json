@@ -1,0 +1,12 @@
+{
+  "slug": "broken",
+  "displayName": "Broken",
+  "colors": {
+    "primary": "not-a-color",
+    "primaryDark": "#gghhii",
+    "accent": 12345,
+    "muted": "",
+    "border": "blue"
+  },
+  "logo": null
+}

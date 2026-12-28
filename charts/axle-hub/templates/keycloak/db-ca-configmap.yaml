@@ -1,0 +1,18 @@
+{{- if and .Values.keycloak.enabled .Values.keycloak.database.sslCa }}
+# Keycloak database CA bundle (public certificates, plan unit A9; the A5 pattern): the keycloakx values mount it at
+# /etc/axle/db-ca and connect with sslmode=verify-full&sslrootcert=/etc/axle/db-ca/ca.crt
+# (docs/templates/fleet/bootstrap/values/keycloak-azure.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-db-ca
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: keycloak
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+data:
+  ca.crt: |
+    {{- .Values.keycloak.database.sslCa | nindent 4 }}
+{{- end }}

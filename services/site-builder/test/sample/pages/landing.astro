@@ -1,0 +1,8 @@
+---
+// Tenant page override (reviewed .astro under site/pages/**): a craft page on the kit layout.
+import BaseLayout from '@kit/layouts/BaseLayout.astro';
+import Callout from '../components/sample/Callout.astro';
+---
+<BaseLayout title="Landing" description="An .astro override page">
+  <Callout heading="Override landing">Rendered from site/pages/landing.astro.</Callout>
+</BaseLayout>

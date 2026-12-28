@@ -1,0 +1,103 @@
+# Axle module manifest (schemas/module.schema.json). PRD 14.2 M1.
+apiVersion: axle.dev/v1alpha1
+kind: Module
+metadata:
+  name: open-webui
+  displayName: Chat (Open WebUI)
+  category: other
+  description: >-
+    Chat console for the tenant's people over the same LiteLLM proxy the agents use, with a
+    dedicated tenant virtual key (alias tenant-<slug>-chat) so chat spend is attributable
+    separately from the agent gateway, and (agents.enabled) the spoke's own OpenClaw personas as
+    a second model connection through the gateway's OpenAI-compatible server. SSO only (tenant
+    Keycloak realm), no local accounts, no internet from the pod. Also supports a hub profile
+    (hub.enabled=true, realm hub, hub-admin sign-in only, no LiteLLM or spoke gateway model
+    connections, egress to control-api, and F22/N15 env switches enforced on every start) for
+    the Hub Admin Assistant Chat front door (docs/runbooks/hub-chat.md).
+  upstream: https://github.com/open-webui/open-webui
+  license: >-
+    Open WebUI License (BSD-3 derived with branding clause; v0.6+; unmodified upstream image;
+    "Open WebUI" name and marks may not be altered or removed except under 50 end users in a
+    rolling 30 days, written permission, or an enterprise license)
+spec:
+  chart:
+    name: module-open-webui
+    path: chart
+  images:
+    - name: open-webui
+      version: v0.13.5
+      ref: ghcr.io/open-webui/open-webui@sha256:e0dc5a8bf5c71cadf339d1e7b9408b357da75fb2854f82cad57a1609fadf2a22
+      valuesKey: image
+    - name: module-tools
+      version: alpine-3.22/pg16
+      ref: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      valuesKey: tools.image
+  dataContract: data-contract.yaml
+  hostname:
+    prefix: chat
+  sso:
+    mode: native-oidc
+    clientId: open-webui
+    redirectPath: /oauth/oidc/callback
+    realm: client-{slug}
+    clientSecretHandoff: hub-realm-bootstrap
+  agentToolSurface:
+    type: none
+    status: none
+    notes: >-
+      Chat is a human surface. Agents reach models through the gateway's own LiteLLM key; Open WebUI
+      holds a second tenant key (tenant--{slug}--OPENWEBUI_LLM_KEY) minted with metadata.tenant so
+      LiteLLM spend rows separate the two. The reverse direction exists: with agents.enabled the
+      console calls the gateway's OpenAI-compatible server (in-namespace, gateway token) so people
+      pick a persona as a model; those turns are gateway spend (docs/runbooks/chat-module.md).
+  lifecycle:
+    install:
+      kind: fleet-pr
+      description: "Add {name: open-webui, enabled: true} to spokes/<slug>/modules.yaml; the spoke-modules ApplicationSet creates Application spoke-<slug>-open-webui."
+    upgrade:
+      migrationsReversible: false
+      requiresHubAdminApproval: true
+      preSyncBackup:
+        kind: argo-sync-job
+        description: "Sync hook wave -3 (before restore and rollout): pg_dump of openwebui_<slug> to gs://<backup bucket>/<slug>/modules/open-webui/pre-upgrade-<ts>.sql.gz"
+        template: templates/hook-backup.yaml
+        script: migrations/backup.sh
+      migration:
+        kind: none
+        description: Open WebUI applies its own alembic migrations at process start (no separate CLI); the Deployment uses Recreate so exactly one writer migrates, and the startup probe waits for it. See migrations/migrate.md.
+        script: migrations/migrate.md
+      postSyncVerify:
+        kind: argo-postsync-job
+        description: health and database, SSO provider wiring, and (spoke only; skipped when hub.enabled=true) LiteLLM model list with the tenant chat key and (agents.enabled) the gateway's agent model list; verify.forceFail=true fails it on purpose (drill).
+        template: templates/hook-verify.yaml
+        script: verify/verify.sh
+      rollback:
+        kind: fleet-pr
+        description: Argo cannot revert git. A failed PostSync marks the Application Failed; the fleet pin PR is reverted, Argo syncs the previous chart version, and the restore hook replays the pre-upgrade backup when the migration was not reversible.
+    backup:
+      kind: argo-sync-job
+      description: Same Job as the pre-upgrade backup; the PVC (uploads, vector store) is covered by the tenant sidecar backup once module PVCs are included.
+      script: migrations/backup.sh
+    restore:
+      kind: argo-sync-job
+      description: Set restore.fromObject to a backup object; the restore Job replays it into openwebui_<slug> before the rollout. Unset after the sync.
+      template: templates/hook-restore.yaml
+      script: migrations/restore.sh
+    disable:
+      kind: values
+      description: enabled=false scales the Deployment to zero and removes the HTTPRoute; PVC, database, Secret Manager entries (including the LiteLLM key) and ExternalSecrets stay.
+    uninstall:
+      kind: platform-job
+      description: state=uninstall requires retainDataUntil (YYYY-MM-DD); the chart renders only the data resources and a retention marker. Deletion after the date is a platform Job (not implemented); it must also revoke the LiteLLM key.
+  verification:
+    suite: verify/verify.sh
+    checks:
+      - http 200 from /health and /health/db on the open-webui Service
+      - /api/config advertises the oidc provider only, with local signup and login form off (SSO wired)
+      - LiteLLM /v1/models answers 200 with at least one model for the tenant chat key (backend path)
+      - with agents.enabled, the spoke gateway /v1/models answers 200 with at least one openclaw/<agentId> model for the gateway token (agents connection)
+  compatibility:
+    axle: ">=0.0.0-dev"
+    kubernetes: ">=1.30.0"
+  profiles: [lite, standard, regulated]
+  channel: candidate

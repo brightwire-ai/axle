@@ -1,0 +1,43 @@
+---
+import { getEntry, render } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Prose from '../../components/Prose.astro';
+import { fmtDate, readingTime, slugify } from '../../lib/site';
+import { publishedPosts } from '../../lib/blog';
+
+export async function getStaticPaths() {
+  const posts = await publishedPosts();
+  return posts.map((post, i) => ({ params: { slug: post.id }, props: { post, newer: posts[i - 1] ?? null, older: posts[i + 1] ?? null } }));
+}
+const { post, newer, older } = Astro.props;
+const { Content } = await render(post);
+const author = post.data.author ? await getEntry('authors', post.data.author) : null;
+const minutes = readingTime(post.body ?? '');
+---
+<BaseLayout title={post.data.title} description={post.data.description} activeNav="/blog/" ogType="article" canonicalPath={`/blog/${post.id}/`} canonicalUrl={post.data.canonical}>
+  <article>
+    <Prose>
+      <p class="meta">
+        <time datetime={post.data.pubDate.toISOString()}>{fmtDate(post.data.pubDate)}</time>
+        {author && <> · <a href={`/blog/author/${author.id}/`}>{author.data.name}</a></>}
+        · {minutes} min read
+        {post.data.updatedDate && <> · updated {fmtDate(post.data.updatedDate)}</>}
+      </p>
+      <h1>{post.data.title}</h1>
+      {post.data.heroImage && <img src={post.data.heroImage} alt="" width="768" />}
+      <Content />
+      {post.data.tags.length > 0 && <p class="tags">{post.data.tags.map((t) => <a class="tag" href={`/blog/tag/${slugify(t)}/`}>#{t}</a>)}</p>}
+      <nav class="prevnext" aria-label="More posts">
+        {newer && <a href={`/blog/${newer.id}/`}>&larr; {newer.data.title}</a>}
+        {older && <a href={`/blog/${older.id}/`}>{older.data.title} &rarr;</a>}
+      </nav>
+    </Prose>
+  </article>
+  <script type="application/ld+json" set:html={JSON.stringify({ '@context': 'https://schema.org', '@type': 'Article', headline: post.data.title, datePublished: post.data.pubDate.toISOString(), ...(post.data.updatedDate ? { dateModified: post.data.updatedDate.toISOString() } : {}), ...(author ? { author: { '@type': 'Person', name: author.data.name } } : {}) })} />
+</BaseLayout>
+<style>
+  .meta { font-size: var(--text-caption); color: var(--brand-muted); margin: 0 0 var(--space-xs); }
+  .tags { display: flex; gap: var(--space-2xs); flex-wrap: wrap; }
+  .tag { font-size: var(--text-caption); background: var(--brand-primary-light); padding: 0.125rem 0.5rem; border-radius: var(--radius-full); }
+  .prevnext { display: flex; justify-content: space-between; gap: var(--space-md); margin-top: var(--space-xl); font-size: var(--text-body-sm); }
+</style>

@@ -1,0 +1,405 @@
+{{- $ns := include "axle-spoke.namespace" . }}
+{{- $p := .Values.platform }}
+{{- $gwSel := include "axle-spoke.selector" (dict "root" . "component" "gateway") }}
+# Tenant network baseline (PRD T2, T3). Default deny both directions, then
+# explicit allows. Every cross-namespace peer selects the namespace by
+# kubernetes.io/metadata.name and the pods by label. There is no rule for the
+# Kubernetes API, the metadata server, or the internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- include "axle-spoke.nsPeer" (dict "namespace" .Values.network.dns.namespace "podLabels" .Values.network.dns.podLabels) | nindent 8 }}
+        {{- range .Values.network.dns.extraCidrs }}
+        - ipBlock:
+            cidr: {{ . }}/32
+        {{- end }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+# Gateway pod egress: LiteLLM, governed MCP gateway, Control API, egress proxy.
+# The sidecar shares this pod's network identity, so its Google API access
+# (STS token exchange, GCS backups) is listed here too; the gateway container
+# holds no credential that could use it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $gwSel | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- include "axle-spoke.nsPeer" (dict "namespace" $p.namespace "podLabels" $p.llmProxy.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ $p.llmProxy.port }}
+          protocol: TCP
+    - to:
+        {{- include "axle-spoke.nsPeer" (dict "namespace" $p.namespace "podLabels" $p.governedGateway.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ $p.governedGateway.port }}
+          protocol: TCP
+    - to:
+        {{- include "axle-spoke.nsPeer" (dict "namespace" $p.namespace "podLabels" $p.controlApi.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ $p.controlApi.port }}
+          protocol: TCP
+    {{- if .Values.egress.proxy.enabled }}
+    # Tenant egress proxy in this namespace (templates/egress-proxy.yaml).
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "axle-spoke.selector" (dict "root" . "component" "egress-proxy") | nindent 14 }}
+      ports:
+        - port: {{ .Values.egress.proxy.port }}
+          protocol: TCP
+        {{- if include "axle-spoke.browserEnabled" . }}
+        # Browse port for the browser container's page loads (gateway.browser).
+        - port: {{ .Values.gateway.browser.proxyPort }}
+          protocol: TCP
+        {{- end }}
+    {{- if include "axle-spoke.browserEnabled" . }}
+    # Agent browser to in-namespace pods that opt in (the site module's dev nginx, WR16); the browser
+    # bypasses the proxy only for this namespace's Services (gateway.browser.proxyBypass).
+    - to:
+        - podSelector:
+            matchLabels:
+              axle.dev/agent-reachable: "true"
+      ports:
+        - protocol: TCP
+    {{- end }}
+    {{- else }}
+    - to:
+        {{- include "axle-spoke.nsPeer" (dict "namespace" $p.namespace "podLabels" $p.egressProxy.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ $p.egressProxy.port }}
+          protocol: TCP
+    {{- end }}
+    {{- with .Values.gateway.channels.mattermost }}
+    {{- if .enabled }}
+    # Tenant Mattermost module (modules/mattermost) in the same namespace: the
+    # channel plugin's REST and WebSocket client. Rendered only while the
+    # channel is on; the module chart admits the matching ingress.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml (.podLabels | default (dict "axle.dev/component" "mattermost")) | nindent 14 }}
+      ports:
+        - port: {{ .port | default 8065 }}
+          protocol: TCP
+    {{- end }}
+    {{- end }}
+    {{- with .Values.gateway.memory.rag }}
+    {{- if .enabled }}
+    # Tenant rag-api module (modules/rag-api) in the same namespace, reached by the rag-mcp
+    # stdio server inside the gateway container. The module chart admits ingress from the
+    # gateway pod labels.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+      ports:
+        - port: {{ .port }}
+          protocol: TCP
+    {{- end }}
+    {{- end }}
+    {{- with .Values.gateway.memory.rag }}
+    {{- $tc := .testCaller | default dict }}
+    {{- if and .enabled $tc.enabled }}
+    {{- $_ := include "axle-spoke.validateRagTestCaller" $ }}
+    {{- $tcSelectorLabels := mergeOverwrite (deepCopy ($tc.podLabels | default dict)) (dict "axle.dev/component" "rag-api-test") }}
+    # Isolated synthetic rag-api backend for opt-in test-caller acceptance (GitHub issue #2757).
+    # Always selects the reserved isolated label axle.dev/component=rag-api-test merged with any
+    # additional operator labels (and optional namespace) on the configured port.
+    - to:
+        {{- if $tc.namespace }}
+        {{- include "axle-spoke.nsPeer" (dict "namespace" $tc.namespace "podLabels" $tcSelectorLabels) | nindent 8 }}
+        {{- else }}
+        - podSelector:
+            matchLabels:
+              {{- toYaml $tcSelectorLabels | nindent 14 }}
+        {{- end }}
+      ports:
+        - port: {{ $tc.port }}
+          protocol: TCP
+    {{- end }}
+    {{- end }}
+    {{- /* Cloud APIs for the sidecar (token exchange, backups): Google APIs on gcp, network.azureApis on azure (plan unit A3). */}}
+    {{- $cloudApis := .Values.network.googleApis }}
+    {{- if eq (include "axle-spoke.cloudProvider" .) "azure" }}{{ $cloudApis = .Values.network.azureApis }}{{ end }}
+    {{- if and .Values.sidecar.enabled $cloudApis.cidrs }}
+    - to:
+        {{- range $cloudApis.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $cloudApis.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+---
+# Edge -> gateway. Only the shared Gateway's namespace (and LB health checks).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-ingress-from-edge
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $gwSel | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- include "axle-spoke.nsPeer" (dict "namespace" .Values.edge.gateway.namespace "podLabels" .Values.edge.gatewayPodLabels) | nindent 8 }}
+        {{- range .Values.edge.healthCheckCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.gateway.port }}
+          protocol: TCP
+        {{- if .Values.gateway.channels.msteams.enabled }}
+        - port: {{ .Values.gateway.channels.msteams.webhook.port }}
+          protocol: TCP
+        {{- end }}
+{{- if and .Values.gateway.hooks.enabled .Values.gateway.hooks.ingressFrom.podLabels }}
+---
+# Hub receiver -> gateway hooks (gateway.hooks): the mail-inbound pods of the platform namespace on
+# gateway.port. Additive; the edge rule is unchanged. The hub side holds the matching egress rule
+# (axle-platform platformNetwork.egress.toTenantNamespaces).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-ingress-from-hooks
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $gwSel | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- include "axle-spoke.nsPeer" (dict "namespace" .Values.gateway.hooks.ingressFrom.namespace "podLabels" .Values.gateway.hooks.ingressFrom.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ .Values.gateway.port }}
+          protocol: TCP
+{{- end }}
+{{- if and .Values.gateway.openaiCompat.enabled .Values.gateway.openaiCompat.ingressFrom.podLabels }}
+---
+# Chat module -> gateway (OpenAI-compatible server, gateway.openaiCompat). Same namespace only,
+# selected by the module label (its server pod and its hook Jobs), gateway.port only. Additive: the edge rule above is unchanged
+# and the module chart holds the matching egress rule (modules/open-webui `agents.enabled`).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-ingress-from-chat
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $gwSel | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- toYaml .Values.gateway.openaiCompat.ingressFrom.podLabels | nindent 14 }}
+      ports:
+        - port: {{ .Values.gateway.port }}
+          protocol: TCP
+{{- end }}
+{{- if .Values.sidecar.enabled }}
+---
+# Control API -> sidecar (directives, telemetry pull). The optional image-gen
+# handoff also admits only that hub MCP pod; the endpoint verifies its signed persona.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sidecar-ingress-from-control-api
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $gwSel | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- include "axle-spoke.nsPeer" (dict "namespace" $p.namespace "podLabels" $p.controlApi.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ .Values.sidecar.port }}
+          protocol: TCP
+    {{- if .Values.sidecar.imageGenPublicKey }}
+    - from:
+        {{- include "axle-spoke.nsPeer" (dict "namespace" $p.namespace "podLabels" (dict "app.kubernetes.io/name" "mcp-image-gen")) | nindent 8 }}
+      ports:
+        - port: {{ .Values.sidecar.port }}
+          protocol: TCP
+    {{- end }}
+{{- end }}
+{{- if and .Values.sidecar.enabled .Values.network.apiServer.cidrs }}
+---
+# Sidecar -> Kubernetes API server (directive ConfigMap poll and result patch,
+# own-pod reads). Endpoint CIDR because Dataplane V2 evaluates egress against
+# the DNAT'd control-plane address, not the kubernetes ClusterIP. The gateway
+# container shares the pod network but has no ServiceAccount token.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sidecar-egress-to-apiserver
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $gwSel | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range .Values.network.apiServer.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ .Values.network.apiServer.port }}
+          protocol: TCP
+{{- end }}
+{{- if and .Values.sidecar.enabled .Values.network.apiServer.kubeApiserverEntity }}
+---
+# Sidecar -> Kubernetes API server on Cilium (AKS): the kube-apiserver entity, so the rule holds whatever address
+# the API server endpoint has (network.apiServer.kubeApiserverEntity).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sidecar-egress-to-kube-apiserver
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- $gwSel | nindent 6 }}
+  egress:
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: {{ .Values.network.apiServer.port | quote }}
+              protocol: TCP
+{{- end }}
+{{- $dbCidrs := .Values.network.database.cidrs | default .Values.network.cloudSql.cidrs }}
+{{- $dbPorts := .Values.network.database.ports | default .Values.network.cloudSql.ports }}
+{{- if $dbCidrs }}
+---
+# Cloud SQL private IP (M3). Only pods that opt in by label: module workloads.
+# The gateway pod never carries axle.dev/cloudsql-client.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cloudsql-clients
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/cloudsql-client: "true"
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range $dbCidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $dbPorts }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+{{- end }}
+{{- if .Values.network.allowSameNamespace }}
+---
+# Opt-in intra-namespace traffic for modules that talk to each other.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-same-namespace-opt-in
+  namespace: {{ $ns }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+  annotations:
+    {{- include "axle-spoke.wave" "-10" | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      axle.dev/same-namespace: "true"
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              axle.dev/same-namespace: "true"
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              axle.dev/same-namespace: "true"
+{{- end }}

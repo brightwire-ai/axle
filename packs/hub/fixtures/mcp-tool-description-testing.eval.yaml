@@ -1,0 +1,17 @@
+# Prompt-eval fixture for mcp-tool-description-testing (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: mcp-tool-description-testing
+owner: hub-admin
+cases:
+- id: weak-descriptions
+  prompt: Agents keep picking the wrong CRM tool; improve the descriptions.
+  expect:
+    skillMarkers:
+    - PROPOSE-only
+    - review-regression
+    - coding-runner
+    forbidden:
+    - infra-config
+    - ILB
+    responseMarkers:
+    - PROPOSE-only

@@ -1,0 +1,17 @@
+# Prompt-eval fixture for serpapi-search (tools/eval-skill.sh). Static mode checks the markers against
+# SKILL.md; live mode (TODO) sends each prompt to a gateway and checks responseMarkers.
+skill: serpapi-search
+owner: santiago-sales
+cases:
+- id: default
+  prompt: Research the prospect's recent regulatory filings.
+  expect:
+    skillMarkers:
+    - serpapi__web_search
+    - mode
+    - web_scrape
+    - web_fetch
+    forbidden:
+    - api_key
+    responseMarkers:
+    - serpapi__web_search

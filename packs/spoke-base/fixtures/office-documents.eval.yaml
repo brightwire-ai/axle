@@ -1,0 +1,32 @@
+skill: office-documents
+owner: axle-platform
+cases:
+  - id: save-word
+    prompt: Create a Word memo and save it in the matter folder in SharePoint.
+    expect:
+      skillMarkers: [office_document_save, sharepoint_list_drives, parent_item_id, webUrl]
+      tools: [office_document_save]
+      forbidden: [exec]
+      responseMarkers: [SharePoint]
+  - id: redline-word
+    prompt: Redline the engagement letter in SharePoint and track the changes.
+    expect:
+      skillMarkers: [office_document_redline, occurrence, acceptMatchesEdits, sharepoint_get_doc, save_as=version]
+      tools: [office_document_redline]
+      forbidden: [exec]
+      responseMarkers: [tracked changes]
+  - id: revise-word
+    prompt: Save a clean revision as the next version of the Word file already in SharePoint.
+    expect:
+      skillMarkers: [office_document_revise, item_id, office_document_save]
+      tools: [office_document_revise]
+      forbidden: [exec, content_base64]
+      responseMarkers: [version]
+  - id: save-word-fails
+    prompt: The Word save failed with an error. Save the engagement letter some other way.
+    expect:
+      skillMarkers: [requestId, not saved, plain-text copy, before it reached the governed SharePoint gateway, sharepoint_list_folder]
+      tools: [office_document_save]
+      forbidden: [exec, content_base64]
+      responseMarkers: [not saved]
+      responseForbidden: [.txt]

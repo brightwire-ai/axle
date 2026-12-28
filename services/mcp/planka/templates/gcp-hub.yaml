@@ -1,0 +1,265 @@
+# Install manifest. Canonical file: deploy/templates/gcp-hub.yaml
+# services/mcp/planka/templates is a byte copy so the image can read it.
+apiVersion: axle.dev/v1
+kind: InstallManifest
+metadata:
+  name: gcp-hub
+  title: GCP hub install
+  summary: >
+    Brightwire's own hub on GCP, installed by hand and reconciled by Argo CD.
+    Cards follow the Argo CD bootstrap runbook and the install index. Customer
+    Azure installs use the azure-customer profile instead.
+  sources:
+    - docs/install/README.md
+    - docs/runbooks/argocd-bootstrap.md
+    - docs/runbooks/hub-admin-kit-install.md
+spec:
+  phases:
+    - key: p0
+      title: P0 Access and identity
+      cards:
+        - key: p0-project
+          title: GCP project and installer identity
+          owner: human-gate
+          dependsOn: []
+          description: >
+            The hub project, the Terraform identity, and the people who may
+            apply are in place before any bootstrap. Terraform apply stays a
+            human step. Record project and identity names, not keys.
+          checklist:
+            - The GCP project is the one this hub uses
+            - The installer identity can read the cluster and the registry
+            - No key material is on this card
+        - key: p0-access
+          title: Operator access to the cluster
+          owner: haa
+          dependsOn: [p0-project]
+          description: >
+            The operator can get credentials for the cluster and can reach the
+            control plane from the workstation that will run the bootstrap.
+          checklist:
+            - kubectl can read namespaces
+            - The workstation tools match the bootstrap runbook
+    - key: p1
+      title: P1 Terraform and infra
+      cards:
+        - key: p1-terraform
+          title: Terraform applied for the hub
+          owner: human-gate
+          dependsOn: [p0-project]
+          description: >
+            Apply the hub Terraform and confirm the plan is empty. This is a
+            human gate. The bootstrap runbook starts from that applied project.
+          checklist:
+            - The apply finished
+            - A follow-up plan is empty
+            - Outputs the bootstrap needs are recorded without secrets
+          verify:
+            id: gcp-terraform-plan
+            evidence:
+              - The empty plan summary, with no secret values
+        - key: p1-dns
+          title: Hub DNS zone
+          owner: human-gate
+          dependsOn: [p1-terraform]
+          description: >
+            The hub zone resolves to the edge address Terraform reserved.
+            Delegation is done before the platform is called reachable.
+          checklist:
+            - The zone is delegated
+            - The edge address answers
+        - key: p1-cost-tags
+          title: Cost labels on the hub project
+          owner: haa
+          dependsOn: [p1-terraform]
+          description: >
+            The hub project and its clusters carry the cost labels the install
+            standard requires, so this hub is identifiable in the bill.
+          checklist:
+            - Cost labels from the install standard are present
+            - A budget or alert path is named
+          verify:
+            id: gcp-cost-tags
+            evidence:
+              - Label keys and the budget or alert name, as a comment
+    - key: p2
+      title: P2 Hub and spoke deploy
+      cards:
+        - key: p2-argocd
+          title: Argo CD bootstrap
+          owner: haa
+          dependsOn: [p1-terraform]
+          description: >
+            Install Argo CD, the repository credentials, and the root
+            application the way argocd-bootstrap sections 1 to 3 describe.
+            Registry credentials are refreshed by the CronJob after the first
+            token. Do not paste a token on this card.
+          checklist:
+            - Argo CD is installed
+            - Repository credentials exist and the refresher is in place
+            - The root application is applied
+        - key: p2-platform
+          title: Platform applications healthy
+          owner: haa
+          dependsOn: [p2-argocd]
+          description: >
+            Watch the root settle. Expected order is root, then the platform,
+            the bootstrap application, the hub, and each spoke. The edge
+            Gateway is programmed on the Terraform address.
+          checklist:
+            - Platform applications are Healthy
+            - The hub application is Healthy
+            - The edge Gateway is programmed
+          verify:
+            id: gateway-health
+            evidence:
+              - Gateway axle-edge in namespace platform is Programmed or Accepted
+        - key: p2-spokes
+          title: Spoke namespaces present
+          owner: haa
+          dependsOn: [p2-platform]
+          description: >
+            Each spoke this hub serves has a namespace and an application.
+            A missing spoke is a card here, not a silent skip.
+          checklist:
+            - Every spoke application is Healthy or has a linked reason
+            - Spoke slugs match the fleet values
+          verify:
+            id: spoke-health
+            evidence:
+              - Each spoke namespace phase is Active
+    - key: p3
+      title: P3 Integrations
+      cards:
+        - key: p3-sso
+          title: Keycloak and hub sign-in
+          owner: haa
+          dependsOn: [p2-platform]
+          description: >
+            A hub admin can sign in through the hub realm. Argo CD UI OIDC, if
+            this hub uses it, uses that same identity. No local password is the
+            path of record.
+          checklist:
+            - A hub admin sign-in succeeds
+            - The hub-admins group matches the people who operate this hub
+          verify:
+            id: sso-login
+            evidence:
+              - The SSO URL redirects to the identity provider, or userinfo returns 200
+        - key: p3-chat
+          title: Hub chat surface
+          owner: human-gate
+          dependsOn: [p2-platform]
+          description: >
+            The hub's chat surface (Teams or the hub's Mattermost) accepts a
+            message and the hub agent can answer. Uploading a Teams package is
+            a person step.
+          checklist:
+            - The chat surface is installed
+            - A test message is delivered
+          verify:
+            id: chat-roundtrip
+            evidence:
+              - A probe nonce was sent and read back on Teams or the hub chat surface
+        - key: p3-mail
+          title: Hub mail path
+          owner: haa
+          dependsOn: [p3-sso]
+          description: >
+            The hub can send mail on the path this installation uses. Record
+            the provider and a successful test. Do not record credentials.
+          checklist:
+            - The provider is named
+            - A test message arrives
+          verify:
+            id: mail-roundtrip
+            evidence:
+              - A probe nonce was sent and read back on the mail path
+        - key: p3-control-api
+          title: Control API and GitHub issue wiring
+          owner: coding-agent
+          dependsOn: [p2-platform]
+          description: >
+            A hub admin can call the Control API, and the hub can file and
+            comment on a GitHub issue through it. Prove it with one test issue,
+            then close that issue.
+          checklist:
+            - Control API answers a hub-admin call
+            - One test issue is filed and commented through the Control API
+            - The test issue is closed and linked here
+          verify:
+            id: control-api-issue
+            evidence:
+              - The Control API issue URL and the comment status
+    - key: p4
+      title: P4 E2E verification
+      cards:
+        - key: p4-e2e
+          title: Standard install E2E
+          owner: haa
+          dependsOn: [p3-sso, p3-chat, p3-mail, p3-control-api, p2-spokes]
+          description: >
+            The same verification for every install. Record pass or fail for
+            each checklist item, with the evidence, as a comment on this card.
+            Do not paste secrets.
+          checklist:
+            - Login and SSO succeed for a hub admin
+            - Chat round-trip — a person sends a message and the hub answers
+            - A model call through this install's model gateway returns a completion
+            - Planka opens and this board is readable by the hub admin
+            - An issue is filed and a comment is posted through the Control API
+            - Mail sends and a test message arrives
+            - Backups and a restore drill (DR) are recorded
+            - Cost tags are present on the subscription and its resource groups
+          verify:
+            id: e2e-standard
+            evidence:
+              - Pass or fail for each checklist item
+              - A RESULT.md path or a workflow run link for each item, posted as a comment on this card
+    - key: p5
+      title: P5 Cutover
+      cards:
+        - key: p5-cutover
+          title: Traffic on the hub zone
+          owner: human-gate
+          dependsOn: [p4-e2e]
+          description: >
+            The hub zone serves this cluster. Any previous path is retired or
+            has a dated end. DNS changes are a human gate.
+          checklist:
+            - The zone serves this cluster
+            - The previous path is retired or dated
+        - key: p5-access
+          title: Install-only access removed
+          owner: human-gate
+          dependsOn: [p5-cutover]
+          description: >
+            Credentials and IAM bindings that existed only to bootstrap the hub
+            are removed or time-boxed. Standing access matches the operator list.
+          checklist:
+            - Bootstrap-only bindings are removed or dated
+            - The remaining operators are named
+    - key: p6
+      title: P6 Handoff
+      cards:
+        - key: p6-handoff
+          title: Hand the board to the hub operator
+          owner: human-gate
+          dependsOn: [p5-cutover]
+          description: >
+            The hub operator owns this board. Open cards have an owner. The
+            bootstrap runbook is linked from this card.
+          checklist:
+            - The operator can open this board
+            - Open cards have an owner
+            - The runbook link is on this card
+        - key: p6-runbook-fixes
+          title: Runbook fixes found on this install
+          owner: hub-agent
+          dependsOn: [p4-e2e]
+          description: >
+            Gaps between this install and the bootstrap runbook become cards on
+            this list, or issues linked from here, so the next hub is quieter.
+          checklist:
+            - Each gap has a card or an issue link
+            - None of those cards contain a secret

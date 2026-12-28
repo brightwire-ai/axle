@@ -1,0 +1,12 @@
+axle-hub {{ .Chart.Version }} rendered for namespace {{ .Values.platform.namespace }}.
+{{- if .Values.platformSecrets.enabled }}
+ClusterSecretStore {{ .Values.platformSecrets.storeName }} serves {{ len .Values.platformSecrets.secrets }} ExternalSecrets.
+{{- end }}
+{{- if and .Values.keycloak.enabled .Values.keycloak.realmBootstrap.enabled }}
+Realm bootstrap (PostSync hook) converges realm {{ .Values.keycloak.realmBootstrap.hubRealm.name }} and {{ len .Values.keycloak.realmBootstrap.tenantRealms }} tenant realm(s).
+Client secrets: {{ range .Values.keycloak.realmBootstrap.hubRealm.clients }}{{ .namespace | default $.Values.platform.namespace }}/{{ .secretName }} {{ end }}
+Bootstrap users: {{ len (.Values.keycloak.realmBootstrap.hubRealm.users | default list) }}
+{{- end }}
+{{- if .Values.chat.enabled }}
+Chat glue in namespace {{ .Values.chat.namespace }}: {{ include "axle-hub.chatHostname" . }} -> {{ .Values.chat.service.name }}:{{ .Values.chat.service.port }}.
+{{- end }}

@@ -1,0 +1,127 @@
+{{- if and .Values.keycloak.enabled .Values.keycloak.realmBootstrap.enabled }}
+{{- $rb := .Values.keycloak.realmBootstrap }}
+# The realm bootstrap Job writes OIDC client secrets as Kubernetes Secrets in
+# the platform namespace. Nothing else; no Deployments, no other namespaces.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $rb.serviceAccountName }}
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: keycloak
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $rb.serviceAccountName }}
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: keycloak
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $rb.serviceAccountName }}
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: keycloak
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $rb.serviceAccountName }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $rb.serviceAccountName }}
+    namespace: {{ .Values.platform.namespace }}
+{{- range (include "axle-hub.clientSecretNamespaces" . | fromJsonArray) }}
+---
+# Client Secrets destined for {{ . }} (hubRealm.clients[].namespace): same
+# verbs, that namespace only, bound to the Job's platform ServiceAccount.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $rb.serviceAccountName }}
+  namespace: {{ . }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: keycloak
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $rb.serviceAccountName }}
+  namespace: {{ . }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: keycloak
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $rb.serviceAccountName }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $rb.serviceAccountName }}
+    namespace: {{ $.Values.platform.namespace }}
+{{- end }}
+{{- $prefix := .Values.keycloak.realmBootstrap.tenantNamespacePrefix }}
+{{- $mailHandoff := and .Values.mail.enabled .Values.mail.tenantHandoff }}
+{{- range (include "axle-hub.tenantRealms" . | fromJsonArray) }}
+{{- if and .slug (or .clients $mailHandoff) }}
+---
+# Module OIDC client hand-off for tenant {{ .slug }}: the tenant's ESO
+# ServiceAccount may read exactly these Secrets (written by the Job above, plus
+# the platform mail copy when mail.enabled) and nothing else in the platform
+# namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tenant-client-secrets-{{ .slug }}
+  namespace: {{ $.Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: keycloak
+    axle.dev/tenant: {{ .slug | quote }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames:
+      {{- range .clients }}
+      - {{ .secretName | quote }}
+      {{- end }}
+      {{- if $mailHandoff }}
+      - {{ include "axle-hub.tenantMailSecretName" .slug | quote }}
+      {{- end }}
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-client-secrets-{{ .slug }}
+  namespace: {{ $.Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" $ | nindent 4 }}
+    axle.dev/component: keycloak
+    axle.dev/tenant: {{ .slug | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tenant-client-secrets-{{ .slug }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Values.keycloak.realmBootstrap.tenantSecretStoreServiceAccount }}
+    namespace: {{ printf "%s%s" $prefix .slug }}
+{{- end }}
+{{- end }}
+{{- end }}

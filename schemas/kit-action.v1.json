@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:axle:schema:kit-action.v1",
+  "title": "kit-action.v1",
+  "description": "Vetted Hub Admin Assistant kit action definition (PRD hub-admin-assistant-kit 7.1). Lives at kit/hub-admin-assistant/actions/<id>/action.yaml. Copy in services/control-api/src/schemas/kit-action.v1.json must stay byte-identical.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "version",
+    "executor",
+    "effect",
+    "risk",
+    "idempotency",
+    "params",
+    "rollback",
+    "protected_effect"
+  ],
+  "properties": {
+    "schema": { "const": "kit-action.v1" },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,62}$" },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "executor": { "enum": ["server", "workflow", "attended"] },
+    "effect": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "risk": { "enum": ["low", "medium", "high"] },
+    "idempotency": { "enum": ["natural", "key", "none"] },
+    "params": {
+      "type": "object",
+      "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type"],
+        "properties": {
+          "type": { "enum": ["string", "integer", "boolean"] },
+          "pattern": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "enum_from": { "type": "string", "pattern": "^policy\\.[A-Za-z0-9_.-]+$" },
+          "min": { "type": "integer" },
+          "max": { "type": "integer" },
+          "optional": { "type": "boolean" }
+        }
+      }
+    },
+    "preconditions": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 300 }
+    },
+    "rollback": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "protected_effect": { "type": "boolean" }
+  }
+}

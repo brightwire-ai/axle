@@ -1,0 +1,37 @@
+[
+  {
+    "item_id": "widget-alpha",
+    "name": "Alpha Widget",
+    "category": "hardware",
+    "summary": "Compact synthetic starter widget for bench validation.",
+    "href": "https://example.com/catalog/alpha"
+  },
+  {
+    "item_id": "widget-beta",
+    "name": "Beta Sensor",
+    "category": "telemetry",
+    "summary": "Synthetic status sensor for example monitoring flows.",
+    "href": "https://example.com/catalog/beta"
+  },
+  {
+    "item_id": "widget-gamma",
+    "name": "Gamma Relay",
+    "category": "routing",
+    "summary": "Lightweight synthetic relay module.",
+    "href": "https://example.com/catalog/gamma"
+  },
+  {
+    "item_id": "widget-delta",
+    "name": "Delta Kit",
+    "category": "starter",
+    "summary": "Sample assembly kit with zero external dependencies.",
+    "href": "https://example.com/catalog/delta"
+  },
+  {
+    "item_id": "widget-epsilon",
+    "name": "Epsilon Dock",
+    "category": "accessories",
+    "summary": "Modular bench dock for synthetic testing.",
+    "href": "https://example.com/catalog/epsilon"
+  }
+]

@@ -1,0 +1,37 @@
+---
+// One approved case. Omit the section when the name, result, or picture is not approved.
+// Import as @kit/components/sections/CaseStudy.astro.
+import './sections.css';
+
+const {
+  id,
+  eyebrow,
+  client,
+  title,
+  summary,
+  image,
+  imageAlt = '',
+  href,
+  hrefLabel = 'Read the case',
+} = Astro.props;
+---
+
+{(title || client) && (
+  <section class="ax-section ax-band--low" id={id}>
+    <div class="ax-wrap ax-split__grid">
+      <div>
+        {(eyebrow || client) && <p class="ax-kicker">{eyebrow || client}</p>}
+        {title && <h2 class="ax-h2">{title}</h2>}
+        {summary && <p class="ax-intro">{summary}</p>}
+        {href && (
+          <p class="ax-case__link"><a href={href}>{hrefLabel}</a></p>
+        )}
+      </div>
+      {image && (
+        <figure class="ax-split__media">
+          <img src={image} alt={imageAlt} width="1200" height="800" />
+        </figure>
+      )}
+    </div>
+  </section>
+)}

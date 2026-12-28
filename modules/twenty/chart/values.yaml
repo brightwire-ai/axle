@@ -1,0 +1,341 @@
+# module-twenty values. Same contract as module-planka: the spoke-modules
+# ApplicationSet loads spokes/<slug>/values.yaml plus the module entry's
+# `values`, and injects tenant.slug, module.enabled, module.state and
+# module.retainDataUntil. Nothing here names a tenant, hostname, project or
+# secret value.
+
+profile: ""
+# Cloud provider (plan unit A2): empty follows secrets.provider (shared spoke values), else gcp.
+# azure: Entra Workload Identity annotations on the module ServiceAccount (tenant.azure.clientId,
+# secrets.azure.tenantId), the webhook pod label, AXLE_CLOUD_PROVIDER on the hook containers and
+# no metadata-server egress.
+cloud:
+  provider: ""
+tenant:
+  slug: example
+  profile: ""
+  hostname: ""
+  gsaEmail: ""
+  # Client id of the tenant user-assigned identity (Azure); the module ServiceAccount binds to it.
+  azure:
+    clientId: ""
+  namespacePrefix: spoke-
+  labelKeys:
+    tenant: axle.dev/tenant
+    profile: axle.dev/profile
+platform:
+  namespace: platform
+  governedGateway:
+    podLabels:
+      app.kubernetes.io/name: governed-gateway
+    port: 8080
+    url: http://governed-gateway.platform.svc.cluster.local:8080
+  keycloak:
+    url: https://auth.example.com
+edge:
+  # Edge flavour (plan unit A4): gke | agc | ngf. Empty: gke on cloud.provider gcp, agc (Application Gateway
+  # for Containers) on azure; ngf (NGINX Gateway Fabric) for the azure `small` sizing profile. Selects the
+  # health-check and backend-timeout objects beside each route (templates/_edge.tpl); on agc/ngf a route names
+  # no sectionName because the Gateway has one https listener per hostname (axle-platform edge.*).
+  flavor: ""
+  gateway:
+    name: axle-edge
+    namespace: platform
+    sectionName: https
+  gatewayPodLabels: {}
+  healthCheckCidrs: []
+network:
+  cloudSql:
+    cidrs: []
+    ports: [5432]
+  # Provider-neutral name of cloudSql (plan unit A5); each key, when set, wins over cloudSql's.
+  # Azure: the delegated subnet CIDR of the Flexible Server (Terraform output postgres_subnet_cidr).
+  database:
+    cidrs: []
+    ports: []
+  googleApis:
+    cidrs:
+      - 199.36.153.4/30
+    ports: [443]
+  # Azure (cloud.provider=azure) counterpart of googleApis (plan unit A3): the Entra token endpoint and the
+  # Blob endpoint (backups, restore, sync, builders). NetworkPolicy takes no hostnames: the private-endpoint
+  # subnet (Terraform output subnet_cidrs.private_endpoints) and the path to login.microsoftonline.com.
+  azureApis:
+    cidrs: []
+    ports: [443]
+  keycloak:
+    cidrs: []
+    port: 443
+    # In-cluster Keycloak (plan unit A9): with split-horizon DNS the public hostname resolves to the Keycloak Service,
+    # so module pods reach the Keycloak pods (podLabels in namespace) on httpsPort and cidrs are not rendered.
+    # null: true on cloud.provider azure.
+    inCluster: null
+    namespace: platform
+    podLabels:
+      app.kubernetes.io/name: keycloak
+    httpsPort: 8443
+  # Microsoft Entra ID sign-in (auth.microsoft.enabled): login.microsoftonline.com and
+  # graph.microsoft.com answer from the published Entra ranges; the fleet may narrow or
+  # replace them. Google sign-in needs no extra range: *.googleapis.com resolves to the
+  # Private Google Access VIP (network.googleApis.cidrs) inside the VPC.
+  microsoftIdentity:
+    cidrs:
+      - 20.190.128.0/18
+      - 40.126.0.0/18
+    port: 443
+  metadataServer:
+    cidr: 169.254.169.254/32
+    ports: [80, 988]
+secrets:
+  # gcp | azure (shared with axle-spoke); cloud.provider wins when set.
+  provider: ""
+  azure:
+    # Entra tenant id of the installation.
+    tenantId: ""
+    # Same keys as axle-spoke secrets.azure (the fleet renders a module with its spoke's values file): the tenant
+    # vault and the client id of the tenant external-secrets identity. They configure the store this chart reads
+    # (storeName: the spoke's SecretStore, azurekv on azure); the module renders no Key Vault store of its own. On
+    # azure every remoteRef key is the in-vault name (module.secretRef: slug dropped, KEY with dashes).
+    vaultUrl: ""
+    clientId: ""
+  storeName: gcp-secret-manager
+  refreshInterval: 1h
+  hubHandoff:
+    enabled: true
+    hubNamespace: platform
+    serviceAccount: external-secrets
+    caConfigMap: kube-root-ca.crt
+sidecar:
+  backupBucket: ""
+
+module:
+  name: twenty
+  enabled: true
+  state: ""
+  retainDataUntil: ""
+  hostname: ""
+  hostnamePrefix: crm
+
+# Digest-pinned images (module.yaml spec.images).
+image: docker.io/twentycrm/twenty@sha256:0f4ff7617ca3dbf17b10f566bbcf5b1b3c6dffd409e6da6d7ba0493d1583f330
+tools:
+  image: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+database:
+  # Hostname or IP (fleet): Flexible Server FQDN (Terraform output postgres_fqdn) or Cloud SQL
+  # private IP (sql_private_ip). Required when the module is active.
+  host: ""
+  port: 5432
+  name: ""
+  user: ""
+  passwordKey: TWENTY_DB_PASSWORD
+  # Cloud SQL requires TLS (ENCRYPTED_ONLY) and presents a Google-CA certificate
+  # on a private IP; Twenty's PG_SSL_ALLOW_SELF_SIGNED keeps TLS on without
+  # chain or hostname verification. Unset = follows sslMode: true for require,
+  # false for verify-ca / verify-full (node-postgres then reads PGSSLMODE and
+  # verifies against the default store plus NODE_EXTRA_CA_CERTS = sslCa).
+  allowSelfSignedTls: null
+  # TLS (plan unit A5), libpq names: empty = require on gcp (Cloud SQL, Google-CA certificate on a
+  # private IP: TLS on, chain not verified), verify-full on azure (Flexible Server FQDN, public CA).
+  # verify-ca / verify-full need sslCa.
+  sslMode: ""
+  # PEM CA bundle that signs the server certificate (Terraform output postgres_ca_bundle: DigiCert
+  # Global Root G2 + Microsoft RSA Root CA 2017). Rendered into ConfigMap module-<name>-db-ca and
+  # mounted at /etc/axle/db-ca/ca.crt (PGSSLROOTCERT; NODE_EXTRA_CA_CERTS for Node.js clients).
+  sslCa: ""
+
+twenty:
+  port: 3000
+  replicas: 1
+  # APP_SECRET (legacy name) and ENCRYPTION_KEY are fed from the same Secret
+  # Manager entry so either Twenty generation accepts the instance...
+  appSecretKey: TWENTY_APP_SECRET
+  # ...unless the restored instance used a distinct ENCRYPTION_KEY: then name its
+  # tenant--<slug>--<key> here (tenant-c, 2026-09-21: the legacy pods had)
+  # TWENTY_ENCRYPTION_KEY next to TWENTY_APP_SECRET; the workspace signing key and
+  # every enc:v2 field are encrypted under it, and Twenty answers "No encryption key
+  # matches keyId" with the wrong one). Empty = same entry as appSecretKey.
+  encryptionKeyKey: ""
+  storage:
+    type: local
+    className: standard-rwo
+    size: 10Gi
+    accessModes: [ReadWriteOnce]
+    # Empty: the provisioner binds the claim and Kubernetes records the PV name.
+    # Set this only to keep a restored volume. The name is immutable once bound.
+    volumeName: ""
+    mountPath: /app/packages/twenty-server/.local-storage
+  signUpDisabled: false
+  multiWorkspace: false
+  # Sign-in methods offered by Twenty itself, behind the oauth2-proxy gate (README
+  # "Sign-in methods"). Twenty community has no OIDC; parity with the legacy instances
+  # is Google (and optionally Microsoft) social sign-in next to e-mail/password. The
+  # OAuth client id and secret are tenant secrets tenant--<slug>--<key> read through the
+  # tenant SecretStore (that identity reads the tenant-- prefix only; int--crm--* belongs
+  # to the mcp-crm identity), synced into Secret module-twenty-auth only while a provider
+  # is enabled, so tenants without them render no reference to the keys. Callback URLs
+  # default to the module hostname: /auth/google/redirect and /auth/microsoft/redirect
+  # (Twenty docs, self-host setup); register them on the OAuth client / app registration.
+  auth:
+    password:
+      enabled: true
+    google:
+      enabled: false
+      clientIdKey: TWENTY_GOOGLE_CLIENT_ID
+      clientSecretKey: TWENTY_GOOGLE_CLIENT_SECRET
+      callbackUrl: ""
+    microsoft:
+      enabled: false
+      clientIdKey: TWENTY_MICROSOFT_CLIENT_ID
+      clientSecretKey: TWENTY_MICROSOFT_CLIENT_SECRET
+      # Twenty (v2.12 through v2.15) hard-codes the `common` Entra endpoint, so the app registration
+      # must be multi-tenant (AzureADMultipleOrgs); a single-tenant app answers AADSTS50194. It is a
+      # separate app from the realm's Keycloak broker app; "Assignment required" on its enterprise app
+      # keeps it to the customer's people (README "Sign-in methods", per-spoke checklist).
+      callbackUrl: ""
+      # AUTH_MICROSOFT_APIS_CALLBACK_URL: Twenty v2.15 validates it whenever AUTH_MICROSOFT_ENABLED
+      # and refuses to boot without it. Empty = https://<module hostname>/auth/microsoft-apis/get-access-token.
+      # Not rendered when twenty.extraEnv already sets it (spokes that pinned it there first).
+      apisCallbackUrl: ""
+  # The image runs `yarn` in its entrypoint and writes under /app; a read-only
+  # root is not possible with the upstream image (module.yaml notes).
+  readOnlyRootFilesystem: false
+  extraEnv: []
+  worker:
+    # The worker runs as a container in the server pod (TW-COLOC, README "Worker"): the
+    # ReadWriteOnce claim twenty-local-storage attaches on one node, so a separate worker
+    # Deployment can be scheduled onto another node and stay Pending on Multi-Attach.
+    # No replicas of its own: it scales with twenty.replicas.
+    enabled: true
+  probes:
+    startupFailureThreshold: 60
+
+redis:
+  # valkey/valkey:8-alpine index digest (crane digest and Docker-Content-Digest, 2026-12-08). Image is Valkey 8.1.12.
+  image: docker.io/valkey/valkey@sha256:c3b7a10e8080c9de0c61791a78c791b293fa440e791d7b67bcd2be968f3446a7
+  port: 6379
+  # This digest runs uid 999. Its primary group is 1000; Alpine already uses gid 999 for the ping group.
+  runAsUser: 999
+  runAsGroup: 1000
+  resources:
+    requests: { cpu: 50m, memory: 64Mi, ephemeral-storage: 64Mi }
+    limits: { cpu: 250m, memory: 256Mi, ephemeral-storage: 256Mi }
+  dataSizeLimit: 256Mi
+
+# oauth2-proxy sidecar (module.yaml sso.mode: oauth2-proxy): the only path from
+# the edge to Twenty. Twenty's own login (email/password, closed sign-up) sits
+# behind it; Twenty community has no OIDC of its own.
+oauth2Proxy:
+  image: quay.io/oauth2-proxy/oauth2-proxy@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+  port: 4180
+  runAsUser: 65532
+  cookieSecretKey: TWENTY_OAUTH2_COOKIE_SECRET
+  cookieName: _axle_twenty
+  emailDomains: ["*"]
+  skipAuthRoutes:
+    - "^/healthz"
+  resources:
+    requests: { cpu: 50m, memory: 64Mi, ephemeral-storage: 64Mi }
+    limits: { cpu: 250m, memory: 128Mi, ephemeral-storage: 128Mi }
+
+# Outbound mail through the platform relay (axle docs/runbooks/platform-mail.md):
+# workspace invitations, password reset, e-mail verification. The hub (axle-hub
+# mail.*) syncs platform--mail--* into Secret platform/tenant--<slug>--mail and
+# lets this tenant's ESO ServiceAccount read it; the chart pulls it through the
+# hub hand-off SecretStore (module-twenty-hub) into module-twenty-mail, read by
+# the server and the worker (the worker sends).
+mail:
+  enabled: false
+  # Hub Secret name; empty = tenant--<slug>--mail.
+  handoffSecretName: ""
+  # EMAIL_FROM_NAME; empty = tenant.displayName, else "CRM".
+  fromName: ""
+  # Per-tenant from-address override: Secret Manager tenant--<slug>--<fromKey>
+  # read through the tenant SecretStore. Empty = the platform SMTP_FROM.
+  fromKey: ""
+  # EMAIL_SMTP_NO_TLS: false keeps STARTTLS on the submission port.
+  noTls: false
+  # Relay address(es) and port for the egress NetworkPolicy; empty renders no rule.
+  relay:
+    cidrs: []
+    port: 587
+
+sso:
+  enabled: true
+  clientId: twenty
+  realm: ""
+  issuer: ""
+  handoffSecretName: ""
+  scopes: openid email profile
+
+# Agent tool surface (M8): mcp-crm (pending port) reaches twenty-api:3000 from
+# the platform namespace; the verify hook skips the gateway check until then.
+agentTools:
+  mcpServer: crm
+  ingressFrom:
+    podLabels:
+      app.kubernetes.io/name: mcp-crm
+  tokenSecret:
+    name: gateway-tokens
+    key: MCP_TOKEN
+
+backup:
+  enabled: true
+  bucket: ""
+  prefix: ""
+migrate:
+  enabled: true
+verify:
+  enabled: true
+  checkToolSurface: false
+  # PostSync -verify-schema Job (Twenty image): upgrade:status must be "Up to date".
+  schemaCheck: true
+  forceFail: false
+restore:
+  # Backup object to replay before the migration: gs://<bucket>/<object> or az://<account>/<container>/<object>.
+  fromObject: ""
+hooks:
+  activeDeadlineSeconds: 1500
+  backoffLimit: 0
+  # ttlSecondsAfterFinished is intentionally omitted on BeforeHookCreation
+  # Argo CD hook Jobs so Kubernetes TTL does not deadlock on hook-finalizer.
+  resources:
+    requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 512Mi }
+    limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 2Gi }
+
+profiles:
+  lite:
+    resources:
+      requests: { cpu: 154m, memory: 1Gi, ephemeral-storage: 512Mi }
+      limits: { cpu: "1", memory: 2Gi, ephemeral-storage: 2Gi }
+    worker:
+      requests: { cpu: 100m, memory: 512Mi, ephemeral-storage: 512Mi }
+      limits: { cpu: 500m, memory: 1Gi, ephemeral-storage: 2Gi }
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  standard:
+    resources:
+      requests: { cpu: 154m, memory: 1Gi, ephemeral-storage: 512Mi }
+      limits: { cpu: "2", memory: 2Gi, ephemeral-storage: 2Gi }
+    worker:
+      requests: { cpu: 100m, memory: 512Mi, ephemeral-storage: 512Mi }
+      limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 2Gi }
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  regulated:
+    resources:
+      requests: { cpu: 500m, memory: 1Gi, ephemeral-storage: 512Mi }
+      limits: { cpu: "2", memory: 2Gi, ephemeral-storage: 2Gi }
+    worker:
+      requests: { cpu: 100m, memory: 512Mi, ephemeral-storage: 512Mi }
+      limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 2Gi }
+    runtimeClassName: gvisor
+    nodeSelector:
+      axle.dev/pool: regulated
+    tolerations:
+      - key: axle.dev/pool
+        operator: Equal
+        value: regulated
+        effect: NoSchedule

@@ -1,0 +1,321 @@
+# module-documenso values. Neutral defaults; the Argo spoke-modules ApplicationSet
+# loads spokes/<slug>/values.yaml (tenant, platform, network, edge, secrets,
+# sidecar keys are shared with axle-spoke) plus the module entry's `values` from
+# spokes/<slug>/modules.yaml, and injects tenant.slug, module.enabled,
+# module.state and module.retainDataUntil as parameters. Nothing here names a
+# tenant, hostname, project or secret value. values.schema.json validates the
+# module keys; the shared keys stay open because the spoke file carries more.
+
+# Shared with axle-spoke (same keys, same meaning). Only the keys this chart
+# reads are listed; unknown keys from the spoke values file are ignored.
+profile: ""
+# Cloud provider (plan unit A2): empty follows secrets.provider (shared spoke values), else gcp.
+# azure: Entra Workload Identity annotations on the module ServiceAccount (tenant.azure.clientId,
+# secrets.azure.tenantId), the webhook pod label, AXLE_CLOUD_PROVIDER on the hook containers and
+# no metadata-server egress.
+cloud:
+  provider: ""
+tenant:
+  slug: example
+  profile: ""
+  hostname: ""
+  displayName: ""
+  gsaEmail: ""
+  # Client id of the tenant user-assigned identity (Azure); the module ServiceAccount binds to it.
+  azure:
+    clientId: ""
+  namespacePrefix: spoke-
+  labelKeys:
+    tenant: axle.dev/tenant
+    profile: axle.dev/profile
+platform:
+  namespace: platform
+  keycloak:
+    url: https://auth.example.com
+edge:
+  # Edge flavour (plan unit A4): gke | agc | ngf. Empty: gke on cloud.provider gcp, agc (Application Gateway
+  # for Containers) on azure; ngf (NGINX Gateway Fabric) for the azure `small` sizing profile. Selects the
+  # health-check and backend-timeout objects beside each route (templates/_edge.tpl); on agc/ngf a route names
+  # no sectionName because the Gateway has one https listener per hostname (axle-platform edge.*).
+  flavor: ""
+  gateway:
+    name: axle-edge
+    namespace: platform
+    sectionName: https
+  gatewayPodLabels: {}
+  healthCheckCidrs: []
+network:
+  # Cloud SQL private address(es). The spoke chart renders the egress allow for
+  # pods labelled axle.dev/cloudsql-client="true" from the same key; this chart
+  # only labels its pods and warns in NOTES when the list is empty.
+  cloudSql:
+    cidrs: []
+    ports: [5432]
+  # Provider-neutral name of cloudSql (plan unit A5); each key, when set, wins over cloudSql's.
+  # Azure: the delegated subnet CIDR of the Flexible Server (Terraform output postgres_subnet_cidr).
+  database:
+    cidrs: []
+    ports: []
+  # Private Google Access range: storage.googleapis.com (the S3-compatible XML
+  # API for uploads, and the backup bucket for the hooks) resolves here.
+  googleApis:
+    cidrs:
+      - 199.36.153.4/30
+    ports: [443]
+  # Azure (cloud.provider=azure) counterpart of googleApis (plan unit A3): the Entra token endpoint and the
+  # Blob endpoint (backups, restore, sync, builders). NetworkPolicy takes no hostnames: the private-endpoint
+  # subnet (Terraform output subnet_cidrs.private_endpoints) and the path to login.microsoftonline.com.
+  azureApis:
+    cidrs: []
+    ports: [443]
+  # Public address of the shared edge in front of Keycloak (OIDC discovery,
+  # token endpoint, userinfo). Empty renders no allow.
+  keycloak:
+    cidrs: []
+    port: 443
+    # In-cluster Keycloak (plan unit A9): with split-horizon DNS the public hostname resolves to the Keycloak Service,
+    # so module pods reach the Keycloak pods (podLabels in namespace) on httpsPort and cidrs are not rendered.
+    # null: true on cloud.provider azure.
+    inCluster: null
+    namespace: platform
+    podLabels:
+      app.kubernetes.io/name: keycloak
+    httpsPort: 8443
+  metadataServer:
+    cidr: 169.254.169.254/32
+    ports: [80, 988]
+secrets:
+  # gcp | azure (shared with axle-spoke); cloud.provider wins when set.
+  provider: ""
+  azure:
+    # Entra tenant id of the installation.
+    tenantId: ""
+    # Same keys as axle-spoke secrets.azure (the fleet renders a module with its spoke's values file): the tenant
+    # vault and the client id of the tenant external-secrets identity. They configure the store this chart reads
+    # (storeName: the spoke's SecretStore, azurekv on azure); the module renders no Key Vault store of its own. On
+    # azure every remoteRef key is the in-vault name (module.secretRef: slug dropped, KEY with dashes).
+    vaultUrl: ""
+    clientId: ""
+  storeName: gcp-secret-manager
+  refreshInterval: 1h
+  hubHandoff:
+    enabled: true
+    hubNamespace: platform
+    serviceAccount: external-secrets
+    caConfigMap: kube-root-ca.crt
+sidecar:
+  backupBucket: ""
+
+# ---------------------------------------------------------------------------
+# Module contract (PRD 14.2)
+# ---------------------------------------------------------------------------
+module:
+  name: documenso
+  enabled: true
+  state: ""
+  retainDataUntil: ""
+  # Public hostname; empty = <hostnamePrefix>.<tenant.hostname>. It is also
+  # NEXT_PUBLIC_WEBAPP_URL: every signing link Documenso sends embeds it. A
+  # pre-Axle hostname keeps working through an edge redirect (axle-spoke
+  # edge.redirects, 302 with path and query preserved), not a second name here.
+  hostname: ""
+  hostnamePrefix: sign
+
+# Digest-pinned images (module.yaml spec.images). The fleet may override
+# tools.image; the Documenso image is the module release (M7). A restored dump
+# must not be newer than this image: Prisma cannot migrate a schema backwards.
+image: docker.io/documenso/documenso@sha256:f9976d2142d34ee89506e161b0a5ec859a0c327f3fe0a398b46d3941fc8dd35e
+tools:
+  image: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+database:
+  # Hostname or IP (fleet): Flexible Server FQDN (Terraform output postgres_fqdn) or Cloud SQL
+  # private IP (sql_private_ip). Required when the module is active.
+  host: ""
+  port: 5432
+  # Defaults: documenso_<slug> / documenso_<slug> (data contract).
+  name: ""
+  user: ""
+  passwordKey: DOCUMENSO_DB_PASSWORD
+  # Cloud SQL requires TLS (ENCRYPTED_ONLY). Prisma knows only disable/prefer/require: require is
+  # TLS on without chain verification (the Google-CA certificate on a private IP); verify-ca and
+  # verify-full become sslmode=require&sslcert=<CA>&sslaccept=strict in the Prisma URL. Prisma reads
+  # only the first certificate of sslcert: the Terraform bundle lists DigiCert Global Root G2 (the
+  # current Flexible Server root) first.
+  # TLS (plan unit A5), libpq names: empty = require on gcp (Cloud SQL, Google-CA certificate on a
+  # private IP: TLS on, chain not verified), verify-full on azure (Flexible Server FQDN, public CA).
+  # verify-ca / verify-full need sslCa.
+  sslMode: ""
+  # PEM CA bundle that signs the server certificate (Terraform output postgres_ca_bundle: DigiCert
+  # Global Root G2 + Microsoft RSA Root CA 2017). Rendered into ConfigMap module-<name>-db-ca and
+  # mounted at /etc/axle/db-ca/ca.crt (PGSSLROOTCERT; NODE_EXTRA_CA_CERTS for Node.js clients).
+  sslCa: ""
+
+documenso:
+  port: 3000
+  # One writer: the start script runs `prisma migrate deploy` before the server.
+  replicas: 1
+  # Secret Manager keys under tenant--<slug>--, synced into module-documenso-secrets.
+  nextauthSecretKey: DOCUMENSO_NEXTAUTH_SECRET
+  encryptionKeyKey: DOCUMENSO_ENCRYPTION_KEY
+  encryptionSecondaryKeyKey: DOCUMENSO_ENCRYPTION_SECONDARY_KEY
+  # Account creation. Email/password sign-in stays on (a migrated instance's
+  # users have passwords); public e-mail sign-up is off, so new people arrive
+  # through the tenant realm (OIDC sign-up) or an organisation invitation.
+  auth:
+    disableEmailPasswordSignup: true
+    # Comma-separated e-mail domains allowed to sign up (NEXT_PRIVATE_ALLOWED_SIGNUP_DOMAINS); empty = any.
+    allowedSignupDomains: ""
+  # Shown as the support address in the UI; empty = not rendered.
+  supportEmail: ""
+  # Hosts Documenso may deliver webhooks to although they resolve to private
+  # addresses (NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS, comma-separated). Webhook
+  # targets also need an egress rule (webhooks.egress below).
+  webhookSsrfBypassHosts: ""
+  # The image writes a license cache next to the app (/app/apps/remix); on the
+  # read-only root that write fails, is caught and logged once (no license is
+  # used). Everything else writes to /tmp only (HOME, npm and Prisma caches).
+  readOnlyRootFilesystem: true
+  # Load balancer backend timeout (gke GCPBackendPolicy, agc RoutePolicy, ngf ProxySettingsPolicy): uploads and the completing signature
+  # (sealing) can outlast the 30 s default on slow links.
+  backendTimeoutSeconds: 300
+  extraEnv: []
+  probes:
+    # Prisma migrations run before the server listens; a fresh database needs
+    # ~1 min for the 160+ migrations.
+    startupFailureThreshold: 60
+
+# PDF sealing (NEXT_PRIVATE_SIGNING_TRANSPORT=local): the tenant's PKCS#12 file
+# is mounted read-only at mountPath (NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH). The
+# ExternalSecret decodes a base64-encoded Secret Manager value (Documenso's
+# NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS form) and passes a raw .p12 through.
+signing:
+  certificateEntry: DOCUMENSO_SIGNING_P12
+  passphraseEntry: DOCUMENSO_SIGNING_PASSPHRASE
+  mountPath: /opt/documenso
+  # Shown in the signature dictionary (NEXT_PUBLIC_SIGNING_CONTACT_INFO); empty = the module URL.
+  contactInfo: ""
+
+# Uploads (NEXT_PUBLIC_UPLOAD_TRANSPORT). s3: a dedicated tenant bucket over the
+# GCS XML API with the HMAC key of a storage-only service account (Terraform
+# tenant_extra_bucket_purposes + the documenso-<slug>@ account; key created
+# with gcloud, docs/runbooks/documenso.md). database: PDFs inline in Postgres
+# (no bucket; the existing S3_PATH rows of a migrated instance become unreadable).
+uploads:
+  transport: s3
+  # Bucket name; required with transport s3.
+  bucket: ""
+  endpoint: https://storage.googleapis.com
+  region: auto
+  forcePathStyle: true
+  accessKeyIdKey: DOCUMENSO_S3_ACCESS_KEY_ID
+  secretAccessKeyKey: DOCUMENSO_S3_SECRET_ACCESS_KEY
+
+# Outbound mail (docs/runbooks/platform-mail.md). Documenso mails every signing
+# request, reminder, completion notice and password reset; without mail it can
+# prepare documents but recipients never hear of them. On: the relay values come
+# from the hub hand-off Secret tenant--<slug>--mail through SecretStore
+# module-documenso-hub by secretKeyRef only, and the egress policy opens
+# mail.relay.cidrs:port for the server pod.
+mail:
+  enabled: false
+  # empty = tenant--<slug>--mail (written by the hub realm bootstrap).
+  handoffSecretName: ""
+  # Per-tenant from-address override: Secret Manager tenant--<slug>--<fromKey>
+  # through the tenant store. Empty = the platform SMTP_FROM.
+  fromKey: ""
+  # Display name (NEXT_PRIVATE_SMTP_FROM_NAME); empty = "<tenant displayName> Sign", else "Sign".
+  fromName: ""
+  # false = STARTTLS on the submission port (587, the platform relay).
+  secure: false
+  relay:
+    cidrs: []
+    port: 587
+
+sso:
+  enabled: true
+  clientId: documenso
+  # Realm name; empty = client-<slug>.
+  realm: ""
+  # Issuer; empty = <platform.keycloak.url>/realms/<realm>.
+  issuer: ""
+  # Hub Secret written by the realm bootstrap; empty = tenant--<slug>--keycloak-client-<clientId>.
+  handoffSecretName: ""
+  providerLabel: Sign in with SSO
+  # OIDC sign-up of realm users who have no Documenso account yet.
+  allowSignup: true
+  # Documenso sends prompt=login by default; "" keeps that, "none"/"select_account" override it.
+  prompt: ""
+  # OIDC callback path (module.yaml sso.redirectPath).
+  redirectPath: /api/auth/callback/oidc
+
+# Webhooks Documenso delivers (configured per team in the application). The pod
+# has no internet egress; list the targets that must be reachable.
+webhooks:
+  egress:
+    cidrs: []
+    ports: [443]
+
+# Agent tool surface (M8): tenant-scoped Sign MCP server in the platform namespace.
+agentTools:
+  mcpServer: sign
+  # Optional tenant-local exact-source replacement API. Pin to the published mcp-sign image.
+  draftPdf:
+    enabled: false
+    image: registry.example.com/axle/mcp-sign@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    port: 8081
+    gatewayPublicKeyPem: ""
+
+# Lifecycle hooks (M5). All run as ServiceAccount module-documenso.
+backup:
+  enabled: true
+  bucket: ""
+  # Object prefix; empty = <slug>/modules/documenso.
+  prefix: ""
+verify:
+  enabled: true
+  # S3 ListObjectsV2 on the uploads bucket with the module HMAC key (transport s3).
+  checkStorage: true
+  # OIDC authorize URL through the server (sso.enabled).
+  checkSso: true
+  forceFail: false
+restore:
+  # gs://<bucket>/<object> or az://<account>/<container>/<object> of a backup or sanitized legacy dump to replay before
+  # the rollout. Set for one sync, then unset.
+  fromObject: ""
+hooks:
+  activeDeadlineSeconds: 900
+  backoffLimit: 0
+  # ttlSecondsAfterFinished is intentionally omitted on BeforeHookCreation
+  # Argo CD hook Jobs so Kubernetes TTL does not deadlock on hook-finalizer.
+  resources:
+    requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 512Mi }
+    limits: { cpu: 500m, memory: 512Mi, ephemeral-storage: 2Gi }
+
+profiles:
+  lite:
+    resources:
+      requests: { cpu: 116m, memory: 768Mi, ephemeral-storage: 256Mi }
+      limits: { cpu: "1", memory: 1536Mi, ephemeral-storage: 1Gi }
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  standard:
+    resources:
+      requests: { cpu: 154m, memory: 1Gi, ephemeral-storage: 256Mi }
+      limits: { cpu: "1", memory: 2Gi, ephemeral-storage: 1Gi }
+    runtimeClassName: ""
+    nodeSelector: {}
+    tolerations: []
+  regulated:
+    resources:
+      requests: { cpu: 500m, memory: 1Gi, ephemeral-storage: 256Mi }
+      limits: { cpu: "1", memory: 2Gi, ephemeral-storage: 1Gi }
+    runtimeClassName: gvisor
+    nodeSelector:
+      axle.dev/pool: regulated
+    tolerations:
+      - key: axle.dev/pool
+        operator: Equal
+        value: regulated
+        effect: NoSchedule

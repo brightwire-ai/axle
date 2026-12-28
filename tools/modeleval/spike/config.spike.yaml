@@ -1,0 +1,36 @@
+model_list:
+  - model_name: simple
+    litellm_params: { model: openai/simple-placeholder, api_key: sk-placeholder, api_base: http://127.0.0.1:9 }
+    model_info: { input_cost_per_token: 5.0e-7, output_cost_per_token: 3.0e-6, max_input_tokens: 1048576, bw_tier: simple, bw_tool_safe: true }
+  - model_name: medium
+    litellm_params: { model: openai/medium-placeholder, api_key: sk-placeholder, api_base: http://127.0.0.1:9 }
+    model_info: { input_cost_per_token: 5.0e-7, output_cost_per_token: 3.0e-6, max_input_tokens: 1048576, bw_tier: medium, bw_tool_safe: true }
+  - model_name: complex
+    litellm_params: { model: openai/complex-placeholder, api_key: sk-placeholder, api_base: http://127.0.0.1:9 }
+    model_info: { input_cost_per_token: 3.0e-6, output_cost_per_token: 1.5e-5, max_input_tokens: 1000000, bw_tier: complex, bw_tool_safe: false }
+  - model_name: auto
+    litellm_params:
+      model: auto_router/complexity_router
+      complexity_router_default_model: medium
+      complexity_router_config:
+        tiers: { SIMPLE: simple, MEDIUM: medium, COMPLEX: complex, REASONING: complex }
+        classifier_type: heuristic
+        classification_mode: user_turn
+        classifier_context_window_size: 3
+        session_affinity: true
+        session_affinity_ttl_seconds: 3600
+        enable_context_window_escalation: true
+        keyword_tier_rules: []
+router_settings:
+  model_group_alias:
+    default: { model: medium, hidden: false }
+    Auto: { model: medium, hidden: true }
+  fallbacks:
+    - simple: [medium]
+    - complex: [medium]
+  enable_pre_call_checks: true
+litellm_settings:
+  store_prompts_in_spend_logs: false
+  drop_params: true
+general_settings:
+  master_key: sk-spike-master
