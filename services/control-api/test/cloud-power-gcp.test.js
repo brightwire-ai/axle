@@ -452,14 +452,20 @@ test('GCP opt-in power reader IAM role is read/get/list only and defaults off', 
   );
 
   // The installation's environment root is not part of the public snapshot.
-  const rootVarsUrl = new URL('../../../terraform/gcp/envs/example-env/variables.tf', import.meta.url);
+  const rootVarsUrl = new URL(
+    '../../../terraform/gcp/envs/example-env/variables.tf',
+    import.meta.url,
+  );
   if (existsSync(rootVarsUrl)) {
     const rootVars = readFileSync(
       new URL('../../../terraform/gcp/envs/example-env/variables.tf', import.meta.url),
       'utf8',
     );
-    assert.match(rootVars, /variable "control_api_power_reader_enabled"[\s\S]*?default\s+=\s+false/);
-  
+    assert.match(
+      rootVars,
+      /variable "control_api_power_reader_enabled"[\s\S]*?default\s+=\s+false/,
+    );
+
     const rootMain = readFileSync(
       new URL('../../../terraform/gcp/envs/example-env/main.tf', import.meta.url),
       'utf8',

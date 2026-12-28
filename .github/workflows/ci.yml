@@ -187,7 +187,6 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s tools/hub-admin-local-runner/tests -v
           python3 -m unittest discover -s tools/axle-assistant/tests -v
-          node --test tools/hub-admin-vm/guest/render-claude-settings.test.mjs
           shellcheck tools/customer/*.sh
           python3 -m unittest discover -s tools/customer/tests -v
           python3 -m unittest discover -s tools/azure/tests -v

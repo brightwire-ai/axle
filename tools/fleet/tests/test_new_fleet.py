@@ -3835,8 +3835,6 @@ def private_hits(bases, patterns, rel_to):
     return hits
 
 
-
-
 class LayeringTest(unittest.TestCase):
     """No customer or Brightwire value in the template, the generator or its fixtures (layering law).
 
@@ -3868,51 +3866,6 @@ class LayeringTest(unittest.TestCase):
                                 f"{p.relative_to(ROOT)}:{n}: {line.strip()[:100]}"
                             )
         self.assertEqual(hits, [])
-
-    def test_template_and_fixtures_have_no_private_names(self):
-        patterns = private_patterns()
-        if patterns is None:
-            self.skipTest(
-                f"{PRIVATE_ENV} is not set (pull request CI never receives it; .github/workflows/real-names.yml runs this check): "
-                "the real-name check did not run; only the placeholder pattern was checked"
-            )
-        hits = private_hits((ROOT / "fleet-template", HERE.parent, FIX), patterns, ROOT)
-        # path:line: only, so a failure never prints the private text.
-        self.assertEqual(hits, [], "lines above match an entry in " + PRIVATE_ENV)
-
-
-class PrivateDenylistTest(unittest.TestCase):
-    """Both paths of the real-name check, with fake values only."""
-
-    def test_unset_or_empty_means_not_run(self):
-        self.assertIsNone(private_patterns({}))
-        self.assertIsNone(private_patterns({PRIVATE_ENV: ""}))
-        self.assertIsNone(private_patterns({PRIVATE_ENV: "  \n"}))
-
-    def test_set_value_finds_paths_and_lines_without_the_text(self):
-        patterns = private_patterns(
-            {PRIVATE_ENV: "# comment\n\nfakepilot-co\r\nzz-other-fake\n"}
-        )
-        self.assertEqual(len(patterns), 2)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            (root / "t").mkdir()
-            (root / "t" / "clean.yaml").write_text("tenant: example-tenant\n")
-            (root / "t" / "hit.yaml").write_text("a: 1\nhost: FakePilot-Co.example\n")
-            (root / "t" / "fakepilot-co.txt").write_text("nothing\n")
-            hits = private_hits((root / "t",), patterns, root)
-        self.assertEqual(hits, ["t/fakepilot-co.txt:1:", "t/hit.yaml:2:"])
-        self.assertFalse(any("FakePilot" in h or "host" in h for h in hits))
-
-    def test_set_but_unusable_fails_without_echoing(self):
-        with self.assertRaises(ValueError) as no_expr:
-            private_patterns({PRIVATE_ENV: "# only a comment\n"})
-        self.assertIn("no expression", str(no_expr.exception))
-        with self.assertRaises(ValueError) as bad:
-            private_patterns({PRIVATE_ENV: "ok-fake\nfake-(unclosed"})
-        self.assertIn("line 2", str(bad.exception))
-        self.assertNotIn("unclosed", str(bad.exception))
-
 
     def test_template_and_fixtures_have_no_private_names(self):
         patterns = private_patterns()
