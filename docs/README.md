@@ -58,3 +58,5 @@ Nothing in this index moves a file. The links are the existing folders.
 | [templates/](templates/spoke-wiki/README.md) | Copy-ready shapes: content repos, fleet values, a spoke wiki, a site, a plan, a PRD. |
 
 The default spoke persona charter (`AGENTS.md`) is not in this tree. It ships in the `spoke-base` pack. [Agent escalation](guides/agent-escalation.md) says what that charter should contain.
+
+For contribution guidelines and DCO sign-off requirements, see [CONTRIBUTING.md](../CONTRIBUTING.md).
