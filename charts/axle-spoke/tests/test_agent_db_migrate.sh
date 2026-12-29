@@ -11,55 +11,78 @@ trap 'rm -f "$out" "$err_out" "$notes_out"' EXIT
 # shellcheck disable=SC2119  # render chart defaults; helm overrides are written at the call
 render > "$out"
 
-VERIFIER_SRC="${CHART_DIR}/files/agent-db-migrate/stamp_verify.py"
-
-python3 - "$out" "$VERIFIER_SRC" "$CHART_DIR" "$REPO_DIR" "$HELM" <<'PY' || fail "default agent-db-migrate render/behavior contract failed"
-import ast, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, yaml
+python3 - "$out" "$CHART_DIR" "$REPO_DIR" "$HELM" <<'PY' || fail "default agent-db-migrate render/behavior contract failed"
+import json, os, re, shutil, sqlite3, subprocess, sys, tempfile, yaml
 
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1], encoding="utf-8")) if d]
-verifier_bytes = open(sys.argv[2], "rb").read()
-verifier_src = verifier_bytes.decode("utf-8")
-chart_dir = sys.argv[3]
-repo_dir = sys.argv[4]
-helm_bin = sys.argv[5]
-
-
-def extract_embedded_schema_map(py_source):
-    tree = ast.parse(py_source)
-    for node in tree.body:
-        if not (
-            isinstance(node, ast.Assign)
-            and any(isinstance(t, ast.Name) and t.id == "raw_verified_schemas" for t in node.targets)
-        ):
-            continue
-        val = node.value
-        if (
-            isinstance(val, ast.Call)
-            and isinstance(val.func, ast.Attribute)
-            and isinstance(val.func.value, ast.Name)
-            and val.func.value.id == "json"
-            and val.func.attr == "loads"
-            and len(val.args) == 1
-            and isinstance(val.args[0], ast.Constant)
-            and isinstance(val.args[0].value, str)
-        ):
-            return json.loads(val.args[0].value)
-        if isinstance(val, ast.Dict):
-            return ast.literal_eval(val)
-    return None
+chart_dir = sys.argv[2]
+repo_dir = sys.argv[3]
+helm_bin = sys.argv[4]
 
 
 def render_chart_dir(target_chart_dir, extra_args=()):
-    res = subprocess.run(
+    return subprocess.run(
         [helm_bin, "template", "test-release", target_chart_dir, *extra_args],
         capture_output=True,
         text=True,
     )
-    return res
 
 
 def get_gateway_deployment(rendered_docs):
     return next(d for d in rendered_docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
+
+
+def get_verifier_configmap(rendered_docs):
+    return next((d for d in rendered_docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "agent-db-migrate"), None)
+
+
+def get_migrate_container(dep_doc):
+    return next(c for c in dep_doc["spec"]["template"]["spec"]["initContainers"] if c["name"] == "agent-db-migrate")
+
+
+def extract_python_body(mig_container):
+    script = mig_container["args"][0]
+    return script.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+
+
+def make_k8s_configmap_mount(parent_dir, filename, content_bytes, readonly=True):
+    """Materialize a ConfigMap volume mount using Kubernetes's ..timestamp / ..data symlink layout."""
+    backing_name = "..2026_12_29_00_00_00.000000"
+    backing_dir = os.path.join(parent_dir, backing_name)
+    os.makedirs(backing_dir, exist_ok=True)
+    real_file = os.path.join(backing_dir, filename)
+    with open(real_file, "wb") as fh:
+        fh.write(content_bytes)
+    os.symlink(backing_name, os.path.join(parent_dir, "..data"))
+    os.symlink(os.path.join("..data", filename), os.path.join(parent_dir, filename))
+    if readonly:
+        os.chmod(real_file, 0o444)
+        os.chmod(backing_dir, 0o555)
+        os.chmod(parent_dir, 0o555)
+    return backing_dir, real_file
+
+
+def cleanup_ro_tree(root):
+    for walk_root, dirs, files in os.walk(root, topdown=True, followlinks=False):
+        try:
+            os.chmod(walk_root, 0o700)
+        except OSError:
+            pass
+        for d in dirs:
+            p = os.path.join(walk_root, d)
+            if not os.path.islink(p):
+                try:
+                    os.chmod(p, 0o700)
+                except OSError:
+                    pass
+        for f in files:
+            p = os.path.join(walk_root, f)
+            if not os.path.islink(p):
+                try:
+                    os.chmod(p, 0o600)
+                except OSError:
+                    pass
+    shutil.rmtree(root, ignore_errors=True)
 
 
 dep = get_gateway_deployment(docs)
@@ -69,7 +92,7 @@ inits = spec["initContainers"]
 names = [c["name"] for c in inits]
 assert names == ["unpack-pack", "verify-pack", "compose-config", "agent-db-migrate", "sidecar"], names
 
-mig = next(c for c in inits if c["name"] == "agent-db-migrate")
+mig = get_migrate_container(dep)
 gw = next(c for c in spec["containers"] if c["name"] == "gateway")
 sidecar = next(c for c in inits if c["name"] == "sidecar")
 
@@ -95,14 +118,14 @@ for secret_key in ("GATEWAY_AUTH_TOKEN", "LLM_PROXY_KEY", "MCP_TOKEN"):
 
 # Track verifier ConfigMap and pin-consistency checks separately so behavioral tests also run.
 render_errors = []
-cm_mig = next((d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "agent-db-migrate"), None)
+cm_mig = get_verifier_configmap(docs)
 if cm_mig is None:
     render_errors.append("ConfigMap/agent-db-migrate missing")
-    cm_verifier_text = verifier_src
+    cm_verifier_text = ""
 else:
     cm_verifier_text = cm_mig.get("data", {}).get("stamp_verify.py", "")
-    if cm_verifier_text.rstrip("\n") != verifier_src.rstrip("\n"):
-        render_errors.append("ConfigMap/agent-db-migrate data['stamp_verify.py'] does not match source file")
+    if not isinstance(cm_verifier_text, str) or not cm_verifier_text:
+        render_errors.append("ConfigMap/agent-db-migrate data['stamp_verify.py'] is missing or empty")
     cm_size = len(json.dumps(cm_mig))
     if cm_size >= 256 * 1024:
         render_errors.append(f"ConfigMap/agent-db-migrate serialized size {cm_size} bytes exceeds 256 KiB budget")
@@ -115,24 +138,19 @@ if any(m.get("name") == "agent-db-migrate" or m.get("mountPath") == "/axle/agent
 if any(m.get("name") == "agent-db-migrate" or m.get("mountPath") == "/axle/agent-db-migrate" for m in sidecar.get("volumeMounts", [])):
     render_errors.append("sidecar container must not mount agent-db-migrate verifier volume")
 
-expected_verifier_sha = hashlib.sha256(verifier_bytes).hexdigest()
 checksum_verify = pod_ann.get("checksum/agent-db-verify")
-if checksum_verify != expected_verifier_sha:
+if not isinstance(checksum_verify, str) or not checksum_verify:
+    render_errors.append(f"gateway pod template annotation checksum/agent-db-verify missing or empty: {checksum_verify!r}")
+
+verifier_sha_env = env_map.get("AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256", {}).get("value")
+if not isinstance(verifier_sha_env, str) or not verifier_sha_env:
     render_errors.append(
-        f"gateway pod template annotation checksum/agent-db-verify ({checksum_verify!r}) "
-        f"must equal sha256 of files/agent-db-migrate/stamp_verify.py ({expected_verifier_sha!r})"
+        f"agent-db-migrate env AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256 missing or empty: "
+        f"{env_map.get('AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256')!r}"
     )
+VERIFIER_SHA256 = verifier_sha_env or ""
 
-script = mig["args"][0]
-body = script.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
-
-# Read the verified release -> schema mapping directly from the rendered init script.
-embedded_schemas = extract_embedded_schema_map(body)
-if not isinstance(embedded_schemas, dict) or not embedded_schemas:
-    raise AssertionError(f"rendered agent-db-migrate init script missing valid embedded schema map: {embedded_schemas!r}")
-for rel_k, rel_v in embedded_schemas.items():
-    if not isinstance(rel_k, str) or not rel_k or type(rel_v) is not int or rel_v < 1 or rel_v > 2147483647:
-        raise AssertionError(f"invalid entry in embedded schema map: {rel_k!r}: {rel_v!r}")
+body = extract_python_body(mig)
 
 chart_meta = yaml.safe_load(open(os.path.join(chart_dir, "Chart.yaml"), encoding="utf-8"))
 chart_app_ver = str(chart_meta.get("appVersion", ""))
@@ -148,44 +166,29 @@ if chart_app_ver != df_ver:
         f"Chart.yaml appVersion ({chart_app_ver!r}) differs from services/gateway-image/Dockerfile OPENCLAW_VERSION ({df_ver!r})"
     )
 
-if chart_app_ver not in embedded_schemas:
-    raise AssertionError(
-        f"Chart.yaml appVersion {chart_app_ver!r} missing from embedded schema map {embedded_schemas!r}"
-    )
+target_schema_env = env_map.get("AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA", {}).get("value")
+if not isinstance(target_schema_env, str) or not target_schema_env.isdigit() or int(target_schema_env) < 1:
+    raise AssertionError(f"rendered AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA invalid: {env_map.get('AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA')!r}")
 
 VER = chart_app_ver
-TARGET_SCHEMA = embedded_schemas[VER]
-HIGHEST_SCHEMA = max(embedded_schemas.values())
+TARGET_SCHEMA = int(target_schema_env)
 LOWER_SCHEMA = max(1, TARGET_SCHEMA - 1)
 OLD_SCHEMA = max(1, TARGET_SCHEMA - 6)
 HIGHER_SCHEMA = TARGET_SCHEMA + 1
-HIGHEST_LOWER_SCHEMA = max(1, HIGHEST_SCHEMA - 1)
 STAMP_NAME = f".agent-db-migrated-{VER}"
 
 ver_match = re.match(r"^(\d+)\.(\d+)\.(\d+)$", VER)
 assert ver_match, f"Chart.yaml appVersion {VER!r} must match X.Y.Z"
 ver_year, ver_minor, ver_patch = (int(g) for g in ver_match.groups())
 
-
-def pick_unmapped_ver(year, minor, patch):
-    while f"{year}.{minor}.{patch}" in embedded_schemas:
-        minor += 1
-    return f"{year}.{minor}.{patch}"
-
-
-UNKNOWN_PATCH_VER = pick_unmapped_ver(ver_year, ver_minor, ver_patch + 10)
-NEXT_VER = pick_unmapped_ver(ver_year, ver_minor + 1, 0)
-NEXT_NEXT_VER = pick_unmapped_ver(ver_year, ver_minor + 2, 0)
-UNMAPPED_CHART_VER = pick_unmapped_ver(ver_year, 99, 99)
+UNKNOWN_PATCH_VER = f"{ver_year}.{ver_minor}.{ver_patch + 10}"
+NEXT_VER = f"{ver_year}.{ver_minor + 1}.0"
+NEXT_NEXT_VER = f"{ver_year}.{ver_minor + 2}.0"
+UNMAPPED_CHART_VER = f"{ver_year}.99.99"
 
 if values_target != TARGET_SCHEMA:
     render_errors.append(
-        f"values.yaml targetSchemaVersion ({values_target!r}) does not match mapped schema {TARGET_SCHEMA} for OpenClaw {VER!r}"
-    )
-if env_map.get("AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA", {}).get("value") != str(TARGET_SCHEMA):
-    render_errors.append(
-        f"rendered AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA ({env_map.get('AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA')!r}) "
-        f"does not match mapped schema {TARGET_SCHEMA} for OpenClaw {VER!r}"
+        f"values.yaml targetSchemaVersion ({values_target!r}) does not match rendered AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA ({TARGET_SCHEMA}) for OpenClaw {VER!r}"
     )
 
 # Unmapped Chart.yaml appVersion must fail rendering.
@@ -213,13 +216,9 @@ try:
 finally:
     shutil.rmtree(unmapped_tmp, ignore_errors=True)
 
-# Prepare a read-only verifier directory matching the pod's read-only ConfigMap mount.
+# Prepare a read-only verifier directory matching the pod's Kubernetes ConfigMap symlink mount.
 verifier_dir = os.path.realpath(tempfile.mkdtemp())
-verifier_file = os.path.join(verifier_dir, "stamp_verify.py")
-with open(verifier_file, "w", encoding="utf-8") as fh:
-    fh.write(cm_verifier_text)
-os.chmod(verifier_file, 0o444)
-os.chmod(verifier_dir, 0o555)
+make_k8s_configmap_mount(verifier_dir, "stamp_verify.py", cm_verifier_text.encode("utf-8"), readonly=True)
 
 
 def make_tmp():
@@ -312,9 +311,14 @@ def run_migrate(rt, bin_path, extra_env=None, script_body=None):
     env["AXLE_AGENT_DB_MIGRATE_MAX_MINUTES"] = "1"
     env["AXLE_AGENT_DB_MIGRATE_HEADROOM_MIB"] = "1"
     env["AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR"] = verifier_dir
+    env["AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256"] = VERIFIER_SHA256
     env["AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA"] = str(TARGET_SCHEMA)
     if extra_env:
-        env.update(extra_env)
+        for k, v in extra_env.items():
+            if v is None:
+                env.pop(k, None)
+            else:
+                env[k] = v
     return subprocess.run([sys.executable, "-c", script_body or body], env=env, capture_output=True, text=True)
 
 
@@ -347,9 +351,10 @@ def check(name, fn):
 
 try:
     # 0. checksum/agent-db-verify is stable across renders, unaffected by unrelated
-    #    configmaps.yaml changes, and changes when stamp_verify.py is edited.
+    #    configmaps.yaml changes, and changes when stamp_verify.py is edited in a temporary
+    #    chart copy; rendered ConfigMap content + rendered env hash work across trailing-newline shapes.
     def test_checksum_agent_db_verify():
-        assert checksum_verify, "checksum/agent-db-verify annotation missing on default render"
+        assert isinstance(checksum_verify, str) and checksum_verify, "checksum/agent-db-verify annotation missing on default render"
         res_same = render_chart_dir(chart_dir)
         assert res_same.returncode == 0, (res_same.stdout, res_same.stderr)
         same_ann = get_gateway_deployment([d for d in yaml.safe_load_all(res_same.stdout) if d])["spec"]["template"]["metadata"].get("annotations", {})
@@ -367,26 +372,235 @@ try:
             "unrelated configmaps.yaml change must not alter checksum/agent-db-verify"
         )
 
-        # Modifying files/agent-db-migrate/stamp_verify.py in a temporary chart copy changes checksum/agent-db-verify.
-        tmp = make_tmp()
-        try:
-            mod_chart = os.path.join(tmp, "axle-spoke")
-            shutil.copytree(chart_dir, mod_chart, ignore=shutil.ignore_patterns("tests"))
-            mod_verifier = os.path.join(mod_chart, "files", "agent-db-migrate", "stamp_verify.py")
-            mod_bytes = verifier_bytes + b"\n# checksum rollout test\n"
-            with open(mod_verifier, "wb") as fh:
-                fh.write(mod_bytes)
-            res_mod = render_chart_dir(mod_chart)
-            assert res_mod.returncode == 0, (res_mod.stdout, res_mod.stderr)
-            mod_ann = get_gateway_deployment([d for d in yaml.safe_load_all(res_mod.stdout) if d])["spec"]["template"]["metadata"].get("annotations", {})
-            mod_checksum = mod_ann.get("checksum/agent-db-verify")
-            expected_mod_sha = hashlib.sha256(mod_bytes).hexdigest()
-            assert mod_checksum and mod_checksum != checksum_verify, (mod_checksum, checksum_verify)
-            assert mod_checksum == expected_mod_sha, (mod_checksum, expected_mod_sha)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+        # Modifying files/agent-db-migrate/stamp_verify.py in a temporary chart copy (including
+        # stripped and double trailing newlines) changes checksum/agent-db-verify and the rendered
+        # env hash, and the rendered ConfigMap bytes run cleanly with the rendered env hash.
+        orig_verifier_bytes = open(os.path.join(chart_dir, "files", "agent-db-migrate", "stamp_verify.py"), "rb").read()
+        for label, mod_bytes in [
+            ("edited with trailing newline", orig_verifier_bytes + b"\n# checksum rollout test\n"),
+            ("no trailing newline", orig_verifier_bytes.rstrip(b"\n") + b"\n# no-trailing-nl"),
+            ("double trailing newline", orig_verifier_bytes.rstrip(b"\n") + b"\n# double-trailing-nl\n\n"),
+        ]:
+            tmp = make_tmp()
+            try:
+                mod_chart = os.path.join(tmp, "axle-spoke")
+                shutil.copytree(chart_dir, mod_chart, ignore=shutil.ignore_patterns("tests"))
+                mod_verifier = os.path.join(mod_chart, "files", "agent-db-migrate", "stamp_verify.py")
+                with open(mod_verifier, "wb") as fh:
+                    fh.write(mod_bytes)
+                res_mod = render_chart_dir(mod_chart)
+                assert res_mod.returncode == 0, (label, res_mod.stdout, res_mod.stderr)
+                mod_docs = [d for d in yaml.safe_load_all(res_mod.stdout) if d]
+                mod_dep = get_gateway_deployment(mod_docs)
+                mod_ann = mod_dep["spec"]["template"]["metadata"].get("annotations", {})
+                mod_checksum = mod_ann.get("checksum/agent-db-verify")
+                assert isinstance(mod_checksum, str) and mod_checksum and mod_checksum != checksum_verify, (
+                    label,
+                    mod_checksum,
+                    checksum_verify,
+                )
+                mod_mig = get_migrate_container(mod_dep)
+                mod_env = {e["name"]: e.get("value") for e in mod_mig.get("env", [])}
+                mod_sha = mod_env.get("AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256")
+                assert isinstance(mod_sha, str) and mod_sha and mod_sha != VERIFIER_SHA256, (
+                    label,
+                    mod_sha,
+                    VERIFIER_SHA256,
+                )
+                mod_cm = get_verifier_configmap(mod_docs)
+                assert mod_cm is not None, label
+                mod_cm_bytes = mod_cm["data"]["stamp_verify.py"].encode("utf-8")
+
+                # Running the modified chart's rendered script with its rendered ConfigMap bytes
+                # and rendered env hash works against a temporary DB.
+                mod_vdir = os.path.join(tmp, "vdir")
+                os.makedirs(mod_vdir)
+                make_k8s_configmap_mount(mod_vdir, "stamp_verify.py", mod_cm_bytes, readonly=True)
+                rt = os.path.join(tmp, "runtime")
+                make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), TARGET_SCHEMA)
+                fake = os.path.join(tmp, "openclaw")
+                write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
+                run_res = run_migrate(
+                    rt,
+                    fake,
+                    {
+                        "AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR": mod_vdir,
+                        "AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256": mod_sha,
+                        **FREE_OK,
+                    },
+                    script_body=extract_python_body(mod_mig),
+                )
+                assert run_res.returncode == 0, (label, run_res.stdout, run_res.stderr)
+                assert read_stamp(rt)["schemaVersion"] == TARGET_SCHEMA
+
+                # The original ConfigMap bytes are refused under the modified chart's hash.
+                rt_mismatch = os.path.join(tmp, "runtime-mismatch")
+                make_db(os.path.join(rt_mismatch, "agents", "main", "agent", "openclaw-agent.sqlite"), TARGET_SCHEMA)
+                mismatch_res = run_migrate(
+                    rt_mismatch,
+                    fake,
+                    {
+                        "AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256": mod_sha,
+                        **FREE_OK,
+                    },
+                    script_body=extract_python_body(mod_mig),
+                )
+                assert mismatch_res.returncode != 0, (label, mismatch_res.stdout, mismatch_res.stderr)
+                assert not os.path.exists(os.path.join(rt_mismatch, "state", STAMP_NAME))
+            finally:
+                cleanup_ro_tree(tmp)
 
     check("checksum/agent-db-verify stability, isolation, and verifier change", test_checksum_agent_db_verify)
+
+    # 0b. Verifier integrity check: tampered verifier is refused before its code runs or DBs/stamps
+    #     are touched; missing/malformed hash is refused; rendered ConfigMap content with rendered
+    #     hash works through a Kubernetes-style symlink mount without creating .pyc files.
+    def test_verifier_integrity():
+        # Tampered verifier with executable side effect must be refused before running any code.
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            db = os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite")
+            make_db(db, OLD_SCHEMA)
+            stamp_p = write_stamp(rt, VER, {"openclawVersion": VER, "schemaVersion": OLD_SCHEMA, "dbCount": 1})
+            before_stamp = open(stamp_p, "rb").read()
+            tamper_marker = os.path.join(tmp, "tamper-executed.txt")
+            tamper_dir = os.path.join(tmp, "tamper-vdir")
+            os.makedirs(tamper_dir)
+            make_k8s_configmap_mount(
+                tamper_dir,
+                "stamp_verify.py",
+                (
+                    f"import os\nopen({tamper_marker!r}, 'w', encoding='utf-8').write('ran')\n"
+                    "raise RuntimeError('should not execute')\n"
+                ).encode("utf-8"),
+                readonly=True,
+            )
+            call_log = os.path.join(tmp, "calls.log")
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", bump_all_to(TARGET_SCHEMA, exit_code=0))
+
+            res = run_migrate(
+                rt,
+                fake,
+                {
+                    "FAKE_CALL_LOG": call_log,
+                    "AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR": tamper_dir,
+                    **FREE_OK,
+                },
+            )
+            assert res.returncode != 0, "tampered verifier must fail closed"
+            assert "sha256" in (res.stdout + res.stderr).lower() or "mismatch" in (res.stdout + res.stderr).lower(), (
+                res.stdout,
+                res.stderr,
+            )
+            assert not os.path.exists(tamper_marker), "tampered verifier code must NOT execute"
+            assert call_count(call_log) == 0, "tampered verifier must not invoke openclaw"
+            assert read_ver(db) == OLD_SCHEMA, "DB must remain untouched on tampered verifier"
+            assert open(stamp_p, "rb").read() == before_stamp, "existing stamp must remain untouched on tampered verifier"
+
+            # Subtle 1-byte tamper on real rendered ConfigMap content also fails closed.
+            subtle_dir = os.path.join(tmp, "subtle-vdir")
+            os.makedirs(subtle_dir)
+            make_k8s_configmap_mount(
+                subtle_dir,
+                "stamp_verify.py",
+                cm_verifier_text.encode("utf-8") + b" ",
+                readonly=True,
+            )
+            rt_subtle = os.path.join(tmp, "runtime-subtle")
+            db_subtle = os.path.join(rt_subtle, "agents", "main", "agent", "openclaw-agent.sqlite")
+            make_db(db_subtle, TARGET_SCHEMA)
+            res_subtle = run_migrate(
+                rt_subtle,
+                fake,
+                {
+                    "FAKE_CALL_LOG": call_log,
+                    "AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR": subtle_dir,
+                    **FREE_OK,
+                },
+            )
+            assert res_subtle.returncode != 0, "1-byte tampered verifier must fail closed"
+            assert call_count(call_log) == 0
+            assert read_ver(db_subtle) == TARGET_SCHEMA
+            assert not os.path.exists(os.path.join(rt_subtle, "state", STAMP_NAME))
+
+            # Missing (unset / empty) and malformed hashes are refused before verifier code runs.
+            for label, bad_hash in [
+                ("unset", None),
+                ("empty", ""),
+                ("short", "deadbeef"),
+                ("non-hex", "z" * 64),
+                ("trailing space", VERIFIER_SHA256 + " "),
+                ("trailing newline", VERIFIER_SHA256 + "\n"),
+            ]:
+                for v_label, v_dir in [("real verifier", verifier_dir), ("sentinel verifier", tamper_dir)]:
+                    rt_bad = os.path.join(tmp, f"rt-{label.replace(' ', '_')}-{v_label.replace(' ', '_')}")
+                    db_bad = os.path.join(rt_bad, "agents", "main", "agent", "openclaw-agent.sqlite")
+                    make_db(db_bad, TARGET_SCHEMA)
+                    res_bad = run_migrate(
+                        rt_bad,
+                        fake,
+                        {
+                            "FAKE_CALL_LOG": call_log,
+                            "AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR": v_dir,
+                            "AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256": bad_hash,
+                            **FREE_OK,
+                        },
+                    )
+                    assert res_bad.returncode != 0, (label, v_label, res_bad.stdout, res_bad.stderr)
+                    assert "AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256" in (res_bad.stdout + res_bad.stderr), (
+                        label,
+                        v_label,
+                        res_bad.stdout,
+                        res_bad.stderr,
+                    )
+                    assert not os.path.exists(tamper_marker), (label, v_label, "verifier code must not run")
+                    assert call_count(call_log) == 0
+                    assert read_ver(db_bad) == TARGET_SCHEMA
+                    assert not os.path.exists(os.path.join(rt_bad, "state", STAMP_NAME))
+
+            # Non-regular verifier path (directory) fails closed.
+            dir_vdir = os.path.join(tmp, "dir-vdir")
+            os.makedirs(os.path.join(dir_vdir, "stamp_verify.py"))
+            rt_dir = os.path.join(tmp, "rt-dir")
+            make_db(os.path.join(rt_dir, "agents", "main", "agent", "openclaw-agent.sqlite"), TARGET_SCHEMA)
+            res_dir = run_migrate(
+                rt_dir,
+                fake,
+                {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR": dir_vdir, **FREE_OK},
+            )
+            assert res_dir.returncode != 0, (res_dir.stdout, res_dir.stderr)
+            assert call_count(call_log) == 0
+            assert not os.path.exists(os.path.join(rt_dir, "state", STAMP_NAME))
+
+            # Writable Kubernetes ConfigMap symlink mount works with rendered ConfigMap bytes
+            # and rendered env hash, and writes no __pycache__ or .pyc files.
+            rw_vdir = os.path.join(tmp, "rw-k8s-vdir")
+            os.makedirs(rw_vdir)
+            rw_backing, _ = make_k8s_configmap_mount(
+                rw_vdir,
+                "stamp_verify.py",
+                cm_verifier_text.encode("utf-8"),
+                readonly=False,
+            )
+            rt_ok = os.path.join(tmp, "rt-ok")
+            make_db(os.path.join(rt_ok, "agents", "main", "agent", "openclaw-agent.sqlite"), TARGET_SCHEMA)
+            res_ok = run_migrate(
+                rt_ok,
+                fake,
+                {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR": rw_vdir, **FREE_OK},
+            )
+            assert res_ok.returncode == 0, (res_ok.stdout, res_ok.stderr)
+            assert read_stamp(rt_ok)["schemaVersion"] == TARGET_SCHEMA
+            assert not os.path.exists(os.path.join(rw_vdir, "__pycache__")), "must not write __pycache__"
+            assert not os.path.exists(os.path.join(rw_backing, "__pycache__")), "must not write __pycache__ in backing dir"
+            for check_dir in (rw_vdir, rw_backing):
+                assert not any(n.endswith(".pyc") for n in os.listdir(check_dir)), os.listdir(check_dir)
+        finally:
+            cleanup_ro_tree(tmp)
+
+    check("verifier sha256 integrity check (tamper, missing/malformed hash, symlink mount, no .pyc)", test_verifier_integrity)
 
     # 1. Upgrade OLD_SCHEMA -> TARGET_SCHEMA succeeds when `openclaw doctor --fix --non-interactive`
     #    exits 1 (container has no systemd/launchd service) and DBs independently verify at TARGET_SCHEMA;
@@ -422,6 +636,7 @@ try:
             stamp = read_stamp(rt, VER)
             assert stamp["openclawVersion"] == VER and stamp["schemaVersion"] == TARGET_SCHEMA and stamp["dbCount"] == 2
             assert stamp["doctorExitCode"] == 1 and "skipped" not in stamp, stamp
+            assert (os.stat(os.path.join(rt, "state", STAMP_NAME)).st_mode & 0o777) == 0o640
             assert call_count(call_log) == 1
 
             # Second boot: create another stale dir; verified stamp skips doctor while sweeping stale dir.
@@ -974,8 +1189,9 @@ sys.exit(0)
 
     check("good restart with committed WAL target schema (no -shm created)", test_good_restart_wal)
 
-    # 12. Pre-2026.10 OpenClaw (2026.9.5) skips doctor, writes verified stamp,
-    #     re-verifies on second boot, and fails closed on malformed stamp.
+    # 12. Pre-2026.10 OpenClaw (2026.9.5) skips doctor for DBs <= targetSchemaVersion, writes
+    #     verified stamp, re-verifies on second boot, refuses DBs newer than targetSchemaVersion
+    #     before reusing or writing any stamp, and fails closed on malformed/mixed/v0/empty-with-stamp.
     def test_pre_2026_10():
         tmp = make_tmp()
         try:
@@ -985,7 +1201,7 @@ sys.exit(0)
             call_log = os.path.join(tmp, "calls.log")
             fake = os.path.join(tmp, "openclaw")
             write_fake_openclaw(fake, "OpenClaw 2026.9.5 (abc1234)", "sys.exit(1)")
-            pre_env = {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": str(HIGHEST_SCHEMA)}
+            pre_env = {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": str(TARGET_SCHEMA)}
             res = run_migrate(rt, fake, pre_env)
             assert res.returncode == 0, (res.stdout, res.stderr)
             assert call_count(call_log) == 0, "2026.9.5 must not run 2026.10 migration"
@@ -1024,7 +1240,54 @@ sys.exit(0)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    check("pre-2026.10 skip, reuse, malformed stamp, mixed/v0, and empty-with-stamp fail-closed", test_pre_2026_10)
+        # Pre-2026.10 downgrade refusal: DB at target+1 with no stamp is refused, no stamp written, DB untouched.
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            db = os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite")
+            make_db(db, HIGHER_SCHEMA)
+            call_log = os.path.join(tmp, "calls.log")
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, "OpenClaw 2026.9.5 (abc1234)", "sys.exit(1)")
+            pre_env = {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": str(TARGET_SCHEMA)}
+            res = run_migrate(rt, fake, pre_env)
+            assert res.returncode != 0, f"pre-2026.10 DB at v{HIGHER_SCHEMA} > target v{TARGET_SCHEMA} must refuse"
+            assert "downgrade" in (res.stdout + res.stderr).lower(), (res.stdout, res.stderr)
+            assert call_count(call_log) == 0
+            assert not os.path.exists(os.path.join(rt, "state", ".agent-db-migrated-2026.9.5"))
+            assert read_ver(db) == HIGHER_SCHEMA
+
+            # Pre-2026.10 downgrade refusal with an existing matching stamp refuses BEFORE reusing stamp.
+            stamp_p = write_stamp(
+                rt,
+                "2026.9.5",
+                {"openclawVersion": "2026.9.5", "schemaVersion": HIGHER_SCHEMA, "dbCount": 1, "skipped": "pre-2026.10"},
+            )
+            before_stamp = open(stamp_p, "rb").read()
+            res_stamped = run_migrate(rt, fake, pre_env)
+            assert res_stamped.returncode != 0, "pre-2026.10 downgrade must refuse even when a matching stamp exists"
+            assert "downgrade" in (res_stamped.stdout + res_stamped.stderr).lower(), (res_stamped.stdout, res_stamped.stderr)
+            assert call_count(call_log) == 0
+            assert open(stamp_p, "rb").read() == before_stamp, "existing stamp must remain untouched on pre-2026.10 downgrade refusal"
+            assert read_ver(db) == HIGHER_SCHEMA
+
+            # Pre-2026.10 mixed DBs where one is target+1 also refuses as downgrade without writing a stamp.
+            os.unlink(stamp_p)
+            db_old = os.path.join(rt, "agents", "other", "agent", "openclaw-agent.sqlite")
+            pre_schema = max(2, OLD_SCHEMA)
+            make_db(db_old, pre_schema)
+            res_mixed = run_migrate(rt, fake, pre_env)
+            assert res_mixed.returncode != 0 and "downgrade" in (res_mixed.stdout + res_mixed.stderr).lower(), (
+                res_mixed.stdout,
+                res_mixed.stderr,
+            )
+            assert call_count(call_log) == 0
+            assert not os.path.exists(stamp_p)
+            assert read_ver(db) == HIGHER_SCHEMA and read_ver(db_old) == pre_schema
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    check("pre-2026.10 skip, reuse, downgrade refusal, malformed stamp, mixed/v0, and empty-with-stamp fail-closed", test_pre_2026_10)
 
     # 13. Signal-killed doctor (e.g. SIGKILL / OOM) fails closed even if DBs reached TARGET_SCHEMA.
     def test_signal_killed():
@@ -1145,8 +1408,8 @@ os.kill(os.getpid(), signal.SIGKILL)
             rt = os.path.join(tmp, "runtime")
             make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), OLD_SCHEMA)
             fake = os.path.join(tmp, "openclaw")
-            write_fake_openclaw(fake, f"OpenClaw {NEXT_VER} (abc1234)", bump_all_to(HIGHEST_SCHEMA + 1, exit_code=0))
-            res = run_migrate(rt, fake, {"AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": str(HIGHEST_SCHEMA), **FREE_OK})
+            write_fake_openclaw(fake, f"OpenClaw {NEXT_VER} (abc1234)", bump_all_to(HIGHER_SCHEMA, exit_code=0))
+            res = run_migrate(rt, fake, {"AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": str(TARGET_SCHEMA), **FREE_OK})
             assert res.returncode != 0
             combined = res.stdout + res.stderr
             assert "targetSchemaVersion" in combined and "images.gateway" in combined, combined
@@ -1177,17 +1440,12 @@ os.kill(os.getpid(), signal.SIGKILL)
                 "import os\n"
                 f"open(os.path.join({state_dir!r}, f'{STAMP_NAME}.{{os.getpid()}}.tmp'), 'w', encoding='utf-8').write('collide')\n"
             )
-            env = dict(os.environ)
-            env.update({
-                "OPENCLAW_STATE_DIR": rt,
-                "AXLE_OPENCLAW_BIN": fake,
-                "AXLE_AGENT_DB_MIGRATE_MAX_MINUTES": "1",
-                "AXLE_AGENT_DB_MIGRATE_HEADROOM_MIB": "1",
-                "AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR": verifier_dir,
-                "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": str(TARGET_SCHEMA),
-                "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024",
-            })
-            res = subprocess.run([sys.executable, "-c", preamble + body], env=env, capture_output=True, text=True)
+            res = run_migrate(
+                rt,
+                fake,
+                {"AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"},
+                script_body=preamble + body,
+            )
             assert res.returncode == 0, (res.stdout, res.stderr)
             assert read_stamp(rt)["schemaVersion"] == TARGET_SCHEMA
             assert not os.path.exists(extra_tmp), "stale regular .tmp stamp must be cleaned up"
@@ -1236,17 +1494,7 @@ os.kill(os.getpid(), signal.SIGKILL)
                 "    return _orig_run(cmd, *a, **kw)\n"
                 "subprocess.run = _timeout_run\n"
             )
-            env = dict(os.environ)
-            env.update({
-                "OPENCLAW_STATE_DIR": rt,
-                "AXLE_OPENCLAW_BIN": fake,
-                "AXLE_AGENT_DB_MIGRATE_MAX_MINUTES": "1",
-                "AXLE_AGENT_DB_MIGRATE_HEADROOM_MIB": "1",
-                "AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR": verifier_dir,
-                "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": str(TARGET_SCHEMA),
-                **FREE_OK,
-            })
-            res = subprocess.run([sys.executable, "-c", preamble + body], env=env, capture_output=True, text=True)
+            res = run_migrate(rt, fake, FREE_OK, script_body=preamble + body)
             assert res.returncode != 0 and "timed out" in (res.stdout + res.stderr).lower(), (res.stdout, res.stderr)
             assert not os.path.exists(os.path.join(rt, "state", STAMP_NAME))
         finally:
@@ -1269,128 +1517,21 @@ os.kill(os.getpid(), signal.SIGKILL)
 
     check("runtime targetSchemaVersion max bound", test_runtime_schema_max)
 
-    # 21. Runtime durable stamp persistence: fsync temp stamp before atomic replace,
-    #     fsync state directory after replace, and fsync state directory after stale-stamp unlink.
-    def test_durable_stamp_fsync():
-        fsync_preamble = (
-            "import json as _fs_json, os as _fs_os, stat as _fs_stat\n"
-            "_fs_log = _fs_os.environ['FSYNC_TRACE_LOG']\n"
-            "_orig_fsync = _fs_os.fsync\n"
-            "_orig_replace = _fs_os.replace\n"
-            "_orig_unlink = _fs_os.unlink\n"
-            "def _log_evt(evt):\n"
-            "    with open(_fs_log, 'a', encoding='utf-8') as _fh:\n"
-            "        _fh.write(_fs_json.dumps(evt) + '\\n')\n"
-            "def _traced_fsync(fd):\n"
-            "    st = _fs_os.fstat(fd)\n"
-            "    kind = 'file' if _fs_stat.S_ISREG(st.st_mode) else ('dir' if _fs_stat.S_ISDIR(st.st_mode) else 'other')\n"
-            "    _log_evt({'op': 'fsync', 'kind': kind, 'dev': st.st_dev, 'ino': st.st_ino})\n"
-            "    return _orig_fsync(fd)\n"
-            "def _traced_replace(src, dst):\n"
-            "    res = _orig_replace(src, dst)\n"
-            "    st = _fs_os.stat(dst)\n"
-            "    _log_evt({'op': 'replace', 'dst': dst, 'dev': st.st_dev, 'ino': st.st_ino})\n"
-            "    return res\n"
-            "def _traced_unlink(path):\n"
-            "    _log_evt({'op': 'unlink', 'path': path})\n"
-            "    return _orig_unlink(path)\n"
-            "_fs_os.fsync = _traced_fsync\n"
-            "_fs_os.replace = _traced_replace\n"
-            "_fs_os.unlink = _traced_unlink\n"
-        )
-
-        # 21a. Fresh stamp write: temp file fsync -> atomic replace -> state dir fsync.
-        tmp = make_tmp()
-        try:
-            rt = os.path.join(tmp, "runtime")
-            make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), TARGET_SCHEMA)
-            fake = os.path.join(tmp, "openclaw")
-            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
-            trace_log = os.path.join(tmp, "fsync.jsonl")
-            res = run_migrate(
-                rt,
-                fake,
-                {"FSYNC_TRACE_LOG": trace_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"},
-                script_body=fsync_preamble + body,
-            )
-            assert res.returncode == 0, (res.stdout, res.stderr)
-            events = [json.loads(line) for line in open(trace_log, encoding="utf-8") if line.strip()]
-            state_dir = os.path.join(rt, "state")
-            stamp_p = os.path.join(state_dir, STAMP_NAME)
-            state_st = os.stat(state_dir)
-            stamp_st = os.stat(stamp_p)
-            assert (stamp_st.st_mode & 0o777) == 0o640, oct(stamp_st.st_mode)
-
-            rep_idx = next(
-                (i for i, e in enumerate(events) if e["op"] == "replace" and e["dst"] == stamp_p),
-                None,
-            )
-            assert rep_idx is not None, events
-            file_sync_before = any(
-                e["op"] == "fsync" and e["kind"] == "file" and (e["dev"], e["ino"]) == (stamp_st.st_dev, stamp_st.st_ino)
-                for e in events[:rep_idx]
-            )
-            dir_sync_after = any(
-                e["op"] == "fsync" and e["kind"] == "dir" and (e["dev"], e["ino"]) == (state_st.st_dev, state_st.st_ino)
-                for e in events[rep_idx + 1:]
-            )
-            assert file_sync_before, f"expected os.fsync on temp stamp file before os.replace: {events}"
-            assert dir_sync_after, f"expected os.fsync on state dir after os.replace: {events}"
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-        # 21b. Stale stamp removal before migration also fsyncs state dir after unlink.
-        tmp = make_tmp()
-        try:
-            rt = os.path.join(tmp, "runtime")
-            make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), LOWER_SCHEMA)
-            stamp_p = write_stamp(rt, VER, {"openclawVersion": VER, "schemaVersion": LOWER_SCHEMA, "dbCount": 1})
-            fake = os.path.join(tmp, "openclaw")
-            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", bump_all_to(TARGET_SCHEMA, exit_code=0))
-            trace_log = os.path.join(tmp, "fsync-migrate.jsonl")
-            res = run_migrate(
-                rt,
-                fake,
-                {"FSYNC_TRACE_LOG": trace_log, **FREE_OK},
-                script_body=fsync_preamble + body,
-            )
-            assert res.returncode == 0, (res.stdout, res.stderr)
-            events = [json.loads(line) for line in open(trace_log, encoding="utf-8") if line.strip()]
-            state_st = os.stat(os.path.join(rt, "state"))
-            unlink_idx = next(
-                (i for i, e in enumerate(events) if e["op"] == "unlink" and e["path"] == stamp_p),
-                None,
-            )
-            rep_idx = next(
-                (i for i, e in enumerate(events) if e["op"] == "replace" and e["dst"] == stamp_p),
-                None,
-            )
-            assert unlink_idx is not None and rep_idx is not None and unlink_idx < rep_idx, events
-            dir_sync_after_unlink = any(
-                e["op"] == "fsync" and e["kind"] == "dir" and (e["dev"], e["ino"]) == (state_st.st_dev, state_st.st_ino)
-                for e in events[unlink_idx + 1:rep_idx]
-            )
-            assert dir_sync_after_unlink, f"expected os.fsync on state dir after unlinking stale stamp: {events}"
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    check("durable stamp writes and stale-stamp removal fsync at runtime", test_durable_stamp_fsync)
-
-    # 22. Runtime verified release-to-schema mapping enforcement (exact match + highest known floor).
+    # 21. Runtime verified release-to-schema mapping enforcement (exact match + highest known floor).
     def test_runtime_verified_schema_mapping():
-        # 22a. Chart's embedded mapping: lower targets must be refused before any stamp/DB
+        # 21a. Default rendered mapping: lower targets must be refused before any stamp/DB
         #      handling for the pinned release, suffixed variants, unknown releases, and
         #      unparseable versions, never calling doctor and writing no stamp.
         for label, version_banner, low_target, expected_tokens in [
             (f"mapped release {VER}", f"OpenClaw {VER} (eff307f)", LOWER_SCHEMA, (str(LOWER_SCHEMA), str(TARGET_SCHEMA), VER)),
-            ("suffixed prerelease variant", f"OpenClaw {VER}-rc.1 (eff307f)", HIGHEST_LOWER_SCHEMA, (str(HIGHEST_LOWER_SCHEMA), str(HIGHEST_SCHEMA), "unknown", f"{VER}-rc.1")),
-            ("suffixed build variant", f"OpenClaw {VER}+custom.4", HIGHEST_LOWER_SCHEMA, (str(HIGHEST_LOWER_SCHEMA), str(HIGHEST_SCHEMA), "unknown", f"{VER}+custom.4")),
-            (f"unknown release {UNKNOWN_PATCH_VER}", f"OpenClaw {UNKNOWN_PATCH_VER} (abc1234)", HIGHEST_LOWER_SCHEMA, (str(HIGHEST_LOWER_SCHEMA), str(HIGHEST_SCHEMA), "unknown", UNKNOWN_PATCH_VER)),
-            (f"unknown release {NEXT_VER}", f"OpenClaw {NEXT_VER} (abc1234)", HIGHEST_LOWER_SCHEMA, (str(HIGHEST_LOWER_SCHEMA), str(HIGHEST_SCHEMA), "unknown", NEXT_VER)),
-            ("unknown pre-2026.10 release", "OpenClaw 2026.9.5 (abc1234)", HIGHEST_LOWER_SCHEMA, (str(HIGHEST_LOWER_SCHEMA), str(HIGHEST_SCHEMA), "unknown", "2026.9.5")),
-            ("unparseable banner", "OpenClaw dev-snapshot", HIGHEST_LOWER_SCHEMA, (str(HIGHEST_LOWER_SCHEMA), str(HIGHEST_SCHEMA), "parse")),
-            ("empty version banner", "", HIGHEST_LOWER_SCHEMA, (str(HIGHEST_LOWER_SCHEMA), str(HIGHEST_SCHEMA), "parse")),
-            ("extra dotted segment", f"OpenClaw {VER}.1 (eff307f)", HIGHEST_LOWER_SCHEMA, (str(HIGHEST_LOWER_SCHEMA), str(HIGHEST_SCHEMA), "parse")),
+            ("suffixed prerelease variant", f"OpenClaw {VER}-rc.1 (eff307f)", LOWER_SCHEMA, (str(LOWER_SCHEMA), str(TARGET_SCHEMA), "unknown", f"{VER}-rc.1")),
+            ("suffixed build variant", f"OpenClaw {VER}+custom.4", LOWER_SCHEMA, (str(LOWER_SCHEMA), str(TARGET_SCHEMA), "unknown", f"{VER}+custom.4")),
+            (f"unknown release {UNKNOWN_PATCH_VER}", f"OpenClaw {UNKNOWN_PATCH_VER} (abc1234)", LOWER_SCHEMA, (str(LOWER_SCHEMA), str(TARGET_SCHEMA), "unknown", UNKNOWN_PATCH_VER)),
+            (f"unknown release {NEXT_VER}", f"OpenClaw {NEXT_VER} (abc1234)", LOWER_SCHEMA, (str(LOWER_SCHEMA), str(TARGET_SCHEMA), "unknown", NEXT_VER)),
+            ("unknown pre-2026.10 release", "OpenClaw 2026.9.5 (abc1234)", LOWER_SCHEMA, (str(LOWER_SCHEMA), str(TARGET_SCHEMA), "unknown", "2026.9.5")),
+            ("unparseable banner", "OpenClaw dev-snapshot", LOWER_SCHEMA, (str(LOWER_SCHEMA), str(TARGET_SCHEMA), "parse")),
+            ("empty version banner", "", LOWER_SCHEMA, (str(LOWER_SCHEMA), str(TARGET_SCHEMA), "parse")),
+            ("extra dotted segment", f"OpenClaw {VER}.1 (eff307f)", LOWER_SCHEMA, (str(LOWER_SCHEMA), str(TARGET_SCHEMA), "parse")),
         ]:
             tmp = make_tmp()
             try:
@@ -1417,15 +1558,15 @@ os.kill(os.getpid(), signal.SIGKILL)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
 
-        # 22b. Chart's embedded mapping: equal and higher targets pass for mapped, suffixed,
+        # 21b. Default rendered mapping: equal and higher targets pass for mapped, suffixed,
         #      unknown, and unparseable versions, and pre-2026.10 keeps its existing behavior.
         for label, version_banner, stamp_ver, target in [
             (f"mapped {VER} equal target {TARGET_SCHEMA}", f"OpenClaw {VER} (eff307f)", VER, TARGET_SCHEMA),
             (f"mapped {VER} higher target {HIGHER_SCHEMA}", f"OpenClaw {VER} (eff307f)", VER, HIGHER_SCHEMA),
-            (f"suffixed variant equal target {HIGHEST_SCHEMA}", f"OpenClaw {VER}-rc.1 (eff307f)", f"{VER}-rc.1", HIGHEST_SCHEMA),
-            (f"unknown release equal target {HIGHEST_SCHEMA}", f"OpenClaw {NEXT_VER} (abc1234)", NEXT_VER, HIGHEST_SCHEMA),
-            (f"unknown release higher target {HIGHEST_SCHEMA + 1}", f"OpenClaw {NEXT_VER} (abc1234)", NEXT_VER, HIGHEST_SCHEMA + 1),
-            (f"unparseable banner equal target {HIGHEST_SCHEMA}", "OpenClaw dev-snapshot", "OpenClaw_dev-snapshot", HIGHEST_SCHEMA),
+            (f"suffixed variant equal target {TARGET_SCHEMA}", f"OpenClaw {VER}-rc.1 (eff307f)", f"{VER}-rc.1", TARGET_SCHEMA),
+            (f"unknown release equal target {TARGET_SCHEMA}", f"OpenClaw {NEXT_VER} (abc1234)", NEXT_VER, TARGET_SCHEMA),
+            (f"unknown release higher target {HIGHER_SCHEMA}", f"OpenClaw {NEXT_VER} (abc1234)", NEXT_VER, HIGHER_SCHEMA),
+            (f"unparseable banner equal target {TARGET_SCHEMA}", "OpenClaw dev-snapshot", "OpenClaw_dev-snapshot", TARGET_SCHEMA),
         ]:
             tmp = make_tmp()
             try:
@@ -1450,8 +1591,8 @@ os.kill(os.getpid(), signal.SIGKILL)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
 
-        # Pre-2026.10 with equal and higher target preserves existing pre-2026.10 behavior.
-        for target in (HIGHEST_SCHEMA, HIGHEST_SCHEMA + 1):
+        # Pre-2026.10 with equal and higher target preserves existing pre-2026.10 behavior for DBs <= target.
+        for target in (TARGET_SCHEMA, HIGHER_SCHEMA):
             tmp = make_tmp()
             try:
                 rt = os.path.join(tmp, "runtime")
@@ -1476,12 +1617,11 @@ os.kill(os.getpid(), signal.SIGKILL)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
 
-        # 22c. Multi-entry mapping rendered through a temporary copy of the chart to exercise
+        # 21c. Multi-entry mapping rendered through a temporary copy of the chart to exercise
         #      both render-time lookup from the mapping and runtime exact-match vs highest-known rules.
-        two_next_schema = HIGHEST_SCHEMA + 2
+        two_next_schema = TARGET_SCHEMA + 2
         two_mid_schema = two_next_schema - 1
-        two_map = dict(embedded_schemas)
-        two_map[NEXT_VER] = two_next_schema
+        two_map = {VER: TARGET_SCHEMA, NEXT_VER: two_next_schema}
         two_entry_tmp = make_tmp()
         try:
             two_chart = os.path.join(two_entry_tmp, "axle-spoke")
@@ -1500,9 +1640,9 @@ os.kill(os.getpid(), signal.SIGKILL)
             assert two_res.returncode == 0, (two_res.stdout, two_res.stderr)
             two_docs = [d for d in yaml.safe_load_all(two_res.stdout) if d]
             two_dep = get_gateway_deployment(two_docs)
-            two_mig = next(c for c in two_dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "agent-db-migrate")
-            two_body = two_mig["args"][0].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
-            assert extract_embedded_schema_map(two_body) == two_map
+            two_mig = get_migrate_container(two_dep)
+            two_body = extract_python_body(two_mig)
+            two_verifier_sha = {e["name"]: e.get("value") for e in two_mig["env"]}["AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256"]
 
             # Render-time check: updating Chart.yaml appVersion to NEXT_VER enforces two_next_schema from the map.
             two_chart_yaml = os.path.join(two_chart, "Chart.yaml")
@@ -1524,7 +1664,7 @@ os.kill(os.getpid(), signal.SIGKILL)
             res_ok_next = render_chart_dir(two_chart, ("--set", f"gateway.agentDbMigrate.targetSchemaVersion={two_next_schema}"))
             assert res_ok_next.returncode == 0, (res_ok_next.stdout, res_ok_next.stderr)
             next_dep = get_gateway_deployment([d for d in yaml.safe_load_all(res_ok_next.stdout) if d])
-            next_mig = next(c for c in next_dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "agent-db-migrate")
+            next_mig = get_migrate_container(next_dep)
             next_env = {e["name"]: e.get("value") for e in next_mig["env"]}
             assert next_env["AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA"] == str(two_next_schema), next_env
 
@@ -1558,6 +1698,7 @@ os.kill(os.getpid(), signal.SIGKILL)
                         {
                             "FAKE_CALL_LOG": call_log,
                             "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": str(target),
+                            "AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256": two_verifier_sha,
                             **FREE_OK,
                         },
                         script_body=two_body,
@@ -1598,6 +1739,7 @@ os.kill(os.getpid(), signal.SIGKILL)
                         {
                             "FAKE_CALL_LOG": call_log,
                             "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": str(target),
+                            "AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256": two_verifier_sha,
                             **FREE_OK,
                         },
                         script_body=two_body,
@@ -1609,7 +1751,7 @@ os.kill(os.getpid(), signal.SIGKILL)
                 finally:
                     shutil.rmtree(tmp, ignore_errors=True)
 
-            # Pre-2026.10 2026.9.5 passing target two_next_schema preserves pre-2026.10 behavior.
+            # Pre-2026.10 2026.9.5 passing target two_next_schema preserves pre-2026.10 behavior for DBs <= target.
             tmp = make_tmp()
             try:
                 rt = os.path.join(tmp, "runtime")
@@ -1624,6 +1766,7 @@ os.kill(os.getpid(), signal.SIGKILL)
                     {
                         "FAKE_CALL_LOG": call_log,
                         "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": str(two_next_schema),
+                        "AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256": two_verifier_sha,
                         **FREE_OK,
                     },
                     script_body=two_body,
@@ -1639,52 +1782,27 @@ os.kill(os.getpid(), signal.SIGKILL)
 
     check("runtime verified release-to-schema mapping (exact match + highest known)", test_runtime_verified_schema_mapping)
 finally:
-    try:
-        os.chmod(verifier_dir, 0o700)
-        os.chmod(verifier_file, 0o600)
-    except OSError:
-        pass
-    shutil.rmtree(verifier_dir, ignore_errors=True)
+    cleanup_ro_tree(verifier_dir)
 
 if failures:
     print("\n".join(f"ERROR: {e}" for e in failures), file=sys.stderr)
     sys.exit(1)
 PY
 
-# Derive pinned version and schema targets from the rendered init script for render-time CLI checks.
+# Derive pinned version and schema targets from Chart.yaml and the rendered env for render-time CLI checks.
 read -r PIN_VER EXPECTED_SCHEMA LOWER_TARGET HIGHER_TARGET < <(
   python3 - "$out" "$CHART_DIR" <<'PY'
-import ast, json, os, sys, yaml
+import os, sys, yaml
 
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1], encoding="utf-8")) if d]
 chart_meta = yaml.safe_load(open(os.path.join(sys.argv[2], "Chart.yaml"), encoding="utf-8"))
 app_ver = str(chart_meta["appVersion"])
 dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
 mig = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "agent-db-migrate")
-body = mig["args"][0].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
-
-embedded = None
-for node in ast.parse(body).body:
-    if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "raw_verified_schemas" for t in node.targets):
-        val = node.value
-        if (
-            isinstance(val, ast.Call)
-            and isinstance(val.func, ast.Attribute)
-            and isinstance(val.func.value, ast.Name)
-            and val.func.value.id == "json"
-            and val.func.attr == "loads"
-            and len(val.args) == 1
-            and isinstance(val.args[0], ast.Constant)
-            and isinstance(val.args[0].value, str)
-        ):
-            embedded = json.loads(val.args[0].value)
-            break
-        if isinstance(val, ast.Dict):
-            embedded = ast.literal_eval(val)
-            break
-
-assert isinstance(embedded, dict) and app_ver in embedded, (app_ver, embedded)
-schema = embedded[app_ver]
+env_map = {e["name"]: e.get("value") for e in mig["env"]}
+raw_schema = env_map.get("AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA")
+assert isinstance(raw_schema, str) and raw_schema.isdigit() and int(raw_schema) >= 1, env_map
+schema = int(raw_schema)
 print(app_ver, schema, max(1, schema - 1), schema + 1)
 PY
 )

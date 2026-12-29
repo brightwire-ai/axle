@@ -39,6 +39,10 @@
 {{- if and $admEnabled (lt $admTargetSchema $admRequiredSchema) }}
 {{- fail (printf "gateway.agentDbMigrate.targetSchemaVersion (%d) is below the verified schema (%d) for Chart.yaml appVersion %s; refusing to render because a lower target lets unmigrated databases skip openclaw doctor --fix. Raise targetSchemaVersion to at least %d" $admTargetSchema $admRequiredSchema .Chart.AppVersion $admRequiredSchema) }}
 {{- end }}
+{{- $admVerifierSha256 := "" }}
+{{- if $admEnabled }}
+{{- $admVerifierSha256 = include "axle-spoke.agentDbMigrateVerifierSource" . | sha256sum }}
+{{- end }}
 {{- $gwKeys := list $tokens.gatewayAuthToken $tokens.litellmKey $tokens.mcpToken }}
 {{- if .Values.gateway.memory.rag.enabled }}{{ $gwKeys = append $gwKeys .Values.gateway.memory.rag.tokenKey }}{{ end }}
 {{- if and .Values.gateway.memory.mempalace.enabled (eq (.Values.gateway.memory.mempalace.transport | default "stdio") "http") }}{{ $gwKeys = append $gwKeys .Values.gateway.memory.mempalace.tokenKey }}{{ end }}
@@ -86,7 +90,7 @@ spec:
         axle.dev/needs-k8s-api: {{ ternary "true" "false" .Values.sidecar.enabled | quote }}
         checksum/base: {{ include (print .Template.BasePath "/configmaps.yaml") . | sha256sum }}
         {{- if $admEnabled }}
-        checksum/agent-db-verify: {{ .Files.Get "files/agent-db-migrate/stamp_verify.py" | sha256sum }}
+        checksum/agent-db-verify: {{ $admVerifierSha256 | quote }}
         {{- end }}
         {{- if and (eq (include "axle-spoke.cloudProvider" .) "azure") (not (hasKey (.Values.gateway.podAnnotations | default dict) "cluster-autoscaler.kubernetes.io/safe-to-evict")) }}
         # A scale-down must not evict the gateway mid-turn. Azure only: on GKE
@@ -1081,7 +1085,9 @@ spec:
         #    (which tightened runtime/ and runtime/tmp/ and seeded overlay/) and
         #    before sidecar/gateway so no writer holds openclaw-agent.sqlite. Mounts state via
         #    subPath: runtime (never the PVC root) so /home/node/.openclaw stays image 0750.
-        #    Uses ConfigMap/agent-db-migrate (stamp_verify.py) read-only on every boot.
+        #    Reads ConfigMap/agent-db-migrate (stamp_verify.py) once, verifies its sha256
+        #    against AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256, and executes those verified bytes
+        #    in-memory on every boot.
         - name: agent-db-migrate
           image: {{ .Values.images.gateway }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
@@ -1089,7 +1095,7 @@ spec:
           args:
             - |
               python3 - <<'PY'
-              import datetime, json, os, re, secrets, shutil, stat, subprocess, sys
+              import datetime, hashlib, hmac, json, os, re, secrets, shutil, stat, subprocess, sys, types
 
               sys.dont_write_bytecode = True
 
@@ -1098,6 +1104,19 @@ spec:
               max_minutes = int(os.environ.get("AXLE_AGENT_DB_MIGRATE_MAX_MINUTES", "45"))
               headroom_mib = int(os.environ.get("AXLE_AGENT_DB_MIGRATE_HEADROOM_MIB", "1024"))
               verifier_dir = os.environ.get("AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR", "/axle/agent-db-migrate")
+              expected_verifier_sha = os.environ.get("AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256")
+              if not expected_verifier_sha:
+                  sys.exit(
+                      "agent-db-migrate: missing AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256; "
+                      "refusing to load verifier"
+                  )
+              if not re.fullmatch(r"[0-9a-fA-F]{64}", expected_verifier_sha):
+                  sys.exit(
+                      "agent-db-migrate: malformed AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256 "
+                      "(expected 64 hex characters); refusing to load verifier"
+                  )
+              expected_verifier_sha = expected_verifier_sha.lower()
+
               chart_oc_ver = "{{ .Chart.AppVersion }}"
               raw_verified_schemas = json.loads({{ include "axle-spoke.agentDbMigrateSchemaMap" . | fromJson | toJson | quote }})
               if not isinstance(raw_verified_schemas, dict) or not raw_verified_schemas:
@@ -1116,15 +1135,44 @@ spec:
               if target_schema <= 0 or target_schema > 2147483647:
                   sys.exit(f"agent-db-migrate: AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA must be between 1 and 2147483647, got {target_schema}")
 
+              # Read the ConfigMap-mounted verifier once (following Kubernetes ConfigMap symlinks),
+              # verify its sha256 against AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256, and execute those
+              # exact verified bytes in-memory as the stamp_verify module (no re-read, no disk
+              # import, no .pyc). Fails closed before any verifier code runs or DBs/stamps are touched.
+              verifier_path = os.path.join(verifier_dir, "stamp_verify.py")
+              max_verifier_bytes = 1024 * 1024
+              v_fd = None
+              try:
+                  v_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0)
+                  v_fd = os.open(verifier_path, v_flags)
+                  v_st = os.fstat(v_fd)
+                  if not stat.S_ISREG(v_st.st_mode):
+                      sys.exit(f"agent-db-migrate: verifier {verifier_path} is not a regular file")
+                  with os.fdopen(v_fd, "rb") as v_fh:
+                      v_fd = None
+                      verifier_bytes = v_fh.read(max_verifier_bytes + 1)
+              except OSError as exc:
+                  sys.exit(f"agent-db-migrate: cannot read verifier {verifier_path}: {exc}")
+              finally:
+                  if v_fd is not None:
+                      os.close(v_fd)
+              if len(verifier_bytes) > max_verifier_bytes:
+                  sys.exit(f"agent-db-migrate: verifier {verifier_path} exceeds {max_verifier_bytes} byte limit")
+              actual_verifier_sha = hashlib.sha256(verifier_bytes).hexdigest()
+              if not hmac.compare_digest(actual_verifier_sha, expected_verifier_sha):
+                  sys.exit(
+                      f"agent-db-migrate: verifier {verifier_path} sha256 mismatch "
+                      f"(expected {expected_verifier_sha}, got {actual_verifier_sha}); "
+                      f"refusing to execute unverified verifier"
+                  )
+              sv = types.ModuleType("stamp_verify")
+              sv.__file__ = verifier_path
+              sv.__package__ = ""
+              exec(compile(verifier_bytes, verifier_path, "exec"), sv.__dict__)
+
               # 1. Always sweep orphaned SQLite read-only temp copies before checking free space.
               {{- include "axle-spoke.sweepOrphanedSqliteReadonlyTmp" . | nindent 14 }}
               _sweep_orphaned_sqlite_readonly_v2(os.path.join(runtime, "tmp"), "agent-db-migrate")
-
-              # Load the read-only stamp verifier mounted from ConfigMap/agent-db-migrate.
-              if not os.path.isfile(os.path.join(verifier_dir, "stamp_verify.py")):
-                  sys.exit(f"agent-db-migrate: verifier stamp_verify.py not found in {verifier_dir}")
-              sys.path.insert(0, verifier_dir)
-              import stamp_verify as sv
 
               # 2. Detect OpenClaw version from the running gateway image.
               ver_res = subprocess.run([oc_bin, "--version"], capture_output=True, text=True, timeout=30)
@@ -1273,36 +1321,6 @@ spec:
                       os.unlink(stamp_path)
                       _fsync_dir(state_dir)
 
-              # Pre-2026.10 OpenClaw releases do not run the 2026.10+ doctor migration,
-              # but still validate stamp integrity and full database inventory read-only.
-              if ver_tuple is not None and ver_tuple < (2026, 10, 0):
-                  pre_probe = verify_state(target_schema, allow_empty=True)
-                  if pre_probe["dbCount"] == 0:
-                      if pre_probe["action"] == sv.ACTION_NO_AGENT_DBS and pre_probe["ok"]:
-                          print("agent-db-migrate: no agent DBs found; not writing stamp")
-                          sys.exit(0)
-                      sys.exit(_empty_inventory_fail_msg(pre_probe["reason"]))
-                  versions = set(pre_probe["versions"].values())
-                  if len(versions) != 1 or next(iter(versions)) < 1:
-                      sys.exit(f"agent-db-migrate: pre-2026.10 agent DBs have invalid or mixed schema versions: {sorted(versions)}")
-                  only_ver = next(iter(versions))
-                  pre = verify_state(only_ver, allow_empty=False)
-                  if pre["ok"] and pre["action"] == sv.ACTION_COMPLETE and pre["stamp"] is not None:
-                      print(f"agent-db-migrate: verified {pre['dbCount']} agent DB(s) at v{only_ver} for openclaw {ver_str}; skipping doctor")
-                      sys.exit(0)
-                  write_stamp({
-                      "openclawVersion": ver_str,
-                      "schemaVersion": only_ver,
-                      "dbCount": pre["dbCount"],
-                      "skipped": sv.SKIP_PRE_2026_10,
-                      "migratedAt": now_iso,
-                  })
-                  final = verify_state(only_ver, allow_empty=False)
-                  if not (final["ok"] and final["action"] == sv.ACTION_COMPLETE and final["stamp"] is not None):
-                      sys.exit(f"agent-db-migrate: post-stamp verification failed (action={final['action']}): {final['reason']}")
-                  print(f"agent-db-migrate: openclaw {ver_str} < 2026.10.0 ({final['dbCount']} DBs at v{only_ver}); skipping doctor")
-                  sys.exit(0)
-
               # 3. Always re-verify inventory, database schema versions, and any existing stamp.
               pre = verify_state(target_schema, allow_empty=True)
               if pre["dbCount"] == 0:
@@ -1311,7 +1329,8 @@ spec:
                       sys.exit(0)
                   sys.exit(_empty_inventory_fail_msg(pre["reason"]))
 
-              # Refuse downgrades before free-space preflight, stamp removal, or doctor.
+              # Refuse downgrades (including on pre-2026.10 runtimes) before reusing or writing
+              # any stamp, free-space preflight, stamp removal, or doctor.
               newer = {rel: ver for rel, ver in pre["versions"].items() if ver > target_schema}
               if newer:
                   detail = ", ".join(f"{rel}=v{ver}" for rel, ver in sorted(newer.items()))
@@ -1322,6 +1341,30 @@ spec:
                       f"upgrade gateway image/targetSchemaVersion or restore a pre-upgrade volume snapshot."
                       f"{_version_override_hint()}"
                   )
+
+              # Pre-2026.10 OpenClaw releases do not run the 2026.10+ doctor migration,
+              # but still validate stamp integrity, downgrade refusal, and full database inventory read-only.
+              if ver_tuple is not None and ver_tuple < (2026, 10, 0):
+                  versions = set(pre["versions"].values())
+                  if len(versions) != 1 or next(iter(versions)) < 1:
+                      sys.exit(f"agent-db-migrate: pre-2026.10 agent DBs have invalid or mixed schema versions: {sorted(versions)}")
+                  only_ver = next(iter(versions))
+                  pre_verified = verify_state(only_ver, allow_empty=False)
+                  if pre_verified["ok"] and pre_verified["action"] == sv.ACTION_COMPLETE and pre_verified["stamp"] is not None:
+                      print(f"agent-db-migrate: verified {pre_verified['dbCount']} agent DB(s) at v{only_ver} for openclaw {ver_str}; skipping doctor")
+                      sys.exit(0)
+                  write_stamp({
+                      "openclawVersion": ver_str,
+                      "schemaVersion": only_ver,
+                      "dbCount": pre_verified["dbCount"],
+                      "skipped": sv.SKIP_PRE_2026_10,
+                      "migratedAt": now_iso,
+                  })
+                  final = verify_state(only_ver, allow_empty=False)
+                  if not (final["ok"] and final["action"] == sv.ACTION_COMPLETE and final["stamp"] is not None):
+                      sys.exit(f"agent-db-migrate: post-stamp verification failed (action={final['action']}): {final['reason']}")
+                  print(f"agent-db-migrate: openclaw {ver_str} < 2026.10.0 ({final['dbCount']} DBs at v{only_ver}); skipping doctor")
+                  sys.exit(0)
 
               if pre["ok"] and pre["action"] == sv.ACTION_COMPLETE and pre["stamp"] is not None:
                   print(f"agent-db-migrate: verified {pre['dbCount']} agent DB(s) at schema v{target_schema} ({stamp_path}); skipping doctor")
@@ -1425,6 +1468,8 @@ spec:
               value: {{ $admHeadroomMiB | quote }}
             - name: AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA
               value: {{ $admTargetSchema | quote }}
+            - name: AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256
+              value: {{ $admVerifierSha256 | quote }}
             {{- range $key := $gwKeys }}
             - name: {{ $key }}
               valueFrom:

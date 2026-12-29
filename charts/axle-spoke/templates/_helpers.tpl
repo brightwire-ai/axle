@@ -629,3 +629,17 @@ Chart.yaml appVersion has no entry.
 {{- end -}}
 {{- $schema -}}
 {{- end -}}
+
+{{/*
+Exact source text of files/agent-db-migrate/stamp_verify.py, shared by
+ConfigMap/agent-db-migrate (serialized via toJson to preserve exact bytes) and
+Deployment/gateway (sha256sum for checksum/agent-db-verify and
+AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256).
+*/}}
+{{- define "axle-spoke.agentDbMigrateVerifierSource" -}}
+{{- $src := .Files.Get "files/agent-db-migrate/stamp_verify.py" -}}
+{{- if not $src -}}
+{{- fail "files/agent-db-migrate/stamp_verify.py is missing or empty" -}}
+{{- end -}}
+{{- $src -}}
+{{- end -}}
