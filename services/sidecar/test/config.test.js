@@ -129,6 +129,24 @@ test('config requires slug and control api url; derives layer paths', () => {
       .disableLegacyGithub,
     false,
   );
+  assert.equal(
+    c.runTurn.githubEventAllowPackPolicyEnforcement,
+    false,
+    'GITHUB_EVENT pack-policy enforcement opt-in defaults off',
+  );
+  assert.equal(
+    loadConfig({ ...base, AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT: 'true' }).runTurn
+      .githubEventAllowPackPolicyEnforcement,
+    true,
+  );
+  for (const val of ['1', 'yes', 'TRUE', ' true ', 'false', '']) {
+    assert.equal(
+      loadConfig({ ...base, AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT: val }).runTurn
+        .githubEventAllowPackPolicyEnforcement,
+      false,
+      `non-"true" opt-in value ${JSON.stringify(val)} stays off`,
+    );
+  }
 });
 
 test('redaction covers tenant tokens, bearer headers and jwts', () => {

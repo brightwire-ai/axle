@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { MANIFEST } from '../src/directives.js';
-import { GatewayRpc, TURN_SCOPES } from '../src/gateway.js';
+import { GatewayRpc, gatewayPerTurnToolAllowlistCapability, TURN_SCOPES } from '../src/gateway.js';
 import { createHandlers, personaPackTools } from '../src/handlers.js';
 import { FakeGateway } from './fake_gateway.js';
 
@@ -1301,7 +1301,11 @@ test('issue #2580: GITHUB_EVENT run-turn enforces read-only tool ceiling, never 
       { name: 'github__github_get_pull', phase: 'result', result: 'ok' },
     ],
   });
-  const okTurn = await setup({ gw: gwOk, pack: ghPack });
+  const okTurn = await setup({
+    gw: gwOk,
+    pack: ghPack,
+    runTurn: { githubEventAllowPackPolicyEnforcement: true },
+  });
   const rOk = await okTurn.handlers['run-turn'](
     directive(
       {
@@ -1324,6 +1328,7 @@ test('issue #2580: GITHUB_EVENT run-turn enforces read-only tool ceiling, never 
   assert.equal(rOk.deliver, false);
   assert.equal(rOk.messageTool, false);
   assert.equal(rOk.toolsFromPack, true);
+  assert.equal(rOk.enforcement, 'pack-policy');
   assert.deepEqual(
     rOk.tools,
     ['github__github_get_pull', 'github__github_get_pull_diff'],
@@ -1359,6 +1364,7 @@ test('issue #2580: GITHUB_EVENT run-turn enforces read-only tool ceiling, never 
     ),
   );
   assert.equal(rBadTool.__status, 'rejected');
+  assert.equal(rBadTool.enforcement, 'rejected');
   assert.match(rBadTool.error, /non-read-only/);
   assert.equal(gwReject.requests.length, 0);
 
@@ -1376,6 +1382,7 @@ test('issue #2580: GITHUB_EVENT run-turn enforces read-only tool ceiling, never 
     ),
   );
   assert.equal(rEmptyIntersect.__status, 'rejected');
+  assert.equal(rEmptyIntersect.enforcement, 'rejected');
   assert.match(rEmptyIntersect.error, /pack policy/);
   assert.equal(gwReject.requests.length, 0);
 
@@ -1388,7 +1395,11 @@ test('issue #2580: GITHUB_EVENT run-turn enforces read-only tool ceiling, never 
       result: { payloads: [{ text: 'Looks good without calling tools.' }], meta: {} },
     }),
   });
-  const proseTurn = await setup({ gw: gwProse, pack: ghPack });
+  const proseTurn = await setup({
+    gw: gwProse,
+    pack: ghPack,
+    runTurn: { githubEventAllowPackPolicyEnforcement: true },
+  });
   const rProse = await proseTurn.handlers['run-turn'](
     directive(
       {
@@ -1403,4 +1414,347 @@ test('issue #2580: GITHUB_EVENT run-turn enforces read-only tool ceiling, never 
   );
   assert.equal(rProse.__status, undefined, JSON.stringify(rProse));
   assert.deepEqual(rProse.toolCalls, []);
+});
+
+test('Refs #54: gatewayPerTurnToolAllowlistCapability reports unsupported', () => {
+  assert.deepEqual(gatewayPerTurnToolAllowlistCapability(), {
+    supported: false,
+    reason: 'installed gateway does not enforce a per-turn tool allowlist',
+  });
+});
+
+test('Refs #54: GITHUB_EVENT rejects missing, empty, or invalid persona pack policy even when opt-in is on', async () => {
+  const ghDirective = (id) =>
+    directive(
+      {
+        agent: 'reviewer',
+        cardId: 'gh-1001-issue-7',
+        rule: 'GITHUB_EVENT',
+        correlationId: 'ghroute:000000000000000000000001',
+        sessionKey: 'agent:reviewer:card:gh-1001-issue-7',
+        tools: ['github__github_get_issue'],
+        message: 'GitHub event wake for example-org/axle\nEntityNumber: 7',
+      },
+      id,
+    );
+
+  const cases = [
+    { name: 'missing agents.local.json5', pack: null, raw: null },
+    {
+      name: 'missing persona entry',
+      pack: { entries: { main: { tools: { allow: ['github__github_get_issue'] } } } },
+      raw: null,
+    },
+    {
+      name: 'missing tools.allow',
+      pack: { entries: { reviewer: { tools: { deny: [] } } } },
+      raw: null,
+    },
+    {
+      name: 'empty tools.allow',
+      pack: { entries: { reviewer: { tools: { allow: [], deny: [] } } } },
+      raw: null,
+    },
+    { name: 'malformed json5', pack: null, raw: '{ entries: { reviewer: ' },
+  ];
+
+  for (const allowOptIn of [false, true]) {
+    for (const c of cases) {
+      const gw = new FakeGateway({ agents: ['reviewer'] });
+      const dir = await fs.mkdtemp(join(tmpdir(), 'gh-pack-missing-'));
+      try {
+        if (c.raw !== null) {
+          await fs.mkdir(join(dir, 'overlay'), { recursive: true });
+          await fs.writeFile(join(dir, 'overlay', 'agents.local.json5'), c.raw);
+        } else if (c.pack !== null) {
+          await fs.mkdir(join(dir, 'overlay'), { recursive: true });
+          await fs.writeFile(
+            join(dir, 'overlay', 'agents.local.json5'),
+            `${JSON.stringify(c.pack, null, 2)}\n`,
+          );
+        }
+        const rpc = new GatewayRpc({
+          url: 'http://127.0.0.1:3737',
+          token: 'gw-token',
+          WebSocketImpl: gw.socketClass(),
+          timeoutMs: 2000,
+        });
+        const handlers = createHandlers({
+          config: {
+            stateDir: dir,
+            overlayDir: join(dir, 'overlay'),
+            tenantMetaPath: join(dir, 'none.json'),
+            layers: {
+              base: dir,
+              policy: dir,
+              skills: dir,
+              plugins: dir,
+              pack: join(dir, 'pack.yaml'),
+            },
+            pod: { name: 'gw-1' },
+            restart: { mode: 'signal', idleWaitSeconds: 1, gracePeriodSeconds: 1 },
+            hubAgent: {},
+            runTurn: {
+              maxTimeoutSeconds: 600,
+              graceSeconds: 0,
+              githubEventAllowPackPolicyEnforcement: allowOptIn,
+            },
+          },
+          gateway: { rpc },
+          kube: {},
+          state: { paused: false },
+          backup: null,
+          controlApi: { enabled: false },
+        });
+        const res = await handlers['run-turn'](ghDirective(`d-gh-miss-${allowOptIn}`));
+        assert.equal(res.__status, 'rejected', `${c.name} optIn=${allowOptIn}`);
+        assert.equal(
+          res.error,
+          'GITHUB_EVENT run-turn requires a persona pack tool policy on this spoke',
+          `${c.name} optIn=${allowOptIn}`,
+        );
+        assert.equal(res.enforcement, 'rejected', `${c.name} optIn=${allowOptIn}`);
+        assert.equal(res.toolsFromPack, false, `${c.name} optIn=${allowOptIn}`);
+        assert.equal(
+          gw.requests.filter((f) => f.method === 'agent').length,
+          0,
+          `${c.name} optIn=${allowOptIn}`,
+        );
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    }
+  }
+});
+
+test('Refs #54: GITHUB_EVENT rejects unsupported gateway when opt-in is off or non-true, and accepts pack-policy enforcement when opt-in is strictly true', async () => {
+  const ghPack = {
+    entries: {
+      reviewer: {
+        tools: {
+          allow: [
+            'github__github_get_pull',
+            'github__github_get_pull_diff',
+            'github__github_comment_issue',
+            'control_api_request',
+          ],
+          deny: [],
+        },
+      },
+    },
+  };
+  const ghDirective = (id) =>
+    directive(
+      {
+        agent: 'reviewer',
+        cardId: 'gh-1001-pr-9',
+        rule: 'GITHUB_EVENT',
+        correlationId: 'ghroute:000000000000000000000002',
+        sessionKey: 'agent:reviewer:card:gh-1001-pr-9',
+        tools: [
+          'github__github_get_pull',
+          'github__github_get_pull_diff',
+          'github__github_get_file',
+        ],
+        message: 'GitHub event wake for example-org/axle\nEntityNumber: 9',
+      },
+      id,
+    );
+
+  // Default off via config
+  const gwOff = new FakeGateway({ agents: ['reviewer'] });
+  const offTurn = await setup({ gw: gwOff, pack: ghPack });
+  const rOff = await offTurn.handlers['run-turn'](ghDirective('d-gh-optin-off'));
+  assert.equal(rOff.__status, 'rejected');
+  assert.equal(rOff.error, 'installed gateway does not enforce a per-turn tool allowlist');
+  assert.equal(rOff.enforcement, 'rejected');
+  assert.equal(rOff.toolsFromPack, true);
+  assert.equal(gwOff.requests.filter((f) => f.method === 'agent').length, 0);
+
+  // Env var non-'true' values stay rejected; strict 'true' allows pack-policy
+  const prevEnv = process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT;
+  try {
+    for (const val of ['1', 'yes', 'TRUE', ' true ', 'false', '']) {
+      process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT = val;
+      const gwEnvOff = new FakeGateway({ agents: ['reviewer'] });
+      const envOffTurn = await setup({ gw: gwEnvOff, pack: ghPack });
+      const rEnvOff = await envOffTurn.handlers['run-turn'](ghDirective(`d-gh-env-off-${val}`));
+      assert.equal(rEnvOff.__status, 'rejected', `env=${JSON.stringify(val)}`);
+      assert.equal(
+        rEnvOff.error,
+        'installed gateway does not enforce a per-turn tool allowlist',
+        `env=${JSON.stringify(val)}`,
+      );
+      assert.equal(rEnvOff.enforcement, 'rejected', `env=${JSON.stringify(val)}`);
+      assert.equal(gwEnvOff.requests.filter((f) => f.method === 'agent').length, 0);
+    }
+
+    process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT = 'true';
+    const gwEnvOn = new FakeGateway({
+      agents: ['reviewer'],
+      toolEvents: [
+        { name: 'github__github_get_pull', phase: 'start' },
+        { name: 'github__github_get_pull', phase: 'result', result: 'ok' },
+      ],
+    });
+    const envOnTurn = await setup({ gw: gwEnvOn, pack: ghPack });
+    const rEnvOn = await envOnTurn.handlers['run-turn'](ghDirective('d-gh-env-on'));
+    assert.equal(rEnvOn.__status, undefined, JSON.stringify(rEnvOn));
+    assert.equal(rEnvOn.toolsFromPack, true);
+    assert.equal(rEnvOn.enforcement, 'pack-policy');
+    assert.deepEqual(rEnvOn.tools, ['github__github_get_pull', 'github__github_get_pull_diff']);
+    assert.deepEqual(rEnvOn.toolCalls, [
+      { name: 'github__github_get_pull', phases: ['start', 'result'], ok: true, reply: 'ok' },
+    ]);
+    const sent = gwEnvOn.requests.find((f) => f.method === 'agent').params;
+    assert.equal('tools' in sent, false, 'no invented tools field sent to agent RPC');
+    assert.equal('toolsAllow' in sent, false, 'no toolsAllow field sent to agent RPC');
+    assert.equal('toolOverrides' in sent, false, 'no toolOverrides field sent to agent RPC');
+    const acc = envOnTurn.audits.find((a) => a.event === 'sidecar.run-turn.accepted');
+    assert.equal(acc.data.toolsFromPack, true);
+    assert.equal(acc.data.enforcement, 'pack-policy');
+  } finally {
+    if (prevEnv === undefined) delete process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT;
+    else process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT = prevEnv;
+  }
+
+  // Config flag true also enables pack-policy enforcement
+  const gwCfgOn = new FakeGateway({ agents: ['reviewer'] });
+  const cfgOnTurn = await setup({
+    gw: gwCfgOn,
+    pack: ghPack,
+    runTurn: { githubEventAllowPackPolicyEnforcement: true },
+  });
+  const rCfgOn = await cfgOnTurn.handlers['run-turn'](ghDirective('d-gh-cfg-on'));
+  assert.equal(rCfgOn.__status, undefined, JSON.stringify(rCfgOn));
+  assert.equal(rCfgOn.enforcement, 'pack-policy');
+  assert.equal(rCfgOn.toolsFromPack, true);
+});
+
+test('Refs #54: GITHUB_EVENT honors exact, wildcard, and group deny precedence over allow', async () => {
+  const cases = [
+    {
+      name: 'exact deny overrides exact allow',
+      allow: ['github__github_get_pull', 'github__github_get_pull_diff'],
+      deny: ['github__github_get_pull_diff'],
+      requested: ['github__github_get_pull', 'github__github_get_pull_diff'],
+      expected: ['github__github_get_pull'],
+    },
+    {
+      name: 'exact deny overrides wildcard allow',
+      allow: ['github/*'],
+      deny: ['github__github_get_pull_diff'],
+      requested: ['github__github_get_pull', 'github__github_get_pull_diff'],
+      expected: ['github__github_get_pull'],
+    },
+    {
+      name: 'prefix slash wildcard deny drops matching server tools',
+      allow: ['github/*', 'planka-reviewer/*'],
+      deny: ['github/*'],
+      requested: ['github__github_get_pull', 'planka_get_card'],
+      expected: ['planka_get_card'],
+    },
+    {
+      name: 'planka server wildcard deny drops planka tools',
+      allow: ['github/*', 'planka-reviewer/*'],
+      deny: ['planka-reviewer/*'],
+      requested: ['github__github_get_pull', 'planka_get_card'],
+      expected: ['github__github_get_pull'],
+    },
+    {
+      name: 'glob wildcard deny (prefix and suffix) drops matching tools',
+      allow: ['github/*', 'planka-reviewer/*'],
+      deny: ['github__*', '*_card'],
+      requested: ['github__github_get_pull', 'planka_get_card', 'planka_list_comments'],
+      expected: ['planka_list_comments'],
+    },
+    {
+      name: 'universal wildcard deny rejects when nothing remains',
+      allow: ['github/*'],
+      deny: ['*'],
+      requested: ['github__github_get_pull'],
+      expected: null,
+    },
+    {
+      name: 'group:github deny drops github tools only',
+      allow: ['github/*', 'planka-reviewer/*'],
+      deny: ['group:github'],
+      requested: ['github__github_get_pull', 'planka_get_card'],
+      expected: ['planka_get_card'],
+    },
+    {
+      name: 'group:mcp deny drops MCP tools',
+      allow: ['github/*'],
+      deny: ['group:mcp'],
+      requested: ['github__github_get_pull'],
+      expected: null,
+    },
+    {
+      name: 'group:plugins deny drops tools',
+      allow: ['github/*'],
+      deny: ['group:plugins'],
+      requested: ['github__github_get_pull'],
+      expected: null,
+    },
+    {
+      name: 'group:* deny drops tools',
+      allow: ['github/*'],
+      deny: ['group:*'],
+      requested: ['github__github_get_pull'],
+      expected: null,
+    },
+    {
+      name: 'unrelated group:fs deny keeps github tools',
+      allow: ['github__github_get_pull'],
+      deny: ['group:fs'],
+      requested: ['github__github_get_pull'],
+      expected: ['github__github_get_pull'],
+    },
+  ];
+
+  for (const c of cases) {
+    const gw = new FakeGateway({ agents: ['reviewer'] });
+    const turn = await setup({
+      gw,
+      pack: { entries: { reviewer: { tools: { allow: c.allow, deny: c.deny } } } },
+      runTurn: { githubEventAllowPackPolicyEnforcement: true },
+    });
+    const res = await turn.handlers['run-turn'](
+      directive(
+        {
+          agent: 'reviewer',
+          cardId: 'gh-1001-pr-10',
+          rule: 'GITHUB_EVENT',
+          correlationId: 'ghroute:000000000000000000000003',
+          tools: c.requested,
+          message: 'GitHub event wake for example-org/axle',
+        },
+        'd-gh-deny-case',
+      ),
+    );
+    if (c.expected === null) {
+      assert.equal(res.__status, 'rejected', c.name);
+      assert.equal(res.enforcement, 'rejected', c.name);
+      assert.equal(gw.requests.filter((f) => f.method === 'agent').length, 0, c.name);
+    } else {
+      assert.equal(res.__status, undefined, `${c.name}: ${JSON.stringify(res)}`);
+      assert.equal(res.enforcement, 'pack-policy', c.name);
+      assert.deepEqual(res.tools, c.expected, c.name);
+    }
+  }
+});
+
+test('Refs #54: non-GITHUB_EVENT rules do not gain an enforcement field', async () => {
+  const { handlers } = await setup({ pack: PACK });
+  const rBoard = await handlers['run-turn'](directive({}, 'd-non-gh-board'));
+  assert.equal(rBoard.__status, undefined, JSON.stringify(rBoard));
+  assert.equal('enforcement' in rBoard, false);
+
+  const rConv = await handlers['run-turn'](conversation({}, 'd-non-gh-conv'));
+  assert.equal(rConv.__status, undefined, JSON.stringify(rConv));
+  assert.equal('enforcement' in rConv, false);
+
+  const rTicket = await handlers['run-turn'](ticketTurn({}, 'd-non-gh-ticket'));
+  assert.equal(rTicket.__status, undefined, JSON.stringify(rTicket));
+  assert.equal('enforcement' in rTicket, false);
 });
