@@ -109,6 +109,7 @@ function makeHarness({
   releaseAdoptImplicit = true,
   githubEnabled = true,
   reposAllowlist = ['example-fleet'],
+  fleetRepo = FLEET,
 } = {}) {
   const pool = new MemPool();
   const audit = new FakeAudit();
@@ -190,7 +191,7 @@ function makeHarness({
     config: {
       org: ORG,
       allowlist: reposAllowlist,
-      fleet: { repo: FLEET, base: 'main' },
+      fleet: { repo: fleetRepo, base: 'main' },
       workflowAllowlist,
       releaseAdoptImplicit,
     },
@@ -261,7 +262,7 @@ function makeHarness({
     return { status, body: raw ? JSON.parse(raw) : null };
   };
 
-  return { call, audit, pool, releaseAutoUpdate, workflowDispatches, merged };
+  return { call, audit, pool, repos, releaseAutoUpdate, workflowDispatches, merged };
 }
 
 test('GET /api/hub/releases/auto-update defaults to off for unconfigured deployments and fails closed on unauthorized callers', async () => {
@@ -1062,4 +1063,37 @@ test('saving auto-update without repos allowlist access does not record dispatch
   assert.equal(saved.needsReconfirm, true);
   const swept = await h.releaseAutoUpdate.sweep();
   assert.equal(swept.skipped, 'needs-reconfirm');
+});
+
+test('a malformed fleet repo that matches an allowlist glob does not record dispatch consent', async () => {
+  const name = `example-${'a'.repeat(100)}`;
+  const fleet = `${ORG}/${name}`;
+  const dispatches = [];
+  const h = makeHarness({
+    workflowAllowlist: [],
+    reposAllowlist: [`${ORG}/*`],
+    fleetRepo: fleet,
+    workflowDispatches: dispatches,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.6.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+  assert.equal(h.repos.allowed(fleet), true);
+  assert.equal(h.repos.hubContext().adoptWorkflow.configured, false);
+  await h.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const saved = await h.releaseAutoUpdate.get();
+  assert.equal(saved.dispatchPermittedAtSave, false);
+  assert.equal(saved.needsReconfirm, true);
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.skipped, 'needs-reconfirm');
+  assert.equal(dispatches.length, 0);
 });

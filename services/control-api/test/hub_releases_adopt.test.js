@@ -50,6 +50,7 @@ function makeHarness({
   fleet = { repo: FLEET, base: 'main' },
   releaseAdoptImplicit = true,
   githubEnabled = true,
+  allowlist = ['example-fleet'],
 } = {}) {
   const audit = new FakeAudit();
   const prState = {
@@ -124,7 +125,7 @@ function makeHarness({
     }),
     config: {
       org: ORG,
-      allowlist: ['example-fleet'],
+      allowlist,
       fleet,
       workflowAllowlist,
       releaseAdoptImplicit,
@@ -439,6 +440,21 @@ test('implicit adopt-release permit stays fail-closed for other repos, workflows
     assert.equal(harness.repos.validFleetBaseBranch(), base);
     assert.equal(harness.repos.hubContext().adoptWorkflow.configured, true);
   }
+});
+
+test('malformed fleet repo that matches an allowlist glob stays unconfigured', () => {
+  const name = `example-${'a'.repeat(100)}`;
+  const fleet = `${ORG}/${name}`;
+  const { repos } = makeHarness({
+    workflowAllowlist: [],
+    fleet: { repo: fleet, base: 'main' },
+    allowlist: [`${ORG}/*`],
+  });
+  assert.equal(name.length > 100, true);
+  assert.equal(repos.allowed(fleet), true);
+  assert.equal(repos.validFleetRepo(), null);
+  assert.equal(repos.hubContext().fleetRepo, null);
+  assert.equal(repos.hubContext().adoptWorkflow.configured, false);
 });
 
 test('explicit adopt-release allowlist is not configured when the GitHub App or repos access is missing', () => {

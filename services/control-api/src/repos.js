@@ -1526,9 +1526,7 @@ export class Repos {
 
   /** Non-secret hub GitHub metadata for Pulse Admin (fleet repo, platform repo, issueFrom, adopt workflow). */
   hubContext() {
-    const rawFleet = String(this.cfg.fleet?.repo || '').trim();
-    const fleetRepo =
-      rawFleet && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(rawFleet) ? rawFleet : null;
+    const fleetRepo = this.validFleetRepo();
     const firstIssueRule = this.issueRules.find(
       (r) => r.owner && r.pattern && !r.pattern.includes('*'),
     );
@@ -1549,7 +1547,12 @@ export class Repos {
 
   validFleetRepo() {
     const rawFleet = String(this.cfg.fleet?.repo || '').trim();
-    return rawFleet && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(rawFleet) ? rawFleet : null;
+    const slash = rawFleet.indexOf('/');
+    if (slash <= 0 || slash !== rawFleet.lastIndexOf('/')) return null;
+    const owner = rawFleet.slice(0, slash);
+    const name = rawFleet.slice(slash + 1);
+    if (!OWNER_RE.test(owner) || !REPO_NAME_RE.test(name) || name.includes('*')) return null;
+    return `${owner}/${name}`;
   }
 
   validFleetBaseBranch() {
@@ -1572,7 +1575,7 @@ export class Repos {
   implicitReleaseAdoptAvailable(fleetRepo) {
     if (this.cfg.releaseAdoptImplicit === false) return false;
     if (!this.github || !this.enabled) return false;
-    if (!fleetRepo || !this.allowed(fleetRepo)) return false;
+    if (!fleetRepo || fleetRepo !== this.validFleetRepo() || !this.allowed(fleetRepo)) return false;
     return Boolean(this.validFleetBaseBranch());
   }
 
