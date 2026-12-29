@@ -1,6 +1,6 @@
 # Versioned agent profiles
 
-This directory holds the versioned role profiles, runbooks, and tool-specific skills served to local CLI coding agents through the Axle MCP `agent_profile` tool (#2328). The external auditor and researcher lane (`grok-bot`, `independent-auditor`) instead reads these files directly from the public repository, so it needs no hub credential.
+This directory holds the versioned role profiles, runbooks, and tool-specific skills served to local CLI coding agents through the Axle MCP `agent_profile` tool. The external auditor and researcher lane (`grok-bot`, `independent-auditor`) instead reads these files directly from the public repository, so it needs no hub credential.
 
 Shared governance rules live in [roles.md](../roles.md), [policy.md](../policy.md), and [AGENTS.md](../../../AGENTS.md). Transparent Maintenance Spoke personas live in [spoke/README.md](../spoke/README.md). Shared cross-vendor engineering, release, and testbed verification skills live in [engineering-guardrails.md](../engineering-guardrails.md), [release-and-adoption.md](../release-and-adoption.md), and [testbed-mcp-verification.md](../testbed-mcp-verification.md). Do not duplicate policy or shared skill rules in per-tool files; link them. This directory names no customer, tenant, deployment hostname, secret, or personal identity.
 
