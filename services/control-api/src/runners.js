@@ -3809,6 +3809,11 @@ export class Runners {
         403,
         'tenant X-Axle-Persona must match the authenticated session; failing closed',
       );
+    if (this.cfg.childScope === true && trusted.missing)
+      throw new HttpError(
+        403,
+        'tenant runner dispatch requires a trusted session stamp; failing closed',
+      );
     return trusted.persona;
   }
 

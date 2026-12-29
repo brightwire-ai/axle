@@ -277,6 +277,7 @@ card gets a parent from that caller, not from card text. The child's budget is a
 the parent's remainder and is enforced on the child's own model key. A child of a child
 and a cardless preview push from that child are refused. Child identity comes from the
 authenticated token or the gateway-stamped session, never from a caller persona header.
+When the flag is on, a tenant runner dispatch with no trusted session stamp is refused.
 A governed coding job from that admitted seat is not refused as a recursive
 subagent; policy, owner, scope, and the child's budget cap still apply. OWNS on a sub-agent card is not
 a boundary on the gateway turn. A repository write goes through the child's own coding

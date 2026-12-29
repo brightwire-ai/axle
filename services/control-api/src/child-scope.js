@@ -83,8 +83,10 @@ export function trustedChildPersona(principal, admittedPersona = '') {
   if (kind === 'tenant') {
     const admitted = personaId(admittedPersona) || personaId(principal?.admittedAgent);
     const header = personaId(principal?.persona);
-    if (header && admitted && header !== admitted) return { persona: '', mismatch: true };
-    return { persona: admitted, mismatch: false };
+    if (header && admitted && header !== admitted)
+      return { persona: '', mismatch: true, missing: false };
+    if (!admitted) return { persona: '', mismatch: false, missing: true };
+    return { persona: admitted, mismatch: false, missing: false };
   }
-  return { persona: personaId(principal?.persona), mismatch: false };
+  return { persona: personaId(principal?.persona), mismatch: false, missing: false };
 }

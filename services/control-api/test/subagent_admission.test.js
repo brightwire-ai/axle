@@ -329,15 +329,16 @@ test('recursive subagent refusal uses the authenticated session, not X-Axle-Pers
       { kind: 'tenant', persona: 'reviewer', admittedAgent: 'engineering' },
       'engineering',
     ),
-    { persona: '', mismatch: true },
+    { persona: '', mismatch: true, missing: false },
   );
   assert.deepEqual(
     trustedChildPersona({ kind: 'tenant', persona: '', admittedAgent: 'engineering' }, ''),
-    { persona: 'engineering', mismatch: false },
+    { persona: 'engineering', mismatch: false, missing: false },
   );
   assert.deepEqual(trustedChildPersona({ kind: 'hub-agent', persona: 'engineering' }, ''), {
     persona: 'engineering',
     mismatch: false,
+    missing: false,
   });
 
   const texts = {
@@ -364,6 +365,75 @@ test('recursive subagent refusal uses the authenticated session, not X-Axle-Pers
     (e) => e.status === 403 && /failing closed/.test(e.message),
   );
   assert.equal(r.directivePool.directives.length, 1);
+});
+
+test('a tenant dispatch with no trusted session stamp fails closed on all three child-scope paths', async () => {
+  assert.deepEqual(trustedChildPersona({ kind: 'tenant', persona: 'engineering' }, ''), {
+    persona: '',
+    mismatch: false,
+    missing: true,
+  });
+
+  const slug = 'spoke';
+  const content = 'example-org/content';
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+    16: description({ runner: 'subagent', agent: 'reviewer' }),
+    17: description({ runner: 'coding', budget: 8 }),
+  };
+  const r = rig({
+    texts,
+    childScope: true,
+    config: {
+      maxBudgetUsd: 25,
+      tenantRepos: { [slug]: content },
+      tenantPolicies: {
+        [slug]: [{ repo: content, paths: ['site/**', 'docs/**'], ops: ['write', 'replace'] }],
+      },
+    },
+  });
+  const main = { kind: 'tenant', slug, persona: 'main', admittedAgent: 'main' };
+  await r.runners.dispatchCard({ cardId: '15' }, main, {
+    slug,
+    route: 'tenant',
+    admittedPersona: 'main',
+  });
+
+  const unstamped = { kind: 'tenant', slug, persona: 'engineering' };
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '16' }, unstamped, { slug, route: 'tenant' }),
+    (e) => e.status === 403 && /trusted session stamp/.test(e.message),
+  );
+  assert.equal(
+    r.directivePool.directives.length,
+    1,
+    'recursive subagent creates no second directive',
+  );
+
+  const preview = {
+    title: 'site: tweak the hero',
+    reason: 'dev site iteration for the hero line',
+    body: 'dev site iteration for the hero line',
+    base: 'main',
+    branch: previewBranch(slug),
+    pullRequest: false,
+    task: {
+      kind: 'edit',
+      ops: [{ op: 'replace', path: 'site/pages/home.mdx', find: 'Welcome', replace: 'Hello' }],
+    },
+  };
+  await assert.rejects(
+    r.runners.dispatchCard(preview, unstamped, { slug, route: 'tenant' }),
+    (e) => e.status === 403 && /trusted session stamp/.test(e.message),
+  );
+  assert.equal(r.pool.tables.runners.length, 0, 'cardless preview creates no runner');
+
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '17' }, unstamped, { slug, route: 'tenant' }),
+    (e) => e.status === 403 && /trusted session stamp/.test(e.message),
+  );
+  assert.equal(r.pool.tables.runners.length, 0, 'coding job above the child budget is not created');
+  assert.equal(r.kube.jobs.length, 0);
 });
 
 test('a child coding job cannot exceed the child or parent budget cap', async () => {
