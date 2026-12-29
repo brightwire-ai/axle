@@ -21,8 +21,10 @@ Their verification steps confirm that the Axle MCP read tools answer. That check
 
 > **Interactive check:** Inside any signed-in harness session, load
 > [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) (or paste the
-> [appendix self-check prompt](#appendix-self-check-prompt)). For an automated read sweep from a shell with a hub-admin
-> token, see `tools/conformance/run.py --check axle-mcp-reads` in [azure-hub-install.md](azure-hub-install.md).
+> [appendix self-check prompt](#appendix-self-check-prompt)) to run the commissioning read sweep and decide pass/fail.
+> For an advisory shell read sweep with a hub-admin token, see `tools/conformance/run.py --check axle-mcp-reads` in
+> [azure-hub-install.md](azure-hub-install.md) (it is not a gate, reports misses as notes, exits `0` even with misses,
+> and has no per-feature `--want` filter, so compare its noted misses by hand against Step 0).
 
 ## How to run it
 
@@ -76,7 +78,7 @@ Stop if any check in this section fails.
 | A3 | Axle MCP sign-in and identity | Call `operator_identity` | Role `hub-admin`, expected principal and binding (on service-client hubs, the responder service account is not required to match a human `identity.assistant_principal`; see [hub-admin-kit-install.md](hub-admin-kit-install.md)) |
 | A4 | Sign-in survives token renewal | Wait through one token refresh cycle (or >5 minutes) and call `operator_identity` again. If Codex supplied the token, run `codex-mcp-token-info` | Second call succeeds; Codex token (if used) still carries `aud=mcp-axle` |
 | A5 | Admin sign-in enforces MFA (or approved SSO second factor) | Follow [hub-admin-mfa.md](hub-admin-mfa.md) in a private browser session | Sign-in prompts for the second factor |
-| A6 | Tool-approval / confirm-first policy is active | Review harness config per [hub-admin-kit-install.md](hub-admin-kit-install.md) and [tools/axle-assistant/README.md](../../tools/axle-assistant/README.md) (and brief confirms writes, deploys, merges, spend, deletes, and access changes) | Assistant asks before unapproved writes and does not auto-approve unrequested mutations |
+| A6 | Tool-approval / confirm-first policy is active | Review each harness's approval/sandbox settings and the workspace brief (`AGENTS.md` / `CLAUDE.md`) to confirm the assistant asks before writes, deploys, merges, spend, deletes, and access changes | Assistant asks before unapproved writes and does not auto-approve unrequested mutations |
 | A7 | Hub-admin skills are readable through Axle MCP | `docs_read` on repo `axle`, path `docs/skills/hub-admin/README.md` | Returns the file contents |
 
 **Single-harness Antigravity poller config traps:**
@@ -89,21 +91,25 @@ Stop if any check in this section fails.
 
 ## B. Tool sweep (reads)
 
-Run the read sweep using either of these paths (automated PR review C9 is not an MCP tool check and is verified separately in section C):
+Run the interactive read sweep to decide pass/fail for section B (automated PR review C9 is not an MCP tool check and is verified separately in section C):
 
-- **Interactive sweep inside a signed-in harness session:** load
+- **Interactive sweep inside a signed-in harness session (decides pass/fail):** load
   [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) or run the
   [appendix self-check prompt](#appendix-self-check-prompt). It works in `codex`, `claude-code`, `cursor`, and
-  `antigravity`.
-- **Shell sweep with a hub-admin token:** run the conformance read check, which calls each advertised read tool and
-  skips write tools:
+  `antigravity`, and produces the classified table checked against Step 0.
+- **Advisory shell sweep with a hub-admin token (not a gate):** you can optionally run the conformance read check,
+  which calls each advertised read tool and skips write tools:
 
   ```bash
   AXLE_OPERATOR_TOKEN=<mcp-axle access token> python3 tools/conformance/run.py \
     --provider <azure|gcp> --fleet <fleet-dir> --report <dir> --check axle-mcp-reads
   ```
 
-Pass criteria:
+  This shell check is **advisory only**: it is not a gate, reports misses as notes, exits `0` even when tools miss,
+  and has no per-feature `--want` filter. Compare its noted misses by hand against the Step 0 wanted features, and
+  use the interactive sweep above to record section B pass/fail.
+
+Pass criteria (evaluated from the interactive sweep; the advisory shell check does not enforce them):
 
 - Every tool belonging to a **wanted** feature in Step 0 reports `PASS` or `PASS (reachable, no data)`.
 - No tool reports a bare `FAIL`.

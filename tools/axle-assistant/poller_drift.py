@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Report drift between an installed axle-assistant poller and a release copy.
 
-The installed poller on a hub admin VM (`/opt/axle-assistant`) is put there by
-the VM kit, not by release adoption, so it can stay on an old version while the
+The installed poller on a hub admin VM (`/opt/axle-assistant`) is installed
+separately from release adoption, so it can stay on an old version while the
 hub moves on. This checker compares an installed copy with the copy shipped in
 the adopted release and prints one machine-readable line:
 

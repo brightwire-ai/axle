@@ -19,7 +19,7 @@ python3 tools/axle-assistant/bootstrap.py --hub-mcp https://mcp.<zone> \
 
 It writes the workspace (`AGENTS.md`, `.agents/mcp_config.json`, `config.json`, the launchd or systemd unit, `jobs/`) and runs the first check. For multi-provider failover, pass `--harnesses cursor-agent,antigravity,codex`.
 
-On a dedicated Linux host running `axle-assistant.service` as `axle-runtime`, install `agy` on `PATH` (for example under `/usr/local/bin/agy`), export `AGY_CLI_DISABLE_AUTO_UPDATE=true` in the service environment, and configure `.agents/mcp_config.json` / `~/.gemini/config/mcp_config.json` (using `bootstrap.py --harness antigravity` or a stdio-to-HTTP MCP bridge) so every MCP call uses fresh client-credentials Bearer tokens (or `AXLE_RUN_TOKEN` in restricted sessions).
+On a dedicated Linux host running `axle-assistant.service` as `axle-runtime`, install `agy` on `PATH` (for example under `/usr/local/bin/agy`) and export `AGY_CLI_DISABLE_AUTO_UPDATE=true` in the service environment. `bootstrap.py --harness antigravity` writes `.agents/mcp_config.json` with the MCP `serverUrl` for interactive OAuth sign-in; it does not configure client-credentials token injection. Unattended client-credentials Bearer token injection (or `AXLE_RUN_TOKEN` forwarding in restricted sessions) requires configuring `.agents/mcp_config.json` / `~/.gemini/config/mcp_config.json` through a stdio-to-HTTP MCP bridge, which is not part of this repository.
 
 ## Sign in
 
