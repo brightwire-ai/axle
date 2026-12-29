@@ -1,5 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const {
   safeRel,
   sourceHash,
@@ -8,6 +11,7 @@ const {
   hasRootDocument,
   sectionSummary,
   builderIdentity,
+  makeWritable,
 } = require('../build.js');
 
 test('safeRel strips the prefix and rejects traversal or dotfiles', () => {
@@ -43,6 +47,27 @@ test('sourceHash is order independent and content sensitive', () => {
       { name: 'b', md5Hash: '2' },
     ]),
   );
+});
+
+test('makeWritable lets a read-only scaffold copy be rewritten and removed', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-copy-'));
+  const copied = path.join(root, 'site');
+  try {
+    fs.mkdirSync(path.join(copied, 'src/css'), { recursive: true });
+    fs.writeFileSync(path.join(copied, 'src/css/brand.css'), 'old\n');
+    fs.chmodSync(path.join(copied, 'src/css/brand.css'), 0o444);
+    fs.chmodSync(path.join(copied, 'src/css'), 0o555);
+    fs.chmodSync(path.join(copied, 'src'), 0o555);
+    fs.chmodSync(copied, 0o555);
+    makeWritable(copied);
+    assert.strictEqual(fs.statSync(path.join(copied, 'src/css')).mode & 0o777, 0o755);
+    assert.strictEqual(fs.statSync(path.join(copied, 'src/css/brand.css')).mode & 0o777, 0o644);
+    fs.writeFileSync(path.join(copied, 'src/css/brand.css'), 'new\n');
+    assert.strictEqual(fs.readFileSync(path.join(copied, 'src/css/brand.css'), 'utf8'), 'new\n');
+  } finally {
+    makeWritable(root);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('brandCss only accepts 6-digit hex', () => {
