@@ -19,7 +19,7 @@ On 2026-10-24, in #akaunting-books, Casey confirmed that a PDF downloaded from t
 
 | Area | Today | Source |
 |---|---|---|
-| Module contract | Books is Akaunting, opted in per spoke. Agents are specified to reach it through mcp-akaunting. The manifest still says tool-surface registration is pending a hub identity grant. | `brightwire-ai/axle:modules/akaunting/module.yaml` |
+| Module contract | Books is Akaunting, opted in per spoke. Agents are specified to reach it through mcp-akaunting. The manifest still says tool-surface registration is pending a hub identity grant. | bring-your-own Akaunting module manifest (not shipped in this repository) |
 | Platform PRD | Section 14.2 names books (Akaunting) as a module. There is no accounting-module PRD under `docs/prd/`. | `brightwire-ai/axle:docs/prd/axle-platform-prd.md` |
 | MCP manifest | 33 tools: read, write, financial, and destructive. The governed gateway refuses any tool not listed. A chart copy must match this file. | `brightwire-ai/axle:services/mcp/akaunting/tools.yaml` |
 | Server gates | Write, ledger, and settings gates exist and default off. Version string on main is 0.4.2. | `brightwire-ai/axle:services/mcp/akaunting/src/server.ts` |
@@ -27,9 +27,9 @@ On 2026-10-24, in #akaunting-books, Casey confirmed that a PDF downloaded from t
 | Pack seeds | The Tenant C and Brightwire pack seeds include `akaunting_create_invoice` in the Akaunting filter. A search of the packs repo did not find the same client on the other Books spokes. | `your-org/packs-repo:tenants/tenant-c/defaults/mcp.local.json5`, `your-org/packs-repo:tenants/example/defaults/mcp.local.json5` |
 | Same-day report | Hub support request `00000000-0000-0000-0000-000000000006` (open) reported that agents on one Books spoke saw only read tools even though the hub write flags were on. That contradicts the current Tenant C values file, so the running gateway must be checked rather than assumed. | Control API request `00000000-0000-0000-0000-000000000006` |
 | Who has Books | Opted in: Brightwire, Tenant C, Tenant D, Tenant F. Not opted in: Tenant A (archived). TENANT_B and Tenant E comments say Akaunting was scaled to zero or not carried. | `your-org/fleet-repo:spokes/example/modules.yaml`, `your-org/fleet-repo:spokes/tenant-c/modules.yaml`, `your-org/fleet-repo:spokes/tenant-d/modules.yaml`, `your-org/fleet-repo:spokes/tenant-f/modules.yaml`, `your-org/fleet-repo:spokes/tenant-a/modules.yaml` |
-| PDF overlay in the image | The module image copies the legacy Gotenberg wrapper and enables it only when the engine env is set. On any error it falls back to DomPDF. | `brightwire-ai/axle:modules/akaunting/image/Dockerfile`, `brightwire-ai/axle:modules/akaunting/image/patches/gotenberg-pdf-wrapper.php` |
-| Chart env | Application env has no PDF keys. `akaunting.extraEnv` defaults to empty and is appended last. | `brightwire-ai/axle:modules/akaunting/chart/templates/_akaunting.tpl`, `brightwire-ai/axle:modules/akaunting/chart/values.yaml` |
-| App egress | The Books pod may leave only for Keycloak and, if set, the mail relay. The metadata server and cloud APIs are on the hook policy, not the app. A renderer call and a token mint from the app pod are both denied. | `brightwire-ai/axle:modules/akaunting/chart/templates/networkpolicies.yaml` |
+| PDF overlay in the image | The module image copies the legacy Gotenberg wrapper and enables it only when the engine env is set. On any error it falls back to DomPDF. | bring-your-own Akaunting module image (not shipped in this repository) |
+| Chart env | Application env has no PDF keys. `akaunting.extraEnv` defaults to empty and is appended last. | bring-your-own Akaunting module chart (not shipped in this repository) |
+| App egress | The Books pod may leave only for Keycloak and, if set, the mail relay. The metadata server and cloud APIs are on the hook policy, not the app. A renderer call and a token mint from the app pod are both denied. | bring-your-own Akaunting module network policy (not shipped in this repository) |
 | Legacy renderer | Live on the legacy Brightwire install (2026-07-10): engine `gotenberg`, shared Chromium service, CSS inlined from disk, DomPDF font hack stripped. Fleet rollout was called a separate project. The colored banner is the invoice template, not the renderer. | `your-org/gcp-admin-docs:docs/runbooks/akaunting-pdf-gotenberg.md`, `your-org/infra-config:k8s/brightwire/akaunting.yaml` |
 | Fleet PDF switch | A search of the fleet repo found no PDF engine setting. | `your-org/fleet-repo` search `AKAUNTING_PDF OR pageforge OR gotenberg` (no hits, 2026-10-23) |
 
@@ -53,12 +53,12 @@ On 2026-10-24, in #akaunting-books, Casey confirmed that a PDF downloaded from t
 - `brightwire-ai/axle:docs/prd/` — no accounting-module PRD. `pageforge-module-prd.md` is a different product.
 - `brightwire-ai/axle:services/mcp/akaunting/tools.yaml` — the 33-tool manifest and tiers.
 - `brightwire-ai/axle:services/mcp/akaunting/src/server.ts` — gates default off; version 0.4.2.
-- `brightwire-ai/axle:modules/akaunting/module.yaml` — agent surface still marked pending registration.
-- `brightwire-ai/axle:modules/akaunting/chart/values.yaml` — `extraEnv` empty; no PDF keys.
-- `brightwire-ai/axle:modules/akaunting/chart/templates/_akaunting.tpl` — env list has no PDF engine.
-- `brightwire-ai/axle:modules/akaunting/chart/templates/networkpolicies.yaml` — app egress is Keycloak and optional mail only.
-- `brightwire-ai/axle:modules/akaunting/image/Dockerfile` — overlay copied from the legacy image.
-- `brightwire-ai/axle:modules/akaunting/image/patches/gotenberg-pdf-wrapper.php` — engine flag, fallback, CSS inline.
+- bring-your-own Akaunting module manifest (not shipped in this repository) — agent surface still marked pending registration.
+- bring-your-own Akaunting module chart values (not shipped in this repository) — `extraEnv` empty; no PDF keys.
+- bring-your-own Akaunting module chart template (not shipped in this repository) — env list has no PDF engine.
+- bring-your-own Akaunting module network policy (not shipped in this repository) — app egress is Keycloak and optional mail only.
+- bring-your-own Akaunting module image (not shipped in this repository) — overlay copied from the legacy image.
+- bring-your-own Akaunting PDF wrapper (not shipped in this repository) — engine flag, fallback, CSS inline.
 - `your-org/gcp-admin-docs:docs/runbooks/akaunting-pdf-gotenberg.md` — why DomPDF was replaced, how to verify, template vs engine.
 - `your-org/infra-config:k8s/brightwire/akaunting.yaml` — legacy engine set to the shared renderer.
 - `your-org/fleet-repo:spokes/tenant-c/values.yaml` — full tool filter, called the live one.
@@ -89,8 +89,8 @@ Casey reported in #akaunting-books on 2026-10-24 that a PDF downloaded from the 
 |---|---|---|
 | Where the download landed | The legacy Books host redirects to the Axle spoke, so the current Brightwire accounting module is the spoke's Books deployment. | `your-org/fleet-repo:docs/migration/cutover-brightwire.md` |
 | Engine setting at the spoke | The Brightwire Books opt-in sets no PDF engine. | `your-org/fleet-repo:spokes/example/modules.yaml` |
-| Chart values | `akaunting.extraEnv` is empty; no chart value sets a PDF engine today. | `brightwire-ai/axle:modules/akaunting/chart/values.yaml` |
-| Wrapper default | An unset engine means DomPDF. | `brightwire-ai/axle:modules/akaunting/image/patches/gotenberg-pdf-wrapper.php` |
+| Chart values | `akaunting.extraEnv` is empty; no chart value sets a PDF engine today. | bring-your-own Akaunting module chart values (not shipped in this repository) |
+| Wrapper default | An unset engine means DomPDF. | bring-your-own Akaunting PDF wrapper (not shipped in this repository) |
 | What the legacy path would have been | The legacy engine setting points at the shared Chromium renderer, so a Chromium-produced PDF is the legacy path, not what Casey downloaded. | `your-org/infra-config:k8s/brightwire/akaunting.yaml` |
 | How to tell the two apart | The runbook's verification steps separate a Chromium producer from DomPDF output. | `your-org/gcp-admin-docs:docs/runbooks/akaunting-pdf-gotenberg.md` |
 | The report and the direction | Casey confirmed the poor PDF and that it is not the legacy Chromium path, and told the plan to be finalized. | Casey, #akaunting-books, 2026-10-24 |
@@ -154,7 +154,7 @@ Open questions for a human:
 
 ## 9. Sources
 
-- `brightwire-ai/axle:modules/akaunting/module.yaml` — Books module and pending tool-surface note
+- bring-your-own Akaunting module manifest (not shipped in this repository) — Books module and pending tool-surface note
 - `brightwire-ai/axle:docs/prd/axle-platform-prd.md` — section 14.2 names the module; no separate accounting PRD
 - `brightwire-ai/axle:services/mcp/akaunting/tools.yaml` — manifest and tiers
 - `brightwire-ai/axle:services/mcp/akaunting/src/server.ts` — gates default off
@@ -167,11 +167,11 @@ Open questions for a human:
 - `your-org/fleet-repo:spokes/tenant-f/modules.yaml` — Books opted in
 - `your-org/fleet-repo:spokes/tenant-a/modules.yaml` — Books not opted in
 - `your-org/fleet-repo:docs/migration/cutover-brightwire.md` — legacy Books host redirects to the Axle spoke (2026-10-24 evidence)
-- `brightwire-ai/axle:modules/akaunting/image/Dockerfile` — PDF overlay in the image
-- `brightwire-ai/axle:modules/akaunting/image/patches/gotenberg-pdf-wrapper.php` — engine flag and fallback; unset engine is DomPDF (2026-10-24 evidence)
-- `brightwire-ai/axle:modules/akaunting/chart/values.yaml` — no PDF values; `extraEnv` empty (2026-10-24 evidence)
-- `brightwire-ai/axle:modules/akaunting/chart/templates/_akaunting.tpl` — no PDF env
-- `brightwire-ai/axle:modules/akaunting/chart/templates/networkpolicies.yaml` — app egress cannot reach a renderer
+- bring-your-own Akaunting module image (not shipped in this repository) — PDF overlay in the image
+- bring-your-own Akaunting PDF wrapper (not shipped in this repository) — engine flag and fallback; unset engine is DomPDF (2026-10-24 evidence)
+- bring-your-own Akaunting module chart values (not shipped in this repository) — no PDF values; `extraEnv` empty (2026-10-24 evidence)
+- bring-your-own Akaunting module chart template (not shipped in this repository) — no PDF env
+- bring-your-own Akaunting module network policy (not shipped in this repository) — app egress cannot reach a renderer
 - `your-org/gcp-admin-docs:docs/runbooks/akaunting-pdf-gotenberg.md` — legacy renderer, verify, template vs engine (2026-10-24 evidence)
 - `your-org/infra-config:k8s/brightwire/akaunting.yaml` — legacy engine setting is the shared renderer (2026-10-24 evidence)
 - `brightwire-ai/axle:docs/status/2026-09-21-modules-rag-docs-books.md` — module build note, not this plan

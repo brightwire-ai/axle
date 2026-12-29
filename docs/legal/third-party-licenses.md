@@ -72,19 +72,18 @@ upstream container images.
    (`BUSL-1.1`), not GPL-3.0. The change license is GPLv3, four years after
    publication of that version. The additional use grant limits production
    use (how many users, branding removal, and an accounting service for third
-   parties). `modules/akaunting/module.yaml` states BUSL-1.1 (Akaunting).
-   Additional Use Grant: production use is allowed unless there are more than
-   two users, more than one company, or more than one thousand invoices; the
-   name, logo, or branding is removed or white-labeled; or the work is offered
-   as an accounting service. Change License: GPLv3, four years after each
-   version is published. The module image adds Laravel Socialite (MIT) and
-   the legacy SSO/PDF overlays. `modules/akaunting/image/Dockerfile` copies
-   patches onto that image, so the built image is a derivative, and the image
-   label is `BUSL-1.1`. The Dockerfile does not delete the upstream license
-   file.
-   Decided 2026-12-07 on #1674. Akaunting (`modules/akaunting`,
-   `mcp-akaunting`, and `module-akaunting`) is excluded from the public
-   release and public images (#2198).
+   parties). Additional Use Grant: production use is allowed unless there are
+   more than two users, more than one company, or more than one thousand
+   invoices; the name, logo, or branding is removed or white-labeled; or the
+   work is offered as an accounting service. Change License: GPLv3, four years
+   after each version is published.
+   Akaunting is bring-your-own. This repository does not ship an Akaunting
+   module or module image. An operator who runs Akaunting supplies that
+   software under its upstream license. The MCP integration that talks to a
+   connected Books instance remains in this repository at
+   `services/mcp/akaunting`.
+   Decided 2026-12-07 on #1674. The Akaunting module and its patched image
+   are not part of the public snapshot.
 
 7. **Open WebUI.** `modules/open-webui/module.yaml` pins v0.11.3. The upstream
    `LICENSE` at tag `v0.11.3` is the Open WebUI License: a BSD-style grant plus

@@ -13,7 +13,7 @@ values and nothing else on the internet is opened for it.
 | Keycloak (hub realm and every `client-<slug>` realm) | "Forgot password" reset links, `execute-actions-email` (invitations: set password, configure OTP), required-action mails | `charts/axle-hub` `mail.*`: the realm bootstrap Job sets `smtpServer`, `resetPasswordAllowed: true`, `verifyEmail: false` on every realm from the `SMTP_*` environment |
 | Threads (`modules/mattermost`) | notification digests, e-mail invitations to teams, verification | `mail.*` in the module values: `MM_EMAILSETTINGS_SMTP*`, `SendEmailNotifications: true`, `EnableEmailInvitations: true`, `ConnectionSecurity: STARTTLS` |
 | CRM (`modules/twenty`) | workspace invitations, password reset, e-mail verification (sent by the worker) | `mail.*`: `EMAIL_DRIVER=SMTP`, `EMAIL_SMTP_*`, `EMAIL_FROM_ADDRESS/NAME` |
-| Books (`modules/akaunting`) | invoices, reminders, user invitations, password reset | `mail.*`: `MAIL_MAILER=smtp`, `MAIL_*`, `MAIL_ENCRYPTION=tls` |
+| Books (bring-your-own Akaunting) | invoices, reminders, user invitations, password reset | `mail.*` on the bring-your-own module: `MAIL_MAILER=smtp`, `MAIL_*`, `MAIL_ENCRYPTION=tls`. This repository does not ship the Akaunting module |
 | Boards (`modules/planka`) | mention notifications: Planka 2.1 e-mails every notification it creates to the user's address (mention in a comment, new comment, card moved, added to a card) with the card link; SSO users carry their address from OIDC, local bot users have none and receive nothing | `mail.*` in the module values: `SMTP_HOST/PORT/USER/PASSWORD/FROM` by `secretKeyRef` from `Secret/module-planka-mail`, `SMTP_SECURE=false` (STARTTLS), `SMTP_NAME` = module hostname; the hub's own instance reads `platform--mail--*` from the platform store directly (`mail.platformPrefix`) |
 | Chat (`modules/open-webui`), Pulse, Docs, RAG | nothing: Open WebUI has no outbound mail (SSO only, no sign-up); Pulse ships `nodemailer` as a transitive dependency but no mail path is wired | — |
 | Hub chat (`hub` namespace, upstream Mattermost chart) | not wired yet (follow-up: the same `MM_EMAILSETTINGS_*` through `bootstrap/values/hub-chat.yaml` and an ExternalSecret from `platform--mail--*`) | — |
@@ -113,8 +113,8 @@ cluster feature and is a Terraform change.
 - Twenty: GraphQL `mutation { emailPasswordResetLink(email: "<user>", workspaceId: "<id>") { success } }`
   against `twenty:3000` from inside the namespace; the worker log carries the
   `EmailSenderJob` result.
-- Akaunting: `php artisan tinker --execute 'Mail::raw("test", fn($m) => $m->to("<address>")->subject("axle mail test"));'`
-  in the `akaunting` container.
+- Akaunting: only when a bring-your-own Akaunting module is running, `php artisan tinker --execute 'Mail::raw("test", fn($m) => $m->to("<address>")->subject("axle mail test"));'`
+  in that module's `akaunting` container. This repository does not ship the module.
 - Planka: as the local admin (`x-api-key`), post a comment that mentions an SSO user on a
   probe card: `POST /api/cards/<id>/comments` with `{"text": "@[<name>](<userId>) probe"}`
   (Planka's mention markup, `userId` from `GET /api/users`). The server creates a

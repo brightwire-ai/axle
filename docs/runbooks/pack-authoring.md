@@ -1,8 +1,8 @@
 # Runbook: authoring, releasing and adopting an agent pack
 
 PRD 14 (agent pack), ADR-002, ADR-004; plan Section 6. Owner: the Hub Admin persona
-(`pack-authoring` skill) with a human reviewer; Governance reviews layering. Repository:
-`your-org/packs-repo`. Triage of the legacy skills and what shipped where:
+(`pack-authoring` skill) with a human reviewer; Governance reviews layering. Packs
+live in this repository under `packs/`. Triage of the legacy skills and what shipped where:
 `docs/plan/skill-triage-2026-09-20.md` ("Implementation status").
 
 ## 1. What a pack is
@@ -10,31 +10,35 @@ PRD 14 (agent pack), ADR-002, ADR-004; plan Section 6. Owner: the Hub Admin pers
 An OCI image with `/pack/{pack.yaml,pack.sig,skills/,groups/,plugins/,defaults/}`. The
 spoke chart's `unpack-pack` init container copies it, `verify-pack` checks `pack.sig`
 (cosign `sign-blob` over `pack.yaml` with KMS `axle/cosign`, public key
-`keys/cosign.pub`) and every file's sha256 against `pack.yaml` `files[]`, `compose-config`
+`packs/keys/cosign.pub`) and every file's sha256 against `pack.yaml` `files[]`, `compose-config`
 seeds the tenant overlay from `defaults/` on first boot, and the gateway mounts `skills/`,
 each enabled `groups/<id>/skills/` and `plugins/` read-only. A tampered file or a manifest
 edit without a new signature stops the pod.
 
-Layout in the repository:
+Layout in the repository (paths from the repository root):
 
 ```
-spoke-base/                the base every spoke runs
-  pack.yaml                manifest (schemas/pack.schema.json): identity, compatibility, plugins,
-                           skills[] (owner, description, verification), groups[] (profile gating),
-                           personas[] (templates, tool allow/deny, risk-tier decisions, hub scopes),
-                           overlayDefaults[], policy, files[] (generated)
-  skills/<name>/           SKILL.md (+ scripts/, references/)
-  groups/<id>/skills/      profile-gated groups (office: excel/word/powerpoint-docs, needs exec)
-  fixtures/<skill>.eval.yaml   prompt-eval fixture per doctrine skill
-  plugins/<id>/            openclaw.plugin.json, package.json, dist/
-  defaults/                *.local.json5 overlay seeds, personas/<id>/{SOUL,AGENTS,IDENTITY}.md
-hub/                       hub agent team; extends spoke-base
-departments/<name>/        department teams; extend spoke-base (departments/_template to start one)
-schemas/pack.schema.json   the manifest contract (format v1)
-tools/                     build-pack.sh, validate-pack.py, lint-skill.sh, eval-skill.sh,
-                           compose-pack.sh, Dockerfile.pack, sign-pack.sh, verify-sig.js
-cloudbuild.yaml            one release pipeline for every pack (_PACK, _IMAGE, _TAG)
+packs/spoke-base/                the base every spoke runs
+  pack.yaml                      manifest (packs/schemas/pack.schema.json): identity, compatibility, plugins,
+                                 skills[] (owner, description, verification), groups[] (profile gating),
+                                 personas[] (templates, tool allow/deny, risk-tier decisions, hub scopes),
+                                 overlayDefaults[], policy, files[] (generated)
+  skills/<name>/                 SKILL.md (+ scripts/, references/)
+  groups/<id>/skills/            profile-gated groups (office: excel/word/powerpoint-docs, needs exec)
+  fixtures/<skill>.eval.yaml     prompt-eval fixture per doctrine skill
+  plugins/<id>/                  openclaw.plugin.json, package.json, dist/
+  defaults/                      *.local.json5 overlay seeds, personas/<id>/{SOUL,AGENTS,IDENTITY}.md
+packs/hub/                       hub agent team; extends spoke-base
+packs/hub-customer/              customer hub pack
+packs/departments/<name>/        department teams; extend spoke-base
+                                 (packs/departments/_template to start one)
+packs/schemas/pack.schema.json   the manifest contract (format v1)
+packs/tools/                     build-pack.sh, validate-pack.py, lint-skill.sh, eval-skill.sh,
+                                 compose-pack.sh, Dockerfile.pack, sign-pack.sh, verify-sig.js
+packs/keys/cosign.pub            pack signing public key
 ```
+
+Run the commands below from the repository root.
 
 ## 2. The pruning rule (what may enter a pack)
 
@@ -42,9 +46,9 @@ A skill ships only with:
 
 | Requirement | Enforced by |
 |---|---|
-| `name` = directory, `description` (what + when + negative scope) | `tools/lint-skill.sh`, `tools/validate-pack.py` |
+| `name` = directory, `description` (what + when + negative scope) | `packs/tools/lint-skill.sh`, `packs/tools/validate-pack.py` |
 | `metadata.owner` (persona id or platform team), `metadata.version`, `metadata.verification` | lint |
-| A verification: `fixtures/<skill>.eval.yaml` or a test script | `tools/eval-skill.sh` (static; live eval TODO) |
+| A verification: `fixtures/<skill>.eval.yaml` or a test script | `packs/tools/eval-skill.sh` (static; live eval TODO) |
 | No tenant slug, hostname, project id, internal IP, secret path, known tenant domain | lint + CI layering job |
 | No `kubectl`, `gcloud`, `argocd`, `helm`, `terraform`, `mmctl`, `systemctl` (a prohibition line may carry `lint-skill: allow`) | lint + CI |
 | Markdown under 64 KiB per skill, total under 512 KiB, no `node_modules` or bytecode | lint, `build-pack.sh` |
@@ -87,11 +91,11 @@ the Control API, coding runners (PRs) and read-only Kubernetes tools (PRD 9.2). 
    ```
 4. Add the `skills[]` entry to `pack.yaml` (and `groups[]` if the skill is gated), then:
    ```
-   tools/build-pack.sh <pack>            # regenerate files[]
-   python3 tools/validate-pack.py <pack> # schema + tree
-   tools/lint-skill.sh --pack <pack>
-   tools/eval-skill.sh --pack <pack>
-   tools/compose-pack.sh <pack> .build/<pack>   # what the image will carry
+   packs/tools/build-pack.sh packs/<pack>            # regenerate files[]
+   python3 packs/tools/validate-pack.py packs/<pack> # schema + tree
+   packs/tools/lint-skill.sh --pack packs/<pack>
+   packs/tools/eval-skill.sh --pack packs/<pack>
+   packs/tools/compose-pack.sh packs/<pack> .build/<pack>   # what the image will carry
    ```
 5. Open the PR (a coding runner does this for hub agents). CI runs the same steps for every
    pack plus an unsigned image build with the verify-pack layout check. A different model or a
@@ -142,20 +146,22 @@ not yet rebuilt from the template carries `bootstrapBudget.exempt: <reason and c
 
 Department packs and the hub declare `extends: spoke-base` and optionally `inherit` to narrow
 what they take (`skills`, `groups`, `plugins`, `personas`, `overlayDefaults`: `all`, `none` or a
-list). `tools/compose-pack.sh` materializes the union into a flat pack (child wins on name
+list). `packs/tools/compose-pack.sh` materializes the union into a flat pack (child wins on name
 clashes; `requiredMcpServers` and channels are unions) before signing, so `verify-pack` never
 sees `extends`. One level only for `extends`. A tenant that needs several departments on one
-spoke ships a **tenant pack** (`tenants/<slug>/`): `extends: spoke-base` plus
-`composes: [marketing, sales, ...]`; `compose-pack.sh` merges the listed packs' own skills,
+spoke ships a **tenant pack**. This public repository does not contain tenant packs: the
+pack guard rejects a `packs/tenants/` tree. An installation keeps each tenant pack in its
+own pack checkout as `tenants/<slug>/`, with `extends: spoke-base` plus
+`composes: [marketing, sales, ...]`; `packs/tools/compose-pack.sh` merges the listed packs' own skills,
 plugins, personas and overlay defaults after the base (later wins), then the tenant's own entries;
 a tenant persona with a department persona's id is merged key by key (templates per key), so the
 tenant supplies SOUL/IDENTITY/AGENTS while the department's tool policy stays. Tenant packs are
 tenant-owned and may name the tenant's own Axle hostnames (CI layering job, tenant variant); legacy
 hostnames, realm names, project ids and secret paths stay forbidden. Release with
-`_PACK=tenants/<slug>,_IMAGE=packs/tenants/<slug>`.
+`_PACK=tenants/<slug>,_IMAGE=packs/tenants/<slug>` from that installation checkout.
 
 **Compose, never copy.** A tenant that needs a department adds it to `composes`; it never copies the department's
-skills, fixtures or persona files into `tenants/<slug>/` (GT18: three runner passes did, and eval-skill failed).
+skills, fixtures or persona files into that tenant pack (GT18: three runner passes did, and eval-skill failed).
 `composes` brings every department persona's files; only the seats listed in the tenant's
 `defaults/agents.local.json5` run, so a subset activation lists just those seats (a per-persona filter for composed
 packs is not built). Tenant packs extend spoke-base unpinned: the next tenant build picks up the current spoke-base.
@@ -170,7 +176,7 @@ gcloud builds submit --project <project> --config cloudbuild.yaml \
 
 Run from a clean checkout of `main` (`git archive main | tar -x -C <dir>`); the pipeline
 lints, evals, composes, signs `pack.yaml` to `pack.sig`, verifies with the node check the chart
-uses, builds `tools/Dockerfile.pack`, runs the layout smoke, pushes, prints `PACK_DIGEST` and
+uses, builds `packs/tools/Dockerfile.pack`, runs the layout smoke, pushes, prints `PACK_DIGEST` and
 cosign-signs the image. `_PACK`/`_IMAGE`: `spoke-base` / `packs/spoke-base`, `hub` / `packs/hub`,
 `departments/<name>` / `packs/departments/<name>`.
 
@@ -179,7 +185,7 @@ Verify a published pack without cloud access:
 ```
 docker run --rm <ref@digest> sh -c 'cat /pack/pack.sig' > pack.sig
 docker run --rm <ref@digest> sh -c 'cat /pack/pack.yaml' > pack.yaml
-node tools/verify-sig.js keys/cosign.pub pack.sig pack.yaml
+node packs/tools/verify-sig.js packs/keys/cosign.pub pack.sig pack.yaml
 ```
 
 **Pin by digest, never by tag.** The fleet value `pack.image` takes only the reference Cloud Build prints as
@@ -199,8 +205,8 @@ is in a release, the step is pack release needed.
 
 The canary is the roster's canary spoke: the spoke ADR-017 names. Tenant A is the feature testbed, not the
 roster canary (ADR-017). The roster canary composes a tenant pack,
-so a spoke-base change soaks as a recomposed build of the roster canary's tenant pack (agent-packs, the
-roster canary's `tenants/` directory, Cloud Build, signed), pinned in `spokes/<roster-canary>/values.yaml`;
+so a spoke-base change soaks as a recomposed build of the roster canary's tenant pack (the
+installation pack checkout, Cloud Build, signed), pinned in `spokes/<roster-canary>/values.yaml`;
 `spokes/canary/` is historical wording for that directory.
 
 1. Fleet PR: `spokes/<roster-canary>/values.yaml` `pack.version` and `pack.image` (the `PACK_DIGEST`, an

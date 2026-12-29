@@ -1,5 +1,7 @@
 # ADR-010: The IT operator is a human principal at the Control API, reached through one MCP edge, brokered into every spoke
 
+- **Status:** Accepted 2026-09-25. Amendment proposed 2026-09-27; the amendment is not accepted.
+
 ## Proposed amendment — 2026-09-27 operator MCP planning revision
 
 The original decision below was accepted in #318. This amendment is proposed for normal human

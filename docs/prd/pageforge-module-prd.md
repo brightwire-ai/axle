@@ -458,7 +458,7 @@ pulse:
 - `docs/prd/axle-platform-prd.md` 14.2 (M1-M12, data-class table), 22.1; `docs/adr/ADR-004-package-types.md`
 - `docs/runbooks/module-authoring.md` (package layout, composition, chart contract, hooks), `docs/runbooks/mcp-server-porting.md` (tool surface pattern, tiers, network, canary)
 - `services/pulse/{README.md, lib/nav.ts, lib/pageforge/*, app/api/pageforge/**}`, `schemas/pulse-config.json`, `charts/axle-spoke/{values.yaml, templates/pulse.yaml}`: the current surface
-- `modules/{docs,site,akaunting}/module.yaml`, `modules/docs/data-contract.yaml`: manifest and contract conventions
+- `modules/{docs,site}/module.yaml`, `modules/docs/data-contract.yaml`: manifest and contract conventions
 - `services/mcp/planka/{tools.yaml, src/tenant-header.ts, src/tenants.ts}`: MCP server scaffold
 - `terraform/gcp/modules/{storage,identities}/main.tf`: tenant bucket purposes and standard Workload Identity bindings
 - `docs/plan/site-module-plan.md` section 3: media lane and `brand.json` tokens the site builder reuses

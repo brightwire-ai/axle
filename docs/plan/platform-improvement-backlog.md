@@ -266,7 +266,7 @@ Status: **carried** / **partial** / **not carried** / **obsolete**. Evidence: le
 | 39 | Modules | Twenty CRM + hand-forged API key | CRM | carried | `docs/runbooks/twenty-crm-api-key.md`; `modules/twenty`, `mcp-crm` (key mint still manual) |
 | 40 | Modules | Mattermost per tenant | Threads | carried | `docs/runbooks/provisioning.md`; `modules/mattermost` |
 | 41 | Modules | Open WebUI | Chat | carried | legacy STT runbook; `modules/open-webui` |
-| 42 | Modules | Akaunting + api-agent role + Gotenberg PDF | Books | carried | `docs/runbooks/akaunting-*.md`; `modules/akaunting` (MySQL hardening partial) |
+| 42 | Modules | Akaunting + api-agent role + Gotenberg PDF | Books | carried | `docs/runbooks/akaunting-*.md`; bring-your-own Akaunting module (MySQL hardening partial) |
 | 43 | Modules | Ghost CMS (SQLite, single replica) | Website | partial | `docs/runbooks/ghost-module.md`; site module plan (Ghost stays legacy) |
 | 44 | Modules | Per-spoke Docusaurus docs (internal/public lanes) | Docs | carried | `docs/architecture/per-spoke-docs.md`; `modules/docs` |
 | 45 | Modules | RAG API + indexer | Retrieval | carried | `docs/architecture/memory-systems.md`; `modules/rag-api` (no OCR, no connectors) |

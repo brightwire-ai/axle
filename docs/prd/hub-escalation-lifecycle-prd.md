@@ -424,7 +424,7 @@ The USD 50 line in section 6.2 is the proposed approval boundary. It matches `es
 ## 11. Open questions for a human
 
 1. **ERPNext vs. Books (Akaunting):** Is ERPNext the module to specify, given Books (Akaunting) is already in the catalog, or should a full ERP wait until Books' MCP registration is finished and a real request still does not fit?
-   - *Recommended default:* Finish Books' (`modules/akaunting/module.yaml`) already-ported MCP registration first; keep ERPNext as an illustrative example only until a concrete request exceeds Books.
+   - *Recommended default:* Finish Books' already-ported MCP registration first; keep ERPNext as an illustrative example only until a concrete request exceeds Books. Akaunting is bring-your-own and is not shipped as a module in this repository.
 2. **T2 approver principal:** For T2, is the approver a second assistant run, a hub-agent role inside delegation, or the human hub admin until the split is built?
    - *Recommended default:* Keep T2 with the **human hub admin** until a cryptographically distinct `hub reviewer` principal is wired into `independent-review.js` (with `hubAdmin.mergeWithoutApproval: false` for the assistant principal). Do **not** use a second assistant run sharing `assistant_principal`.
 3. **Pilot work queue:** Is the pilot work queue a fleet-repo issue, or do the existing card and the mention wake remain the queue?

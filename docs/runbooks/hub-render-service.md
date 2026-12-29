@@ -103,7 +103,7 @@ Do this as its own change. Confirm the CIDR before the apply: `10.60.0.0/26` is 
 defaults for nodes, pods, services and the proxy-only subnet, and it must also miss whatever PSA range
 Google allocated (`gcloud compute addresses list --project "$PROJECT_ID" --filter='purpose:VPC_PEERING'`).
 
-`$PROJECT_ID` is `project_id` in the gitignored `terraform/gcp/envs/example-cloud/terraform.tfvars`.
+`$PROJECT_ID` is `project_id` in the gitignored `terraform.tfvars` of the installation's GCP environment root. This repository ships `terraform/gcp/modules/` and does not contain that environment root.
 The GitHub Actions copy of that file is the secret `tf--example-cloud--tfvars` (names only; see
 [Terraform CI](terraform-ci.md)). Put the same three lines in both places if apply runs from Actions.
 
@@ -139,7 +139,7 @@ The GitHub Actions copy of that file is the secret `tf--example-cloud--tfvars` (
 
 4. **Plan, then apply.** Same path as any other hub Terraform change ([Terraform CI](terraform-ci.md)):
    a pull request plans; apply is `workflow_dispatch` of `.github/workflows/terraform.yml` on main after
-   the `terraform-apply` environment approves. Laptop break-glass, from `terraform/gcp/envs/example-cloud`:
+   the `terraform-apply` environment approves. Laptop break-glass, from the installation's GCP environment root:
 
    ```sh
    terraform plan -out=render.tfplan

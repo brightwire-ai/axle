@@ -24,7 +24,7 @@ the shipped service. The small factual errors are fixed in the PRD in this same 
 
 | # | PRD said | Main says | Source |
 |---|---|---|---|
-| W1 | Decision 3: the fleet service becomes the wrapper's URL target "with no further module or chart change" | The wrapper posts multipart to `/forms/chromium/convert/html` with a Google ID token. The service exposes only render-api JSON `POST /v1/html`. Gotenberg binds loopback. Cloud Run admits only the Control API service account | `modules/akaunting/image/patches/gotenberg-pdf-wrapper.php`; `services/render/README.md`; `docs/runbooks/hub-render-service.md` |
+| W1 | Decision 3: the fleet service becomes the wrapper's URL target "with no further module or chart change" | The wrapper posts multipart to `/forms/chromium/convert/html` with a Google ID token. The service exposes only render-api JSON `POST /v1/html`. Gotenberg binds loopback. Cloud Run admits only the Control API service account | bring-your-own Akaunting PDF wrapper (not shipped in this repository); `services/render/README.md`; `docs/runbooks/hub-render-service.md` |
 | W2 | F2 / P2: spoke access "through the governed gateway with the tenant header, like other `services/mcp/*`" | P1 is a Control API route used by mcp-axle. Spoke personas reach the Control API through the spoke-base `control-api` plugin and the sidecar control proxy, not the governed gateway | `services/control-api/src/app.js`; `services/sidecar/src/controlproxy.js`; `agent-packs:spoke-base/plugins/control-api` |
 | W3 | N1: "no-egress NetworkPolicy" | On Cloud Run, egress is denied by Direct VPC egress plus a deny-all firewall. NetworkPolicy applies only to the in-cluster fallback | `docs/runbooks/hub-render-service.md` |
 | W4 | 6.1 and 9: "books-spoke (8 spokes today)", "~8 × idle Chromium" | 4 spokes have Books (Brightwire, Tenant C, Tenant D, Tenant F) of 7 spokes | `your-org-fleet:spokes/*/modules.yaml`; `docs/plan/akaunting-books-mcp-pdf-plan.md` section 2 |
@@ -86,7 +86,7 @@ decision. It still refuses an orphan SVG in CI (decision 5) in one place for eve
 | Sidecar control proxy | Resource allowlist (`runners, reviews, requests, spend, site-review, source, site-render, specialists`); some resources GET-only; body cap 128 KiB | `services/sidecar/src/controlproxy.js`, `config.js` |
 | Office writers | `office_document_save` refuses caller `!image` paths | `agent-packs:spoke-base/plugins/office-documents`; DR03 card |
 | Google Docs writer | Images degrade to links | `services/mcp/gdrive/src/docs-markdown.ts` |
-| Akaunting | Values from #1127, engine `dompdf` everywhere; wrapper speaks Gotenberg multipart | `modules/akaunting/chart/values.yaml`; wrapper patch |
+| Akaunting | Values from #1127, engine `dompdf` everywhere; wrapper speaks Gotenberg multipart | bring-your-own Akaunting module chart values and wrapper patch (not shipped in this repository) |
 | Site build | `media/**` takes svg; no orphan check | `services/site-builder/README.md` |
 | Merge classes | `services/control-api/**` b, but `auth.js` `scopes.js` `tokens.js` and `**/*networkpolicy*` core; `services/sidecar/**`, `services/mcp/**`, `modules/**`, `services/site-builder/**`, `docs/**` a; agent-packs plugins unlisted (b), `**/skills/**` a; fleet `spokes/**` and `hub/**` b | `your-org-fleet:policies/merge-classes.yaml` |
 
@@ -110,7 +110,7 @@ decision. It still refuses an orphan SVG in CI (decision 5) in one place for eve
 - `axle:docs/runbooks/hub-render-service.md` — Cloud Run shape, ingress, invoker, cold start
 - `axle:services/control-api/src/renderservice.js`, `app.js`, `jwt.js`, `scopes.js` — routes, admission, token caps
 - `axle:services/sidecar/src/controlproxy.js`, `config.js` — spoke path, allowlist, body cap
-- `axle:modules/akaunting/image/patches/gotenberg-pdf-wrapper.php`, `chart/values.yaml` — wrapper protocol, #1127 values
+- Bring-your-own Akaunting PDF wrapper and chart values — wrapper protocol. The module is not shipped in this repository.
 - `axle:docs/plan/akaunting-books-mcp-pdf-plan.md` — interim plan, Books spokes
 - `axle:tools/site/apply-content-standard.mjs`, `services/site-builder/README.md` — content-repo standard, media rules
 - `axle:docs/templates/plan-template.md` — headings
@@ -237,7 +237,7 @@ Open questions for a human: D-A to D-F (section 1.4).
 - `brightwire-ai/axle:docs/runbooks/hub-render-service.md`
 - `brightwire-ai/axle:services/control-api/src/{app.js,renderservice.js,jwt.js,scopes.js}`
 - `brightwire-ai/axle:services/sidecar/src/{controlproxy.js,config.js}`
-- `brightwire-ai/axle:modules/akaunting/image/patches/gotenberg-pdf-wrapper.php`, `modules/akaunting/chart/values.yaml`
+- Bring-your-own Akaunting PDF wrapper and chart values (module not shipped in this repository)
 - `brightwire-ai/axle:docs/plan/akaunting-books-mcp-pdf-plan.md`
 - `brightwire-ai/axle:services/mcp/gdrive/src/docs-markdown.ts`
 - `brightwire-ai/axle:services/site-builder/README.md`, `tools/site/apply-content-standard.mjs`

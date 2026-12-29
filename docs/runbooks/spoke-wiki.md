@@ -127,7 +127,7 @@ nobody creates it by hand any more:
 | timeout | 1200 s (spoke runs took 30-600 s, 2026-10-02..10-08) |
 | model | none in the declaration: the applier uses the spoke's `pack.crons.defaultModel` (`litellm/default`) |
 
-- **Inheritance:** `tools/compose-pack.sh` carries base crons into tenant packs, keyed by declarationKey
+- **Inheritance:** `packs/tools/compose-pack.sh` carries base crons into tenant packs, keyed by declarationKey
   (`inherit.crons`, default all; a tenant's own entry with the same key wins). A pack that must not run it sets
   `inherit.crons: none` (tenant-d, tenant-c, and the hub, which declares `axle.hub.wiki-upkeep`).
 - **Wiki off:** the message tells `main` to read `ENVIRONMENT.md` first; when the `Wiki:` line says off it stops
