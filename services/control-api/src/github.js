@@ -1514,7 +1514,13 @@ export class GitHubClient {
     const payload = { event, body };
     if (commitId) payload.commit_id = commitId;
     const j = await this.api('POST', `/repos/${repo}/pulls/${number}/reviews`, payload);
-    return { id: j.id, state: j.state, url: j.html_url, commitId: j.commit_id || null };
+    return {
+      id: j.id,
+      state: j.state,
+      url: j.html_url,
+      commitId: j.commit_id || null,
+      submittedAt: j.submitted_at || null,
+    };
   }
 
   /**

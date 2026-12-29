@@ -311,6 +311,11 @@ test('runner and reviewer configuration: defaults, lists, auto review only with 
     loadConfig({ ...base, REVIEWS_SELF_DISMISS_SUPERSEDED: 'true' }).reviews.selfDismissSuperseded,
     true,
   );
+  assert.equal(
+    loadConfig({ ...base, REVIEWS_SELF_DISMISS_SUPERSEDED: 'yes' }).reviews.selfDismissSuperseded,
+    false,
+    'unrecognized REVIEWS_SELF_DISMISS_SUPERSEDED values disable the feature',
+  );
   assert.equal(cfg.reviews.model, 'reviewer');
   assert.equal(cfg.reviews.persona, 'governance');
   assert.equal(cfg.reviews.display, 'Gabriela \u2014 Governance');
