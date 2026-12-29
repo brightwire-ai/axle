@@ -51,25 +51,49 @@ test('sourceHash is order independent and content sensitive', () => {
 
 test('makeWritable lets a read-only scaffold copy be rewritten and removed', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-copy-'));
+  const source = path.join(root, 'source');
   const copied = path.join(root, 'site');
   try {
-    fs.mkdirSync(path.join(copied, 'src/css'), { recursive: true });
-    fs.writeFileSync(path.join(copied, 'src/css/brand.css'), 'old\n');
-    const script = path.join(copied, 'src/css/tool.sh');
+    fs.mkdirSync(path.join(source, 'src/css'), { recursive: true });
+    fs.writeFileSync(path.join(source, 'src/css/brand.css'), 'old\n');
+    const script = path.join(source, 'src/css/tool.sh');
     fs.writeFileSync(script, '#!/bin/sh\n');
-    fs.chmodSync(path.join(copied, 'src/css/brand.css'), 0o444);
+    fs.chmodSync(path.join(source, 'src/css/brand.css'), 0o444);
     fs.chmodSync(script, 0o555);
-    fs.chmodSync(path.join(copied, 'src/css'), 0o555);
-    fs.chmodSync(path.join(copied, 'src'), 0o555);
-    fs.chmodSync(copied, 0o555);
+    fs.chmodSync(path.join(source, 'src/css'), 0o555);
+    fs.chmodSync(path.join(source, 'src'), 0o555);
+    fs.chmodSync(source, 0o555);
+    fs.mkdirSync(copied);
+    for (const entry of fs.readdirSync(source)) {
+      fs.cpSync(path.join(source, entry), path.join(copied, entry), { recursive: true });
+    }
     makeWritable(copied);
     assert.strictEqual(fs.statSync(path.join(copied, 'src/css')).mode & 0o777, 0o755);
     assert.strictEqual(fs.statSync(path.join(copied, 'src/css/brand.css')).mode & 0o777, 0o644);
-    assert.strictEqual(fs.statSync(script).mode & 0o777, 0o755);
+    assert.strictEqual(fs.statSync(path.join(copied, 'src/css/tool.sh')).mode & 0o777, 0o755);
     fs.writeFileSync(path.join(copied, 'src/css/brand.css'), 'new\n');
     assert.strictEqual(fs.readFileSync(path.join(copied, 'src/css/brand.css'), 'utf8'), 'new\n');
   } finally {
     makeWritable(root);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('makeWritable refuses a symlink root and leaves the target unchanged', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-link-'));
+  const outside = path.join(root, 'outside');
+  const link = path.join(root, 'site');
+  try {
+    fs.mkdirSync(outside);
+    const secret = path.join(outside, 'secret');
+    fs.writeFileSync(secret, 'keep\n');
+    fs.chmodSync(secret, 0o444);
+    fs.symlinkSync(outside, link);
+    assert.throws(() => makeWritable(link), /symlink/);
+    assert.strictEqual(fs.statSync(secret).mode & 0o777, 0o444);
+    assert.strictEqual(fs.readFileSync(secret, 'utf8'), 'keep\n');
+  } finally {
+    fs.chmodSync(path.join(outside, 'secret'), 0o644);
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

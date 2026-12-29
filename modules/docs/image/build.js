@@ -1093,6 +1093,7 @@ function hasRootDocument(relPaths) {
 /** The image ships the scaffold read-only. Node 24.24 keeps that mode on fs.cpSync.
  * Add owner write, and owner execute on directories, without widening other bits. */
 function makeWritable(dir) {
+  if (fs.lstatSync(dir).isSymbolicLink()) throw new Error(`refusing to chmod symlink ${dir}`);
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
     if (e.isSymbolicLink()) continue;
