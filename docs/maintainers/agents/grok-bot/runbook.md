@@ -4,7 +4,7 @@ This runbook governs the external read-only **independent-auditor** lane defined
 
 **Boundary:** This role holds **zero** hub, testbed, fleet, or partner-telemetry credentials. All audit and research evidence comes strictly from public repository state (and public upstream sources for research sweeps).
 
-Runtime enforcement of this boundary — including why `profile.yaml` capabilities are declarative and where hub-side grants live — is documented in [Enforcement of the auditor boundary](../README.md#enforcement-of-the-auditor-boundary).
+Profile capabilities in `profile.yaml` are declarative, and no hub `auditor`-lane client may be provisioned while the hub's deployed contract grants that lane tenant, fleet, diagnostics, or testbed access; see [Enforcement of the auditor boundary](../README.md#enforcement-of-the-auditor-boundary).
 
 ## 1. Session startup (every run)
 

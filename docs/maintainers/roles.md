@@ -34,7 +34,7 @@ The colour of a change is defined in [policy.md](policy.md) with exact path glob
 | **[External Maintainers & Token Donors](external-maintainers.md)** | Public contributors work from forks and need no GitHub App. Fork DCO-signed draft PRs, triage, repros, docs, modules, `## Cross-review`, and `research-proposal` briefs. | Same (zero-secret local verification). | Advisory comments only; never merges or approves. | Platform repository only. Zero org Apps, zero Testbed MCP, zero fleet access, zero secrets. |
 | **Owner** (`@brightwire-ai/core-owners`) | May override any issue/PR or narrow policy at any time. | May override or narrow. | Keeps `v*` release tags, visibility, settings/secrets/rulesets, IAM/App installs, production hubs, and policy narrowing via PR or Pulse GitHub Governance. | Owns App scopes, IAM, Testbed MCP minting/revocation, and production fleet boundaries. |
 
-For runtime enforcement of the External Auditor & Researcher boundary — including why `profile.yaml` capabilities are declarative and how hub-issued auditor clients are governed — see [Enforcement of the auditor boundary](agents/README.md#enforcement-of-the-auditor-boundary).
+For the External Auditor & Researcher lane, profile capabilities in `profile.yaml` are declarative, and no hub `auditor`-lane client may be provisioned while the hub's deployed contract grants that lane tenant, fleet, diagnostics, or testbed access; see [Enforcement of the auditor boundary](agents/README.md#enforcement-of-the-auditor-boundary).
 
 ## Shared Rules for All Automated Actors
 

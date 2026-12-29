@@ -18,7 +18,7 @@ Every tool directory under `docs/maintainers/agents/<tool>/` contains three vers
 
 1. **Zero local routines or private rule copies.** Agents load their role, runbooks, and skills from `agent_profile` at the start of every session (the external auditor and researcher lane instead reads these files directly from the public repository, so it needs no hub credential). Recurring work runs as hub cron jobs or cards on the maintenance spoke's own Planka board — never ad-hoc local memory.
 2. **Board isolation.** Local CLI coding agents read and update only GitHub Issues and the **maintenance spoke's own Planka board** — never a deployment hub's Planka board.
-3. **Zero owner impersonation.** Every CLI authenticates with its own dedicated Keycloak service client and pushes only through short-lived, branch-scoped GitHub App tokens (`agent/<tool>/*`) via `tools/maintainers/axle-git-credential-helper.mjs` — never a personal access token or the owner's GitHub account.
+3. **Zero owner impersonation.** Every local CLI coding agent authenticates with its own dedicated Keycloak service client and pushes only through short-lived, branch-scoped GitHub App tokens (`agent/<tool>/*`) via `tools/maintainers/axle-git-credential-helper.mjs` — never a personal access token or the owner's GitHub account. The external auditor and researcher lane holds no Keycloak client or push token, and none is provisioned for it.
 4. **Forced-draft pull requests.** Coding agents push signed-off commits (`git commit -s`), open **draft** pull requests referencing the issue and acceptance criteria, and never approve, merge, enqueue, force-push, or edit repository settings/secrets.
 
 ## Available profiles
