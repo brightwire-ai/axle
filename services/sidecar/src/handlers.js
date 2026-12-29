@@ -366,6 +366,13 @@ export function createHandlers({
     const before = await gateway.health();
     const runtime = await observeRuntime(before);
     const signal = restartSignalForOpenclawVersion(runtime.observedVersion);
+    if (!signal) {
+      return {
+        __status: 'rejected',
+        error: `gateway OpenClaw version is unknown (${runtime.observedVersion || 'unknown'}); refusing to guess the restart signal`,
+        idleGate: gate,
+      };
+    }
     await gateway.signalRestart(pid, signal);
     const after = await gateway.waitHealthy({
       timeoutSeconds: Math.min(cfg.restart.gracePeriodSeconds, 300),

@@ -13,7 +13,7 @@ export const UNKNOWN_OPENCLAW_VERSION = 'unknown';
 export const DEFAULT_SUPPORTED_OPENCLAW_RANGE = '>=2026.9.5 <2027.0.0';
 // OpenClaw 2026.9.5 restarts on SIGUSR1. From 2026.9.6 the restart listener is
 // SIGUSR2, and SIGUSR1 starts the Node inspector. An unknown observed version
-// uses SIGUSR2, matching the current 2026.10.35 pin.
+// returns null so the restart handler can refuse rather than guess a signal.
 export const OPENCLAW_SIGUSR2_RESTART_SINCE = '2026.9.6';
 
 const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
@@ -390,9 +390,10 @@ export async function observeOpenclawVersion({
   };
 }
 
-/** Restart signal for an observed OpenClaw version. Unknown versions use SIGUSR2. */
+/** Restart signal for an observed OpenClaw version. Unknown versions return null. */
 export function restartSignalForOpenclawVersion(version) {
   const norm = normalizeOpenclawVersion(version);
-  if (norm && compareSemver(norm, OPENCLAW_SIGUSR2_RESTART_SINCE) < 0) return 'SIGUSR1';
+  if (!norm) return null;
+  if (compareSemver(norm, OPENCLAW_SIGUSR2_RESTART_SINCE) < 0) return 'SIGUSR1';
   return 'SIGUSR2';
 }

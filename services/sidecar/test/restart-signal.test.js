@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { createHandlers } from '../src/handlers.js';
 import { restartSignalForOpenclawVersion } from '../src/openclaw-version.js';
 
-function setup(version) {
+function setup(version, { serverInfo } = {}) {
   const signals = [];
   const gateway = {
     waitForIdle: async () => ({ idle: true, source: 'sessions.list' }),
@@ -19,7 +19,12 @@ function setup(version) {
     waitHealthy: async () => ({ healthy: true, sawDown: true }),
     rpc: {
       enabled: true,
-      serverInfo: async () => ({ version, source: 'gateway-rpc' }),
+      serverInfo:
+        serverInfo ||
+        (async () => ({
+          version,
+          source: 'gateway-rpc',
+        })),
     },
   };
   const handlers = createHandlers({
@@ -51,8 +56,9 @@ test('restartSignalForOpenclawVersion keeps SIGUSR1 only before 2026.9.6', () =>
   assert.equal(restartSignalForOpenclawVersion('OpenClaw 2026.9.5 (abc)'), 'SIGUSR1');
   assert.equal(restartSignalForOpenclawVersion('2026.9.6'), 'SIGUSR2');
   assert.equal(restartSignalForOpenclawVersion('2026.10.35'), 'SIGUSR2');
-  assert.equal(restartSignalForOpenclawVersion('unknown'), 'SIGUSR2');
-  assert.equal(restartSignalForOpenclawVersion(''), 'SIGUSR2');
+  assert.equal(restartSignalForOpenclawVersion('unknown'), null);
+  assert.equal(restartSignalForOpenclawVersion(''), null);
+  assert.equal(restartSignalForOpenclawVersion('not-a-version'), null);
 });
 
 test('restart sends SIGUSR2 to an observed OpenClaw 2026.10.35 gateway', async () => {
@@ -69,4 +75,29 @@ test('restart still sends SIGUSR1 when the observed gateway is OpenClaw 2026.9.5
   const result = await run();
   assert.deepEqual(signals, [{ pid: 4242, signal: 'SIGUSR1' }]);
   assert.equal(result.mechanism, 'SIGUSR1');
+});
+
+async function assertUnknownVersionRefuses(serverInfo) {
+  const { signals, run } = setup('unused', { serverInfo });
+  const result = await run();
+  assert.equal(result.__status, 'rejected');
+  assert.match(result.error, /unknown/i);
+  assert.deepEqual(signals, []);
+}
+
+test('restart refuses to signal when gateway version observation fails', async () => {
+  await assertUnknownVersionRefuses(async () => {
+    throw new Error('rpc unavailable');
+  });
+});
+
+test('restart refuses to signal when the observed version is unknown', async () => {
+  await assertUnknownVersionRefuses(async () => ({ version: 'unknown', source: 'gateway-rpc' }));
+});
+
+test('restart refuses to signal when the observed version is malformed', async () => {
+  await assertUnknownVersionRefuses(async () => ({
+    version: 'not-a-version',
+    source: 'gateway-rpc',
+  }));
 });
