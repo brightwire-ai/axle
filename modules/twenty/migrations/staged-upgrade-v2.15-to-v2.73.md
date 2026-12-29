@@ -10,9 +10,11 @@ Fresh installs go straight to `v2.73.0`. While `yarn command:prod upgrade`
 supports direct cross-version upgrades since `v1.23`, executing 58 minor
 versions of instance and workspace upgrade steps in a single rollout
 concentrates risk in one migration window and makes regression isolation
-difficult. Existing spokes still on `v2.15.0` should follow the staged six-hop
-path below and its per-stage gates. Upgrading requires hub admin approval per
-M5 and canary spoke validation at each hop.
+difficult. Existing spokes still on `v2.15.0` must follow the staged six-hop
+path below and its per-stage gates; `migrations/migrate.sh` enforces these
+stage boundaries before running `yarn command:prod upgrade` unless explicitly
+opted out. Upgrading requires hub admin approval per M5 and canary spoke
+validation at each hop.
 
 ## Verified stage sequence
 
@@ -44,6 +46,26 @@ guards (`fleet-template/ci/pins_consistent.py` and
 hooks read `APP_VERSION` from the image itself, so each overridden stage runs
 the matching version check automatically.
 
+`migrations/migrate.sh` enforces the intermediate stage boundaries
+(`2.25.0`, `2.35.0`, `2.45.0`, `2.55.0`, `2.69.0`) automatically after the
+downgrade check and before `yarn command:prod upgrade`:
+
+- On an existing database (`core` schema present) whose pre-upgrade
+  `upgrade:status` Summary is not already `Up to date`, the hook exits `1` if
+  any boundary lies strictly between the lowest `Inferred version:` (across the
+  instance and provisioned workspaces) and the image `APP_VERSION`. The error
+  names both versions, the next allowed stage, this plan, and the overrides.
+- Fresh databases (`core` schema absent), re-syncs where the pre-upgrade
+  Summary is already `Up to date`, each documented single hop, and upgrades
+  beyond `v2.73.0` that cross no boundary are never blocked.
+- **Explicit opt-out:** To bypass the staged-upgrade guard deliberately (for
+  example in a controlled one-shot jump), set `migrate.allowStageSkip: true` in
+  the spoke's `twenty` module values (default `false`, validated as boolean).
+  The chart passes `MIGRATE_ALLOW_STAGE_SKIP` only to the migrate hook
+  container; only the exact value `"true"` bypasses the guard, a bypass logs a
+  warning, and the downgrade guard is never bypassed. Remove
+  `migrate.allowStageSkip: true` once the rollout completes.
+
 Repeat these steps sequentially for Stages 1 through 6; never skip a stage gate
 on a spoke tenant that has not completed the prior stage's workspace commands:
 
@@ -60,8 +82,10 @@ on a spoke tenant that has not completed the prior stage's workspace commands:
    any schema change runs.
 3. **Migrate hook (`migrations/migrate.sh`, Sync wave `-1`):** Verify the hook
    passes under `set -eu`:
-   - `yarn command:prod upgrade:status` confirms `Inferred version:` <= target
-     `APP_VERSION`.
+   - `yarn command:prod upgrade:status` confirms no inferred database version
+     exceeds `APP_VERSION` (downgrade guard) and no stage boundary lies
+     strictly between the lowest inferred database version and `APP_VERSION`
+     (staged-upgrade guard).
    - `yarn command:prod upgrade` runs instance and per-workspace upgrade
      commands up to `APP_VERSION`, flanked by `yarn command:prod cache:flush`.
    - Post-upgrade `upgrade:status` Summary reports `Instance: Up to date` and
@@ -93,8 +117,9 @@ notes:
   `hooks.activeDeadlineSeconds` defaults to `1500`; raise it for large databases
   or a direct jump. Upstream's own entrypoint passes `--disable-database-pause`
   and flushes only the `engine:workspace,engine:core-entity` cache namespaces.
-  `migrations/migrate.sh` is intentionally left unchanged so the same script
-  continues to work with the older intermediate images.
+  `migrations/migrate.sh` stays POSIX `sh` and avoids `v2.73`-only CLI flags so
+  the same script (including the enforced staged-upgrade guard) continues to
+  work with the older intermediate images.
 - **Secrets:** Keep the same `APP_SECRET` and `ENCRYPTION_KEY` values across the
   upgrade.
 - **Upstream API and behavior changes:**

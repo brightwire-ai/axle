@@ -5,8 +5,9 @@
 # hook, wave -1). Runs migrations/migrate.sh instead of the image entrypoint: the
 # same sequence (database:init:prod on an empty database, command:prod upgrade
 # between cache flushes) but every failure fails the sync, a database migrated by
-# a newer Twenty than this image is refused, and the upgrade log must end "Up to
-# date". See migrations/migrate.md.
+# a newer Twenty than this image is refused, jumping past a documented staged
+# upgrade boundary is refused unless migrate.allowStageSkip is true, and the
+# upgrade log must end "Up to date". See migrations/migrate.md.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -48,6 +49,8 @@ spec:
             {{- include "module.containerSecurityContext" (dict "readOnly" $tw.readOnlyRootFilesystem) | nindent 12 }}
           env:
             {{- include "twenty.appEnv" . | nindent 12 }}
+            - name: MIGRATE_ALLOW_STAGE_SKIP
+              value: {{ ternary "true" "false" .Values.migrate.allowStageSkip | quote }}
           resources:
             {{- toYaml .Values.hooks.resources | nindent 12 }}
           volumeMounts:

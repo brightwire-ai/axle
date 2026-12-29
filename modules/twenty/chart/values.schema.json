@@ -91,6 +91,17 @@
         }
       }
     },
+    "migrate": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "allowStageSkip": {
+          "type": "boolean"
+        }
+      }
+    },
     "cloud": {
       "type": "object",
       "description": "Cloud provider (plan unit A2): empty follows secrets.provider, else gcp.",

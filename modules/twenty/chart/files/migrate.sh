@@ -4,13 +4,18 @@
 # `command:prod upgrade` between two cache flushes, and turns every failure into a
 # warning ("Upgrade completed with errors", then "Successfully migrated DB!"). A
 # GitOps hook needs the opposite, so this script replays the same sequence under
-# `set -e` and adds two checks:
+# `set -e` and adds three checks:
 #   1. before anything runs, `upgrade:status` tells which Twenty last migrated the
 #      database; a version newer than this image is refused. A restored dump cannot
 #      be downgraded: tenant-c and tenant-d were restored from
 #      v2.15.0 dumps under a v2.12.0 image (2026-09-21), the hook reported success
 #      and /rest/* failed with "column FieldMetadataEntity.isCustom does not exist";
-#   2. afterwards the instance and every workspace must report "Up to date".
+#   2. on an existing database that is not already up to date, a jump that skips a
+#      documented staged-upgrade boundary (STAGE_BOUNDARIES; see
+#      migrations/staged-upgrade-v2.15-to-v2.73.md) is refused before `upgrade`
+#      runs, unless MIGRATE_ALLOW_STAGE_SKIP=true (chart value
+#      migrate.allowStageSkip: true) explicitly opts out (logged as a warning);
+#   3. afterwards the instance and every workspace must report "Up to date".
 # `database:migrate:prod` (run-instance-commands) is deliberately not called on an
 # existing database: `upgrade` runs the same instance commands inside its sequence,
 # and run-instance-commands refuses the cross-version jumps `upgrade` supports
@@ -21,6 +26,8 @@ log() { printf '[module-migrate] %s\n' "$*"; }
 : "${PG_DATABASE_URL:?}" "${APP_VERSION:?}"
 cd /app/packages/twenty-server
 image=${APP_VERSION#v}
+# Intermediate stage boundaries from migrations/staged-upgrade-v2.15-to-v2.73.md.
+STAGE_BOUNDARIES="2.25.0 2.35.0 2.45.0 2.55.0 2.69.0"
 strip() { sed 's/\x1b\[[0-9;]*m//g'; }
 # newer A B: true when dotted version A is greater than B.
 newer() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'; }
@@ -47,15 +54,41 @@ until yarn command:prod cache:flush; do
 done
 
 before=$(yarn command:prod upgrade:status 2>&1 | strip)
-db=""
-for v in $(printf '%s\n' "$before" | awk '/Inferred version:/ { print $3 }'); do
-  if [ -z "$db" ] || newer "$v" "$db"; then db=$v; fi
+db_max=""
+db_min=""
+for v in $(printf '%s\n' "$before" | awk '/^[ \t]*Inferred version:/ { v = $3; sub(/^v/, "", v); if (v ~ /^[0-9]+\.[0-9]+\.[0-9]+$/) print v }'); do
+  if [ -z "$db_max" ] || newer "$v" "$db_max"; then db_max=$v; fi
+  if [ -z "$db_min" ] || newer "$db_min" "$v"; then db_min=$v; fi
 done
-[ -n "$db" ] || { printf '%s\n' "$before" | tail -30; log "ERROR: no 'Inferred version' in the upgrade:status output (format changed with this image?)"; exit 1; }
-log "image $APP_VERSION; database last migrated by Twenty $db"
-if newer "$db" "$image"; then
-  log "ERROR: the database is ahead of the image (restored dump from a newer Twenty, or a rollback past a schema change). Twenty cannot downgrade: pin an image >= v$db (module.yaml spec.images, chart values image) or restore an older dump."
+[ -n "$db_max" ] || { printf '%s\n' "$before" | tail -30; log "ERROR: no 'Inferred version' in the upgrade:status output (format changed with this image?)"; exit 1; }
+if [ "$db_min" = "$db_max" ]; then
+  log "image $APP_VERSION; database last migrated by Twenty $db_max"
+else
+  log "image $APP_VERSION; database inferred versions span Twenty $db_min..$db_max"
+fi
+if newer "$db_max" "$image"; then
+  log "ERROR: the database is ahead of the image (restored dump from a newer Twenty, or a rollback past a schema change). Twenty cannot downgrade: pin an image >= v$db_max (module.yaml spec.images, chart values image) or restore an older dump."
   exit 1
+fi
+
+before_summary=$(summary "$before")
+if [ "$has_core" != "f" ] && { [ -z "$before_summary" ] || ! up_to_date "$before_summary"; }; then
+  next_stage=""
+  # shellcheck disable=SC2086  # STAGE_BOUNDARIES is a space-separated list of versions
+  for stage in $STAGE_BOUNDARIES; do
+    if newer "$stage" "$db_min" && newer "$image" "$stage"; then
+      next_stage=$stage
+      break
+    fi
+  done
+  if [ -n "$next_stage" ]; then
+    if [ "${MIGRATE_ALLOW_STAGE_SKIP:-false}" = "true" ]; then
+      log "WARNING: migrate.allowStageSkip=true (MIGRATE_ALLOW_STAGE_SKIP=true); bypassing staged upgrade guard for database v$db_min -> image v$image (next allowed stage: v$next_stage)"
+    else
+      log "ERROR: refusing staged upgrade skip from database v$db_min to image v$image; next allowed stage is v$next_stage. Pin values.image to v$next_stage and follow modules/twenty/migrations/staged-upgrade-v2.15-to-v2.73.md, or set migrate.allowStageSkip=true to opt out."
+      exit 1
+    fi
+  fi
 fi
 
 log "yarn command:prod upgrade (instance and workspace upgrade commands up to $APP_VERSION; idempotent)"

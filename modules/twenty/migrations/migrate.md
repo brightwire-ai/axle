@@ -10,13 +10,23 @@ The module's Sync hook (`chart/templates/hook-migrate.yaml`, wave -1, the new
 image) therefore runs `migrate.sh` instead of the entrypoint: the same sequence
 under `set -e`, plus
 
-1. a **version guard**: `yarn command:prod upgrade:status` reports which Twenty
-   last migrated the database ("Inferred version"); when it is newer than the
-   image the hook fails before touching anything. Twenty cannot downgrade a
-   schema, so a restored dump from a newer Twenty (tenant-c and
-   tenant-d, v2.15.0 dumps under a v2.12.0 image, 2026-09-21) needs an
-   image pin >= the dump's version, not an upgrade run;
-2. an **assertion** afterwards: the instance and every workspace must report
+1. a **downgrade guard**: `yarn command:prod upgrade:status` reports which
+   Twenty last migrated the database ("Inferred version"); when the highest
+   inferred version is newer than the image, the hook fails before touching
+   anything. Twenty cannot downgrade a schema, so a restored dump from a newer
+   Twenty (tenant-c and tenant-d, v2.15.0 dumps under a v2.12.0 image,
+   2026-09-21) needs an image pin >= the dump's version, not an upgrade run;
+2. a **staged-upgrade guard**: on an existing database (`core` schema present)
+   whose pre-upgrade `upgrade:status` Summary is not already "Up to date", the
+   hook fails with exit `1` before `yarn command:prod upgrade` if any
+   documented stage boundary (`2.25.0`, `2.35.0`, `2.45.0`, `2.55.0`, `2.69.0`)
+   lies strictly between the lowest inferred database version and `APP_VERSION`.
+   Fresh databases, up-to-date re-syncs, documented single hops, and upgrades
+   beyond `v2.73.0` crossing no boundary proceed normally. Setting
+   `migrate.allowStageSkip: true` (rendered as `MIGRATE_ALLOW_STAGE_SKIP="true"`
+   only on the migrate hook container) explicitly opts out and logs a warning
+   when bypassing a stage boundary; it never bypasses the downgrade guard;
+3. an **assertion** afterwards: the instance and every workspace must report
    "Up to date" (`upgrade:status` Summary). The PostSync `-verify-schema` hook
    repeats that assertion after the rollout (`verify/verify-schema.sh`).
 
@@ -37,5 +47,7 @@ Versioning: the migration set is the Twenty image digest pinned in
 `chart/values.yaml` (`image`), recorded in `module.yaml` `spec.images`
 (`v2.73.0` = `sha256:89299bb3...`).
 
-For jumping from `v2.15.0` to `v2.73.0`, see the multi-hop sequence in
-[`staged-upgrade-v2.15-to-v2.73.md`](staged-upgrade-v2.15-to-v2.73.md).
+For jumping from `v2.15.0` to `v2.73.0`, `migrate.sh` enforces the multi-hop
+sequence in
+[`staged-upgrade-v2.15-to-v2.73.md`](staged-upgrade-v2.15-to-v2.73.md) unless
+`migrate.allowStageSkip: true` is explicitly set.

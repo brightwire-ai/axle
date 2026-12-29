@@ -65,7 +65,7 @@ spec:
         script: migrations/backup.sh
       migration:
         kind: argo-sync-job
-        description: migrations/migrate.sh with the new image in wave -1 (database:init:prod on an empty schema, command:prod upgrade otherwise, cache flushes); refuses a database migrated by a newer Twenty than the image and requires upgrade:status "Up to date" afterwards. The server and worker Deployments set DISABLE_DB_MIGRATIONS=true.
+        description: migrations/migrate.sh with the new image in wave -1 (database:init:prod on an empty schema, command:prod upgrade otherwise, cache flushes); refuses a database migrated by a newer Twenty than the image, enforces staged upgrade boundaries unless migrate.allowStageSkip is true, and requires upgrade:status "Up to date" afterwards. The server and worker Deployments set DISABLE_DB_MIGRATIONS=true.
         template: templates/hook-migrate.yaml
         script: migrations/migrate.sh
       postSyncVerify:
