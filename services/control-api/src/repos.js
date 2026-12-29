@@ -104,6 +104,21 @@ import {
 } from './testbed-verification.js';
 
 export const REPO_NAME_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+
+/** Git check-ref-format rules for a one-level or hierarchical branch name. */
+export function isValidGitBranchName(ref) {
+  const s = String(ref || '');
+  if (!s || s.length > 100 || s === '@') return false;
+  if (!/^[A-Za-z0-9._/-]+$/.test(s)) return false;
+  if (s.includes('..') || s.includes('//') || s.includes('@{') || s.includes('\\')) return false;
+  if (s.startsWith('/') || s.endsWith('/') || s.endsWith('.')) return false;
+  for (let i = 0; i < s.length; i += 1) {
+    const code = s.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  if (/[ ~^:?*[]/.test(s)) return false;
+  return s.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'));
+}
 export const OWNER_RE = /^[A-Za-z0-9_.-]{1,39}$/;
 export const DEFAULT_MAX_FILE_BYTES = 256 * 1024;
 export const MAX_QUERY_CHARS = 200;
@@ -1539,16 +1554,7 @@ export class Repos {
 
   validFleetBaseBranch() {
     const ref = String(this.cfg.fleet?.base || 'main').trim() || 'main';
-    if (
-      !/^[A-Za-z0-9._/-]{1,100}$/.test(ref) ||
-      ref.includes('..') ||
-      ref.startsWith('/') ||
-      ref.endsWith('/') ||
-      ref.includes('//')
-    ) {
-      return null;
-    }
-    return ref;
+    return isValidGitBranchName(ref) ? ref : null;
   }
 
   explicitAdoptWorkflowEntry(fleetRepo) {
@@ -1571,6 +1577,17 @@ export class Repos {
   }
 
   releaseAdoptContext(fleetRepo) {
+    if (!this.github || !this.enabled) {
+      return {
+        configured: false,
+        repo: fleetRepo,
+        workflow: 'adopt-release.yml',
+        ref: this.validFleetBaseBranch() || 'main',
+        allowedInputs: [],
+        source: null,
+        unavailableReason: fleetRepo ? 'no-github' : 'no-fleet',
+      };
+    }
     const adoptEntry = this.explicitAdoptWorkflowEntry(fleetRepo);
     if (adoptEntry) {
       return {

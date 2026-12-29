@@ -206,6 +206,7 @@ export class ReleaseAutoUpdate {
   }
 
   dispatchCurrentlyPermitted() {
+    if (!this.repos?.enabled || !this.repos?.github) return false;
     const ctx = this.repos?.hubContext?.();
     return Boolean(ctx?.adoptWorkflow?.configured && ctx.fleetRepo);
   }

@@ -107,6 +107,8 @@ function makeHarness({
     },
   ],
   releaseAdoptImplicit = true,
+  githubEnabled = true,
+  reposAllowlist = ['example-fleet'],
 } = {}) {
   const pool = new MemPool();
   const audit = new FakeAudit();
@@ -175,7 +177,7 @@ function makeHarness({
     },
   };
   const repos = new Repos({
-    github,
+    github: githubEnabled ? github : null,
     audit,
     loadPolicy: async () => ({
       version: 1,
@@ -187,7 +189,7 @@ function makeHarness({
     }),
     config: {
       org: ORG,
-      allowlist: ['example-fleet'],
+      allowlist: reposAllowlist,
       fleet: { repo: FLEET, base: 'main' },
       workflowAllowlist,
       releaseAdoptImplicit,
@@ -997,4 +999,67 @@ test('explicitly disabling the implicit adopt-release permit keeps sweeps idle e
   const swept = await h.releaseAutoUpdate.sweep();
   assert.equal(swept.skipped, 'needs-reconfirm');
   assert.equal(dispatches.length, 0);
+});
+
+test('saving auto-update without GitHub App access does not record dispatch consent', async () => {
+  const allowlist = [
+    {
+      repo: FLEET,
+      workflow: 'adopt-release.yml',
+      ref: 'main',
+      allowedInputs: ['version', 'digest', 'downgrade'],
+    },
+  ];
+  const unavailable = makeHarness({
+    workflowAllowlist: allowlist,
+    githubEnabled: false,
+  });
+  await unavailable.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const saved = await unavailable.releaseAutoUpdate.get();
+  assert.equal(saved.dispatchPermittedAtSave, false);
+  assert.equal(saved.needsReconfirm, true);
+
+  const restored = makeHarness({
+    workflowAllowlist: allowlist,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.6.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+  restored.pool.tables.release_auto_update_settings =
+    unavailable.pool.tables.release_auto_update_settings;
+  const idle = await restored.releaseAutoUpdate.sweep();
+  assert.equal(idle.skipped, 'needs-reconfirm');
+});
+
+test('saving auto-update without repos allowlist access does not record dispatch consent', async () => {
+  const h = makeHarness({
+    workflowAllowlist: [
+      {
+        repo: FLEET,
+        workflow: 'adopt-release.yml',
+        ref: 'main',
+        allowedInputs: ['version', 'digest', 'downgrade'],
+      },
+    ],
+    reposAllowlist: [],
+  });
+  await h.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const saved = await h.releaseAutoUpdate.get();
+  assert.equal(saved.dispatchPermittedAtSave, false);
+  assert.equal(saved.needsReconfirm, true);
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.skipped, 'needs-reconfirm');
 });

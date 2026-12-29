@@ -394,6 +394,65 @@ test('implicit adopt-release permit stays fail-closed for other repos, workflows
     fleet: { repo: FLEET, base: '../escape' },
   });
   assert.equal(badBase.repos.hubContext().adoptWorkflow.configured, false);
+
+  const invalidRefs = [
+    'release.',
+    '.hidden',
+    'foo/.bar',
+    'foo.lock',
+    'foo/bar.lock',
+    'foo.lock/bar',
+    'foo.',
+    'foo/',
+    '/foo',
+    'foo//bar',
+    'foo..bar',
+    'foo@{bar',
+    'foo bar',
+    'foo~bar',
+    'foo^bar',
+    'foo:bar',
+    'foo?bar',
+    'foo*bar',
+    'foo[bar',
+    'foo\\bar',
+    'foo\nbar',
+    '@',
+  ];
+  for (const base of invalidRefs) {
+    const harness = makeHarness({
+      workflowAllowlist: [],
+      fleet: { repo: FLEET, base },
+    });
+    assert.equal(
+      harness.repos.hubContext().adoptWorkflow.configured,
+      false,
+      `invalid fleet base branch ${JSON.stringify(base)}`,
+    );
+    assert.equal(harness.repos.validFleetBaseBranch(), null, JSON.stringify(base));
+  }
+  for (const base of ['main', 'release-base', 'feature/foo', 'release/v1.2']) {
+    const harness = makeHarness({
+      workflowAllowlist: [],
+      fleet: { repo: FLEET, base },
+    });
+    assert.equal(harness.repos.validFleetBaseBranch(), base);
+    assert.equal(harness.repos.hubContext().adoptWorkflow.configured, true);
+  }
+});
+
+test('explicit adopt-release allowlist is not configured when the GitHub App or repos access is missing', () => {
+  const allowlist = [
+    {
+      repo: FLEET,
+      workflow: 'adopt-release.yml',
+      ref: 'main',
+      allowedInputs: ['version', 'digest', 'downgrade'],
+    },
+  ];
+  const noApp = makeHarness({ workflowAllowlist: allowlist, githubEnabled: false });
+  assert.equal(noApp.repos.hubContext().adoptWorkflow.configured, false);
+  assert.equal(noApp.repos.hubContext().adoptWorkflow.unavailableReason, 'no-github');
 });
 
 test('explicit adopt-release.yml allowlist entry takes precedence over the implicit permit', async () => {
