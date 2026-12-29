@@ -7,6 +7,11 @@
  * 1. computed value on a property that jsdom resolves (custom prop on :root)
  * 2. stylesheet order contract (override after globals)
  * Playwright remains the stronger browser oracle when available.
+ *
+ * The globals sheet lives in <head>, matching app/layout.tsx: BrandStyle is
+ * injected into <head> after globals.css. Cascade follows document order, so
+ * a later <head> override wins. jsdom 30.1 applies that tree order; 30.0
+ * applied insertion order and let a <head> sheet override a later <body> sheet.
  */
 
 import { JSDOM } from 'jsdom';
@@ -18,7 +23,7 @@ describe('brand CSS var cascade', () => {
 
   beforeEach(() => {
     dom = new JSDOM(
-      `<!doctype html><html><head></head><body>
+      `<!doctype html><html><head>
         <style id="globals-sim">
           :root {
             --color-brand-purple: #331956;
@@ -31,6 +36,7 @@ describe('brand CSS var cascade', () => {
             background-color: var(--color-brand-purple);
           }
         </style>
+      </head><body>
         <span id="title" class="text-brand-purple">Title</span>
         <button id="btn" class="bg-brand-purple">Go</button>
       </body></html>`,
@@ -74,6 +80,11 @@ describe('brand CSS var cascade', () => {
     const after = dom.window.getComputedStyle(root).getPropertyValue('--color-brand-purple').trim();
     expect(after.toLowerCase()).toBe('#ff0000');
     expect(after).not.toBe(before);
+
+    const sheets = [...doc.styleSheets];
+    expect(sheets).toHaveLength(2);
+    expect(sheets[0]?.ownerNode).toBe(doc.getElementById('globals-sim'));
+    expect(sheets[1]?.ownerNode).toBe(override);
 
     // Utilities reference the var — stylesheet text contract
     // biome-ignore lint/style/noNonNullAssertion: existing assertion; removal can change control flow
