@@ -1573,6 +1573,10 @@ export function loadConfig(env = process.env) {
       // independent verification applies to all non-tenant PRs (human, IDE, external,
       // or runner). Off until a person sets REVIEW_ALL_PR_SOURCES=true.
       reviewAllSources: (env.REVIEW_ALL_PR_SOURCES || 'false') === 'true',
+      // After a real approve, or a comment whose structured no_blockers flag is
+      // true, dismiss this reviewer App's own earlier CHANGES_REQUESTED reviews
+      // on the same head. Default on; REVIEWS_SELF_DISMISS_SUPERSEDED=false turns it off.
+      selfDismissSuperseded: (env.REVIEWS_SELF_DISMISS_SUPERSEDED ?? 'true') !== 'false',
       // Tenant reviews (spoke wiki; project workflow, plan C61): a tenant runner's review is never auto-reviewed
       // by the hub reviewer (tenant content stays in the tenant); the tenant's own reviewer persona decides
       // through the tenant-scoped routes. `routine` for a tenant review means every file is under the tenant

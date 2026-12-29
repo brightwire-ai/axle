@@ -198,6 +198,36 @@ test('createPullRequestReview sends commit_id when the review names a sha', asyn
   assert.equal(seen[1].event, 'COMMENT');
 });
 
+test('dismissPullRequestReview puts the dismissal message on the review', async () => {
+  const seen = [];
+  const now = 1_700_000_000_000;
+  const fetchImpl = async (url, init) => {
+    seen.push({ url: String(url), method: init.method, body: JSON.parse(init.body) });
+    return jsonResponse({
+      id: 42,
+      state: 'DISMISSED',
+      html_url: 'https://github.com/example-org/axle/pull/1#pullrequestreview-42',
+    });
+  };
+  const client = new GitHubClient({
+    appId: '1',
+    installationId: '2',
+    privateKeyPem: 'not-used',
+    now: () => now,
+    fetchImpl,
+  });
+  client.installation = { token: 'ghs_cached', exp: now + 120_000 };
+  const dismissed = await client.dismissPullRequestReview('example-org/axle', 1, 42, {
+    message:
+      'Superseded by review on abcdef0: no blocking findings. Non-routine paths are not approved.',
+  });
+  assert.equal(seen[0].method, 'PUT');
+  assert.match(seen[0].url, /\/repos\/example-org\/axle\/pulls\/1\/reviews\/42\/dismissals$/);
+  assert.equal(seen[0].body.event, 'DISMISS');
+  assert.match(seen[0].body.message, /no blocking findings/);
+  assert.equal(dismissed.state, 'DISMISSED');
+});
+
 test('F1: a GitHub approval of the merge head is refused when the recorded row is an older head', () => {
   const checks = {
     pending: 0,

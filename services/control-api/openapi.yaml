@@ -5787,6 +5787,9 @@ paths:
         the prior row is `commented`, `failed`, a timed-out `pending` row, or an approved comment;
         fresh requests are capped per head SHA and refused while a review is active (`pending`),
         when changes were requested, or when a full approval already exists.
+        After a real approve, or a comment whose structured no_blockers flag is true, on the
+        current head, the reviewer dismisses its own earlier CHANGES_REQUESTED reviews when
+        REVIEWS_SELF_DISMISS_SUPERSEDED is not false.
       requestBody:
         required: true
         content:
@@ -5820,7 +5823,9 @@ paths:
       description: >-
         Posts a GitHub PR review with the standard reviewer header (persona = caller, model = body.model or n/a);
         approve is refused (400) unless the review is routine. Updates status and audits review.posted with actor
-        hub-agent:<persona>. The latest decision wins. Never merges, except that an approve on a REVIEW_AUTO_MERGE
+        hub-agent:<persona>. The latest decision wins. A real approve on the current head dismisses this
+        posting App's own earlier CHANGES_REQUESTED reviews when REVIEWS_SELF_DISMISS_SUPERSEDED is not false.
+        Never merges, except that an approve on a REVIEW_AUTO_MERGE
         repository whose files all match its paths starts the audited auto-merge (see the Review `merge` field).
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ReviewDecisionInput' } } } }
       responses: { '200': { description: review, content: { application/json: { schema: { $ref: '#/components/schemas/Review' } } } }, '400': { description: approval is limited to routine paths }, '403': { $ref: '#/components/responses/Forbidden' } }

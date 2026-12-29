@@ -407,8 +407,11 @@ export class FakeGitHubApp {
     this.slug = slug;
     this.prAuthor = prAuthor;
     this.reviews = [];
+    this.priorReviews = [];
+    this.dismissals = [];
     this.failReviewWith = null;
     this.failReviewOnce = null;
+    this.failDismissWith = null;
     this.identityCalls = 0;
     this.prCommits = [];
   }
@@ -527,6 +530,14 @@ export class FakeGitHubApp {
       url: `https://github.com/${repo}/pull/${number}#pullrequestreview-${id}`,
       commitId: recorded,
     };
+  }
+  async listPullRequestReviewsAll() {
+    return { items: [...this.priorReviews], complete: true, pages: 1 };
+  }
+  async dismissPullRequestReview(repo, number, reviewId, { message } = {}) {
+    if (this.failDismissWith) throw this.failDismissWith;
+    this.dismissals.push({ repo, number, id: reviewId, message });
+    return { id: reviewId, state: 'DISMISSED', url: null };
   }
   async createCommitStatus(repo, sha, input) {
     this.statuses = this.statuses || [];

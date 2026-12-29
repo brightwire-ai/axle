@@ -3473,6 +3473,10 @@
               "type": "boolean",
               "description": "SSF F1 universal independent reviewer. When true alongside requireIndependentVerification, every non-tenant pull request (human, IDE agent, external fork, or runner) gets axle/independent-review=pending at creation and must pass independent verification before merge. Tenant reviews remain unchanged. Default false."
             },
+            "selfDismissSuperseded": {
+              "type": "boolean",
+              "description": "When true, after a real approve or a comment with structured no_blockers true on the current head, dismiss this reviewer App's own earlier CHANGES_REQUESTED reviews. Never dismisses another reviewer's review and never posts APPROVE on non-routine paths. Default true."
+            },
             "tenantRoutinePaths": {
               "type": "array",
               "minItems": 1,

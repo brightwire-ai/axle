@@ -97,6 +97,10 @@ audit `review.posted`. After it: `postedAs: review` and an `Approved` review by 
   (`wiki/**`) in the docs repo. Humans (or `~/bin/axle-merge`) merge every fleet, platform and packs PR.
 - Reviewer approvals are limited to routine paths (`REVIEW_ROUTINE_PATHS`); outside them the
   verdict is downgraded to a comment regardless of identity.
+- After a real approve, or a comment whose structured `no_blockers` flag is true, on the current
+  head, the reviewer dismisses its own earlier `CHANGES_REQUESTED` reviews
+  (`REVIEWS_SELF_DISMISS_SUPERSEDED`, chart `controlApi.reviewer.selfDismissSuperseded`, default on).
+  Another reviewer's review is not dismissed, and non-routine paths are still not approved.
 - Both GitHub Apps' credentials live only in Secret Manager under `platform--control-api--*`;
   never paste them into values files, tickets or chat.
 

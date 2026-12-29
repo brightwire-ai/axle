@@ -405,7 +405,9 @@ export function parseVerdict(content) {
         .filter(Boolean)
         .slice(0, 20)
     : [];
-  return { verdict, summary, findings };
+  // Structured signal only: a missing or non-boolean value is not "no blockers".
+  const noBlockers = obj.no_blockers === true;
+  return { verdict, summary, findings, noBlockers };
 }
 
 /** Markdown body of a posted review; identical header for auto and manual decisions. */
@@ -469,7 +471,8 @@ export const SYSTEM_PROMPT = [
   '(1) Blast radius and callers outside the diff: check for broken callers, schema or contract mismatches, and unintended impact on consumers outside the modified files.',
   '(2) Test behavior, not implementation: prefer behavioral tests verifying observable outcomes and edge cases (and repro-first tests on bug fixes) over brittle implementation-detail assertions.',
   '(3) Subtract before you add: flag dead code, duplicated paths, or unnecessary complexity that should be removed before adding new code.',
-  'Answer with a single JSON object and nothing else: {"verdict": "approve" | "comment" | "request_changes", "summary": string (<= 600 chars), "findings": [string]}.',
+  'Answer with a single JSON object and nothing else: {"verdict": "approve" | "comment" | "request_changes", "summary": string (<= 600 chars), "findings": [string], "no_blockers": boolean}.',
+  'Set "no_blockers" to true only when the change has no remaining blocking findings; set it to false when requesting changes, when unsure, or when any blocker remains. Do not leave this flag to be inferred from the summary or findings text.',
   'Use "request_changes" for defects, broken callers, secrets or policy loosening; "comment" when unsure or when the change is outside routine paths; "approve" only for correct, in-scope, routine changes.',
 ].join(' ');
 
@@ -587,6 +590,9 @@ export class Reviews {
       requireIndependentVerification: false,
       // SSF F1 universal reviewer. Off until REVIEW_ALL_PR_SOURCES=true.
       reviewAllSources: false,
+      // After a real no-blocker review on the current head, dismiss this
+      // reviewer's own earlier CHANGES_REQUESTED. Default on.
+      selfDismissSuperseded: true,
       mergeHumanLogins: [],
       mergeReviewerLogins: [],
       ...config,
@@ -1607,6 +1613,137 @@ export class Reviews {
     }
   }
 
+  /**
+   * GitHub keeps a CHANGES_REQUESTED review in force until the same reviewer
+   * approves or the review is dismissed. A later COMMENT (including an approve
+   * downgraded on non-routine paths) does not lift it. After a real review with
+   * no blocking findings on the pinned head, dismiss only this posting App's
+   * own earlier CHANGES_REQUESTED reviews. Never dismiss another reviewer, never
+   * post APPROVE on non-routine paths, and never fail the review if dismissal
+   * fails.
+   */
+  async dismissOwnSupersededChangeRequests(
+    review,
+    { posted, postedAs, verdict, noBlockers, pinnedSha, actor, poster, botLogin },
+  ) {
+    try {
+      if (this.cfg.selfDismissSuperseded === false) return;
+      if (postedAs !== 'review') return;
+      const clear = verdict === 'approve' || (verdict === 'comment' && noBlockers === true);
+      if (!clear) return;
+      if (!pinnedSha) return;
+      const ownLogin = String(botLogin || '')
+        .trim()
+        .toLowerCase();
+      if (!ownLogin) {
+        log.warn('skipping superseded review dismissal: posting App login unknown', {
+          review: review.id,
+        });
+        return;
+      }
+      if (typeof poster?.listPullRequestReviewsAll !== 'function') {
+        log.warn('skipping superseded review dismissal: review list unavailable', {
+          review: review.id,
+        });
+        return;
+      }
+      if (typeof poster?.dismissPullRequestReview !== 'function') {
+        log.warn('skipping superseded review dismissal: dismiss unavailable', {
+          review: review.id,
+        });
+        return;
+      }
+      let live;
+      try {
+        live = await this.github.pullRequest(review.repo, review.prNumber);
+      } catch (err) {
+        log.warn('skipping superseded review dismissal: head lookup failed', {
+          review: review.id,
+          error: err?.message || String(err),
+        });
+        return;
+      }
+      if (!live?.headSha || !sameSha(live.headSha, pinnedSha)) return;
+      let listed;
+      try {
+        listed = await poster.listPullRequestReviewsAll(review.repo, review.prNumber, {
+          perPage: 100,
+          maxPages: 50,
+        });
+      } catch (err) {
+        log.warn('skipping superseded review dismissal: review list failed', {
+          review: review.id,
+          error: err?.message || String(err),
+        });
+        return;
+      }
+      if (listed?.complete !== true || !Array.isArray(listed.items)) {
+        log.warn('skipping superseded review dismissal: review list incomplete', {
+          review: review.id,
+          reason: listed?.reason || 'unknown',
+        });
+        return;
+      }
+      const shortSha = String(pinnedSha).slice(0, 7);
+      const reviewUrl =
+        posted?.url ||
+        (posted?.id
+          ? `https://github.com/${review.repo}/pull/${review.prNumber}#pullrequestreview-${posted.id}`
+          : review.prUrl);
+      const message = `Superseded by ${reviewUrl} on ${shortSha}: no blocking findings. Non-routine paths are not approved.`;
+      const postedId = posted?.id == null ? null : Number(posted.id);
+      for (const rv of listed.items) {
+        if (!rv || String(rv.state || '').toUpperCase() !== 'CHANGES_REQUESTED') continue;
+        const author = String(rv.author || '')
+          .trim()
+          .toLowerCase();
+        if (!author || author !== ownLogin) continue;
+        const reviewId = Number(rv.id);
+        if (!Number.isInteger(reviewId) || reviewId <= 0) continue;
+        if (postedId != null && reviewId === postedId) continue;
+        try {
+          await poster.dismissPullRequestReview(review.repo, review.prNumber, reviewId, {
+            message,
+          });
+        } catch (err) {
+          log.warn('superseded review dismissal failed', {
+            review: review.id,
+            dismissedReviewId: reviewId,
+            error: err?.message || String(err),
+          });
+          continue;
+        }
+        try {
+          await this.audit.append({
+            slug: review.slug,
+            event: 'review.dismissed',
+            actor,
+            subject: review.id,
+            data: {
+              runnerId: review.runnerId,
+              pr: { url: review.prUrl, number: review.prNumber },
+              dismissedReviewId: reviewId,
+              githubReviewId: posted?.id ?? null,
+              sha: pinnedSha,
+              author: rv.author,
+            },
+          });
+        } catch (err) {
+          log.warn('superseded review dismissal audit failed', {
+            review: review.id,
+            dismissedReviewId: reviewId,
+            error: err?.message || String(err),
+          });
+        }
+      }
+    } catch (err) {
+      log.warn('superseded review dismissal failed', {
+        review: review.id,
+        error: err?.message || String(err),
+      });
+    }
+  }
+
   async postAndRecord(
     review,
     {
@@ -1622,6 +1759,7 @@ export class Reviews {
       sameModelFamily = false,
       independence = null,
       reviewedSha = null,
+      noBlockers = false,
     },
   ) {
     if (!this.github) throw new HttpError(503, 'GitHub App not configured');
@@ -1831,6 +1969,16 @@ export class Reviews {
         )
         .catch(() => {});
     }
+    await this.dismissOwnSupersededChangeRequests(review, {
+      posted,
+      postedAs,
+      verdict,
+      noBlockers: noBlockers === true,
+      pinnedSha,
+      actor,
+      poster,
+      botLogin: identity.botLogin,
+    });
     if (verdict === 'approve' && mergePolicy) {
       // Fire-and-forget: the merge waits for CI and must not delay the reviewer's answer.
       const p = this.autoMerge(review, mergePolicy)
@@ -3694,6 +3842,7 @@ export class Reviews {
         sameModelFamily,
         independence,
         reviewedSha: meta.headSha || null,
+        noBlockers: parsed.noBlockers === true,
       });
     } catch (err) {
       log.error('auto review failed', { review: review.id, error: err.message });
