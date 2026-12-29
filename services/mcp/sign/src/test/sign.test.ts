@@ -121,7 +121,9 @@ test('pending job: one uploaded PDF, signer, page 3 field, readback, NONE; only 
     if (call.url.includes('/draft/')) continue;
     assert.match(
       call.url,
-      /^http:\/\/documenso\.spoke-example\.svc\.cluster\.local:3000\/api\/v2\/document/,
+      new RegExp(
+        `^http://documenso\\.spoke-${creds.slug}\\.svc\\.cluster\\.local:3000/api/v2/document`,
+      ),
     );
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
     assert.equal((call.init.headers as any).Authorization, token);
