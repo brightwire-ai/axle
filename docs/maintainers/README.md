@@ -40,7 +40,7 @@ Read in this order:
 4. [Axle Maintenance Spoke](spoke/README.md). Transparent personas (`main`, `engineering`, `reviewer`, `steward`, `researcher`, `diagnostics`, `coding-worker`) and [`spoke/research-watchlist.yaml`](spoke/research-watchlist.yaml).
 5. [Internal & Trusted Maintainers](internal-maintainers.md). Read-only testbed diagnostics and high-leverage uses for non-OpenClaw AI subscriptions.
 6. [External Maintainers & Token Donors](external-maintainers.md). Zero-secret local workflow and curated contribution menu.
-7. [Versioned agent profiles](agents/README.md). Tool-specific profiles, runbooks, and skills (`claude-code`, `antigravity`, `grok-bot`) served through MCP `agent_profile`.
+7. [Versioned agent profiles](agents/README.md). Tool-specific profiles, runbooks, and skills (`claude-code`, `antigravity`, `grok-bot`) served through MCP `agent_profile`; the external auditor and researcher lane (`grok-bot`) reads them from the public repository instead.
 8. [Several maintainers](multi-maintainer.md). Claims, leases, cross-review, and separate apps.
 9. [Coordination protocol](coordination-protocol.md). Issue briefs, dispatch, coding-agent comments, testbed labels, and ball-in-court labels.
 10. [Issue-work coordination strategy](issue-work-coordination.md). End-to-end issue lifecycle, GitHub-vs-Planka canonical state, low WIP, and reconciliation.
