@@ -1065,6 +1065,37 @@ test('saving auto-update without repos allowlist access does not record dispatch
   assert.equal(swept.skipped, 'needs-reconfirm');
 });
 
+test('an explicit adopt-release allowlist records consent and sweeps without a fleet repo', async () => {
+  const dispatches = [];
+  const h = makeHarness({
+    fleetRepo: '',
+    workflowDispatches: dispatches,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.6.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+  assert.equal(h.repos.hubContext().fleetRepo, null);
+  assert.equal(h.repos.hubContext().adoptWorkflow.configured, true);
+  assert.equal(h.repos.hubContext().adoptWorkflow.repo, FLEET);
+  await h.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const saved = await h.releaseAutoUpdate.get();
+  assert.equal(saved.dispatchPermittedAtSave, true);
+  assert.equal(saved.needsReconfirm, false);
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.action, 'dispatched');
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].repo, FLEET);
+});
+
 test('a malformed fleet repo that matches an allowlist glob does not record dispatch consent', async () => {
   const name = `example-${'a'.repeat(100)}`;
   const fleet = `${ORG}/${name}`;

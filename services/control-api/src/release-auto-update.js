@@ -208,7 +208,7 @@ export class ReleaseAutoUpdate {
   dispatchCurrentlyPermitted() {
     if (!this.repos?.enabled || !this.repos?.github) return false;
     const ctx = this.repos?.hubContext?.();
-    return Boolean(ctx?.adoptWorkflow?.configured && ctx.fleetRepo);
+    return Boolean(ctx?.adoptWorkflow?.configured && ctx.adoptWorkflow.repo);
   }
 
   policyNeedsReconfirm(row, effectiveMode) {
@@ -445,12 +445,13 @@ export class ReleaseAutoUpdate {
     if (setting.needsReconfirm) return { skipped: 'needs-reconfirm' };
     if (!this.releases || !this.repos?.enabled) return { skipped: 'not-configured' };
     const ctx = this.repos.hubContext();
-    if (!ctx?.adoptWorkflow?.configured || !ctx.fleetRepo) {
+    const adoptRepo = ctx?.adoptWorkflow?.repo || ctx?.fleetRepo;
+    if (!ctx?.adoptWorkflow?.configured || !adoptRepo) {
       return { skipped: 'workflow-not-configured' };
     }
 
     const overview = await this.repos.pullsOverview({
-      repo: ctx.fleetRepo,
+      repo: adoptRepo,
       detail: true,
       actor: 'release-auto-update',
     });
@@ -465,7 +466,7 @@ export class ReleaseAutoUpdate {
     const adoptPr = matchingPrs[0] || null;
 
     if (adoptPr) {
-      const prRepo = adoptPr.repo || ctx.fleetRepo;
+      const prRepo = adoptPr.repo || adoptRepo;
       let headSha = typeof adoptPr.headSha === 'string' ? adoptPr.headSha.toLowerCase() : '';
       let checksState = classifyPrChecks(adoptPr);
       if (
