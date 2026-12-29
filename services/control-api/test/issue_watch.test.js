@@ -642,6 +642,21 @@ test('hub-issue without a gateway stamp does not bind the watch to x-axle-person
         labels: input.labels,
       };
     },
+    async getIssue(_repo, number) {
+      return {
+        number,
+        title: 'missing stamp',
+        body: 'file without gateway stamp',
+        state: 'open',
+        pullRequest: false,
+        labels: ['from:spoke-a'],
+        author: 'a',
+        url: 'u',
+      };
+    },
+    async listIssueComments() {
+      return [{ id: 9, body: 'please confirm', user: 'maintainer' }];
+    },
   };
   const audit = new FakeAudit();
   const repos = new Repos({
@@ -673,10 +688,11 @@ test('hub-issue without a gateway stamp does not bind the watch to x-axle-person
     config: { enabled: true, optOut: [], repo: 'brightwire-ai/axle', dailyCap: 10 },
   });
   const store = new MemIssueWatchStore();
+  const directives = makeDirectives();
   const issueWatcher = new IssueWatcher({
     store,
     repos,
-    directives: makeDirectives(),
+    directives,
     mentionQueue: makeMentionQueue(),
     audit,
     hubSlug: 'hub',
@@ -728,6 +744,7 @@ test('hub-issue without a gateway stamp does not bind the watch to x-axle-person
     assert.equal(watch.creatorKind, 'spoke');
     assert.equal(watch.creatorPersona, '');
     assert.equal(watch.filingSession, '');
+    assert.equal(watch.gatewaySlug, '');
     const built = buildIssueWatchWake(watch, {
       state: 'open',
       reason: 'comment',
@@ -735,6 +752,11 @@ test('hub-issue without a gateway stamp does not bind the watch to x-axle-person
       external: [],
     });
     assert.equal(built.params.agent, 'sonya-support');
+    const check = await issueWatcher.checkIssue('brightwire-ai/axle', 77);
+    assert.equal(check.woke, true);
+    assert.equal(directives.created.length, 1);
+    assert.equal(directives.created[0].slug, 'hub');
+    assert.equal(directives.created[0].params.agent, 'sonya-support');
   } finally {
     await srv.close();
   }

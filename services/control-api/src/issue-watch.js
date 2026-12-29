@@ -936,7 +936,7 @@ export class IssueWatcher {
     principal,
     requestId = '',
     labels = [],
-    gatewaySlug = '',
+    gatewaySlug = null,
     session = '',
   } = {}) {
     if (!repo || !Number.isFinite(Number(number)) || Number(number) <= 0) return null;
@@ -954,7 +954,8 @@ export class IssueWatcher {
         caller: this.callerId(),
         ...creator,
         requestId: String(requestId || ''),
-        gatewaySlug: String(gatewaySlug || principal?.slug || ''),
+        gatewaySlug:
+          gatewaySlug == null ? String(principal?.slug || '') : String(gatewaySlug || ''),
         filingSession,
         state: 'open',
         seenLabels: normalizeLabels(labels),

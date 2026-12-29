@@ -2942,7 +2942,7 @@ export function buildRouter(svc) {
           number: out.number,
           principal: { ...principal, persona: admitted },
           requestId: out.requestId || '',
-          gatewaySlug: params.slug,
+          gatewaySlug: admitted ? params.slug : '',
           session,
         });
       }
