@@ -437,15 +437,27 @@ def _xml_root(data):
         return None
 
 
+ON_VALUES = {"1", "true", "on"}
+
+
 def document_protection_enforced(files):
+    # ECMA-376 / ISO/IEC 29500-1 17.15.1.29: if w:enforcement is omitted,
+    # applications shall not enforce the protection settings. Word differs:
+    # MS-OI29500 2.1.402 says Word enforces protection when the attribute is
+    # missing. Word writes an edit restriction with that omitted attribute, so
+    # an absent enforcement plus a w:edit other than none is treated as
+    # protected. w:edit="none", or no edit restriction, stays unprotected.
     root = _xml_root(files.get("word/settings.xml"))
     if root is None:
         return False
     protection = root.find(q("documentProtection"))
     if protection is None:
         return False
-    enforcement = (protection.get(q("enforcement")) or "1").strip().lower()
-    return enforcement not in OFF_VALUES
+    raw = protection.get(q("enforcement"))
+    if raw is not None:
+        return raw.strip().lower() in ON_VALUES
+    edit = (protection.get(q("edit")) or "").strip()
+    return bool(edit) and edit != "none"
 
 
 def revision_history(files):

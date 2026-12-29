@@ -280,6 +280,44 @@ class RedlineAccuracyTest(unittest.TestCase):
         self.assertIn("protect", str(refused.exception).lower())
         self.assertNotIn("thirty days", str(refused.exception))
 
+    def test_protection_requires_enforcement_or_an_edit_restriction(self):
+        body = document(para(run("Payment is due within thirty days.")))
+        edit = [{"op": "replace", "find": "thirty days", "text": "fifteen days"}]
+
+        def settings(attrs):
+            return (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                f'<w:settings xmlns:w="{W}">'
+                f"<w:documentProtection {attrs}/>"
+                "</w:settings>"
+            )
+
+        protected = (
+            'w:edit="readOnly" w:enforcement="1"',
+            'w:edit="readOnly" w:enforcement="true"',
+            'w:edit="comments" w:enforcement="on"',
+            'w:edit="readOnly"',
+            'w:edit="trackedChanges"',
+            'w:edit="forms"',
+        )
+        unprotected = (
+            'w:edit="readOnly" w:enforcement="0"',
+            'w:edit="readOnly" w:enforcement="false"',
+            'w:edit="comments" w:enforcement="off"',
+            'w:edit="none"',
+            'w:edit="none" w:enforcement="0"',
+            "",
+        )
+        for attrs in protected:
+            with self.subTest(attrs=attrs, protected=True):
+                with self.assertRaises(redline.RedlineError) as refused:
+                    apply(package(body, settings_xml=settings(attrs)), edit)
+                self.assertIn("protect", str(refused.exception).lower())
+        for attrs in unprotected:
+            with self.subTest(attrs=attrs, protected=False):
+                out, _report = apply(package(body, settings_xml=settings(attrs)), edit)
+                self.assertIn("fifteen days", "".join(texts(xml_of(out))))
+
     def test_unresolved_revisions_are_refused_with_history_state_and_count(self):
         inner = para(
             run("Payment is due within ")
