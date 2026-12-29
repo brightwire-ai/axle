@@ -8,7 +8,7 @@ description: >-
   runtime, edit a gateway by hand, or apply a request that is not approved.
 metadata:
   owner: main
-  version: 1.0.1
+  version: 1.0.2
   verification: fixtures/seat-activation.eval.yaml
   origin: "new in hub 0.3.6 (gateway templates GT17, ADR-009 3: activation is a ticket, not a runtime act); hub-customer 0.1.0: three role seats (main, engineering, reviewer), no persona names"
 ---
@@ -29,8 +29,10 @@ personas; anything else goes back on the card as `## REPORT blocked` and the req
 
 ## 2. Pack PR (coding runner)
 
-`control_api_request POST /api/runners` with ONE `llm` task (budget_usd 5, timeout 1800) and a brief for
-`tenants/<slug>` in agent-packs. The brief says, in these words (GT18: three runner passes got this wrong):
+Create a card with `## BUDGET` `runner: coding`, `budget_usd: 5`, `timeout_seconds: 1800`, and
+`## SCOPE` `repo: <agent-packs repo>`, `owns:` `tenants/<slug>/**`, then
+`control_api_request POST /api/runners {"cardId": "<id>"}`. The brief says, in these words
+(GT18: three runner passes got this wrong), under `## BRIEF`:
 - **compose, never copy**: add `<department>` to `composes` in `pack.yaml`. Do not copy the department's skills,
   fixtures or persona `.md` files into the tenant; the department pack ships them. Composing brings every
   department persona's files; only the seats listed in `defaults/agents.local.json5` become agents;

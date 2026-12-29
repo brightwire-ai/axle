@@ -9,7 +9,7 @@ description: >-
   or to act on a single one-off lesson that no other spoke has seen.
 metadata:
   owner: engineering
-  version: 1.0.0
+  version: 1.1.0
   verification: fixtures/lesson-distiller.eval.yaml
   origin: "new in fleet self-improvement F5 (the fleet self-improvement PRD); the proposal half of the lessons loop whose intake is support-triage (F3c)"
 ---
@@ -62,16 +62,35 @@ Rank the eligible clusters by `recurrence`, highest first, then work that ranked
 The cap counts PRs opened in this run, not lessons: one PR carrying four lessons spends one of
 the five.
 
-The body of each runner request:
+Create a card for the cluster, then dispatch it:
 
-```json
-{"repo": "<packs repo>", "title": "<skill>: <the symptom in one line>", "draft": true,
- "body": "<what the lessons report, and what this changes>\n\nSource: <owner/repo#N, ADR-00N or docs/status/<date>-<note>.md>\n\nEvidence: recurrence <n>, spokes <slugs>, lessons <ids>.\n\nDry run (fleet self-improvement F5): draft until a human reads it.\n\nlesson: <id>,<id>",
- "reason": "lesson cluster <dedupeKey>", "ticket": "lesson-<dedupeKey>",
- "task": {"kind": "llm", "draft": true, "prompt": "<one artefact, one fixture case; the brief>"}}
+```
+## BRIEF
+<skill>: <the symptom in one line>
+<what the lessons report, and what this changes>
+
+Source: <owner/repo#N, ADR-00N or docs/status/<date>-<note>.md>
+
+Evidence: recurrence <n>, spokes <slugs>, lessons <ids>.
+
+Dry run (fleet self-improvement F5): draft until a human reads it.
+
+lesson: <id>,<id>
+
+## SCOPE
+repo: <packs repo>
+ticket: lesson-<dedupeKey>
+owns:
+- <one artefact>
+- <one eval fixture>
+
+## BUDGET
+runner: coding
+budget_usd: <n>
+timeout_seconds: 1200
 ```
 
-`control_api_request POST /api/runners <that body>`. The rules the body must satisfy:
+`control_api_request POST /api/runners {"cardId": "<id>"}`. The rules the card must satisfy:
 
 - **One artefact.** One skill file, **or** one fixture, **or** one doc. Not two, not a
   refactor, not a rename across the pack.
@@ -80,12 +99,12 @@ The body of each runner request:
 - **Cites a source**: `owner/repo#N`, an ADR, or a `docs/status/*.md` note. An unsourced
   proposal is refused by the reviewer by rule.
 - **Ends with the trailer** `lesson: <comma-separated lesson ids>` as the last line of the
-  body — that trailer is how the Control API ties the PR back to the lessons it answers.
-- **`"draft": true` as a top-level field**, next to `repo`, `title`, `body` and `task` — that is
-  the field the runner reads when it opens the PR. Every lesson PR is a draft until the
-  programme's P2e flips it. Keep `task.draft: true` inside the `task` object as well; dry run #1
-  (2026-10-19) carried only the inner flag, and all six PRs it opened (#243–#248) came out
-  undrafted.
+  BRIEF — that trailer is how the Control API ties the PR back to the lessons it answers.
+- **Draft is owned by the packs repo's runner policy** (`draft: true` in its
+  `RUNNER_REPO_POLICIES` entry, which the Control API applies as `task.draft`). The dispatch
+  body cannot set it. After dispatch, read `GET /api/runners/<id>` and confirm the record
+  shows the task as draft. If it does not, post `## REPORT blocked` naming the packs-repo
+  runner policy, and do **not** move the cluster's lessons to `proposed`.
 
 Then, for **every** lesson in that cluster:
 
@@ -134,7 +153,8 @@ Nothing eligible: post the note anyway (it is the evidence the run happened) and
 
 ## Changelog
 
-- 2026-10-21 — Dry run #1 (2026-10-19) opened six undrafted PRs: the procedure now says STOP
-  after the fifth proposal (PRD D4) and the runner body carries top-level `"draft": true`.
+- 2026-12-29 — Card-only dispatch: SCOPE, BUDGET and BRIEF live on the card; draft comes from
+  the packs-repo runner policy; after dispatch, `GET /api/runners/<id>` must show a draft task.
+- 2026-10-21 — Dry run procedure stops after the fifth proposal (PRD D4).
 - 2026-10-18 — New skill: the weekly dry run of the lessons loop (fleet self-improvement PRD
   F5); intake stays in `support-triage` (F3c). Draft proposals only, cap 5, run note on card F5.

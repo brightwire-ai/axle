@@ -9,9 +9,9 @@ description: >-
   or tier choice (delegation-tiers).
 metadata:
   owner: hub-admin
-  version: 1.3.0
+  version: 1.3.1
   verification: fixtures/hub-operating-reference.eval.yaml
-  origin: "hub pack 0.3.0 (gateway templates GT09): the shared half of the 0.2.x MEMORY.md seeds; 1.0.2 a merge this team may not do goes through hub-escalation; 1.0.3 hub-agent project-sweep pointer; 1.0.4 a support request is finished, never approved, and Decision needed is only for policy.escalation.ask_only_for items (2026-11-02); 1.1.0 red and blocked work mentions maintainers and @hub-admin-assistant; 1.3.0 AP1 retires assistant mentions in favor of direct human @<hub admin> escalation"
+  origin: "hub pack 0.3.0 (gateway templates GT09): the shared half of the 0.2.x MEMORY.md seeds; 1.0.2 a merge this team may not do goes through hub-escalation; 1.0.3 hub-agent project-sweep pointer; 1.0.4 a support request is finished, never approved, and Decision needed is only for policy.escalation.ask_only_for items (2026-11-02); 1.1.0 red and blocked work mentions maintainers and @hub-admin-assistant; 1.3.0 AP1 retires assistant mentions in favor of direct human @<hub admin> escalation; 1.3.1 card-only runner dispatch"
 ---
 
 # Hub operating reference
@@ -74,10 +74,12 @@ Required checks, review/merge authority and editor/event visibility guards still
   `GET /api/tenants/<slug>/breakglass` and report grants.
 
 ## 3. Changes are pull requests
-- A coding runner opens every change: `POST /api/runners {repo, title, body, reason, ticket, review: true,
-  task: {kind: edit, ops: [{op: replace|append-line|write, path, ...}]}}`; `GET /api/runners/<id>` for the
-  record and log. Code and config changes are the `engineering` seat's (`coder-dispatch`); a specialist may
-  brief a routine edit in its own domain (a pin, a policy file, a doc).
+- A coding runner opens every change: `control_api_request POST /api/runners {"cardId": "<id>"}`;
+  repo, owns, branch and ticket go in `## SCOPE`, budget and timeout in `## BUDGET`, checks in
+  `## VERIFY`, and goal and acceptance in `## BRIEF`. `GET /api/runners/<id>` for the record and log.
+  Code and config changes are the `engineering` seat's (`coder-dispatch`); a specialist may
+  brief a routine edit in its own domain (a pin, a policy file, a doc). Review is the `reviewer`
+  seat plus repository policy.
 - The `reviewer` seat reviews every runner PR (`critical-review`); CI and the merge class decide the merge. A spoke pack pin (only `pack.version` + `pack.image` in one `spokes/<slug>/values.yaml`) is class a: the hub agent merges it once the pin is authorised and the spoke idle check passes.
   No hub seat merges its own work. A person reading chat sees the color, not the class token
   (`mattermost-comms`). A merge or review this team may not do, red checks, a conflict, a failed runner,

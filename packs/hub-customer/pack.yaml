@@ -39,7 +39,9 @@ name: hub-customer
 #   (BRIEF, BUDGET runner: subagent + budget_usd, SCOPE agent: main, control_api_request POST /api/runners;
 #   async ## REPORT comment); harness-review 1.1.0 reads gateways sequentially in-seat; hub-delegation-router 2.0.1;
 #   hub-diagnostic 2.2.1. Bakes spoke-base 0.4.118.
-version: 0.1.47
+# 0.1.48 (2026-12-29): hub runner examples dispatch with {"cardId": "<id>"}; SCOPE, BUDGET, VERIFY and
+#   BRIEF live on the card. wiki-upkeep 2.1.0 follows that route.
+version: 0.1.48
 description: >-
   The Axle hub agent team for a customer hub, built from the gateway template (ADR-009) and composed
   from the hub pack: three role seats, Hub Ops (`main`, the only fronted seat, which also runs support,
@@ -203,7 +205,7 @@ skills:
     origin: seed hub gcp-docs; REWRITE
   - name: wiki-upkeep
     owner: hub-admin
-    description: Daily product-wiki upkeep from the digest (GET /api/digest) and the current pages (GET /api/docs/list, GET /api/docs); functional changes become one runner PR of rewritten wiki pages (write ops on wiki/**) for the reviewer seat's review and the Control API's auto-merge.
+    description: Daily product-wiki upkeep from the digest (GET /api/digest) and the current pages (GET /api/docs/list, GET /api/docs); functional changes become one card-dispatched runner PR whose runner writes wiki pages from cited sources for the reviewer seat's review and the Control API's auto-merge.
     verification: fixtures/wiki-upkeep.eval.yaml
     origin: replaces daily-digest (0.1.2); ADR-006 amended 2026-09-21
   - name: plan-document
@@ -438,13 +440,13 @@ files:
   - path: defaults/agents.local.json5
     sha256: 7c555ccd26cc5e56d7746e0c8082d88258e30608226404c87f302da33fa88b92
   - path: defaults/personas/engineering/AGENTS.md
-    sha256: 3c42b0603be08a48b5895337752d3df4f4c32352155894181cab9a2303e271be
+    sha256: d2fead3597bb5b2c7d3546415fdc47c83b29ce8aa31dfebfafb958fa948134f9
   - path: defaults/personas/engineering/IDENTITY.md
     sha256: d0d22489b54ee99cdf3a8dd3009b85e502b493d23b135c4bc662a3d2d8d0ac8a
   - path: defaults/personas/engineering/MEMORY.md
-    sha256: 8fe8dc0c46299b69d44f4d44d8bcf0618656197b422321b107915b84f34f339e
+    sha256: b2f1f1ee5f87277db1fdd388255f13d47838b50eb88562584eedca78c2191c03
   - path: defaults/personas/engineering/SOUL.md
-    sha256: c4f915b7b2ce374a845302d6982a911020c5284532c87c70ee123a0d9c3f678e
+    sha256: 8947a032c216d7b179aaeaa7fc488396dcfdd718b0b13b7ed156423471ff563e
   - path: defaults/personas/main/AGENTS.md
     sha256: 58b5e08b4b8e6c3c8083dc4e503e4d942e2239fb8a95e78418f3ae759d6d83e6
   - path: defaults/personas/main/IDENTITY.md
@@ -461,8 +463,6 @@ files:
     sha256: 2f8f873259e90b0b9ea7c3199868241d7544221e3c6bdabb39670b15ba3afff0
   - path: defaults/personas/reviewer/SOUL.md
     sha256: 22d8104c86aa90350f895eab5a9c7c40565316a9721d867e460e0087bf86cb22
-  - path: plugins/control-api/dist/index.js
-    sha256: 3af33b74d420f88122ac1af745508ecdbca230146f9f69f1e4570f4daa983ffb
   - path: plugins/control-api/openclaw.plugin.json
     sha256: c1afa8af1f7baa69c58a7341f77c3c1a273e3ebe3ca6748c5526f7b7157ace55
   - path: plugins/control-api/package.json
@@ -490,7 +490,7 @@ files:
   - path: skills/hub-fleet-comms/SKILL.md
     sha256: 610bec399339dc7bc9a76a1e19943a49afdf1f809058f04bfaaf60a74f04a0cb
   - path: skills/hub-operating-reference/SKILL.md
-    sha256: f7b25f8f5aa425dcf57c6f3d8ea9577bc670119fd1cdd8ccb3e0ded88b35450e
+    sha256: 1a3ae5e626359293ea007cf23cfdda6dbe8f72b424f22bfde094a15cd8febf60
   - path: skills/incident-commander/SKILL.md
     sha256: a86107deadfade869d66e03362102a1a79b74839a09555afd7b4f2ac32fb9541
   - path: skills/k8s-fault-tree/SKILL.md
@@ -510,7 +510,7 @@ files:
   - path: skills/platform-issue/SKILL.md
     sha256: 2b481f80544ffb09838889e927b035ca8567b9bf00931e70a252815acb570423
   - path: skills/seat-activation/SKILL.md
-    sha256: c07ad277b98bc6719a3b341774950c482e5491c6598490094926dad380c635e7
+    sha256: 584de0c6ab6bf54f795c92dcf12100670649ca0ce102974dd97376ad4d3092a1
   - path: skills/specialist-verification/SKILL.md
     sha256: 2ce2293fbe5535f2e18fc70f0de14c1f2d8b1181e0b1f5c15089e9e5609956c2
   - path: skills/specialist-verification/check.sh
@@ -526,6 +526,6 @@ files:
   - path: skills/support-triage/SKILL.md
     sha256: 42b11bd94dcb31f7ec472d5e3fddbec65f1294e9666d3c1b7d35f6b52be3a185
   - path: skills/wiki-upkeep/SKILL.md
-    sha256: 473546a578d7e6635d7efe89af85a25b617e346f58b8e6aae43d7ed22b97d7c3
+    sha256: f553e3d2f383560e6b9e9853b45770d16fe557a9ffd835489c8b0f8375c209ed
   - path: templates/ENVIRONMENT.md
     sha256: 787400be3dd910f5ed0c1b87378fc0b5a2d3ca1911883c1fa8c4dea01b898995

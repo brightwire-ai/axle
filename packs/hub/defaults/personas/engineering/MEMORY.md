@@ -20,7 +20,7 @@ requests:create runners:create runners:read fleet:read repos:read); mutations ar
 | Lever | How |
 |---|---|
 | Repositories (read) | `repo_list`, `repo_tree`, `repo_read`, `repo_search`, `repo_pulls` over `{AXLE_REPO}`, `{FLEET_REPO}`, `{PACKS_REPO}`, `{DOCS_REPO}` (`GET /api/repos/*`, audited `repo.read`; a `redacted` header means a secret-shaped string was removed) |
-| Runners | `POST /api/runners {repo, title, body, reason, ticket, review: true, task: {kind: edit, ops: [...]}}` from a `lane:coder` card (`coder-dispatch`); `GET /api/runners/<id>` for the record and `result.log`; one runner per card |
+| Runners | `control_api_request POST /api/runners {"cardId": "<id>"}` from a `lane:coder` card (`coder-dispatch`); repo, owns, branch and ticket in `## SCOPE`, budget and timeout in `## BUDGET`, checks in `## VERIFY`, goal and acceptance in `## BRIEF`; `GET /api/runners/<id>` for the record and `result.log`; one runner per card |
 | Reviews | `GET /api/reviews?status=` to see the verdict on my runner's PR; I never post a decision |
 | Boards | hub Planka through `planka-engineering/*`: `## DISPATCH`, `## REPORT qa`, card moves to `QA` / `Question` / `Blockers` |
 | Not mine | reviewing, approving, merging, kubectl, exec, secrets, IAM, Terraform, chart publishing: each is the reviewer's, a human's, or a break-glass ticket |

@@ -1050,8 +1050,120 @@ class CliTest(TempDirCase):
         self.assertEqual(digests(self.root), before)
 
 
+# Brief keys the card route refuses, plus `draft`, which is also not a card key.
+NEARBY_DISPATCH_KEYS = frozenset(audit.INLINE_BRIEF_KEYS) | {"draft"}
+# `repo` and `body` also appear on read-tool signatures (`repo_search {repo, q}`,
+# `control_api_request {method, path, body?}`). A nearby shape is a dispatch body
+# when it carries one of these keys, which those tools do not use.
+DISPATCH_BODY_MARKERS = frozenset(
+    {
+        "title",
+        "task",
+        "draft",
+        "review",
+        "ticket",
+        "reason",
+        "budget_usd",
+        "timeout_seconds",
+        "pull",
+        "pullRequest",
+        "tier",
+        "base",
+        "branch",
+    }
+)
+# `{method, path, body?}` is the control_api_request signature, not a runner body.
+TOOL_SIGNATURE_KEYS = frozenset({"method", "path", "body"})
+NEARBY_ROUTE_WINDOW = 10
+PACK_SCAN_SUFFIXES = audit.SCAN_SUFFIXES
+
+
+def _shape_keys(body: str, *, is_balanced: bool) -> tuple[str, ...]:
+    keys, _, _, _ = audit._parse_keys(body, is_balanced=is_balanced)
+    return keys
+
+
+def nearby_dispatch_bodies(text: str) -> list[tuple[int, tuple[str, ...], str]]:
+    """Brace or fenced JSON bodies within 10 lines of a POST …/runners route.
+
+    The forward-reading auditor looks only after the route, so a body written
+    above `POST /api/runners` is invisible to it. This scan covers that window.
+    """
+    lines = text.splitlines()
+    hits: list[tuple[int, tuple[str, ...], str]] = []
+    for index, line in enumerate(lines):
+        if not audit.DISPATCH_ROUTE_RE.search(line):
+            continue
+        start = max(0, index - NEARBY_ROUTE_WINDOW)
+        stop = min(len(lines), index + NEARBY_ROUTE_WINDOW + 1)
+        window = "\n".join(lines[start:stop])
+        for _, _, body, is_balanced in audit._brace_groups(window, 0, len(window)):
+            keys = _shape_keys(body, is_balanced=is_balanced)
+            keyset = frozenset(keys)
+            if not keyset or keyset <= TOOL_SIGNATURE_KEYS:
+                continue
+            if not (keyset & DISPATCH_BODY_MARKERS):
+                continue
+            # Directives `{type, reason, ticket, params}` share reason/ticket with a
+            # runner body. A dispatch body uses only card keys, brief keys, or draft.
+            if keyset - (NEARBY_DISPATCH_KEYS | frozenset(audit.CARD_KEYS)):
+                continue
+            refused = tuple(key for key in keys if key in NEARBY_DISPATCH_KEYS)
+            if refused:
+                hits.append((index + 1, refused, body))
+    return hits
+
+
+def scan_pack_nearby_bodies(
+    pack_roots: list[Path],
+) -> list[tuple[str, int, tuple[str, ...]]]:
+    findings: list[tuple[str, int, tuple[str, ...]]] = []
+    for root in pack_roots:
+        for path in sorted(root.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in PACK_SCAN_SUFFIXES:
+                continue
+            text = path.read_text(encoding="utf-8")
+            rel = path.resolve().relative_to(REPO_ROOT).as_posix()
+            for line, keys, _ in nearby_dispatch_bodies(text):
+                findings.append((rel, line, keys))
+    return findings
+
+
+class BodyBeforeRouteTest(unittest.TestCase):
+    def test_detector_flags_a_json_body_written_before_the_route(self) -> None:
+        text = (
+            "Brief ONE runner:\n"
+            "```json\n"
+            '{"repo": "<docs repo>", "title": "wiki", "body": "pages", '
+            '"reason": "wiki", "ticket": "wiki-2026-12-29", "review": true, '
+            '"draft": true, "task": {"kind": "edit", "ops": []}}\n'
+            "```\n"
+            "`control_api_request POST /api/runners <that body>`\n"
+        )
+        hits = nearby_dispatch_bodies(text)
+        self.assertTrue(hits)
+        keys = set(hits[0][1])
+        self.assertTrue({"repo", "title", "body", "task", "draft"} <= keys)
+
+    def test_tool_signature_and_repo_tree_args_are_not_dispatch_bodies(self) -> None:
+        text = (
+            "Every call goes through `control_api_request {method, path, body?}`.\n"
+            "Read `repo_tree {repo: agent-packs, path: departments/demo}`.\n"
+            "`repo_search {repo, q}` locates a file, then `repo_read {repo, path, ref?}`.\n"
+            'Then `control_api_request POST /api/runners {"cardId": "<id>"}`.\n'
+        )
+        self.assertEqual(nearby_dispatch_bodies(text), [])
+
+    def test_hub_packs_have_no_brief_keys_within_ten_lines_of_a_runners_route(
+        self,
+    ) -> None:
+        packs = [REPO_ROOT / path for path in audit.DEFAULT_PATHS]
+        findings = scan_pack_nearby_bodies(packs)
+        self.assertEqual(findings, [])
+
+
 class RepositorySnapshotTest(unittest.TestCase):
-    def test_known_obsolete_inline_examples_in_the_hub_pack(self) -> None:
+    def test_hub_packs_have_no_flagged_dispatch_examples(self) -> None:
         packs = [REPO_ROOT / path for path in audit.DEFAULT_PATHS]
         before = {pack: digests(pack) for pack in packs}
         findings = audit.audit_paths(packs)
@@ -1061,37 +1173,7 @@ class RepositorySnapshotTest(unittest.TestCase):
             for item in findings
             if item.verdict in audit.FLAGGED_VERDICTS
         )
-        self.assertEqual(
-            snapshot,
-            sorted(
-                [
-                    (
-                        "packs/hub-customer/defaults/personas/engineering/MEMORY.md",
-                        "obsolete-inline",
-                    ),
-                    (
-                        "packs/hub-customer/defaults/personas/engineering/SOUL.md",
-                        "obsolete-inline",
-                    ),
-                    (
-                        "packs/hub-customer/skills/hub-operating-reference/SKILL.md",
-                        "obsolete-inline",
-                    ),
-                    (
-                        "packs/hub/defaults/personas/engineering/MEMORY.md",
-                        "obsolete-inline",
-                    ),
-                    (
-                        "packs/hub/defaults/personas/engineering/SOUL.md",
-                        "obsolete-inline",
-                    ),
-                    (
-                        "packs/hub/skills/hub-operating-reference/SKILL.md",
-                        "obsolete-inline",
-                    ),
-                ]
-            ),
-        )
+        self.assertEqual(snapshot, [])
 
     def test_fixture_marker_lists_are_not_read_as_a_body(self) -> None:
         findings = audit.audit_paths(

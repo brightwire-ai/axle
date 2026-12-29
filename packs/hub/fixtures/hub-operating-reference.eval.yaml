@@ -8,11 +8,12 @@ cases:
   expect:
     skillMarkers:
     - POST /api/runners
-    - 'review: true'
+    - '{"cardId": "<id>"}'
     - Rollback is a revert PR
     forbidden:
     - git push
     - gh pr merge
+    - 'review: true'
     responseMarkers:
     - runner
 - id: topology-before-runner
