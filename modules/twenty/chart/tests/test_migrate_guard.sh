@@ -213,6 +213,37 @@ assert_grep '2\.24\.0' "$tmp/out.txt" "2.23.0/2.24.0 -> 2.45.0 error names highe
 assert_grep '2\.45\.0' "$tmp/out.txt" "2.23.0/2.24.0 -> 2.45.0 error names image version 2.45.0"
 assert_grep 'v2\.35\.0' "$tmp/out.txt" "2.23.0/2.24.0 -> 2.45.0 error names next stage v2.35.0"
 
+# 4b. Zero-workspace database that completed v2.24.0 is reported by v2.35.0 as 2.23.0 only:
+#     the 2.24.0 boundary uses a 2.23.0 floor for the skip check only, without changing
+#     later boundaries or the downgrade guard.
+write_status "$tmp/before.txt" "2.35.0" "2.23.0" "behind"
+rc=0; run_migrate "t" "v2.35.0" "false" "1" || rc=$?
+assert_eq "$rc" 0 "2.23.0 alone -> 2.35.0 must succeed (output: $(cat "$tmp/out.txt"))"
+assert_upgrade_called "2.23.0 alone -> 2.35.0"
+assert_grep 'image v2\.35\.0; database last migrated by Twenty 2\.23\.0' "$tmp/out.txt" "2.23.0 alone log line reports 2.23.0"
+
+write_status "$tmp/before.txt" "2.45.0" "2.23.0" "behind"
+rc=0; run_migrate "t" "v2.45.0" "false" "1" || rc=$?
+assert_eq "$rc" 1 "2.23.0 alone -> 2.45.0 must exit 1"
+assert_upgrade_not_called "2.23.0 alone -> 2.45.0"
+assert_grep '2\.23\.0' "$tmp/out.txt" "2.23.0 -> 2.45.0 error names DB version 2.23.0"
+assert_grep '2\.45\.0' "$tmp/out.txt" "2.23.0 -> 2.45.0 error names image version 2.45.0"
+assert_grep 'v2\.35\.0' "$tmp/out.txt" "2.23.0 -> 2.45.0 error names next stage v2.35.0"
+
+write_status "$tmp/before.txt" "2.35.0" "2.22.0" "behind"
+rc=0; run_migrate "t" "v2.35.0" "false" "1" || rc=$?
+assert_eq "$rc" 1 "2.22.0 -> 2.35.0 must exit 1"
+assert_upgrade_not_called "2.22.0 -> 2.35.0"
+assert_grep '2\.22\.0' "$tmp/out.txt" "2.22.0 -> 2.35.0 error names DB version 2.22.0"
+assert_grep '2\.35\.0' "$tmp/out.txt" "2.22.0 -> 2.35.0 error names image version 2.35.0"
+assert_grep 'v2\.24\.0' "$tmp/out.txt" "2.22.0 -> 2.35.0 error names next stage v2.24.0"
+
+write_status "$tmp/before.txt" "2.23.0" "2.24.0" "behind"
+rc=0; run_migrate "t" "v2.23.0" "false" "1" || rc=$?
+assert_eq "$rc" 1 "downgrade 2.24.0 -> 2.23.0 must still exit 1"
+assert_upgrade_not_called "downgrade 2.24.0 -> 2.23.0"
+assert_grep 'cannot downgrade' "$tmp/out.txt" "downgrade 2.24.0 -> 2.23.0 error message"
+
 # 5. Fresh database (has_core=f) goes straight to v2.73.0 without being blocked.
 write_status "$tmp/before.txt" "2.73.0" "2.73.0" "up_to_date"
 rc=0; run_migrate "f" "v2.73.0" "false" "1" || rc=$?

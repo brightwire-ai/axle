@@ -70,7 +70,11 @@ if [ "$has_core" != "f" ] && { [ -z "$before_summary" ] || ! up_to_date "$before
   next_stage=""
   # shellcheck disable=SC2086  # STAGE_BOUNDARIES is a space-separated list of versions
   for stage in $STAGE_BOUNDARIES; do
-    if newer "$stage" "$db_max" && newer "$image" "$stage"; then
+    # A zero-workspace DB that completed v2.24.0 is reported by v2.35.0 as 2.23.0
+    # only, so use a 2.23.0 floor for the 2.24.0 boundary in the skip check.
+    floor=$stage
+    if [ "$stage" = "2.24.0" ]; then floor="2.23.0"; fi
+    if newer "$floor" "$db_max" && newer "$image" "$stage"; then
       next_stage=$stage
       break
     fi

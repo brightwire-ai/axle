@@ -23,9 +23,13 @@ under `set -e`, plus
    lies strictly between the highest inferred database version and `APP_VERSION`.
    The highest inferred version is used because one inferred version can lag
    the stage just completed (for example, after a `v2.24.0` hop, `v2.35.0`
-   reports the instance as `2.23.0` and the workspace as `2.24.0`). Trade-off:
-   a lagging workspace does not hold the guard back, while the post-upgrade
-   assertion still requires every workspace to be up to date.
+   reports the instance as `2.23.0` and the workspace as `2.24.0`). For the
+   `2.24.0` boundary only, the skip check also applies a `2.23.0` floor so a
+   zero-workspace database that completed `v2.24.0` (reported by `v2.35.0` as
+   `2.23.0` only) can advance to `v2.35.0`. Trade-off: a lagging workspace does
+   not hold the guard back, and the guard does not replace the per-stage "Up to
+   date" gate (the post-upgrade assertion still requires the instance and every
+   workspace to be up to date).
    Fresh databases and up-to-date re-syncs are exempt from the staged-upgrade
    guard; documented single hops and upgrades beyond `v2.73.0` crossing no
    boundary pass it without an override. Setting

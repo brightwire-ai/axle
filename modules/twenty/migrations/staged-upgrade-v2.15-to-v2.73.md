@@ -68,10 +68,13 @@ downgrade check and before `yarn command:prod upgrade`:
   the stage just completed (for example, after a complete `v2.24.0` hop, the
   `v2.35.0` image reports the instance as `2.23.0` and the workspace as
   `2.24.0`), so checking the lowest inferred version falsely refuses a valid
-  hop. Using the highest `Inferred version:` avoids that false refusal.
-  Trade-off: a lagging workspace does not hold the staged-upgrade guard back;
-  the post-upgrade `upgrade:status` check still requires the instance and every
-  workspace to be `Up to date`.
+  hop. Using the highest `Inferred version:` avoids that false refusal. For the
+  `2.24.0` boundary only, the skip check also applies a `2.23.0` floor so a
+  zero-workspace database that completed `v2.24.0` (reported by `v2.35.0` as
+  `2.23.0` only) can advance to `v2.35.0`. Trade-off: a lagging workspace does
+  not hold the staged-upgrade guard back, and the guard does not replace the
+  per-stage "Up to date" gate (the post-upgrade `upgrade:status` check still
+  requires the instance and every workspace to be `Up to date`).
 - Fresh databases (`core` schema absent) and re-syncs where the pre-upgrade
   Summary is already `Up to date` are exempt from the staged-upgrade guard;
   each documented single hop and upgrades beyond `v2.73.0` that cross no
