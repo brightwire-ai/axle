@@ -604,39 +604,28 @@ def _sweep_orphaned_sqlite_readonly_v2(runtime_tmp_dir, label):
 {{- end -}}
 
 {{/*
-Required agent-DB schema version (PRAGMA user_version) for the chart's pinned OpenClaw release
-(Chart.yaml appVersion). Keep this mapping updated on every OpenClaw pin move; rendering fails
-if Chart.yaml appVersion has no entry.
+Verified OpenClaw release -> required agent-DB schema version (PRAGMA user_version) mapping.
+Every new OpenClaw release must add a verified entry here. Both render-time validation and
+the agent-db-migrate startup check consume this single mapping.
 */}}
-{{- define "axle-spoke.agentDbMigrateRequiredSchema" -}}
-{{- $pinSchemas := `{"2026.10.35": 27}` | fromJson -}}
-{{- $appVer := .Chart.AppVersion | toString -}}
-{{- if not (hasKey $pinSchemas $appVer) -}}
-{{- fail (printf "Chart.yaml appVersion %q has no entry in axle-spoke.agentDbMigrateRequiredSchema; add the verified agent DB PRAGMA user_version for this OpenClaw release" $appVer) -}}
-{{- end -}}
-{{- int (index $pinSchemas $appVer) -}}
-{{- end -}}
-
-{{/* Chart default images.gateway placeholder reference (must stay in sync with values.yaml). */}}
-{{- define "axle-spoke.defaultGatewayImage" -}}
-registry.example.com/axle/gateway@sha256:0000000000000000000000000000000000000000000000000000000000000000
+{{- define "axle-spoke.agentDbMigrateSchemaMap" -}}
+{"2026.10.35": 27}
 {{- end -}}
 
 {{/*
-Visible warning text when gateway.agentDbMigrate allows a targetSchemaVersion below the chart's
-pinned OpenClaw release required schema on a non-default images.gateway override. Empty under
-default settings or when agentDbMigrate is disabled.
+Required agent-DB schema version (PRAGMA user_version) for the chart's pinned OpenClaw release
+(Chart.yaml appVersion), looked up in axle-spoke.agentDbMigrateSchemaMap. Rendering fails if
+Chart.yaml appVersion has no entry.
 */}}
-{{- define "axle-spoke.agentDbMigrateDowngradeWarning" -}}
-{{- $adm := .Values.gateway.agentDbMigrate | default dict -}}
-{{- if eq (include "axle-spoke.agentDbMigrateEnabled" .) "true" -}}
-{{- $required := int (include "axle-spoke.agentDbMigrateRequiredSchema" .) -}}
-{{- $target := $required -}}
-{{- if hasKey $adm "targetSchemaVersion" -}}{{- $target = int $adm.targetSchemaVersion -}}{{- end -}}
-{{- $unsafe := and (hasKey $adm "unsafeAllowSchemaDowngrade") (kindIs "bool" $adm.unsafeAllowSchemaDowngrade) $adm.unsafeAllowSchemaDowngrade -}}
-{{- $isDefaultImage := eq (lower (trim (toString .Values.images.gateway))) (lower (include "axle-spoke.defaultGatewayImage" .)) -}}
-{{- if and (lt $target $required) $unsafe (not $isDefaultImage) -}}
-{{- printf "gateway.agentDbMigrate.unsafeAllowSchemaDowngrade is enabled with targetSchemaVersion=%d below required schema %d for pinned OpenClaw %s; because fleets supply the gateway digest, startup enforces the pinned release again and refuses if the running image is %s or has an unparseable version" $target $required .Chart.AppVersion .Chart.AppVersion -}}
+{{- define "axle-spoke.agentDbMigrateRequiredSchema" -}}
+{{- $pinSchemas := include "axle-spoke.agentDbMigrateSchemaMap" . | fromJson -}}
+{{- $appVer := .Chart.AppVersion | toString -}}
+{{- if not (hasKey $pinSchemas $appVer) -}}
+{{- fail (printf "Chart.yaml appVersion %q has no entry in axle-spoke.agentDbMigrateSchemaMap; add the verified agent DB PRAGMA user_version for this OpenClaw release" $appVer) -}}
 {{- end -}}
+{{- $schema := int (index $pinSchemas $appVer) -}}
+{{- if or (lt $schema 1) (gt $schema 2147483647) -}}
+{{- fail (printf "axle-spoke.agentDbMigrateSchemaMap entry for %q must be between 1 and 2147483647, got %v" $appVer (index $pinSchemas $appVer)) -}}
 {{- end -}}
+{{- $schema -}}
 {{- end -}}
