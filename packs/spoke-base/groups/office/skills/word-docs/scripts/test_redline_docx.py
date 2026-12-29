@@ -462,6 +462,34 @@ class RedlineAccuracyTest(unittest.TestCase):
             )
         self.assertIn("revision", str(related_refused.exception).lower())
 
+        for target in (
+            "./hdr_first.xml",
+            "../word/hdr_first.xml",
+            r"..\word\hdr_first.xml",
+        ):
+            with self.subTest(target=target):
+                dotted = package(
+                    document(para(run("Body only."))),
+                    extra_parts={"word/hdr_first.xml": header},
+                    extra_rels=(
+                        '<Relationship Id="rIdHdrDot" '
+                        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+                        f'Target="{target}"/>'
+                    ),
+                )
+                with self.assertRaises(redline.RedlineError) as dotted_refused:
+                    apply(
+                        dotted,
+                        [
+                            {
+                                "op": "replace",
+                                "find": "Body only",
+                                "text": "Body revised",
+                            }
+                        ],
+                    )
+                self.assertIn("revision", str(dotted_refused.exception).lower())
+
     def test_replace_noop_is_refused(self):
         original = package(document(para(run("Payment is due within thirty days."))))
         with self.assertRaises(redline.RedlineError) as refused:

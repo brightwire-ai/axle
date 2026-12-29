@@ -390,6 +390,30 @@ def is_revision_element(tag):
     return local.startswith("customXml") and "Range" in local
 
 
+def _normalize_part_target(target, source_part="word/document.xml"):
+    raw = str(target or "").replace("\\", "/").strip()
+    if not raw:
+        return ""
+    if raw.startswith("/"):
+        parts = []
+        base = []
+    else:
+        base = source_part.replace("\\", "/").split("/")[:-1]
+        parts = list(base)
+    for segment in raw.lstrip("/").split("/"):
+        if segment in ("", "."):
+            continue
+        if segment == "..":
+            if not parts:
+                return ""
+            parts.pop()
+            continue
+        parts.append(segment)
+    if not parts:
+        return ""
+    return "/".join(parts)
+
+
 def _related_story_parts(files):
     parts = set()
     root = _xml_root(files.get("word/_rels/document.xml.rels"))
@@ -398,11 +422,8 @@ def _related_story_parts(files):
     for rel in root:
         if (rel.get("Type") or "") not in STORY_REL_TYPES:
             continue
-        target = (rel.get("Target") or "").replace("\\", "/").lstrip("/")
-        if not target or ".." in target.split("/"):
-            continue
-        path = target if target.startswith("word/") else f"word/{target}"
-        if path in files:
+        path = _normalize_part_target(rel.get("Target") or "")
+        if path and path in files:
             parts.add(path)
     return parts
 
