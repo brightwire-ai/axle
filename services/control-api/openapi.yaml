@@ -34,8 +34,9 @@ components:
         listed in OIDC_ISSUERS, verified offline against that realm's JWKS (cached, refreshed on an unknown kid).
         Checks: issuer exact per realm (the realm sets the binding, `hub` or `tenant:<slug>`), `aud` contains
         OIDC_AUDIENCE (mcp-axle), `exp`/`nbf`/`iat`, `typ` Bearer, `sub`, `email` (not `email_verified: false`),
-        `groups` mapped by OIDC_GROUP_ROLES (operators and hub-admins both -> hub-admin with core approval; a
-        chart value of operator is the same role; no group maps to admin), MFA in `amr` (OIDC_MFA_AMR) or `acr` (OIDC_MFA_ACR). Invalid token 401; a valid
+        `groups` mapped by OIDC_GROUP_ROLES (default `hub-admins=hub-admin`: `hub-admins` -> `hub-admin` with
+        core approval; the `operators` group and `operator` role name are retired; no group maps to admin),
+        MFA in `amr` (OIDC_MFA_AMR) or `acr` (OIDC_MFA_ACR). Invalid token 401; a valid
         token without group or MFA 403; a route not listing this scheme 403 (`human principal not accepted on
         this route`); a tenant-bound token on a hub-wide route 403. Audit actor `human:<email> via <azp>`.
         OIDC_ISSUERS unset: every such token is 401.

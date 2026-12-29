@@ -2330,7 +2330,7 @@ export function parseHubChatConfig(env = process.env) {
   };
 }
 
-/** Human roles a group may map to. `operator` is the retired name and is treated as `hub-admin` at verification. Never `admin`. */
+/** Human roles a group may map to. The retired `operator` role name is rejected. Never `admin`. */
 export const OIDC_HUMAN_ROLES = Object.freeze(['hub-admin']);
 const OIDC_BINDING_RE = /^(hub|tenant:[a-z][a-z0-9-]{1,30}[a-z0-9])$/;
 const OIDC_GROUP_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -2353,7 +2353,7 @@ function pairs(name, v) {
  * OIDC_AUDIENCE     required with issuers: comma-separated `aud` values a human token may carry
  *                   (browser token `mcp-axle`, exchanged edge token `control-api`)
  * OIDC_GROUP_ROLES  "<group>=<role>,..." with role hub-admin; default hub-admins=hub-admin (the operators group is retired, 2026-10-08).
- *                   `operator` is accepted so an older chart value still starts, and verification treats it as hub-admin.
+ *                   The retired `operator` role name is rejected (no group maps to admin).
  * OIDC_MFA_REQUIRED default true; when false (IdP-backed SSO-only hubs), empty amr/acr are allowed and the
  *                   claim check is skipped — Google/Microsoft is the second factor, not Keycloak OTP
  * OIDC_MFA_AMR      `amr` values that count as a second factor; default mfa,otp,hwk,swk when MFA is required
