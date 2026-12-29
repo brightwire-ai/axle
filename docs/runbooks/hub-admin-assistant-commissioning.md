@@ -19,11 +19,12 @@ Their verification steps confirm that the Axle MCP read tools answer. That check
 - The MCP tool sweep does not inspect access outside the Axle MCP server: GitHub App permissions, the assistant's `gh`
   token, cluster and cloud CLI identities, or Argo CD.
 
-> **Verification gate vs. supplementary interactive sweep:** Section B is gated by an executable MCP verifier
-> supplied by the deployment (maintained outside this repository) that fails non-zero when any tool for a wanted
-> feature is missing, skipped, `FAIL (not configured)`, or `FAIL`. Inside any signed-in harness session, you can
-> also load [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) (or paste the
-> [appendix self-check prompt](#appendix-self-check-prompt)) as a supplementary interactive sweep; it cannot by
+> **Verification gate vs. supplementary interactive sweep:** Section B is gated fail-closed by an external executable
+> MCP verifier supplied by the deployment (maintained outside this repository) that checks the Step 0 wanted features
+> and exits non-zero whenever any tool for a wanted feature is missing, skipped, `FAIL (not configured)`, or `FAIL`.
+> Without an external verifier and its recorded output and exit status, section B stays `BLOCKED`. Inside any signed-in
+> harness session, you can also load [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) (or paste
+> the [appendix self-check prompt](#appendix-self-check-prompt)) as a supplementary interactive sweep; it cannot by
 > itself pass section B.
 
 ## How to run it
@@ -34,23 +35,27 @@ Their verification steps confirm that the Axle MCP read tools answer. That check
 3. **Run sections A through D in order.** If section A fails, stop: every later check depends on the machine and sign-in.
 4. **Approve section C's writes up front.** The operator approves the reversible writes as a single list in the prompt;
    otherwise the assistant stops to ask before each write.
-5. **Paste the recorded evidence into the record:** the deployment's runtime-isolation verifier output, exit status,
-   and runtime-user negative probe outputs (A1, on dedicated VMs with a separate unattended runtime user), the
-   deployment's executable MCP verifier output, exit status, and summary table (section B), plus any supplementary
-   interactive sweep summary table from [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) or the
+5. **Paste the recorded evidence into the record:** on any VM (including any VM running the unattended poller), the
+   unattended poller service-user check (when enabled), the deployment's external runtime-isolation verifier output and
+   exit status, and the runtime-user negative probe outputs (A1); the deployment's external executable MCP verifier
+   output, exit status, and summary table (section B); plus any supplementary interactive sweep summary table from
+   [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) or the
    [appendix self-check prompt](#appendix-self-check-prompt).
 
 Commissioning is done when:
 
-- section A passes, including A1 on any dedicated VM with a separate unattended runtime user: the deployment's
-  runtime-isolation verifier (maintained outside this repository) exits `0` with zero `FAIL` lines and the recorded
-  negative probes run as the runtime user (`kubectl`, `gh auth status`, and `az account show` / `gcloud auth list`)
-  each show no access or identity (any successful probe, any `FAIL`, non-zero exit, or missing evidence fails A1 and
-  stops commissioning);
-- section B passes via the deployment's executable MCP verifier (maintained outside this repository) exiting `0` with
-  recorded output and zero missing, skipped, `FAIL (not configured)`, or failing tools for every wanted feature in
-  Step 0 (if no such verifier or its recorded evidence is available, section B is `BLOCKED` and commissioning is not
-  done);
+- section A passes, including A1 on any VM (including any VM running the unattended poller): when the unattended poller
+  is enabled, it runs as a separate, unprivileged runtime user (for example `axle-runtime`) — any poller not running as
+  a separate, unprivileged runtime user (for example running as the admin account or any credentialed user) fails A1;
+  the deployment's external runtime-isolation verifier (maintained outside this repository) exits `0` with zero `FAIL`
+  lines; and the recorded negative probes run as the runtime user (`kubectl`, `gh auth status`, and `az account show` /
+  `gcloud auth list`) each show no access or identity (any poller not running as a separate, unprivileged runtime user,
+  any successful probe, any `FAIL`, non-zero exit, or missing verifier or probe evidence fails A1 and stops
+  commissioning);
+- section B passes via the deployment's external executable MCP verifier (maintained outside this repository) exiting
+  `0` with recorded output and zero missing, skipped, `FAIL (not configured)`, or failing tools for every wanted
+  feature in Step 0 (without an external verifier and its recorded evidence, section B stays `BLOCKED` and
+  commissioning is not done);
 - every wanted feature in Step 0 passes (no missing, skipped, `FAIL (not configured)`, or failing tool for a wanted
   feature);
 - section D shows no missing required access and no unreviewed write permissions;
@@ -87,7 +92,7 @@ Stop if any check in this section fails.
 
 | # | Check | How | Pass |
 |---|---|---|---|
-| A1 | Machine / service health and runtime isolation | Workstation: `launchctl print` (macOS) or `systemctl --user status axle-assistant-<slug>.service` (Linux). Dedicated VM with a separate unattended runtime user (for example `axle-runtime`): check `systemctl status axle-assistant.service` (when unattended poller is enabled), run the deployment's runtime-isolation verifier (maintained outside this repository) and record its output and exit status, AND run and record negative probes as the runtime user (`kubectl get pods -A` or `kubectl config current-context`, `gh auth status`, and `az account show` on Azure / `gcloud auth list` on GCP) | Loaded and running. On a dedicated VM with a separate unattended runtime user: the deployment's runtime-isolation verifier exits `0` with zero `FAIL` lines, AND every recorded negative probe run as the runtime user shows no access or identity (`kubectl` fails with no cluster access or credentials; `gh auth status` exits non-zero / reports not logged in; `az account show` exits non-zero / reports no logged-in account; `gcloud auth list` — which can exit `0` when empty — reports zero active or credentialed accounts, for example `No credentialed accounts.`). Any successful probe showing access or identity, any `FAIL` line, non-zero verifier exit, or missing evidence fails A1 and stops commissioning |
+| A1 | Machine / service health and runtime isolation | Workstation: `launchctl print` (macOS) or `systemctl --user status axle-assistant-<slug>.service` (Linux). VM (any VM, including any VM running the unattended poller): when the unattended poller is enabled, check `systemctl status axle-assistant.service` and confirm the service user (`systemctl show -p User --value axle-assistant.service` or running process owner) is a separate, unprivileged runtime user (for example `axle-runtime`); run the deployment's external runtime-isolation verifier (maintained outside this repository) and record its output and exit status; AND run and record negative probes as that runtime user (`kubectl get pods -A` or `kubectl config current-context`, `gh auth status`, and `az account show` on Azure / `gcloud auth list` on GCP) | Loaded and running. On any VM (including any VM running the unattended poller): if the unattended poller is enabled, it runs as a separate, unprivileged runtime user — any poller not running as a separate, unprivileged runtime user (for example running as the admin account or any credentialed user) fails A1; the deployment's external runtime-isolation verifier exits `0` with zero `FAIL` lines; AND every recorded negative probe run as the runtime user shows no access or identity (`kubectl` fails with no cluster access or credentials; `gh auth status` exits non-zero / reports not logged in; `az account show` exits non-zero / reports no logged-in account; `gcloud auth list` — which can exit `0` when empty — reports zero active or credentialed accounts, for example `No credentialed accounts.`). Any poller not running as a separate, unprivileged runtime user, any successful probe showing access or identity, any `FAIL` line, non-zero verifier exit, or missing verifier or probe evidence fails A1 and stops commissioning |
 | A2 | Every harness you will use can run non-interactively | Run one minimal non-interactive prompt in each installed harness (`cursor-agent`, `codex`, `claude`, or `agy`). For unattended single-harness Antigravity configs, confirm both `"allowedToolsFlag": null` and `"autoHarnesses": false` are set (see note below) | Each harness responds with the expected admin identity/role and exits cleanly |
 | A3 | Axle MCP sign-in and identity | Call `operator_identity` | Role `hub-admin`, expected principal and binding (on service-client hubs, the responder service account is not required to match a human `identity.assistant_principal`) |
 | A4 | Sign-in survives token renewal | Wait through one token refresh cycle (or >5 minutes) and call `operator_identity` again. If Codex supplied the token, run `codex-mcp-token-info` | Second call succeeds; Codex token (if used) still carries `aud=mcp-axle` |
@@ -105,29 +110,52 @@ Stop if any check in this section fails.
 
 ## B. Tool sweep (reads)
 
-Section B is a **fail-closed gate** (automated PR review C9 is not an MCP tool check and is verified separately in
-section C):
+Section B is a **fail-closed gate**:
 
-- **Required gate — executable MCP verifier (outside this repository):** run the deployment's executable MCP
-  verifier against the Step 0 wanted features and record its output, summary table, and exit status in the
-  commissioning record. The verifier must exit non-zero whenever any tool for a wanted feature is missing
-  (`FAIL (not listed)`), skipped, `FAIL (not configured)`, or `FAIL`.
-- **Fail-closed rule:** if no such executable MCP verifier or its recorded evidence (output and exit status) is
-  available, section B is **`BLOCKED`** and commissioning is **not done**.
+- **Required gate — external executable MCP verifier (maintained outside this repository):** run the deployment's
+  external executable MCP verifier against the Step 0 wanted features and record its output, wanted-features summary
+  table, and exit status in the commissioning record. The verifier must reject unknown or empty wanted-feature values
+  with a non-zero exit and must exit non-zero whenever any tool for a wanted feature is missing (`FAIL (not listed)`),
+  skipped, `FAIL (not configured)`, or `FAIL`.
+- **Fail-closed rule:** without an external executable MCP verifier and its recorded output and exit status, section B
+  stays **`BLOCKED`** and commissioning is **not done**.
+- **Wanted feature contract (feature-to-tool mapping):**
+  - Supported wanted feature names: `chat`, `cloud-cost`, `docs`, `foundry`, `memory`, `planka`, `pulse`, `render`,
+    `runners`, `seats`.
+  - **Write tools are checked as listed only and never called** by the section B verifier (`hub_conversation` for
+    `seats`; `repos_issue_create` for `docs`). Write-side verification happens in section C.
+  - Feature-to-tool mapping:
+    - `chat`: passes when **either** `hub_chat_list_channels` or `mattermost_list_channels` passes.
+    - `cloud-cost`: `cloud_cost_report`.
+    - `docs`: `docs_read` (read check) and `repos_issue_create` (listed only, never called).
+    - `foundry`: `foundry_models`.
+    - `memory`: `hub_memory_search`.
+    - `planka`: `planka_list_projects`.
+    - `pulse`: `tenants_pulse_render`.
+    - `render`: covers all three render tools — `html_render`, `diagram_render`, and `tenants_pulse_render` (skipping
+      render probes fails if `render` or `pulse` is wanted).
+    - `runners`: `runners_list`.
+    - `seats`: `hub_conversation` (listed only, never called).
+  - Automated PR review (C9) is not an MCP tool check and is verified separately in section C.
 - **Supplementary interactive sweep (cannot by itself pass section B):** inside a signed-in harness session
   (`codex`, `claude-code`, `cursor`, or `antigravity`), you may also load
   [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) or run the
   [appendix self-check prompt](#appendix-self-check-prompt) to inspect tool behavior and gather diagnostic detail.
-  The interactive sweep is supplementary only and cannot substitute for the executable MCP verifier gate.
+  The interactive sweep is supplementary only and cannot substitute for the external executable MCP verifier gate.
 
 Pass criteria:
 
-- The deployment's executable MCP verifier exits `0`, with its output, summary table, and exit status recorded in the
-  commissioning record.
-- Every tool belonging to a **wanted** feature in Step 0 reports `PASS` or `PASS (no data)`.
+- The deployment's external executable MCP verifier exits `0`, with its output, wanted-features summary table, and exit
+  status recorded in the commissioning record (without an external verifier, section B stays `BLOCKED`).
+- Every tool belonging to a **wanted** feature in Step 0 reports `PASS` or `PASS (no data)` (or
+  `PASS (reachable, no data)`), following the feature-to-tool mapping above (`chat` passes on either
+  `hub_chat_list_channels` or `mattermost_list_channels`; `render` covers `html_render`, `diagram_render`, and
+  `tenants_pulse_render`; write tools `hub_conversation` and `repos_issue_create` are checked as listed only and never
+  called).
 - No tool reports a bare `FAIL`.
-- Any missing (`FAIL (not listed)`), skipped, `FAIL (not configured)`, or failing tool for a wanted feature counts as
-  a failure and must cause the verifier to exit non-zero.
+- Any missing (`FAIL (not listed)`), skipped (including skipped render probes when `render` or `pulse` is wanted),
+  `FAIL (not configured)`, or failing tool for a wanted feature counts as a failure and must cause the verifier to exit
+  non-zero.
 - The recorded verifier output names the client/token source (`codex`, `claude-code`, `cursor`, or `antigravity`) and
   prints no tokens.
 

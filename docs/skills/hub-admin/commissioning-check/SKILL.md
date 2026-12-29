@@ -5,7 +5,7 @@ description: "Run the Axle MCP commissioning check for a hub-admin assistant thr
 
 # Commissioning check
 
-Run a repeatable Axle MCP commissioning check through the assistant's own MCP session, so the same check works in any signed-in harness (Claude Code, Cursor Agent, Codex, Antigravity, or another MCP client). This interactive sweep is supplementary and cannot by itself pass section B of [hub-admin-assistant-commissioning](../../../runbooks/hub-admin-assistant-commissioning.md), which is gated fail-closed by the deployment's executable MCP verifier (maintained outside this repository). Load this skill at run time with `docs_read`, repo `platform`, path `docs/skills/hub-admin/commissioning-check/SKILL.md`.
+Run a repeatable Axle MCP commissioning check through the assistant's own MCP session, so the same check works in any signed-in harness (Claude Code, Cursor Agent, Codex, Antigravity, or another MCP client). This interactive sweep is supplementary and cannot by itself pass section B of [hub-admin-assistant-commissioning](../../../runbooks/hub-admin-assistant-commissioning.md), which is gated fail-closed by the deployment's external executable MCP verifier (maintained outside this repository) — without an external verifier, section B stays `BLOCKED`. On any VM (including any VM running the unattended poller), section A1 also applies before section B: any enabled unattended poller must run as a separate, unprivileged runtime user (not the admin account or any credentialed user), the deployment's external runtime-isolation verifier must exit `0` with zero `FAIL` lines, and negative probes as that runtime user must show no access or identity. Load this skill at run time with `docs_read`, repo `platform`, path `docs/skills/hub-admin/commissioning-check/SKILL.md`.
 
 Companion docs:
 
@@ -63,7 +63,10 @@ Before calling tools, confirm two inputs with the operator:
    - Hub Pulse
    - For a **wanted** feature, `FAIL (not configured)`, `FAIL (not listed)`, or a skipped wanted tool is a commissioning **failure**.
    - For an **unwanted** feature, `FAIL (not configured)` or `FAIL (not listed)` is expected — note it as unwanted rather than widening configuration.
-2. **Client and credential source (and section B verifier gate).** Confirm which MCP client session is executing this check (for example `codex`, `claude-code`, `cursor`, or `antigravity`) and record the client name in the report header. Never inspect or print the stored token value. Keep section B fail-closed: this interactive sweep is supplementary only and cannot by itself pass section B, which requires the deployment's executable MCP verifier (maintained outside this repository) to exit `0` with recorded output and zero missing, skipped, `FAIL (not configured)`, or `FAIL` tools for any wanted feature. If that verifier or its recorded evidence is unavailable, mark section B `BLOCKED` and do not mark commissioning done.
+2. **Client, A1 VM isolation prerequisite, and section B verifier gate.**
+   - Confirm which MCP client session is executing this check (for example `codex`, `claude-code`, `cursor`, or `antigravity`) and record the client name in the report header. Never inspect or print the stored token value.
+   - **A1 prerequisite on any VM (including any VM running the unattended poller):** before treating commissioning as progressing past section A, verify A1 from [hub-admin-assistant-commissioning](../../../runbooks/hub-admin-assistant-commissioning.md). Any enabled unattended poller must run as a separate, unprivileged runtime user (for example `axle-runtime`) — a poller not running as a separate, unprivileged runtime user (for example running as the admin account or any credentialed user) **fails A1**. The deployment's external runtime-isolation verifier (maintained outside this repository) must exit `0` with zero `FAIL` lines, and recorded negative probes run as that runtime user (`kubectl`, `gh auth status`, and `az account show` / `gcloud auth list`) must each show no access or identity; any failure or missing evidence fails A1 and stops commissioning.
+   - **Section B fail-closed verifier gate:** this interactive sweep is supplementary only and cannot by itself pass section B. Section B requires the deployment's external executable MCP verifier (maintained outside this repository) to exit `0` with recorded output and zero missing, skipped, `FAIL (not configured)`, or `FAIL` tools for every wanted feature (`chat`, `cloud-cost`, `docs`, `foundry`, `memory`, `planka`, `pulse`, `render`, `runners`, `seats`). In the verifier contract, `chat` passes when either `hub_chat_list_channels` or `mattermost_list_channels` passes; `render` covers all three tools (`html_render`, `diagram_render`, `tenants_pulse_render`); write tools (`hub_conversation` for `seats`; `repos_issue_create` for `docs`) are checked as listed only and never called; and automated PR review (C9) is checked separately in section C. Without an external verifier and its recorded evidence, section B stays `BLOCKED` and commissioning is not done.
 
 Also record `<deployment>`, `<date>`, `<spoke-slug>`, `<fleet-repo>`, and the expected `<seat-ids>` for the report header.
 
@@ -108,7 +111,7 @@ Call each tool once with the smallest arguments that work. Skip render calls if 
 | `tenants_pods` | `{"params": {"slug": "<spoke-slug>"}}` | Spoke pods readable |
 | `diagnostics_argocd` | `{}` | Argo CD apps readable |
 | `planka_list_projects` | `{}` | Planka projects reachable |
-| `hub_chat_list_channels` | `{}` | Hub chat channels reachable |
+| `hub_chat_list_channels` (or `mattermost_list_channels`) | `{}` | Hub chat channels reachable (`chat` passes when either passes) |
 | `hub_memory_search` | `{"query": "hub", "limit": 1}` | Hub memory over HTTP |
 | `docs_read` | `{"query": {"repo": "<platform-repo>", "path": "docs/skills/hub-admin/premium-model-use/SKILL.md"}}` | Platform docs served to this hub |
 | `repos_list` | `{}` | Allowlisted repos visible |
@@ -154,5 +157,6 @@ Then:
 
 - Call out any **wanted** feature whose row is `FAIL (not configured)`, `FAIL (not listed)`, `SKIPPED`, or `FAIL`.
 - List any optional reversible writes from above that still need single-batch operator approval.
-- Confirm that the deployment's executable MCP verifier (maintained outside this repository) exited `0` with recorded output for section B; if no verifier or evidence is available, mark section B `BLOCKED` (this interactive sweep is supplementary and cannot by itself pass section B).
-- Paste the table alongside the executable verifier output into the deployment's commissioning record issue, linking an issue or fleet pull request for every remaining failure.
+- On any VM (including any VM running the unattended poller), confirm A1 passed with recorded evidence: any enabled unattended poller runs as a separate, unprivileged runtime user (a poller running as the admin account or any credentialed user fails A1), the external runtime-isolation verifier exited `0` with zero `FAIL` lines, and negative probes as that runtime user showed no access or identity.
+- Confirm that the deployment's external executable MCP verifier (maintained outside this repository) exited `0` with recorded output for section B; without an external verifier and its recorded evidence, section B stays `BLOCKED` (this interactive sweep is supplementary and cannot by itself pass section B).
+- Paste the table alongside the A1 evidence (on any VM) and the external executable MCP verifier output into the deployment's commissioning record issue, linking an issue or fleet pull request for every remaining failure.
