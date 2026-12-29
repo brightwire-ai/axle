@@ -2125,6 +2125,9 @@ paths:
                   lastAdoptPrNumber: { type: integer, nullable: true }
                   lastAdoptPrUrl: { type: string, nullable: true }
                   lastError: { type: string }
+                  dispatchPermitVersion: { type: string }
+                  dispatchPermittedAtSave: { type: boolean }
+                  needsReconfirm: { type: boolean }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { description: release auto-update settings not configured }

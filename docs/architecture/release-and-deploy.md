@@ -225,7 +225,7 @@ Hub Pulse shows the adoption warning only when no fleet repository or GitHub App
 
 ### Upgrade impact
 
-A hub that saved `tagged` or `main` while sweeps were idle, because `adopt-release.yml` was missing from `workflowAllowlist`, will start dispatching after this change if the fleet repository and GitHub App are configured and the implicit permit is left on. Sweeps remain off for hubs that never saved a policy, and for hubs whose saved mode is `off`. To keep a previously saved policy idle, set the mode back to `off` before upgrading, or set `controlApi.repos.releaseAdoptImplicit: false`.
+A hub that saved `tagged` or `main` before this dispatch consent existed, or while adopt-release dispatch was not permitted, stays idle after upgrade. Sweeps skip those policies until a hub admin re-saves or re-confirms them. Re-confirm uses the same MFA session, one-time confirmation, and audit event as any other auto-update change. Hub Pulse shows a notice and a **Re-confirm Auto-update** control for those policies. Sweeps remain off for hubs that never saved a policy, and for hubs whose saved mode is `off`. A later save records `dispatchPermitVersion` and whether dispatch was permitted at save time.
 
 ## What does not roll a pod
 

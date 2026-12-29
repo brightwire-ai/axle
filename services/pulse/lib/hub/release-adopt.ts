@@ -31,6 +31,9 @@ export interface ReleaseAutoUpdatePolicy {
   lastAdoptPrNumber: number | null;
   lastAdoptPrUrl: string | null;
   lastError: string;
+  dispatchPermitVersion: string;
+  dispatchPermittedAtSave: boolean;
+  needsReconfirm: boolean;
 }
 
 export interface AutoUpdatePreview {
@@ -456,6 +459,13 @@ export function normalizeAutoUpdatePolicy(raw: unknown): ReleaseAutoUpdatePolicy
         : null,
     lastAdoptPrUrl: str(r.lastAdoptPrUrl),
     lastError: str(r.lastError) ?? '',
+    dispatchPermitVersion: str(r.dispatchPermitVersion) ?? '',
+    dispatchPermittedAtSave: r.dispatchPermittedAtSave === true,
+    needsReconfirm:
+      mode !== 'off' &&
+      (r.needsReconfirm === true ||
+        (str(r.dispatchPermitVersion) ?? '') !== '1' ||
+        r.dispatchPermittedAtSave !== true),
   };
 }
 

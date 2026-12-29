@@ -915,7 +915,7 @@ test('auto-update save and sweep work with workflowAllowlist [] when fleet and G
   assert.equal(dispatches[0].ref, 'main');
 });
 
-test('a previously saved idle auto-update policy starts sweeping after the implicit adopt-release permit', async () => {
+test('a previously saved idle auto-update policy stays idle until a hub admin re-confirms it', async () => {
   const dispatches = [];
   const h = makeHarness({
     workflowAllowlist: [],
@@ -929,11 +929,43 @@ test('a previously saved idle auto-update policy starts sweeping after the impli
       },
     ],
   });
-  await h.releaseAutoUpdate.set({
+  h.pool.tables.release_auto_update_settings = [
+    {
+      hub_slug: 'hub',
+      mode: 'tagged',
+      auto_merge: false,
+      updated_by: 'human:admin@example.test',
+      updated_at: '2026-12-01T00:00:00Z',
+      last_check_outcome: '',
+      last_error: '',
+    },
+  ];
+
+  const before = await h.call(HUB_ADMIN, 'GET', '/api/hub/releases/auto-update');
+  assert.equal(before.status, 200);
+  assert.equal(before.body.mode, 'tagged');
+  assert.equal(before.body.needsReconfirm, true);
+
+  const idle = await h.releaseAutoUpdate.sweep();
+  assert.equal(idle.skipped, 'needs-reconfirm');
+  assert.equal(dispatches.length, 0);
+
+  const preview = await h.call(HUB_ADMIN, 'POST', '/api/confirmations', {
+    action: 'release.auto-update.set',
     mode: 'tagged',
     autoMerge: false,
-    actor: 'human:admin@example.test',
   });
+  assert.equal(preview.status, 200);
+  await h.call(HUB_ADMIN, 'POST', `/api/confirmations/${preview.body.id}/accept`);
+  const saved = await h.call(HUB_ADMIN, 'POST', '/api/hub/releases/auto-update', {
+    mode: 'tagged',
+    autoMerge: false,
+    confirmationId: preview.body.id,
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.needsReconfirm, false);
+  assert.equal(saved.body.dispatchPermitVersion, '1');
+
   const swept = await h.releaseAutoUpdate.sweep();
   assert.equal(swept.action, 'dispatched');
   assert.equal(dispatches.length, 1);
@@ -959,7 +991,10 @@ test('explicitly disabling the implicit adopt-release permit keeps sweeps idle e
     autoMerge: false,
     actor: 'human:admin@example.test',
   });
+  const saved = await h.releaseAutoUpdate.get();
+  assert.equal(saved.needsReconfirm, true);
+  assert.equal(saved.dispatchPermittedAtSave, false);
   const swept = await h.releaseAutoUpdate.sweep();
-  assert.equal(swept.skipped, 'workflow-not-configured');
+  assert.equal(swept.skipped, 'needs-reconfirm');
   assert.equal(dispatches.length, 0);
 });

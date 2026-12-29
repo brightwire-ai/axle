@@ -697,6 +697,10 @@ CREATE TABLE IF NOT EXISTS release_auto_update_settings (
   last_adopt_pr_url       text,
   last_error              text NOT NULL DEFAULT ''
 );
+-- Fail-safe upgrade: a policy saved before dispatch consent existed, or while
+-- adopt-release dispatch was not permitted, stays idle until a hub admin re-saves.
+ALTER TABLE release_auto_update_settings ADD COLUMN IF NOT EXISTS dispatch_permit_version text NOT NULL DEFAULT '';
+ALTER TABLE release_auto_update_settings ADD COLUMN IF NOT EXISTS dispatch_permitted_at_save boolean NOT NULL DEFAULT false;
 
 -- Hub-admin MCP conversations (HC1–HC3). One row per assignment. The Mattermost
 -- credential is a separate row and is never copied onto this one.

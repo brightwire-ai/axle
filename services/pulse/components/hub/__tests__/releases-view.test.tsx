@@ -152,6 +152,9 @@ function baseModel(): HubReleasesModel {
         lastAdoptPrNumber: null,
         lastAdoptPrUrl: null,
         lastError: '',
+        dispatchPermitVersion: '',
+        dispatchPermittedAtSave: false,
+        needsReconfirm: false,
       },
     },
   };
@@ -209,6 +212,36 @@ describe('ReleasesView', () => {
     expect(html).not.toContain('Adopt v1.4.0');
   });
 
+  it('asks a hub admin to re-confirm a saved auto-update policy that predates dispatch consent', () => {
+    const m = baseModel();
+    m.autoUpdate = {
+      ok: true,
+      data: {
+        mode: 'tagged',
+        autoMerge: false,
+        deploymentTier: 'production',
+        allowedModes: ['off', 'tagged'],
+        configured: true,
+        updatedBy: 'human:admin@example.test',
+        updatedAt: '2026-12-01T00:00:00Z',
+        lastCheckedAt: null,
+        lastCheckOutcome: '',
+        lastAdoptedVersion: null,
+        lastAdoptedAt: null,
+        lastAdoptRunUrl: null,
+        lastAdoptPrNumber: null,
+        lastAdoptPrUrl: null,
+        lastError: '',
+        needsReconfirm: true,
+        dispatchPermitVersion: '',
+        dispatchPermittedAtSave: false,
+      },
+    };
+    const html = renderToStaticMarkup(<ReleasesView model={m} />);
+    expect(html).toContain('Re-confirm Auto-update');
+    expect(html).toContain('stay idle until a hub admin');
+  });
+
   it('shows active auto-update status, pause button, last adoption metadata, and blocked PR warning', () => {
     const m = baseModel();
     m.autoUpdate = {
@@ -229,6 +262,9 @@ describe('ReleasesView', () => {
         lastAdoptPrNumber: 15,
         lastAdoptPrUrl: 'https://github.com/example-org/example-fleet/pull/15',
         lastError: 'core class requires owner approval',
+        dispatchPermitVersion: '1',
+        dispatchPermittedAtSave: true,
+        needsReconfirm: false,
       },
     };
     const html = renderToStaticMarkup(<ReleasesView model={m} />);
