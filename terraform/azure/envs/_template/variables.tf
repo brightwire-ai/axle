@@ -488,7 +488,7 @@ variable "api_server_authorized_ip_ranges" {
 }
 
 variable "operator_ip_ranges" {
-  description = "Public IPv4 addresses or CIDRs (/30 or larger, or /32) of the machines that run Terraform and operate the install; allowed through the Key Vault, Storage, ACR and Foundry firewalls."
+  description = "Public IPv4 addresses or CIDRs (/30 or larger, or /32) of the machines that run Terraform and operate the install; allowed through the Key Vault, Storage, ACR and Foundry firewalls unless a per-service list below is set."
   type        = list(string)
   default     = []
 
@@ -497,6 +497,58 @@ variable "operator_ip_ranges" {
       can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}(/(3[02]|[12]?[0-9]))?$", c)) && can(cidrhost(strcontains(c, "/") ? c : "${c}/32", 0))
     ])
     error_message = "operator_ip_ranges entries must be IPv4 addresses or CIDRs (no /31)."
+  }
+}
+
+variable "key_vault_ip_ranges" {
+  description = "Optional Key Vault firewall allowlist. null (the default) uses operator_ip_ranges, so an existing configuration plans no firewall change. Set this list to grant vault access without changing the registry or Foundry firewalls. When adopting, copy the live vault IP rules into this list so Terraform keeps those rules."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition = var.key_vault_ip_ranges == null || alltrue([for c in var.key_vault_ip_ranges :
+      can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}(/(3[02]|[12]?[0-9]))?$", c)) && can(cidrhost(strcontains(c, "/") ? c : "${c}/32", 0))
+    ])
+    error_message = "key_vault_ip_ranges entries must be IPv4 addresses or CIDRs (no /31)."
+  }
+}
+
+variable "storage_ip_ranges" {
+  description = "Optional storage-account firewall allowlist. null (the default) uses operator_ip_ranges. Set this list to grant storage access without changing the registry or Foundry firewalls. When adopting, copy the live storage IP rules into this list so Terraform keeps those rules."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition = var.storage_ip_ranges == null || alltrue([for c in var.storage_ip_ranges :
+      can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}(/(3[02]|[12]?[0-9]))?$", c)) && can(cidrhost(strcontains(c, "/") ? c : "${c}/32", 0))
+    ])
+    error_message = "storage_ip_ranges entries must be IPv4 addresses or CIDRs (no /31)."
+  }
+}
+
+variable "registry_ip_ranges" {
+  description = "Optional Azure Container Registry firewall allowlist (Premium). null (the default) uses operator_ip_ranges. When adopting, copy the live registry IP rules into this list so Terraform keeps those rules."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition = var.registry_ip_ranges == null || alltrue([for c in var.registry_ip_ranges :
+      can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}(/(3[02]|[12]?[0-9]))?$", c)) && can(cidrhost(strcontains(c, "/") ? c : "${c}/32", 0))
+    ])
+    error_message = "registry_ip_ranges entries must be IPv4 addresses or CIDRs (no /31)."
+  }
+}
+
+variable "foundry_ip_ranges" {
+  description = "Optional Foundry firewall allowlist. null (the default) uses operator_ip_ranges. When adopting, copy the live Foundry IP rules into this list so Terraform keeps those rules."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition = var.foundry_ip_ranges == null || alltrue([for c in var.foundry_ip_ranges :
+      can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}(/(3[02]|[12]?[0-9]))?$", c)) && can(cidrhost(strcontains(c, "/") ? c : "${c}/32", 0))
+    ])
+    error_message = "foundry_ip_ranges entries must be IPv4 addresses or CIDRs (no /31)."
   }
 }
 

@@ -2101,6 +2101,54 @@ run "cost_profile_small_on_small" {
   }
 }
 
+run "default_operator_ip_ranges_feed_every_paas_firewall" {
+  command = plan
+
+  assert {
+    condition = (
+      join(",", local.key_vault_ip_ranges) == "203.0.113.10" &&
+      join(",", local.storage_ip_ranges) == "203.0.113.10" &&
+      join(",", local.storage_ip_rules) == "203.0.113.10" &&
+      join(",", local.registry_ip_ranges) == "203.0.113.10" &&
+      join(",", local.foundry_ip_ranges) == "203.0.113.10"
+    )
+    error_message = "Unset per-service lists keep operator_ip_ranges on Key Vault, storage, registry and Foundry."
+  }
+}
+
+run "split_allowlists_leave_registry_and_foundry_unchanged" {
+  command = plan
+
+  variables {
+    operator_ip_ranges  = ["203.0.113.10"]
+    key_vault_ip_ranges = ["203.0.113.10", "203.0.113.20"]
+    storage_ip_ranges   = ["203.0.113.10", "203.0.113.20/32"]
+    registry_ip_ranges  = ["203.0.113.10"]
+    foundry_ip_ranges   = ["203.0.113.10"]
+  }
+
+  assert {
+    condition = (
+      join(",", local.key_vault_ip_ranges) == "203.0.113.10,203.0.113.20" &&
+      join(",", local.storage_ip_ranges) == "203.0.113.10,203.0.113.20/32" &&
+      join(",", local.storage_ip_rules) == "203.0.113.10,203.0.113.20" &&
+      join(",", local.registry_ip_ranges) == "203.0.113.10" &&
+      join(",", local.foundry_ip_ranges) == "203.0.113.10"
+    )
+    error_message = "Split allowlists add the operator address on Key Vault and storage only; registry and Foundry keep the original list."
+  }
+}
+
+run "key_vault_ip_ranges_are_validated" {
+  command = plan
+
+  variables {
+    key_vault_ip_ranges = ["203.0.113.10/31"]
+  }
+
+  expect_failures = [var.key_vault_ip_ranges]
+}
+
 run "cost_profile_small_on_ci_ephemeral_is_rejected" {
   command = plan
 

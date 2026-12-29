@@ -241,6 +241,29 @@ hibernation is off. The trigger URL is not an output.
   databases of `tenant_module_names` with their role passwords in the tenant vault appear (plan unit A16d); the
   fleet install's tenants step (`tools/install/tenants.sh`) then creates the roles and mints the tenant's other
   secrets. The tenant databases carry `prevent_destroy`: removing a tenant takes them out of state first.
+## Adopting an existing hub
+
+`operator_ip_ranges` still feeds the Key Vault, storage, registry and Foundry firewalls when the
+per-service lists are unset, so an existing `terraform.tfvars` plans no firewall change.
+
+To grant an operator address access to Key Vault and storage without changing the registry or
+Foundry firewalls, set `key_vault_ip_ranges` and `storage_ip_ranges` to the live lists plus that
+address, and set `registry_ip_ranges` and `foundry_ip_ranges` to the live lists already on those
+services. Copy every live IP rule into the matching list. Terraform writes the list it is given;
+it does not merge live rules that are missing from configuration. Keep the real addresses in the
+git-ignored operator `terraform.tfvars`. Do not commit them.
+
+If a plan proposes creating `module.identities.azurerm_role_assignment.control_api_docs["<slug>"]`
+and that Storage Blob Data Reader assignment already exists for the same principal, scope and
+role, import it. Do not apply a create. Look up the assignment id in the operator workspace, then:
+
+```sh
+terraform import 'module.identities.azurerm_role_assignment.control_api_docs["example-tenant"]' \
+  '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ax1-data/providers/Microsoft.Storage/storageAccounts/stax1example/blobServices/default/containers/example-tenant-docs/providers/Microsoft.Authorization/roleAssignments/00000000-0000-0000-0000-000000000000'
+```
+
+The next plan must show that assignment as imported, with no create, update or delete.
+
 - Tests: `make -C terraform test-azure` plans both profiles against mocked providers (no credentials).
 - Teardown: vault names stay reserved for 90 days (purge protection), the audit containers keep blobs
   until their retention expires, and the state account lock must be removed by hand.

@@ -7,6 +7,12 @@ and every data-plane role assignment.
 | Identity (`id-<prefix>-...`) | KSA | Grants |
 |---|---|---|
 | `control-api` | `platform/control-api` | Key Vault Secrets Officer on the platform vault and every tenant vault; Storage Blob Data Contributor on each tenant audit container and the hub audit container; Storage Blob Data Reader on each `<slug>-docs` container (site review). Opt-in, default off: Cost Management Reader (`control_api_cost_reader_enabled`) and the custom role `axle-<prefix>-cloud-power-reader` (`control_api_power_reader_enabled`, list and power-state read only) |
+
+If a plan proposes creating `azurerm_role_assignment.control_api_docs["<slug>"]` and Azure already
+has that Storage Blob Data Reader assignment for the same principal, container scope and role,
+import the existing assignment into the operator workspace. Do not apply a create. The import id
+is the container resource id plus `/providers/Microsoft.Authorization/roleAssignments/<assignment-id>`.
+See `envs/_template/README.md` "Adopting an existing hub".
 | `llm-proxy` | `platform/llm-proxy` | Secrets User on the platform vault; Foundry role in `modules/foundry` |
 | `governed-gateway` | `platform/governed-gateway` | Secrets User on the platform vault |
 | `mcp-<name>` | `platform/mcp-<name>` | Secrets User on the platform vault and on the vault of each tenant in `mcp_server_tenants[<name>]` (its per-tenant SecretStores) |
