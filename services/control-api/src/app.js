@@ -2914,13 +2914,16 @@ export function buildRouter(svc) {
     'POST',
     '/api/tenants/:slug/hub-issue',
     async ({ principal, params, body, query, req }) => {
-      const session = filingSessionForPersona(
-        req?.headers?.['x-axle-session'],
-        principal.persona || '',
-      );
+      const admitted = String(principal.admittedAgent || '').trim();
+      const claimed = String(principal.persona || '').trim();
+      if (admitted && claimed && admitted !== claimed) {
+        throw new HttpError(403, 'x-axle-persona must match the gateway filing persona');
+      }
+      const filingPersona = admitted || claimed;
+      const session = filingSessionForPersona(req?.headers?.['x-axle-session'], filingPersona);
       const out = await spokeIssueReady().file({
         slug: params.slug,
-        persona: principal.persona || null,
+        persona: filingPersona || null,
         title: body?.title,
         body: body?.body,
         repo: body?.repo || query.get('repo'),
@@ -2931,7 +2934,7 @@ export function buildRouter(svc) {
         await issueWatcher.safeRecordFiled({
           repo: out.repo,
           number: out.number,
-          principal,
+          principal: { ...principal, persona: filingPersona },
           requestId: out.requestId || '',
           gatewaySlug: params.slug,
           session,
@@ -6405,30 +6408,10 @@ export function buildRouter(svc) {
       caller: body?.caller,
       actor: actorOf(principal),
       edge: principal.caller,
-      persona: body?.persona,
-      gatewaySlug: body?.gatewaySlug,
-      session: body?.session,
     });
-    // Record on the hub that receives GitHub webhooks. The customer edge already
-    // stores its own watch, but the platform App delivers comments here. Routing
-    // the wake back to the edge would need a hub-to-edge channel this deployment
-    // does not have; the existing platform-repos channel is edge-to-hub only.
-    if (issueWatcher) {
-      const persona = String(issue.persona || body?.persona || '');
-      const gatewaySlug = String(issue.gatewaySlug || body?.gatewaySlug || '');
-      await issueWatcher.safeRecordFiled({
-        repo: issue.repo,
-        number: issue.number,
-        principal: {
-          kind: gatewaySlug && gatewaySlug !== hubSlug ? 'tenant' : 'hub-agent',
-          persona,
-          slug: gatewaySlug,
-        },
-        labels: issue.labels || [],
-        gatewaySlug,
-        session: issue.session || body?.session || '',
-      });
-    }
+    // The customer edge records the filing watch from its authenticated principal.
+    // This hub ignores body gateway, persona, and session so a caller cannot aim
+    // a wake at the hub or another tenant, or bind another persona's session.
     return { status: 201, body: issue };
   });
   r.add('GET', '/api/platform-repos/tree', async ({ principal, query }) => {
@@ -6973,6 +6956,7 @@ export function buildRouter(svc) {
       req?.headers?.['x-axle-session'],
       principal.persona || '',
     );
+    const filingGateway = principal.slug || hubSlug;
     const issue = await reposReady().createIssue({
       repo: params.repo,
       title: body?.title,
@@ -6983,7 +6967,6 @@ export function buildRouter(svc) {
       actor: actorOf(principal),
       principal,
       session,
-      gatewaySlug: principal.slug || hubSlug,
     });
     if (!reposReady().linksSupportRequest) {
       if (issueWatcher) {
@@ -6993,7 +6976,7 @@ export function buildRouter(svc) {
           principal,
           requestId: body?.requestId || '',
           labels: issue.labels || [],
-          gatewaySlug: principal.slug || hubSlug,
+          gatewaySlug: filingGateway,
           session,
         });
       }
@@ -7041,7 +7024,7 @@ export function buildRouter(svc) {
         principal,
         requestId: request.id,
         labels: issue.labels || [],
-        gatewaySlug: principal.slug || hubSlug,
+        gatewaySlug: filingGateway,
         session,
       });
     }

@@ -16,11 +16,12 @@
 //   - spoke / discovered -> bounded run-turn directive for the filing persona when
 //     the watch recorded one, otherwise hubSeats.triage
 //
-// A customer edge that delegates the GitHub write still records its own watch, but
-// the platform App delivers comments to the hub. The hub therefore records the
-// filer row for delegated filings. The existing platform-repos channel is
-// edge-to-hub only, so the wake is dispatched to the filing gateway slug from
-// this hub rather than pushed back over a reverse channel.
+// A customer edge that delegates the GitHub write records its own watch from the
+// authenticated filing principal. The platform hub receives GitHub webhooks, but
+// customer edges poll through PLATFORM_REPOS_URL, so the edge wakes the stored
+// filing binding locally. The hub does not take gateway, persona, or session
+// from the delegated request body, and it does not dispatch a directive to a
+// remote customer-edge slug.
 //
 // Wake prompts carry metadata only (repo, number, state, reason, comment id, added
 // collaboration labels, request id). Raw GitHub issue or comment text is never copied
@@ -399,11 +400,11 @@ export function buildIssueWatchWake(
   { triagePersona = HUB_SEAT_DEFAULTS.triage } = {},
 ) {
   if (!watch?.repo || !Number.isFinite(Number(watch?.issueNumber))) return null;
+  const personaOk = isHubSeat(watch.creatorPersona);
   const preferred =
-    watch.creatorPersona &&
-    (watch.creatorKind === 'hub-agent' || watch.creatorKind === 'spoke' || watch.gatewaySlug)
+    watch.creatorKind === 'spoke' && watch.gatewaySlug && personaOk
       ? watch.creatorPersona
-      : watch.creatorKind === 'hub-agent' && isHubSeat(watch.creatorPersona)
+      : watch.creatorKind === 'hub-agent' && personaOk
         ? watch.creatorPersona
         : isHubSeat(triagePersona)
           ? triagePersona
@@ -810,6 +811,7 @@ export class IssueWatcher {
     tokens = null,
     hubSlug = 'hub',
     hubSeats = {},
+    spokeTenantExists = null,
     config = {},
     now = () => Date.now(),
   } = {}) {
@@ -821,6 +823,7 @@ export class IssueWatcher {
     this.tokens = tokens;
     this.hubSlug = hubSlug || 'hub';
     this.hubSeats = hubSeatsWithDefaults(hubSeats);
+    this.spokeTenantExists = spokeTenantExists;
     this.now = now;
     this.cfg = {
       enabled: config.enabled !== false,
@@ -1368,7 +1371,16 @@ export class IssueWatcher {
       const triagePersona = await this.resolveTriageSeat();
       const built = buildIssueWatchWake(watch, decision, { triagePersona });
       if (!built) return { woke: false, reason: 'params' };
-      const targetSlug = String(watch.gatewaySlug || this.hubSlug);
+      const requested = String(watch.gatewaySlug || '');
+      let targetSlug = this.hubSlug;
+      if (requested && requested !== this.hubSlug) {
+        const local =
+          typeof this.spokeTenantExists === 'function'
+            ? Boolean(await this.spokeTenantExists(requested))
+            : false;
+        if (!local) return { woke: false, reason: 'remote-gateway' };
+        targetSlug = requested;
+      }
       if (typeof this.directives.listByTicket === 'function') {
         const prior = await this.directives.listByTicket(targetSlug, built.ticket);
         if ((prior || []).some((row) => row.status === 'queued' || row.status === 'dispatched')) {

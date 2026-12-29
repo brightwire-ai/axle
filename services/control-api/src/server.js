@@ -1541,6 +1541,7 @@ async function main() {
     tokens,
     hubSlug: cfg.hub.tenantSlug,
     hubSeats: cfg.hubSeats,
+    spokeTenantExists: async (slug) => Boolean(await tenants.get(slug)),
     config: {
       ...cfg.issueWatch,
       prWakesEnabled: cfg.githubWebhook.prWakesEnabled,

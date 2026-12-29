@@ -450,11 +450,20 @@ export class ControlApiProxy {
       .trim()
       .toLowerCase();
     if (AGENT_RE.test(agent)) headers['x-axle-agent'] = agent;
-    // Hub-issue filings carry the filing session so a later webhook wake can resume it.
-    // The Control API accepts the header only when it belongs to the filing persona.
-    if (resource === 'hub-issue' && method === 'POST') {
+    // Hub-issue filings carry the filing session so a later wake can resume it.
+    // Forward it only when it belongs to the gateway-stamped filing persona.
+    if (
+      resource === 'hub-issue' &&
+      method === 'POST' &&
+      path === `/api/tenants/${this.slug}/hub-issue`
+    ) {
       const session = String(req.headers['x-axle-session'] || '').trim();
-      if (/^agent:[a-z0-9][a-z0-9-]{0,40}(?::[A-Za-z0-9._@+-]{1,120}){1,8}$/.test(session)) {
+      if (
+        AGENT_RE.test(agent) &&
+        session.length <= 200 &&
+        session.startsWith(`agent:${agent}:`) &&
+        /^agent:[a-z0-9][a-z0-9-]{0,40}(?::[A-Za-z0-9._@+-]{1,120}){1,8}$/.test(session)
+      ) {
         headers['x-axle-session'] = session;
       }
     }

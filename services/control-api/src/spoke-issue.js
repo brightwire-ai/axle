@@ -122,7 +122,6 @@ export class SpokeIssueFiling {
         audit: { audit: `spoke ${slug}`, for: slug },
         spoke: { slug, persona: who },
         session,
-        gatewaySlug: slug,
       });
       // The link the hub triages: a support request whose payload names the issue. The summary is
       // redacted here; requests.create audits the payload it is given.

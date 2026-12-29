@@ -540,7 +540,9 @@ test('hub callers: from:<caller>, rate cap, redaction, customer-edge support lin
   );
   assert.deepEqual(customer.platformHub.calls.at(-1).labels, ['from:acme']);
   assert.equal(customer.platformHub.calls.at(-1).title.includes('ghp_'), false);
-  assert.equal(customer.platformHub.calls.at(-1).gatewaySlug, 'acme');
+  assert.equal(customer.platformHub.calls.at(-1).gatewaySlug, undefined);
+  assert.equal(customer.platformHub.calls.at(-1).persona, undefined);
+  assert.equal(customer.platformHub.calls.at(-1).session, undefined);
 
   // Rate cap is per caller and refuses before GitHub is asked.
   const capped = build({ dailyCap: 2 });

@@ -463,6 +463,7 @@ test("hub-issue POST files one platform issue and GET reads this spoke's filings
       method: 'POST',
       headers: {
         'x-axle-persona': 'main',
+        'x-axle-agent': 'main',
         'x-axle-session': 'agent:main:chat:filing-1',
       },
     }),
@@ -473,13 +474,27 @@ test("hub-issue POST files one platform issue and GET reads this spoke's filings
   assert.equal(calls[0].url, 'http://control-api:8080/api/tenants/canary/hub-issue');
   assert.equal(calls[0].method, 'POST');
   assert.equal(calls[0].headers['x-axle-session'], 'agent:main:chat:filing-1');
+  const spoofed = await p.handle(
+    fakeReq({
+      method: 'POST',
+      headers: {
+        'x-axle-persona': 'reviewer',
+        'x-axle-agent': 'main',
+        'x-axle-session': 'agent:reviewer:chat:other-1',
+      },
+    }),
+    url,
+    async () => JSON.stringify({ title: 'Runner briefs stall', body: 'What happened.' }),
+  );
+  assert.equal(spoofed.status, 201);
+  assert.equal(calls[1].headers['x-axle-session'], undefined);
   assert.deepEqual(JSON.parse(calls[0].body), {
     title: 'Runner briefs stall',
     body: 'What happened.',
   });
   const get = await p.handle(fakeReq(), url, async () => '');
   assert.equal(get.status, 201);
-  assert.equal(calls[1].method, 'GET');
+  assert.equal(calls[2].method, 'GET');
   const other = await p.handle(
     fakeReq(),
     new URL('http://localhost/control-api/api/tenants/other/hub-issue'),

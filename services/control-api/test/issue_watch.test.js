@@ -306,6 +306,7 @@ test('IssueWatcher routes wakes by creator kind, enforces coalesce/daily-cap/mut
     audit,
     hubSlug: 'hub',
     hubSeats: { triage: 'sonya-support' },
+    spokeTenantExists: async (slug) => slug === 'acme',
     config: {
       enabled: true,
       intervalSeconds: 600,
