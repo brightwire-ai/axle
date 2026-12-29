@@ -208,7 +208,8 @@ export class ReleaseAutoUpdate {
   dispatchCurrentlyPermitted() {
     if (!this.repos?.enabled || !this.repos?.github) return false;
     const ctx = this.repos?.hubContext?.();
-    return Boolean(ctx?.adoptWorkflow?.configured && ctx.adoptWorkflow.repo);
+    const repo = ctx?.adoptWorkflow?.repo;
+    return Boolean(ctx?.adoptWorkflow?.configured && repo && this.repos.allowed?.(repo));
   }
 
   policyNeedsReconfirm(row, effectiveMode) {

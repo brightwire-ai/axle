@@ -1593,14 +1593,19 @@ export class Repos {
     }
     const adoptEntry = this.explicitAdoptWorkflowEntry(fleetRepo);
     if (adoptEntry) {
-      return {
-        configured: true,
-        repo: adoptEntry.repo,
-        workflow: adoptEntry.workflow,
-        ref: adoptEntry.ref,
-        allowedInputs: [...adoptEntry.allowedInputs],
-        source: 'allowlist',
-      };
+      try {
+        const repo = this.resolve(adoptEntry.repo);
+        return {
+          configured: true,
+          repo,
+          workflow: adoptEntry.workflow,
+          ref: adoptEntry.ref,
+          allowedInputs: [...adoptEntry.allowedInputs],
+          source: 'allowlist',
+        };
+      } catch {
+        // An explicit entry whose repository is not on REPOS_ALLOWLIST is not dispatchable.
+      }
     }
     if (this.implicitReleaseAdoptAvailable(fleetRepo)) {
       return {

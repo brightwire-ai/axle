@@ -1065,6 +1065,36 @@ test('saving auto-update without repos allowlist access does not record dispatch
   assert.equal(swept.skipped, 'needs-reconfirm');
 });
 
+test('an explicit adopt-release entry for a repo outside REPOS_ALLOWLIST does not record consent', async () => {
+  const dispatches = [];
+  const h = makeHarness({
+    reposAllowlist: ['other-repo'],
+    workflowDispatches: dispatches,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.6.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+  assert.equal(h.repos.enabled, true);
+  assert.equal(h.repos.allowed(FLEET), false);
+  assert.equal(h.repos.hubContext().adoptWorkflow.configured, false);
+  await h.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const saved = await h.releaseAutoUpdate.get();
+  assert.equal(saved.dispatchPermittedAtSave, false);
+  assert.equal(saved.needsReconfirm, true);
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.skipped, 'needs-reconfirm');
+  assert.equal(dispatches.length, 0);
+});
+
 test('an explicit adopt-release allowlist records consent and sweeps without a fleet repo', async () => {
   const dispatches = [];
   const h = makeHarness({

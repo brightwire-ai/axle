@@ -457,6 +457,22 @@ test('malformed fleet repo that matches an allowlist glob stays unconfigured', (
   assert.equal(repos.hubContext().adoptWorkflow.configured, false);
 });
 
+test('explicit adopt-release entry is not configured when its repo is outside REPOS_ALLOWLIST', () => {
+  const { repos } = makeHarness({
+    allowlist: ['other-repo'],
+    workflowAllowlist: [
+      {
+        repo: FLEET,
+        workflow: 'adopt-release.yml',
+        ref: 'main',
+        allowedInputs: ['version', 'digest', 'downgrade'],
+      },
+    ],
+  });
+  assert.equal(repos.enabled, true);
+  assert.equal(repos.hubContext().adoptWorkflow.configured, false);
+});
+
 test('explicit adopt-release allowlist is not configured when the GitHub App or repos access is missing', () => {
   const allowlist = [
     {
