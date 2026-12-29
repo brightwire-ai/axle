@@ -1199,9 +1199,13 @@ AXLE_OPERATOR_TOKEN=<mcp-axle access token> python3 tools/axle/tools/conformance
   --provider azure --fleet . --report /tmp/conformance --check axle-mcp-reads
 ```
 
-For an interactive read sweep from a signed-in hub admin assistant session, see [Hub admin assistant commissioning](hub-admin-assistant-commissioning.md) section B.
-It skips write tools, including `repos_issue_create`. `tenants_podLogs` and `diagnostics_logs` take
-`tail` (the same number as `tailLines`).
+The `axle-mcp-reads` conformance check skips a fixed list of write tools (including `repos_issue_create`),
+records misses as notes, and exits `0` even on misses; it is advisory only and cannot serve as a
+commissioning gate. `tenants_podLogs` and `diagnostics_logs` take `tail` (the same number as `tailLines`).
+For the fail-closed commissioning read-sweep gate — requiring the deployment's executable MCP verifier
+(maintained outside this repository) to exit `0` with recorded output, treating section B as `BLOCKED` when
+that verifier or its evidence is unavailable, and treating the interactive sweep as supplementary only — see
+[Hub admin assistant commissioning](hub-admin-assistant-commissioning.md) section B.
 
 ### Hub Team site (SharePoint)
 

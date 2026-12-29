@@ -155,14 +155,14 @@ python3 tools/assistant/register-chat-pipe.py \
 
 ## Model subscriptions, primary models, and failover
 
-Hub Chat itself holds no direct model provider connections (`ENABLE_OPENAI_API=false`, `ENABLE_OLLAMA_API=false`, `ENABLE_DIRECT_CONNECTIONS=false`). Every Hub Chat turn is picked up by `axle-assistant` running as `axle-runtime` on the Hub Admin VM ([hub-admin-kit-install.md](hub-admin-kit-install.md) and [tools/axle-assistant/README.md](../../tools/axle-assistant/README.md)) and executed using that runtime's connected AI model subscriptions.
+Hub Chat itself holds no direct model provider connections (`ENABLE_OPENAI_API=false`, `ENABLE_OLLAMA_API=false`, `ENABLE_DIRECT_CONNECTIONS=false`). Every Hub Chat turn is picked up by `axle-assistant` running as `axle-runtime` on the Hub Admin VM (runtime-user VM setup is maintained outside this repository; poller reference in [tools/axle-assistant/README.md](../../tools/axle-assistant/README.md)) and executed using that runtime's connected AI model subscriptions.
 
 ### Primary workflow: Hub Pulse `/models#hub-assistant` (zero terminal)
 
 Use **Hub Pulse `/models#hub-assistant`** as the primary, zero-terminal surface to connect subscriptions, select primary models, and manage failover order for the Hub Admin Assistant (`hub-assistant`). Hub Pulse `/models` unifies **Hub Admin Assistant (`hub-assistant`)**, **Hub Agents (`hub`)**, and **Spokes** in one page, while Hub Pulse `/assistant` embeds Hub Chat alongside a compact live subscription summary bar (active primary subscription, model, failover order, and any active cooldown) linking directly to `/models#hub-assistant`.
 
 - **Access control:** Only signed-in hub-realm **`hub-admin`** users can start or cancel sign-in directives, submit a one-time confirmation code, save a primary model, save failover order, refresh, clear cooldowns, or sign out. Viewers see read-only status with no account emails and no action buttons.
-- **Prerequisites:** `axle-assistant.service` is running on the Hub Admin VM with its responder client-credentials secret loaded ([hub-admin-kit-install.md](hub-admin-kit-install.md)), so its `model-auth` pull worker polls Control API over outbound HTTPS via `mcp-axle`.
+- **Prerequisites:** `axle-assistant.service` is running as `axle-runtime` on the Hub Admin VM with its responder client-credentials secret loaded (configured via external VM setup tooling, not part of this repository), so its `model-auth` pull worker polls Control API over outbound HTTPS via `mcp-axle`.
 
 1. **Connect subscriptions:** Open `https://<pulse-origin>/models#hub-assistant` and click **Sign in** on each harness you want enabled:
    - **Cursor Agent** (`cursor/cursor-browser-link`, `browser-link` flow): Open the clickable `https://cursor.com/...` verification link shown in the dialog and complete sign-in in your browser; `axle-assistant` polls to completion and reports `ok`.
@@ -195,7 +195,7 @@ sudo -u axle-runtime -H claude auth login --claudeai   # approved customer entit
 sudo -u axle-runtime -H agy acp --login                # single-admin hub only
 ```
 
-For full assistant setup, responder sign-in, and commissioning checks, see [hub-admin-kit-install.md](hub-admin-kit-install.md) and [hub-admin-assistant-commissioning.md](hub-admin-assistant-commissioning.md).
+Full Hub Admin VM and `axle-runtime` setup are maintained outside this repository (for workstation setup see [hub-admin-kit-install.md](hub-admin-kit-install.md)). For commissioning checks see [hub-admin-assistant-commissioning.md](hub-admin-assistant-commissioning.md), and for the opt-in Keycloak `deviceFlow: true` setting (`keycloak.realmBootstrap.hubRealm.clients[].deviceFlow`, off by default) for future CLI MCP clients see [`charts/axle-hub/values.yaml`](../../charts/axle-hub/values.yaml).
 
 ## Optional: chatting with in-cluster Hub Agents
 

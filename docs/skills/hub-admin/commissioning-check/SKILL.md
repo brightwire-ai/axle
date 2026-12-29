@@ -5,7 +5,7 @@ description: "Run the Axle MCP commissioning check for a hub-admin assistant thr
 
 # Commissioning check
 
-Run a repeatable Axle MCP commissioning check through the assistant's own MCP session, so the same check works in any signed-in harness (Claude Code, Cursor Agent, Codex, Antigravity, or another MCP client). Load this skill at run time with `docs_read`, repo `platform`, path `docs/skills/hub-admin/commissioning-check/SKILL.md`.
+Run a repeatable Axle MCP commissioning check through the assistant's own MCP session, so the same check works in any signed-in harness (Claude Code, Cursor Agent, Codex, Antigravity, or another MCP client). This interactive sweep is supplementary and cannot by itself pass section B of [hub-admin-assistant-commissioning](../../../runbooks/hub-admin-assistant-commissioning.md), which is gated fail-closed by the deployment's executable MCP verifier (maintained outside this repository). Load this skill at run time with `docs_read`, repo `platform`, path `docs/skills/hub-admin/commissioning-check/SKILL.md`.
 
 Companion docs:
 
@@ -61,9 +61,9 @@ Before calling tools, confirm two inputs with the operator:
    - Coding runners
    - Automatic PR reviewer
    - Hub Pulse
-   - For a **wanted** feature, `FAIL (not configured)` or `FAIL (not listed)` is a commissioning **failure**.
+   - For a **wanted** feature, `FAIL (not configured)`, `FAIL (not listed)`, or a skipped wanted tool is a commissioning **failure**.
    - For an **unwanted** feature, `FAIL (not configured)` or `FAIL (not listed)` is expected — note it as unwanted rather than widening configuration.
-2. **Client and credential source.** Confirm which MCP client session is executing this check (for example `codex`, `claude-code`, `cursor`, or `antigravity`) and record the client name in the report header. Never inspect or print the stored token value.
+2. **Client and credential source (and section B verifier gate).** Confirm which MCP client session is executing this check (for example `codex`, `claude-code`, `cursor`, or `antigravity`) and record the client name in the report header. Never inspect or print the stored token value. Keep section B fail-closed: this interactive sweep is supplementary only and cannot by itself pass section B, which requires the deployment's executable MCP verifier (maintained outside this repository) to exit `0` with recorded output and zero missing, skipped, `FAIL (not configured)`, or `FAIL` tools for any wanted feature. If that verifier or its recorded evidence is unavailable, mark section B `BLOCKED` and do not mark commissioning done.
 
 Also record `<deployment>`, `<date>`, `<spoke-slug>`, `<fleet-repo>`, and the expected `<seat-ids>` for the report header.
 
@@ -152,6 +152,7 @@ Summary: <P> PASS, <ND> PASS (no data), <NC> FAIL (not configured), <NL> FAIL (n
 
 Then:
 
-- Call out any **wanted** feature whose row is `FAIL (not configured)`, `FAIL (not listed)`, or `FAIL`.
+- Call out any **wanted** feature whose row is `FAIL (not configured)`, `FAIL (not listed)`, `SKIPPED`, or `FAIL`.
 - List any optional reversible writes from above that still need single-batch operator approval.
-- Paste the table into the deployment's commissioning record issue, linking an issue or fleet pull request for every remaining failure.
+- Confirm that the deployment's executable MCP verifier (maintained outside this repository) exited `0` with recorded output for section B; if no verifier or evidence is available, mark section B `BLOCKED` (this interactive sweep is supplementary and cannot by itself pass section B).
+- Paste the table alongside the executable verifier output into the deployment's commissioning record issue, linking an issue or fleet pull request for every remaining failure.

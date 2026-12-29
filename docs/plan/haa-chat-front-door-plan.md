@@ -686,6 +686,8 @@ Files:
 
 Depends on: 3b, PRD question 22, and spike S3's check for the chosen harness. Rollback: stop the unit.
 
+Note: `tools/hub-admin-vm/**` and `docs/runbooks/hub-admin-vm.md` listed in the historical card below are not included in this repository.
+
 ````
 ## STATE
 ```json
@@ -713,8 +715,8 @@ repo: brightwire-ai/axle
 base: main
 owns:
 - tools/axle-assistant/**
-- tools/hub-admin-vm/** # not included in this repository
-- docs/runbooks/hub-admin-vm.md # not included in this repository
+- tools/hub-admin-vm/**
+- docs/runbooks/hub-admin-vm.md
 - docs/runbooks/hub-admin-kit-install.md
 
 ## VERIFY

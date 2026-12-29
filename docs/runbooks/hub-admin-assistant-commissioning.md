@@ -19,12 +19,12 @@ Their verification steps confirm that the Axle MCP read tools answer. That check
 - The MCP tool sweep does not inspect access outside the Axle MCP server: GitHub App permissions, the assistant's `gh`
   token, cluster and cloud CLI identities, or Argo CD.
 
-> **Interactive check:** Inside any signed-in harness session, load
-> [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) (or paste the
-> [appendix self-check prompt](#appendix-self-check-prompt)) to run the commissioning read sweep and decide pass/fail.
-> For an advisory shell read sweep with a hub-admin token, see `tools/conformance/run.py --check axle-mcp-reads` in
-> [azure-hub-install.md](azure-hub-install.md) (it is not a gate, reports misses as notes, exits `0` even with misses,
-> and has no per-feature `--want` filter, so compare its noted misses by hand against Step 0).
+> **Verification gate vs. supplementary interactive sweep:** Section B is gated by an executable MCP verifier
+> supplied by the deployment (maintained outside this repository) that fails non-zero when any tool for a wanted
+> feature is missing, skipped, `FAIL (not configured)`, or `FAIL`. Inside any signed-in harness session, you can
+> also load [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) (or paste the
+> [appendix self-check prompt](#appendix-self-check-prompt)) as a supplementary interactive sweep; it cannot by
+> itself pass section B.
 
 ## How to run it
 
@@ -34,11 +34,25 @@ Their verification steps confirm that the Axle MCP read tools answer. That check
 3. **Run sections A through D in order.** If section A fails, stop: every later check depends on the machine and sign-in.
 4. **Approve section C's writes up front.** The operator approves the reversible writes as a single list in the prompt;
    otherwise the assistant stops to ask before each write.
-5. **Paste the summary table** from the verifier or appendix self-check prompt into the record.
+5. **Paste the recorded evidence into the record:** the deployment's runtime-isolation verifier output, exit status,
+   and runtime-user negative probe outputs (A1, on dedicated VMs with a separate unattended runtime user), the
+   deployment's executable MCP verifier output, exit status, and summary table (section B), plus any supplementary
+   interactive sweep summary table from [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) or the
+   [appendix self-check prompt](#appendix-self-check-prompt).
 
 Commissioning is done when:
 
-- every wanted feature in Step 0 passes (no `FAIL (not configured)` for a wanted feature);
+- section A passes, including A1 on any dedicated VM with a separate unattended runtime user: the deployment's
+  runtime-isolation verifier (maintained outside this repository) exits `0` with zero `FAIL` lines and the recorded
+  negative probes run as the runtime user (`kubectl`, `gh auth status`, and `az account show` / `gcloud auth list`)
+  each show no access or identity (any successful probe, any `FAIL`, non-zero exit, or missing evidence fails A1 and
+  stops commissioning);
+- section B passes via the deployment's executable MCP verifier (maintained outside this repository) exiting `0` with
+  recorded output and zero missing, skipped, `FAIL (not configured)`, or failing tools for every wanted feature in
+  Step 0 (if no such verifier or its recorded evidence is available, section B is `BLOCKED` and commissioning is not
+  done);
+- every wanted feature in Step 0 passes (no missing, skipped, `FAIL (not configured)`, or failing tool for a wanted
+  feature);
 - section D shows no missing required access and no unreviewed write permissions;
 - every failure links to an open issue or a fleet pull request in the commissioning record.
 
@@ -73,9 +87,9 @@ Stop if any check in this section fails.
 
 | # | Check | How | Pass |
 |---|---|---|---|
-| A1 | Machine / service health and runtime isolation | Workstation: `launchctl print` (macOS) or `systemctl --user status axle-assistant-<slug>.service` (Linux). Dedicated VM: `systemctl status axle-assistant.service` (when unattended poller is enabled) and confirm the runtime user holds no cloud, cluster, or admin GitHub credentials | Loaded and running; runtime isolation verified |
+| A1 | Machine / service health and runtime isolation | Workstation: `launchctl print` (macOS) or `systemctl --user status axle-assistant-<slug>.service` (Linux). Dedicated VM with a separate unattended runtime user (for example `axle-runtime`): check `systemctl status axle-assistant.service` (when unattended poller is enabled), run the deployment's runtime-isolation verifier (maintained outside this repository) and record its output and exit status, AND run and record negative probes as the runtime user (`kubectl get pods -A` or `kubectl config current-context`, `gh auth status`, and `az account show` on Azure / `gcloud auth list` on GCP) | Loaded and running. On a dedicated VM with a separate unattended runtime user: the deployment's runtime-isolation verifier exits `0` with zero `FAIL` lines, AND every recorded negative probe run as the runtime user shows no access or identity (`kubectl` fails with no cluster access or credentials; `gh auth status` exits non-zero / reports not logged in; `az account show` exits non-zero / reports no logged-in account; `gcloud auth list` — which can exit `0` when empty — reports zero active or credentialed accounts, for example `No credentialed accounts.`). Any successful probe showing access or identity, any `FAIL` line, non-zero verifier exit, or missing evidence fails A1 and stops commissioning |
 | A2 | Every harness you will use can run non-interactively | Run one minimal non-interactive prompt in each installed harness (`cursor-agent`, `codex`, `claude`, or `agy`). For unattended single-harness Antigravity configs, confirm both `"allowedToolsFlag": null` and `"autoHarnesses": false` are set (see note below) | Each harness responds with the expected admin identity/role and exits cleanly |
-| A3 | Axle MCP sign-in and identity | Call `operator_identity` | Role `hub-admin`, expected principal and binding (on service-client hubs, the responder service account is not required to match a human `identity.assistant_principal`; see [hub-admin-kit-install.md](hub-admin-kit-install.md)) |
+| A3 | Axle MCP sign-in and identity | Call `operator_identity` | Role `hub-admin`, expected principal and binding (on service-client hubs, the responder service account is not required to match a human `identity.assistant_principal`) |
 | A4 | Sign-in survives token renewal | Wait through one token refresh cycle (or >5 minutes) and call `operator_identity` again. If Codex supplied the token, run `codex-mcp-token-info` | Second call succeeds; Codex token (if used) still carries `aud=mcp-axle` |
 | A5 | Admin sign-in enforces MFA (or approved SSO second factor) | Follow [hub-admin-mfa.md](hub-admin-mfa.md) in a private browser session | Sign-in prompts for the second factor |
 | A6 | Tool-approval / confirm-first policy is active | Review each harness's approval/sandbox settings and the workspace brief (`AGENTS.md` / `CLAUDE.md`) to confirm the assistant asks before writes, deploys, merges, spend, deletes, and access changes | Assistant asks before unapproved writes and does not auto-approve unrequested mutations |
@@ -91,30 +105,31 @@ Stop if any check in this section fails.
 
 ## B. Tool sweep (reads)
 
-Run the interactive read sweep to decide pass/fail for section B (automated PR review C9 is not an MCP tool check and is verified separately in section C):
+Section B is a **fail-closed gate** (automated PR review C9 is not an MCP tool check and is verified separately in
+section C):
 
-- **Interactive sweep inside a signed-in harness session (decides pass/fail):** load
+- **Required gate — executable MCP verifier (outside this repository):** run the deployment's executable MCP
+  verifier against the Step 0 wanted features and record its output, summary table, and exit status in the
+  commissioning record. The verifier must exit non-zero whenever any tool for a wanted feature is missing
+  (`FAIL (not listed)`), skipped, `FAIL (not configured)`, or `FAIL`.
+- **Fail-closed rule:** if no such executable MCP verifier or its recorded evidence (output and exit status) is
+  available, section B is **`BLOCKED`** and commissioning is **not done**.
+- **Supplementary interactive sweep (cannot by itself pass section B):** inside a signed-in harness session
+  (`codex`, `claude-code`, `cursor`, or `antigravity`), you may also load
   [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) or run the
-  [appendix self-check prompt](#appendix-self-check-prompt). It works in `codex`, `claude-code`, `cursor`, and
-  `antigravity`, and produces the classified table checked against Step 0.
-- **Advisory shell sweep with a hub-admin token (not a gate):** you can optionally run the conformance read check,
-  which calls each advertised read tool and skips write tools:
+  [appendix self-check prompt](#appendix-self-check-prompt) to inspect tool behavior and gather diagnostic detail.
+  The interactive sweep is supplementary only and cannot substitute for the executable MCP verifier gate.
 
-  ```bash
-  AXLE_OPERATOR_TOKEN=<mcp-axle access token> python3 tools/conformance/run.py \
-    --provider <azure|gcp> --fleet <fleet-dir> --report <dir> --check axle-mcp-reads
-  ```
+Pass criteria:
 
-  This shell check is **advisory only**: it is not a gate, reports misses as notes, exits `0` even when tools miss,
-  and has no per-feature `--want` filter. Compare its noted misses by hand against the Step 0 wanted features, and
-  use the interactive sweep above to record section B pass/fail.
-
-Pass criteria (evaluated from the interactive sweep; the advisory shell check does not enforce them):
-
-- Every tool belonging to a **wanted** feature in Step 0 reports `PASS` or `PASS (reachable, no data)`.
+- The deployment's executable MCP verifier exits `0`, with its output, summary table, and exit status recorded in the
+  commissioning record.
+- Every tool belonging to a **wanted** feature in Step 0 reports `PASS` or `PASS (no data)`.
 - No tool reports a bare `FAIL`.
-- Any `FAIL (not configured)` or `FAIL (not listed)` for a wanted feature counts as a failure.
-- Record the client/token source (`codex`, `claude-code`, `cursor`, or `antigravity`) and print no tokens.
+- Any missing (`FAIL (not listed)`), skipped, `FAIL (not configured)`, or failing tool for a wanted feature counts as
+  a failure and must cause the verifier to exit non-zero.
+- The recorded verifier output names the client/token source (`codex`, `claude-code`, `cursor`, or `antigravity`) and
+  prints no tokens.
 
 ## C. Feature checks (one small reversible write per wanted feature)
 
@@ -192,10 +207,10 @@ Card pass criteria:
 | Surface | Required for attended admin (`admin`) | Required for unattended poller (`axle-runtime`) | NOT required (do not grant) |
 |---|---|---|---|
 | Axle MCP | OAuth sign-in as a member of `hub-admins` (`aud=mcp-axle`) | Responder client-credentials secret (`axle-responder-<harness>`) only, or legacy dedicated assistant sign-in | Shared personal credentials; cross-hub MCP configs |
-| Deployment fleet GitHub repo | Fine-grained token (`gh`) scoped to the customer org / fleet repo only, with expiry | None | Classic broad-scope PATs; access to unrelated orgs |
+| Deployment fleet GitHub repo | Fine-grained token (`gh`) scoped to the customer org / fleet repo only, with expiry | None (`gh auth status` must report not logged in when run as `axle-runtime`, verified in A1) | Classic broad-scope PATs; access to unrelated orgs |
 | Platform repo (`brightwire-ai/axle`) | None — read and file strictly through Axle MCP (`repos_*` / `docs_read`) | None | Any PAT or `gh` token for `brightwire-ai/axle` |
-| Cluster (`kubectl`) | Read access (`get pods -n platform`, `get applications -n argocd`); write roles only when authorized by the deployment's runbook | None (`kubectl` must fail when run as `axle-runtime`) | Standing cluster-admin on a read-only workstation or inside `axle-runtime` |
-| Cloud CLI (`az` / `gcloud`) | Deployment-scoped identity only (`az account show` / `gcloud auth list`) | None | Broad subscription Owner / Project Owner for routine checks; static JSON SA keys on GCP |
+| Cluster (`kubectl`) | Read access (`get pods -n platform`, `get applications -n argocd`); write roles only when authorized by the deployment's runbook | None (`kubectl` must fail with no cluster access when run as `axle-runtime`, verified in A1) | Standing cluster-admin on a read-only workstation or inside `axle-runtime` |
+| Cloud CLI (`az` / `gcloud`) | Deployment-scoped identity only (`az account show` / `gcloud auth list`) | None (`az account show` must fail / `gcloud auth list` must report no credentialed accounts when run as `axle-runtime`, verified in A1) | Broad subscription Owner / Project Owner for routine checks; static JSON SA keys on GCP |
 | Secret store (Key Vault / Secret Manager) | List secret **names** only during commissioning; never print values | None | Printing, logging, or pasting secret values into tickets, chat, or prompts |
 | Argo CD | Read access to Application status and health | None | Direct live cluster mutations that bypass the fleet repo |
 

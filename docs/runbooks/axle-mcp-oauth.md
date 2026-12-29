@@ -230,7 +230,7 @@ makes that CLI ignore the server (`MCP client … not found in config`). A
 url-only entry loads, but Cursor's anonymous DCR request includes
 `https://www.cursor.com/agents/mcp/oauth/callback` and a `logo_uri`, both of
 which this policy rejects (`invalid_client_metadata`). Do not allow `logo_uri`
-on anonymous registration. See [Cursor pull harness](../../tools/axle-assistant/guides/cursor.md) and [hub-admin-kit-install.md](hub-admin-kit-install.md).
+on anonymous registration.
 
 
 ## Verify after the Job has run
