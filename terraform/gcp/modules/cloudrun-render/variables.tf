@@ -39,7 +39,7 @@ variable "render_api_image" {
 }
 
 variable "gotenberg_image" {
-  description = "Digest-pinned render-gotenberg image in Artifact Registry (the mirrored upstream Gotenberg 8 chromium image)."
+  description = "Digest-pinned render-gotenberg image in Artifact Registry (the mirrored upstream Gotenberg 9 chromium image)."
   type        = string
 
   validation {

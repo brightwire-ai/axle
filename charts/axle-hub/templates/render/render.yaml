@@ -165,9 +165,9 @@ spec:
             - { name: jwt-public-key, mountPath: /etc/render/keys, readOnly: true }
         {{- if $g.enabled }}
         # HTML -> PDF only (the -chromium image has no LibreOffice), on loopback (render-api is its only client). Page
-        # JavaScript off; Chromium may load file:///tmp (the uploaded document) and nothing else; remote downloads,
-        # webhooks and metrics off. A fresh browser context per conversion is Gotenberg 8's default. The image's own
-        # user (1001).
+        # JavaScript off; outbound requests denied (uploaded files still load from the request directory); remote
+        # downloads and webhooks off. Metrics stay off unless an OpenTelemetry exporter is set. A fresh browser
+        # context per conversion is the Gotenberg 9 default. The image's own user (1001).
         - name: gotenberg
           image: {{ $g.image | quote }}
           imagePullPolicy: IfNotPresent
@@ -176,16 +176,13 @@ spec:
             - --api-bind-ip=127.0.0.1
             - --api-port=3000
             - --api-timeout={{ div $r.htmlTimeoutMs 1000 }}s
-            - --api-disable-download-from=true
+            - --api-disable=download-from,webhook
             - --chromium-disable-javascript=true
-            - --chromium-allow-list=^file:///tmp/.*
-            - --chromium-deny-list=^(?!file:///tmp/).*
+            - --outbound-deny=all
             - --chromium-max-concurrency={{ $g.maxConcurrency }}
             - --chromium-max-queue-size={{ $g.maxQueueSize }}
             - --chromium-auto-start=true
-            - --webhook-disable=true
-            - --prometheus-disable-collect=true
-            - --log-format=json
+            - --log-std-format=json
           securityContext:
             {{- include "axle-hub.restrictedContainerSecurityContext" . | nindent 12 }}
             runAsUser: 1001

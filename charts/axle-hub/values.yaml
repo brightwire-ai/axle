@@ -1532,7 +1532,7 @@ softwareFactory:
   remediation: false
 # Hub render service (fleet-rendering PRD phase 1; services/render, docs/runbooks/hub-render-service.md): one
 # Deployment in its own namespace with render-api (Mermaid -> SVG/PNG with geometry checks; the HTML front) and the
-# pinned upstream Gotenberg 8 (HTML -> PDF) on loopback. Stateless, no egress at all, ingress from the Control API
+# pinned upstream Gotenberg 9 (HTML -> PDF) on loopback. Stateless, no egress at all, ingress from the Control API
 # only. The Control API calls it per render with a token signed by its tenant JWT key, so controlApi.tenantJwt must
 # be enabled; mcp-axle advertises diagram_render / html_render only while this is on.
 # Phase 2 (docs/plan/fleet-rendering-plan.md unit P2-1): `tenants` admits tenant tokens on the Control API's
@@ -1582,9 +1582,9 @@ render:
   gotenberg:
     # Off: Mermaid only, /v1/html answers 503 engine_unavailable.
     enabled: true
-    # Upstream gotenberg/gotenberg 8.39.0-chromium (multi-arch index; the variant without LibreOffice), pinned by
+    # Upstream gotenberg/gotenberg 9.18.0-chromium (multi-arch index; the variant without LibreOffice), pinned by
     # digest. Bumps are a reviewed values change.
-    image: docker.io/gotenberg/gotenberg@sha256:558943677cf9092df83ff654c2645856dcb9ddf777f359243789688e74f3bcdd
+    image: docker.io/gotenberg/gotenberg@sha256:3fb9057a3d7ffb54cfdaa61ae8f8e822fe70feabdb5ae8d85b5df7e463a4dddb
     # Chromium conversions at once inside Gotenberg, and its own queue.
     maxConcurrency: 2
     maxQueueSize: 16

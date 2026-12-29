@@ -28,16 +28,13 @@ locals {
     "--api-bind-ip=127.0.0.1",
     "--api-port=3000",
     "--api-timeout=60s",
-    "--api-disable-download-from=true",
+    "--api-disable=download-from,webhook",
     "--chromium-disable-javascript=true",
-    "--chromium-allow-list=^file:///tmp/.*",
-    "--chromium-deny-list=^(?!file:///tmp/).*",
+    "--outbound-deny=all",
     "--chromium-max-concurrency=2",
     "--chromium-max-queue-size=16",
     "--chromium-auto-start=true",
-    "--webhook-disable=true",
-    "--prometheus-disable-collect=true",
-    "--log-format=json",
+    "--log-std-format=json",
   ]
 }
 
@@ -363,7 +360,7 @@ resource "google_cloud_run_v2_service" "render" {
         size_limit = "64Mi"
       }
     }
-    # Cloud Run rejects mounts under /dev, so there is no /dev/shm volume. Gotenberg 8.21+
+    # Cloud Run rejects mounts under /dev, so there is no /dev/shm volume. Gotenberg
     # already passes --disable-dev-shm-usage, and render-api does the same (CHROMIUM_ARGS).
     # Both write that scratch on the memory-backed /tmp volumes above.
     volumes {

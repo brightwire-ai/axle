@@ -23,16 +23,13 @@ smoke:
           --api-bind-ip=127.0.0.1 \
           --api-port=3000 \
           --api-timeout=30s \
-          --api-disable-download-from=true \
+          --api-disable=download-from,webhook \
           --chromium-disable-javascript=true \
-          --chromium-allow-list='^file:///tmp/.*' \
-          --chromium-deny-list='^(?!file:///tmp/).*' \
+          --outbound-deny=all \
           --chromium-max-concurrency=1 \
           --chromium-max-queue-size=0 \
           --chromium-auto-start=true \
-          --webhook-disable=true \
-          --prometheus-disable-collect=true \
-          --log-format=json \
+          --log-std-format=json \
           --help 2>&1) || {
           printf '%s\n' "$out" | tail -n 20 >&2
           exit 1
@@ -43,5 +40,14 @@ smoke:
             exit 1
             ;;
         esac
+        # Removed 8.x flags must fail: a silent ignore would hide a chart drift.
+        if /usr/bin/gotenberg --log-format=json --help >/tmp/removed-flag.out 2>&1; then
+          echo "removed --log-format was accepted" >&2
+          exit 1
+        fi
+        if /usr/bin/gotenberg --prometheus-disable-collect=true --help >/tmp/removed-flag.out 2>&1; then
+          echo "removed --prometheus-disable-collect was accepted" >&2
+          exit 1
+        fi
     user: "1001:1001"
     tmpfs: ["/tmp"]

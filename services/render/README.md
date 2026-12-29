@@ -13,7 +13,7 @@ The two containers:
 | Container | Image | Job |
 |---|---|---|
 | `render-api` | this directory (`render`) | Auth, validation, the fair queue, audit; Mermaid through `@mermaid-js/mermaid-cli` on Debian Chromium; geometry checks; PDF page previews (poppler) |
-| `gotenberg` | upstream `gotenberg/gotenberg` 8 `-chromium` variant (no LibreOffice), pinned by digest | HTML -> PDF only, bound to `127.0.0.1:3000`, page JavaScript off, `file:///tmp` allow list, remote downloads and webhooks off |
+| `gotenberg` | upstream `gotenberg/gotenberg` 9 `-chromium` variant (no LibreOffice), pinned by digest | HTML -> PDF only, bound to `127.0.0.1:3000`, page JavaScript off, outbound requests denied, remote downloads and webhooks off |
 
 Only the Control API calls it (`POST /api/tenants/<slug>/render/{diagram,html}`); agents reach it through the
 Axle MCP tools `diagram_render` and `html_render`.
@@ -47,7 +47,7 @@ mermaid skill.
 - **Audit.** One JSON line per `render.performed` / `render.refused` on stdout (tenant, caller, actor, jti,
   sizes, `sourceSha256`, timings, check counts), and the Control API appends `render.performed` to its audit
   log. Never content.
-- **Stateless.** A fresh incognito browser context per Mermaid call (Gotenberg 8 does the same per
+- **Stateless.** A fresh browser context per Mermaid call (Gotenberg 9 does the same per
   conversion), no cache, nothing on disk beyond per-call scratch in `/tmp` that is always removed.
 - **No egress.** Mermaid runs with DNS mapped to nothing and a dead proxy; SVG output is sanitised in a
   JS-disabled page that aborts every non-`data:` request, then re-checked in Node (fail closed). HTML inputs with

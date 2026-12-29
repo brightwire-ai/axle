@@ -27,7 +27,7 @@ render "${base[@]}" --set-string "render.jwtPublicKey=${PEM}" > "$out"
 
 assert_eq "$(grep -c '^  namespace: render$' "$out")" 6 "SA, ConfigMap, Deployment, Service and two NetworkPolicies in the render namespace"
 assert_grep 'image: "registry.example.com/axle/render@sha256:2{64}"' "$out" "render-api image pinned by digest"
-assert_grep 'image: "docker.io/gotenberg/gotenberg@sha256:558943677cf9092df83ff654c2645856dcb9ddf777f359243789688e74f3bcdd"' "$out" "upstream Gotenberg 8 pinned by digest"
+assert_grep 'image: "docker.io/gotenberg/gotenberg@sha256:3fb9057a3d7ffb54cfdaa61ae8f8e822fe70feabdb5ae8d85b5df7e463a4dddb"' "$out" "upstream Gotenberg 9 pinned by digest"
 # Guard against silent mirror drift (e.g. Dependabot bumping the Dockerfile alone):
 # services/render-gotenberg/Dockerfile must pin the exact same digest as charts/axle-hub/values.yaml.
 REPO_ROOT="$(cd "${CHART_DIR}/../.." && pwd)"
@@ -47,10 +47,15 @@ with open(values_path, encoding="utf-8") as f:
 if dockerfile_image != chart_image:
     sys.exit(f"digest drift: Dockerfile has {dockerfile_image}, values.yaml has {chart_image}")
 PY
-for flag in '--api-bind-ip=127.0.0.1' '--api-disable-download-from=true' '--chromium-disable-javascript=true' '--webhook-disable=true'; do
+for flag in '--api-bind-ip=127.0.0.1' '--api-disable=download-from,webhook' '--chromium-disable-javascript=true' '--outbound-deny=all' '--log-std-format=json'; do
   assert_grep "- ${flag}" "$out" "gotenberg ${flag}"
 done
-assert_grep 'chromium-allow-list=\^file:///tmp/' "$out" "gotenberg Chromium allow list is the uploaded file only"
+assert_not_grep '--log-format=json' "$out" "removed Gotenberg 8 --log-format is not passed"
+assert_not_grep 'prometheus-disable-collect' "$out" "removed Gotenberg 8 Prometheus flag is not passed"
+assert_not_grep 'chromium-allow-list' "$out" "deprecated Chromium allow list is not passed"
+assert_not_grep 'chromium-deny-list' "$out" "deprecated Chromium deny list is not passed"
+assert_not_grep 'api-disable-download-from' "$out" "deprecated download-from disable flag is not passed"
+assert_not_grep 'webhook-disable' "$out" "deprecated webhook disable flag is not passed"
 assert_not_grep 'chromium-shared-browser-context' "$out" "fresh browser context per conversion (Gotenberg default)"
 assert_grep 'runAsUser: 1001' "$out" "gotenberg runs as its image user"
 assert_eq "$(grep -c 'readOnlyRootFilesystem: true' "$out" | tr -d ' ')" "$(grep -c 'readOnlyRootFilesystem' "$out" | tr -d ' ')" "every container read-only root"
