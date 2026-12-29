@@ -21,7 +21,12 @@
 {{- $pluginAllow := list "policy-engine" "artifact-outbox" "document-extract" }}
 {{- $turnBudgetEnabled := and .Values.policy.turnReadBudget .Values.policy.turnReadBudget.enabled }}
 {{- range (.Values.policy.adminPolicies | default list) }}
-{{- if and (kindIs "map" .) (eq (default "" .type) "turn_read_budget") }}{{ $turnBudgetEnabled = true }}{{ end }}
+{{- if and (kindIs "map" .) (eq (default "" .type) "turn_read_budget") }}
+{{- if not (hasKey . "defaultLimits") }}
+{{- fail "policy.adminPolicies turn_read_budget entries require defaultLimits" }}
+{{- end }}
+{{- $turnBudgetEnabled = true }}
+{{- end }}
 {{- end }}
 {{- $policyEntry := dict "enabled" true "config" (dict "$include" "/axle/policy/policy.json") }}
 {{- if $turnBudgetEnabled }}{{ $_ := set $policyEntry "hooks" (dict "allowConversationAccess" true) }}{{ end }}

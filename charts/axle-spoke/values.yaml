@@ -1216,7 +1216,8 @@ policy:
   # Default off. Enabling applies to every agent on the spoke; defaultLimits is required so unlisted agents
   # receive explicit limits instead of failing closed across all tools (including writes, messages, and handoffs).
   # When enabled (or when adminPolicies includes type: turn_read_budget), policy-engine automatically receives
-  # hooks.allowConversationAccess: true. Role keys match agentId or OpenClaw session kinds
+  # hooks.allowConversationAccess: true. adminPolicies turn_read_budget entries also require defaultLimits.
+  # Role keys match agentId or OpenClaw session kinds
   # (cron:<jobId>, <agentId>:cron, <agentId>:subagent, <agentId>:heartbeat).
   # Example:
   #   turnReadBudget:

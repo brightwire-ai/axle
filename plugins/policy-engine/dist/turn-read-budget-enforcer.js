@@ -14,7 +14,7 @@
  *     session-kind roles (cron:<jobId>, <agentId>:cron, <agentId>:subagent,
  *     <agentId>:heartbeat) before falling back to agentId.
  *   - Carries budget counts and holds across retries, failovers, and continuations;
- *     only genuine new user turns or distinct inter_session deliveries reset the ledger.
+ *     only a genuine new requesting turn resets the ledger.
  *   - Locks held/exhausted turns against handoffs, messages, writes, and further
  *     Code Mode / Tool Search invocations until the turn ends cleanly or is replaced
  *     by a genuine new turn. Unlisted/invalid-limit roles fail closed on all tool
@@ -26,7 +26,7 @@
  */
 
 const crypto = require("node:crypto");
-const { createTurnReadBudget, KIND, REASON, VERDICT } = require("./turn-read-budget");
+const { createTurnReadBudget, KIND, REASON } = require("./turn-read-budget");
 
 const NO_ACTIONS = Object.freeze({ handoff: false, message: false, write: false });
 
@@ -171,6 +171,7 @@ const NON_USER_TRIGGERS = new Set([
 const SAFE_HTTP_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const AGENT_SESSION_RE = /^agent:([a-z][a-z0-9_-]{0,60})(?::|$)/i;
 const CRON_JOB_RE = /:cron:([^:]+?)(?::run:|:|$)/;
+const CRON_RUN_RE = /:cron:[^:]+:run:[^:]+/;
 const NESTED_TOOL_CALL_RE = /^tool_call:([^:]+):/;
 
 /**
@@ -382,18 +383,17 @@ function isToolResultError(event, ctxIn) {
 }
 
 /**
- * Classify a tool call for budget admission and post-exhaustion side-effect locking.
+ * Classify a tool call without applying sideEffectTools.
  * @param {unknown} toolName
  * @param {unknown} params
  * @param {object} [config]
  * @returns {{ category: "local" | "discovery" | "remote_read" | "code_mode" | "metered_side_effect" | "side_effect", ledgerKind: string, blockedAction?: "handoff" | "message" | "write" }}
  */
-function classifyToolCall(toolName, params, config) {
+function classifyToolCallWithoutSideEffects(toolName, params, config) {
   const cfg = isPlainObject(config) ? /** @type {Record<string, unknown>} */ (config) : {};
   const { full, base } = splitToolName(toolName);
 
   const customCodeMode = toToolSet(cfg.codeModeTools);
-  const customSideEffects = toToolSet(cfg.sideEffectTools);
   const customLocal = toToolSet(cfg.localTools);
   const customDiscovery = toToolSet(cfg.discoveryTools);
   const customRemoteRead = toToolSet(cfg.remoteReadTools);
@@ -412,14 +412,6 @@ function classifyToolCall(toolName, params, config) {
     return { category: "metered_side_effect", ledgerKind: KIND.REMOTE_READ, blockedAction: "write" };
   }
 
-  if (setMatches(customSideEffects, full, base)) {
-    const blockedAction = DEFAULT_HANDOFF_TOOLS.has(base)
-      ? "handoff"
-      : DEFAULT_MESSAGE_TOOLS.has(base)
-        ? "message"
-        : "write";
-    return { category: "side_effect", ledgerKind: KIND.REMOTE_READ, blockedAction };
-  }
   if (setMatches(customCodeMode, full, base)) {
     return { category: "code_mode", ledgerKind: KIND.LOCAL };
   }
@@ -471,6 +463,36 @@ function classifyToolCall(toolName, params, config) {
 
   // Fail closed: unknown tools count as remote reads.
   return { category: "remote_read", ledgerKind: KIND.REMOTE_READ };
+}
+
+/**
+ * Classify a tool call for budget admission and post-exhaustion side-effect locking.
+ * sideEffectTools may mark local or already-side-effect tools, but cannot reclassify
+ * a remote read, discovery call, or metered shell/spawn tool.
+ * @param {unknown} toolName
+ * @param {unknown} params
+ * @param {object} [config]
+ * @returns {{ category: "local" | "discovery" | "remote_read" | "code_mode" | "metered_side_effect" | "side_effect", ledgerKind: string, blockedAction?: "handoff" | "message" | "write" }}
+ */
+function classifyToolCall(toolName, params, config) {
+  const cfg = isPlainObject(config) ? /** @type {Record<string, unknown>} */ (config) : {};
+  const classified = classifyToolCallWithoutSideEffects(toolName, params, cfg);
+  const customSideEffects = toToolSet(cfg.sideEffectTools);
+  const { full, base } = splitToolName(toolName);
+  if (
+    setMatches(customSideEffects, full, base) &&
+    (classified.category === "local" || classified.category === "side_effect")
+  ) {
+    const blockedAction =
+      classified.blockedAction ||
+      (DEFAULT_HANDOFF_TOOLS.has(base)
+        ? "handoff"
+        : DEFAULT_MESSAGE_TOOLS.has(base)
+          ? "message"
+          : "write");
+    return { category: "side_effect", ledgerKind: KIND.REMOTE_READ, blockedAction };
+  }
+  return classified;
 }
 
 /**
@@ -623,6 +645,8 @@ function stripRemoteReadsFromPermissive(cfg) {
  * or restrict permissive tool lists, but can never raise a limit above the parent
  * (including via a role absent from the parent), introduce defaultLimits when the
  * parent omits it, or add tools to localTools / codeModeTools / discoveryTools.
+ * sideEffectTools union across tiers cannot loosen metering: classification ignores
+ * sideEffectTools for remote reads, discovery calls, and metered shell/spawn tools.
  * @param {Array<any>} configs
  * @returns {Record<string, any> | null}
  */
@@ -703,45 +727,91 @@ function mergeTurnReadBudgetConfigs(configs) {
 }
 
 /**
+ * @param {unknown} sessionKey
+ * @returns {boolean}
+ */
+function isCronSessionKey(sessionKey) {
+  if (!isNonBlankString(sessionKey)) return false;
+  const sk = sessionKey.trim();
+  return sk.includes(":cron:") || sk.includes("cron:");
+}
+
+/**
+ * @param {unknown} sessionKey
+ * @returns {boolean}
+ */
+function isHeartbeatSessionKey(sessionKey) {
+  return isNonBlankString(sessionKey) && sessionKey.trim().includes("heartbeat");
+}
+
+/**
+ * Per-run cron keys (`…:cron:<job>:run:<runId>`) already isolate each schedule.
+ * @param {unknown} sessionKey
+ * @returns {boolean}
+ */
+function isPerRunCronSessionKey(sessionKey) {
+  return isNonBlankString(sessionKey) && CRON_RUN_RE.test(sessionKey.trim());
+}
+
+/**
+ * Fixed scheduled keys reused across invocations, from sidecar/control-api evidence
+ * such as `agent:main:cron:hourly` and `agent:ops-c:heartbeat:tick`.
+ * @param {unknown} sessionKey
+ * @returns {boolean}
+ */
+function isFixedScheduledSessionKey(sessionKey) {
+  if (isPerRunCronSessionKey(sessionKey)) return false;
+  return isCronSessionKey(sessionKey) || isHeartbeatSessionKey(sessionKey);
+}
+
+/**
  * Evaluate whether a new runId on the same session represents a genuine new
  * requesting turn (resetting the ledger) or a retry/failover/continuation
  * (carrying counters, repeat keys, pinned role, and holds).
  * @param {any} prevMeta
- * @param {{ trigger: string, promptDigest: string | null, messageId: string | null, provenanceKind: string, provenanceKey: string | null }} nextInfo
- * @param {{ seq: number, messageId: string | null, at: number } | undefined} sessionMsg
- * @param {boolean} prevHeld
+ * @param {{ trigger: string, promptDigest: string | null, messageId: string | null, provenanceKind: string, provenanceKey: string | null, senderId: string | null, sessionKey: string | undefined }} nextInfo
+ * @param {{ seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null } | undefined} sessionMsg
  * @returns {boolean}
  */
-function isGenuineNewTurn(prevMeta, nextInfo, sessionMsg, prevHeld) {
+function isGenuineNewTurn(prevMeta, nextInfo, sessionMsg) {
   const trigger = nextInfo.trigger;
   if (trigger && NON_USER_TRIGGERS.has(trigger)) return false;
 
   const hasNewInboundMessage = Boolean(sessionMsg && sessionMsg.seq > prevMeta.userMessageSeq);
-  if (hasNewInboundMessage) return true;
+  if (hasNewInboundMessage && sessionMsg) {
+    const sameSender = Boolean(
+      sessionMsg.senderId &&
+        prevMeta.requesterSender &&
+        sessionMsg.senderId === prevMeta.requesterSender
+    );
+    const senderUnknown = !sessionMsg.senderId || !prevMeta.requesterSender;
+    const distinctPrompt = Boolean(
+      nextInfo.promptDigest &&
+        prevMeta.promptDigest &&
+        nextInfo.promptDigest !== prevMeta.promptDigest
+    );
+    // Idle inbound after agent_end is a new request, including a same-text resend.
+    if (prevMeta.ended && sessionMsg.idle && (sameSender || senderUnknown)) return true;
+    // Unclosed turns reset only for the original requester, or for a distinct
+    // prompt when sender identity is unavailable. Other participants cannot.
+    if (!prevMeta.ended && sameSender) return true;
+    if (!prevMeta.ended && distinctPrompt && senderUnknown) return true;
+  }
 
-  const hasDistinctProvenance = Boolean(
-    nextInfo.provenanceKey && nextInfo.provenanceKey !== prevMeta.provenanceKey
-  );
-  if (hasDistinctProvenance) return true;
-
-  // An active, unclosed held turn cannot reset without a new inbound message
-  // or a distinct host-set inter_session delivery.
-  if (prevHeld && !prevMeta.ended) return false;
-
+  // Distinct messageId is a fallback when message_received omitted sessionKey.
   const hasDistinctMessageId = Boolean(
-    nextInfo.messageId && nextInfo.messageId !== prevMeta.messageId
+    prevMeta.ended && nextInfo.messageId && nextInfo.messageId !== prevMeta.messageId
   );
   if (hasDistinctMessageId) return true;
 
-  const isUserTrigger = trigger === "user" || nextInfo.provenanceKind === "external_user";
-  const hasDistinctUserPrompt = Boolean(
-    isUserTrigger &&
-      nextInfo.promptDigest &&
-      prevMeta.promptDigest &&
-      nextInfo.promptDigest !== prevMeta.promptDigest
-  );
-  if (hasDistinctUserPrompt) return true;
+  // Fixed cron/heartbeat keys reuse one session. After agent_end, a non-retry
+  // scheduled run is a new invocation; retries keep the hold.
+  if (prevMeta.ended && isFixedScheduledSessionKey(nextInfo.sessionKey || prevMeta.sessionKey)) {
+    return true;
+  }
 
+  // Inter-session provenance, trigger "user", and distinct prompts alone never
+  // reset a held or carried turn.
   return false;
 }
 
@@ -791,12 +861,14 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
   const cancelledTurns = new Set();
   /** @type {Map<string, string>} */
   const turnIdByRunId = new Map();
-  /** @type {Map<string, { turnId: string, sessionKey: string | undefined, runIds: Set<string>, ended: boolean, endedWithError: boolean, promptDigest: string | null, messageId: string | null, userMessageSeq: number, provenanceKey: string | null, lastActivityAt: number }>} */
+  /** @type {Map<string, { turnId: string, sessionKey: string | undefined, runIds: Set<string>, ended: boolean, endedWithError: boolean, endedAt: number, promptDigest: string | null, messageId: string | null, userMessageSeq: number, provenanceKey: string | null, requesterSender: string | null, lastActivityAt: number }>} */
   const turnMetaByTurn = new Map();
   /** @type {Map<string, string>} */
   const sessionKeyBySessionId = new Map();
-  /** @type {Map<string, { seq: number, messageId: string | null, at: number }>} */
+  /** @type {Map<string, { seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null }>} */
   const userMessageBySession = new Map();
+  /** @type {{ seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null } | null} */
+  let pendingUnboundMessage = null;
   /** @type {Map<string, { turnId: string, pageKey: string | undefined, discoveryKey: string | undefined, at: number }>} */
   const inFlightRepeatKeys = new Map();
 
@@ -976,10 +1048,12 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
         runIds: new Set([turnId]),
         ended: false,
         endedWithError: false,
+        endedAt: 0,
         promptDigest: null,
         messageId: null,
         userMessageSeq: sessionMsg ? sessionMsg.seq : 0,
         provenanceKey: null,
+        requesterSender: null,
         lastActivityAt: now,
       };
       turnMetaByTurn.set(turnId, meta);
@@ -1058,6 +1132,7 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     inFlightRepeatKeys.clear();
     sessionKeyBySessionId.clear();
     userMessageBySession.clear();
+    pendingUnboundMessage = null;
   }
 
   /**
@@ -1103,25 +1178,64 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
    * @param {any} event
    * @param {any} context
    */
+  function extractSenderId(ev, ctxIn) {
+    const channelSender =
+      ctxIn &&
+      isPlainObject(ctxIn.channelContext) &&
+      isPlainObject(ctxIn.channelContext.sender) &&
+      ctxIn.channelContext.sender.aadObjectId;
+    const raw = ev.senderId || ctxIn.senderId || channelSender;
+    return isNonBlankString(raw) ? raw.trim() : null;
+  }
+
+  /**
+   * @param {string | undefined} sessionKey
+   * @param {string | undefined} sessionId
+   * @returns {{ seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null } | undefined}
+   */
+  function lookupSessionMessage(sessionKey, sessionId) {
+    if (sessionKey && userMessageBySession.has(sessionKey)) {
+      return userMessageBySession.get(sessionKey);
+    }
+    if (sessionId && userMessageBySession.has(sessionId)) {
+      return userMessageBySession.get(sessionId);
+    }
+    if (sessionId && sessionKeyBySessionId.has(sessionId)) {
+      const aliased = sessionKeyBySessionId.get(sessionId);
+      if (aliased && userMessageBySession.has(aliased)) return userMessageBySession.get(aliased);
+    }
+    return undefined;
+  }
+
   function noteMessageReceived(event, context) {
     const ev = isPlainObject(event) ? event : {};
     const ctxIn = isPlainObject(context) ? context : {};
     const sessionKey = resolveSessionKey(ev, ctxIn);
-    if (!sessionKey) return;
     const now = nowFrom(ev, ctxIn);
     pruneTurns(now);
     const messageIdRaw = ev.messageId || ctxIn.messageId;
     const messageId = isNonBlankString(messageIdRaw) ? messageIdRaw.trim() : null;
+    const senderId = extractSenderId(ev, ctxIn);
     messageSeqCounter += 1;
+    const idle = sessionKey ? !activeTurnBySession.has(sessionKey) : activeTurnBySession.size === 0;
+    const recorded = { seq: messageSeqCounter, messageId, at: now, idle, senderId };
+    if (!sessionKey) {
+      pendingUnboundMessage = recorded;
+      return;
+    }
     userMessageBySession.delete(sessionKey);
-    userMessageBySession.set(sessionKey, { seq: messageSeqCounter, messageId, at: now });
+    userMessageBySession.set(sessionKey, recorded);
+    const sessionIdRaw = ctxIn.sessionId || ev.sessionId;
+    if (isNonBlankString(sessionIdRaw) && sessionIdRaw.trim() !== sessionKey) {
+      userMessageBySession.set(sessionIdRaw.trim(), recorded);
+    }
   }
 
   /**
    * Begin or continue tracking a turn. Retries, failovers, and continuations carry
    * the existing ledger and any hold; genuine new user turns or distinct inter_session
    * deliveries reset cleanly.
-   * @param {{ turnId?: string, runId?: string, sessionKey?: string, sessionId?: string, role?: string, agentId?: string, prompt?: string, messageId?: string, trigger?: string, inputProvenance?: any, now?: number }} info
+   * @param {{ turnId?: string, runId?: string, sessionKey?: string, sessionId?: string, role?: string, agentId?: string, prompt?: string, messageId?: string, trigger?: string, senderId?: string, inputProvenance?: any, now?: number }} info
    */
   function beginTurn(info) {
     const i = isPlainObject(info) ? info : {};
@@ -1136,13 +1250,16 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     const trigger = isNonBlankString(i.trigger) ? i.trigger.trim().toLowerCase() : "";
     const promptDigest = hashPromptText(i.prompt !== undefined ? i.prompt : i.content);
     const messageId = isNonBlankString(i.messageId) ? i.messageId.trim() : null;
+    const senderId = isNonBlankString(i.senderId) ? i.senderId.trim() : null;
     const provenance = i.inputProvenance;
     const provenanceKind =
       isPlainObject(provenance) && isNonBlankString(provenance.kind)
         ? String(provenance.kind).trim()
         : "";
     const provenanceKey = hashInterSessionProvenance(provenance);
-    const sessionMsg = sessionKey ? userMessageBySession.get(sessionKey) : undefined;
+    const sessionId = isNonBlankString(i.sessionId) ? i.sessionId.trim() : undefined;
+    let sessionMsg = lookupSessionMessage(sessionKey, sessionId);
+    if (!sessionMsg && pendingUnboundMessage) sessionMsg = pendingUnboundMessage;
 
     const prevId =
       (sessionKey && (activeTurnBySession.get(sessionKey) || carriedTurnBySession.get(sessionKey))) ||
@@ -1165,11 +1282,20 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
         return prevId;
       }
 
+      if (
+        sessionMsg &&
+        pendingUnboundMessage &&
+        sessionMsg.seq === pendingUnboundMessage.seq &&
+        sessionKey
+      ) {
+        userMessageBySession.set(sessionKey, sessionMsg);
+        pendingUnboundMessage = null;
+      }
+
       const newTurn = isGenuineNewTurn(
         prevMeta,
-        { trigger, promptDigest, messageId, provenanceKind, provenanceKey },
-        sessionMsg,
-        heldTurns.has(prevId)
+        { trigger, promptDigest, messageId, provenanceKind, provenanceKey, senderId, sessionKey },
+        sessionMsg
       );
 
       if (!newTurn) {
@@ -1191,6 +1317,16 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
       endTurn(prevId);
     }
 
+    if (
+      sessionMsg &&
+      pendingUnboundMessage &&
+      sessionMsg.seq === pendingUnboundMessage.seq &&
+      sessionKey
+    ) {
+      userMessageBySession.set(sessionKey, sessionMsg);
+      pendingUnboundMessage = null;
+    }
+
     const turnId = incomingRunId || `session:${sessionKey}`;
     pruneTurns(now, maxTrackedTurns - 1);
     const meta = {
@@ -1199,10 +1335,12 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
       runIds: new Set([turnId]),
       ended: false,
       endedWithError: false,
+      endedAt: 0,
       promptDigest,
-      messageId,
+      messageId: messageId || (sessionMsg && sessionMsg.messageId) || null,
       userMessageSeq: sessionMsg ? sessionMsg.seq : 0,
       provenanceKey,
+      requesterSender: senderId || (sessionMsg && sessionMsg.senderId) || null,
       lastActivityAt: now,
     };
     turnMetaByTurn.set(turnId, meta);
@@ -1249,6 +1387,7 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     const meta = ensureTurnMeta(turnId, sessionKey, now);
     meta.ended = true;
     meta.endedWithError = isErrorOrAbort;
+    meta.endedAt = now;
     meta.lastActivityAt = now;
     const sid = sessionKey || sessionByTurn.get(turnId) || meta.sessionKey;
     if (sid) {

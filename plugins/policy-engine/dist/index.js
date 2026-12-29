@@ -375,6 +375,16 @@ function hookTurnInfo(event, context) {
   const triggerRaw = ev.trigger || ctxIn.trigger;
   const trigger =
     typeof triggerRaw === "string" && triggerRaw.trim() ? triggerRaw.trim() : undefined;
+  const channelSender =
+    ctxIn.channelContext &&
+    typeof ctxIn.channelContext === "object" &&
+    ctxIn.channelContext.sender &&
+    typeof ctxIn.channelContext.sender === "object"
+      ? ctxIn.channelContext.sender.aadObjectId
+      : undefined;
+  const senderIdRaw = ev.senderId || ctxIn.senderId || channelSender;
+  const senderId =
+    typeof senderIdRaw === "string" && senderIdRaw.trim() ? senderIdRaw.trim() : undefined;
   const inputProvenance =
     (ctxIn.inputProvenance && typeof ctxIn.inputProvenance === "object"
       ? ctxIn.inputProvenance
@@ -392,6 +402,7 @@ function hookTurnInfo(event, context) {
     prompt,
     messageId,
     trigger,
+    senderId,
     inputProvenance,
   };
 }

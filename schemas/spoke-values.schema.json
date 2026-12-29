@@ -688,6 +688,105 @@
         "specialistRedirects": {
           "type": "boolean",
           "description": "Enable before_tool_call redirect hints in policy-engine for non-owner calls to claimed exclusive tools (SC05). Default off."
+        },
+        "turnReadBudget": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Per-turn read and discovery budget enforced by policy-engine across nested Code Mode / Tool Search calls, retries, and invocations. Default off. Requires defaultLimits when enabled is true.",
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "then": {
+            "required": [
+              "defaultLimits"
+            ]
+          },
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "limitsByRole": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "maxReads",
+                  "maxDiscovery"
+                ],
+                "properties": {
+                  "maxReads": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "maxDiscovery": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "defaultLimits": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "maxReads",
+                "maxDiscovery"
+              ],
+              "properties": {
+                "maxReads": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "maxDiscovery": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "localTools": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "discoveryTools": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "remoteReadTools": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "sideEffectTools": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "codeModeTools": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
         }
       }
     },

@@ -158,6 +158,7 @@ function buildPolicyList(tiers) {
   // identical counters (tool_cap) do not multi-increment per evaluate.
   // Also collapse turn_read_budget entries in parent-to-child order
   // (admin -> agent -> session) so a child cannot loosen a parent budget.
+  // sideEffectTools cannot reclassify remote reads, discovery, or metered shell tools.
   const collectTurnBudgets = (tier) =>
     Array.isArray(tier)
       ? tier.filter((p) => p && typeof p === "object" && p.type === "turn_read_budget")

@@ -58,4 +58,36 @@ pe = base["plugins"]["entries"]["policy-engine"]
 assert pe["hooks"]["allowConversationAccess"] is True, pe
 print("policy turnReadBudget enabled")
 PY
+
+# 4. adminPolicies turn_read_budget without defaultLimits must fail render.
+if render \
+  --set 'policy.adminPolicies[0].type=turn_read_budget' \
+  --set 'policy.adminPolicies[0].limitsByRole.main.maxReads=25' \
+  --set 'policy.adminPolicies[0].limitsByRole.main.maxDiscovery=10' \
+  > "$out" 2>/dev/null; then
+  fail "expected render to fail when adminPolicies turn_read_budget lacks defaultLimits"
+fi
+echo "adminPolicies turn_read_budget requires defaultLimits"
+
+# 5. adminPolicies turn_read_budget with defaultLimits renders and grants hooks.
+render \
+  --set 'policy.adminPolicies[0].type=turn_read_budget' \
+  --set 'policy.adminPolicies[0].defaultLimits.maxReads=40' \
+  --set 'policy.adminPolicies[0].defaultLimits.maxDiscovery=15' \
+  --set 'policy.adminPolicies[0].limitsByRole.main.maxReads=25' \
+  --set 'policy.adminPolicies[0].limitsByRole.main.maxDiscovery=10' \
+  > "$out"
+extract_base_config "$out" "$cfg"
+python3 - "$out" "$cfg" <<'PY'
+import json, sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "axle-policy")
+pol = json.loads(cm["data"]["policy.json"])
+entry = next(p for p in pol["adminPolicies"] if p.get("type") == "turn_read_budget")
+assert entry["defaultLimits"] == {"maxReads": 40, "maxDiscovery": 15}, entry
+base = json.load(open(sys.argv[2]))
+pe = base["plugins"]["entries"]["policy-engine"]
+assert pe["hooks"]["allowConversationAccess"] is True, pe
+print("adminPolicies turn_read_budget enabled")
+PY
 pass
