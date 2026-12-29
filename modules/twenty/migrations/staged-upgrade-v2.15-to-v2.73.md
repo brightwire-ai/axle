@@ -12,9 +12,8 @@ versions of instance and workspace upgrade steps in a single rollout
 concentrates risk in one migration window and makes regression isolation
 difficult. Existing spokes still on `v2.15.0` must follow the staged six-hop
 path below and its per-stage gates; `migrations/migrate.sh` enforces these
-stage boundaries before running `yarn command:prod upgrade` unless explicitly
-opted out. Upgrading requires hub admin approval per M5 and canary spoke
-validation at each hop.
+stage boundaries before running `yarn command:prod upgrade`. Upgrading requires
+hub admin approval per M5 and canary spoke validation at each hop.
 
 ## Verified stage sequence
 
@@ -62,30 +61,50 @@ downgrade check and before `yarn command:prod upgrade`:
   `upgrade:status` Summary is not already `Up to date`, the hook exits `1` if
   any boundary lies strictly between the highest `Inferred version:` (across
   the instance and provisioned workspaces) and the image `APP_VERSION`. The
-  error names both versions, the next allowed stage, the digest table in this
-  plan, and the overrides.
-- **Why the highest inferred version is used:** One inferred version can lag
-  the stage just completed (for example, after a complete `v2.24.0` hop, the
-  `v2.35.0` image reports the instance as `2.23.0` and the workspace as
-  `2.24.0`), so checking the lowest inferred version falsely refuses a valid
-  hop. Using the highest `Inferred version:` avoids that false refusal. For the
-  `2.24.0` boundary only, the skip check also applies a `2.23.0` floor so a
-  zero-workspace database that completed `v2.24.0` (reported by `v2.35.0` as
-  `2.23.0` only) can advance to `v2.35.0`. Trade-off: a lagging workspace does
-  not hold the staged-upgrade guard back, and the guard does not replace the
-  per-stage "Up to date" gate (the post-upgrade `upgrade:status` check still
-  requires the instance and every workspace to be `Up to date`).
+  error names both versions, the next allowed stage, and the digest table in
+  this plan (and for `2.24.0`, notes that no completion marker was found and
+  that running the `v2.24.0` stage records it).
+- **Highest inferred version and database completion marker:** One inferred
+  version can lag the stage just completed (for example, after a complete
+  `v2.24.0` hop, `v2.35.0` can report the instance at an earlier minor while
+  the workspace reports `2.24.0`), so checking the lowest inferred version
+  would falsely refuse a valid hop. On a zero-workspace database there is no
+  workspace row to raise the highest inferred version. To handle that without
+  weakening version checks, `migrations/migrate.sh` records each completed
+  upgrade in the Twenty database itself, in table
+  `axle_migrate.completed_stage (version text primary key, completed_at
+  timestamptz not null default now())`:
+  - **Write:** only after the post-upgrade `upgrade:status` Summary passes its
+    `Up to date` assertion, the hook idempotently creates the `axle_migrate`
+    schema and `completed_stage` table and inserts the validated `X.Y.Z` image
+    version (`ON CONFLICT (version) DO NOTHING`) using `psql -v
+    ON_ERROR_STOP=1` so any write failure fails the hook.
+  - **Read:** only when the `2.24.0` boundary would otherwise be refused
+    (`db_max < 2.24.0 < image`). The hook checks existence first with
+    `to_regclass('axle_migrate.completed_stage')` so a missing table means no
+    marker, while any `psql` error fails the hook.
+  - **Rule:** the `2.24.0` boundary counts as reached only if `db_max >=
+    2.24.0` or a marker row for exact version `2.24.0` exists (logged when
+    used). All other boundaries (`2.35.0`, `2.45.0`, `2.55.0`, `2.69.0`) keep
+    comparing `db_max` only. Trade-off: a lagging workspace does not hold the
+    staged-upgrade guard back, and the guard does not replace the per-stage
+    `Up to date` gate (the post-upgrade `upgrade:status` check still requires
+    the instance and every workspace to be `Up to date`).
+  - **Why the marker lives in the database:** storing it in a dedicated schema
+    inside the Twenty database needs no Kubernetes RBAC (the migrate hook runs
+    with `automountServiceAccountToken: false` and has no ServiceAccount
+    token), uses the same database role that already creates Twenty's schemas,
+    is included automatically in `migrations/backup.sh`'s `pg_dump` and
+    dropped and restored by `migrations/restore.sh` (so restoring a pre-stage
+    backup also removes later markers), and stays out of the `public`-schema
+    table counts logged by `backup.sh` and `restore.sh`.
 - Fresh databases (`core` schema absent) and re-syncs where the pre-upgrade
   Summary is already `Up to date` are exempt from the staged-upgrade guard;
   each documented single hop and upgrades beyond `v2.73.0` that cross no
-  boundary pass it without an override.
-- **Explicit opt-out:** To bypass the staged-upgrade guard deliberately (for
-  example in a controlled one-shot jump), set `migrate.allowStageSkip: true` in
-  the spoke's `twenty` module values (default `false`, validated as boolean).
-  The chart passes `MIGRATE_ALLOW_STAGE_SKIP` only to the migrate hook
-  container; only the exact value `"true"` bypasses the guard, a bypass logs a
-  warning, and the downgrade guard is never bypassed. Remove
-  `migrate.allowStageSkip: true` once the rollout completes.
+  boundary pass it without any override.
+- **No values bypass:** No chart value or environment variable bypasses the
+  staged-upgrade guard. For an approved exceptional jump, use the
+  [Manual one-shot override](#manual-one-shot-override) procedure below.
 
 Repeat these steps sequentially for Stages 1 through 6; never skip a stage gate
 on a spoke tenant that has not completed the prior stage's workspace commands:
@@ -110,12 +129,78 @@ on a spoke tenant that has not completed the prior stage's workspace commands:
    - `yarn command:prod upgrade` runs instance and per-workspace upgrade
      commands up to `APP_VERSION`, flanked by `yarn command:prod cache:flush`.
    - Post-upgrade `upgrade:status` Summary reports `Instance: Up to date` and
-     no `behind` or `failed` workspaces.
+     no `behind` or `failed` workspaces, after which the hook records
+     `APP_VERSION` in `axle_migrate.completed_stage`.
 4. **PostSync verification (`verify/verify-schema.sh` and `verify/verify.sh`):**
    Wait for server/worker pods (which run with `DISABLE_DB_MIGRATIONS=true`) to
    become healthy and confirm `verify-schema.sh` logs `PASS instance and
    workspaces up to date` before rolling out other spokes or starting the next
    stage.
+
+## Manual one-shot override
+
+The chart never exposes a values or environment-variable bypass for the
+staged-upgrade guard, and nothing persists in chart or fleet values. To run a
+deliberate one-shot jump past an intermediate stage boundary:
+
+- **Prerequisites:** hub admin approval (per M5), a verified pre-upgrade
+  database backup (from the Sync wave `-3` backup hook and its `.sha256`
+  sidecar), and an operator with permission to create, watch, and delete Jobs
+  in the spoke namespace (`spoke-<slug>`).
+- **Guardrails:** `sh /scripts/migrate.sh --allow-stage-skip-to=<X.Y.Z>`
+  applies only to that single invocation and only when `<X.Y.Z>` exactly
+  matches the container's `APP_VERSION` (without a leading `v`). Any mismatch
+  or unknown argument exits non-zero, bypassing a stage boundary logs a
+  warning, and the downgrade guard is never bypassed.
+
+Procedure (replace `<slug>` and `<X.Y.Z>`):
+
+1. Copy the failed `module-twenty-migrate` Job spec into a one-off Job with a
+   new name, no Argo CD hook annotations, `backoffLimit: 0`, and
+   `--allow-stage-skip-to=<X.Y.Z>` appended to the container command:
+
+   ```sh
+   kubectl -n spoke-<slug> get job module-twenty-migrate -o json | jq '
+     {
+       apiVersion,
+       kind,
+       metadata: {
+         name: "module-twenty-migrate-override",
+         namespace: .metadata.namespace,
+         labels: ((.metadata.labels // {}) | del(."argocd.argoproj.io/instance"))
+       },
+       spec: (
+         .spec
+         | del(.selector, .manualSelector)
+         | .backoffLimit = 0
+         | .template.metadata.labels |= ((. // {}) | del(."controller-uid", ."batch.kubernetes.io/controller-uid", ."job-name", ."batch.kubernetes.io/job-name"))
+         | .template.spec.containers |= map(
+             if .name == "migrate"
+             then .command = ["sh", "/scripts/migrate.sh", "--allow-stage-skip-to=<X.Y.Z>"]
+             else .
+             end
+           )
+       )
+     }
+   ' | kubectl create -f -
+   ```
+
+2. Watch the one-off Job until it completes and inspect its logs:
+
+   ```sh
+   kubectl -n spoke-<slug> wait --for=condition=complete --timeout=1800s job/module-twenty-migrate-override
+   kubectl -n spoke-<slug> logs job/module-twenty-migrate-override
+   ```
+
+3. Delete the one-off Job:
+
+   ```sh
+   kubectl -n spoke-<slug> delete job module-twenty-migrate-override
+   ```
+
+4. Re-sync the spoke's Twenty Argo CD Application. Because the database is now
+   up to date for `<X.Y.Z>`, the normal migrate hook passes cleanly and nothing
+   persists in fleet or chart values.
 
 ## Pre-upgrade checks and upstream changes
 

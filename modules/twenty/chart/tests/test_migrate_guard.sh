@@ -12,7 +12,108 @@ grep -Fq "cd \"$tmp/app\"" "$tmp/migrate.sh" || fail "could not substitute cd ta
 
 cat > "$tmp/bin/psql" <<'STUB'
 #!/bin/sh
-printf '%s\n' "${STUB_HAS_CORE:-t}"
+set -eu
+on_error_stop=0
+sql=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -v)
+      shift
+      [ "${1:-}" = "ON_ERROR_STOP=1" ] && on_error_stop=1
+      shift
+      ;;
+    -vON_ERROR_STOP=1)
+      on_error_stop=1
+      shift
+      ;;
+    -c|-tAc|-tAqc)
+      shift
+      sql=${1:-}
+      shift
+      ;;
+    -q|-t|-A|-tA|-tAq)
+      shift
+      ;;
+    postgres://*|postgresql://*)
+      shift
+      ;;
+    *)
+      printf 'unexpected psql arg: %s\n' "$1" >&2
+      exit 97
+      ;;
+  esac
+done
+if [ -z "$sql" ]; then
+  sql=$(cat)
+fi
+
+case "$sql" in
+  *"information_schema.schemata"*"schema_name = 'core'"*)
+    printf 'has_core\n' >> "$STUB_PSQL_LOG"
+    if [ "${STUB_FAIL_HAS_CORE:-0}" = "1" ]; then
+      printf 'psql: simulated has_core error\n' >&2
+      exit 2
+    fi
+    printf '%s\n' "${STUB_HAS_CORE:-t}"
+    ;;
+  *"to_regclass('axle_migrate.completed_stage')"*)
+    printf 'to_regclass\n' >> "$STUB_PSQL_LOG"
+    if [ "${STUB_FAIL_MARKER_REGCLASS:-0}" = "1" ]; then
+      printf 'psql: simulated to_regclass error\n' >&2
+      exit 2
+    fi
+    if [ -f "$STUB_MARKER_DB" ]; then
+      printf 't\n'
+    else
+      printf 'f\n'
+    fi
+    ;;
+  *"FROM axle_migrate.completed_stage WHERE version = '"*)
+    ver=$(printf '%s\n' "$sql" | sed -n "s/.*WHERE version = '\([^']*\)'.*/\1/p")
+    printf 'read_marker:%s\n' "$ver" >> "$STUB_PSQL_LOG"
+    if [ "${STUB_FAIL_MARKER_READ:-0}" = "1" ]; then
+      printf 'psql: simulated marker read error\n' >&2
+      exit 2
+    fi
+    if [ ! -f "$STUB_MARKER_DB" ]; then
+      printf 'ERROR: relation "axle_migrate.completed_stage" does not exist\n' >&2
+      exit 1
+    fi
+    if grep -Fxq "$ver" "$STUB_MARKER_DB"; then
+      printf 't\n'
+    else
+      printf 'f\n'
+    fi
+    ;;
+  *"CREATE SCHEMA IF NOT EXISTS axle_migrate;"*"CREATE TABLE IF NOT EXISTS axle_migrate.completed_stage"*"INSERT INTO axle_migrate.completed_stage (version)"*"ON CONFLICT (version) DO NOTHING;"*)
+    if [ "$on_error_stop" != "1" ]; then
+      printf 'psql stub: marker write must set -v ON_ERROR_STOP=1\n' >&2
+      exit 98
+    fi
+    ver=$(printf '%s\n' "$sql" | sed -n "s/.*VALUES ('\([^']*\)').*/\1/p")
+    printf 'write_marker:%s\n' "$ver" >> "$STUB_PSQL_LOG"
+    if [ "${STUB_FAIL_MARKER_WRITE:-0}" = "1" ]; then
+      printf 'psql: simulated marker write error\n' >&2
+      exit 3
+    fi
+    case "$ver" in
+      ""|*[!0-9.]*)
+        printf 'psql stub: non-semver version interpolated: %s\n' "$ver" >&2
+        exit 96
+        ;;
+    esac
+    if [ ! -f "$STUB_MARKER_DB" ]; then
+      : > "$STUB_MARKER_DB"
+    fi
+    if ! grep -Fxq "$ver" "$STUB_MARKER_DB"; then
+      printf '%s\n' "$ver" >> "$STUB_MARKER_DB"
+    fi
+    ;;
+  *)
+    printf 'unexpected psql sql: %s\n' "$sql" >&2
+    exit 99
+    ;;
+esac
 STUB
 chmod +x "$tmp/bin/psql"
 
@@ -30,16 +131,31 @@ case "$*" in
   "command:prod upgrade:status")
     if [ -f "$STUB_UPGRADED_FILE" ]; then
       ver="${APP_VERSION#v}"
+      if [ "${STUB_AFTER_NO_SUMMARY:-0}" = "1" ]; then
+        printf '\nAPP_VERSION: %s\n(no summary)\n' "$ver"
+        exit 0
+      fi
       printf '\n\033[1mAPP_VERSION: %s\033[0m\n\n' "$ver"
       printf '\033[1mInstance\033[0m\n'
       printf '  Inferred version: %s\n' "$ver"
-      printf '  Status:           \033[32mUp to date\033[0m\n\n'
-      printf '\033[1mSummary\033[0m\n'
-      printf '  Instance: \033[32mUp to date\033[0m\n'
-      if [ "${STUB_NO_WORKSPACES:-0}" = "1" ]; then
-        printf '  No workspaces\n'
+      if [ "${STUB_AFTER_STATE:-up_to_date}" = "behind" ]; then
+        printf '  Status:           \033[33mBehind\033[0m\n\n'
+        printf '\033[1mSummary\033[0m\n'
+        printf '  Instance: \033[33mBehind\033[0m\n'
+        if [ "${STUB_NO_WORKSPACES:-0}" = "1" ]; then
+          printf '  No workspaces\n'
+        else
+          printf '  Workspaces: \033[32m0 up to date\033[0m, \033[33m1 behind\033[0m, \033[31m0 failed\033[0m (1 total)\n'
+        fi
       else
-        printf '  Workspaces: \033[32m1 up to date\033[0m, \033[33m0 behind\033[0m, \033[31m0 failed\033[0m (1 total)\n'
+        printf '  Status:           \033[32mUp to date\033[0m\n\n'
+        printf '\033[1mSummary\033[0m\n'
+        printf '  Instance: \033[32mUp to date\033[0m\n'
+        if [ "${STUB_NO_WORKSPACES:-0}" = "1" ]; then
+          printf '  No workspaces\n'
+        else
+          printf '  Workspaces: \033[32m1 up to date\033[0m, \033[33m0 behind\033[0m, \033[31m0 failed\033[0m (1 total)\n'
+        fi
       fi
       printf '\nConnection terminated unexpectedly\n'
     else
@@ -48,6 +164,10 @@ case "$*" in
     exit 0
     ;;
   "command:prod upgrade")
+    if [ "${STUB_UPGRADE_FAIL:-0}" = "1" ]; then
+      printf 'simulated upgrade failure\n' >&2
+      exit 1
+    fi
     : > "$STUB_UPGRADED_FILE"
     exit 0
     ;;
@@ -107,12 +227,43 @@ write_status() {
   } > "$file"
 }
 
+reset_markers() {
+  rm -f "$tmp/markers.db"
+}
+
+seed_markers() {
+  : > "$tmp/markers.db"
+  local v
+  for v in "$@"; do
+    printf '%s\n' "$v" >> "$tmp/markers.db"
+  done
+}
+
+# run_migrate <has_core> <app_ver> <no_ws> [script_args...]
+# Optional caller env overrides:
+#   TEST_OLD_ENV_SKIP, STUB_FAIL_MARKER_REGCLASS, STUB_FAIL_MARKER_READ,
+#   STUB_FAIL_MARKER_WRITE, STUB_UPGRADE_FAIL, STUB_AFTER_STATE, STUB_AFTER_NO_SUMMARY
 run_migrate() {
-  local has_core=$1 app_ver=$2 allow_skip=$3 no_ws=${4:-0}
-  rm -f "$tmp/yarn.log" "$tmp/upgraded" "$tmp/out.txt"
+  local has_core=$1 app_ver=$2 no_ws=$3
+  shift 3
+  rm -f "$tmp/yarn.log" "$tmp/psql.log" "$tmp/upgraded" "$tmp/out.txt"
   : > "$tmp/yarn.log"
+  : > "$tmp/psql.log"
   local rc=0
-  if [ "$allow_skip" = "__UNSET__" ]; then
+  if [ -n "${TEST_OLD_ENV_SKIP:-}" ]; then
+    PATH="$tmp/bin:$PATH" \
+      PG_DATABASE_URL="postgres://stub@localhost:5432/twenty" \
+      APP_VERSION="$app_ver" \
+      MIGRATE_ALLOW_STAGE_SKIP="$TEST_OLD_ENV_SKIP" \
+      STUB_HAS_CORE="$has_core" \
+      STUB_NO_WORKSPACES="$no_ws" \
+      STUB_YARN_LOG="$tmp/yarn.log" \
+      STUB_PSQL_LOG="$tmp/psql.log" \
+      STUB_MARKER_DB="$tmp/markers.db" \
+      STUB_BEFORE_FILE="$tmp/before.txt" \
+      STUB_UPGRADED_FILE="$tmp/upgraded" \
+      sh "$tmp/migrate.sh" "$@" > "$tmp/out.txt" 2>&1 || rc=$?
+  else
     env -u MIGRATE_ALLOW_STAGE_SKIP \
       PATH="$tmp/bin:$PATH" \
       PG_DATABASE_URL="postgres://stub@localhost:5432/twenty" \
@@ -120,20 +271,11 @@ run_migrate() {
       STUB_HAS_CORE="$has_core" \
       STUB_NO_WORKSPACES="$no_ws" \
       STUB_YARN_LOG="$tmp/yarn.log" \
+      STUB_PSQL_LOG="$tmp/psql.log" \
+      STUB_MARKER_DB="$tmp/markers.db" \
       STUB_BEFORE_FILE="$tmp/before.txt" \
       STUB_UPGRADED_FILE="$tmp/upgraded" \
-      sh "$tmp/migrate.sh" > "$tmp/out.txt" 2>&1 || rc=$?
-  else
-    PATH="$tmp/bin:$PATH" \
-      PG_DATABASE_URL="postgres://stub@localhost:5432/twenty" \
-      APP_VERSION="$app_ver" \
-      MIGRATE_ALLOW_STAGE_SKIP="$allow_skip" \
-      STUB_HAS_CORE="$has_core" \
-      STUB_NO_WORKSPACES="$no_ws" \
-      STUB_YARN_LOG="$tmp/yarn.log" \
-      STUB_BEFORE_FILE="$tmp/before.txt" \
-      STUB_UPGRADED_FILE="$tmp/upgraded" \
-      sh "$tmp/migrate.sh" > "$tmp/out.txt" 2>&1 || rc=$?
+      sh "$tmp/migrate.sh" "$@" > "$tmp/out.txt" 2>&1 || rc=$?
   fi
   return "$rc"
 }
@@ -146,20 +288,40 @@ assert_upgrade_not_called() {
   ! grep -Fxq "command:prod upgrade" "$tmp/yarn.log" || fail "$1: yarn command:prod upgrade must not be called"
 }
 
-# 1. Direct jump 2.15.0 -> 2.73.0 is refused without calling upgrade.
+assert_marker_recorded() {
+  local ver=$1 msg=$2
+  grep -Fxq "write_marker:$ver" "$tmp/psql.log" || fail "$msg: expected write_marker:$ver in psql log ($(cat "$tmp/psql.log"))"
+  if ! { [ -f "$tmp/markers.db" ] && grep -Fxq "$ver" "$tmp/markers.db"; }; then
+    fail "$msg: expected marker '$ver' persisted"
+  fi
+}
+
+assert_marker_not_written() {
+  ! grep -q '^write_marker:' "$tmp/psql.log" || fail "$1: marker must not be written (psql log: $(cat "$tmp/psql.log"))"
+}
+
+assert_marker_not_read() {
+  ! grep -qE '^(to_regclass|read_marker:)' "$tmp/psql.log" || fail "$1: marker table must not be queried (psql log: $(cat "$tmp/psql.log"))"
+}
+
+# 1. Direct jump 2.15.0 -> 2.73.0 is refused without calling upgrade or writing a marker.
+reset_markers
 write_status "$tmp/before.txt" "2.73.0" "2.15.0" "behind" "2.15.0"
-rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
 assert_eq "$rc" 1 "direct 2.15.0 -> 2.73.0 must exit 1"
 assert_upgrade_not_called "direct 2.15.0 -> 2.73.0"
+assert_marker_not_written "direct 2.15.0 -> 2.73.0"
 assert_grep '2\.15\.0' "$tmp/out.txt" "direct skip error names DB version"
 assert_grep '2\.73\.0' "$tmp/out.txt" "direct skip error names image version"
 assert_grep 'v2\.24\.0' "$tmp/out.txt" "direct skip error names next allowed stage"
+assert_grep 'no completion marker' "$tmp/out.txt" "2.24.0 refusal states no completion marker was found"
+assert_grep 'running the v2\.24\.0 stage records it' "$tmp/out.txt" "2.24.0 refusal explains running v2.24.0 records the marker"
 assert_grep 'staged-upgrade-v2\.15-to-v2\.73\.md' "$tmp/out.txt" "direct skip error points to plan"
 assert_grep 'values\.image.*digest' "$tmp/out.txt" "direct skip error directs operator to pin values.image to the stage digest"
 assert_grep 'table' "$tmp/out.txt" "direct skip error references the plan table"
-assert_grep 'migrate\.allowStageSkip' "$tmp/out.txt" "direct skip error mentions opt-out"
+assert_not_grep 'allowStageSkip|--allow-stage-skip-to' "$tmp/out.txt" "refusal must not advertise bypass option"
 
-# 2. Every documented single hop is allowed.
+# 2. Every documented single hop is allowed, never reads the marker, and records its stage marker.
 for hop in \
   "2.15.0:2.24.0" \
   "2.24.0:2.35.0" \
@@ -167,186 +329,370 @@ for hop in \
   "2.45.0:2.55.0" \
   "2.55.0:2.69.0" \
   "2.69.0:2.73.0"; do
+  reset_markers
   from=${hop%:*}
   to=${hop#*:}
   write_status "$tmp/before.txt" "$to" "$from" "behind" "$from"
-  rc=0; run_migrate "t" "v$to" "false" || rc=$?
+  rc=0; run_migrate "t" "v$to" "0" || rc=$?
   assert_eq "$rc" 0 "documented hop $from -> $to must succeed (output: $(cat "$tmp/out.txt"))"
   assert_upgrade_called "documented hop $from -> $to"
+  assert_marker_not_read "documented hop $from -> $to"
+  assert_marker_recorded "$to" "documented hop $from -> $to"
 done
 
-# 2b. Documented hop with zero workspaces (e.g. 2.69.0 -> 2.73.0) is allowed.
+# 2b. Documented hop with zero workspaces (e.g. 2.69.0 -> 2.73.0) is allowed and records marker.
+reset_markers
 write_status "$tmp/before.txt" "2.73.0" "2.69.0" "behind"
-rc=0; run_migrate "t" "v2.73.0" "false" "1" || rc=$?
+rc=0; run_migrate "t" "v2.73.0" "1" || rc=$?
 assert_eq "$rc" 0 "documented hop 2.69.0 -> 2.73.0 with no workspaces must succeed"
 assert_upgrade_called "documented hop 2.69.0 -> 2.73.0 with no workspaces"
+assert_marker_not_read "documented hop 2.69.0 -> 2.73.0 with no workspaces"
+assert_marker_recorded "2.73.0" "documented hop 2.69.0 -> 2.73.0 with no workspaces"
 
-# 3. Intermediate stage skips (2.24 -> 2.45, 2.55 -> 2.73) are refused without calling upgrade.
+# 3. Intermediate stage skips (2.24 -> 2.45, 2.55 -> 2.73) are refused without querying marker or calling upgrade.
+reset_markers
 write_status "$tmp/before.txt" "2.45.0" "2.24.0" "behind" "2.24.0"
-rc=0; run_migrate "t" "v2.45.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.45.0" "0" || rc=$?
 assert_eq "$rc" 1 "skip 2.24.0 -> 2.45.0 must exit 1"
 assert_upgrade_not_called "skip 2.24.0 -> 2.45.0"
+assert_marker_not_read "skip 2.24.0 -> 2.45.0"
+assert_marker_not_written "skip 2.24.0 -> 2.45.0"
 assert_grep '2\.24\.0' "$tmp/out.txt" "2.24 -> 2.45 error names DB version"
 assert_grep '2\.45\.0' "$tmp/out.txt" "2.24 -> 2.45 error names image version"
 assert_grep 'v2\.35\.0' "$tmp/out.txt" "2.24 -> 2.45 error names next stage v2.35.0"
+assert_not_grep 'allowStageSkip|--allow-stage-skip-to' "$tmp/out.txt" "2.24 -> 2.45 refusal must not advertise bypass"
 
+reset_markers
 write_status "$tmp/before.txt" "2.73.0" "2.55.0" "behind" "2.55.0"
-rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
 assert_eq "$rc" 1 "skip 2.55.0 -> 2.73.0 must exit 1"
 assert_upgrade_not_called "skip 2.55.0 -> 2.73.0"
+assert_marker_not_read "skip 2.55.0 -> 2.73.0"
+assert_marker_not_written "skip 2.55.0 -> 2.73.0"
 assert_grep 'v2\.69\.0' "$tmp/out.txt" "2.55 -> 2.73 error names next stage v2.69.0"
 
 # 4. Highest inferred version drives the guard: after a complete v2.24.0 hop, v2.35.0
-#    can report Instance 2.23.0 and Workspace 2.24.0; advancing to 2.35.0 is allowed,
-#    while skipping ahead to 2.45.0 from that same pair is refused (next stage v2.35.0).
+#    can report Instance 2.23.0 and Workspace 2.24.0; advancing to 2.35.0 is allowed
+#    via db_max without consulting the marker, while skipping to 2.45.0 is refused.
+reset_markers
 write_status "$tmp/before.txt" "2.35.0" "2.23.0" "behind" "2.24.0"
-rc=0; run_migrate "t" "v2.35.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.35.0" "0" || rc=$?
 assert_eq "$rc" 0 "instance 2.23.0 + workspace 2.24.0 -> 2.35.0 must succeed (output: $(cat "$tmp/out.txt"))"
 assert_upgrade_called "instance 2.23.0 + workspace 2.24.0 -> 2.35.0"
+assert_marker_not_read "instance 2.23.0 + workspace 2.24.0 -> 2.35.0"
+assert_marker_recorded "2.35.0" "instance 2.23.0 + workspace 2.24.0 -> 2.35.0"
 assert_grep 'image v2\.35\.0; database last migrated by Twenty 2\.24\.0' "$tmp/out.txt" "single log line reports highest inferred version 2.24.0"
 
+reset_markers
 write_status "$tmp/before.txt" "2.45.0" "2.23.0" "behind" "2.24.0"
-rc=0; run_migrate "t" "v2.45.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.45.0" "0" || rc=$?
 assert_eq "$rc" 1 "instance 2.23.0 + workspace 2.24.0 -> 2.45.0 must exit 1"
 assert_upgrade_not_called "instance 2.23.0 + workspace 2.24.0 -> 2.45.0"
+assert_marker_not_read "instance 2.23.0 + workspace 2.24.0 -> 2.45.0"
 assert_grep '2\.24\.0' "$tmp/out.txt" "2.23.0/2.24.0 -> 2.45.0 error names highest inferred version 2.24.0"
 assert_grep '2\.45\.0' "$tmp/out.txt" "2.23.0/2.24.0 -> 2.45.0 error names image version 2.45.0"
 assert_grep 'v2\.35\.0' "$tmp/out.txt" "2.23.0/2.24.0 -> 2.45.0 error names next stage v2.35.0"
 
-# 4b. Zero-workspace database that completed v2.24.0 is reported by v2.35.0 as 2.23.0 only:
-#     the 2.24.0 boundary uses a 2.23.0 floor for the skip check only, without changing
-#     later boundaries or the downgrade guard.
+# 4b. Completion marker for the 2.24.0 boundary (no 2.23.0 floor).
+# 2.23.0 without marker table -> 2.35.0 refused naming v2.24.0.
+reset_markers
 write_status "$tmp/before.txt" "2.35.0" "2.23.0" "behind"
-rc=0; run_migrate "t" "v2.35.0" "false" "1" || rc=$?
-assert_eq "$rc" 0 "2.23.0 alone -> 2.35.0 must succeed (output: $(cat "$tmp/out.txt"))"
-assert_upgrade_called "2.23.0 alone -> 2.35.0"
-assert_grep 'image v2\.35\.0; database last migrated by Twenty 2\.23\.0' "$tmp/out.txt" "2.23.0 alone log line reports 2.23.0"
+rc=0; run_migrate "t" "v2.35.0" "1" || rc=$?
+assert_eq "$rc" 1 "2.23.0 without marker -> 2.35.0 must exit 1"
+assert_upgrade_not_called "2.23.0 without marker -> 2.35.0"
+assert_marker_not_written "2.23.0 without marker -> 2.35.0"
+grep -Fxq "to_regclass" "$tmp/psql.log" || fail "2.23.0 without marker must check to_regclass first"
+! grep -q '^read_marker:' "$tmp/psql.log" || fail "missing marker table must not query completed_stage"
+assert_grep '2\.23\.0' "$tmp/out.txt" "2.23.0 without marker error names DB version 2.23.0"
+assert_grep '2\.35\.0' "$tmp/out.txt" "2.23.0 without marker error names image version 2.35.0"
+assert_grep 'v2\.24\.0' "$tmp/out.txt" "2.23.0 without marker error names next stage v2.24.0"
+assert_grep 'no completion marker' "$tmp/out.txt" "2.23.0 without marker says no completion marker found"
+assert_grep 'running the v2\.24\.0 stage records it' "$tmp/out.txt" "2.23.0 without marker says running v2.24.0 records it"
 
+# 2.23.0 with marker table present but lacking exact 2.24.0 row -> 2.35.0 refused naming v2.24.0.
+seed_markers "2.23.0" "2.35.0"
+write_status "$tmp/before.txt" "2.35.0" "2.23.0" "behind"
+rc=0; run_migrate "t" "v2.35.0" "1" || rc=$?
+assert_eq "$rc" 1 "2.23.0 with non-2.24.0 markers -> 2.35.0 must exit 1"
+assert_upgrade_not_called "2.23.0 with non-2.24.0 markers -> 2.35.0"
+assert_marker_not_written "2.23.0 with non-2.24.0 markers -> 2.35.0"
+grep -Fxq "read_marker:2.24.0" "$tmp/psql.log" || fail "must query exact version 2.24.0"
+assert_grep 'v2\.24\.0' "$tmp/out.txt" "2.23.0 with wrong markers error names v2.24.0"
+
+# 2.23.0 with exact 2.24.0 marker -> 2.35.0 allowed, logs marker usage, records 2.35.0.
+seed_markers "2.24.0"
+write_status "$tmp/before.txt" "2.35.0" "2.23.0" "behind"
+rc=0; run_migrate "t" "v2.35.0" "1" || rc=$?
+assert_eq "$rc" 0 "2.23.0 with 2.24.0 marker -> 2.35.0 must succeed (output: $(cat "$tmp/out.txt"))"
+assert_upgrade_called "2.23.0 with 2.24.0 marker -> 2.35.0"
+assert_marker_recorded "2.35.0" "2.23.0 with 2.24.0 marker -> 2.35.0"
+assert_grep 'image v2\.35\.0; database last migrated by Twenty 2\.23\.0' "$tmp/out.txt" "2.23.0 with marker log line reports 2.23.0"
+assert_grep 'completion marker.*2\.24\.0' "$tmp/out.txt" "must log when 2.24.0 marker is used"
+
+# End-to-end zero-workspace chain: 2.15.0 -> 2.24.0 records 2.24.0, then 2.23.0 -> 2.35.0 uses it.
+reset_markers
+write_status "$tmp/before.txt" "2.24.0" "2.15.0" "behind"
+rc=0; run_migrate "t" "v2.24.0" "1" || rc=$?
+assert_eq "$rc" 0 "zero-workspace 2.15.0 -> 2.24.0 must succeed"
+assert_marker_recorded "2.24.0" "zero-workspace 2.15.0 -> 2.24.0"
+write_status "$tmp/before.txt" "2.35.0" "2.23.0" "behind"
+rc=0; run_migrate "t" "v2.35.0" "1" || rc=$?
+assert_eq "$rc" 0 "zero-workspace 2.23.0 -> 2.35.0 after v2.24.0 must succeed via marker"
+assert_upgrade_called "zero-workspace 2.23.0 -> 2.35.0 after v2.24.0"
+assert_marker_recorded "2.35.0" "zero-workspace 2.23.0 -> 2.35.0 after v2.24.0"
+
+# 2.23.0 with 2.24.0 marker -> 2.45.0 refused naming v2.35.0 (later boundaries compare db_max).
+seed_markers "2.24.0"
 write_status "$tmp/before.txt" "2.45.0" "2.23.0" "behind"
-rc=0; run_migrate "t" "v2.45.0" "false" "1" || rc=$?
-assert_eq "$rc" 1 "2.23.0 alone -> 2.45.0 must exit 1"
-assert_upgrade_not_called "2.23.0 alone -> 2.45.0"
-assert_grep '2\.23\.0' "$tmp/out.txt" "2.23.0 -> 2.45.0 error names DB version 2.23.0"
-assert_grep '2\.45\.0' "$tmp/out.txt" "2.23.0 -> 2.45.0 error names image version 2.45.0"
-assert_grep 'v2\.35\.0' "$tmp/out.txt" "2.23.0 -> 2.45.0 error names next stage v2.35.0"
+rc=0; run_migrate "t" "v2.45.0" "1" || rc=$?
+assert_eq "$rc" 1 "2.23.0 with 2.24.0 marker -> 2.45.0 must exit 1"
+assert_upgrade_not_called "2.23.0 with 2.24.0 marker -> 2.45.0"
+assert_marker_not_written "2.23.0 with 2.24.0 marker -> 2.45.0"
+assert_grep '2\.23\.0' "$tmp/out.txt" "2.23.0+marker -> 2.45.0 error names DB version 2.23.0"
+assert_grep '2\.45\.0' "$tmp/out.txt" "2.23.0+marker -> 2.45.0 error names image version 2.45.0"
+assert_grep 'v2\.35\.0' "$tmp/out.txt" "2.23.0+marker -> 2.45.0 error names next stage v2.35.0"
 
+# Non-2.24.0 boundaries never consult markers: 2.24.0 with 2.35.0 marker -> 2.45.0 still refused.
+seed_markers "2.24.0" "2.35.0"
+write_status "$tmp/before.txt" "2.45.0" "2.24.0" "behind"
+rc=0; run_migrate "t" "v2.45.0" "1" || rc=$?
+assert_eq "$rc" 1 "2.24.0 with 2.35.0 marker -> 2.45.0 must still exit 1"
+assert_upgrade_not_called "2.24.0 with 2.35.0 marker -> 2.45.0"
+assert_marker_not_read "2.24.0 with 2.35.0 marker -> 2.45.0"
+assert_grep 'v2\.35\.0' "$tmp/out.txt" "2.24.0 -> 2.45.0 names v2.35.0"
+
+# 2.22.0 without marker -> 2.35.0 refused naming v2.24.0.
+reset_markers
 write_status "$tmp/before.txt" "2.35.0" "2.22.0" "behind"
-rc=0; run_migrate "t" "v2.35.0" "false" "1" || rc=$?
+rc=0; run_migrate "t" "v2.35.0" "1" || rc=$?
 assert_eq "$rc" 1 "2.22.0 -> 2.35.0 must exit 1"
 assert_upgrade_not_called "2.22.0 -> 2.35.0"
 assert_grep '2\.22\.0' "$tmp/out.txt" "2.22.0 -> 2.35.0 error names DB version 2.22.0"
 assert_grep '2\.35\.0' "$tmp/out.txt" "2.22.0 -> 2.35.0 error names image version 2.35.0"
 assert_grep 'v2\.24\.0' "$tmp/out.txt" "2.22.0 -> 2.35.0 error names next stage v2.24.0"
 
+# Downgrade 2.24.0 -> 2.23.0 refused even when 2.24.0 marker exists.
+seed_markers "2.24.0"
 write_status "$tmp/before.txt" "2.23.0" "2.24.0" "behind"
-rc=0; run_migrate "t" "v2.23.0" "false" "1" || rc=$?
+rc=0; run_migrate "t" "v2.23.0" "1" || rc=$?
 assert_eq "$rc" 1 "downgrade 2.24.0 -> 2.23.0 must still exit 1"
 assert_upgrade_not_called "downgrade 2.24.0 -> 2.23.0"
+assert_marker_not_written "downgrade 2.24.0 -> 2.23.0"
 assert_grep 'cannot downgrade' "$tmp/out.txt" "downgrade 2.24.0 -> 2.23.0 error message"
 
-# 5. Fresh database (has_core=f) goes straight to v2.73.0 without being blocked.
+# 4c. Marker is written ONLY after post-upgrade "Up to date" succeeds.
+reset_markers
+write_status "$tmp/before.txt" "2.24.0" "2.15.0" "behind" "2.15.0"
+rc=0; STUB_UPGRADE_FAIL=1 run_migrate "t" "v2.24.0" "0" || rc=$?
+assert_eq "$rc" 1 "failed yarn upgrade must exit non-zero"
+assert_marker_not_written "failed yarn upgrade must not write marker"
+
+reset_markers
+write_status "$tmp/before.txt" "2.24.0" "2.15.0" "behind" "2.15.0"
+rc=0; STUB_AFTER_STATE=behind run_migrate "t" "v2.24.0" "0" || rc=$?
+assert_eq "$rc" 1 "post-upgrade Behind must exit 1"
+assert_upgrade_called "post-upgrade Behind"
+assert_marker_not_written "post-upgrade Behind must not write marker"
+
+reset_markers
+write_status "$tmp/before.txt" "2.24.0" "2.15.0" "behind" "2.15.0"
+rc=0; STUB_AFTER_NO_SUMMARY=1 run_migrate "t" "v2.24.0" "0" || rc=$?
+assert_eq "$rc" 1 "post-upgrade missing Summary must exit 1"
+assert_upgrade_called "post-upgrade missing Summary"
+assert_marker_not_written "post-upgrade missing Summary must not write marker"
+
+# Idempotent marker write (ON CONFLICT DO NOTHING) across repeated runs.
+seed_markers "2.24.0"
+write_status "$tmp/before.txt" "2.24.0" "2.24.0" "up_to_date" "2.24.0"
+rc=0; run_migrate "t" "v2.24.0" "0" || rc=$?
+assert_eq "$rc" 0 "repeated v2.24.0 run must succeed idempotently"
+assert_eq "$(grep -c '^2\.24\.0$' "$tmp/markers.db")" 1 "idempotent marker write must keep single row"
+
+# 4d. Marker read and write psql errors fail the hook.
+reset_markers
+write_status "$tmp/before.txt" "2.35.0" "2.23.0" "behind"
+rc=0; STUB_FAIL_MARKER_REGCLASS=1 run_migrate "t" "v2.35.0" "1" || rc=$?
+assert_eq "$rc" 1 "to_regclass psql error must fail the hook"
+assert_upgrade_not_called "to_regclass psql error"
+assert_marker_not_written "to_regclass psql error"
+
+seed_markers "2.24.0"
+write_status "$tmp/before.txt" "2.35.0" "2.23.0" "behind"
+rc=0; STUB_FAIL_MARKER_READ=1 run_migrate "t" "v2.35.0" "1" || rc=$?
+assert_eq "$rc" 1 "marker read psql error must fail the hook"
+assert_upgrade_not_called "marker read psql error"
+assert_marker_not_written "marker read psql error"
+
+reset_markers
+write_status "$tmp/before.txt" "2.24.0" "2.15.0" "behind" "2.15.0"
+rc=0; STUB_FAIL_MARKER_WRITE=1 run_migrate "t" "v2.24.0" "0" || rc=$?
+assert_eq "$rc" 1 "marker write psql error must fail the hook"
+assert_upgrade_called "marker write psql error occurs after upgrade"
+[ ! -f "$tmp/markers.db" ] || fail "failed marker write must not persist marker"
+
+# 5. Fresh database (has_core=f) goes straight to v2.73.0 without being blocked and records 2.73.0.
+reset_markers
 write_status "$tmp/before.txt" "2.73.0" "2.73.0" "up_to_date"
-rc=0; run_migrate "f" "v2.73.0" "false" "1" || rc=$?
+rc=0; run_migrate "f" "v2.73.0" "1" || rc=$?
 assert_eq "$rc" 0 "fresh DB to v2.73.0 must succeed"
 grep -Fxq "database:init:prod" "$tmp/yarn.log" || fail "fresh DB must run database:init:prod"
 assert_upgrade_called "fresh DB to v2.73.0"
+assert_marker_not_read "fresh DB to v2.73.0"
+assert_marker_recorded "2.73.0" "fresh DB to v2.73.0"
 
 # 5b. Even if post-init upgrade:status reported a lagging version, has_core=f still exempts it from the stage guard.
+reset_markers
 write_status "$tmp/before.txt" "2.73.0" "2.15.0" "behind"
-rc=0; run_migrate "f" "v2.73.0" "false" "1" || rc=$?
+rc=0; run_migrate "f" "v2.73.0" "1" || rc=$?
 assert_eq "$rc" 0 "fresh DB must be exempt from stage guard"
 assert_upgrade_called "fresh DB lagging status"
+assert_marker_not_read "fresh DB lagging status"
+assert_marker_recorded "2.73.0" "fresh DB lagging status"
 
 # 6. Re-sync where pre-upgrade Summary is already up to date is exempt from the staged-upgrade guard.
+reset_markers
 write_status "$tmp/before.txt" "2.73.0" "2.73.0" "up_to_date" "2.73.0"
-rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
 assert_eq "$rc" 0 "up-to-date re-sync at v2.73.0 must succeed"
 assert_upgrade_called "up-to-date re-sync at v2.73.0"
+assert_marker_not_read "up-to-date re-sync at v2.73.0"
+assert_marker_recorded "2.73.0" "up-to-date re-sync at v2.73.0"
 
-# 6b. Up-to-date pre-upgrade Summary is exempt from the staged-upgrade guard even if inferred version lagged (e.g. command-free release).
+# 6b. Up-to-date pre-upgrade Summary is exempt from the staged-upgrade guard even if inferred version lagged.
+reset_markers
 write_status "$tmp/before.txt" "2.73.0" "2.15.0" "up_to_date" "2.15.0"
-rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
 assert_eq "$rc" 0 "up-to-date Summary must be exempt from stage guard"
 assert_upgrade_called "up-to-date Summary lagging inferred version"
+assert_marker_not_read "up-to-date Summary lagging inferred version"
 
 # 7. Upgrades beyond 2.73.0 that cross no boundary are allowed.
+reset_markers
 write_status "$tmp/before.txt" "2.74.0" "2.73.0" "behind" "2.73.0"
-rc=0; run_migrate "t" "v2.74.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.74.0" "0" || rc=$?
 assert_eq "$rc" 0 "post-2.73 upgrade 2.73.0 -> 2.74.0 must succeed"
 assert_upgrade_called "2.73.0 -> 2.74.0"
+assert_marker_recorded "2.74.0" "2.73.0 -> 2.74.0"
 
+reset_markers
 write_status "$tmp/before.txt" "2.90.0" "2.73.0" "behind" "2.73.0"
-rc=0; run_migrate "t" "v2.90.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.90.0" "0" || rc=$?
 assert_eq "$rc" 0 "post-2.73 upgrade 2.73.0 -> 2.90.0 must succeed"
 assert_upgrade_called "2.73.0 -> 2.90.0"
+assert_marker_recorded "2.90.0" "2.73.0 -> 2.90.0"
 
-# 8. Explicit opt-out: only exact "true" bypasses the guard and logs a warning.
+# 8. Old env var MIGRATE_ALLOW_STAGE_SKIP has no effect; only --allow-stage-skip-to=<X.Y.Z>
+#    matching the exact image version bypasses the staged-upgrade guard (logged as WARNING).
+reset_markers
 write_status "$tmp/before.txt" "2.73.0" "2.15.0" "behind" "2.15.0"
-rc=0; run_migrate "t" "v2.73.0" "true" || rc=$?
-assert_eq "$rc" 0 "opt-out MIGRATE_ALLOW_STAGE_SKIP=true must allow 2.15.0 -> 2.73.0"
-assert_upgrade_called "opt-out 2.15.0 -> 2.73.0"
-assert_grep 'WARNING:.*allowStageSkip' "$tmp/out.txt" "opt-out bypass must be logged"
+rc=0; TEST_OLD_ENV_SKIP="true" run_migrate "t" "v2.73.0" "0" || rc=$?
+assert_eq "$rc" 1 "legacy env MIGRATE_ALLOW_STAGE_SKIP=true must have no effect"
+assert_upgrade_not_called "legacy env MIGRATE_ALLOW_STAGE_SKIP=true"
+assert_marker_not_written "legacy env MIGRATE_ALLOW_STAGE_SKIP=true"
 
-for bad_val in "__UNSET__" "" "false" "TRUE" "True" "1" "yes" "true "; do
+reset_markers
+write_status "$tmp/before.txt" "2.73.0" "2.15.0" "behind" "2.15.0"
+rc=0; run_migrate "t" "v2.73.0" "0" "--allow-stage-skip-to=2.73.0" || rc=$?
+assert_eq "$rc" 0 "matching --allow-stage-skip-to=2.73.0 must allow 2.15.0 -> 2.73.0 (output: $(cat "$tmp/out.txt"))"
+assert_upgrade_called "matching --allow-stage-skip-to=2.73.0"
+assert_marker_recorded "2.73.0" "matching --allow-stage-skip-to=2.73.0"
+assert_grep 'WARNING:.*--allow-stage-skip-to=2\.73\.0' "$tmp/out.txt" "override bypass must be logged as WARNING"
+
+# Mismatched, malformed, unknown, extra, or duplicate CLI arguments exit non-zero before upgrade.
+for bad_arg in \
+  "--allow-stage-skip-to=2.35.0" \
+  "--allow-stage-skip-to=v2.73.0" \
+  "--allow-stage-skip-to=" \
+  "--allow-stage-skip-to=2.73.0-rc.1" \
+  "--allow-stage-skip-to" \
+  "--unknown" \
+  "2.73.0"; do
+  reset_markers
   write_status "$tmp/before.txt" "2.73.0" "2.15.0" "behind" "2.15.0"
-  rc=0; run_migrate "t" "v2.73.0" "$bad_val" || rc=$?
-  assert_eq "$rc" 1 "non-exact MIGRATE_ALLOW_STAGE_SKIP='$bad_val' must still refuse"
-  assert_upgrade_not_called "non-exact MIGRATE_ALLOW_STAGE_SKIP='$bad_val'"
+  rc=0; run_migrate "t" "v2.73.0" "0" "$bad_arg" || rc=$?
+  assert_eq "$rc" 1 "bad CLI arg '$bad_arg' must exit 1"
+  assert_upgrade_not_called "bad CLI arg '$bad_arg'"
+  assert_marker_not_written "bad CLI arg '$bad_arg'"
 done
 
-# 9. Downgrade is still refused, even when MIGRATE_ALLOW_STAGE_SKIP=true.
+reset_markers
+write_status "$tmp/before.txt" "2.73.0" "2.15.0" "behind" "2.15.0"
+rc=0; run_migrate "t" "v2.73.0" "0" "--allow-stage-skip-to=2.73.0" "--extra" || rc=$?
+assert_eq "$rc" 1 "extra unknown CLI arg alongside valid override must exit 1"
+assert_upgrade_not_called "extra unknown CLI arg"
+
+rc=0; run_migrate "t" "v2.73.0" "0" "--allow-stage-skip-to=2.73.0" "--allow-stage-skip-to=2.73.0" || rc=$?
+assert_eq "$rc" 1 "duplicate --allow-stage-skip-to must exit 1"
+assert_upgrade_not_called "duplicate --allow-stage-skip-to"
+
+# Invalid APP_VERSION fails closed before any SQL interpolation or upgrade.
+for bad_ver in "latest" "2.24" "2.24.0'; DROP SCHEMA core;--" "2.24.0-rc.1"; do
+  reset_markers
+  write_status "$tmp/before.txt" "2.24.0" "2.15.0" "behind" "2.15.0"
+  rc=0; run_migrate "t" "$bad_ver" "0" || rc=$?
+  assert_eq "$rc" 1 "invalid APP_VERSION '$bad_ver' must fail closed"
+  assert_upgrade_not_called "invalid APP_VERSION '$bad_ver'"
+  [ ! -s "$tmp/psql.log" ] || fail "invalid APP_VERSION '$bad_ver' must exit before calling psql"
+done
+
+# 9. Downgrade is still refused, even with matching --allow-stage-skip-to.
+reset_markers
 write_status "$tmp/before.txt" "2.69.0" "2.73.0" "behind" "2.73.0"
-rc=0; run_migrate "t" "v2.69.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.69.0" "0" || rc=$?
 assert_eq "$rc" 1 "downgrade 2.73.0 -> 2.69.0 must exit 1"
 assert_upgrade_not_called "downgrade 2.73.0 -> 2.69.0"
 assert_grep 'cannot downgrade' "$tmp/out.txt" "downgrade error message"
 
 write_status "$tmp/before.txt" "2.69.0" "2.73.0" "behind" "2.73.0"
-rc=0; run_migrate "t" "v2.69.0" "true" || rc=$?
-assert_eq "$rc" 1 "downgrade must remain refused with MIGRATE_ALLOW_STAGE_SKIP=true"
-assert_upgrade_not_called "downgrade with allowStageSkip=true"
+rc=0; run_migrate "t" "v2.69.0" "0" "--allow-stage-skip-to=2.69.0" || rc=$?
+assert_eq "$rc" 1 "downgrade must remain refused with matching --allow-stage-skip-to"
+assert_upgrade_not_called "downgrade with --allow-stage-skip-to=2.69.0"
+assert_grep 'cannot downgrade' "$tmp/out.txt" "downgrade error with override"
 
 # 9b. Upstream v2.35+ downgrade where Instance reports "unknown" and Workspace reports the newer version.
 write_status "$tmp/before.txt" "2.73.0" "unknown" "behind" "2.74.0"
-rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
 assert_eq "$rc" 1 "downgrade with Instance unknown + Workspace 2.74.0 must exit 1"
 assert_upgrade_not_called "downgrade unknown + 2.74.0"
 
 # 9c. All-unknown inferred version (0 workspaces on a newer DB) fails closed.
 write_status "$tmp/before.txt" "2.73.0" "unknown" "behind"
-rc=0; run_migrate "t" "v2.73.0" "false" "1" || rc=$?
+rc=0; run_migrate "t" "v2.73.0" "1" || rc=$?
 assert_eq "$rc" 1 "all-unknown inferred version must fail closed"
 assert_upgrade_not_called "all-unknown inferred version"
 
 # 9d. Pre-release inferred versions (e.g. 2.74.0-rc.1) compare on the numeric part so the downgrade guard stays enforced.
 write_status "$tmp/before.txt" "2.73.0" "2.74.0-rc.1" "behind" "2.74.0-rc.1"
-rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
 assert_eq "$rc" 1 "pre-release downgrade 2.74.0-rc.1 -> 2.73.0 must exit 1"
 assert_upgrade_not_called "pre-release downgrade 2.74.0-rc.1 -> 2.73.0"
 assert_grep 'cannot downgrade' "$tmp/out.txt" "pre-release downgrade must trigger downgrade guard, not parse failure"
 
 # 9e. Pre-release Workspace version alongside Instance "unknown" or an older Instance version still triggers the downgrade guard.
 write_status "$tmp/before.txt" "2.73.0" "unknown" "behind" "2.74.0-rc.1"
-rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
 assert_eq "$rc" 1 "downgrade with Instance unknown + Workspace 2.74.0-rc.1 must exit 1"
 assert_upgrade_not_called "downgrade unknown + 2.74.0-rc.1"
 assert_grep 'cannot downgrade' "$tmp/out.txt" "unknown + 2.74.0-rc.1 must trigger downgrade guard"
 
 write_status "$tmp/before.txt" "2.73.0" "2.73.0" "behind" "2.74.0-rc.1"
-rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
 assert_eq "$rc" 1 "downgrade with Instance 2.73.0 + Workspace 2.74.0-rc.1 must exit 1"
 assert_upgrade_not_called "downgrade 2.73.0 + 2.74.0-rc.1"
 assert_grep 'cannot downgrade' "$tmp/out.txt" "2.73.0 + 2.74.0-rc.1 must trigger downgrade guard"
 
 # 9f. Pre-release inferred version matching the image's numeric version is not a downgrade.
+reset_markers
 write_status "$tmp/before.txt" "2.74.0" "2.74.0-rc.1" "behind" "2.74.0-rc.1"
-rc=0; run_migrate "t" "v2.74.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.74.0" "0" || rc=$?
 assert_eq "$rc" 0 "pre-release 2.74.0-rc.1 -> 2.74.0 must succeed"
 assert_upgrade_called "pre-release 2.74.0-rc.1 -> 2.74.0"
+assert_marker_recorded "2.74.0" "pre-release 2.74.0-rc.1 -> 2.74.0"
 
 # 9g. Pre-release inferred version crossing a stage boundary is still refused by the staged-upgrade guard.
+reset_markers
 write_status "$tmp/before.txt" "2.73.0" "2.15.0-rc.1" "behind" "2.15.0-rc.1"
-rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
 assert_eq "$rc" 1 "pre-release stage skip 2.15.0-rc.1 -> 2.73.0 must exit 1"
 assert_upgrade_not_called "pre-release stage skip 2.15.0-rc.1 -> 2.73.0"
 assert_grep 'v2\.24\.0' "$tmp/out.txt" "pre-release stage skip error names next stage v2.24.0"
@@ -360,8 +706,9 @@ if sed --posix '' </dev/null >/dev/null 2>&1; then
 exec "$real_sed" --posix "\$@"
 EOF
   chmod +x "$tmp/bin/sed"
+  reset_markers
   write_status "$tmp/before.txt" "2.73.0" "2.69.0" "behind" "2.69.0"
-  rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+  rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
   rm -f "$tmp/bin/sed"
   assert_eq "$rc" 0 "migrate.sh must work under sed --posix (output: $(cat "$tmp/out.txt"))"
   assert_upgrade_called "sed --posix hop 2.69.0 -> 2.73.0"
@@ -390,62 +737,43 @@ assert script_stages == plan_stages, f"migrate.sh {script_stages} != plan {plan_
 print(f"stage boundaries match plan: {script_stages}")
 PY
 
-# 11. Helm rendering & schema validation for migrate.allowStageSkip / MIGRATE_ALLOW_STAGE_SKIP.
+# 11. Rendered chart and chart values expose no stage-skip bypass.
+! grep -q 'allowStageSkip' "${CHART_DIR}/values.yaml" || fail "chart/values.yaml must not define allowStageSkip"
+! grep -q 'allowStageSkip' "${CHART_DIR}/values.schema.json" || fail "chart/values.schema.json must not define allowStageSkip"
+
 skip_without_helm
 
-out="$tmp/render-default.yaml"
-render > "$out"
-python3 - "$out" "false" <<'PY' || fail "MIGRATE_ALLOW_STAGE_SKIP default rendering check failed"
+out_default="$tmp/render-default.yaml"
+out_legacy_val="$tmp/render-legacy-val.yaml"
+render > "$out_default"
+render --set migrate.allowStageSkip=true > "$out_legacy_val"
+cmp -s "$out_default" "$out_legacy_val" || fail "setting migrate.allowStageSkip=true must not change rendered chart"
+
+python3 - "$out_default" <<'PY' || fail "rendered chart bypass check failed"
 import sys, yaml
 
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
-want = sys.argv[2]
 found_migrate = False
 for d in docs:
     if d["kind"] not in ("Deployment", "Job"):
         continue
-    for c in d["spec"]["template"]["spec"]["containers"]:
-        vals = [e for e in (c.get("env") or []) if e["name"] == "MIGRATE_ALLOW_STAGE_SKIP"]
+    pod_spec = d["spec"]["template"]["spec"]
+    for c in pod_spec["containers"]:
+        env_names = [e["name"] for e in (c.get("env") or [])]
+        assert "MIGRATE_ALLOW_STAGE_SKIP" not in env_names, (
+            f"unexpected MIGRATE_ALLOW_STAGE_SKIP on {d['kind']}/{d['metadata']['name']} container {c['name']}"
+        )
+        cmd_args = list(c.get("command") or []) + list(c.get("args") or [])
+        assert not any("--allow-stage-skip-to" in str(x) for x in cmd_args), (
+            f"unexpected --allow-stage-skip-to on {d['kind']}/{d['metadata']['name']} container {c['name']}: {cmd_args}"
+        )
         if d["kind"] == "Job" and d["metadata"]["name"] == "module-twenty-migrate" and c["name"] == "migrate":
-            assert vals == [{"name": "MIGRATE_ALLOW_STAGE_SKIP", "value": want}], vals
+            assert c.get("command") == ["sh", "/scripts/migrate.sh"], c.get("command")
+            assert not c.get("args"), c.get("args")
+            assert pod_spec.get("automountServiceAccountToken") is False
             found_migrate = True
-        else:
-            assert not vals, f"unexpected MIGRATE_ALLOW_STAGE_SKIP on {d['kind']}/{d['metadata']['name']} container {c['name']}: {vals}"
 assert found_migrate, "migrate hook container not found"
-print(f"MIGRATE_ALLOW_STAGE_SKIP={want} rendered only on migrate hook")
+print("rendered chart exposes no stage-skip bypass")
 PY
-
-out_true="$tmp/render-true.yaml"
-render --set migrate.allowStageSkip=true > "$out_true"
-python3 - "$out_true" "true" <<'PY' || fail "MIGRATE_ALLOW_STAGE_SKIP=true rendering check failed"
-import sys, yaml
-
-docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
-want = sys.argv[2]
-found_migrate = False
-for d in docs:
-    if d["kind"] not in ("Deployment", "Job"):
-        continue
-    for c in d["spec"]["template"]["spec"]["containers"]:
-        vals = [e for e in (c.get("env") or []) if e["name"] == "MIGRATE_ALLOW_STAGE_SKIP"]
-        if d["kind"] == "Job" and d["metadata"]["name"] == "module-twenty-migrate" and c["name"] == "migrate":
-            assert vals == [{"name": "MIGRATE_ALLOW_STAGE_SKIP", "value": want}], vals
-            found_migrate = True
-        else:
-            assert not vals, f"unexpected MIGRATE_ALLOW_STAGE_SKIP on {d['kind']}/{d['metadata']['name']} container {c['name']}: {vals}"
-assert found_migrate, "migrate hook container not found"
-print(f"MIGRATE_ALLOW_STAGE_SKIP={want} rendered only on migrate hook")
-PY
-
-# Boolean schema validation rejects non-boolean values for migrate.allowStageSkip.
-if render --set-string migrate.allowStageSkip=true >/dev/null 2>&1; then
-  fail "schema accepted string migrate.allowStageSkip='true'"
-fi
-if render --set migrate.allowStageSkip=yes >/dev/null 2>&1; then
-  fail "schema accepted string migrate.allowStageSkip=yes"
-fi
-if render --set migrate.allowStageSkip=1 >/dev/null 2>&1; then
-  fail "schema accepted integer migrate.allowStageSkip=1"
-fi
 
 pass

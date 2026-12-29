@@ -22,23 +22,40 @@ under `set -e`, plus
    documented stage boundary (`2.24.0`, `2.35.0`, `2.45.0`, `2.55.0`, `2.69.0`)
    lies strictly between the highest inferred database version and `APP_VERSION`.
    The highest inferred version is used because one inferred version can lag
-   the stage just completed (for example, after a `v2.24.0` hop, `v2.35.0`
-   reports the instance as `2.23.0` and the workspace as `2.24.0`). For the
-   `2.24.0` boundary only, the skip check also applies a `2.23.0` floor so a
-   zero-workspace database that completed `v2.24.0` (reported by `v2.35.0` as
-   `2.23.0` only) can advance to `v2.35.0`. Trade-off: a lagging workspace does
-   not hold the guard back, and the guard does not replace the per-stage "Up to
-   date" gate (the post-upgrade assertion still requires the instance and every
-   workspace to be up to date).
+   the stage just completed (for example, after a `v2.24.0` hop, `v2.35.0` can
+   report the instance at an earlier minor while the workspace reports
+   `2.24.0`). On a zero-workspace database there is no workspace row to raise
+   the highest inferred version, so the `2.24.0` boundary counts as reached
+   only when `db_max >= 2.24.0` or a completion marker row for exact version
+   `2.24.0` exists in `axle_migrate.completed_stage` (queried only when
+   `2.24.0` would otherwise be refused, checking existence with `to_regclass`
+   first so a missing table means no marker while any `psql` error fails
+   closed; using the marker is logged). All other boundaries compare `db_max`
+   only. Trade-off: a lagging workspace does not hold the guard back, and the
+   guard does not replace the per-stage "Up to date" gate (the post-upgrade
+   assertion still requires the instance and every workspace to be up to date).
    Fresh databases and up-to-date re-syncs are exempt from the staged-upgrade
    guard; documented single hops and upgrades beyond `v2.73.0` crossing no
-   boundary pass it without an override. Setting
-   `migrate.allowStageSkip: true` (rendered as `MIGRATE_ALLOW_STAGE_SKIP="true"`
-   only on the migrate hook container) explicitly opts out and logs a warning
-   when bypassing a stage boundary; it never bypasses the downgrade guard;
-3. an **assertion** afterwards: the instance and every workspace must report
-   "Up to date" (`upgrade:status` Summary). The PostSync `-verify-schema` hook
-   repeats that assertion after the rollout (`verify/verify-schema.sh`).
+   boundary pass it without an override. No chart value or environment variable
+   bypasses the guard; an approved one-shot override uses a manual one-off Job
+   passing `--allow-stage-skip-to=<X.Y.Z>` matching the image version (logged
+   as a warning; mismatch or unknown argument exits non-zero; never bypasses
+   the downgrade guard; see
+   [`staged-upgrade-v2.15-to-v2.73.md`](staged-upgrade-v2.15-to-v2.73.md#manual-one-shot-override));
+3. an **assertion and completion marker** afterwards: the instance and every
+   workspace must report "Up to date" (`upgrade:status` Summary). Only after
+   that assertion succeeds does the hook idempotently create
+   `axle_migrate.completed_stage (version text primary key, completed_at
+   timestamptz not null default now())` and record the validated `X.Y.Z` image
+   version (`ON CONFLICT (version) DO NOTHING`) with `psql -v ON_ERROR_STOP=1`
+   so a write failure fails the hook. Storing the marker in a dedicated schema
+   inside the Twenty database needs no Kubernetes RBAC (the hook sets
+   `automountServiceAccountToken: false` and has no ServiceAccount token), uses
+   the same database role that already creates Twenty's schemas, is included in
+   `backup.sh`'s `pg_dump` and dropped and restored by `restore.sh`, and stays
+   out of `public`-schema table counts. The PostSync `-verify-schema` hook
+   repeats the `upgrade:status` assertion after the rollout
+   (`verify/verify-schema.sh`).
 
 `yarn database:migrate:prod` (`run-instance-commands`) is not called on an
 existing database: `upgrade` runs the same instance commands inside its
@@ -59,5 +76,4 @@ Versioning: the migration set is the Twenty image digest pinned in
 
 For jumping from `v2.15.0` to `v2.73.0`, `migrate.sh` enforces the multi-hop
 sequence in
-[`staged-upgrade-v2.15-to-v2.73.md`](staged-upgrade-v2.15-to-v2.73.md) unless
-`migrate.allowStageSkip: true` is explicitly set.
+[`staged-upgrade-v2.15-to-v2.73.md`](staged-upgrade-v2.15-to-v2.73.md).

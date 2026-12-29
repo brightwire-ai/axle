@@ -286,11 +286,6 @@ backup:
   prefix: ""
 migrate:
   enabled: true
-  # Explicit opt-out for the staged-upgrade guard in migrations/migrate.sh
-  # (migrations/staged-upgrade-v2.15-to-v2.73.md). Passed as MIGRATE_ALLOW_STAGE_SKIP
-  # only to the migrate hook container; true bypasses stage-boundary checks (logged)
-  # but never bypasses the downgrade guard.
-  allowStageSkip: false
 verify:
   enabled: true
   checkToolSurface: false

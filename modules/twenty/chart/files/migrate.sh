@@ -13,9 +13,13 @@
 #   2. on an existing database that is not already up to date, a jump that skips a
 #      documented staged-upgrade boundary (STAGE_BOUNDARIES; see
 #      migrations/staged-upgrade-v2.15-to-v2.73.md) is refused before `upgrade`
-#      runs, unless MIGRATE_ALLOW_STAGE_SKIP=true (chart value
-#      migrate.allowStageSkip: true) explicitly opts out (logged as a warning);
-#   3. afterwards the instance and every workspace must report "Up to date".
+#      runs. For the 2.24.0 boundary, completion is satisfied by db_max >= 2.24.0
+#      or a completion marker row for 2.24.0 in axle_migrate.completed_stage. No
+#      env var or chart value bypasses this guard; a manual one-off Job can pass
+#      `--allow-stage-skip-to=<X.Y.Z>` matching the image version (logged as a
+#      warning; never bypasses the downgrade guard);
+#   3. afterwards the instance and every workspace must report "Up to date", and
+#      only then is the image version recorded in axle_migrate.completed_stage.
 # `database:migrate:prod` (run-instance-commands) is deliberately not called on an
 # existing database: `upgrade` runs the same instance commands inside its sequence,
 # and run-instance-commands refuses the cross-version jumps `upgrade` supports
@@ -28,6 +32,12 @@ cd /app/packages/twenty-server
 image=${APP_VERSION#v}
 # Intermediate stage boundaries from migrations/staged-upgrade-v2.15-to-v2.73.md.
 STAGE_BOUNDARIES="2.24.0 2.35.0 2.45.0 2.55.0 2.69.0"
+valid_xyz() {
+  case "$1" in
+    ""|*[!0-9.]*) return 1 ;;
+  esac
+  printf '%s\n' "$1" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'
+}
 strip() { sed "s/$(printf '\033')\[[0-9;]*m//g"; }
 # newer A B: true when the numeric X.Y.Z part of version A is greater than B.
 newer() { awk -v a="$1" -v b="$2" 'BEGIN { sub(/[-+].*$/, "", a); sub(/[-+].*$/, "", b); split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'; }
@@ -39,8 +49,75 @@ up_to_date() {
   printf '%s\n' "$1" | grep -qE '^ *Instance: Up to date' || return 1
   ! printf '%s\n' "$1" | grep -qE '[1-9][0-9]* (behind|failed)'
 }
+# check_completed_stage <X.Y.Z>: sets marker_present=t if axle_migrate.completed_stage exists
+# and has a row for that exact version, else f. Missing table means no marker; any psql error
+# fails closed.
+check_completed_stage() {
+  stage_ver=$1
+  marker_present=f
+  valid_xyz "$stage_ver" || { log "ERROR: invalid stage version '$stage_ver'"; exit 1; }
+  marker_table=$(psql -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('axle_migrate.completed_stage') IS NOT NULL" "$PG_DATABASE_URL") || {
+    log "ERROR: failed to check axle_migrate.completed_stage table"
+    exit 1
+  }
+  case "$marker_table" in
+    t) ;;
+    f) return 0 ;;
+    *) log "ERROR: unexpected psql output checking axle_migrate.completed_stage: '$marker_table'"; exit 1 ;;
+  esac
+  marker_found=$(psql -v ON_ERROR_STOP=1 -tAc "SELECT EXISTS (SELECT 1 FROM axle_migrate.completed_stage WHERE version = '$stage_ver')" "$PG_DATABASE_URL") || {
+    log "ERROR: failed to read axle_migrate.completed_stage for v$stage_ver"
+    exit 1
+  }
+  case "$marker_found" in
+    t|f) marker_present=$marker_found ;;
+    *) log "ERROR: unexpected psql output reading axle_migrate.completed_stage for v$stage_ver: '$marker_found'"; exit 1 ;;
+  esac
+}
+# record_completed_stage <X.Y.Z>: idempotently record completion in a dedicated schema.
+record_completed_stage() {
+  stage_ver=$1
+  valid_xyz "$stage_ver" || { log "ERROR: refusing to record invalid stage version '$stage_ver'"; exit 1; }
+  psql -v ON_ERROR_STOP=1 -q "$PG_DATABASE_URL" <<SQL || { log "ERROR: failed to record completion marker for v$stage_ver in axle_migrate.completed_stage"; exit 1; }
+CREATE SCHEMA IF NOT EXISTS axle_migrate;
+CREATE TABLE IF NOT EXISTS axle_migrate.completed_stage (
+  version text PRIMARY KEY,
+  completed_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO axle_migrate.completed_stage (version)
+VALUES ('$stage_ver')
+ON CONFLICT (version) DO NOTHING;
+SQL
+}
 
-has_core=$(psql -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'core')" "$PG_DATABASE_URL")
+valid_xyz "$image" || { log "ERROR: APP_VERSION '$APP_VERSION' is not a valid X.Y.Z version"; exit 1; }
+
+allow_stage_skip_to=""
+for arg in "$@"; do
+  case "$arg" in
+    --allow-stage-skip-to=*)
+      if [ -n "$allow_stage_skip_to" ]; then
+        log "ERROR: duplicate --allow-stage-skip-to argument"
+        exit 1
+      fi
+      allow_stage_skip_to=${arg#--allow-stage-skip-to=}
+      if ! valid_xyz "$allow_stage_skip_to"; then
+        log "ERROR: invalid --allow-stage-skip-to value '$allow_stage_skip_to' (expected X.Y.Z)"
+        exit 1
+      fi
+      ;;
+    *)
+      log "ERROR: unknown argument '$arg'"
+      exit 1
+      ;;
+  esac
+done
+if [ -n "$allow_stage_skip_to" ] && [ "$allow_stage_skip_to" != "$image" ]; then
+  log "ERROR: --allow-stage-skip-to=$allow_stage_skip_to does not match image version $image"
+  exit 1
+fi
+
+has_core=$(psql -v ON_ERROR_STOP=1 -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'core')" "$PG_DATABASE_URL")
 if [ "$has_core" = "f" ]; then
   log "empty database: yarn database:init:prod (schema setup, instance commands)"
   yarn database:init:prod
@@ -70,20 +147,26 @@ if [ "$has_core" != "f" ] && { [ -z "$before_summary" ] || ! up_to_date "$before
   next_stage=""
   # shellcheck disable=SC2086  # STAGE_BOUNDARIES is a space-separated list of versions
   for stage in $STAGE_BOUNDARIES; do
-    # A zero-workspace DB that completed v2.24.0 is reported by v2.35.0 as 2.23.0
-    # only, so use a 2.23.0 floor for the 2.24.0 boundary in the skip check.
-    floor=$stage
-    if [ "$stage" = "2.24.0" ]; then floor="2.23.0"; fi
-    if newer "$floor" "$db_max" && newer "$image" "$stage"; then
+    if newer "$stage" "$db_max" && newer "$image" "$stage"; then
+      if [ "$stage" = "2.24.0" ]; then
+        check_completed_stage "2.24.0"
+        if [ "$marker_present" = "t" ]; then
+          log "stage completion marker found in axle_migrate.completed_stage for v2.24.0; treating 2.24.0 boundary as reached"
+          continue
+        fi
+      fi
       next_stage=$stage
       break
     fi
   done
   if [ -n "$next_stage" ]; then
-    if [ "${MIGRATE_ALLOW_STAGE_SKIP:-false}" = "true" ]; then
-      log "WARNING: migrate.allowStageSkip=true (MIGRATE_ALLOW_STAGE_SKIP=true); bypassing staged upgrade guard for database v$db_max -> image v$image (next allowed stage: v$next_stage)"
+    if [ -n "$allow_stage_skip_to" ] && [ "$allow_stage_skip_to" = "$image" ]; then
+      log "WARNING: --allow-stage-skip-to=$allow_stage_skip_to; bypassing staged upgrade guard for database v$db_max -> image v$image (next allowed stage: v$next_stage)"
+    elif [ "$next_stage" = "2.24.0" ]; then
+      log "ERROR: refusing staged upgrade skip from database v$db_max to image v$image; next allowed stage is v$next_stage (no completion marker for v2.24.0 was found in axle_migrate.completed_stage; running the v2.24.0 stage records it). Pin values.image to the digest listed for v$next_stage in the plan's table (modules/twenty/migrations/staged-upgrade-v2.15-to-v2.73.md)."
+      exit 1
     else
-      log "ERROR: refusing staged upgrade skip from database v$db_max to image v$image; next allowed stage is v$next_stage. Pin values.image to the digest listed for v$next_stage in the plan's table (modules/twenty/migrations/staged-upgrade-v2.15-to-v2.73.md), or set migrate.allowStageSkip=true to opt out."
+      log "ERROR: refusing staged upgrade skip from database v$db_max to image v$image; next allowed stage is v$next_stage. Pin values.image to the digest listed for v$next_stage in the plan's table (modules/twenty/migrations/staged-upgrade-v2.15-to-v2.73.md)."
       exit 1
     fi
   fi
@@ -98,4 +181,5 @@ s=$(summary "$after")
 [ -n "$s" ] || { printf '%s\n' "$after" | tail -30; log "ERROR: no Summary in the upgrade:status output"; exit 1; }
 printf '%s\n' "$s" | sed 's/^/[module-migrate] upgrade:status: /'
 up_to_date "$s" || { printf '%s\n' "$after" | awk '/^Instance/ { f = 1 } f' | head -60; log "ERROR: instance or workspaces not up to date after the upgrade"; exit 1; }
-log "twenty $APP_VERSION: schema up to date"
+record_completed_stage "$image"
+log "twenty $APP_VERSION: schema up to date (recorded completion marker for v$image)"
