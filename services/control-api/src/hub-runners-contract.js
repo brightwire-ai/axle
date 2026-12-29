@@ -62,6 +62,17 @@ export const HUB_RUNNERS_TOOLS = Object.freeze([
         description:
           'Required when pullRequest is false. Must be exactly site-preview/<slug>. Not accepted otherwise.',
       }),
+      submission: {
+        type: 'object',
+        description:
+          'Optional prior-submission reconciliation state for retries: { acknowledged, runnerId?, transport?, dispatchId? }. Unacknowledged/lost submissions hold until reconciled.',
+        properties: {
+          acknowledged: { type: 'boolean', required: true },
+          runnerId: str(128, false),
+          transport: str(64, false),
+          dispatchId: str(128, false),
+        },
+      },
     },
   },
   {
@@ -210,9 +221,16 @@ function checkValue(key, spec, value) {
       if (!Object.hasOwn(spec.properties || {}, child)) fail(`${key}.${child} is not accepted`);
     }
     for (const [child, childSpec] of Object.entries(spec.properties || {})) {
-      if (Object.hasOwn(value, child) && value[child] !== undefined)
+      if (Object.hasOwn(value, child) && value[child] !== undefined) {
+        if (
+          value[child] === null &&
+          key === 'arguments.submission' &&
+          (child === 'runnerId' || child === 'dispatchId')
+        ) {
+          continue;
+        }
         checkValue(`${key}.${child}`, childSpec, value[child]);
-      else if (childSpec.required) fail(`${key}.${child} is required`);
+      } else if (childSpec.required) fail(`${key}.${child} is required`);
     }
   }
 }

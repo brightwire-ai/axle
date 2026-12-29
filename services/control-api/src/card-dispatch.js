@@ -7,6 +7,7 @@
 
 import { createHash } from 'node:crypto';
 import { scopeAuthorization } from './dispatch-grants.js';
+import { parseDispatchSubmission } from './dispatch-reconcile.js';
 import { HttpError } from './http.js';
 import { MODEL_TIER_IDS, MODEL_TIERS, parseCardModelTier } from './model-tiers.js';
 import { postCardComment, REPORT_PERSONA } from './reporting.js';
@@ -108,10 +109,14 @@ export function assertCardOnlyDispatch(body) {
     throw new HttpError(400, 'card and cardId do not match');
 
   const extras = Object.keys(body).filter(
-    (key) => key !== 'card' && key !== 'cardId' && body[key] !== undefined,
+    (key) => key !== 'card' && key !== 'cardId' && key !== 'submission' && body[key] !== undefined,
   );
   if (extras.length)
     throw new HttpError(400, `dispatch carries only a card; ${extras[0]} is not accepted`);
+  if (body.submission !== undefined) {
+    const submission = parseDispatchSubmission(body.submission);
+    return { card: fromCard?.card || null, cardId: fromCard?.cardId || fromId, submission };
+  }
   return { card: fromCard?.card || null, cardId: fromCard?.cardId || fromId };
 }
 

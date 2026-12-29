@@ -1108,7 +1108,7 @@ test('a retry carries no brief, rebuilds the card sections plus the previous err
   // is the next generation, not a second active runner.
   pool.tables.runners.find((r) => r.id === first.id).status = 'timed-out';
   const previous = {
-    id: 'r-failed',
+    id: first.id,
     status: 'timed-out',
     errorClass: 'coder timed out',
     spendUsd: 1.25,

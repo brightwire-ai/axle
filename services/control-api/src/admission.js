@@ -126,13 +126,19 @@ export async function resolveLeaseCollision(pool, scope) {
 
 // In-process admission gates:
 // - `gates`: one per (slug, cardId, branch) lease scope
+// - `cardGates`: one per (slug, cardId) card scope (prevents cross-branch active duplicates & retry races)
 // - `issueGates`: global per canonicalIssue so concurrent cross-spoke admissions serialize cleanly
-// Strict lock order: issue gate is always acquired before lease gate so cycles are impossible.
+// Strict lock order: issue gate -> card gate -> lease gate so cycles are impossible.
 // No database connection or transaction is ever held across these gates, network fetches,
 // or nested pool queries — cross-process serialization is enforced by the partial unique
 // indexes (runners_active_lease_idx, runners_active_issue_idx, and issue_ownership_global_active_idx).
 const gates = new Map();
+const cardGates = new Map();
 const issueGates = new Map();
+
+function cardGateKey(slug, cardId) {
+  return `${slug}\u0000${cardId}`;
+}
 
 function issueGateKey(_slug, canonicalIssue) {
   return String(canonicalIssue);
@@ -203,6 +209,7 @@ export async function admitExecution(
     canonicalIssue = null,
     ownershipGeneration = null,
     ownershipCheck = null,
+    dispatchGate = null,
   },
   insert,
 ) {
@@ -223,15 +230,36 @@ export async function admitExecution(
         client: pool,
         canonicalIssue: scope.canonicalIssue,
         ownershipGeneration: scope.ownershipGeneration,
+        dispatchOutcome: null,
+        isRetry: false,
       }),
     };
   }
   const releaseIssue = scope.canonicalIssue
     ? await acquireGate(issueGates, issueGateKey(scope.slug, scope.canonicalIssue))
     : null;
+  let releaseCard = null;
   let releaseLease = null;
   try {
+    releaseCard = await acquireGate(cardGates, cardGateKey(scope.slug, scope.cardId));
     releaseLease = await acquireGate(gates, leaseKey(scope));
+    let gateResult = null;
+    if (typeof ownershipCheck === 'function') {
+      try {
+        await ownershipCheck({ client: pool, generation: null, supersedesRunnerId: null });
+      } catch (ownershipErr) {
+        if (typeof dispatchGate === 'function') {
+          await dispatchGate({ client: pool, ownershipOk: false, ownershipError: ownershipErr });
+        }
+        throw ownershipErr;
+      }
+    }
+    if (typeof dispatchGate === 'function') {
+      gateResult = await dispatchGate({ client: pool, ownershipOk: true });
+      if (gateResult?.adoptRunnerId) {
+        return { kind: 'existing', runner: gateResult.adoptRunnerId };
+      }
+    }
     // An active row already holds this lease. Do not invent a generation for it:
     // the same brief is the existing runner, a changed brief is 409. This holds
     // for a later call in this process and for a call that can see the committed
@@ -243,19 +271,19 @@ export async function admitExecution(
     const rows = await leaseRows(pool, scope);
     const generation = 1 + rows.reduce((max, r) => Math.max(max, r.generation), 0);
     const supersedesRunnerId = rows[0]?.id || null;
-    if (typeof ownershipCheck === 'function') {
-      await ownershipCheck({ client: pool, generation, supersedesRunnerId });
-    }
     const runner = await insert({
       generation,
       supersedesRunnerId,
       client: pool,
       canonicalIssue: scope.canonicalIssue,
       ownershipGeneration: scope.ownershipGeneration,
+      dispatchOutcome: gateResult?.decision || null,
+      isRetry: gateResult?.isRetry === true,
     });
     return { kind: 'admitted', runner };
   } finally {
     if (releaseLease) releaseLease();
+    if (releaseCard) releaseCard();
     if (releaseIssue) releaseIssue();
   }
 }

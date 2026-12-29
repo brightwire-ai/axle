@@ -454,6 +454,17 @@ export class ControlApiProxy {
     if (resource === 'runners') {
       const turn = String(req.headers['x-axle-turn'] || '');
       if (/^v1;[A-Za-z0-9._:@=;-]{1,560}$/.test(turn)) headers['x-axle-turn'] = turn;
+      const ack = String(req.headers['x-axle-dispatch-acknowledged'] || '')
+        .trim()
+        .toLowerCase();
+      if (ack === 'true' || ack === 'false') headers['x-axle-dispatch-acknowledged'] = ack;
+      const runId = String(req.headers['x-axle-dispatch-runner-id'] || '').trim();
+      if (/^\S{1,128}$/.test(runId)) headers['x-axle-dispatch-runner-id'] = runId;
+      const transport = String(req.headers['x-axle-dispatch-transport'] || '').trim();
+      if (/^[A-Za-z0-9._:-]{1,64}$/.test(transport))
+        headers['x-axle-dispatch-transport'] = transport;
+      const dispatchId = String(req.headers['x-axle-dispatch-id'] || '').trim();
+      if (/^\S{1,128}$/.test(dispatchId)) headers['x-axle-dispatch-id'] = dispatchId;
     }
     const actor = String(req.headers['x-axle-actor'] || '')
       .trim()

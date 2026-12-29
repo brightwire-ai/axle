@@ -18,7 +18,19 @@ export function cardDispatchId(bodyText) {
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   const keys = Object.keys(parsed);
-  if (keys.length === 0 || keys.some((key) => key !== 'card' && key !== 'cardId')) return null;
+  if (
+    keys.length === 0 ||
+    keys.some((key) => key !== 'card' && key !== 'cardId' && key !== 'submission')
+  )
+    return null;
+  if (
+    Object.hasOwn(parsed, 'submission') &&
+    (parsed.submission === null ||
+      typeof parsed.submission !== 'object' ||
+      Array.isArray(parsed.submission))
+  ) {
+    return null;
+  }
   let fromCard = '';
   if (typeof parsed.card === 'string' && parsed.card.trim()) {
     const text = parsed.card.trim();
