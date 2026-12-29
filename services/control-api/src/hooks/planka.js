@@ -90,6 +90,7 @@ export function createPlankaHook({
   audit,
   tenants = null,
   fastpath = null,
+  plans = null,
   now = Date.now,
   replayWindowSeconds = 600,
 }) {
@@ -122,6 +123,7 @@ export function createPlankaHook({
     let ran = false;
     let run = null;
     if (!duplicate && !stale && !ignored && fastpath?.enabled) {
+      if (plans && !fastpath.plans) fastpath.plans = plans;
       try {
         run = await fastpath.poke(slug, { cardId: target.cardId, trigger: `hook:${event}` });
         ran = true;

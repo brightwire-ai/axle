@@ -38,6 +38,7 @@ import { extractPrRefFromCard, resolveFreshPrEvidence } from './delegated-follow
 import { HUB_SEAT_FALLBACK } from './hub-seats.js';
 import { log } from './log.js';
 import { AGENT_ID_RE, mentionRefs, resolvePersona } from './persona-alias.js';
+import { parseCardPlanCommand } from './plans-contract.js';
 import { learnedLines } from './report-contract.js';
 import {
   agentFor,
@@ -388,6 +389,8 @@ export function commentRecord(x) {
     shape: x?.shape ?? null,
     kind: x?.kind ?? null,
   };
+  const authorUserId = x?.userId ?? x?.authorId ?? x?.byId ?? x?.user?.id ?? null;
+  if (authorUserId) rec.authorUserId = authorUserId;
   if (rec.shape === 'REPORT') rec.learned = learnedLines(rec.text);
   return rec;
 }
@@ -509,6 +512,7 @@ export class FastPath {
     github = null,
     delegatedFollowup = null,
     needsAdmin = null,
+    plans = null,
     now = Date.now,
   }) {
     this.pool = pool;
@@ -518,6 +522,7 @@ export class FastPath {
     this.delegatedFollowup = delegatedFollowup;
     this.mentionQueue = null;
     this.needsAdmin = needsAdmin;
+    this.plans = plans;
     this.now = now;
     this.cfg = { ...FASTPATH_DEFAULTS, mode: 'report', tenants: {}, hubSlug: 'hub', ...config };
     this.cfg.turn = { ...TURN_DEFAULTS, ...(config.turn || {}) };
@@ -765,6 +770,43 @@ export class FastPath {
       });
       const comments = (doc?.comments || []).map(commentRecord);
       commentsByCard.set(c.id, comments);
+      // #70: Route verified Planka card approval comments (`## APPROVE PLAN N` / `## REJECT PLAN N`)
+      // through PlansService.handleApproval (live Keycloak hub-admin verification via chatIdentities).
+      if (slug === this.cfg.hubSlug && this.plans?.handleApproval) {
+        for (const cm of comments) {
+          if (!parseCardPlanCommand(cm.text)) continue;
+          const isNew =
+            !cur.lastSeenAt ||
+            (Number.isFinite(ms(cm.at)) && ms(cm.at) > ms(cur.lastSeenAt)) ||
+            (focus === c.id && cm.id && cm.id !== cur.lastCommentId);
+          if (!isNew) continue;
+          try {
+            const approval = await this.plans.handleApproval({
+              provider: 'planka',
+              messageId: String(cm.id || `${c.id}:${cm.at || now}`),
+              cardId: String(c.id),
+              authorProviderUserId: String(cm.authorUserId || cm.by || ''),
+              text: cm.text,
+              postedAt: cm.at || new Date(now).toISOString(),
+            });
+            if (approval?.handled && approval.ok && typeof this.plans.drainOutbox === 'function') {
+              setImmediate(() => {
+                this.plans.drainOutbox().catch((err) => {
+                  log.warn('planka card approval outbox drain failed', {
+                    cardId: c.id,
+                    error: err.message,
+                  });
+                });
+              });
+            }
+          } catch (err) {
+            log.warn('planka card plan approval check failed', {
+              cardId: c.id,
+              error: err.message,
+            });
+          }
+        }
+      }
       const owner = agentFor({ cardId: c.id }, summary, aliases);
       const dropped = [];
       const routingCard =

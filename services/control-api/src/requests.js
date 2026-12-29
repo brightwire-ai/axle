@@ -31,6 +31,12 @@
 // hub-agent packet does not enqueue again.
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import {
+  buildApprovalAuditData,
+  enqueueApprovalResumed,
+  formatCompositeApprovalId,
+} from './approval-events.js';
+import { classifyActionTier } from './approval-tiers.js';
 import { actorOf, hasScope } from './auth.js';
 import {
   assessBlockerCap,
@@ -85,6 +91,7 @@ import {
   pulsePayloadHash,
   specialistSitePublishRefusal,
 } from './sitepublish.js';
+import { classifySupportGap } from './support-gap.js';
 import {
   classifyDecisionRouting,
   decisionDedupeKey,
@@ -1295,6 +1302,8 @@ export class Requests {
       ? ticketExclusions.excludeSlugs
       : [];
     this._chatNotifiedKeys = new Set();
+    this._approvalIdempotencyKeys = new Set();
+    this.onMirrorSync = null;
     // slug -> owner/repo of the tenant content repository (RUNNER_TENANT_REPOS): where site-publish tags land.
     this.siteRepos = siteRepos || {};
     // Tenant-user verification of site-publish (sitepublish.js SitePublishVerifier); null = human approval only.
@@ -2996,6 +3005,8 @@ export class Requests {
       };
     }
     const policyClassification = await this.classifyPolicy(r);
+    const gap = classifySupportGap(r);
+    const tierInfo = classifyActionTier({ kind: r.kind, request: r, gap });
     const sitePublish = r.kind === 'site-publish';
     const schemaErrors = r.kind === 'persona' ? personaSchemaErrors(r.payload) : [];
     return {
@@ -3009,6 +3020,9 @@ export class Requests {
       policyClassification,
       delegation,
       needsHuman: r.status === 'needs-human',
+      needsAdmin: r.status === 'needs-human',
+      riskTier: tierInfo.riskTier,
+      tierCode: tierInfo.tier,
       mcpDecision: sitePublish || schemaErrors.length ? 'refused' : 'allowed',
       ...(sitePublish
         ? { mcpDecisionReason: 'site-publish production approvals stay on the Pulse path' }
@@ -3693,8 +3707,104 @@ export class Requests {
     const r = await this.get(id);
     if (!r) throw new HttpError(404, 'unknown request');
     const mcp = this.assertMcpChannel(r, principal, body);
-    if (!canTransition(r.status, 'approved'))
-      throw new HttpError(409, `cannot move request from ${r.status} to approved`);
+    const gap = classifySupportGap(r);
+    const tierInfo = classifyActionTier({ kind: r.kind, request: r, gap });
+    const surface =
+      String(body?.surface || (mcp ? 'mcp' : 'pulse-support')).trim() || 'pulse-support';
+    const rawIdem = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+    const idemKey = rawIdem ? `${surface}:${rawIdem.slice(0, 120)}` : null;
+    const decisionId =
+      typeof body?.decisionId === 'string' && body.decisionId.trim()
+        ? body.decisionId.trim()
+        : randomUUID();
+
+    if (
+      idemKey &&
+      (this._approvalIdempotencyKeys.has(idemKey) || r.approval?.idempotencyKey === idemKey)
+    ) {
+      await this.audit?.append?.({
+        slug: r.slug,
+        event: 'approval.duplicate_refused',
+        actor: principal ? actorOf(principal) : 'control-api',
+        subject: r.id,
+        data: buildApprovalAuditData({
+          decisionId,
+          idempotencyKey: idemKey,
+          riskTier: tierInfo.tier,
+          surface,
+          timestamp: this.now(),
+          approver:
+            principal?.kind === 'human'
+              ? {
+                  kind: 'human',
+                  subject: principal.subject || principal.email || null,
+                  email: principal.email || null,
+                  client: principal.authorizedParty || principal.client || null,
+                  mfaVerified: principal.mfa !== false && principal.mfaVerified !== false,
+                }
+              : { kind: 'none' },
+          scope: {
+            deploymentId: this.deploymentId,
+            slug: r.slug,
+            targetKind: 'request',
+            targetId: r.id,
+            actionId: r.kind,
+            payloadHash: requestPayloadHash(r),
+            resource: `request:${r.id}`,
+          },
+          outcome: 'refused',
+          reason: 'duplicate_idempotency_key',
+        }),
+      });
+      throw new HttpError(409, 'duplicate approval refused', {
+        code: 'duplicate_approval',
+        currentState: r.status,
+      });
+    }
+
+    if (!canTransition(r.status, 'approved')) {
+      await this.audit?.append?.({
+        slug: r.slug,
+        event: 'approval.duplicate_refused',
+        actor: principal ? actorOf(principal) : 'control-api',
+        subject: r.id,
+        data: buildApprovalAuditData({
+          decisionId,
+          idempotencyKey: idemKey,
+          riskTier: tierInfo.tier,
+          surface,
+          timestamp: this.now(),
+          approver:
+            principal?.kind === 'human'
+              ? {
+                  kind: 'human',
+                  subject: principal.subject || principal.email || null,
+                  email: principal.email || null,
+                  client: principal.authorizedParty || principal.client || null,
+                  mfaVerified: principal.mfa !== false && principal.mfaVerified !== false,
+                }
+              : { kind: 'none' },
+          scope: {
+            deploymentId: this.deploymentId,
+            slug: r.slug,
+            targetKind: 'request',
+            targetId: r.id,
+            actionId: r.kind,
+            payloadHash: requestPayloadHash(r),
+            resource: `request:${r.id}`,
+          },
+          outcome: 'refused',
+          reason: `invalid_state:${r.status}`,
+        }),
+      });
+      throw new HttpError(409, `cannot move request from ${r.status} to approved`, {
+        code:
+          r.status === 'approved' || r.status === 'applied'
+            ? 'duplicate_approval'
+            : 'already_decided',
+        currentState: r.status,
+      });
+    }
     if (r.kind === 'site-publish') assertSiteReleaseApprover(principal, r.slug);
     // Re-validate the stored payload: a request filed before this schema was enforced (stale) must not
     // be approved into an overlay write the sidecar refuses (CI Oct 18 SEV2, request 68ece343).
@@ -3748,14 +3858,28 @@ export class Requests {
         );
       }
     }
+    const approvedAt = new Date(this.now()).toISOString();
     const approval = {
       ...approver,
       ...(delegation ? { delegation } : {}),
       ...(mcp ? { channel: 'mcp' } : {}),
-      at: new Date(this.now()).toISOString(),
+      surface,
+      riskTier: tierInfo.tier,
+      uiRiskTier: tierInfo.riskTier,
+      decisionId,
+      ...(idemKey ? { idempotencyKey: idemKey } : {}),
+      ...(body?.verifiedApproval ? { verifiedApproval: true } : {}),
+      at: approvedAt,
       note,
       decision: 'approved',
     };
+    if (idemKey) {
+      if (this._approvalIdempotencyKeys.size >= 4000) {
+        const oldest = this._approvalIdempotencyKeys.values().next().value;
+        if (oldest !== undefined) this._approvalIdempotencyKeys.delete(oldest);
+      }
+      this._approvalIdempotencyKeys.add(idemKey);
+    }
     // hub token -> "hub-agent:hub" (legacy shared identity); persona token -> "hub-agent:<persona>".
     // MCP channel -> "hub-admin:<email>" (the signed-in person, not the exchange client).
     const decidedBy = mcp
@@ -3774,6 +3898,49 @@ export class Requests {
       actor: decidedBy,
       ...(mcp ? { channel: 'mcp' } : {}),
     });
+    if (!body?.verifiedApproval) {
+      await this.audit?.append?.({
+        slug: r.slug,
+        event: 'approval.approved',
+        actor: decidedBy,
+        subject: r.id,
+        data: buildApprovalAuditData({
+          decisionId,
+          idempotencyKey: idemKey,
+          riskTier: tierInfo.tier,
+          surface,
+          timestamp: approvedAt,
+          approver:
+            principal?.kind === 'human'
+              ? {
+                  kind: 'human',
+                  subject: principal.subject || principal.email || null,
+                  email: principal.email || null,
+                  client: principal.authorizedParty || principal.client || null,
+                  mfaVerified: principal.mfa !== false && principal.mfaVerified !== false,
+                }
+              : approver.kind === 'human'
+                ? {
+                    kind: 'human',
+                    subject: approver.identity || null,
+                    email: null,
+                    mfaVerified: true,
+                  }
+                : { kind: 'policy', subject: decidedBy, mfaVerified: false },
+          scope: {
+            deploymentId: this.deploymentId,
+            slug: r.slug,
+            targetKind: 'request',
+            targetId: r.id,
+            actionId: r.kind,
+            payloadHash: requestPayloadHash(r),
+            resource: `request:${r.id}`,
+          },
+          outcome: 'approved',
+          reason: 'request_approved',
+        }),
+      });
+    }
     const approved = await this.get(id);
     try {
       await this.apply(approved);
@@ -3791,8 +3958,98 @@ export class Requests {
     return this.get(id);
   }
 
-  /** Apply an approved request: fleet PR or overlay directive. */
+  scheduleMirrorSync(request) {
+    if (typeof this.onMirrorSync !== 'function') return;
+    setImmediate(() => {
+      try {
+        const res = this.onMirrorSync(request);
+        if (res && typeof res.catch === 'function') {
+          res.catch((err) => {
+            log.warn('planka mirror sync hook failed', { id: request?.id, error: err.message });
+          });
+        }
+      } catch (err) {
+        log.warn('planka mirror sync hook failed', { id: request?.id, error: err.message });
+      }
+    });
+  }
+
+  /**
+   * Support request approval (#70): records verified human approval, enqueues `approval.resumed`
+   * onto `mention_queue` (waking the assistant without a second chat message), wakes the support
+   * triage seat when configured, and schedules Planka mirror sync (`Needs Admin -> Approved`).
+   */
+  async applySupportApproval(r) {
+    const decisionId = String(r.approval?.decisionId || randomUUID());
+    const surface = String(r.approval?.surface || r.approval?.channel || 'pulse-support');
+    const tierCode = String(r.approval?.riskTier || 'T1');
+    const approvedAt = r.approval?.at || new Date(this.now()).toISOString();
+    const approverSubject = r.approval?.identity || r.decidedBy || 'human';
+    const resumed = await enqueueApprovalResumed(this.mentionQueue, {
+      decisionId,
+      targetKind: 'request',
+      targetId: r.id,
+      requestId: r.id,
+      cardId: r.payload?.cardId || r.payload?.card || null,
+      actionId: r.kind,
+      tierCode,
+      surface,
+      outcome: 'approved',
+      approverSubject,
+      approvedAt,
+      now: this.now,
+    });
+    const application = {
+      mode: 'support-approval-resume',
+      decisionId,
+      surface,
+      resumeEventId: resumed.eventId || null,
+      resumeTriggered: resumed.triggered,
+      approvedAt,
+    };
+    const nextApproval = {
+      ...(r.approval || {}),
+      resumeEventId: resumed.eventId || null,
+    };
+    await this.pool.query(
+      'UPDATE requests SET approval = $2, application = $3, updated_at = now() WHERE id = $1',
+      [r.id, JSON.stringify(nextApproval), JSON.stringify(application)],
+    );
+    if (resumed.triggered) {
+      await this.audit?.append?.({
+        slug: r.slug,
+        event: 'approval.resumed',
+        actor: 'control-api',
+        subject: r.id,
+        data: buildApprovalAuditData({
+          decisionId,
+          idempotencyKey: r.approval?.idempotencyKey || null,
+          riskTier: tierCode,
+          surface,
+          timestamp: approvedAt,
+          approver: { kind: 'human', subject: approverSubject, mfaVerified: true },
+          scope: {
+            deploymentId: this.deploymentId,
+            slug: r.slug,
+            targetKind: 'request',
+            targetId: r.id,
+            actionId: r.kind,
+            payloadHash: requestPayloadHash(r),
+            resource: `request:${r.id}`,
+          },
+          outcome: 'resumed',
+          reason: 'support_approval_auto_resume',
+          extra: { resumeEventId: resumed.eventId },
+        }),
+      });
+    }
+    await this.safeWakeTicket(r, { eventKey: `approved:${decisionId.slice(0, 12)}` });
+    this.scheduleMirrorSync(r);
+  }
+
+  /** Apply an approved request: fleet PR, overlay directive, or support approval auto-resume. */
   async apply(r) {
+    if (r.kind === 'support') return this.applySupportApproval(r);
     if (r.kind === 'site-publish') return this.applyViaReleaseTag(r);
     if (isSiteOptin(r)) {
       if (!this.siteProvision)
@@ -3810,6 +4067,272 @@ export class Requests {
       501,
       `kind ${r.kind} has no automated application path; apply by hand and POST .../applied`,
     );
+  }
+
+  /**
+   * Compute live Hub Support Overview KPIs and G3-safe ticket rows (`GET /api/hub/support/overview`).
+   * Strictly excludes raw customer summaries, payloads, prompts, and comment bodies.
+   */
+  async supportOverview({ limit = 500, platformRepo = '', pendingApprovalFor = null } = {}) {
+    const cap = Math.max(1, Math.min(500, Number.isInteger(limit) ? limit : Number(limit) || 500));
+    const fetched = await this.list({ limit: Math.min(500, cap), order: 'newest', comments: true });
+    let truncated = false;
+    if (fetched.length === cap && cap < 500) {
+      const probe = await this.list({ limit: cap + 1, order: 'newest', comments: false });
+      truncated = probe.length > cap;
+    } else if (fetched.length === 500) {
+      const countRes = await this.pool
+        .query('SELECT count(*)::int AS total FROM requests')
+        .catch(() => null);
+      const total = Number(countRes?.rows?.[0]?.total || 0);
+      truncated = total > fetched.length;
+    }
+
+    const percentile = (sorted, p) => {
+      if (!sorted.length) return null;
+      const idx = Math.min(
+        sorted.length - 1,
+        Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
+      );
+      return sorted[idx];
+    };
+    const isHubAuthor = (author) => {
+      const a = String(author || '').toLowerCase();
+      return (
+        a.startsWith('hub-agent:') ||
+        a.startsWith('human:') ||
+        a.startsWith('hub-admin:') ||
+        a === 'control-api' ||
+        a === 'hub'
+      );
+    };
+    const safeCategory = (r) => {
+      const raw =
+        typeof r.payload?.category === 'string' ? r.payload.category.trim().toLowerCase() : '';
+      return /^[a-z0-9][a-z0-9._-]{0,39}$/.test(raw) ? raw : r.kind;
+    };
+    const safeSeverity = (r) => {
+      const raw = String(r.payload?.severity || r.payload?.urgency || 'normal')
+        .trim()
+        .toLowerCase();
+      const allowed = new Set([
+        'low',
+        'normal',
+        'medium',
+        'high',
+        'critical',
+        'green',
+        'yellow',
+        'red',
+      ]);
+      return allowed.has(raw) ? raw : 'normal';
+    };
+    const legacyListOf = (status) => {
+      if (status === 'needs-human') return 'Needs Admin';
+      if (status === 'approved') return 'Approved';
+      if (
+        status === 'applied' ||
+        status === 'closed' ||
+        status === 'rejected' ||
+        status === 'cancelled'
+      ) {
+        return 'Done';
+      }
+      return 'Open';
+    };
+
+    const ttfrSamples = [];
+    const ttrSamples = [];
+    let openCount = 0;
+    let awaitingAdminApproval = 0;
+    let inProgressCount = 0;
+    let resolvedCount = 0;
+    let escalatedCount = 0;
+    let autoResolved = 0;
+    let adminApproved = 0;
+    let otherResolved = 0;
+
+    const tickets = [];
+    for (const r of fetched) {
+      const createdMs = Date.parse(r.createdAt || '');
+      const comments = await this.commentsFor(r.id).catch(() => []);
+      const firstHubComment = comments.find((c) => isHubAuthor(c.author)) || null;
+      const firstHubResponseAt =
+        (firstHubComment ? revisionIso(firstHubComment.createdAt) : null) ||
+        (r.approval?.at ? revisionIso(r.approval.at) : null) ||
+        (r.status !== 'open' ? revisionIso(r.updatedAt) : null);
+
+      const isResolved =
+        r.status === 'applied' ||
+        r.status === 'closed' ||
+        r.status === 'rejected' ||
+        r.status === 'cancelled';
+      const resolvedAt = isResolved
+        ? revisionIso(r.appliedAt || r.application?.appliedAt || r.approval?.at || r.updatedAt)
+        : null;
+
+      let resolutionSource = null;
+      if (isResolved) {
+        resolvedCount += 1;
+        const dec = String(r.decidedBy || '').toLowerCase();
+        if (
+          r.approval?.kind === 'human' ||
+          dec.startsWith('human:') ||
+          dec.startsWith('hub-admin:')
+        ) {
+          resolutionSource = 'admin';
+          adminApproved += 1;
+        } else if (
+          r.approval?.kind === 'hub-agent' ||
+          r.approval?.surface === 'policy-auto' ||
+          dec.startsWith('hub-agent:')
+        ) {
+          resolutionSource = 'auto';
+          autoResolved += 1;
+        } else {
+          resolutionSource = 'other';
+          otherResolved += 1;
+        }
+      }
+
+      const gap = classifySupportGap(r);
+      const tierInfo = classifyActionTier({ kind: r.kind, request: r, gap });
+      const escalated = Boolean(
+        r.status === 'needs-human' ||
+          r.approval?.delegation?.allowed === false ||
+          tierInfo.gated ||
+          gap.action === 'park',
+      );
+      if (escalated) escalatedCount += 1;
+
+      const escalationReason = escalated
+        ? r.approval?.delegation?.allowed === false
+          ? String(r.approval.delegation.rule || 'delegation_bound')
+          : tierInfo.reason || (gap.action === 'park' ? `hard_limit:${gap.reason}` : 'needs_admin')
+        : null;
+
+      let queueState;
+      if (isResolved) {
+        queueState = 'resolved';
+      } else if (r.status === 'needs-human') {
+        queueState = 'needs-admin';
+        awaitingAdminApproval += 1;
+      } else if (r.status === 'approved') {
+        queueState = 'in-progress';
+        inProgressCount += 1;
+      } else if (firstHubResponseAt) {
+        queueState = 'in-progress';
+        inProgressCount += 1;
+      } else if (escalated) {
+        queueState = 'escalated';
+        openCount += 1;
+      } else {
+        queueState = 'open';
+        openCount += 1;
+      }
+
+      if (Number.isFinite(createdMs) && firstHubResponseAt) {
+        const respMs = Date.parse(firstHubResponseAt);
+        if (Number.isFinite(respMs) && respMs >= createdMs) ttfrSamples.push(respMs - createdMs);
+      }
+      if (Number.isFinite(createdMs) && resolvedAt) {
+        const resMs = Date.parse(resolvedAt);
+        if (Number.isFinite(resMs) && resMs >= createdMs) ttrSamples.push(resMs - createdMs);
+      }
+
+      const rawCard = r.payload?.cardId || r.payload?.card || null;
+      const cardRef =
+        typeof rawCard === 'string' && /^[A-Za-z0-9._:-]{1,80}$/.test(rawCard.trim())
+          ? rawCard.trim()
+          : null;
+
+      const pendingApproval =
+        typeof pendingApprovalFor === 'function'
+          ? pendingApprovalFor(r)
+          : r.status === 'open' || r.status === 'needs-human'
+            ? {
+                approvalId: formatCompositeApprovalId('request', r.id),
+                targetKind: 'request',
+                targetId: r.id,
+                action: r.kind,
+                riskTier: tierInfo.riskTier,
+                tierCode: tierInfo.tier,
+                requiresConfirmationStep: tierInfo.requiresConfirmationStep,
+                scope: `${r.slug}:${r.kind}`,
+                summary: `${r.kind} request for ${r.slug} (${r.id})`,
+                payloadHash: requestPayloadHash(r),
+                expiresAt: null,
+                surfaceOrigin: 'pulse-support',
+              }
+            : null;
+
+      tickets.push({
+        id: r.id,
+        slug: r.slug,
+        kind: r.kind,
+        status: r.status,
+        queueState,
+        legacyListName: legacyListOf(r.status),
+        category: safeCategory(r),
+        severity: safeSeverity(r),
+        createdAt: revisionIso(r.createdAt),
+        updatedAt: revisionIso(r.updatedAt),
+        firstHubResponseAt,
+        resolvedAt,
+        resolutionSource,
+        escalated,
+        escalationReason,
+        commentCount: Number(r.commentCount || comments.length || 0),
+        lastCommentAt:
+          r.lastCommentAt ||
+          (comments.length ? revisionIso(comments[comments.length - 1].createdAt) : null),
+        lastCommentBy:
+          r.lastCommentBy || (comments.length ? comments[comments.length - 1].author : null),
+        outcome: r.outcome || requestOutcome(r),
+        closeReason: r.closeReason || null,
+        trackingRef: r.trackingRef || null,
+        cardRef,
+        pendingApproval,
+      });
+    }
+
+    ttfrSamples.sort((a, b) => a - b);
+    ttrSamples.sort((a, b) => a - b);
+    const total = tickets.length;
+
+    return {
+      generatedAt: new Date(this.now()).toISOString(),
+      truncated,
+      platformRepo: String(platformRepo || ''),
+      kpis: {
+        openCount,
+        awaitingAdminApproval,
+        inProgressCount,
+        resolvedCount,
+        escalatedCount,
+        timeToFirstResponseMs: {
+          median: percentile(ttfrSamples, 50),
+          p95: percentile(ttfrSamples, 95),
+          sample: ttfrSamples.length,
+        },
+        timeToResolutionMs: {
+          median: percentile(ttrSamples, 50),
+          p95: percentile(ttrSamples, 95),
+          sample: ttrSamples.length,
+        },
+        resolutionVolume: {
+          autoResolved,
+          adminApproved,
+          other: otherResolved,
+        },
+        escalationRate: {
+          escalated: escalatedCount,
+          total,
+          ratio: total > 0 ? Number((escalatedCount / total).toFixed(4)) : 0,
+        },
+      },
+      tickets,
+    };
   }
 
   /**

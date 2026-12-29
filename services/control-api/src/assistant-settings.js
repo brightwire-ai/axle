@@ -13,6 +13,11 @@
 // - Every mode change and Needs Admin assistant action/hold is audited.
 
 import { randomUUID } from 'node:crypto';
+import {
+  AUTO_MODE_GUARDRAILS,
+  evaluateEscalationPolicy,
+  PROTECTED_CATEGORIES,
+} from './approval-tiers.js';
 import { actorOf } from './auth.js';
 import { cardOrigin } from './card-events.js';
 import { HttpError } from './http.js';
@@ -33,11 +38,15 @@ import {
 
 export const DEFAULT_NEEDS_ADMIN_AUTO_MODE = false;
 
+export const ASSISTANT_SETTINGS_SURFACES = Object.freeze(['pulse-support', 'pulse-admin']);
+
 export const NEEDS_ADMIN_BEHAVIOR = Object.freeze({
   off: 'Surface the decision to the admin and wait for explicit approval. Entering Needs Admin alone never triggers an assistant response or disposition.',
   on: 'The assistant reviews evidence, responds to routine items within its existing authority, records the outcome on the relevant ticket or card, and tells the admin what it did. If evidence or authority is missing, leave the item pending and identify the decision needed.',
   permissionsNote:
     'Toggling Auto mode grants no additional permissions. Protected actions, tenant exclusions, and human-only approval rules remain enforced server-side.',
+  guardrails: AUTO_MODE_GUARDRAILS,
+  protectedCategories: PROTECTED_CATEGORIES,
 });
 
 const DEPLOYMENT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
@@ -192,7 +201,11 @@ export class AssistantSettings {
       defaultMode: DEFAULT_NEEDS_ADMIN_AUTO_MODE ? 'on' : 'off',
       updatedBy: stored?.updatedBy || null,
       updatedAt: stored?.updatedAt || null,
-      behavior: { ...NEEDS_ADMIN_BEHAVIOR },
+      behavior: {
+        ...NEEDS_ADMIN_BEHAVIOR,
+        guardrails: [...AUTO_MODE_GUARDRAILS],
+        protectedCategories: [...PROTECTED_CATEGORIES],
+      },
     };
   }
 
@@ -233,6 +246,17 @@ export class AssistantSettings {
     if (typeof body.needsAdminAutoMode !== 'boolean') {
       throw new HttpError(400, 'needsAdminAutoMode must be a boolean');
     }
+    let surface = null;
+    if (body.surface !== undefined && body.surface !== null && body.surface !== '') {
+      const s = String(body.surface).trim();
+      if (!ASSISTANT_SETTINGS_SURFACES.includes(s)) {
+        throw new HttpError(
+          400,
+          `surface must be one of ${ASSISTANT_SETTINGS_SURFACES.join(', ')}`,
+        );
+      }
+      surface = s;
+    }
     const previous = await this.getEffective(this.deploymentId);
     const actor = actorOf(principal);
     const updatedAt = new Date(this.now()).toISOString();
@@ -254,6 +278,7 @@ export class AssistantSettings {
         previousMode: previous.effectiveMode,
         newMode: next.effectiveMode,
         changed: previous.needsAdminAutoMode !== next.needsAdminAutoMode,
+        ...(surface ? { surface } : {}),
       },
     });
     return next;
@@ -572,8 +597,17 @@ export class NeedsAdminCoordinator {
     const autoEnabled = this.assistantSettings
       ? await this.assistantSettings.isNeedsAdminAutoEnabled(this.deploymentId)
       : DEFAULT_NEEDS_ADMIN_AUTO_MODE;
+    const escalation = evaluateEscalationPolicy({
+      classification: {
+        tier: routing.tier || 'T1',
+        riskTier: routing.riskTier || 'low',
+        gated: Boolean(routing.gated),
+        reason: routing.reason,
+      },
+      autoModeEnabled: autoEnabled,
+    });
 
-    if (!autoEnabled) {
+    if (!escalation.allowAuto) {
       const alreadySurfaced = await this._hasDurableCardEvent(
         auditSlug,
         cardId,
@@ -717,9 +751,13 @@ export class NeedsAdminCoordinator {
     const lists = boardListsOf(summary);
     const cards = boardCardsOf(summary);
     const results = [];
+    const seenCardIds = new Set();
     for (const card of cards) {
       if (!card?.id) continue;
-      if (focus && String(card.id) !== String(focus)) continue;
+      const cardKey = String(card.id);
+      if (seenCardIds.has(cardKey)) continue;
+      seenCardIds.add(cardKey);
+      if (focus && cardKey !== String(focus)) continue;
       if (!isActiveBoardList(card, lists)) continue;
       const listName = listNameForCard(card, lists);
       if (!isNeedsAdminListName(listName)) continue;

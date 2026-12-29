@@ -181,6 +181,7 @@ export const WORK_KINDS = Object.freeze([
   'turn',
   'issue.watch',
   'plan.finished',
+  'approval.resumed',
 ]);
 const WORK_KIND_SET = new Set(WORK_KINDS);
 
@@ -240,7 +241,12 @@ export function normalizedWorkKind(raw) {
 
 /** True for structured/opaque work kinds whose mention_queue.body/text must stay empty. */
 export function isTextlessWorkKind(kind) {
-  return kind === 'turn' || kind === 'issue.watch' || kind === 'plan.finished';
+  return (
+    kind === 'turn' ||
+    kind === 'issue.watch' ||
+    kind === 'plan.finished' ||
+    kind === 'approval.resumed'
+  );
 }
 
 function parseCapsObject(raw) {
@@ -432,6 +438,73 @@ export function sanitizePlanFinishedContext(rawCaps, { runId = null } = {}) {
     ...(minutes != null ? { minutes } : {}),
     ...(usdPerRun != null ? { usd_per_run: usdPerRun } : {}),
     ...(usdPerDay != null ? { usd_per_day: usdPerDay } : {}),
+  };
+}
+
+export const APPROVAL_RESUMED_TARGET_KINDS = Object.freeze(['plan', 'request', 'card']);
+export const APPROVAL_RESUMED_SURFACES = Object.freeze([
+  'pulse-support',
+  'pulse-assistant',
+  'pulse-chat',
+  'planka',
+  'mattermost',
+  'teams',
+  'mcp',
+  'policy-auto',
+]);
+export const APPROVAL_RESUMED_TIERS = Object.freeze(['T1', 'T2', 'T3_VERIFIED']);
+export const APPROVAL_RESUMED_OUTCOMES = Object.freeze(['approved', 'rejected']);
+const SAFE_HEX16_RE = /^[a-f0-9]{12,64}$/i;
+
+/**
+ * Strictly project bounded, trusted structured context for `kind: 'approval.resumed'`.
+ * Drops all freeform text, notes, prompts, and unexpected keys so verified cross-surface
+ * approval events wake the assistant without trusting unverified prose.
+ */
+export function sanitizeApprovalResumedContext(rawCaps, { requestId = null } = {}) {
+  const caps = parseCapsObject(rawCaps);
+  const decisionId = safeId(caps.decisionId);
+  const rawTargetKind =
+    typeof caps.targetKind === 'string' ? caps.targetKind.trim().toLowerCase() : '';
+  const targetKind = APPROVAL_RESUMED_TARGET_KINDS.includes(rawTargetKind) ? rawTargetKind : null;
+  const targetId = safeId(caps.targetId);
+  const planId = safeId(caps.planId);
+  const validRequestId = normalizeRequestId(requestId) || normalizeRequestId(caps.requestId);
+  const cardId = safeId(caps.cardId);
+  const rawThreadRef = typeof caps.threadRef === 'string' ? caps.threadRef.trim() : '';
+  const threadRef = SAFE_THREAD_REF_RE.test(rawThreadRef) ? rawThreadRef : null;
+  const rawActionId = typeof caps.actionId === 'string' ? caps.actionId.trim() : '';
+  const actionId = SAFE_CODE_RE.test(rawActionId) ? rawActionId : null;
+  const rawRiskTier = typeof caps.riskTier === 'string' ? caps.riskTier.trim() : '';
+  const riskTier = APPROVAL_RESUMED_TIERS.includes(rawRiskTier) ? rawRiskTier : null;
+  const rawSurface = typeof caps.surface === 'string' ? caps.surface.trim().toLowerCase() : '';
+  const surface = APPROVAL_RESUMED_SURFACES.includes(rawSurface) ? rawSurface : null;
+  const rawOutcome = typeof caps.outcome === 'string' ? caps.outcome.trim().toLowerCase() : '';
+  const outcome = APPROVAL_RESUMED_OUTCOMES.includes(rawOutcome) ? rawOutcome : 'approved';
+  const rawHash =
+    typeof caps.approverSubjectHash === 'string' ? caps.approverSubjectHash.trim() : '';
+  const approverSubjectHash = SAFE_HEX16_RE.test(rawHash)
+    ? rawHash.toLowerCase().slice(0, 16)
+    : null;
+  const approvedAtMs =
+    typeof caps.approvedAt === 'string' ? Date.parse(caps.approvedAt) : Number.NaN;
+  const approvedAt = Number.isFinite(approvedAtMs) ? new Date(approvedAtMs).toISOString() : null;
+
+  return {
+    source: 'approval',
+    decisionId,
+    targetKind,
+    targetId,
+    planId,
+    requestId: validRequestId,
+    cardId,
+    threadRef,
+    actionId,
+    riskTier,
+    surface,
+    outcome,
+    approverSubjectHash,
+    approvedAt,
   };
 }
 

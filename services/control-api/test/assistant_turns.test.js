@@ -2008,7 +2008,7 @@ test('issue #2130: Open WebUI assistant_turn_get and mention_verify match mixed-
     matchesHubAdminPrincipal: true,
     edited: false,
     deleted: false,
-    approve: { n: 5 },
+    approve: null,
   });
 
   // 2. Genuinely different verified account fails the policy principal match.

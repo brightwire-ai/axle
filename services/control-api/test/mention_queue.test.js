@@ -768,7 +768,7 @@ test('mention sweep SQL lists mentions before work rows', async () => {
   await queue.listForSweep({ limit: 10 });
   assert.match(
     seen,
-    /CASE WHEN kind IN \('routine', 'event', 'issue\.watch', 'plan\.finished'\) THEN 1 ELSE 0 END/,
+    /CASE WHEN kind IN \('routine', 'event', 'issue\.watch', 'plan\.finished', 'approval\.resumed'\) THEN 1 ELSE 0 END/,
   );
 });
 
