@@ -3,11 +3,15 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import YAML from 'yaml';
+import { OIDC_HUMAN_ROLES } from '../src/config.js';
 import { HUMAN_ROLES } from '../src/scopes.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 const readme = readFileSync(resolve(root, 'README.md'), 'utf8');
+const openapi = YAML.parse(readFileSync(resolve(root, 'openapi.yaml'), 'utf8'));
+const configSrc = readFileSync(resolve(root, 'src/config.js'), 'utf8');
 const scopesSrc = readFileSync(resolve(root, 'src/scopes.js'), 'utf8');
 
 test('README auth table documents hub-admin and spoke-admin without retired operator role', () => {
@@ -40,4 +44,22 @@ test('README OIDC_GROUP_ROLES row matches config.js default hub-admins=hub-admin
 
 test('scopes.js HUB_ADMIN_SCOPES doc comment does not refer to active operator role', () => {
   assert.doesNotMatch(scopesSrc, /`operator` is narrower than `admin`/);
+});
+
+test('openapi.yaml operator security scheme documents hub-admins -> hub-admin and retired operators/operator', () => {
+  const description = openapi?.components?.securitySchemes?.operator?.description || '';
+  assert.ok(description, 'components.securitySchemes.operator.description must exist');
+  assert.doesNotMatch(description, /operators and hub-admins both/i);
+  assert.doesNotMatch(description, /chart value of operator is the same role/i);
+  assert.match(description, /hub-admins=hub-admin/);
+  assert.match(description, /`hub-admins`\s*->\s*`hub-admin`/);
+  assert.match(description, /`operators` group and `operator` role name are retired/);
+  assert.match(description, /no group maps to admin/);
+});
+
+test('config.js OIDC human role comments match code rejecting retired operator role', () => {
+  assert.deepEqual(OIDC_HUMAN_ROLES, ['hub-admin']);
+  assert.doesNotMatch(configSrc, /`operator` is the retired name and is treated as `hub-admin`/);
+  assert.doesNotMatch(configSrc, /`operator` is accepted so an older chart value still starts/);
+  assert.match(configSrc, /The retired `operator` role name is rejected/);
 });
