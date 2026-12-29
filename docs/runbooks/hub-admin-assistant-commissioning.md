@@ -109,8 +109,9 @@ verifier — follow one minimal contract:
 #### Provenance limitation
 
 Each external verifier's name, version, and output are self-reported by the operator. This repository cannot verify
-them, and verifying verifier provenance is out of scope. The A1 and section B gates remain fail-closed as written; to
-keep verifier evidence trustworthy, operators should:
+them, and verifying verifier provenance is out of scope. Enforcing provenance and integrity for external verifiers is
+tracked in issue #207. The A1 and section B gates remain fail-closed as written; to keep verifier evidence
+trustworthy, operators should:
 
 - keep the verifier source in a version-controlled repository the deployment controls;
 - record the source revision alongside the evidence in the commissioning record;
