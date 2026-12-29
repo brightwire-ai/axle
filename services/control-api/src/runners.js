@@ -2947,7 +2947,12 @@ export class Runners {
         runner: 'preview',
         admittedPersona,
       });
-      return this.acceptSitePreviewPush(body, principal, { slug, actor, hubAgentAudit });
+      return this.acceptSitePreviewPush(body, principal, {
+        slug,
+        actor,
+        hubAgentAudit,
+        admittedPersona,
+      });
     }
     const ref = assertCardOnlyDispatch(body);
     if (!slug) throw new HttpError(400, 'principal has no tenant');
@@ -3344,7 +3349,11 @@ export class Runners {
    * does not open a pull request. A failed publish.yml read must not turn it into
    * one, so this path does not consult the workflow. The card path still does.
    */
-  async acceptSitePreviewPush(body, principal, { slug, actor = '', hubAgentAudit = '' }) {
+  async acceptSitePreviewPush(
+    body,
+    principal,
+    { slug, actor = '', hubAgentAudit = '', admittedPersona = '' } = {},
+  ) {
     const contentRepo = this.cfg.tenantRepos?.[slug] || null;
     assertSitePreviewPushBody(body, { slug, contentRepo });
     // The builder's copy rules, before a runner exists: an import of a file the builder skips fails the dev
@@ -3378,7 +3387,7 @@ export class Runners {
       task,
     };
     assertDirectPreviewBrief({ slug, repo: input.repo, branch, contentRepo, pullRequest: false });
-    return this.create(input, principal, { slug });
+    return this.create(input, principal, { slug, admittedPersona });
   }
 
   /**
@@ -4199,9 +4208,27 @@ export class Runners {
     } = {},
   ) {
     this.requireEnabled();
-    if (input.task?.kind === 'llm') {
-      const slugForChild =
-        slugOverride || (principal.kind === 'hub' ? this.cfg.hubSlug : principal.slug);
+    const slugForChild =
+      slugOverride || (principal.kind === 'hub' ? this.cfg.hubSlug : principal.slug);
+    const governedCoding =
+      Boolean(input.cardId) &&
+      input.task?.kind === 'llm' &&
+      input.pullRequest !== false &&
+      !input.pull;
+    if (!governedCoding) {
+      // Internal create callers (check-fix, site seed) have no tenant stamp.
+      // Route dispatch already fail-closes a missing stamp when child scope is on.
+      const trusted = trustedChildPersona(principal, admittedPersona);
+      if (!(principal?.kind === 'tenant' && trusted.missing)) {
+        await this.refuseIfChildTurn({
+          principal,
+          slug: slugForChild,
+          runner: 'preview',
+          admittedPersona,
+        });
+      }
+    }
+    if (governedCoding || input.task?.kind === 'llm') {
       await this.enforceChildCodingBudget({
         spec: { budgetUsd: input.budgetUsd },
         principal,

@@ -2,9 +2,14 @@
 // an admitted seat is not refused as a recursive subagent.
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
 import { test } from 'node:test';
+import pg from 'pg';
+import { buildRouter, createHandler } from '../src/app.js';
+import { createAuthenticator, mintHubAgentToken } from '../src/auth.js';
 import { trustedChildPersona } from '../src/child-scope.js';
+import { deactivateDuplicateActiveSubagents, migrate } from '../src/db.js';
 import { Directives } from '../src/directives.js';
 import { parseRepoPolicies, previewBranch, Runners } from '../src/runners.js';
 import { FakeAudit, FakeGitHubApp, FakeKube, FakePool, MemPool } from './fakes.js';
@@ -649,60 +654,353 @@ test('a child coding job cannot exceed the child or parent budget cap', async ()
   assert.equal(r.pool.tables.runners.length, 1);
 });
 
-test('schema.sql deactivates duplicate active subagent rows before the unique indexes', () => {
-  const sql = readFileSync(new URL('../src/schema.sql', import.meta.url), 'utf8');
-  const seatDedup = sql.indexOf("newer.params->>'agent' = d.params->>'agent'");
-  const cardDedup = sql.indexOf("newer.params->>'cardId' = d.params->>'cardId'");
-  const seatIdx = sql.indexOf(
-    'CREATE UNIQUE INDEX IF NOT EXISTS directives_active_subagent_seat_idx',
-  );
-  const cardIdx = sql.indexOf(
-    'CREATE UNIQUE INDEX IF NOT EXISTS directives_active_subagent_card_idx',
-  );
-  assert.ok(
-    seatDedup > 0 && seatIdx > seatDedup,
-    'seat dedup UPDATE precedes the seat unique index',
-  );
-  assert.ok(
-    cardDedup > 0 && cardIdx > cardDedup,
-    'card dedup UPDATE precedes the card unique index',
-  );
-  assert.match(sql, /duplicate active sub-agent run deactivated at upgrade/);
+function sha256Hex(value) {
+  return createHash('sha256').update(value).digest('hex');
+}
 
+function governedCodingInput({ cardId = '17', budgetUsd = 2 } = {}) {
+  return {
+    repo: REPO,
+    title: 'Write the note',
+    body: 'Write the release note for the card.\nSource: example-org/fleet:docs/status/note.md',
+    reason: `dispatched from card ${cardId}`,
+    cardId,
+    budgetUsd,
+    timeoutSeconds: 900,
+    task: {
+      kind: 'llm',
+      brief: 'Write the release note for the card.\nSource: example-org/fleet:docs/status/note.md',
+    },
+  };
+}
+
+test('a child cannot use runners.create for a non-governed edit, preview, or pull repair', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+    17: description({ runner: 'coding', budget: 2 }),
+  };
+  const r = rig({ texts, childScope: true });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+
+  await assert.rejects(
+    r.runners.create(
+      {
+        repo: REPO,
+        title: 'edit the note',
+        body: 'edit',
+        reason: 'direct edit',
+        task: { kind: 'edit', ops: [{ op: 'write', path: 'docs/note.md', content: 'x\n' }] },
+      },
+      ENGINEERING,
+    ),
+    (e) => e.status === 403 && /child turn/.test(e.message),
+  );
+  await assert.rejects(
+    r.runners.create(
+      {
+        repo: REPO,
+        title: 'preview',
+        body: 'preview',
+        reason: 'preview',
+        pullRequest: false,
+        branch: previewBranch('hub'),
+        task: {
+          kind: 'edit',
+          ops: [{ op: 'replace', path: 'site/pages/home.mdx', find: 'A', replace: 'B' }],
+        },
+      },
+      ENGINEERING,
+    ),
+    (e) => e.status === 403 && /child turn/.test(e.message),
+  );
+  await assert.rejects(
+    r.runners.create(
+      {
+        ...governedCodingInput(),
+        pull: 12,
+        cardId: null,
+      },
+      ENGINEERING,
+    ),
+    (e) => e.status === 403 && /child turn/.test(e.message),
+  );
+  assert.equal(r.pool.tables.runners.length, 0);
+  assert.equal(r.kube.jobs.length, 0);
+
+  const coding = await r.runners.create(governedCodingInput(), ENGINEERING);
+  assert.equal(coding.task.kind, 'llm');
+  assert.equal(r.pool.tables.runners.length, 1);
+});
+
+test('route and tool dispatch refuse a child non-governed runner create', async () => {
+  const slug = 'spoke';
+  const content = 'example-org/content';
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+    16: description({ runner: 'subagent', agent: 'reviewer', budget: 2 }),
+    17: description({ runner: 'coding', budget: 2 }),
+  };
+  const r = rig({
+    texts,
+    childScope: true,
+    config: {
+      tenantRepos: { [slug]: content, hub: REPO },
+      tenantPolicies: {
+        [slug]: [{ repo: content, paths: ['site/**', 'docs/**'], ops: ['write', 'replace'] }],
+      },
+    },
+  });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  const main = { kind: 'tenant', slug, persona: 'main', admittedAgent: 'main' };
+  await r.runners.dispatchCard({ cardId: '15' }, main, {
+    slug,
+    route: 'tenant',
+    admittedPersona: 'main',
+  });
+
+  const engineeringToken = mintHubAgentToken('engineering');
+  const tenantToken = `axt_${randomBytes(24).toString('base64url')}`;
+  const authenticator = createAuthenticator({
+    hubToken: 'H'.repeat(48),
+    lookupTenantToken: async (hash) => {
+      if (hash === engineeringToken.hash) {
+        return {
+          id: 'agent-engineering',
+          slug: 'hub',
+          kind: 'hub-agent',
+          persona: 'engineering',
+          role: 'engineering',
+          scopes: ['runners:create'],
+        };
+      }
+      if (hash === sha256Hex(tenantToken)) {
+        return { id: 'tenant-spoke', slug, kind: 'tenant', scopes: ['runners:create'] };
+      }
+      return null;
+    },
+  });
+  const server = createServer(
+    createHandler({
+      router: buildRouter({
+        tenants: { mustExist: async (name) => ({ slug: name }) },
+        directives: r.directives,
+        telemetry: {},
+        requests: {},
+        tokens: {},
+        audit: r.audit,
+        breakglass: {},
+        runners: r.runners,
+      }),
+      authenticator,
+      readiness: async () => true,
+    }),
+  );
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const preview = {
+      title: 'site: tweak the hero',
+      reason: 'dev site iteration for the hero line',
+      body: 'dev site iteration for the hero line',
+      base: 'main',
+      branch: previewBranch(slug),
+      pullRequest: false,
+      task: {
+        kind: 'edit',
+        ops: [{ op: 'replace', path: 'site/pages/home.mdx', find: 'Welcome', replace: 'Hello' }],
+      },
+    };
+    const tenantPreview = await fetch(`${base}/api/tenants/${slug}/runners`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tenantToken}`,
+        'content-type': 'application/json',
+        'x-axle-agent': 'engineering',
+      },
+      body: JSON.stringify(preview),
+    });
+    assert.equal(tenantPreview.status, 403);
+    assert.match((await tenantPreview.json()).error, /child turn/);
+
+    const recursive = await fetch(`${base}/api/runners`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${engineeringToken.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ cardId: '16' }),
+    });
+    assert.equal(recursive.status, 403);
+    assert.match((await recursive.json()).error, /child of a child/);
+
+    const coding = await fetch(`${base}/api/runners`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${engineeringToken.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ cardId: '17' }),
+    });
+    assert.equal(coding.status, 201);
+    assert.equal((await coding.json()).task.kind, 'llm');
+
+    await assert.rejects(
+      r.runners.dispatchCard({ cardId: '16' }, ENGINEERING, { route: 'hub' }),
+      (e) => e.status === 403 && /child of a child/.test(e.message),
+    );
+  } finally {
+    server.close();
+  }
+});
+
+test('duplicate subagent migration cancels a running directive before failing it', async () => {
   const rows = [
     {
       id: 'old',
       slug: 'hub',
-      agent: 'engineering',
-      cardId: '15',
-      status: 'queued',
+      status: 'running',
+      params: { agent: 'engineering', cardId: '15' },
+      result: null,
       created_at: '2026-12-01T00:00:00Z',
     },
     {
       id: 'new',
       slug: 'hub',
-      agent: 'engineering',
-      cardId: '16',
       status: 'running',
+      params: { agent: 'engineering', cardId: '16' },
+      result: null,
       created_at: '2026-12-02T00:00:00Z',
     },
   ];
-  const open = new Set(['queued', 'dispatched', 'running']);
-  for (const row of rows) {
-    const newerSeat = rows.some(
-      (other) =>
-        other.slug === row.slug &&
-        other.agent === row.agent &&
-        open.has(other.status) &&
-        (other.created_at > row.created_at ||
-          (other.created_at === row.created_at && other.id > row.id)),
+  const execution = { active: true, cancelled: false };
+  const pool = {
+    async query(sql, args = []) {
+      const s = sql.replace(/\s+/g, ' ').trim();
+      if (s.startsWith(`SELECT to_regclass('public.directives')`))
+        return { rows: [{ name: 'directives' }] };
+      if (s.startsWith('SELECT id, slug, status, params, result, created_at'))
+        return { rows: rows.map((row) => ({ ...row, params: { ...row.params } })) };
+      if (s.startsWith('UPDATE directives')) {
+        const row = rows.find((item) => item.id === args[0]);
+        assert.ok(row);
+        if (s.includes("status = 'failed'")) {
+          assert.equal(execution.cancelled, true, 'cancel happens before the row is failed');
+          assert.equal(row.status, 'running');
+          row.status = 'failed';
+          row.result = { ...(row.result || {}), ...JSON.parse(args[1]) };
+        } else {
+          row.result = { ...(row.result || {}), ...JSON.parse(args[1]) };
+          row.params = { ...row.params, cancelRequested: true };
+        }
+        return { rowCount: 1, rows: [] };
+      }
+      throw new Error(`unexpected query: ${s}`);
+    },
+  };
+  await deactivateDuplicateActiveSubagents(pool, {
+    cancelExecution: async (row) => {
+      assert.equal(row.id, 'old');
+      assert.equal(row.status, 'running');
+      assert.equal(execution.active, true);
+      execution.cancelled = true;
+      execution.active = false;
+    },
+  });
+  assert.equal(execution.cancelled, true);
+  assert.equal(execution.active, false);
+  assert.equal(rows.find((row) => row.id === 'old').status, 'failed');
+  assert.equal(rows.find((row) => row.id === 'old').result.cancelled, true);
+  assert.equal(rows.find((row) => row.id === 'new').status, 'running');
+});
+
+test('migrate cancels an actually active duplicate subagent before deactivating it', {
+  skip: process.env.ADMISSION_TEST_DATABASE_URL
+    ? false
+    : 'set ADMISSION_TEST_DATABASE_URL to a throwaway Postgres to run this',
+}, async () => {
+  const url = process.env.ADMISSION_TEST_DATABASE_URL;
+  const pool = new pg.Pool({ connectionString: url, max: 4 });
+  const slug = `mg${Date.now().toString(36)}`;
+  const executions = new Map();
+  try {
+    await pool.query(
+      `CREATE TABLE IF NOT EXISTS tenants (
+         slug text PRIMARY KEY,
+         profile text NOT NULL DEFAULT 'standard',
+         display_name text NOT NULL DEFAULT '',
+         pack_name text NOT NULL DEFAULT '',
+         pack_version text NOT NULL DEFAULT '',
+         status text NOT NULL DEFAULT 'active',
+         policy_set text NOT NULL DEFAULT 'default',
+         budgets jsonb NOT NULL DEFAULT '{}'::jsonb,
+         source text NOT NULL DEFAULT 'roster',
+         updated_at timestamptz NOT NULL DEFAULT now()
+       )`,
     );
-    if (open.has(row.status) && newerSeat) row.status = 'failed';
+    await pool.query(
+      `CREATE TABLE IF NOT EXISTS directives (
+         id text PRIMARY KEY,
+         slug text NOT NULL REFERENCES tenants(slug) ON DELETE CASCADE,
+         type text NOT NULL,
+         reason text NOT NULL,
+         ticket text NOT NULL DEFAULT '',
+         params jsonb NOT NULL DEFAULT '{}'::jsonb,
+         requester text NOT NULL,
+         status text NOT NULL,
+         result jsonb,
+         created_at timestamptz NOT NULL DEFAULT now(),
+         dispatched_at timestamptz,
+         completed_at timestamptz
+       )`,
+    );
+    await pool.query(`INSERT INTO tenants (slug) VALUES ($1)`, [slug]);
+    await pool.query(
+      `INSERT INTO directives (id, slug, type, reason, params, requester, status, created_at)
+       VALUES
+         ($1, $3, 'run-subagent', 'old', $4::jsonb, 'hub-agent:main', 'running', '2026-12-01T00:00:00Z'),
+         ($2, $3, 'run-subagent', 'new', $5::jsonb, 'hub-agent:main', 'running', '2026-12-02T00:00:00Z')`,
+      [
+        `${slug}-old`,
+        `${slug}-new`,
+        slug,
+        JSON.stringify({ agent: 'engineering', cardId: '15', runId: 'old-run' }),
+        JSON.stringify({ agent: 'engineering', cardId: '16', runId: 'new-run' }),
+      ],
+    );
+    executions.set(`${slug}-old`, { active: true, cancelled: false });
+    executions.set(`${slug}-new`, { active: true, cancelled: false });
+
+    await migrate(pool, {
+      cancelExecution: async (row) => {
+        const live = executions.get(row.id);
+        assert.equal(row.status, 'running', 'cancel runs while the directive is still active');
+        assert.equal(live?.active, true, 'the gateway execution is still active at cancel');
+        live.cancelled = true;
+        live.active = false;
+      },
+    });
+
+    const rows = await pool.query(
+      `SELECT id, status, result FROM directives WHERE slug = $1 ORDER BY id`,
+      [slug],
+    );
+    const old = rows.rows.find((row) => row.id === `${slug}-old`);
+    const newer = rows.rows.find((row) => row.id === `${slug}-new`);
+    assert.equal(executions.get(`${slug}-old`).cancelled, true);
+    assert.equal(executions.get(`${slug}-old`).active, false);
+    assert.equal(old.status, 'failed');
+    assert.equal(old.result?.cancelled, true);
+    assert.equal(newer.status, 'running');
+    assert.equal(executions.get(`${slug}-new`).active, true);
+    const idx = await pool.query(
+      `SELECT indexname FROM pg_indexes WHERE indexname = 'directives_active_subagent_seat_idx'`,
+    );
+    assert.equal(idx.rows.length, 1);
+  } finally {
+    await pool.query(`DELETE FROM directives WHERE slug = $1`, [slug]).catch(() => {});
+    await pool.query(`DELETE FROM tenants WHERE slug = $1`, [slug]).catch(() => {});
+    await pool.end();
   }
-  assert.equal(rows.find((r) => r.id === 'old').status, 'failed');
-  assert.equal(rows.find((r) => r.id === 'new').status, 'running');
-  const activeSeats = rows.filter((r) => open.has(r.status)).map((r) => `${r.slug}:${r.agent}`);
-  assert.deepEqual(activeSeats, ['hub:engineering']);
 });
 
 test('coding-job lookup of a subagent id names the subagent instead of unknown runner', async () => {

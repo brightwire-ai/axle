@@ -1328,9 +1328,42 @@ export function createHandlers({
         : {}),
     };
     const waitMs = (timeoutSeconds + runTurnCfg.graceSeconds) * 1000;
+    const cancelled = async () => {
+      if (!controlApi?.enabled || typeof controlApi.getDirective !== 'function') return false;
+      try {
+        const live = await controlApi.getDirective(d.id);
+        const status = String(live?.status || '');
+        return (
+          status === 'failed' ||
+          status === 'timed-out' ||
+          status === 'rejected' ||
+          status === 'done' ||
+          live?.result?.cancelled === true ||
+          live?.params?.cancelRequested === true
+        );
+      } catch {
+        return false;
+      }
+    };
+    if (await cancelled())
+      return {
+        __status: 'failed',
+        status: 'failed',
+        error: 'sub-agent cancelled',
+        ...ran,
+      };
+    const ac = new AbortController();
+    const poll = setInterval(() => {
+      cancelled()
+        .then((stop) => {
+          if (stop) ac.abort();
+        })
+        .catch(() => {});
+    }, 1000);
+    if (typeof poll.unref === 'function') poll.unref();
     let out;
     try {
-      out = await rpc.runTurn({ params, waitMs });
+      out = await rpc.runTurn({ params, waitMs, signal: ac.signal });
     } catch (err) {
       return {
         __status: 'failed',
@@ -1338,7 +1371,16 @@ export function createHandlers({
         status: 'failed',
         ...ran,
       };
+    } finally {
+      clearInterval(poll);
     }
+    if (out.aborted)
+      return {
+        __status: 'failed',
+        status: 'failed',
+        error: 'sub-agent cancelled',
+        ...ran,
+      };
     if (out.deadline)
       return {
         __status: 'failed',
