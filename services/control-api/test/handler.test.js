@@ -610,7 +610,7 @@ test('POST /api/runners/:id/cancel is hub-only over HTTP: tenant, bootstrap and 
     );
     const finished = await call('/api/runners', HUB, {
       method: 'POST',
-      body: { card: 'https://boards.example.test/cards/7' },
+      body: { card: 'https://boards.example.test/cards/9' },
     });
     const done = await finished.json();
     const doneBoot = kube.jobs

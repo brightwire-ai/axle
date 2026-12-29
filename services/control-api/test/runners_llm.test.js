@@ -419,8 +419,17 @@ test('C62 lifecycle through Runners: claim mints the key (only in the response, 
     },
     { alias: claimed.llm.alias, spendUsd: 3.75, budgetUsd: 6 },
   );
-  // timeout path revokes too
-  const rec2 = await runners.create(input, tenant, { slug: 'canary' });
+  // timeout path revokes too (distinct card since rec1 already succeeded on the first card)
+  const rec2Input = validateTenantRunnerInput(
+    { ...BRIEF, card: 'https://boards.example.test/cards/1869359967958467779' },
+    {
+      slug: 'canary',
+      tenantPolicies: POLICIES,
+      maxTimeoutSeconds: 1800,
+      llmEnabled: true,
+    },
+  );
+  const rec2 = await runners.create(rec2Input, tenant, { slug: 'canary' });
   await runners.claim(rec2.id, { kind: 'runner', runnerId: rec2.id, slug: 'canary' });
   pool.now = Date.now() + 901 * 1000;
   assert.equal(await runners.sweep(), 1);
@@ -458,6 +467,7 @@ test('C62 lifecycle through Runners: claim mints the key (only in the response, 
   const editIn = validateTenantRunnerInput(
     {
       ...BRIEF,
+      card: 'https://boards.example.test/cards/1869359967958467780',
       budget_usd: undefined,
       task: {
         kind: 'edit',

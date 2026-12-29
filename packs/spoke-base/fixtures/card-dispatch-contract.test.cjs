@@ -655,21 +655,21 @@ function findBadRunnerBodies(text) {
       const fenceText = lines.slice(fs + 1, fe).join('\n');
       for (const block of braceObjects(fenceText)) {
         for (const key of objectKeys(block)) {
-          if (key !== 'card' && key !== 'cardId') badKeys.add(key);
+          if (key !== 'card' && key !== 'cardId' && key !== 'submission') badKeys.add(key);
         }
       }
     }
     // Same-line braces and shorthand (engineering AGENTS.md).
     for (const block of braceObjects(line)) {
       for (const key of objectKeys(block)) {
-        if (key !== 'card' && key !== 'cardId') badKeys.add(key);
+        if (key !== 'card' && key !== 'cardId' && key !== 'submission') badKeys.add(key);
       }
     }
     // Same-line body field after the route, e.g. with `review: true` (content-edit).
     const afterRoute = line.replace(/^[\s\S]*?\/runners\b(?![/?])/, '');
     for (const m of afterRoute.matchAll(/\bwith\s+`([A-Za-z_][A-Za-z0-9_]*)\s*:/gi)) {
       const key = m[1];
-      if (key !== 'card' && key !== 'cardId') badKeys.add(key);
+      if (key !== 'card' && key !== 'cardId' && key !== 'submission') badKeys.add(key);
     }
     if (badKeys.size) {
       hits.push({ line: i + 1, keys: [...badKeys].sort(), snippet: line.trim().slice(0, 120) });

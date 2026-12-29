@@ -1452,6 +1452,7 @@ export class CheckFixLoop {
           correctionContext,
           principal,
           track,
+          ...(input?.submission ? { submission: input.submission } : {}),
         });
         const failedNames = (decision.failedChecks || [])
           .map((c) => cleanSingleLine(c?.name || '', 160))
@@ -1626,8 +1627,6 @@ export class CheckFixLoop {
     principal,
     track,
     submission = null,
-    inventoryReader = null,
-    extraInventoryRows = null,
   }) {
     const prev = lineage.latestRunner || null;
     const parentRunId = prev?.id || review.runnerId || null;
@@ -1749,8 +1748,6 @@ export class CheckFixLoop {
         slug: review.slug,
         expectedOwner,
         ...(submission ? { submission } : {}),
-        ...(inventoryReader ? { inventoryReader } : {}),
-        ...(extraInventoryRows ? { extraInventoryRows } : {}),
       });
     } else {
       throw new HttpError(503, 'runners service is not configured for check-fix dispatch');

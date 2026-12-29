@@ -204,7 +204,13 @@ test('F4: a concurrent changed brief for the same lease is refused with 409 and 
 });
 
 test('F4: the next admitted generation records supersedes_runner_id; a changed card after a terminal run starts it', async () => {
-  const { pool, runners } = setup();
+  const { pool, runners } = setup({
+    texts: [
+      cardText(),
+      cardText('Add a follow-up section for generation 2.'),
+      cardText('Name the QA reviewer in generation 3.'),
+    ],
+  });
   const first = await runners.dispatchCard({ card: CARD }, AGENT);
   assert.equal(first.dispatchGeneration, 1);
   assert.equal(first.supersedesRunnerId, null);
@@ -282,8 +288,14 @@ test('T5: a crashed lease expires to a terminal report before the card is reusab
     'the expiry produces a terminal report',
   );
   pool.now = null;
-  // the terminal row is outside the active lease index: a fresh dispatch of the card is admitted
-  const second = await runners.dispatchCard({ card: CARD }, AGENT);
+  // the terminal row is outside the active lease index: an acknowledged retry of the timed-out runner is admitted once
+  const second = await runners.dispatchCard(
+    {
+      card: CARD,
+      submission: { acknowledged: true, runnerId: first.id, transport: 'response' },
+    },
+    AGENT,
+  );
   assert.notEqual(second.id, first.id);
   assert.equal(second.dispatchGeneration, 2);
   assert.equal(second.supersedesRunnerId, first.id);
@@ -613,7 +625,20 @@ test('F22: the cancel seam refuses tenant and bootstrap tokens, other hub-agent 
   assert.deepEqual(order, ['checkpoint:0']);
 
   // the dispatch owner (engineering persona on an engineering-owned generation) cancels with a reason
-  const rec2 = await runners.create(input(), AGENT);
+  const rec2 = await runners.create(
+    validateRunnerInput(
+      {
+        repo: REPO,
+        title: 'docs: cancel seam 2',
+        body: 'Source: example-org/fleet:docs/status/note.md',
+        reason: 'cancel test 2',
+        card: 'https://boards.example.test/cards/4243',
+        task: { kind: 'edit', ops: [{ op: 'write', path: 'docs/a.md', content: 'x\n' }] },
+      },
+      { allowedRepos: [REPO], llmEnabled: false },
+    ),
+    AGENT,
+  );
   assert.equal(rec2.dispatchOwner, 'engineering');
   const done2 = await runners.cancel(
     rec2.id,
@@ -635,7 +660,20 @@ test('F22: the cancel seam refuses tenant and bootstrap tokens, other hub-agent 
   );
 
   // terminal rows are 409
-  const rec3 = await runners.create(input(), AGENT);
+  const rec3 = await runners.create(
+    validateRunnerInput(
+      {
+        repo: REPO,
+        title: 'docs: cancel seam 3',
+        body: 'Source: example-org/fleet:docs/status/note.md',
+        reason: 'cancel test 3',
+        card: 'https://boards.example.test/cards/4244',
+        task: { kind: 'edit', ops: [{ op: 'write', path: 'docs/a.md', content: 'x\n' }] },
+      },
+      { allowedRepos: [REPO], llmEnabled: false },
+    ),
+    AGENT,
+  );
   pool.tables.runners.find((r) => r.id === rec3.id).status = 'succeeded';
   await assert.rejects(
     runners.cancel(rec3.id, { kind: 'hub' }, { reason: 'x' }),

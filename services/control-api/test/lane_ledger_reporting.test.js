@@ -430,6 +430,7 @@ test('L217: lane fields persisted, child runs and review tied by buildId, change
     },
     { slug: 'canary', tenantPolicies: TENANT_POLICIES, llmEnabled: true },
   );
+  childInput.cardHash = 'fix-round-1';
   const run2 = await runners.create(childInput, TENANT_CALLER, { slug: 'canary' });
   assert.equal(run2.buildId, 'build-dash-501', 'child inherits parent buildId');
   assert.equal(run2.parentRunId, run1.id);

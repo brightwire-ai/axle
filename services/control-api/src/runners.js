@@ -31,7 +31,12 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { readFileSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
 import { dirname, join } from 'node:path';
-import { admitExecution, resolveDispatchOwner, resolveUniqueViolation } from './admission.js';
+import {
+  admitExecution,
+  admitSubagent,
+  resolveDispatchOwner,
+  resolveUniqueViolation,
+} from './admission.js';
 import { actorOf, mintRunnerBootstrapToken, PERSONA_RE } from './auth.js';
 import { parseTenantEntryAutoMerge } from './automerge.js';
 import {
@@ -75,8 +80,11 @@ import { classifyDispatchOutcome } from './dispatch-outcome.js';
 import {
   buildDispatchHoldError,
   evaluateCardDispatchGate,
+  evaluateSubagentDispatchGate,
   mergeSubmissions,
   parseDispatchSubmission,
+  readAuthoritativeCardInventory,
+  resolveForkParentCardId,
   submissionFromPrevious,
 } from './dispatch-reconcile.js';
 import { globToRegExp, matchesAny } from './globs.js';
@@ -225,7 +233,7 @@ export function runCeilingUsd(cfg, budgetUsd) {
 
 const RUNNER_COLUMNS = `id, slug, requester, repo, base, branch, title, body, task, reason, ticket, review, pull_request AS "pullRequest", status,
               job_name AS "jobName", result, pr, created_at AS "createdAt", claimed_at AS "claimedAt", last_heartbeat_at AS "lastHeartbeatAt", completed_at AS "completedAt",
-              card, card_id AS "cardId", budget_usd AS "budgetUsd", timeout_seconds AS "timeoutSeconds", tier, owns, llm_key_alias AS "llmKeyAlias",
+              card, card_id AS "cardId", root_card_id AS "rootCardId", dispatch_id AS "dispatchId", budget_usd AS "budgetUsd", timeout_seconds AS "timeoutSeconds", tier, owns, llm_key_alias AS "llmKeyAlias",
               dispatch_generation AS "dispatchGeneration", dispatch_owner AS "dispatchOwner", supersedes_runner_id AS "supersedesRunnerId",
               check_fix_rounds AS "checkFixRounds", continuations, question,
               build_id AS "buildId", parent_run_id AS "parentRunId", review_id AS "reviewId", target, track,
@@ -2593,6 +2601,8 @@ export class Runners {
     onRunnerEnd = null,
     delegatedFollowup = null,
     runnerNotifications = null,
+    dispatchInventoryReader = null,
+    gateRegistry = null,
   }) {
     this.pool = pool;
     this.spend = spend;
@@ -2604,6 +2614,8 @@ export class Runners {
     this.onRunnerEnd = onRunnerEnd;
     this.delegatedFollowup = delegatedFollowup;
     this.runnerNotifications = runnerNotifications;
+    this.dispatchInventoryReader = dispatchInventoryReader;
+    this.gateRegistry = gateRegistry;
     this.kube = kube;
     this.audit = audit;
     this.github = github;
@@ -2942,11 +2954,7 @@ export class Runners {
       acceptedAt = null,
       expectedOwner = '',
       submission = null,
-      inventoryReader = null,
-      extraInventoryRows = null,
-      ownershipOk = null,
-      policyOk = null,
-      recoveryAttempts = undefined,
+      dispatchId = null,
     } = {},
   ) {
     if (previous && (previous.brief || previous.task || previous.body))
@@ -2965,6 +2973,8 @@ export class Runners {
     );
     const effectiveSubmission =
       bodyOrHeaderSub || (previous ? submissionFromPrevious(previous) : null);
+    const effectiveDispatchId =
+      (typeof dispatchId === 'string' && dispatchId.trim()) || bodyOrHeaderSub?.dispatchId || null;
     if (!slug) throw new HttpError(400, 'principal has no tenant');
     let spec;
     try {
@@ -2986,7 +2996,21 @@ export class Runners {
       }
       throw err;
     }
-    if (!effectiveSubmission) {
+    const isForkFix = spec.forkRetry?.isForkFix === true;
+    const forkParent = isForkFix
+      ? await resolveForkParentCardId(this.pool, {
+          slug,
+          cardId: ref.cardId,
+          repo: spec.repo || null,
+          forkRetry: spec.forkRetry,
+          cardsClient: this.cardClient(),
+          boardId: spec.boardId || spec.ownershipBoardId || null,
+          cardAccessPersona: spec.cardAccessPersona || null,
+        })
+      : null;
+    const reconcileCardId = forkParent?.parentCardId || ref.cardId;
+    const parentCardHash = forkParent?.parentCardHash || null;
+    if (!effectiveSubmission && !isForkFix) {
       await this.assertRecoveryOpen(slug, ref.cardId, spec.hash);
     }
     let runSpec = spec;
@@ -3001,57 +3025,153 @@ export class Runners {
     }
     await this.refuseIfChildTurn({ principal, slug, runner: runSpec.runner });
     if (runSpec.runner === 'subagent') {
-      if (bodyOrHeaderSub && bodyOrHeaderSub.acknowledged !== true) {
-        const decision = classifyDispatchOutcome({
-          cardId: ref.cardId,
-          submission: bodyOrHeaderSub,
-          inventory: null,
-          inventoryComplete: false,
-          recoveryAttempts: null,
-          ownershipOk: ownershipOk !== false,
-          policyOk: policyOk !== false,
-        });
-        throw buildDispatchHoldError(decision, { cardId: ref.cardId });
-      }
-      if (previous) {
-        await this.assertRecoveryOpen(slug, ref.cardId, spec.hash);
-        await this.markRecoveryAttempt(slug, ref.cardId, spec.hash, previous);
-      }
       if (pullRequest === false)
         throw new HttpError(400, 'pullRequest false is only a coding runner preview push');
-      if (this.issueOwnership && runSpec.canonicalIssue) {
-        const expectedSubagentOwner = await this.resolveDispatchIssueOwner({
-          slug,
-          principal,
-          previous,
-          expectedOwner,
-          admittedPersona,
-        });
-        const plankaPersona =
-          principal?.persona &&
-          principal.persona !== 'control-api' &&
-          principal.persona !== 'checkfix'
-            ? principal.persona
-            : null;
-        await this.issueOwnership.verifyIssueOwnership({
-          slug,
-          canonicalIssue: runSpec.canonicalIssue,
-          expectedOwner: expectedSubagentOwner,
-          authority: principal?.authority || 'verified',
-          principal,
-          persona: plankaPersona,
-          boardId: runSpec.boardId || runSpec.ownershipBoardId || null,
-          boardName: runSpec.boardName || null,
-          currentCardId: ref.cardId,
-          acceptedAt,
-          ignoreReservationGeneration: ownershipGeneration,
-        });
-      }
-      const child =
-        this.cfg.childScope === true
-          ? await this.childBudget({ spec: runSpec, principal, slug })
+      const expectedSubagentOwner =
+        this.issueOwnership && runSpec.canonicalIssue
+          ? await this.resolveDispatchIssueOwner({
+              slug,
+              principal,
+              previous,
+              expectedOwner,
+              admittedPersona,
+            })
+          : '';
+      const plankaPersona =
+        principal?.persona &&
+        principal.persona !== 'control-api' &&
+        principal.persona !== 'checkfix'
+          ? principal.persona
           : null;
-      return this.startSubagent({ spec: runSpec, ref, slug, principal, previous, child });
+      const subagentOwnershipCheck =
+        this.issueOwnership && runSpec.canonicalIssue
+          ? async () => {
+              await this.issueOwnership.verifyIssueOwnership({
+                slug,
+                canonicalIssue: runSpec.canonicalIssue,
+                expectedOwner: expectedSubagentOwner,
+                authority: principal?.authority || 'verified',
+                principal,
+                persona: plankaPersona,
+                boardId: runSpec.boardId || runSpec.ownershipBoardId || null,
+                boardName: runSpec.boardName || null,
+                currentCardId: ref.cardId,
+                acceptedAt,
+                ignoreReservationGeneration: ownershipGeneration,
+              });
+            }
+          : null;
+      const subagentDispatchGate = async ({ client }) => {
+        try {
+          return await evaluateSubagentDispatchGate(this.directives, client || this.pool, {
+            slug,
+            cardId: ref.cardId,
+            reconcileCardId,
+            cardHash: spec.hash,
+            submission: effectiveSubmission,
+            dispatchId: effectiveDispatchId,
+            isForkFix,
+            parentCardHash,
+            policyOk: true,
+            inventoryReader: this.dispatchInventoryReader,
+          });
+        } catch (gateErr) {
+          if (gateErr?.details?.code === 'dispatch_outcome_hold') {
+            await this.audit
+              ?.append?.({
+                slug,
+                event: 'runner.dispatch-held',
+                actor: actorOf(principal),
+                subject: String(ref.cardId),
+                data: {
+                  cardId: String(ref.cardId),
+                  action: gateErr.details.action,
+                  outcome: gateErr.details.outcome,
+                  reason: gateErr.details.reason,
+                  runnerId: gateErr.details.runnerId,
+                  attempts: gateErr.details.attempts,
+                  retriesLeft: gateErr.details.retriesLeft,
+                  kind: 'subagent',
+                },
+              })
+              .catch(() => {});
+          }
+          throw gateErr;
+        }
+      };
+      const admitted = await admitSubagent(
+        this.pool,
+        {
+          slug,
+          cardId: ref.cardId,
+          rootCardId: reconcileCardId,
+          canonicalIssue: runSpec.canonicalIssue || null,
+          ownershipCheck: subagentOwnershipCheck,
+          dispatchGate: subagentDispatchGate,
+          gateRegistry: this.gateRegistry,
+        },
+        async ({ isRetry, gateResult }) => {
+          const child =
+            this.cfg.childScope === true
+              ? await this.childBudget({ spec: runSpec, principal, slug })
+              : null;
+          const started = await this.startSubagent({
+            spec: runSpec,
+            ref,
+            slug,
+            principal,
+            previous,
+            child,
+            rootCardId: reconcileCardId,
+            dispatchId: effectiveDispatchId,
+          });
+          if (isRetry) {
+            try {
+              await this.markRecoveryAttempt(
+                slug,
+                gateResult?.recoveryCardId || reconcileCardId,
+                gateResult?.recoveryCardHash || spec.hash,
+                previous || { id: effectiveSubmission?.runnerId || null, errorClass: null },
+              );
+            } catch (recErr) {
+              // Roll back best-effort so a failed recovery write leaves no active directive behind.
+              if (started?.directiveId && this.directives?.pool?.query) {
+                await this.directives.pool
+                  .query(
+                    `UPDATE directives SET status = 'failed', result = $3, completed_at = now() WHERE slug = $1 AND id = $2`,
+                    [
+                      slug,
+                      started.directiveId,
+                      JSON.stringify({ status: 'failed', error: 'recovery record failed' }),
+                    ],
+                  )
+                  .catch(() => {});
+              }
+              if (started?.runId && this.reportScopes) {
+                await this.reportScopes.revoke(started.runId).catch(() => {});
+              }
+              if (started?.llmKeyAlias && this.llmKeys) {
+                await this.llmKeys.revoke(started.llmKeyAlias).catch(() => {});
+              }
+              throw recErr;
+            }
+          }
+          return started;
+        },
+      );
+      if (admitted.kind === 'existing') {
+        const rec = admitted.runner;
+        return {
+          kind: 'subagent',
+          id: rec.id,
+          runId: rec.runId || null,
+          directiveId: rec.directiveId || null,
+          status: rec.status || 'queued',
+          cardId: ref.cardId,
+          slug,
+        };
+      }
+      return admitted.runner;
     }
     this.requireEnabled();
     await this.assertBoardSeatsCodingAgent({
@@ -3072,6 +3192,23 @@ export class Runners {
     // `pr:` on any route pins the open pull request and is not a preview push.
     let existingHead = null;
     const pinExistingHead = async () => {
+      if (
+        isForkFix &&
+        spec.branch &&
+        !spec.pull &&
+        this.pool &&
+        typeof this.pool.query === 'function'
+      ) {
+        const prior = await this.pool.query(
+          `SELECT branch FROM runners WHERE slug = $1 AND repo = $2 AND card_id = $3 ORDER BY created_at DESC LIMIT 10`,
+          [slug, built.repo, reconcileCardId],
+        );
+        if ((prior?.rows || []).some((r) => r?.branch === spec.branch)) {
+          built.branch = spec.branch;
+          built.pullRequest = true;
+          return;
+        }
+      }
       existingHead = await resolveExistingHead(spec, this.github);
       built.branch = existingHead.branch;
       if (existingHead.base) built.base = existingHead.base;
@@ -3218,6 +3355,7 @@ export class Runners {
       input.pullRequest !== false &&
       !existingHead &&
       !previous &&
+      !isForkFix &&
       this.github
     ) {
       if (spec.dispatchDespiteShipped === true) {
@@ -3308,22 +3446,12 @@ export class Runners {
       notificationOrigin,
       submission: effectiveSubmission,
       previous,
-      inventoryReader,
-      extraInventoryRows,
-      ownershipOk,
-      policyOk,
-      recoveryAttempts,
-      ...(effectiveSubmission
-        ? {
-            onRecoveryAdmitted: () =>
-              this.markRecoveryAttempt(
-                recordSlug,
-                ref.cardId,
-                spec.hash,
-                previous || { id: effectiveSubmission.runnerId, errorClass: null },
-              ),
-          }
-        : {}),
+      reconcileCardId,
+      isForkFix,
+      parentCardHash,
+      dispatchId: effectiveDispatchId,
+      recoveryCardId: reconcileCardId,
+      recoveryCardHash: isForkFix ? parentCardHash || 'fork' : spec.hash,
     });
     if (this.runnerNotifications && created?.id && ref.cardId) {
       await this.runnerNotifications
@@ -3468,22 +3596,35 @@ export class Runners {
     return rows[0] || null;
   }
 
-  /** Records the one automatic retry. A later create of this hash is 409. */
-  async markRecoveryAttempt(slug, cardId, hash, previous) {
-    const existing = await this.recoveryRow(slug, cardId, hash);
+  /** Records the one automatic retry atomically. A second attempt on this hash throws 409. */
+  async markRecoveryAttempt(slug, cardId, hash, previous, db = this.pool) {
     const errorClass = previous?.errorClass || null;
     const runnerId = previous?.id || null;
-    if (existing) {
-      await this.pool.query(
-        `UPDATE runner_recovery SET attempts = $4, error_class = $5, runner_id = $6, updated_at = now() WHERE slug = $1 AND card_id = $2 AND card_hash = $3`,
-        [slug, cardId, hash, 1, errorClass, runnerId],
-      );
-      return;
-    }
-    await this.pool.query(
-      `INSERT INTO runner_recovery (slug, card_id, card_hash, attempts, error_class, runner_id, handed_off, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now())`,
+    const { rows } = await db.query(
+      `INSERT INTO runner_recovery (slug, card_id, card_hash, attempts, error_class, runner_id, handed_off, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,now())
+       ON CONFLICT (slug, card_id, card_hash) DO UPDATE
+         SET attempts = runner_recovery.attempts + 1,
+             error_class = EXCLUDED.error_class,
+             runner_id = EXCLUDED.runner_id,
+             updated_at = now()
+         WHERE runner_recovery.attempts < 1 AND runner_recovery.handed_off = false
+       RETURNING attempts`,
       [slug, cardId, hash, 1, errorClass, runnerId, false],
     );
+    if (!rows?.length) {
+      throw buildDispatchHoldError(
+        {
+          outcome: 'terminal-failed',
+          action: 'blocked',
+          runnerId,
+          attempts: null,
+          retriesLeft: 0,
+          reason: 'recovery-used',
+        },
+        { cardId },
+      );
+    }
   }
 
   /**
@@ -3938,7 +4079,16 @@ export class Runners {
    * `previous` is the failed run state a recovery retry appends; a first dispatch omits it.
    * `child` is the F2 scope (parent from the caller, and the dispatch tools to omit).
    */
-  async startSubagent({ spec, ref, slug, principal, previous = null, child = null }) {
+  async startSubagent({
+    spec,
+    ref,
+    slug,
+    principal,
+    previous = null,
+    child = null,
+    rootCardId = null,
+    dispatchId = null,
+  }) {
     if (!this.directives || typeof this.directives.create !== 'function') {
       throw new HttpError(503, 'sub-agent dispatch needs directives');
     }
@@ -3976,6 +4126,9 @@ export class Runners {
         ? { reportScope: { ...spec.reportScope, runId, cardId: ref.cardId, slug } }
         : {}),
       cardId: ref.cardId,
+      rootCardId: rootCardId || ref.cardId,
+      cardHash: spec.hash || null,
+      ...(dispatchId ? { dispatchId } : {}),
       card: ref.card,
       title: spec.title,
       task,
@@ -4081,12 +4234,12 @@ export class Runners {
       notificationOrigin = null,
       submission = null,
       previous = null,
-      inventoryReader = null,
-      extraInventoryRows = null,
-      ownershipOk = null,
-      policyOk = null,
-      recoveryAttempts = undefined,
-      onRecoveryAdmitted = null,
+      reconcileCardId = null,
+      isForkFix = false,
+      parentCardHash = null,
+      dispatchId = null,
+      recoveryCardId = null,
+      recoveryCardHash = null,
     } = {},
   ) {
     const effectiveSubmission =
@@ -4095,6 +4248,60 @@ export class Runners {
         : previous != null
           ? submissionFromPrevious(previous)
           : null;
+    const effectiveDispatchId =
+      (typeof dispatchId === 'string' && dispatchId.trim()) ||
+      effectiveSubmission?.dispatchId ||
+      null;
+    const cardId = input.cardId || null;
+    const rootCardId = reconcileCardId ? String(reconcileCardId) : cardId ? String(cardId) : null;
+    const attachPolicyClassification = async (err, targetSlug) => {
+      if (!(err instanceof HttpError) || !cardId) return;
+      if (!effectiveSubmission && !isForkFix) return;
+      const effectiveCardId = rootCardId || String(cardId);
+      const rawCardId = String(cardId);
+      const sub = effectiveSubmission || {
+        acknowledged: false,
+        runnerId: null,
+        transport: 'fork-dispatch',
+      };
+      const { inventory, inventoryComplete } = await readAuthoritativeCardInventory(this.pool, {
+        slug: targetSlug,
+        cardId: rawCardId,
+        reconcileCardId: effectiveCardId,
+        runnerId: sub.runnerId || null,
+        dispatchId: effectiveDispatchId,
+        inventoryReader: this.dispatchInventoryReader,
+      });
+      const slugStr = String(targetSlug || '');
+      const normalizedInventory = Array.isArray(inventory)
+        ? inventory.map((row) => {
+            if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+            const isLineage =
+              (!row.slug || row.slug === slugStr) &&
+              (row.cardId === rawCardId ||
+                row.cardId === effectiveCardId ||
+                (effectiveCardId && row.rootCardId === effectiveCardId));
+            return isLineage ? { ...row, cardId: effectiveCardId } : row;
+          })
+        : inventory;
+      const decision = classifyDispatchOutcome({
+        cardId: effectiveCardId,
+        submission: sub,
+        inventory: normalizedInventory,
+        inventoryComplete,
+        recoveryAttempts: null,
+        ownershipOk: true,
+        policyOk: false,
+      });
+      err.details = {
+        ...(err.details || {}),
+        classification: decision,
+        attempts: decision.attempts,
+        retriesLeft: decision.retriesLeft,
+        attemptsStatus: decision.attempts === null ? 'unknown' : decision.attempts,
+        retriesLeftStatus: decision.retriesLeft === null ? 'unknown' : decision.retriesLeft,
+      };
+    };
     this.requireEnabled();
     if (input.pull) {
       if (principal.kind !== 'hub-agent')
@@ -4119,11 +4326,13 @@ export class Runners {
       } catch (err) {
         log.warn('runner policy refusal audit failed', { repo: input.repo, error: err.message });
       }
-      throw new HttpError(
+      const policyErr = new HttpError(
         403,
         `repo ${input.repo} has no runner policy binding principal ${principalKind}; ` +
           'coding dispatch refused before a job was started',
       );
+      await attachPolicyClassification(policyErr, slug);
+      throw policyErr;
     }
     // S012: at most runners.maxActiveCoding queued or running coding runs on this hub. Every coding
     // Job runs in the one runners namespace, so llm rows of every slug count.
@@ -4152,7 +4361,6 @@ export class Runners {
         );
       }
     }
-    const cardId = input.cardId || null;
     if (effectiveSubmission && !cardId) {
       const decision = classifyDispatchOutcome({
         cardId: null,
@@ -4161,16 +4369,21 @@ export class Runners {
         inventoryComplete: false,
         recoveryAttempts: null,
         ownershipOk: false,
-        policyOk: policyOk !== false,
+        policyOk: true,
       });
       throw buildDispatchHoldError(decision, { cardId: null });
     }
     const owns = Array.isArray(input.owns) ? input.owns : [];
     // Before any fetch, row or Job: topology owns for the hub tenant need a Human Review card (C72).
-    await this.refuseHubTopologyOwns(owns, { slug, cardId });
-    // llm tasks carry the repo policy paths. Card OWNS outside those paths used to fail only after
-    // the coder edited the checkout. Refuse them here so no Job is started.
-    if (Array.isArray(input.task?.paths)) assertOwnsInsidePolicy(owns, input.task.paths);
+    try {
+      await this.refuseHubTopologyOwns(owns, { slug, cardId });
+      // llm tasks carry the repo policy paths. Card OWNS outside those paths used to fail only after
+      // the coder edited the checkout. Refuse them here so no Job is started.
+      if (Array.isArray(input.task?.paths)) assertOwnsInsidePolicy(owns, input.task.paths);
+    } catch (policyErr) {
+      await attachPolicyClassification(policyErr, slug);
+      throw policyErr;
+    }
     const runnerProfile = this.runnerProfileFor(slug, input.repo);
     const verifyLines = Array.isArray(input.task?.verify) ? input.task.verify : [];
     const needsPython = verifyLines.some((line) => {
@@ -4191,7 +4404,8 @@ export class Runners {
         slug,
         repo: input.repo,
         branch: input.branch,
-        cardId,
+        cardId: isForkFix && rootCardId ? rootCardId : cardId,
+        allowedCardIds: isForkFix && rootCardId ? [cardId, rootCardId] : null,
         title: input.title,
         resume: input.task?.resume !== false,
         freshId: id,
@@ -4240,35 +4454,22 @@ export class Runners {
           }
         : null;
     const dispatchGate = cardId
-      ? async ({ client, ownershipOk: gateOwnershipOk = true, ownershipError = null }) => {
-          const effOwnership = ownershipOk !== false && gateOwnershipOk;
+      ? async ({ client }) => {
           try {
             return await evaluateCardDispatchGate(client, {
               slug,
               cardId,
+              reconcileCardId: rootCardId,
               branch,
               cardHash: input.cardHash ?? null,
               submission: effectiveSubmission,
-              ownershipOk: effOwnership,
-              policyOk: policyOk !== false,
-              recoveryAttempts,
-              inventoryReader,
-              extraRows: extraInventoryRows,
+              dispatchId: effectiveDispatchId,
+              isForkFix,
+              parentCardHash,
+              policyOk: true,
+              inventoryReader: this.dispatchInventoryReader,
             });
           } catch (gateErr) {
-            if (ownershipError) {
-              if (ownershipError instanceof HttpError && gateErr?.details?.classification) {
-                ownershipError.details = {
-                  ...(ownershipError.details || {}),
-                  classification: gateErr.details.classification,
-                  attempts: gateErr.details.attempts,
-                  retriesLeft: gateErr.details.retriesLeft,
-                  attemptsStatus: gateErr.details.attemptsStatus,
-                  retriesLeftStatus: gateErr.details.retriesLeftStatus,
-                };
-              }
-              throw ownershipError;
-            }
             if (gateErr?.details?.code === 'dispatch_outcome_hold') {
               await this.audit
                 ?.append?.({
@@ -4297,14 +4498,24 @@ export class Runners {
       {
         slug,
         cardId,
+        rootCardId,
         branch,
         cardHash: input.cardHash ?? null,
         canonicalIssue,
         ownershipGeneration: resolvedOwnershipGen,
         ownershipCheck,
         dispatchGate,
+        allowIdempotentShortCircuit:
+          !effectiveSubmission && !isForkFix && !this.dispatchInventoryReader,
+        gateRegistry: this.gateRegistry,
       },
-      async ({ generation, supersedesRunnerId, client = this.pool, isRetry = false }) => {
+      async ({
+        generation,
+        supersedesRunnerId,
+        client = this.pool,
+        isRetry = false,
+        gateResult = null,
+      }) => {
         const fetched = await this.materializeFetches(input.repo, input.task, {
           slug,
           hubAgentAudit: input.hubAgentAudit || '',
@@ -4373,8 +4584,8 @@ export class Runners {
             requesterSession: input.reportScope.requesterSession,
           });
         }
-        const insertSql = `INSERT INTO runners (id, slug, requester, repo, base, branch, title, body, task, reason, ticket, review, pull_request, status, job_name, bootstrap_hash, bootstrap_expires_at, card, card_id, budget_usd, timeout_seconds, tier, owns, llm_key_alias, card_hash, dispatch_generation, dispatch_owner, supersedes_runner_id, build_id, parent_run_id, review_id, target, track, coder_runs, change_rounds, elapsed_ms, outcome, canonical_issue, issue_ownership_generation)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'queued',$14,$15, now() + ($16 || ' seconds')::interval, $17, $18, $19, $20, $21, $22, NULL, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37)`;
+        const insertSql = `INSERT INTO runners (id, slug, requester, repo, base, branch, title, body, task, reason, ticket, review, pull_request, status, job_name, bootstrap_hash, bootstrap_expires_at, card, card_id, root_card_id, dispatch_id, budget_usd, timeout_seconds, tier, owns, llm_key_alias, card_hash, dispatch_generation, dispatch_owner, supersedes_runner_id, build_id, parent_run_id, review_id, target, track, coder_runs, change_rounds, elapsed_ms, outcome, canonical_issue, issue_ownership_generation)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'queued',$14,$15, now() + ($16 || ' seconds')::interval, $17, $18, $19, $20, $21, $22, $23, $24, NULL, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39)`;
         const insertArgs = [
           id,
           slug,
@@ -4394,6 +4605,8 @@ export class Runners {
           String(this.cfg.bootstrapTtlSeconds),
           input.card || null,
           cardId,
+          rootCardId,
+          effectiveDispatchId,
           input.budgetUsd ?? null,
           timeoutSeconds,
           input.tier || null,
@@ -4414,26 +4627,44 @@ export class Runners {
           canonicalIssue,
           resolvedOwnershipGen,
         ];
+        const effRecoveryCardId = recoveryCardId || gateResult?.recoveryCardId || rootCardId;
+        const effRecoveryCardHash =
+          recoveryCardHash || gateResult?.recoveryCardHash || input.cardHash || null;
+        const shouldRecordRecovery = Boolean(isRetry && effRecoveryCardId && effRecoveryCardHash);
+        const recoveryPrev = previous || {
+          id: effectiveSubmission?.runnerId || null,
+          errorClass: null,
+        };
+        const needsTx =
+          typeof this.pool.connect === 'function' &&
+          ((this.issueOwnership && canonicalIssue && resolvedOwnershipGen != null) ||
+            shouldRecordRecovery);
         try {
-          if (
-            this.issueOwnership &&
-            canonicalIssue &&
-            resolvedOwnershipGen != null &&
-            typeof this.pool.connect === 'function'
-          ) {
+          if (needsTx) {
             // Short DB-only transaction: zero network I/O and zero nested pool queries.
             const txClient = await this.pool.connect();
             try {
               await txClient.query('BEGIN');
               await txClient.query(insertSql, insertArgs);
-              await this.issueOwnership.bindRunner(
-                txClient,
-                slug,
-                canonicalIssue,
-                resolvedOwnershipGen,
-                id,
-                { leaseMs: (Number(timeoutSeconds) || 0) * 1000 },
-              );
+              if (this.issueOwnership && canonicalIssue && resolvedOwnershipGen != null) {
+                await this.issueOwnership.bindRunner(
+                  txClient,
+                  slug,
+                  canonicalIssue,
+                  resolvedOwnershipGen,
+                  id,
+                  { leaseMs: (Number(timeoutSeconds) || 0) * 1000 },
+                );
+              }
+              if (shouldRecordRecovery) {
+                await this.markRecoveryAttempt(
+                  slug,
+                  effRecoveryCardId,
+                  effRecoveryCardHash,
+                  recoveryPrev,
+                  txClient,
+                );
+              }
               await txClient.query('COMMIT');
             } catch (txErr) {
               await txClient.query('ROLLBACK').catch(() => {});
@@ -4453,38 +4684,52 @@ export class Runners {
                 { leaseMs: (Number(timeoutSeconds) || 0) * 1000 },
               );
             }
+            if (shouldRecordRecovery) {
+              try {
+                await this.markRecoveryAttempt(
+                  slug,
+                  effRecoveryCardId,
+                  effRecoveryCardHash,
+                  recoveryPrev,
+                  client,
+                );
+              } catch (recErr) {
+                await this.pool
+                  .query(
+                    `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1`,
+                    [id, JSON.stringify({ error: 'recovery record failed' })],
+                  )
+                  .catch(() => {});
+                await this.releaseIssueOwnership({
+                  id,
+                  slug,
+                  cardId,
+                  canonicalIssue,
+                  issueOwnershipGeneration: resolvedOwnershipGen,
+                }).catch(() => {});
+                throw recErr;
+              }
+            }
           }
         } catch (err) {
           if (scoped) await this.reportScopes.revoke(id).catch(() => {});
           if (
             err?.code !== '23505' ||
-            (err?.constraint !== 'runners_active_lease_idx' &&
+            (err?.constraint !== 'runners_active_card_idx' &&
+              err?.constraint !== 'runners_active_lease_idx' &&
               err?.constraint !== 'runners_active_issue_idx')
           )
             throw err;
           const winnerId = await resolveUniqueViolation(this.pool, err, {
             slug,
             cardId,
+            rootCardId,
             branch,
             cardHash: input.cardHash ?? null,
             canonicalIssue,
+            hasExplicitSubmission: Boolean(effectiveSubmission || isForkFix),
           });
-          if (effectiveSubmission && dispatchGate) {
-            await dispatchGate({ client: this.pool, ownershipOk: true });
-          }
           return { existingId: winnerId };
-        }
-        if (isRetry) {
-          if (typeof onRecoveryAdmitted === 'function') {
-            await onRecoveryAdmitted();
-          } else if (cardId && input.cardHash) {
-            await this.markRecoveryAttempt(
-              slug,
-              cardId,
-              input.cardHash,
-              previous || { id: effectiveSubmission?.runnerId || null, errorClass: null },
-            );
-          }
         }
         return {
           id,
@@ -4767,6 +5012,7 @@ export class Runners {
     repo,
     branch = null,
     cardId = null,
+    allowedCardIds = null,
     title = '',
     resume = true,
     freshId = '',
@@ -4789,11 +5035,18 @@ export class Runners {
     if (!out) return null;
     // site-preview/<slug> is the spoke's shared dev branch, not a card-private branch. Follow-ups commit on top.
     if (out === previewBranch(slug)) return out;
+    const allowed = new Set(
+      (Array.isArray(allowedCardIds) && allowedCardIds.length ? allowedCardIds : [cardId])
+        .filter((v) => v != null && String(v) !== '')
+        .map(String),
+    );
     const bound = await this.pool.query(
-      `SELECT card_id AS "cardId" FROM runners WHERE slug = $1 AND repo = $2 AND branch = $3 AND card_id IS NOT NULL`,
+      `SELECT card_id AS "cardId", root_card_id AS "rootCardId" FROM runners WHERE slug = $1 AND repo = $2 AND branch = $3 AND card_id IS NOT NULL`,
       [slug, repo, out],
     );
-    const other = bound.rows.find((r) => r.cardId !== cardId);
+    const other = bound.rows.find(
+      (r) => !allowed.has(String(r.cardId)) && !(r.rootCardId && allowed.has(String(r.rootCardId))),
+    );
     if (other) throw new HttpError(409, `branch ${out} is bound to card ${other.cardId}`);
     return out;
   }

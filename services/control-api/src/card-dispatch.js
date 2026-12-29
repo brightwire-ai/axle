@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { scopeAuthorization } from './dispatch-grants.js';
 import { parseDispatchSubmission } from './dispatch-reconcile.js';
 import { HttpError } from './http.js';
-import { MODEL_TIER_IDS, MODEL_TIERS, parseCardModelTier } from './model-tiers.js';
+import { cardStateObject, MODEL_TIER_IDS, MODEL_TIERS, parseCardModelTier } from './model-tiers.js';
 import { postCardComment, REPORT_PERSONA } from './reporting.js';
 import { validateLaneId, validateLaneTarget, validateLaneTrack } from './run-ledger.js';
 import {
@@ -74,13 +74,14 @@ function refFromCardString(text) {
 }
 
 /**
- * The public dispatch body is a card reference and nothing else. No card, or a card URL that
+ * The public dispatch body carries a card reference and optional `submission` reconciliation
+ * metadata (`{ acknowledged, runnerId?, transport?, dispatchId? }`). No card, or a card URL that
  * appears only in prose, is 400 `dispatch requires a card`. A recognized reference is the strict
  * `https://<host>/cards/<id>` URL, the same URL with a path prefix, trailing slash, or query,
  * a bare decimal id in `card`, or `cardId` as a decimal string. A JSON number is refused so a
  * snowflake is not rounded. `card` and `cardId` must name the same id when both are set.
  * The calling session is not consulted. Any other field is 400.
- * @returns {{ card: string|null, cardId: string }}
+ * @returns {{ card: string|null, cardId: string, submission?: object }}
  */
 export function assertCardOnlyDispatch(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body))
@@ -313,6 +314,7 @@ function parseScope(text) {
   let track = '';
   let buildId = '';
   let parentRunId = '';
+  let parentCardId = '';
   let ticket = '';
   let inOwns = false;
   for (const raw of String(text || '').split('\n')) {
@@ -346,6 +348,13 @@ function parseScope(text) {
     else if (key === 'track') track = value;
     else if (key === 'build_id' || key === 'buildid') buildId = value;
     else if (key === 'parent_run_id' || key === 'parentrunid') parentRunId = value;
+    else if (
+      key === 'parent_card' ||
+      key === 'parentcard' ||
+      key === 'parent_card_id' ||
+      key === 'parentcardid'
+    )
+      parentCardId = value;
     else if (key === 'ticket' || key === 'ticket_id' || key === 'request_id')
       ticket = value.slice(0, 120);
   }
@@ -363,6 +372,7 @@ function parseScope(text) {
     ...(track ? { track } : {}),
     ...(buildId ? { buildId } : {}),
     ...(parentRunId ? { parentRunId } : {}),
+    ...(parentCardId ? { parentCardId } : {}),
     ...(ticket ? { ticket } : {}),
   };
 }
@@ -1078,6 +1088,53 @@ export function undispatchableDetail(gaps) {
   return `undispatchable: ${parts.join('; ') || 'missing BRIEF'}`;
 }
 
+function extractCardIdCandidate(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const ref = refFromCardString(trimmed);
+  return ref ? ref.cardId : '';
+}
+
+/**
+ * Extract fork-retry identity hints from a card's `## STATE` block and parsed `## SCOPE`.
+ * Returns null unless `state.fork_reason` is `'fix'`.
+ */
+export function parseForkRetryMetadata(description, scope = null) {
+  const state = cardStateObject(description);
+  const forkReason =
+    typeof state?.fork_reason === 'string' ? state.fork_reason.trim().toLowerCase() : '';
+  if (forkReason !== 'fix') return null;
+  const branch = typeof scope?.branch === 'string' ? scope.branch.trim() : '';
+  const branchMatch = /^card\/(\d{1,32})(?:-|$)/.exec(branch);
+  const stateParent = typeof state?.parent === 'string' ? state.parent.trim() : '';
+  const stateParentCardId =
+    typeof state?.parent_card_id === 'string' ? state.parent_card_id.trim() : '';
+  const parentCardId =
+    extractCardIdCandidate(scope?.parentCardId) ||
+    extractCardIdCandidate(stateParentCardId) ||
+    extractCardIdCandidate(stateParent) ||
+    (branchMatch ? branchMatch[1] : '') ||
+    null;
+  const parentCardCode =
+    stateParent && stateParent.toUpperCase() !== 'EPIC' && !extractCardIdCandidate(stateParent)
+      ? stateParent
+      : null;
+  const parentRunId =
+    typeof scope?.parentRunId === 'string' && scope.parentRunId.trim()
+      ? scope.parentRunId.trim()
+      : null;
+  return {
+    isForkFix: true,
+    forkReason: 'fix',
+    cardCode: typeof state?.card === 'string' && state.card.trim() ? state.card.trim() : null,
+    parentCardId,
+    parentCardCode,
+    parentRunId,
+    branch,
+  };
+}
+
 /**
  * Read BRIEF / SCOPE / VERIFY / BUDGET from a card description. Throws 400 naming the missing
  * piece. `runner` is `coding` (default) or `subagent`.
@@ -1199,6 +1256,7 @@ export function parseCardBrief(
   const laneParentRunId = scope.parentRunId
     ? validateLaneId(scope.parentRunId, 'parentRunId')
     : undefined;
+  const forkRetry = parseForkRetryMetadata(description, scope);
   const spec = {
     brief,
     title,
@@ -1218,6 +1276,7 @@ export function parseCardBrief(
     tier: budget.tier || null,
     runner,
     resume: budget.resume !== false,
+    ...(forkRetry ? { forkRetry } : {}),
     ...(laneTarget ? { target: laneTarget } : {}),
     ...(laneTrack ? { track: laneTrack } : {}),
     ...(laneBuildId ? { buildId: laneBuildId } : {}),
