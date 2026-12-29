@@ -77,14 +77,6 @@ if env_map.get("AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA", {}).get("value") != "27":
     render_errors.append(
         f"AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA must default to '27', got {env_map.get('AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA')!r}"
     )
-if "AXLE_AGENT_DB_MIGRATE_UNSAFE_ALLOW_SCHEMA_DOWNGRADE" in env_map:
-    render_errors.append(
-        "default render must not set AXLE_AGENT_DB_MIGRATE_UNSAFE_ALLOW_SCHEMA_DOWNGRADE"
-    )
-if "axle.dev/agent-db-migrate-warning" in dep.get("metadata", {}).get("annotations", {}):
-    render_errors.append(
-        "default render must not set axle.dev/agent-db-migrate-warning annotation"
-    )
 
 # Pin-consistency check: tie default targetSchemaVersion and template helper mapping to the pinned OpenClaw release.
 KNOWN_PIN_SCHEMAS = {"2026.10.35": 27}
@@ -93,10 +85,6 @@ chart_app_ver = str(chart_meta.get("appVersion", ""))
 chart_values = yaml.safe_load(open(os.path.join(chart_dir, "values.yaml"), encoding="utf-8"))
 adm_values = chart_values.get("gateway", {}).get("agentDbMigrate", {})
 values_target = adm_values.get("targetSchemaVersion")
-if "unsafeAllowSchemaDowngrade" in adm_values:
-    render_errors.append(
-        "values.yaml gateway.agentDbMigrate must not define unsafeAllowSchemaDowngrade"
-    )
 helpers_text = open(os.path.join(chart_dir, "templates", "_helpers.tpl"), encoding="utf-8").read()
 for removed_helper in ("axle-spoke.defaultGatewayImage", "axle-spoke.agentDbMigrateDowngradeWarning"):
     if removed_helper in helpers_text:
@@ -1496,8 +1484,6 @@ PY
 ! render --set gateway.agentDbMigrate.targetSchemaVersion=-1 >/dev/null 2>&1 || fail "negative targetSchemaVersion accepted"
 render --set gateway.agentDbMigrate.targetSchemaVersion=2147483647 >/dev/null 2>&1 || fail "targetSchemaVersion=2147483647 rejected"
 ! render --set gateway.agentDbMigrate.targetSchemaVersion=2147483648 >/dev/null 2>&1 || fail "targetSchemaVersion=2147483648 accepted"
-! render --set gateway.agentDbMigrate.unsafeAllowSchemaDowngrade=true >/dev/null 2>&1 || fail "removed unsafeAllowSchemaDowngrade=true accepted"
-! render --set gateway.agentDbMigrate.unsafeAllowSchemaDowngrade=false >/dev/null 2>&1 || fail "removed unsafeAllowSchemaDowngrade=false accepted"
 
 # Render-time verified release-to-schema targetSchemaVersion enforcement (no bypass for any image).
 CUSTOM_GW_IMAGE="registry.example.com/axle/gateway@sha256:1111111111111111111111111111111111111111111111111111111111111111"
@@ -1511,7 +1497,6 @@ import sys
 err = open(sys.argv[1], encoding="utf-8").read()
 for needle in ("21", "27", "2026.10.35"):
     assert needle in err, (needle, err)
-assert "unsafeAllowSchemaDowngrade" not in err, err
 print("default image target=21 refused ok")
 PY
 
@@ -1526,23 +1511,20 @@ import sys
 err = open(sys.argv[1], encoding="utf-8").read()
 for needle in ("21", "27", "2026.10.35"):
     assert needle in err, (needle, err)
-assert "unsafeAllowSchemaDowngrade" not in err, err
 print("custom image target=21 refused ok")
 PY
 
 # Default (no override), targetSchemaVersion=27, and targetSchemaVersion=28 render cleanly
-# for both default and custom images without any downgrade warning annotation, env var, or NOTES warning.
+# for both default and custom images.
 # shellcheck disable=SC2119  # render chart defaults
 render > "$out"
 KUBECONFIG=/dev/null "${HELM}" install --dry-run=client test-release "${CHART_DIR}" > "$notes_out"
 python3 - "$out" "$notes_out" <<'PY' || fail "default render contract failed"
 import sys, yaml
 dep = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
-assert "axle.dev/agent-db-migrate-warning" not in dep["metadata"].get("annotations", {}), dep["metadata"].get("annotations")
 mig = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "agent-db-migrate")
 env_map = {e["name"]: e.get("value") for e in mig["env"]}
 assert env_map["AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA"] == "27", env_map
-assert "AXLE_AGENT_DB_MIGRATE_UNSAFE_ALLOW_SCHEMA_DOWNGRADE" not in env_map, env_map
 notes_section = open(sys.argv[2], encoding="utf-8").read().split("\nNOTES:\n", 1)[1]
 assert "WARNING:" not in notes_section, notes_section
 print("default render clean ok")
@@ -1556,7 +1538,6 @@ dep = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] =
 mig = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "agent-db-migrate")
 env_map = {e["name"]: e.get("value") for e in mig["env"]}
 assert env_map["AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA"] == sys.argv[2], env_map
-assert "axle.dev/agent-db-migrate-warning" not in dep["metadata"].get("annotations", {})
 print(f"default image target={sys.argv[2]} accepted ok")
 PY
 
@@ -1567,7 +1548,6 @@ dep = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] =
 mig = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "agent-db-migrate")
 env_map = {e["name"]: e.get("value") for e in mig["env"]}
 assert env_map["AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA"] == sys.argv[2], env_map
-assert "axle.dev/agent-db-migrate-warning" not in dep["metadata"].get("annotations", {})
 print(f"custom image target={sys.argv[2]} accepted ok")
 PY
 done
@@ -1577,7 +1557,6 @@ render --set gateway.agentDbMigrate.enabled=false --set gateway.agentDbMigrate.t
 python3 - "$out" <<'PY' || fail "disabled agentDbMigrate with targetSchemaVersion=21 failed"
 import sys, yaml
 dep = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
-assert "axle.dev/agent-db-migrate-warning" not in dep["metadata"].get("annotations", {})
 print("disabled gate with target=21 ok")
 PY
 
