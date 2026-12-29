@@ -153,7 +153,7 @@ grep -q 'apiServerCidrs is required' "$on.err" || fail "missing cidr should fail
   || fail "username with a space must fail"
 
 if [ -n "${KUBECONFORM}" ]; then
-  "${KUBECONFORM}" -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$on" || fail "kubeconform"
+  kubeconform_validate -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$on" || fail "kubeconform"
 fi
 
 # Reconciler behavior, with kubectl and mmctl stubbed. Proves the skip rules,

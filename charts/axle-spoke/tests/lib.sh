@@ -6,6 +6,8 @@ CHART_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_DIR="$(cd "${CHART_DIR}/../.." && pwd)"
 HELM="${HELM:-$(command -v helm || true)}"
 KUBECONFORM="${KUBECONFORM:-$(command -v kubeconform || true)}"
+# shellcheck source=charts/tests/kubeconform.sh
+. "${REPO_DIR}/charts/tests/kubeconform.sh"
 
 skip_without_helm() {
   if [ -z "${HELM}" ] || ! "${HELM}" version --short >/dev/null 2>&1; then

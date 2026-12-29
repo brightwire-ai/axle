@@ -168,7 +168,7 @@ assert_not_grep 'axle-egress-hub-chat-archive' "$net_off" "network disabled"
 assert_grep 'kind: CronJob' "$net_off" "the CronJob itself still renders"
 
 if [ -n "${KUBECONFORM}" ]; then
-  "${KUBECONFORM}" -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$on" || fail "kubeconform"
+  kubeconform_validate -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$on" || fail "kubeconform"
 fi
 
 pass

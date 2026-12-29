@@ -262,7 +262,7 @@ assert_eq "$(grep -c '^kind:' "$out")" 0 "everything off renders nothing"
 
 if [ -n "${KUBECONFORM}" ]; then
   render > "$out"
-  "${KUBECONFORM}" -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$out" || fail "kubeconform"
+  kubeconform_validate -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$out" || fail "kubeconform"
 fi
 pass
 

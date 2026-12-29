@@ -157,7 +157,7 @@ assert_not_grep 'axle-egress-mattermost-backup' "$net_off" "network disabled"
 assert_not_grep 'name: axle-egress-dns' "$net_off" "network disabled drops the dns allow too"
 
 if [ -n "${KUBECONFORM}" ]; then
-  "${KUBECONFORM}" -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$on" || fail "kubeconform"
+  kubeconform_validate -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$on" || fail "kubeconform"
 fi
 
 pass
