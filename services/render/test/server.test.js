@@ -39,7 +39,7 @@ async function harness(overrides = {}) {
           previews: [
             { page: 1, mimeType: 'image/png', data: Buffer.from('p1'), width: 848, height: 1200 },
           ],
-          engine: { gotenberg: '8.39.0' },
+          engine: { gotenberg: '9.18.0' },
         };
       },
     },

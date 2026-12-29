@@ -675,7 +675,7 @@ function htmlRenderTool() {
   return {
     name: HTML_RENDER_TOOL,
     description:
-      'Render one self-contained HTML document to PDF on the hub render service (Gotenberg 8) as one tenant, with PNG page previews you can look at. Every image, stylesheet and font must be inlined as a data: URL; any other fetchable reference is refused with the list of offending references, and nothing is fetched. Page JavaScript does not run. Set includeArtifact to get the PDF as base64. Nothing is stored; every render is audited without its content.',
+      'Render one self-contained HTML document to PDF on the hub render service (Gotenberg 9) as one tenant, with PNG page previews you can look at. Every image, stylesheet and font must be inlined as a data: URL; any other fetchable reference is refused with the list of offending references, and nothing is fetched. Page JavaScript does not run. Set includeArtifact to get the PDF as base64. Nothing is stored; every render is audited without its content.',
     inputSchema: {
       type: 'object',
       properties: {

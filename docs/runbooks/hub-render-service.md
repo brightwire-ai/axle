@@ -27,7 +27,7 @@ flowchart LR
   agent[Hub persona or hub-admin] -->|diagram_render / html_render| mcp[mcp-axle]
   mcp -->|POST /api/tenants/slug/render/...| cp[Control API]
   subgraph run[Cloud Run fleet-render, min instances 0]
-    ra[render-api] -->|127.0.0.1:3000| gb[Gotenberg 8 chromium]
+    ra[render-api] -->|127.0.0.1:3000| gb[Gotenberg 9 chromium]
   end
   cp -->|render JWT in Authorization| ra
   cp -->|Google ID token in X-Serverless-Authorization| ra
@@ -38,7 +38,7 @@ flowchart LR
   300s. CPU is allocated only during a request (`cpu_idle`), with a startup CPU boost.
 - **Size.** Each container is 1 vCPU and 2 GiB (render-api for mermaid-cli's Chromium, Gotenberg for HTML to
   PDF). Memory-backed `/tmp` (512 MiB each). Cloud Run rejects a mount at `/dev/shm`; Chromium uses `/tmp`
-  (`--disable-dev-shm-usage`, already the Gotenberg 8.21+ default, and `CHROMIUM_ARGS` in render-api).
+  (`--disable-dev-shm-usage`, already the Gotenberg default, and `CHROMIUM_ARGS` in render-api).
   The instance is 2 vCPU and 4 GiB while it runs. The in-cluster chart still mounts a 256 MiB `/dev/shm`.
 - **Ingress.** `INGRESS_TRAFFIC_INTERNAL_ONLY`. There is no `allUsers` binding. The only invoker is the
   Control API GCP service account (`roles/run.invoker` on this service).
@@ -71,14 +71,31 @@ flowchart LR
 | Image | Manifest | Registry name |
 |---|---|---|
 | render-api | `services/render/build.yaml` | `render` |
-| Gotenberg 8.39.0-chromium | `services/render-gotenberg/build.yaml` (a `FROM` of the digest the chart pins) | `render-gotenberg` |
+| Gotenberg 9.18.0-chromium | `services/render-gotenberg/build.yaml` (a `FROM` of the digest the chart pins) | `render-gotenberg` |
 
 `build-images` builds both and, on main, publishes them to `AXLE_REGISTRY` (Artifact Registry
 `axle-images`) and signs the digest. Cloud Run must use those published digests. The published
 `render-gotenberg` digest is not the upstream digest: the pipeline adds labels. The in-cluster chart can
-keep the upstream `docker.io/gotenberg/gotenberg@sha256:55894367…` reference; Cloud Run in this project
+keep the upstream `docker.io/gotenberg/gotenberg@sha256:3fb9057a…` reference; Cloud Run in this project
 pulls from Artifact Registry because the org does not grant default service accounts a standing pull role.
 The module grants `roles/artifactregistry.reader` on `axle-images` to the Cloud Run service agent only.
+
+## Operator impact of Gotenberg 9
+
+Gotenberg 9 does not start with the 8.x flags `--log-format` or `--prometheus-disable-collect`. The chart
+and the Cloud Run module now pass `--log-std-format=json`, `--api-disable=download-from,webhook`, and
+`--outbound-deny=all`. Page JavaScript stays off. Uploaded HTML still converts; Chromium may not fetch
+network URLs. Metrics stay off unless an OpenTelemetry exporter is configured.
+
+Adopt the new `render-gotenberg` image together with the chart or Cloud Run args. An 8.x container with
+the new flags, or a 9.x container with the old flags, will fail to start. Republish `render-gotenberg`
+after this change and pin Cloud Run to the published digest, not the upstream digest.
+
+The Chromium HTML route is unchanged (`POST /forms/chromium/convert/html`). render-api still sends
+`paperWidth`, `paperHeight`, margins, `printBackground`, `preferCssPageSize`, `scale`,
+`emulatedMediaType`, and `skipNetworkIdleEvent`. A sample self-contained HTML document produced the same
+extracted text on 8.39.0 and 9.18.0; PDF metadata timestamps differ. Review a representative invoice or
+report PDF after rollout.
 
 ## Roll out Cloud Run
 

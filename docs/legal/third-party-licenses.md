@@ -184,7 +184,7 @@ Checked, permissive, not repeated in the decision list:
 | Path | What | License |
 |---|---|---|
 | `modules/*/module.yaml` | `oauth2-proxy` v7.12.0 | MIT (upstream `LICENSE` on the default branch) |
-| `services/render-gotenberg/Dockerfile` | Gotenberg image, comment says 8.39.0-chromium without LibreOffice | MIT (upstream `LICENSE` on the default branch; the pinned digest was not unpacked) |
+| `services/render-gotenberg/Dockerfile` | Gotenberg image, comment says 9.18.0-chromium without LibreOffice | MIT (upstream `LICENSE` on the default branch; the pinned digest was not unpacked) |
 | `services/runner/Dockerfile` | `gh` 2.76.2 | MIT at tag `v2.76.2` |
 | `services/memory-archive/Dockerfile` | `gitleaks` v8.24.3 | MIT at tag `v8.24.3` |
 | `services/memory-archive/Dockerfile` | `mempalace` 3.11.0 | MIT (`license_expression` on PyPI) |

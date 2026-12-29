@@ -1,4 +1,4 @@
-// HTML -> PDF through the pinned Gotenberg 8 container in the same pod (fleet-rendering PRD F1, N1), plus PDF -> PNG
+// HTML -> PDF through the pinned Gotenberg 9 container in the same pod (fleet-rendering PRD F1, N1), plus PDF -> PNG
 // page previews (poppler pdftoppm, longest side <= 1200 px, the sharepoint_get_doc strip behaviour) so the calling
 // agent can look at the pages.
 //
@@ -6,7 +6,7 @@
 // href, object data, CSS url() and @import, meta refresh) must be a data: URL or a #fragment. Anything else is
 // refused with 422 external_reference before Gotenberg sees the document; nothing is ever fetched or stripped
 // silently. Navigational links (<a href>) stay: a PDF link annotation fetches nothing. Gotenberg runs with page
-// JavaScript off and a file:///tmp-only allow list, and the pod has no egress, as further layers.
+// JavaScript off and outbound requests denied, and the pod has no egress, as further layers.
 
 import { execFile } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';

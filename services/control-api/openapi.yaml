@@ -3180,7 +3180,7 @@ paths:
     parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
     post:
       security: [ { bearer: [] } ]
-      summary: render self-contained HTML to PDF on the hub render service (Gotenberg 8), with page previews (fleet-rendering PRD phase 1)
+      summary: render self-contained HTML to PDF on the hub render service (Gotenberg 9), with page previews (fleet-rendering PRD phase 1)
       description: >-
         renderservice.js, as render/diagram but render-api POST /v1/html. Body: html (self-contained: every fetchable
         reference must be data: or #fragment; the Control API body limit of 256 KiB applies on this route), paper

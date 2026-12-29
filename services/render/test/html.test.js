@@ -70,6 +70,20 @@ test('Gotenberg fields carry paper, margins and print options; page JS stays the
   assert.equal(f.landscape, 'true');
   assert.equal(f.printBackground, 'true');
   assert.equal(f.emulatedMediaType, 'print');
+  assert.equal(f.skipNetworkIdleEvent, 'true');
+  for (const renamed of [
+    'generateTaggedPdf',
+    'generateDocumentOutline',
+    'nativePageRanges',
+    'pdfa',
+    'pdfua',
+  ]) {
+    assert.equal(
+      Object.hasOwn(f, renamed),
+      false,
+      `Gotenberg 9 rejects renamed or staged field ${renamed}`,
+    );
+  }
 });
 
 test('Gotenberg client: multipart index.html, typed failures, PDF magic checked', async () => {
