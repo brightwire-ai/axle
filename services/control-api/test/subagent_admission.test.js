@@ -459,6 +459,133 @@ function childKeys() {
   };
 }
 
+test('replaying an active subagent card after parent spend returns the existing run', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 8 }),
+    16: description({ runner: 'subagent', agent: 'reviewer', budget: 8 }),
+  };
+  const keys = childKeys();
+  const r = rig({ texts, childScope: true, llmKeys: keys, config: { maxBudgetUsd: 25 } });
+  r.pool.tables.runners.push({
+    id: 'parent-runner',
+    slug: 'hub',
+    requester: 'hub-agent:main',
+    status: 'running',
+    card_id: '10',
+    budget_usd: 8,
+    result: { spendUsd: 0 },
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+  const first = await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  assert.equal(first.kind, 'subagent');
+  assert.equal(first.parent.remainingUsd, 8);
+  assert.equal(r.directivePool.directives.length, 1);
+
+  const parent = r.pool.tables.runners.find((row) => row.id === 'parent-runner');
+  parent.result = { spendUsd: 6 };
+
+  const replay = await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  assert.equal(replay.kind, 'subagent');
+  assert.equal(replay.runId, first.runId);
+  assert.equal(replay.directiveId, first.directiveId);
+  assert.equal(replay.id, first.id);
+  assert.equal(r.directivePool.directives.length, 1, 'replay creates no second directive');
+  assert.equal(
+    r.cards.calls.filter((c) => c.tool === 'planka_create_comment').length,
+    1,
+    'replay posts no second queued report',
+  );
+
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '16' }, MAIN),
+    (e) => e.status === 403 && /remaining 2/.test(e.message),
+  );
+  assert.equal(r.directivePool.directives.length, 1, 'a different card is still refused');
+});
+
+test('same-card replay uses the trusted session stamp', async () => {
+  const slug = 'spoke';
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 8 }),
+  };
+  const keys = childKeys();
+  const r = rig({
+    texts,
+    childScope: true,
+    llmKeys: keys,
+    config: {
+      maxBudgetUsd: 25,
+      tenantRepos: { [slug]: REPO },
+      tenantPolicies: {
+        [slug]: [{ repo: REPO, paths: ['docs/**'], ops: ['write'] }],
+      },
+    },
+  });
+  r.pool.tables.runners.push({
+    id: 'parent-runner',
+    slug,
+    requester: `tenant:${slug}/main`,
+    status: 'running',
+    card_id: '10',
+    budget_usd: 8,
+    result: { spendUsd: 0 },
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+  const main = { kind: 'tenant', slug, persona: 'main', admittedAgent: 'main' };
+  const first = await r.runners.dispatchCard({ cardId: '15' }, main, {
+    slug,
+    route: 'tenant',
+    admittedPersona: 'main',
+  });
+  const parent = r.pool.tables.runners.find((row) => row.id === 'parent-runner');
+  parent.result = { spendUsd: 6 };
+
+  const unstamped = { kind: 'tenant', slug, persona: 'main' };
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '15' }, unstamped, { slug, route: 'tenant' }),
+    (e) => e.status === 403 && /trusted session stamp/.test(e.message),
+  );
+
+  const replay = await r.runners.dispatchCard({ cardId: '15' }, main, {
+    slug,
+    route: 'tenant',
+    admittedPersona: 'main',
+  });
+  assert.equal(replay.runId, first.runId);
+  assert.equal(r.directivePool.directives.length, 1);
+});
+
+test('a child cannot use same-card replay to skip the recursive-subagent refusal', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 8 }),
+  };
+  const keys = childKeys();
+  const r = rig({ texts, childScope: true, llmKeys: keys, config: { maxBudgetUsd: 25 } });
+  r.pool.tables.runners.push({
+    id: 'parent-runner',
+    slug: 'hub',
+    requester: 'hub-agent:main',
+    status: 'running',
+    card_id: '10',
+    budget_usd: 8,
+    result: { spendUsd: 0 },
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+  const first = await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  const parent = r.pool.tables.runners.find((row) => row.id === 'parent-runner');
+  parent.result = { spendUsd: 6 };
+
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '15' }, ENGINEERING),
+    (e) => e.status === 403 && /child of a child/.test(e.message),
+  );
+  assert.equal(r.directivePool.directives.length, 1);
+  assert.equal(r.directivePool.directives[0].id, first.directiveId);
+});
+
 test('a stamped child turn cannot exceed the parent remaining budget', async () => {
   const texts = {
     15: description({ runner: 'subagent', agent: 'engineering', budget: 8 }),

@@ -3020,6 +3020,13 @@ export class Runners {
           ignoreReservationGeneration: ownershipGeneration,
         });
       }
+      const replay = await this.authorizedSameCardReplay({
+        slug,
+        ref,
+        principal,
+        admittedPersona,
+      });
+      if (replay) return replay;
       const child =
         this.cfg.childScope === true
           ? await this.childBudget({ spec: runSpec, principal, slug, admittedPersona })
@@ -3995,6 +4002,22 @@ export class Runners {
       ...(params.parent ? { parent: params.parent } : {}),
       ...(params.llmKeyAlias ? { llmKeyAlias: params.llmKeyAlias } : {}),
     };
+  }
+
+  /**
+   * Same-card replay of an already-admitted run. Identity is the trusted
+   * session, never a caller persona header. A different card is not this
+   * path: budget and seat admission still decide it.
+   */
+  async authorizedSameCardReplay({ slug, ref, principal, admittedPersona = '' }) {
+    this.childCallerPersona(principal, admittedPersona);
+    if (typeof this.directives?.activeSubagentForCard !== 'function') return null;
+    const cardId = String(ref?.cardId || '');
+    if (!cardId) return null;
+    const sameCard = await this.directives.activeSubagentForCard({ slug, cardId });
+    if (!sameCard) return null;
+    if (String(sameCard.params?.cardId || '') !== cardId) return null;
+    return this.subagentDispatchView(sameCard, slug);
   }
 
   /**
