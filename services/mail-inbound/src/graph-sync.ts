@@ -12,8 +12,8 @@ export interface GraphSyncOptions {
 }
 const root = 'https://graph.microsoft.com/v1.0/';
 const subscriptionRow = z.object({
-  id: z.string().uuid(),
-  expirationDateTime: z.string().datetime({ offset: true }),
+  id: z.uuid(),
+  expirationDateTime: z.iso.datetime({ offset: true }),
   notificationUrl: z.string(),
   resource: z.string(),
   changeType: z.string(),
@@ -26,7 +26,7 @@ const pageSchema = z.object({
         .min(1)
         .max(2048)
         .regex(/^[A-Za-z0-9+/_=-]+$/),
-      receivedDateTime: z.string().datetime({ offset: true }).optional(),
+      receivedDateTime: z.iso.datetime({ offset: true }).optional(),
       '@removed': z.object({}).optional(),
     }),
   ),

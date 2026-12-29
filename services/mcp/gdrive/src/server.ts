@@ -670,7 +670,7 @@ export function buildMcpServer(
 
   // ─── Structure and formatting of Sheets ──────────────────────────────────────
 
-  const sheetOp = z.object({ op: z.string() }).passthrough();
+  const sheetOp = z.looseObject({ op: z.string() });
   server.registerTool(
     'gdrive_sheet_update',
     {
@@ -1211,7 +1211,7 @@ export function buildMcpServer(
       inputSchema: {
         presentationId: z.string().describe('Google Slides id'),
         operations: z
-          .array(z.object({ op: z.string() }).passthrough())
+          .array(z.looseObject({ op: z.string() }))
           .describe(`Operations in order (at most ${policy.maxOperations})`),
         revisionId: z
           .string()

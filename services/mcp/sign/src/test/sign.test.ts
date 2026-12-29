@@ -157,6 +157,13 @@ test('confirmation, PDF, fields and EMAIL guard failures do not mutate', async (
     client.call('sign_add_recipient', { documentId: 42, recipient, confirmed: false }),
   );
   await assert.rejects(
+    client.call('sign_add_recipient', {
+      documentId: 42,
+      recipient: { ...recipient, email: 'not-an-email' },
+      confirmed: true,
+    }),
+  );
+  await assert.rejects(
     client.call('sign_add_field', {
       documentId: 42,
       field: { ...field, pageNumber: 0 },
