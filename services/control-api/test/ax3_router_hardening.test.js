@@ -579,7 +579,7 @@ test('A10 durable assistant_rate quotas survive process restart and post at most
   assert.equal(rateAudits.length, 2);
 });
 
-test('AX3 assistantKit.humanEscalation flag: off keeps #1275 synthetic row, on removes it', async () => {
+test('AX3 assistantKit.humanEscalation flag: off keeps #1275 synthetic row, on removes it (and unknown kinds fail closed)', async () => {
   const queueOff = new MemoryMentionQueue();
   const reqOff = new Requests({
     pool: null,
@@ -588,11 +588,20 @@ test('AX3 assistantKit.humanEscalation flag: off keeps #1275 synthetic row, on r
     humanEscalation: false,
   });
   const resOff = await reqOff.enqueueHubAdminMention(
-    { id: 'req-1', slug: 'acme', kind: 'policy-change' },
+    { id: 'req-1', slug: 'acme', kind: 'support' },
+    'hub-agent:main',
+    'routine support check',
+  );
+  assert.equal(resOff, 'enqueued');
+  assert.equal(queueOff.rows.size, 1);
+
+  // Unknown request kinds fail closed to human-only (#70) regardless of humanEscalation flag.
+  const resUnknown = await reqOff.enqueueHubAdminMention(
+    { id: 'req-unknown', slug: 'acme', kind: 'policy-change' },
     'hub-agent:main',
     'needs human sign-off',
   );
-  assert.equal(resOff, 'enqueued');
+  assert.equal(resUnknown, 'gated_human_only');
   assert.equal(queueOff.rows.size, 1);
 
   const queueOn = new MemoryMentionQueue();
@@ -603,9 +612,9 @@ test('AX3 assistantKit.humanEscalation flag: off keeps #1275 synthetic row, on r
     humanEscalation: true,
   });
   const resOn = await reqOn.enqueueHubAdminMention(
-    { id: 'req-2', slug: 'acme', kind: 'policy-change' },
+    { id: 'req-2', slug: 'acme', kind: 'support' },
     'hub-agent:main',
-    'needs human sign-off',
+    'routine support check',
   );
   assert.equal(resOn, 'skipped_human_escalation');
   assert.equal(queueOn.rows.size, 0);

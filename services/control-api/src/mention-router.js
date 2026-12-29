@@ -49,6 +49,7 @@ import {
   workFields,
 } from './mention-queue.js';
 import { nextResponderAction, parseAfterSeconds } from './mention-responders.js';
+import { parsePlanCommand } from './plans-contract.js';
 
 function configError(message) {
   const err = new Error(message);
@@ -984,6 +985,7 @@ export function createMentionHook({
   chatIdentities = null,
   rateLimiter = null,
   assistantSettings = null,
+  plans = null,
   deploymentId = '',
   now = Date.now,
 }) {
@@ -1417,7 +1419,39 @@ export function createMentionHook({
                 } else {
                   authors.push(now());
                   channels.push(now());
-                  outcome = 'routed';
+                  if (plans?.handleApproval && parsePlanCommand(event.text)) {
+                    const approval = await plans.handleApproval({
+                      provider: 'mattermost',
+                      messageId: event.postId,
+                      threadRef: `mattermost:${event.rootId || event.postId}`,
+                      authorProviderUserId: event.userId,
+                      text: event.text,
+                      postedAt: event.createdAt || new Date(now()).toISOString(),
+                    });
+                    if (approval?.handled) {
+                      outcome = approval.ok ? 'plan_approved' : 'plan_refused';
+                      detail = {
+                        handledBy: 'plans',
+                        ok: Boolean(approval.ok),
+                        reason: approval.reason || null,
+                        planId: approval.plan?.id || null,
+                      };
+                      if (approval.ok && typeof plans.drainOutbox === 'function') {
+                        setImmediate(() => {
+                          plans.drainOutbox().catch((err) => {
+                            log.warn('mattermost approval outbox drain failed', {
+                              postId: event.postId,
+                              error: err.message,
+                            });
+                          });
+                        });
+                      }
+                    } else {
+                      outcome = 'routed';
+                    }
+                  } else {
+                    outcome = 'routed';
+                  }
                 }
               }
             }

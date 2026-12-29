@@ -201,6 +201,7 @@ export function StateBadge({ label, tone }: { label: string; tone: PodStatus }) 
  */
 export const REQUEST_STATUS_LABELS: Readonly<Record<string, string>> = {
   'needs-human': 'Needs Admin',
+  'needs-admin': 'Needs Admin',
 };
 
 export function requestStatusLabel(status: string | null | undefined): string {
@@ -220,6 +221,8 @@ const WARN = new Set([
   'running',
   'pending',
   'needs-human',
+  'needs-admin',
+  'in-progress',
   'open',
 ]);
 const BAD = new Set([

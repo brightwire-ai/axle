@@ -1,7 +1,12 @@
 import { NextResponse } from 'next/server';
 import { requireRole } from '@/app/api/admin/_guard';
 import { getConfig } from '@/lib/config';
-import { loadAssistantSettings, updateAssistantSettings } from '@/lib/hub/assistant-settings';
+import {
+  ASSISTANT_SETTINGS_SURFACES,
+  type AssistantSettingsSurface,
+  loadAssistantSettings,
+  updateAssistantSettings,
+} from '@/lib/hub/assistant-settings';
 import { getHumanAccess } from '@/lib/hub/human-token';
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { pulseMode } from '@/lib/modules';
@@ -43,12 +48,28 @@ export async function PUT(req: Request) {
   const gate = await requireRole('admin');
   if ('response' in gate) return gate.response;
 
-  const body = (await req.json().catch(() => null)) as { needsAdminAutoMode?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as {
+    needsAdminAutoMode?: unknown;
+    surface?: unknown;
+  } | null;
   if (typeof body?.needsAdminAutoMode !== 'boolean') {
     return NextResponse.json(
       { error: 'needsAdminAutoMode must be a boolean' },
       { status: 400, headers: NO_STORE },
     );
+  }
+  let surface: AssistantSettingsSurface | undefined;
+  if (body.surface !== undefined) {
+    if (
+      typeof body.surface !== 'string' ||
+      !(ASSISTANT_SETTINGS_SURFACES as readonly string[]).includes(body.surface)
+    ) {
+      return NextResponse.json(
+        { error: 'surface must be pulse-support or pulse-admin' },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+    surface = body.surface as AssistantSettingsSurface;
   }
 
   const access = await getHumanAccess();
@@ -57,7 +78,10 @@ export async function PUT(req: Request) {
   }
   const result = await updateAssistantSettings(
     { humanToken: access.token },
-    { needsAdminAutoMode: body.needsAdminAutoMode },
+    {
+      needsAdminAutoMode: body.needsAdminAutoMode,
+      ...(surface ? { surface } : {}),
+    },
   );
   if (result.ok) {
     return NextResponse.json(result.data, { headers: NO_STORE });

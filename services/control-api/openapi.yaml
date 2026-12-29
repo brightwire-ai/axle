@@ -3550,6 +3550,14 @@ paths:
   /api/requests/{id}/needs-human:
     parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
     post: { summary: open -> needs-human (hub, or a hub-agent with requests:triage), responses: { '200': { description: request }, '403': { description: missing requests:triage } } }
+  /api/requests/{id}/needs-admin:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: canonical alias for POST /api/requests/{id}/needs-human (open -> needs-human)
+      responses:
+        '200': { description: request }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/requests/{id}/applied:
     parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
     post:
@@ -6286,6 +6294,9 @@ paths:
               properties:
                 needsAdminAutoMode:
                   type: boolean
+                surface:
+                  type: string
+                  enum: [ pulse-support, pulse-admin ]
       responses:
         '200': { description: updated Hub Admin Assistant Needs Admin Auto mode settings }
         '400': { description: invalid request body }
@@ -6404,6 +6415,133 @@ paths:
         '404': { description: unknown plan }
         '409': { description: plan cannot be closed in current state }
         '503': { description: assistant plans not configured }
+  /api/hub/plans/{id}/approve:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: approve a Hub Admin Assistant plan via verified human hub-admin OIDC session (#70)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ planHash ]
+              properties:
+                planHash: { type: string }
+                surface: { type: string, enum: [ pulse-support, pulse-assistant, pulse-chat, mcp ] }
+                idempotencyKey: { type: string }
+                note: { type: string }
+                confirmationId: { type: string }
+      responses:
+        '200': { description: verified approval recorded and execution/auto-resume scheduled }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: unknown plan }
+        '409': { description: duplicate approval, already decided, or planHash mismatch }
+        '410': { description: plan or confirmation expired }
+        '503': { description: assistant plans not configured }
+  /api/hub/plans/{id}/reject:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: reject a Hub Admin Assistant plan via verified human hub-admin OIDC session (#70)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                planHash: { type: string }
+                surface: { type: string, enum: [ pulse-support, pulse-assistant, pulse-chat, mcp ] }
+                idempotencyKey: { type: string }
+                note: { type: string }
+      responses:
+        '200': { description: verified rejection recorded }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: unknown plan }
+        '409': { description: already decided or planHash mismatch }
+        '503': { description: assistant plans not configured }
+  /api/hub/support/overview:
+    get:
+      security: [ { bearer: [] } ]
+      summary: live Hub Support Overview KPIs and G3-safe ticket queue (human hub-admin only)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 500 } }
+      responses:
+        '200': { description: live support KPIs and G3-safe ticket rows with pendingApproval descriptors }
+        '400': { description: invalid limit }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { description: support overview not configured }
+  /api/hub/approvals:
+    get:
+      security: [ { bearer: [] } ]
+      summary: list pending or decided Hub approvals across plans and requests (human hub-admin only)
+      parameters:
+        - { name: status, in: query, schema: { type: string, default: pending } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200': { description: '{approvals: [...]}' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { description: approvals service not configured }
+  /api/hub/approvals/{id}:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    get:
+      security: [ { bearer: [] } ]
+      summary: inspect one Hub approval target by composite id (plan:<id> or req:<id>; human hub-admin only)
+      responses:
+        '200': { description: approval detail }
+        '400': { description: malformed composite id }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: unknown approval target }
+        '503': { description: approvals service not configured }
+  /api/hub/approvals/{id}/approve:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: approve a Hub plan or request via verified human hub-admin session (#70)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ payloadHash ]
+              properties:
+                surface: { type: string, enum: [ pulse-support, pulse-assistant, pulse-chat, mcp ] }
+                payloadHash: { type: string }
+                idempotencyKey: { type: string }
+                note: { type: string }
+                confirmationId: { type: string }
+      responses:
+        '200': { description: approval committed and auto-resume triggered }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: unknown approval target }
+        '409': { description: duplicate approval, already decided, or payloadHash mismatch }
+        '410': { description: approval or confirmation expired }
+        '503': { description: approvals service not configured }
+  /api/hub/approvals/{id}/reject:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: reject a Hub plan or request via verified human hub-admin session (#70)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ payloadHash ]
+              properties:
+                surface: { type: string, enum: [ pulse-support, pulse-assistant, pulse-chat, mcp ] }
+                payloadHash: { type: string }
+                idempotencyKey: { type: string }
+                note: { type: string }
+      responses:
+        '200': { description: rejection committed }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: unknown approval target }
+        '409': { description: duplicate rejection, already decided, or payloadHash mismatch }
+        '503': { description: approvals service not configured }
   /api/hub/plans/{id}/envelope:
     parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
     post:

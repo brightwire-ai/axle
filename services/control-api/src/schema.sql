@@ -1117,7 +1117,7 @@ CREATE INDEX IF NOT EXISTS assistant_plans_state_expires_idx
 CREATE TABLE IF NOT EXISTS assistant_outbox (
   id               text PRIMARY KEY,
   plan_id          text NOT NULL REFERENCES assistant_plans(id) ON DELETE CASCADE,
-  kind             text NOT NULL CHECK (kind IN ('execute', 'audit', 'notify', 'plan_finished')),
+  kind             text NOT NULL CHECK (kind IN ('execute', 'audit', 'notify', 'plan_finished', 'approval_resumed')),
   payload          jsonb NOT NULL DEFAULT '{}'::jsonb,
   state            text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'leased', 'done', 'failed')),
   lease_token      text,
@@ -1127,6 +1127,8 @@ CREATE TABLE IF NOT EXISTS assistant_outbox (
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE assistant_outbox DROP CONSTRAINT IF EXISTS assistant_outbox_kind_check;
+ALTER TABLE assistant_outbox ADD CONSTRAINT assistant_outbox_kind_check CHECK (kind IN ('execute', 'audit', 'notify', 'plan_finished', 'approval_resumed'));
 CREATE INDEX IF NOT EXISTS assistant_outbox_pending_idx
   ON assistant_outbox (state, kind, created_at);
 
@@ -1620,6 +1622,38 @@ CREATE TABLE IF NOT EXISTS github_spoke_routing_revocations (
   reason        text NOT NULL DEFAULT '',
   revoked_at    timestamptz NOT NULL DEFAULT now()
 );
+
+-- Unified verified approval decisions and idempotency ledger (#70, #95).
+-- Records durable human hub-admin approval/rejection decisions across plans, requests, and cards
+-- with UNIQUE idempotency_key enforcement so duplicate clicks or replays fail closed (409) and audit.
+CREATE TABLE IF NOT EXISTS approval_decisions (
+  id                text PRIMARY KEY,
+  target_kind       text NOT NULL CHECK (target_kind IN ('plan', 'request', 'card')),
+  target_id         text NOT NULL,
+  action_id         text NOT NULL DEFAULT '',
+  tier_code         text NOT NULL CHECK (tier_code IN ('T0', 'T1', 'T2', 'T3_VERIFIED', 'T3_ATTENDED')),
+  risk_tier         text NOT NULL CHECK (risk_tier IN ('low', 'medium', 'high', 'human-only')),
+  payload_hash      text NOT NULL DEFAULT '',
+  state             text NOT NULL CHECK (state IN ('open', 'approved', 'rejected', 'expired', 'consumed')),
+  surface           text NOT NULL,
+  approver_subject  text,
+  approver_email    text,
+  approver_client   text,
+  mfa_verified      boolean NOT NULL DEFAULT false,
+  idempotency_key   text UNIQUE,
+  note              text NOT NULL DEFAULT '',
+  audit_id          text,
+  resume_event_id   text,
+  expires_at        timestamptz,
+  decided_at        timestamptz,
+  resumed_at        timestamptz,
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  updated_at        timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS approval_decisions_target_idx
+  ON approval_decisions (target_kind, target_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS approval_decisions_state_idx
+  ON approval_decisions (state, created_at DESC);
 
 
 

@@ -12,6 +12,7 @@ import {
   createTeamsAdminIntakeHook,
   createWorkflowTokenHook,
 } from './app.js';
+import { ApprovalCoordinator, PgApprovalDecisionsStore } from './approval-events.js';
 import { BuiltArtefactRegister } from './artefact-register.js';
 import { HubAgentChat } from './assistant/hub-agents.js';
 import { AssistantTurns, TurnStore } from './assistant/turns.js';
@@ -40,6 +41,7 @@ import { createCloudPowerRunner } from './cloud/power-runner.js';
 import { SpokeCodingTurn } from './coding-route.js';
 import { GatewayCodingTurn } from './coding-turn.js';
 import { assistantWorkQueueConfig, ConfigError, loadConfig } from './config.js';
+import { ConfirmationStore } from './confirmations.js';
 import {
   Conversations,
   chatSpokeLoader,
@@ -1722,6 +1724,7 @@ async function main() {
       : null,
     audit,
   });
+  const confirmations = new ConfirmationStore();
   const planWorkflowVerifier = cfg.assistantKit.plansEnabled
     ? new GithubActionsVerifier({
         audience: cfg.assistantKit.workflowOidcAudience,
@@ -1769,12 +1772,16 @@ async function main() {
       },
       chatIdentities,
       assistantSessions,
+      confirmations,
+      assistantAccounts: cfg.assistantQueue?.assistantAccounts || [],
+      autoDrain: true,
       audit,
       independentAuditSink,
       mentionQueue,
       hub: hubSlug,
       power,
     });
+    fastpath.plans = svc;
     if (power) {
       svc.reconcileInstalledPower().catch((err) => {
         log.warn('cloud power reconcile failed', { error: err.message });
@@ -1931,7 +1938,21 @@ async function main() {
     mentionQueue: mentionQueueApi,
     assistantSessions,
     chatIdentities,
+    confirmations,
     plans,
+    approvals: new ApprovalCoordinator({
+      plans,
+      requests,
+      mentionQueue,
+      audit,
+      confirmations,
+      assistantSettings,
+      chatIdentities,
+      assistantAccounts: cfg.assistantQueue?.assistantAccounts || [],
+      store: new PgApprovalDecisionsStore(pool),
+      hubSlug,
+      platformRepo: cfg.repos?.platformRepo || '',
+    }),
     kitCatalog: new KitCatalog({
       overlayDocs: docs,
       overlayRepo: cfg.hubAdminPolicy.repo,
@@ -2081,6 +2102,7 @@ async function main() {
     chatIdentities,
     rateLimiter: assistantRateLimiter,
     assistantSettings,
+    plans,
     deploymentId: cfg.hub.tenantSlug || 'hub',
   });
   const mentionListener = startMentionListener({
@@ -2267,6 +2289,7 @@ async function main() {
         audit,
         tenants,
         fastpath,
+        plans,
         replayWindowSeconds: cfg.plankaWebhook.replayWindowSeconds,
       }),
       ...githubHooks,
@@ -2479,6 +2502,9 @@ async function main() {
     excludeSlugs: cfg.ticketFollowup.excludeSlugs,
     needsAdmin,
   });
+  if (hubTicketsBoard.enabled && typeof hubTicketsBoard.reconcile === 'function') {
+    requests.onMirrorSync = () => hubTicketsBoard.reconcile();
+  }
   const ticketFollowup = new TicketFollowup({
     requests,
     audit,

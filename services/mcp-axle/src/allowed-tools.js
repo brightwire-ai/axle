@@ -407,7 +407,11 @@ export function selectAllowed(catalogNames, principal, env = process.env) {
       out.push(name);
       continue;
     }
-    if (name === 'requests_needs_human' && hubAgent && scopes.has('requests:triage')) {
+    if (
+      (name === 'requests_needs_admin' || name === 'requests_needs_human') &&
+      hubAgent &&
+      scopes.has('requests:triage')
+    ) {
       out.push(name);
       continue;
     }

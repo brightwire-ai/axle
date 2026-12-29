@@ -342,8 +342,8 @@ if [ "$(jq -r '.seedTemplates // false' "$ROSTER_FILE")" = true ]; then
       pos=$((pos+65536))
       lname_norm=$(printf '%s' "$lname" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
       case "$lname_norm" in
-        "needs admin"|"needs human"|"human review")
-          printf '%s' "$board" | jq -e '.included.lists[] | select(.type=="active" and (((.name // "") | gsub("^\\s+|\\s+$"; "") | ascii_downcase) as $n | ($n == "needs admin" or $n == "needs human" or $n == "human review")))' >/dev/null && continue
+        "needs admin"|"needs human"|"admin review"|"human review")
+          printf '%s' "$board" | jq -e '.included.lists[] | select(.type=="active" and (((.name // "") | gsub("^\\s+|\\s+$"; "") | ascii_downcase) as $n | ($n == "needs admin" or $n == "needs human" or $n == "admin review" or $n == "human review")))' >/dev/null && continue
           ;;
         *)
           printf '%s' "$board" | jq -e --arg n "$lname" '.included.lists[] | select(.type=="active" and .name==$n)' >/dev/null && continue
@@ -355,7 +355,15 @@ if [ "$(jq -r '.seedTemplates // false' "$ROSTER_FILE")" = true ]; then
     pos=0
     while IFS=$'\t' read -r lname color; do
       pos=$((pos+65536))
-      printf '%s' "$board" | jq -e --arg n "$lname" '.included.labels[] | select(.name==$n)' >/dev/null && continue
+      lname_norm=$(printf '%s' "$lname" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+      case "$lname_norm" in
+        "needs-admin"|"needs-human")
+          printf '%s' "$board" | jq -e '.included.labels[] | select((((.name // "") | gsub("^\\s+|\\s+$"; "") | ascii_downcase) as $n | ($n == "needs-admin" or $n == "needs-human")))' >/dev/null && continue
+          ;;
+        *)
+          printf '%s' "$board" | jq -e --arg n "$lname" '.included.labels[] | select(.name==$n)' >/dev/null && continue
+          ;;
+      esac
       code=$(jq -cn --arg n "$lname" --arg c "$color" --argjson pos "$pos" '{name:$n,color:$c,position:$pos}' | pk POST "/boards/${bid}/labels")
       [ "$code" = 200 ] || die "template board '$bname': label '$lname' ($color) -> $code"; seeded=$((seeded+1))
     done < <(jq -r '.templates.labels[] | [.name, .color] | @tsv' "$ROSTER_FILE")

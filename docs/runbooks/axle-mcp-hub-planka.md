@@ -199,7 +199,8 @@ Tiers match `services/mcp/planka/tools.yaml`, except `planka_archive_board`, whi
 | `planka_board_summary` | read | when enabled; parses `card-state.v1` | yes |
 | `planka_search_cards` | read | when enabled; allowlisted board or project | yes |
 | `planka_list_mentions` | read | when enabled; mentions outside the allowlist are dropped. `forMe: true` reads the calling hub admin's own notifications with their per-person key (bound, `HUB_PLANKA_HUMAN_WRITES` loaded). `unanswered: true` needs `forMe` and drops a mention that person commented on the card after; `answered` is null when the binding has no `plankaUserId` | yes |
-| `planka_list_human_review` | read, edge only | when enabled; reads `planka_board_summary` per allowlisted, unarchived board with the hub tenant key and returns the cards on Human Review, oldest change first, with short STATE fields. A failing board is listed in `errors`. mcp-planka has no tool by this name | no |
+| `planka_list_admin_review` | read, edge only | when enabled; reads `planka_board_summary` per allowlisted, unarchived board with the hub tenant key and returns cards on `Admin Review` and legacy `Human Review` lists deduplicated by `cardId`, oldest change first, with `listId`, `list`, `listKind`, `hold`, additive `reviewTarget` (`human`, `admin`, or `return`), and short STATE fields. A failing board is listed in `errors`. mcp-planka has no tool by this name | no |
+| `planka_list_human_review` | read, edge only | legacy alias for `planka_list_admin_review` with identical dual-list scanning, `cardId` deduplication, and output shape | no |
 | `planka_list_board_members` | read | when enabled; allowlisted board only | yes |
 | `planka_create_card` | write | when enabled and allowWrites | yes, if `MCP_PLANKA_ALLOW_WRITES=true` |
 | `planka_update_card` | write | when enabled and allowWrites | yes, same kill switch |
@@ -257,6 +258,18 @@ Do this only after Casey sets `hubPlanka.enabled` and `hubPlanka.allowWrites`, a
 5. `planka_create_comment` on that card. Text starts with `## REPORT` and a short result line. The comment author in the Planka UI is the signed-in hub admin, not the sweep user.
 6. `planka_board_summary` on the new board. The EPIC's state parses as `card-state.v1`.
 7. Leave the board in place. Do not call archive or delete. If the canary is finished, `planka_rename_board` to `[CANARY done <date>] <name>`.
+
+## Upgrading boards from `Human Review` / `needs-human` to `Admin Review` / `needs-admin`
+
+New template boards created by `planka_create_board_from_template` and `modules/planka` seed `Admin Review` and `needs-admin` (`pumpkin-orange`). Existing boards carrying legacy `Human Review` and `needs-human` continue working seamlessly without interruption:
+
+- **Dual-name runtime compatibility**: `planka_list_admin_review` and `planka_list_human_review` scan both `Admin Review` and `Human Review` and deduplicate by `cardId`; `planka_move_card` falls back cleanly on single-review-list boards (`Admin Review` <-> `Human Review`) and refuses ambiguous mixed boards; `planka_add_label` recognizes both `needs-admin` and legacy `needs-human` with `pumpkin-orange`; `modules/planka/chart/scripts/identities.sh` treats legacy and canonical names as equivalent so re-syncing never creates duplicate lists or labels.
+- **Repeatable in-place migration**: after deploying the upgraded images, preview and apply in-place renames with [tools/migrate/README.md](../../tools/migrate/README.md):
+  1. Dry-run (0 writes): `node tools/migrate/migrate-planka-admin-review.mjs --dry-run`
+  2. Apply in-place renames (preserves Planka list/label IDs, card positions, history, attachments, and active claims): `node tools/migrate/migrate-planka-admin-review.mjs --apply` (add `--include-hub-tickets` to rename legacy `Hub tickets` decision lists to `Needs Admin`)
+  3. Re-run `--apply` to confirm idempotency (`writesCount: 0`).
+- **Mixed boards**: boards with both `Admin Review` and `Human Review` hold without automatic merges or deletes. Move remaining cards to `Admin Review`, verify 0 cards remain on the legacy list, then archive the empty legacy list with `planka_archive_list`.
+- **Human-only gates**: explicit human-only markers (`human-only`, `protected`, `core-approval`, `hard-limit`, `site-publish`, `owner_type: "human"`, C72 topology) stay human-only regardless of list name. See [hub-admin-approvals-and-support.md](../architecture/hub-admin-approvals-and-support.md).
 
 A refused write should say the edge flag or `MCP_PLANKA_ALLOW_WRITES` is off, and the board should be unchanged.
 

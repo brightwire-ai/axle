@@ -13,30 +13,31 @@
 //   deliveries of the same decision share the same key and never duplicate writes.
 
 import { createHash } from 'node:crypto';
+import {
+  classifyActionTier,
+  CARD_GATED_LABELS as FLOOR_CARD_GATED_LABELS,
+  HARD_LIMIT_PARK_REASONS,
+  HUMAN_ONLY_REQUEST_KINDS,
+  PROTECTED_REQUEST_KINDS,
+} from './approval-tiers.js';
 import { DEFAULT_DECISION_PREFIX } from './hub-admin-policy.js';
 import { HUB_TICKETS_DECISION_LIST_ALIASES } from './hub-tickets-board.js';
 import { classifySupportGap } from './support-gap.js';
 
+export { HARD_LIMIT_PARK_REASONS, HUMAN_ONLY_REQUEST_KINDS, PROTECTED_REQUEST_KINDS };
+
 export const HUB_TICKET_DISPLAY_NEEDS_ADMIN = 'Needs Admin';
 
-const NEEDS_ADMIN_LIST_NAMES = new Set(
-  HUB_TICKETS_DECISION_LIST_ALIASES.map((name) => name.trim().toLowerCase().replace(/\s+/g, ' ')),
-);
-
-const CARD_GATED_LABELS = new Set([
-  'human-only',
-  'protected',
-  'core-approval',
-  'hard-limit',
-  'no-auto',
-  'site-publish',
-  'image-pin',
-  'secret-rotate',
-  'policy',
-  'budget',
+const NEEDS_ADMIN_LIST_NAMES = new Set([
+  ...HUB_TICKETS_DECISION_LIST_ALIASES.map((name) =>
+    name.trim().toLowerCase().replace(/\s+/g, ' '),
+  ),
+  'admin review',
 ]);
 
-/** True when a Planka list name is Needs Admin or a legacy decision list alias (Needs Human, Human Review). */
+const CARD_GATED_LABELS = new Set(FLOOR_CARD_GATED_LABELS);
+
+/** True when a Planka list name is Needs Admin, Admin Review, or a legacy decision list alias (Needs Human, Human Review). */
 export function isNeedsAdminListName(name) {
   const norm = String(name || '')
     .trim()
@@ -44,36 +45,6 @@ export function isNeedsAdminListName(name) {
     .replace(/\s+/g, ' ');
   return Boolean(norm) && NEEDS_ADMIN_LIST_NAMES.has(norm);
 }
-
-/** Request kinds that always require a human approver and never route to assistant disposition. */
-export const HUMAN_ONLY_REQUEST_KINDS = Object.freeze(['site-publish']);
-
-/** Request kinds outside routine assistant disposition (protected decisions / non-delegable). */
-export const PROTECTED_REQUEST_KINDS = Object.freeze([
-  'image-pin',
-  'secret-rotate',
-  'policy',
-  'budget',
-]);
-
-/** Gap classifier park reasons representing hard limits / protected decisions. */
-export const HARD_LIMIT_PARK_REASONS = Object.freeze([
-  'secret',
-  'spend',
-  'delete',
-  'publish',
-  'tenant-scope',
-  'policy',
-  'shell',
-  'iam',
-  'data-write',
-  'paid-api',
-  'unclassified',
-]);
-
-const HUMAN_ONLY_SET = new Set(HUMAN_ONLY_REQUEST_KINDS);
-const PROTECTED_KIND_SET = new Set(PROTECTED_REQUEST_KINDS);
-const HARD_LIMIT_SET = new Set(HARD_LIMIT_PARK_REASONS);
 
 const EXPLICIT_DECISION_KEY_RE = /^decision[- ]key\s*:\s*([^\n\r]{1,120})/im;
 const REMINDER_PREFIX_RE = /^(?:(?:follow[- ]?up\s+)?reminder)\s*[:—–-]\s*/i;
@@ -166,47 +137,53 @@ export function classifyDecisionRouting(
 ) {
   const gap = classifySupportGap(request || {});
   if (!request || typeof request !== 'object') {
-    return { target: 'human', gated: true, reason: 'invalid_request', gap };
+    return {
+      target: 'human',
+      gated: true,
+      reason: 'invalid_request',
+      gap,
+      tier: 'T3_VERIFIED',
+      riskTier: 'human-only',
+    };
   }
-  const id = String(request.id || '');
-  const slug = String(request.slug || '');
   const kind = String(request.kind || '').trim();
-
-  if (Array.isArray(excludeIds) && excludeIds.some((prefix) => prefix && id.startsWith(prefix))) {
-    return { target: 'human', gated: true, reason: 'request_excluded', gap };
-  }
-  if (Array.isArray(excludeSlugs) && excludeSlugs.includes(slug)) {
-    return { target: 'human', gated: true, reason: 'tenant_excluded', gap };
-  }
-  if (HUMAN_ONLY_SET.has(kind)) {
-    return { target: 'human', gated: true, reason: 'human_only_kind', gap };
-  }
-  if (PROTECTED_KIND_SET.has(kind)) {
-    return { target: 'human', gated: true, reason: 'protected_kind', gap };
-  }
-  if (
-    coreApprovalRequired === true ||
-    request.policyClassification?.coreApprovalRequired === true ||
-    request.approval?.coreApprovalRequired === true
-  ) {
-    return { target: 'human', gated: true, reason: 'core_approval_required', gap };
-  }
-  if (gap.action === 'park' && HARD_LIMIT_SET.has(gap.reason)) {
-    return { target: 'human', gated: true, reason: `hard_limit:${gap.reason}`, gap };
-  }
   const decisionStr = String(decisionText || '').trim();
-  if (decisionStr) {
-    const decisionGap = classifySupportGap({ kind, summary: decisionStr, payload: {} });
-    if (decisionGap.action === 'park' && HARD_LIMIT_SET.has(decisionGap.reason)) {
-      return {
-        target: 'human',
-        gated: true,
-        reason: `hard_limit:${decisionGap.reason}`,
-        gap: decisionGap,
-      };
-    }
+  const decisionGap = decisionStr
+    ? classifySupportGap({ kind, summary: decisionStr, payload: {} })
+    : null;
+  const cls = classifyActionTier({
+    kind,
+    request,
+    gap,
+    decisionGap,
+    excludeIds,
+    excludeSlugs,
+    coreApprovalRequired,
+  });
+  const effectiveGap =
+    decisionGap &&
+    decisionGap.action === 'park' &&
+    cls.reason === `hard_limit:${decisionGap.reason}`
+      ? decisionGap
+      : gap;
+  if (cls.gated || !cls.autoEligible) {
+    return {
+      target: 'human',
+      gated: true,
+      reason: cls.reason,
+      gap: effectiveGap,
+      tier: cls.tier,
+      riskTier: cls.riskTier,
+    };
   }
-  return { target: 'assistant', gated: false, reason: 'routine', gap };
+  return {
+    target: 'assistant',
+    gated: false,
+    reason: 'routine',
+    gap: effectiveGap,
+    tier: cls.tier,
+    riskTier: cls.riskTier,
+  };
 }
 
 /**
@@ -255,6 +232,8 @@ export function classifyCardDecisionRouting(
       gated: true,
       reason: 'invalid_card',
       gap: { action: 'park', reason: 'unclassified' },
+      tier: 'T3_VERIFIED',
+      riskTier: 'human-only',
     };
   }
   const id = String(card.id || '');
@@ -270,6 +249,8 @@ export function classifyCardDecisionRouting(
         gated: true,
         reason: `protected_label:${label}`,
         gap: { action: 'park', reason: 'policy' },
+        tier: 'T3_VERIFIED',
+        riskTier: 'human-only',
       };
     }
   }
@@ -285,6 +266,8 @@ export function classifyCardDecisionRouting(
       gated: true,
       reason: 'human_only_card',
       gap: { action: 'park', reason: 'policy' },
+      tier: 'T3_VERIFIED',
+      riskTier: 'human-only',
     };
   }
 

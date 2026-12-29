@@ -13,6 +13,7 @@ import {
 // scope from scopes.js. Tenant tokens keep exactly their pre-Phase-6 behaviour.
 
 import { refusalPrincipalKind, stampRefusalBody } from './accesslog.js';
+import { ApprovalCoordinator, buildApprovalAuditData } from './approval-events.js';
 import {
   actorOf,
   hasScope,
@@ -494,6 +495,14 @@ export function requireHumanRoute(principal, method, pattern, params = {}) {
     key === 'GET /api/hub/assistant/status' ||
     key === 'GET /api/hub/admin/assistant/settings' ||
     key === 'PUT /api/hub/admin/assistant/settings' ||
+    key === 'GET /api/hub/support/overview' ||
+    key === 'GET /api/hub/approvals' ||
+    key === 'GET /api/hub/approvals/:id' ||
+    key === 'POST /api/hub/approvals/:id/approve' ||
+    key === 'POST /api/hub/approvals/:id/reject' ||
+    key === 'POST /api/hub/plans/:id/approve' ||
+    key === 'POST /api/hub/plans/:id/reject' ||
+    key === 'POST /api/requests/:id/needs-admin' ||
     key === 'POST /api/hub/memory/notes' ||
     key === 'GET /api/hub/memory/notes' ||
     key === 'POST /api/hub/memory/notes/:id/withdraw' ||
@@ -1195,7 +1204,8 @@ export function requestListFilter(query) {
       rawStatus
         .split(',')
         .map((s) => s.trim())
-        .filter(Boolean),
+        .filter(Boolean)
+        .map((s) => (s === 'needs-admin' ? 'needs-human' : s)),
     ),
   ];
   for (const s of statuses) {
@@ -1403,6 +1413,7 @@ export function buildRouter(svc) {
     assistantSessions = null,
     chatIdentities = null,
     plans = null,
+    approvals = null,
     kitCatalog = null,
     agentProfiles = null,
     agentGitTokens = null,
@@ -1450,6 +1461,20 @@ export function buildRouter(svc) {
     artefactRegister = null,
     refusedRequests = null,
   } = svc;
+  const approvalCoordinator =
+    approvals ||
+    (plans || requests
+      ? new ApprovalCoordinator({
+          plans,
+          requests,
+          mentionQueue,
+          audit,
+          confirmations,
+          assistantSettings,
+          chatIdentities,
+          hubSlug,
+        })
+      : null);
   // Work-topology unit 1 inert seams. Each stays null and its route answers 503
   // until the owning unit's module is wired.
   const {
@@ -1964,6 +1989,76 @@ export function buildRouter(svc) {
       reason: typeof b.reason === 'string' ? b.reason : '',
       resolution: typeof b.resolution === 'string' ? b.resolution : 'closed',
     });
+  });
+  // Verified human hub-admin OIDC session plan approve/reject (#70).
+  // Strictly excluded from assistant, service-account, hub-agent, tenant, observer, and spoke routes.
+  r.add('POST', '/api/hub/plans/:id/approve', async ({ principal, params, body }) => {
+    if (!plans) throw new HttpError(503, 'assistant plans are not configured');
+    const b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+    return plans.approveByHumanSession(principal, {
+      planId: params.id,
+      planHash:
+        typeof b.planHash === 'string'
+          ? b.planHash
+          : typeof b.payloadHash === 'string'
+            ? b.payloadHash
+            : '',
+      surface: typeof b.surface === 'string' ? b.surface : 'pulse-chat',
+      idempotencyKey: typeof b.idempotencyKey === 'string' ? b.idempotencyKey : '',
+      note: typeof b.note === 'string' ? b.note : '',
+      confirmationId: typeof b.confirmationId === 'string' ? b.confirmationId : '',
+    });
+  });
+  r.add('POST', '/api/hub/plans/:id/reject', async ({ principal, params, body }) => {
+    if (!plans) throw new HttpError(503, 'assistant plans are not configured');
+    const b = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+    return plans.rejectByHumanSession(principal, {
+      planId: params.id,
+      planHash:
+        typeof b.planHash === 'string'
+          ? b.planHash
+          : typeof b.payloadHash === 'string'
+            ? b.payloadHash
+            : '',
+      surface: typeof b.surface === 'string' ? b.surface : 'pulse-chat',
+      idempotencyKey: typeof b.idempotencyKey === 'string' ? b.idempotencyKey : '',
+      note: typeof b.note === 'string' ? b.note : '',
+    });
+  });
+  // Unified Hub Support Overview & Hub Approvals API (#70, #95, Hub Pulse Support).
+  // Strictly human hub-admin OIDC session only; zero raw customer prose in overview.
+  r.add('GET', '/api/hub/support/overview', async ({ principal, query }) => {
+    if (!approvalCoordinator) throw new HttpError(503, 'support overview is not configured');
+    const rawLimit = query.get('limit');
+    const limit = rawLimit == null || rawLimit === '' ? 500 : Number(rawLimit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      throw new HttpError(400, 'limit must be an integer from 1 to 500');
+    }
+    return approvalCoordinator.supportOverview(principal, { limit });
+  });
+  r.add('GET', '/api/hub/approvals', async ({ principal, query }) => {
+    if (!approvalCoordinator) throw new HttpError(503, 'approvals service is not configured');
+    const status = String(query.get('status') || 'pending')
+      .trim()
+      .toLowerCase();
+    const rawLimit = query.get('limit');
+    const limit = rawLimit == null || rawLimit === '' ? 50 : Number(rawLimit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new HttpError(400, 'limit must be an integer from 1 to 200');
+    }
+    return approvalCoordinator.listApprovals(principal, { status, limit });
+  });
+  r.add('GET', '/api/hub/approvals/:id', async ({ principal, params }) => {
+    if (!approvalCoordinator) throw new HttpError(503, 'approvals service is not configured');
+    return approvalCoordinator.getApproval(principal, params.id);
+  });
+  r.add('POST', '/api/hub/approvals/:id/approve', async ({ principal, params, body }) => {
+    if (!approvalCoordinator) throw new HttpError(503, 'approvals service is not configured');
+    return approvalCoordinator.decide(principal, params.id, 'approve', body || {});
+  });
+  r.add('POST', '/api/hub/approvals/:id/reject', async ({ principal, params, body }) => {
+    if (!approvalCoordinator) throw new HttpError(503, 'approvals service is not configured');
+    return approvalCoordinator.decide(principal, params.id, 'reject', body || {});
   });
   // Hub admin policy (PRD hub-admin-kit F7): policies/hub-admin.yaml from the fleet repo, read-only. The handler
   // admits the hub token, a hub-realm hub-admin, and the chart-listed assistant callers; hub agents are refused.
@@ -3733,6 +3828,38 @@ export function buildRouter(svc) {
         resource: `request:${request.id}`,
       });
     } catch (err) {
+      const isExpired = /expired/i.test(String(err?.message || ''));
+      if (isExpired) {
+        await audit?.append?.({
+          slug: request.slug,
+          event: 'approval.expired_refused',
+          actor: actorOf(principal),
+          subject: request.id,
+          data: buildApprovalAuditData({
+            riskTier: 'T3_VERIFIED',
+            surface: String(body?.surface || 'pulse-support'),
+            approver: {
+              kind: 'human',
+              subject: principal.subject || principal.email || null,
+              email: principal.email || null,
+              client: principal.authorizedParty || principal.client || null,
+              mfaVerified: principal.mfa !== false && principal.mfaVerified !== false,
+            },
+            scope: {
+              deploymentId: hubSlug,
+              slug: request.slug,
+              targetKind: 'request',
+              targetId: request.id,
+              actionId: request.kind,
+              payloadHash: requestPayloadHash(request),
+              resource: `request:${request.id}`,
+            },
+            outcome: 'refused',
+            reason: 'confirmation_expired',
+          }),
+        });
+        throw new HttpError(410, 'approval confirmation expired', { code: 'approval_expired' });
+      }
       throw new HttpError(err.status || 403, err.message);
     }
   };
@@ -3809,6 +3936,38 @@ export function buildRouter(svc) {
         resource: releaseAutoUpdateResource(hubSlug),
       });
       return { ...created, preview };
+    }
+    if (body?.action === 'plan.approve' || body?.action === 'approval.approve') {
+      if (principal.role !== 'hub-admin' || principal.binding !== 'hub') {
+        throw new HttpError(403, 'plan approval confirmations require a hub-realm hub-admin');
+      }
+      const rawApprovalId = typeof body?.approvalId === 'string' ? body.approvalId.trim() : '';
+      const isReqApproval =
+        body?.action === 'approval.approve' &&
+        (rawApprovalId.startsWith('req:') || rawApprovalId.startsWith('request:'));
+      if (isReqApproval) {
+        const reqId = rawApprovalId.slice(rawApprovalId.indexOf(':') + 1).trim();
+        const request = await requests.get(reqId);
+        if (!request) throw new HttpError(404, 'unknown request');
+        return confirmations.create({
+          subject: principal.subject,
+          action: 'request.approve',
+          payloadHash: requestPayloadHash(request),
+          resource: `request:${request.id}`,
+        });
+      }
+      if (!plans) throw new HttpError(503, 'assistant plans are not configured');
+      const resolvedPlanId =
+        body?.planId ||
+        (rawApprovalId.startsWith('plan:') ? rawApprovalId.slice('plan:'.length).trim() : '');
+      const plan = await plans.store?.getPlan?.(resolvedPlanId);
+      if (!plan) throw new HttpError(404, 'plan not found');
+      return confirmations.create({
+        subject: principal.subject,
+        action: 'plan.approve',
+        payloadHash: plan.planHash,
+        resource: `plan:${plan.id}`,
+      });
     }
     requireScope(principal, 'requests:approve');
     const action = body?.action;
@@ -3911,12 +4070,18 @@ export function buildRouter(svc) {
     authorizeDirectCancel(principal, existing);
     return requests.cancel(params.id, principal, { reason: body?.reason });
   });
-  // Support parks a request for a human. Applied stays hub-only: it records that the work was done.
-  r.add('POST', '/api/requests/:id/needs-human', async ({ principal, params, body }) => {
+  // Support parks a request for an admin. Applied stays hub-only: it records that the work was done.
+  const handleNeedsAdminTransition = async ({ principal, params, body }) => {
     if (principal.kind === 'hub-agent') requireScope(principal, 'requests:triage');
-    else requireHub(principal);
-    return requests.transition(params.id, 'needs-human', principal, body.note || '');
-  });
+    else if (
+      !(principal.kind === 'human' && principal.role === 'hub-admin' && principal.binding === 'hub')
+    ) {
+      requireHub(principal);
+    }
+    return requests.transition(params.id, 'needs-human', principal, body?.note || '');
+  };
+  r.add('POST', '/api/requests/:id/needs-human', handleNeedsAdminTransition);
+  r.add('POST', '/api/requests/:id/needs-admin', handleNeedsAdminTransition);
   r.add('POST', '/api/requests/:id/applied', async ({ principal, params, body }) => {
     // A hub agent may mark kind support applied (evidence note, compare-and-set). That is checked before
     // channel mcp so an agent body that also says channel mcp does not fall through to the human path.

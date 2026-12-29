@@ -388,6 +388,8 @@ test('stale-draft sweeper: explicit opt-in and explicit STALE_DRAFT_REPOS (no fa
   assert.equal(dflt.dryRun, false);
   assert.equal(dflt.closeDays, 14);
   assert.deepEqual(dflt.exemptLabels, [
+    'admin-review',
+    'needs-admin',
     'human-review',
     'needs-human',
     'human-gated',
@@ -404,6 +406,8 @@ test('stale-draft sweeper: explicit opt-in and explicit STALE_DRAFT_REPOS (no fa
   );
   const custom = loadConfig({ ...base, STALE_DRAFT_EXEMPT_LABELS: 'keep-open,pause' }).staleDrafts;
   assert.deepEqual(custom.exemptLabels, [
+    'admin-review',
+    'needs-admin',
     'human-review',
     'needs-human',
     'human-gated',

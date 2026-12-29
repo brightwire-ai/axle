@@ -411,13 +411,25 @@ describe('Queue view', () => {
     expect(admin).not.toMatch(/<button[^>]*\sdisabled=""/);
     expect(decisionGate({ admin: true, humanState: 'active' })).toEqual({ enabled: true });
   });
-  it('tickets view: metrics strip and metadata only', () => {
+  it('tickets view: metrics strip and metadata only; Support link shown for hub admins only', () => {
     const html = renderToStaticMarkup(<QueueView model={model} view="tickets" />);
     expect(columnsOf(html, 'Support tickets (spoke to hub), oldest first')).toEqual(TICKET_COLUMNS);
     for (const label of ['Open', 'Oldest open', 'Opened in 7 d', 'Closed in 7 d'])
       expect(html).toContain(`>${label}<`);
     expect(html).toContain('>access<');
     expect(html).not.toContain('SECRET TICKET BODY');
+    expect(html).not.toContain('Open full Support page');
+
+    const adminTickets = renderToStaticMarkup(
+      <QueueView
+        model={model}
+        view="tickets"
+        gate={decisionGate({ admin: true, humanState: 'active' })}
+        hubAdmin
+      />,
+    );
+    expect(adminTickets).toContain('href="/support"');
+    expect(adminTickets).toContain('Open full Support page');
     const withNeedsAdmin = renderToStaticMarkup(
       <QueueView
         model={{

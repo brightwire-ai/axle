@@ -15,6 +15,7 @@ import { TenantJwtSigner, verifyTenantJwt } from '../src/jwt.js';
 import { Lessons } from '../src/lessons.js';
 import { SF_COUNTER_EVENTS } from '../src/sf-counters.js';
 import {
+  boardProfile,
   businessDaysBetween,
   DEFAULT_THRESHOLDS,
   dispatchesWithoutReport,
@@ -24,6 +25,7 @@ import {
   HUB_ADMIN_ASSISTANT,
   humanAnsweredPing,
   isHumanGate,
+  isUnblockList,
   ownsIntersect,
   parseOwns,
   parseReportBy,
@@ -5147,6 +5149,146 @@ test('S701 remediation skips single-board drill so other boards are not misclass
       audit.events.filter((e) => e.event === SF_COUNTER_EVENTS.remediationLessonsFiled).length,
       0,
     );
+  } finally {
+    gw.stop();
+  }
+});
+
+test('Admin Review, legacy Human Review, and mixed boards match standard/workflow-v1 profiles, deduplicate cards, and route escalations safely', async () => {
+  const adminLists = [
+    'Backlog',
+    'In Progress',
+    'QA',
+    'Question',
+    'Blockers',
+    'Admin Review',
+    'Done',
+  ].map((name, i) => ({ id: `la-${i}`, name }));
+  const mixedLists = [...adminLists, { id: 'lh-99', name: 'Human Review' }];
+  assert.deepEqual(boardProfile(adminLists), {
+    name: 'standard',
+    roles: { 'Admin Review': 'Human Review' },
+  });
+  assert.deepEqual(boardProfile(mixedLists), {
+    name: 'standard',
+    roles: { 'Admin Review': 'Human Review' },
+  });
+  assert.equal(isUnblockList('Admin Review'), true);
+  assert.equal(isUnblockList('Human Review'), true);
+  assert.equal(
+    isHumanGate({
+      labels: ['needs-admin'],
+      state: { status: 'admin-review', owner_type: 'persona' },
+    }),
+    true,
+  );
+  assert.equal(
+    isHumanGate({
+      labels: ['human-only'],
+      state: { status: 'in-progress', owner_type: 'persona' },
+    }),
+    true,
+  );
+
+  // Mixed board with duplicate cardId across Admin Review and Human Review + escalation target = Admin Review
+  const mixedBoard = {
+    board: { id: 'b-mixed', name: 'Mixed Board', projectId: 'p1' },
+    epic: {
+      id: 'epic-1',
+      name: 'EPIC',
+      list: 'In Progress',
+      state: { card: 'EPIC', status: 'in_progress', human: 'casey' },
+    },
+    lists: mixedLists,
+    cards: [
+      {
+        id: 'C-DUP',
+        name: 'Held on Admin Review',
+        listId: 'la-5',
+        list: 'Admin Review',
+        labels: ['needs-admin'],
+        updatedAt: h(2),
+        state: { card: 'C1', status: 'admin-review', owner: 'engineering', owner_type: 'persona' },
+        lastComment: null,
+      },
+      {
+        id: 'C-DUP',
+        name: 'Duplicate copy on Human Review',
+        listId: 'lh-99',
+        list: 'Human Review',
+        labels: ['needs-human'],
+        updatedAt: h(2),
+        state: { card: 'C1', status: 'human-review', owner: 'engineering', owner_type: 'persona' },
+        lastComment: null,
+      },
+      {
+        id: 'C-ESC',
+        name: 'Third-finding escalation card',
+        listId: 'la-1',
+        list: 'In Progress',
+        labels: [],
+        updatedAt: h(10),
+        state: { card: 'C2', status: 'in-progress', owner: 'engineering', owner_type: 'persona' },
+        lastComment: null,
+      },
+    ],
+  };
+
+  const gw = fakeGateway({
+    boards: { 'b-mixed': mixedBoard },
+    comments: { 'C-DUP': [] },
+  });
+  const url = await gw.start();
+  try {
+    const pool = new MemPool({ project_findings: [] });
+    pool.tables.project_findings.push(
+      {
+        id: 'f-1',
+        slug: 'canary',
+        board_id: 'b-mixed',
+        card_id: 'C-ESC',
+        rule: 'NO_REPORT',
+        run_id: 'old-1',
+        action: 'turn',
+        detail: 'prior 1',
+        created_at: new Date(NOW - 20 * 3600_000),
+        _seq: 1,
+      },
+      {
+        id: 'f-2',
+        slug: 'canary',
+        board_id: 'b-mixed',
+        card_id: 'C-ESC',
+        rule: 'NO_REPORT',
+        run_id: 'old-2',
+        action: 'turn',
+        detail: 'prior 2',
+        created_at: new Date(NOW - 15 * 3600_000),
+        _seq: 2,
+      },
+    );
+    const audit = new FakeAudit();
+    const sweep = new Sweep({
+      pool,
+      audit,
+      tenantJwt: signer,
+      gatewayUrl: url,
+      config: {
+        intervalSeconds: 3600,
+        mode: 'act',
+        tenants: parseSweepTenants('{"canary":{"enabled":true,"mode":"act"}}'),
+        thresholds: TH,
+      },
+      now: () => NOW,
+    });
+    const out = await sweep.runTenant('canary');
+    assert.equal(out.counts.skipped.nonStandard || 0, 0, 'mixed board must not be skipped');
+    assert.equal(out.counts.boards, 1);
+    assert.equal(out.counts.cards, 2, 'duplicate cardId C-DUP is deduplicated');
+    const moves = gw.calls.filter((c) => c.name === 'planka_move_card');
+    assert.equal(moves.length, 1, 'third finding escalates C-ESC into Admin Review');
+    assert.equal(moves[0].args.cardId, 'C-ESC');
+    assert.equal(moves[0].args.listId, 'la-5', 'escalation prefers canonical Admin Review list id');
   } finally {
     gw.stop();
   }

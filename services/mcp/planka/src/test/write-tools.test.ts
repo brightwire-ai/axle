@@ -10,7 +10,14 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { hubRunnerTimeoutSeconds } from '../plan-cards.js';
 import { buildMcpServer, TOOL_NAMES } from '../server.js';
-import { FIXED_LABELS, PLANKA_COLORS, PROJECT_LISTS, WORKFLOW_LISTS } from '../template.js';
+import {
+  FIXED_LABELS,
+  LEGACY_FIXED_LABELS,
+  PLANKA_COLORS,
+  PROJECT_LISTS,
+  resolveMoveTargetList,
+  WORKFLOW_LISTS,
+} from '../template.js';
 import { TenantResolver } from '../tenants.js';
 import { FakePlanka, FIXTURE } from './fake-planka.js';
 
@@ -22,7 +29,7 @@ const CONVENTIONS_PROJECT_LISTS = [
   'QA',
   'Question',
   'Blockers',
-  'Human Review',
+  'Admin Review',
   'Done',
 ];
 const CONVENTIONS_WORKFLOW_LISTS = ['Backlog', 'This Week', 'In Progress', 'Review', 'Published'];
@@ -42,7 +49,7 @@ const CONVENTIONS_LABELS = [
   'risk:R0',
   'risk:R1',
   'risk:R2',
-  'needs-human',
+  'needs-admin',
   'over-estimate',
   'stalled',
   'residual',
@@ -751,4 +758,48 @@ test('planka_create_board_from_template: MCP_PLANKA_DEFAULT_BOARD_EDITORS overri
   );
   const json = JSON.parse(r.content[0].text.slice(r.content[0].text.indexOf('{')));
   assert.deepEqual(json.membersSkipped, []);
+});
+
+test('resolveMoveTargetList and planka_move_card fall back on single-review-list boards and refuse ambiguous mixed boards', async () => {
+  assert.equal(LEGACY_FIXED_LABELS['needs-human'], 'pumpkin-orange');
+  assert.equal(FIXED_LABELS['needs-admin'], 'pumpkin-orange');
+
+  const legacyOnly = [
+    { id: 'l1', name: 'Backlog' },
+    { id: 'l-hr', name: 'Human Review' },
+  ];
+  assert.deepEqual(resolveMoveTargetList(legacyOnly, 'Admin Review'), {
+    list: { id: 'l-hr', name: 'Human Review' },
+  });
+
+  const canonicalOnly = [
+    { id: 'l1', name: 'Backlog' },
+    { id: 'l-ar', name: 'Admin Review' },
+  ];
+  assert.deepEqual(resolveMoveTargetList(canonicalOnly, 'Human Review'), {
+    list: { id: 'l-ar', name: 'Admin Review' },
+  });
+
+  const mixed = [
+    { id: 'l-hr', name: 'Human Review' },
+    { id: 'l-ar', name: 'Admin Review' },
+  ];
+  assert.deepEqual(resolveMoveTargetList(mixed, 'Admin Review'), {
+    list: { id: 'l-ar', name: 'Admin Review' },
+  });
+  assert.deepEqual(resolveMoveTargetList(mixed, 'Human Review'), {
+    list: { id: 'l-hr', name: 'Human Review' },
+  });
+  const duplicateLegacy = [
+    { id: 'l-hr-1', name: 'Human Review' },
+    { id: 'l-hr-2', name: 'human review' },
+  ];
+  const amb = resolveMoveTargetList(duplicateLegacy, 'Admin Review');
+  assert.equal('error' in amb && amb.error, 'ambiguous');
+
+  // Legacy needs-human label still resolves its template colour through planka_add_label
+  const addLegacy = await call('planka_add_label', { cardId: 'c3', label: 'needs-human' });
+  assert.equal(addLegacy.isError, false, addLegacy.text);
+  const addCanonical = await call('planka_add_label', { cardId: 'c3', label: 'needs-admin' });
+  assert.equal(addCanonical.isError, false, addCanonical.text);
 });

@@ -152,7 +152,7 @@ test('the contract names every mcp-planka tool and nothing else', () => {
   );
   assert.deepEqual(
     HUB_PLANKA_TOOLS.filter((tool) => tool.edgeOnly).map((tool) => tool.name),
-    ['planka_card_event_visibility', 'planka_list_human_review'],
+    ['planka_card_event_visibility', 'planka_list_admin_review', 'planka_list_human_review'],
   );
 });
 
@@ -1381,6 +1381,91 @@ test('humanReviewRows keeps Human Review cards with idle days and short state fi
     rows[1].hold,
     'return',
     'a Human Review card with no STATE block is not waiting on Casey',
+  );
+  assert.equal(rows[0].reviewTarget, 'admin');
+  assert.equal(rows[1].reviewTarget, 'return');
+});
+
+test('humanReviewRows and planka_list_admin_review scan Admin Review + Human Review, dedupe by cardId, and expose list metadata', async () => {
+  const mixedSummary = {
+    epic: { state: { card: 'EPIC', status: 'in_progress' } },
+    lists: [
+      { id: 'l-backlog', name: 'Backlog' },
+      { id: 'l-admin', name: 'Admin Review' },
+      { id: 'l-human', name: 'Human Review' },
+    ],
+    cards: [
+      {
+        id: '10',
+        name: 'Routine admin review',
+        listId: 'l-admin',
+        list: 'Admin Review',
+        labels: ['needs-admin'],
+        updatedAt: daysAgo(4),
+        state: { card: 'C10', status: 'admin-review', owner_type: 'persona' },
+      },
+      {
+        id: '10',
+        name: 'Duplicate copy on legacy list',
+        listId: 'l-human',
+        list: 'Human Review',
+        labels: ['needs-human'],
+        updatedAt: daysAgo(4),
+        state: { card: 'C10', status: 'human-review', owner_type: 'persona' },
+      },
+      {
+        id: '11',
+        name: 'Protected human-only gate',
+        listId: 'l-human',
+        list: 'Human Review',
+        labels: ['human-only'],
+        updatedAt: daysAgo(7),
+        state: { card: 'C11', status: 'human-review', owner_type: 'human' },
+      },
+    ],
+  };
+  const rows = humanReviewRows(
+    mixedSummary,
+    { id: '101', name: 'Platform', projectName: 'Axle platform' },
+    NOW,
+  );
+  assert.equal(rows.length, 2, 'duplicate cardId across Admin Review and Human Review is deduped');
+  assert.deepEqual(
+    rows.map((r) => ({
+      cardId: r.cardId,
+      listId: r.listId,
+      list: r.list,
+      listKind: r.listKind,
+      hold: r.hold,
+      reviewTarget: r.reviewTarget,
+    })),
+    [
+      {
+        cardId: '10',
+        listId: 'l-admin',
+        list: 'Admin Review',
+        listKind: 'admin',
+        hold: 'human',
+        reviewTarget: 'admin',
+      },
+      {
+        cardId: '11',
+        listId: 'l-human',
+        list: 'Human Review',
+        listKind: 'legacy',
+        hold: 'human',
+        reviewTarget: 'human',
+      },
+    ],
+  );
+
+  const { hub } = sweepSetup({ summaries: { 101: mixedSummary, 202: { lists: [], cards: [] } } });
+  const canonical = await hub.call(admin, { name: 'planka_list_admin_review', arguments: {} });
+  const legacy = await hub.call(admin, { name: 'planka_list_human_review', arguments: {} });
+  assert.deepEqual(canonical, legacy);
+  assert.deepEqual(
+    canonical.cards.map((r) => r.cardId),
+    ['11', '10'],
   );
 });
 

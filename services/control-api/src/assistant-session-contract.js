@@ -6,6 +6,7 @@ import { createPublicKey, verify as cryptoVerify } from 'node:crypto';
 import { HUB_CHAT_TOOLS } from './hub-chat-contract.js';
 import { HUB_MATTERMOST_TOOLS } from './hub-mattermost-contract.js';
 import { HUB_PLANKA_TOOLS } from './hub-planka-contract.js';
+import { reviewListKind } from './review-list-compat.js';
 import { ASSISTANT_POLLER_SCOPES, ASSISTANT_RESTRICTED_SCOPES } from './scopes.js';
 
 export const ASSISTANT_SESSION_ISSUER = 'axle-control-api';
@@ -298,7 +299,7 @@ export function assistantScopesForTier(tier) {
 
 /**
  * Section 6.2 card move rules for the restricted assistant tier:
- * - any list -> Human Review
+ * - any list -> Admin Review (or legacy Human Review)
  * - Blockers -> To Do
  * Nothing else.
  */
@@ -307,7 +308,7 @@ export function isAllowedAssistantCardMove(sourceListName, destListName) {
     .trim()
     .toLowerCase();
   if (!dest) return false;
-  if (dest === 'human review') return true;
+  if (reviewListKind(destListName) !== null) return true;
   const src = String(sourceListName || '')
     .trim()
     .toLowerCase();

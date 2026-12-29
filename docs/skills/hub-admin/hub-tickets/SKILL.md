@@ -100,12 +100,12 @@ If the ticket is already in **Needs Admin** (`needs-human`) and the same decisio
 1. Read the ticket (`requests_get` and `requests_preview`).
 2. Write a concise first-response comment when work is multi-step, or go straight to fixing and verifying when it can finish in one turn.
 3. Do what the Classify table gives the hub agents. Verify mechanically with `POST /api/tenants/:slug/verify-turns` and/or `payload.verify` (`payload.blocker.verify`) before marking a ticket `applied` or `completed_elsewhere`.
-4. When a hard human gate blocks autonomous action, call `requests_needs_human` in the same turn (or post the `Decision needed:` comment, which parks `needs-human` and posts one redacted alert to the hub approvals channel under AX3 `humanEscalation: true`). Do not approve or reject `support` to move the ticket.
+4. When a hard human gate blocks autonomous action, call `requests_needs_admin` (or legacy alias `requests_needs_human`) in the same turn (or post the `Decision needed:` comment, which parks `needs-human` and posts one redacted alert to the hub approvals channel under AX3 `humanEscalation: true`). Do not approve or reject `support` to move the ticket.
 5. A wake handles the one request it names. The weekday project-sweep is the safety net that catches anything missed.
 
 ## Hub admin / assistant: pick up parked gates
 
-Pick up `needs-human` tickets during review sessions and morning sweeps:
+Pick up `needs-admin` (wire status `needs-human`) tickets during review sessions and morning sweeps:
 
 1. `requests_get` for the comments, then `requests_preview` for the revision, kind, `policyClassification`, and `delegation.inside`.
 2. Decide or act according to the gate:

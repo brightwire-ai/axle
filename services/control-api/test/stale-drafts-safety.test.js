@@ -284,6 +284,8 @@ test('config: unset STALE_DRAFT_REPOS never falls back to DIGEST_REPOS, RUNNER_A
 
 test('config & holds: default exemptLabels includes human-review and custom overrides preserve mandatory holds', () => {
   const dflt = loadConfig(BASE_ENV).staleDrafts;
+  assert.ok(dflt.exemptLabels.includes('admin-review'));
+  assert.ok(dflt.exemptLabels.includes('needs-admin'));
   assert.ok(dflt.exemptLabels.includes('human-review'));
   assert.ok(dflt.exemptLabels.includes('needs-human'));
   assert.ok(dflt.exemptLabels.includes('do-not-close'));
@@ -299,7 +301,10 @@ test('config & holds: default exemptLabels includes human-review and custom over
     assert.ok(emptied.exemptLabels.includes(hold), `empty override cannot drop ${hold}`);
   }
 
+  assert.equal(isExempt(makePr({ labels: ['Admin-Review'] }), ['custom-only']), true);
+  assert.equal(isExempt(makePr({ labels: ['Needs-Admin'] }), ['custom-only']), true);
   assert.equal(isExempt(makePr({ labels: ['Human-Review'] }), ['custom-only']), true);
+  assert.equal(isExempt(makePr({ labels: ['Needs-Human'] }), ['custom-only']), true);
 });
 
 test('boundaries: exact 7-day warn and 14-day close thresholds', () => {

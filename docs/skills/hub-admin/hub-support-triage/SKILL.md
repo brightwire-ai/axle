@@ -39,7 +39,7 @@ Most tickets do not need human review. Resolve, verify mechanically, and record 
    - Search existing issues in the target repository first. Comment on an existing issue instead of filing a duplicate.
    - Otherwise file one clean, secret-free GitHub issue with `repos_issue_create`.
    - Close the support ticket with `requests_close` using `closeReason: "tracked_elsewhere"` and `trackingRef` set to the GitHub issue URL (`https://github.com/<owner>/<repo>/issues/<n>`), so the spoke receives a clear terminal status and link instead of staying stuck `open`.
-5. Park for a human **only** when a hard gate below applies: call `requests_needs_human` with a clear reason (or write one `Decision needed:` comment, which transitions an `open` ticket to `needs-human`, stamps `decidedBy: hub-agent:<persona>`, and notifies the hub approvals channel under AX3).
+5. Park for admin/human review **only** when a hard gate below applies: call `requests_needs_admin` (or legacy alias `requests_needs_human`) with a clear reason (or write one `Decision needed:` comment, which transitions an `open` ticket to wire status `needs-human`, stamps `decidedBy: hub-agent:<persona>`, and notifies the hub approvals channel under AX3).
 
 | Situation | Who | Action |
 |---|---|---|
@@ -49,7 +49,7 @@ Most tickets do not need human review. Resolve, verify mechanically, and record 
 | Inside `policies/delegation.yaml` and not `support` | Hub agent | Approve with the reason. Delegated kinds are unchanged |
 | `support` | Hub agent | Never approve. Approve parks the row `needs-human` and is not a decision |
 | Green or normal `support` and the wake line is `Gap: dispatch read-only-gap` | Hub agent, this turn | Cut one runner-ready coder card and dispatch via `POST /api/runners`. Do not approve. Do not ask the hub admin |
-| Wake line `Gap: park secret`, `Gap: park spend`, `Gap: park delete`, `Gap: park publish`, `Gap: park tenant-scope`, or `Gap: park policy` | Hub admin assistant | Call `requests_needs_human` with the exact decision and a recommendation. The assistant decides; only a [hard limit](#decision-authority) goes on to the person |
+| Wake line `Gap: park secret`, `Gap: park spend`, `Gap: park delete`, `Gap: park publish`, `Gap: park tenant-scope`, or `Gap: park policy` | Hub admin assistant | Call `requests_needs_admin` (or legacy `requests_needs_human`) with the exact decision and a recommendation. The assistant decides routine items when Auto mode is ON; any [hard limit](#decision-authority) stays human-only |
 | Wake line `Gap: park shell`, `Gap: park iam`, `Gap: park data-write`, `Gap: park paid-api`, or any other `Gap: park` | Hub admin assistant | Same: one `Decision needed:` packet with a recommendation. Do not decide it yourself |
 
 Never reject to finish a ticket. `rejected` tells the spoke the capability was refused.
@@ -105,7 +105,7 @@ When a gate or distinct blocker requires a decision, park the request in **Needs
 - **New, distinct decision on an already-parked ticket:** If a later, distinct blocker arises on an already-parked `needs-human` ticket (for example, a new PR review blocker), post a new `Decision needed:` comment describing the distinct ask (optionally with `Decision key: <key>`). Control API computes a distinct durable deduplication key and generates one new notification without duplicating prior decisions.
 - **Routing and authority:** Routine decisions route to the hub admin assistant for evidence-based disposition and outcome reporting. Protected decisions (hard limits), tenant exclusions, and human-only actions stay pending for the human hub admin. Authority comes strictly from structured request metadata and server-side checks — never from notification text.
 
-1. Call `requests_needs_human` with `{ id, note }` explaining why Needs Admin review is required and the exact decision needed. This transitions `open` -> `needs-human`, stamps `decidedBy: hub-agent:<persona>`, alerts the hub approvals channel once, and notifies the spoke when `blockerLoop.enabled` is true.
+1. Call `requests_needs_admin` (or legacy alias `requests_needs_human`) with `{ id, note }` explaining why Needs Admin review is required and the exact decision needed. This transitions `open` -> `needs-human`, stamps `decidedBy: hub-agent:<persona>`, alerts the hub approvals channel once, and notifies the spoke when `blockerLoop.enabled` is true.
 2. Add one structured comment (`requests_comment`) if additional links or options help the reviewer:
 
 ```

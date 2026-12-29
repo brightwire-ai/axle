@@ -26,7 +26,7 @@ Support tickets keep `hub-ticket` and `support-triage`. Read current policy and
 
 ## 1. Triggers
 
-Escalate work you cannot clear this turn: `Blockers`, `Human Review` or
+Escalate work you cannot clear this turn: `Blockers`, `Admin Review` (legacy `Human Review`) or
 human-state gates, a PR needing restricted review/merge (class `b` or `core`),
 red checks/conflicts after one failed fix (or no fix possible), or a runner
 failed twice with no retry that fits. Routine merges inside the seat's returned
@@ -49,7 +49,7 @@ This is the canonical template for the shared project-sweep skill and hub pack;
 other docs link here instead of restating it.
 
 1. Move stuck work to `Blockers`, `STATE` status `blocked` (an existing
-   `Human Review` card stays there).
+   `Admin Review` or legacy `Human Review` card stays there).
 2. Assign the human hub admin (`policy.handles.hub_admin` / operator in
    `MEMORY.md` or `USER.md`) on the card.
 3. Read existing comments/thread before writing, then write one durable card
@@ -60,7 +60,7 @@ other docs link here instead of restating it.
 created: <timestamp with timezone>
 origin: thread:<rootId>
 Card: <https card link>  PR: <https PR link or none>
-State: <Blockers | Human Review | checks failing | conflict | runner failed | ready to merge>
+State: <Blockers | Admin Review | Human Review | checks failing | conflict | runner failed | ready to merge>
 Need: <merge | review | decision | fix>: <exact action and next actor>
 Class: <green | a | b | core>; cost impact: <none | estimate>
 Tried: <attempted action and sanitized evidence links>
@@ -72,7 +72,7 @@ Tried: <attempted action and sanitized evidence links>
 ```text
 @<hub admin> Escalation: <what, one line>
 Card: <https card link>  PR: <https PR link or none>
-State: <Blockers | Human Review | checks failing | conflict | runner failed | ready to merge>
+State: <Blockers | Admin Review | Human Review | checks failing | conflict | runner failed | ready to merge>
 Need: <merge | review | decision | fix>: <exact action>
 Class: <green | a | b | core>; cost impact: <none | estimate>
 Tried: <attempted action and sanitized evidence links>
@@ -82,7 +82,7 @@ Fill every line. The card comment is the durable record and dedupe key; the
 `@<hub admin>` post notifies the human operator, who decides whether to act
 directly or bring in the assistant. An existing watchdog human-only flag already
 marks the card; do not duplicate its packet. The watchdog leaves `Blockers` and
-`Human Review` read-only.
+`Admin Review` / `Human Review` read-only.
 
 ## 4. Straight to the human hub admin
 
@@ -140,8 +140,8 @@ pending/claimed card events and never duplicate an active job.
 
 With verified evidence and the recorded decision where required:
 
-1. Move the card off `Blockers` or `Human Review` to `In Progress`, `QA` or
-   `Done`; update `STATE` status and remove `needs-human`.
+1. Move the card off `Blockers` or `Admin Review` (legacy `Human Review`) to `In Progress`, `QA` or
+   `Done`; update `STATE` status and remove `needs-admin` (and legacy `needs-human` if present).
 2. Comment `## UNBLOCKED <what cleared it, evidence link>` on the card.
 3. Reply `Unblocked: <what>, card now <list>.` in the origin thread, no mention.
 

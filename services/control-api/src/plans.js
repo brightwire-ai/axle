@@ -3,6 +3,12 @@
 // (docs/prd/hub-admin-assistant-kit-prd.md sections 7.1-7.5, 7.7, 9.7-9.9, A4-A7, A11, A12).
 
 import { randomUUID } from 'node:crypto';
+import {
+  buildApprovalAuditData,
+  enqueueApprovalResumed,
+  HTTP_APPROVAL_SURFACES,
+} from './approval-events.js';
+import { assertApproverAllowed, classifyActionTier } from './approval-tiers.js';
 import { isRestrictedAssistantPrincipal } from './assistant-session-contract.js';
 import { actorOf } from './auth.js';
 import { createCloudPowerExecutors } from './cloud/power-runner.js';
@@ -21,6 +27,7 @@ import {
   formatPlanCardComment,
   formatPlanPost,
   hashEnvelope,
+  isAutoRunDisallowed,
   isMutableReleaseRef,
   KIT_ACTIONS,
   MAX_PLAN_TTL_SECONDS,
@@ -1821,6 +1828,9 @@ export class PlansService {
     resolvePolicy,
     chatIdentities = null,
     assistantSessions = null,
+    confirmations = null,
+    assistantAccounts = [],
+    autoDrain = false,
     audit = null,
     independentAuditSink = null,
     power = null,
@@ -1841,6 +1851,9 @@ export class PlansService {
     this.resolvePolicy = resolvePolicy;
     this.chatIdentities = chatIdentities;
     this.assistantSessions = assistantSessions;
+    this.confirmations = confirmations;
+    this.assistantAccounts = Array.isArray(assistantAccounts) ? assistantAccounts : [];
+    this.autoDrain = Boolean(autoDrain);
     this.audit = audit;
     this.power = power;
     this.independentAuditSink = independentAuditSink;
@@ -2028,7 +2041,7 @@ export class PlansService {
       if (!threadRef && boundThread) threadRef = boundThread;
       if (!cardId && boundCard) cardId = boundCard;
       if (this.assistantSessions?.consumeWrite && principal.jti) {
-        await this.assistantSessions.consumeWrite(principal.jti);
+        await this.assistantSessions.consumeWrite(principal, 'plan_record');
       }
     }
     if (!threadRef && !cardId) {
@@ -2172,10 +2185,10 @@ export class PlansService {
       data: recordedData,
     });
 
-    // PRD 7.7 & A7: policy-backed auto-run (strictly low risk, natural idempotency, not protected).
+    // PRD 7.7 & A7: policy-backed auto-run (strictly T0/T1 low risk, natural idempotency, not protected).
     const eligibleAutoRun =
       policy.autoRun.includes(actionId) &&
-      !neverAutoRun(actionId) &&
+      !isAutoRunDisallowed(actionId) &&
       actionDef.risk === 'low' &&
       actionDef.idempotency === 'natural' &&
       actionDef.protected_effect !== true;
@@ -2261,7 +2274,7 @@ export class PlansService {
         );
       }
       if (this.assistantSessions?.consumeWrite && principal.jti) {
-        await this.assistantSessions.consumeWrite(principal.jti);
+        await this.assistantSessions.consumeWrite(principal, 'plan_close');
       }
       const closeData = buildPlanAuditData(plan, {
         outcome: 'closed',
@@ -2520,6 +2533,31 @@ export class PlansService {
 
     // --- Approval checks (all must hold before single transactional transition) ---
     if (plan.state !== 'open') {
+      const cls = classifyActionTier({ actionId: plan.actionId });
+      await this._durableAudit({
+        event: 'approval.duplicate_refused',
+        actor: `human:${approverSubject}`,
+        subject: plan.id,
+        data: buildApprovalAuditData({
+          idempotencyKey: approvalMessageRef,
+          riskTier: cls.tier,
+          surface: provider,
+          timestamp: this.now(),
+          approver: { kind: 'human', subject: approverSubject, mfaVerified: true },
+          scope: {
+            deploymentId: this.hub,
+            slug: this.hub,
+            targetKind: 'plan',
+            targetId: plan.id,
+            actionId: plan.actionId,
+            payloadHash: plan.planHash,
+            resource: `plan:${plan.id}`,
+          },
+          policySha: plan.envelope?.policy?.resolvedSha || '',
+          outcome: 'refused',
+          reason: `invalid_state:${plan.state}`,
+        }),
+      });
       return refuse(`invalid_state:${plan.state}`);
     }
 
@@ -2533,13 +2571,47 @@ export class PlansService {
     // 4. Freshness / TTL (A5).
     const nowMs = this.now();
     if (parseMs(plan.expiresAt) <= nowMs) {
+      const cls = classifyActionTier({ actionId: plan.actionId });
+      const expiredData = buildApprovalAuditData({
+        idempotencyKey: approvalMessageRef,
+        riskTier: cls.tier,
+        surface: provider,
+        timestamp: nowMs,
+        approver: { kind: 'human', subject: approverSubject, mfaVerified: true },
+        scope: {
+          deploymentId: this.hub,
+          slug: this.hub,
+          targetKind: 'plan',
+          targetId: plan.id,
+          actionId: plan.actionId,
+          payloadHash: plan.planHash,
+          resource: `plan:${plan.id}`,
+        },
+        policySha: plan.envelope?.policy?.resolvedSha || '',
+        outcome: 'refused',
+        reason: 'approval_expired',
+      });
       await this.store.closePlan({
         planId: plan.id,
         allowedStates: ['open'],
         targetState: 'expired',
         reason: 'expired before approval',
         actor: 'control-api',
+        outboxEvents: [
+          this._makeAuditOutboxEvent({
+            event: 'approval.expired_refused',
+            actor: `human:${approverSubject}`,
+            subject: plan.id,
+            data: expiredData,
+          }),
+        ],
         now: nowMs,
+      });
+      await this._durableAudit({
+        event: 'approval.expired_refused',
+        actor: `human:${approverSubject}`,
+        subject: plan.id,
+        data: expiredData,
       });
       return refuse('plan_expired');
     }
@@ -2633,9 +2705,650 @@ export class PlansService {
       return { handled: true, ok: false, reason: 'persistence_failed', detail: err.message };
     }
     if (!approved.ok) {
+      const cls = classifyActionTier({ actionId: plan.actionId });
+      await this._durableAudit({
+        event: 'approval.duplicate_refused',
+        actor: `human:${approverSubject}`,
+        subject: plan.id,
+        data: buildApprovalAuditData({
+          idempotencyKey: approvalMessageRef,
+          riskTier: cls.tier,
+          surface: provider,
+          timestamp: nowMs,
+          approver: { kind: 'human', subject: approverSubject, mfaVerified: true },
+          scope: {
+            deploymentId: this.hub,
+            slug: this.hub,
+            targetKind: 'plan',
+            targetId: plan.id,
+            actionId: plan.actionId,
+            payloadHash: plan.planHash,
+            resource: `plan:${plan.id}`,
+          },
+          policySha: plan.envelope?.policy?.resolvedSha || '',
+          outcome: 'refused',
+          reason: approved.reason,
+        }),
+      });
       return refuse(approved.reason);
     }
+    if (this.autoDrain) {
+      setImmediate(() => {
+        this.drainOutbox().catch((err) => {
+          log.warn('immediate plan outbox drain failed', { planId: plan.id, error: err.message });
+        });
+      });
+    }
     return { handled: true, ok: true, verb: 'approve', plan: approved.plan };
+  }
+
+  /**
+   * Verified human hub-admin OIDC session approval (`POST /api/hub/plans/:id/approve` and
+   * `POST /api/hub/approvals/plan:<id>/approve`, #70).
+   */
+  async approveByHumanSession(
+    principal,
+    {
+      planId,
+      planHash = '',
+      surface = 'pulse-chat',
+      idempotencyKey = '',
+      note = '',
+      confirmationId = '',
+    } = {},
+  ) {
+    const cleanSurface = String(surface || 'pulse-chat')
+      .trim()
+      .toLowerCase();
+    if (!HTTP_APPROVAL_SURFACES.includes(cleanSurface)) {
+      throw new HttpError(400, `surface must be one of ${HTTP_APPROVAL_SURFACES.join(', ')}`);
+    }
+    const cleanIdempotency = String(idempotencyKey || '')
+      .trim()
+      .slice(0, 120);
+    const approvalMessageRef = cleanIdempotency
+      ? `${cleanSurface}:${cleanIdempotency}`
+      : `${cleanSurface}:session:${randomUUID()}`;
+    const decisionId = randomUUID();
+    const nowMs = this.now();
+
+    const plan = await this.store.getPlan(planId);
+    const cls = plan ? classifyActionTier({ actionId: plan.actionId }) : classifyActionTier({});
+    const approverMeta =
+      principal?.kind === 'human'
+        ? {
+            kind: 'human',
+            subject: principal.subject || principal.email || null,
+            email: principal.email ? String(principal.email).toLowerCase() : null,
+            client: principal.authorizedParty || principal.client || null,
+            mfaVerified: principal.mfa !== false && principal.mfaVerified !== false,
+            authTime: principal.authTime || principal.auth_time || null,
+          }
+        : {
+            kind: 'none',
+            subject: principal?.subject || principal?.jti || principal?.clientId || null,
+            email: principal?.email || null,
+            client: principal?.clientId || principal?.kind || null,
+            mfaVerified: false,
+            authTime: null,
+          };
+    const scopeMeta = {
+      deploymentId: this.hub,
+      slug: this.hub,
+      targetKind: 'plan',
+      targetId: String(planId || ''),
+      actionId: plan?.actionId || '',
+      payloadHash: plan?.planHash || String(planHash || ''),
+      resource: `plan:${String(planId || '')}`,
+    };
+
+    const auditDenied = async (reason) => {
+      await this._durableAudit({
+        event: 'approval.denied',
+        actor: principal ? actorOf(principal) : 'anonymous',
+        subject: String(planId || 'plan'),
+        data: buildApprovalAuditData({
+          decisionId,
+          idempotencyKey: approvalMessageRef,
+          riskTier: cls.tier,
+          surface: cleanSurface,
+          timestamp: nowMs,
+          approver: approverMeta,
+          scope: scopeMeta,
+          policySha: plan?.envelope?.policy?.resolvedSha || '',
+          outcome: 'refused',
+          reason,
+        }),
+      });
+    };
+
+    // 1. Verify human hub-admin OIDC session & tier eligibility
+    const auth = assertApproverAllowed({
+      tier: cls.tier,
+      principal,
+      assistantAccounts: this.assistantAccounts,
+      surface: cleanSurface,
+    });
+    if (!auth.ok) {
+      await auditDenied(auth.code);
+      throw new HttpError(auth.status, auth.reason, { code: auth.code });
+    }
+    if (!plan) throw new HttpError(404, 'plan not found');
+
+    // 2. Live Keycloak hub-admins verification when directory is configured
+    if (this.chatIdentities?.directory?.isHubAdminSubject && principal.subject) {
+      const live = await this.chatIdentities.directory.isHubAdminSubject(principal.subject);
+      if (!live?.ok) {
+        await auditDenied(live?.reason || 'not_hub_admin');
+        throw new HttpError(403, 'live hub-admin directory check refused approval', {
+          code: 'not_hub_admin',
+        });
+      }
+    }
+
+    // 3. Exact planHash + RFC 8785 integrity verification
+    if (
+      !planHash ||
+      planHash !== plan.planHash ||
+      !verifyEnvelopeHash(plan.envelope, plan.planHash)
+    ) {
+      await auditDenied('payload_hash_mismatch');
+      throw new HttpError(409, 'planHash mismatch or envelope integrity check failed', {
+        code: 'payload_hash_mismatch',
+      });
+    }
+
+    // 4. Refuse protected/attended actions
+    const actionDef = this.actions?.[plan.actionId];
+    if (
+      !actionDef ||
+      actionDef.protected_effect === true ||
+      actionDef.executor === 'attended' ||
+      cls.attendedOnly
+    ) {
+      await auditDenied('attended_only');
+      throw new HttpError(
+        403,
+        `action ${plan.actionId} requires an attended operator terminal (axle-kit run --attended ${plan.id})`,
+        { code: 'attended_only' },
+      );
+    }
+
+    // 5. Expiry check (before idempotency/state transition -> 410 approval_expired + durable audit)
+    if (plan.state === 'expired' || parseMs(plan.expiresAt) <= nowMs) {
+      const expiredData = buildApprovalAuditData({
+        decisionId,
+        idempotencyKey: approvalMessageRef,
+        riskTier: cls.tier,
+        surface: cleanSurface,
+        timestamp: nowMs,
+        approver: approverMeta,
+        scope: scopeMeta,
+        policySha: plan.envelope?.policy?.resolvedSha || '',
+        outcome: 'refused',
+        reason: 'approval_expired',
+      });
+      if (plan.state === 'open') {
+        await this.store.closePlan({
+          planId: plan.id,
+          allowedStates: ['open'],
+          targetState: 'expired',
+          reason: 'expired before approval',
+          actor: 'control-api',
+          outboxEvents: [
+            this._makeAuditOutboxEvent({
+              event: 'approval.expired_refused',
+              actor: auth.actor,
+              subject: plan.id,
+              data: expiredData,
+            }),
+          ],
+          now: nowMs,
+        });
+      }
+      await this._durableAudit({
+        event: 'approval.expired_refused',
+        actor: auth.actor,
+        subject: plan.id,
+        data: expiredData,
+      });
+      throw new HttpError(410, 'plan approval window has expired', {
+        code: 'approval_expired',
+        expiredAt: plan.expiresAt,
+      });
+    }
+
+    // 6. Duplicate / already-decided refusal + durable audit
+    if (plan.state !== 'open') {
+      const code =
+        plan.state === 'approved' || plan.state === 'running' || plan.state === 'done'
+          ? 'duplicate_approval'
+          : 'already_decided';
+      const dupData = buildApprovalAuditData({
+        decisionId,
+        idempotencyKey: approvalMessageRef,
+        riskTier: cls.tier,
+        surface: cleanSurface,
+        timestamp: nowMs,
+        approver: approverMeta,
+        scope: scopeMeta,
+        policySha: plan.envelope?.policy?.resolvedSha || '',
+        outcome: 'refused',
+        reason: `invalid_state:${plan.state}`,
+      });
+      await this._durableAudit({
+        event: 'approval.duplicate_refused',
+        actor: auth.actor,
+        subject: plan.id,
+        data: dupData,
+      });
+      throw new HttpError(409, `plan is already ${plan.state}`, {
+        code,
+        currentState: plan.state,
+      });
+    }
+
+    // 7. Confirmation requirement for T3_VERIFIED (or whenever confirmationId is supplied)
+    if (this.confirmations && (cls.requiresConfirmationStep || confirmationId)) {
+      if (!confirmationId) {
+        const created = this.confirmations.create({
+          subject: principal.subject,
+          action: 'plan.approve',
+          payloadHash: plan.planHash,
+          resource: `plan:${plan.id}`,
+        });
+        await auditDenied('confirmation_required');
+        throw new HttpError(403, 'fresh confirmation is required for T3_VERIFIED plan approval', {
+          code: 'confirmation_required',
+          confirmationId: created.id,
+          confirmationUrl: created.confirmationUrl,
+        });
+      }
+      try {
+        this.confirmations.consume({
+          id: confirmationId,
+          subject: principal.subject,
+          action: 'plan.approve',
+          payloadHash: plan.planHash,
+          resource: `plan:${plan.id}`,
+        });
+      } catch (err) {
+        const isExpired = /expired/i.test(String(err?.message || ''));
+        if (isExpired) {
+          await this._durableAudit({
+            event: 'approval.expired_refused',
+            actor: auth.actor,
+            subject: plan.id,
+            data: buildApprovalAuditData({
+              decisionId,
+              idempotencyKey: approvalMessageRef,
+              riskTier: cls.tier,
+              surface: cleanSurface,
+              timestamp: nowMs,
+              approver: approverMeta,
+              scope: scopeMeta,
+              policySha: plan.envelope?.policy?.resolvedSha || '',
+              outcome: 'refused',
+              reason: 'confirmation_expired',
+            }),
+          });
+          throw new HttpError(410, 'approval confirmation expired', { code: 'approval_expired' });
+        }
+        await auditDenied('confirmation_invalid');
+        throw new HttpError(err.status || 403, err.message, { code: 'confirmation_invalid' });
+      }
+    }
+
+    // 8. Re-check current resolved policy & security floor version
+    let policy;
+    try {
+      policy = await this._loadValidPolicy();
+    } catch (err) {
+      await auditDenied('policy_invalid');
+      throw new HttpError(403, `policy invalid: ${err.message}`, { code: 'policy_invalid' });
+    }
+    if (!policy.allowedActions.includes(plan.actionId)) {
+      await auditDenied('policy_disallowed_action');
+      throw new HttpError(403, `action ${plan.actionId} is disallowed by current policy`, {
+        code: 'policy_disallowed_action',
+      });
+    }
+    if (policy.securityFloorVersion !== plan.envelope?.policy?.securityFloorVersion) {
+      await auditDenied('security_floor_changed');
+      throw new HttpError(409, 'security floor version changed since plan was recorded', {
+        code: 'security_floor_changed',
+      });
+    }
+
+    // 9. Single atomic CAS transaction: open -> approved + UNIQUE(approval_message_ref)
+    const authorizer = auth.actor;
+    const decidedAt = iso(nowMs);
+    const unifiedAuditData = buildApprovalAuditData({
+      decisionId,
+      idempotencyKey: approvalMessageRef,
+      riskTier: cls.tier,
+      surface: cleanSurface,
+      timestamp: decidedAt,
+      approver: approverMeta,
+      scope: scopeMeta,
+      policySha: policy.resolvedSha,
+      outcome: 'approved',
+      reason: 'verified_human_session',
+      extra: {
+        planId: plan.id,
+        planHash: plan.planHash,
+        n: plan.n,
+        actionId: plan.actionId,
+        note: String(note || '').slice(0, 500),
+      },
+    });
+    const approvedData = buildPlanAuditData(plan, {
+      outcome: 'approved',
+      approver: auth.subject,
+      authorizer,
+      kitVersion: this.kitVersion,
+      extra: {
+        approvalMessageRef,
+        approverSubject: auth.subject,
+        surface: cleanSurface,
+        riskTier: cls.tier,
+        decisionId,
+      },
+    });
+
+    const approved = await this.store.approvePlan({
+      planId: plan.id,
+      approvalMessageRef,
+      approverSubject: auth.subject,
+      authorizer,
+      outboxEvents: [
+        { kind: 'execute', payload: { planId: plan.id, actionId: plan.actionId, decisionId } },
+        this._makeAuditOutboxEvent({
+          event: 'plan.approved',
+          actor: authorizer,
+          subject: plan.id,
+          data: approvedData,
+        }),
+        this._makeAuditOutboxEvent({
+          event: 'approval.approved',
+          actor: authorizer,
+          subject: plan.id,
+          data: unifiedAuditData,
+        }),
+        {
+          kind: 'approval_resumed',
+          payload: {
+            decisionId,
+            planId: plan.id,
+            actionId: plan.actionId,
+            riskTier: cls.tier,
+            surface: cleanSurface,
+          },
+        },
+      ],
+      beforeCommit: async () => {
+        await this._durableAudit({
+          event: 'plan.approved',
+          actor: authorizer,
+          subject: plan.id,
+          data: approvedData,
+        });
+        await this._durableAudit({
+          event: 'approval.approved',
+          actor: authorizer,
+          subject: plan.id,
+          data: unifiedAuditData,
+        });
+      },
+      now: nowMs,
+    });
+
+    if (!approved.ok) {
+      const dupData = buildApprovalAuditData({
+        decisionId,
+        idempotencyKey: approvalMessageRef,
+        riskTier: cls.tier,
+        surface: cleanSurface,
+        timestamp: nowMs,
+        approver: approverMeta,
+        scope: scopeMeta,
+        policySha: policy.resolvedSha,
+        outcome: 'refused',
+        reason: approved.reason,
+      });
+      await this._durableAudit({
+        event: 'approval.duplicate_refused',
+        actor: authorizer,
+        subject: plan.id,
+        data: dupData,
+      });
+      throw new HttpError(409, `duplicate or conflicting approval (${approved.reason})`, {
+        code: 'duplicate_approval',
+        reason: approved.reason,
+      });
+    }
+
+    // 10. Enqueue immediate approval.resumed work row and schedule immediate outbox execution
+    const resumed = await enqueueApprovalResumed(this.mentionQueue, {
+      decisionId,
+      targetKind: 'plan',
+      targetId: plan.id,
+      planId: plan.id,
+      cardId: plan.cardId,
+      threadRef: plan.threadRef,
+      actionId: plan.actionId,
+      tierCode: cls.tier,
+      surface: cleanSurface,
+      outcome: 'approved',
+      approverSubject: auth.subject,
+      approvedAt: decidedAt,
+      now: this.now,
+    });
+    if (resumed.triggered) {
+      await this._durableAudit({
+        event: 'approval.resumed',
+        actor: 'control-api',
+        subject: plan.id,
+        data: buildApprovalAuditData({
+          decisionId,
+          idempotencyKey: approvalMessageRef,
+          riskTier: cls.tier,
+          surface: cleanSurface,
+          timestamp: decidedAt,
+          approver: approverMeta,
+          scope: scopeMeta,
+          policySha: policy.resolvedSha,
+          outcome: 'resumed',
+          reason: 'auto_resume_enqueued',
+          extra: { resumeEventId: resumed.eventId },
+        }),
+      });
+    }
+
+    setImmediate(() => {
+      this.drainOutbox().catch((err) => {
+        log.warn('immediate plan outbox drain failed', { planId: plan.id, error: err.message });
+      });
+    });
+
+    return {
+      ok: true,
+      decisionId,
+      plan: approved.plan,
+      decidedBy: authorizer,
+      decidedAt,
+      surface: cleanSurface,
+      riskTier: cls.riskTier,
+      tierCode: cls.tier,
+      resumeEventId: resumed.eventId || null,
+      drainScheduled: true,
+    };
+  }
+
+  /**
+   * Verified human hub-admin OIDC session rejection (`POST /api/hub/plans/:id/reject` and
+   * `POST /api/hub/approvals/plan:<id>/reject`, #70).
+   */
+  async rejectByHumanSession(
+    principal,
+    { planId, planHash = '', surface = 'pulse-chat', idempotencyKey = '', note = '' } = {},
+  ) {
+    const cleanSurface = String(surface || 'pulse-chat')
+      .trim()
+      .toLowerCase();
+    if (!HTTP_APPROVAL_SURFACES.includes(cleanSurface)) {
+      throw new HttpError(400, `surface must be one of ${HTTP_APPROVAL_SURFACES.join(', ')}`);
+    }
+    const cleanIdempotency = String(idempotencyKey || '')
+      .trim()
+      .slice(0, 120);
+    const approvalMessageRef = cleanIdempotency
+      ? `${cleanSurface}:${cleanIdempotency}`
+      : `${cleanSurface}:reject:${randomUUID()}`;
+    const decisionId = randomUUID();
+    const nowMs = this.now();
+
+    const plan = await this.store.getPlan(planId);
+    const cls = plan ? classifyActionTier({ actionId: plan.actionId }) : classifyActionTier({});
+    const auth = assertApproverAllowed({
+      tier: cls.tier === 'T3_ATTENDED' ? 'T3_VERIFIED' : cls.tier,
+      principal,
+      assistantAccounts: this.assistantAccounts,
+      surface: cleanSurface,
+    });
+    if (!auth.ok) {
+      await this._durableAudit({
+        event: 'approval.denied',
+        actor: principal ? actorOf(principal) : 'anonymous',
+        subject: String(planId || 'plan'),
+        data: buildApprovalAuditData({
+          decisionId,
+          idempotencyKey: approvalMessageRef,
+          riskTier: cls.tier,
+          surface: cleanSurface,
+          timestamp: nowMs,
+          approver: { kind: 'none' },
+          scope: {
+            deploymentId: this.hub,
+            slug: this.hub,
+            targetKind: 'plan',
+            targetId: String(planId || ''),
+            actionId: plan?.actionId || '',
+            payloadHash: String(planHash || ''),
+            resource: `plan:${String(planId || '')}`,
+          },
+          outcome: 'refused',
+          reason: auth.code,
+        }),
+      });
+      throw new HttpError(auth.status, auth.reason, { code: auth.code });
+    }
+    if (!plan) throw new HttpError(404, 'plan not found');
+    if (planHash && planHash !== plan.planHash) {
+      throw new HttpError(409, 'planHash does not match current plan', {
+        code: 'payload_hash_mismatch',
+      });
+    }
+    if (plan.state !== 'open' && plan.state !== 'approved') {
+      await this._durableAudit({
+        event: 'approval.duplicate_refused',
+        actor: auth.actor,
+        subject: plan.id,
+        data: buildApprovalAuditData({
+          decisionId,
+          idempotencyKey: approvalMessageRef,
+          riskTier: cls.tier,
+          surface: cleanSurface,
+          timestamp: nowMs,
+          approver: {
+            kind: 'human',
+            subject: auth.subject,
+            email: auth.email,
+            client: auth.client,
+            mfaVerified: auth.mfaVerified,
+          },
+          scope: {
+            deploymentId: this.hub,
+            slug: this.hub,
+            targetKind: 'plan',
+            targetId: plan.id,
+            actionId: plan.actionId,
+            payloadHash: plan.planHash,
+            resource: `plan:${plan.id}`,
+          },
+          outcome: 'refused',
+          reason: `already_${plan.state}`,
+        }),
+      });
+      throw new HttpError(409, `plan cannot be rejected in state ${plan.state}`, {
+        code: 'already_decided',
+        currentState: plan.state,
+      });
+    }
+    const decidedAt = iso(nowMs);
+    const rejectAuditData = buildApprovalAuditData({
+      decisionId,
+      idempotencyKey: approvalMessageRef,
+      riskTier: cls.tier,
+      surface: cleanSurface,
+      timestamp: decidedAt,
+      approver: {
+        kind: 'human',
+        subject: auth.subject,
+        email: auth.email,
+        client: auth.client,
+        mfaVerified: auth.mfaVerified,
+      },
+      scope: {
+        deploymentId: this.hub,
+        slug: this.hub,
+        targetKind: 'plan',
+        targetId: plan.id,
+        actionId: plan.actionId,
+        payloadHash: plan.planHash,
+        resource: `plan:${plan.id}`,
+      },
+      policySha: plan.envelope?.policy?.resolvedSha || '',
+      outcome: 'rejected',
+      reason: 'verified_human_rejection',
+    });
+    const closed = await this.store.closePlan({
+      planId: plan.id,
+      allowedStates: ['open', 'approved'],
+      targetState: 'closed',
+      reason: note || 'rejected by hub-admin',
+      actor: auth.actor,
+      outboxEvents: [
+        this._makeAuditOutboxEvent({
+          event: 'approval.rejected',
+          actor: auth.actor,
+          subject: plan.id,
+          data: rejectAuditData,
+        }),
+      ],
+      now: nowMs,
+    });
+    if (!closed.ok) {
+      throw new HttpError(409, `plan could not be rejected (${closed.reason})`, {
+        code: 'already_decided',
+      });
+    }
+    await this._durableAudit({
+      event: 'approval.rejected',
+      actor: auth.actor,
+      subject: plan.id,
+      data: rejectAuditData,
+    });
+    return {
+      ok: true,
+      decisionId,
+      plan: closed.plan,
+      decidedBy: auth.actor,
+      decidedAt,
+      surface: cleanSurface,
+      riskTier: cls.riskTier,
+      tierCode: cls.tier,
+    };
   }
 
   /**
@@ -2648,6 +3361,54 @@ export class PlansService {
   async executePlan(planId) {
     const existing = await this.store.getPlan(planId);
     if (!existing) return { ok: false, reason: 'not_found' };
+    const nowMs = this.now();
+    // Re-check expiry before execution/resume so stale resumes never execute (#70).
+    if (
+      existing.state === 'expired' ||
+      (existing.state === 'approved' && existing.expiresAt && parseMs(existing.expiresAt) <= nowMs)
+    ) {
+      const cls = classifyActionTier({ actionId: existing.actionId });
+      if (existing.state === 'approved') {
+        await this.store.closePlan({
+          planId: existing.id,
+          allowedStates: ['approved'],
+          targetState: 'expired',
+          reason: 'expired before execution resume',
+          actor: 'control-api',
+          now: nowMs,
+        });
+      }
+      await this._durableAudit({
+        event: 'approval.resume_refused_expired',
+        actor: 'control-api',
+        subject: existing.id,
+        data: buildApprovalAuditData({
+          idempotencyKey: existing.approvalMessageRef || null,
+          riskTier: cls.tier,
+          surface: existing.approvalMessageRef
+            ? String(existing.approvalMessageRef).split(':')[0]
+            : 'pulse-support',
+          timestamp: nowMs,
+          approver: {
+            kind: existing.approverSubject ? 'human' : 'none',
+            subject: existing.approverSubject || null,
+          },
+          scope: {
+            deploymentId: this.hub,
+            slug: this.hub,
+            targetKind: 'plan',
+            targetId: existing.id,
+            actionId: existing.actionId,
+            payloadHash: existing.planHash,
+            resource: `plan:${existing.id}`,
+          },
+          policySha: existing.envelope?.policy?.resolvedSha || '',
+          outcome: 'refused',
+          reason: 'approval_expired',
+        }),
+      });
+      return { ok: false, reason: 'approval_expired' };
+    }
     if (existing.state !== 'approved')
       return { ok: false, reason: `invalid_state:${existing.state}` };
 
@@ -3222,7 +3983,11 @@ export class PlansService {
     const results = [];
     for (const item of pending) {
       const r = await this.executePlan(item.planId);
-      if (r.ok || String(r.reason || '').startsWith('invalid_state:')) {
+      if (
+        r.ok ||
+        r.reason === 'approval_expired' ||
+        String(r.reason || '').startsWith('invalid_state:')
+      ) {
         await this.store.markOutboxDone(item.id, this.now());
       }
       results.push({ outboxId: item.id, planId: item.planId, ...r });

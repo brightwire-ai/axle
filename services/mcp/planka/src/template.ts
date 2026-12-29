@@ -8,15 +8,52 @@
 
 import { resolveMaxTimeoutSeconds, runnerReadyDescription } from './plan-cards.js';
 
+export const REVIEW_LIST_CANONICAL = 'Admin Review';
+export const REVIEW_LIST_LEGACY = 'Human Review';
+
 export const PROJECT_LISTS = [
   'Backlog',
   'In Progress',
   'QA',
   'Question',
   'Blockers',
-  'Human Review',
+  REVIEW_LIST_CANONICAL,
   'Done',
 ] as const;
+
+function normalizeListName(name: unknown): string {
+  return typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').toLowerCase() : '';
+}
+
+export function isReviewListName(name: unknown): boolean {
+  const norm = normalizeListName(name);
+  return norm === 'admin review' || norm === 'human review';
+}
+
+/**
+ * Resolve a target list for `planka_move_card`:
+ * 1. Exact active list name match (case-insensitive trimmed).
+ * 2. When requesting `Admin Review` or `Human Review` and no exact match exists, fall back to the
+ *    board's sole active review list (`Admin Review` <-> `Human Review`).
+ * 3. Refuse ambiguous mixed boards (2+ active review lists) without guessing.
+ */
+export function resolveMoveTargetList<T extends { id?: unknown; name?: unknown }>(
+  activeLists: T[],
+  requestedName: string,
+): { list: T } | { error: 'ambiguous'; matches: T[] } | { error: 'not_found' } {
+  const want = normalizeListName(requestedName);
+  const exact = activeLists.find((l) => normalizeListName(l?.name) === want);
+  if (exact) return { list: exact };
+  if (isReviewListName(requestedName)) {
+    const reviewLists = activeLists.filter((l) => isReviewListName(l?.name));
+    if (reviewLists.length === 1) {
+      // biome-ignore lint/style/noNonNullAssertion: length checked above
+      return { list: reviewLists[0]! };
+    }
+    if (reviewLists.length > 1) return { error: 'ambiguous', matches: reviewLists };
+  }
+  return { error: 'not_found' };
+}
 export const WORKFLOW_LISTS = [
   'Backlog',
   'This Week',
@@ -64,11 +101,16 @@ export const FIXED_LABELS: Record<string, PlankaColor> = {
   'risk:R0': 'sunny-grass',
   'risk:R1': 'light-orange',
   'risk:R2': 'berry-red',
-  'needs-human': 'pumpkin-orange',
+  'needs-admin': 'pumpkin-orange',
   'over-estimate': 'orange-peel',
   stalled: 'berry-red',
   residual: 'tank-green',
   retro: 'lagoon-blue',
+};
+
+/** Legacy fixed-label colours kept for backward-compatible planka_add_label calls during migration. */
+export const LEGACY_FIXED_LABELS: Record<string, PlankaColor> = {
+  'needs-human': 'pumpkin-orange',
 };
 
 export const POSITION_STEP = 65536;

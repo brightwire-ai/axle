@@ -824,6 +824,44 @@ test('fleet projects: rows by standard list role; workflow boards map Review ont
   );
 });
 
+test('fleet projects: Admin Review and mixed boards aggregate into cards_human_review and waitingOnHuman', () => {
+  const svc = projectsRig();
+  const mixed = sweepBoard();
+  mixed.lists = [
+    'Backlog',
+    'In Progress',
+    'QA',
+    'Question',
+    'Blockers',
+    'Admin Review',
+    'Human Review',
+    'Done',
+  ].map((name, i) => ({ id: `l-${i}`, name }));
+  mixed.cards = [
+    mixed.epic,
+    {
+      id: 'A1',
+      list: 'Admin Review',
+      labels: ['needs-admin'],
+      updatedAt: H(4),
+      state: { status: 'admin-review', owner_type: 'persona' },
+    },
+    {
+      id: 'H1',
+      list: 'Human Review',
+      labels: ['human-only'],
+      updatedAt: H(8),
+      state: { status: 'human-review', owner_type: 'human' },
+    },
+  ];
+  const br = boardRow('acme', mixed, { runners: null, nowMs: NOW });
+  assert.equal(br.profile, 'standard');
+  assert.equal(br.waitingOnHuman, 2);
+  const row = svc.rows({ generatedAt: 'x', tenants: [{ boards: [br] }] })[0];
+  assert.equal(row.cards_human_review, 2);
+  assert.equal(row.cards_other, 0);
+});
+
 // ---- llm keys ----
 
 // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order

@@ -15,6 +15,7 @@ import {
 } from '@/lib/hub/assistant-model';
 import { type ModelAuthGate, safeSignInPath } from '@/lib/hub/model-auth-gate';
 import { formatUtc, SPOKE_STALE_NOTICE } from '@/lib/model-auth';
+import { ApprovalActionCard } from './approval-action-card';
 import { cell, HubNotice, HubTable, rowCls, StateBadge, toneOf } from './hub-ui';
 
 export const RESPONDER_COLUMNS = [
@@ -60,12 +61,14 @@ export interface HubAssistantViewProps {
   chatUrl: string | null;
   pulsePublicUrl?: string | null;
   gate: ModelAuthGate;
+  approverLabel?: string | null;
 }
 
 export function HubAssistantView({
   initialModel,
   chatUrl: rawChatUrl,
   gate,
+  approverLabel = null,
 }: HubAssistantViewProps) {
   const [model, setModel] = useState<HubAssistantModel>(initialModel);
   const [refreshing, setRefreshing] = useState(false);
@@ -144,6 +147,8 @@ export function HubAssistantView({
   const actionsEnabled = gate.actions === 'enabled';
   const gateSignIn = safeSignInPath(gate.signIn);
   const releaseSignIn = safeSignInPath(releaseNotice?.signIn);
+  const pendingApprovals = model.pendingApprovals;
+  const approvalList = pendingApprovals?.ok ? pendingApprovals.data : [];
 
   return (
     <div className="space-y-8">
@@ -160,6 +165,56 @@ export function HubAssistantView({
           ) : null}
         </HubNotice>
       ) : null}
+
+      {/* Panel 0: Pending Approvals (Verified Session) (#70) */}
+      <section
+        id="assistant-approvals"
+        aria-label="Pending Approvals (Verified Session)"
+        data-testid="assistant-pending-approvals"
+        className="space-y-4 rounded-[var(--radius-card)] border border-brand-border bg-brand-surface-low p-5 shadow-[var(--shadow-brand-sm)]"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-semibold text-brand-purple">
+              Pending Approvals (Verified Session)
+            </h2>
+            <p className="text-sm text-brand-ink-soft">
+              Chat messages never approve actions. Approving here uses your verified hub-admin
+              session, records an audit event, and automatically resumes the waiting turn.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={refreshing}
+            onClick={() => void reloadStatus()}
+          >
+            {refreshing ? 'Refreshing…' : 'Refresh approvals'}
+          </Button>
+        </div>
+
+        {pendingApprovals && !pendingApprovals.ok ? (
+          <HubNotice what="Pending approvals" notice={pendingApprovals.notice} />
+        ) : approvalList.length === 0 ? (
+          <p className="text-sm text-brand-ink-soft">No pending assistant approvals.</p>
+        ) : (
+          <div className="grid gap-3 md:grid-cols-2">
+            {approvalList.map((item) => (
+              <ApprovalActionCard
+                key={item.approvalId}
+                approval={item}
+                surface="pulse-assistant"
+                disabled={!actionsEnabled}
+                disabledReason={gate.reason}
+                signInHref={gateSignIn ?? undefined}
+                approverLabel={approverLabel}
+                onResolved={() => void reloadStatus()}
+              />
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Panel 1: Chat (Open WebUI Front Door) */}
       <section

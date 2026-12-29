@@ -21,7 +21,7 @@ metadata:
 ## Shared desk procedure
 
 Response times and the request comment record are in the platform skill `hub-tickets`.
-Wake, close, applied, what stays needs-human, and the Hub tickets board are in
+Wake, close, applied, what stays `needs-admin` (wire status `needs-human`), and the Hub tickets board are in
 `hub-support-triage`. Read them with
 `GET /api/docs?repo=<platform repo>&path=docs/skills/hub-admin/hub-tickets/SKILL.md`
 and `path=docs/skills/hub-admin/hub-support-triage/SKILL.md`. This skill keeps the
@@ -59,12 +59,13 @@ a support request; finish it.
 
 ## Inputs
 
-- `GET /api/requests?status=open,needs-human&order=oldest&limit=50` (all tenants; your token is
-  scoped to support read and approve). An empty answer is not an empty queue until
-  `status=open` and `status=needs-human`, read separately, are also empty: an older Control
-  API matches the comma list as one literal status. Prefer untouched open rows first
-  (`commentCount` 0 and no `decisionNote`), then other open, then `needs-human`; oldest first
-  within each band.
+- `GET /api/requests?status=open,needs-admin&order=oldest&limit=50` (canonical alias for wire
+  `status=open,needs-human`; all tenants; your token is scoped to support read and approve). An
+  empty answer is not an empty queue until `status=open` and `status=needs-admin` (or
+  `status=needs-human`), read separately, are also empty: an older Control API matches the comma
+  list as one literal status. Prefer untouched open rows first (`commentCount` 0 and no
+  `decisionNote`), then other open, then `needs-admin` / `needs-human`; oldest first within each
+  band.
 - Per-tenant telemetry for the spoke a request comes from.
 - `sessions_send` from `main` naming request ids.
 - A blocker filing may arrive as one run whose message is the request id, the class, and the

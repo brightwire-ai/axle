@@ -4,7 +4,15 @@
 // Pure Node stdlib so both control-api and mcp-axle import it without extra dependencies.
 
 import { createHash } from 'node:crypto';
-import { matchesAny } from './globs.js';
+import {
+  ASSISTANT_PROTECTED_PATHS,
+  classifyActionTier,
+  findFloorProtectedPaths,
+  matchesFloorProtectedPath,
+  normalizeProtectedRepoPath,
+} from './approval-tiers.js';
+
+export { ASSISTANT_PROTECTED_PATHS };
 
 export const ENVELOPE_SCHEMA = 'kit-authz.v1';
 export const DEFAULT_PLAN_ENVELOPE_AUDIENCE = 'axle-plan-envelopes';
@@ -27,54 +35,14 @@ export const PLAN_STATES = Object.freeze([
 
 export const TERMINAL_PLAN_STATES = Object.freeze(['done', 'failed', 'closed', 'expired']);
 
-/**
- * Security floor minimum protected set (PRD hub-admin-assistant-kit 9.7, A11).
- * Cannot be removed by an overlay and is checked against the full current-head diff,
- * including renames on both their old (`previous_filename`) and new (`filename`) paths.
- */
-export const ASSISTANT_PROTECTED_PATHS = Object.freeze([
-  'policies/**',
-  'kit/**',
-  'schemas/**',
-  'docs/skills/**',
-  'docs/routines/**',
-  'tools/axle-assistant/**',
-  'services/mcp-axle/**',
-  'services/control-api/src/auth*',
-  'services/control-api/src/oidc*',
-  'services/control-api/src/scopes*',
-  'services/control-api/src/allowed-tools*',
-  'services/control-api/src/repomerge*',
-  'services/control-api/src/repos*',
-  'services/control-api/src/hub-admin-policy*',
-  'services/control-api/src/mention-*',
-  'services/control-api/src/plans*',
-  'services/control-api/src/audit*',
-  'charts/**',
-  'fleet-template/**',
-  'ci/**',
-  '.github/**',
-  'hub/**',
-  'bootstrap/**',
-  'versions.yaml',
-  'roster.yaml',
-]);
-
 /** Normalize a repository-relative path before matching against the protected set. */
 export function normalizeRepoPath(p) {
-  return String(p || '')
-    .trim()
-    .replace(/^\/+/, '')
-    .replace(/\\/g, '/');
+  return normalizeProtectedRepoPath(p);
 }
 
 /** True when a single path falls inside the minimum security-floor protected set. */
 export function matchesProtectedPath(filePath, extraPatterns = []) {
-  const norm = normalizeRepoPath(filePath);
-  if (!norm) return false;
-  if (matchesAny(norm, ASSISTANT_PROTECTED_PATHS)) return true;
-  const extras = Array.isArray(extraPatterns) ? extraPatterns.filter(Boolean) : [];
-  return extras.length > 0 && matchesAny(norm, extras);
+  return matchesFloorProtectedPath(filePath, extraPatterns);
 }
 
 /**
@@ -83,18 +51,7 @@ export function matchesProtectedPath(filePath, extraPatterns = []) {
  * Checks BOTH old and new paths on renames (PRD 9.7, A11).
  */
 export function findProtectedPaths(files, extraPatterns = []) {
-  const hits = new Set();
-  for (const entry of Array.isArray(files) ? files : []) {
-    const candidates =
-      typeof entry === 'string'
-        ? [entry]
-        : [entry?.filename, entry?.path, entry?.previous_filename, entry?.previousFilename];
-    for (const c of candidates) {
-      const norm = normalizeRepoPath(c);
-      if (norm && matchesProtectedPath(norm, extraPatterns)) hits.add(norm);
-    }
-  }
-  return [...hits].sort();
+  return findFloorProtectedPaths(files, extraPatterns);
 }
 
 /**
@@ -392,6 +349,13 @@ export function neverAutoRun(actionId) {
   return CLOUD_POWER_ACTIONS.includes(actionId);
 }
 
+/** True when an action's blast-radius tier forbids autonomous / auto_run execution (T2/T3/unknown). */
+export function isAutoRunDisallowed(actionId) {
+  if (neverAutoRun(actionId)) return true;
+  const cls = classifyActionTier({ actionId });
+  return cls.tier !== 'T0' && cls.tier !== 'T1';
+}
+
 /** Validate `params` strictly against an action definition (closed object, exact types/patterns). */
 export function validateActionParams(actionDef, params) {
   if (!actionDef || typeof actionDef !== 'object') return 'unknown action';
@@ -458,6 +422,7 @@ export function buildAuthorizationEnvelope({
   plan,
   requester,
 }) {
+  const tierInfo = classifyActionTier({ actionId: action.id });
   const envelope = {
     schema: ENVELOPE_SCHEMA,
     issuer,
@@ -468,6 +433,7 @@ export function buildAuthorizationEnvelope({
       version: action.version,
       digest: action.digest || actionDefinitionDigest(action),
       implementationDigest: action.implementationDigest || action.opVersion || '',
+      riskTier: tierInfo.tier,
     },
     params: { ...params },
     targets: { ...targets },

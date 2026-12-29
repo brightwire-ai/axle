@@ -7,7 +7,7 @@ import { OperatorBanner } from '@/components/operator-banner';
 import { SessionProvider } from '@/components/session-provider';
 import { Sidebar } from '@/components/sidebar';
 import { auth } from '@/lib/auth';
-import type { PulseUser } from '@/lib/auth-types';
+import { isAdmin, type PulseUser } from '@/lib/auth-types';
 import { BrandStyle } from '@/lib/brand';
 import { loadBrandAsync } from '@/lib/brand/remote';
 import { hubIdentityAdminAccess } from '@/lib/hub/human-token';
@@ -79,6 +79,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const mode = pulseMode();
   let operator = false;
   let viewerOnly = false;
+  let hubAdmin = false;
   let identityAdminAccess = false;
   if (!isPublic) {
     try {
@@ -86,12 +87,14 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       const user = session?.user as PulseUser | undefined;
       operator = (session as { operator?: unknown } | null)?.operator === true;
       viewerOnly = (user as { viewerOnly?: unknown } | undefined)?.viewerOnly === true;
+      hubAdmin = Boolean(mode === 'hub' && user && isAdmin(user) && !operator && !viewerOnly);
       if (mode === 'hub' && user && !operator && !viewerOnly) {
         identityAdminAccess = (await hubIdentityAdminAccess(user)).allowed;
       }
     } catch {
       operator = false;
       viewerOnly = false;
+      hubAdmin = false;
       identityAdminAccess = false;
     }
   }
@@ -121,7 +124,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     },
     modules: getEnabledModules(),
     serviceUrls,
-    ...(mode === 'hub' ? { identityAdminAccess } : {}),
+    ...(mode === 'hub' ? { identityAdminAccess, hubAdmin } : {}),
   };
   const featureScript = `window.__PULSE = ${JSON.stringify(clientState).replace(/</g, '\\u003c')};`;
 

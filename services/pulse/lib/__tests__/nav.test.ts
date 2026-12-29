@@ -100,13 +100,32 @@ describe('hub navigation', () => {
     });
     expect(spoke.some((i) => i.href === '/assistant')).toBe(false);
   });
-  it('enables Spend, Queue, Projects and Admin by module id; the spoke menu ignores those ids', () => {
+  it('enables Spend, Queue, Projects and Admin by module id; gates Support strictly on hubAdmin; the spoke menu ignores those ids', () => {
     const modules = ['fleet', 'spend', 'queue', 'projects', 'hub-admin'];
+    const hubViewer = buildNavItems({
+      mode: 'hub',
+      features: { dashboards: true },
+      modules,
+      serviceUrls: {},
+    });
+    expect(labels(hubViewer.filter((i) => i.group === 'primary'))).toEqual([
+      'Fleet',
+      'Models',
+      'Spend',
+      'Model usage',
+      'Queue',
+      'Projects',
+      'Dashboards',
+      'Admin',
+    ]);
+    expect(hubViewer.some((i) => i.label === 'Support')).toBe(false);
+
     const hub = buildNavItems({
       mode: 'hub',
       features: { dashboards: true },
       modules,
       serviceUrls: {},
+      hubAdmin: true,
     });
     expect(labels(hub.filter((i) => i.group === 'primary'))).toEqual([
       'Fleet',
@@ -134,16 +153,51 @@ describe('hub navigation', () => {
     expect(hub.find((i) => i.label === 'Projects')).toMatchObject({ href: '/projects/fleet' });
     expect(
       labels(
-        buildNavItems({ mode: 'hub', features: {}, modules: ['fleet', 'queue'], serviceUrls: {} }),
+        buildNavItems({
+          mode: 'hub',
+          features: {},
+          modules: ['fleet', 'queue'],
+          serviceUrls: {},
+          hubAdmin: true,
+        }),
       ),
     ).toEqual(['Fleet', 'Models', 'Model usage', 'Queue', 'Support']);
-    // Models follows `fleet`: no Fleet, no Models. Support follows `queue`.
+    // Models follows `fleet`: no Fleet, no Models. Support follows `queue` or `support` when hubAdmin is true.
     expect(
       labels(
-        buildNavItems({ mode: 'hub', features: {}, modules: ['queue', 'models'], serviceUrls: {} }),
+        buildNavItems({
+          mode: 'hub',
+          features: {},
+          modules: ['queue', 'models'],
+          serviceUrls: {},
+          hubAdmin: true,
+        }),
       ),
     ).toEqual(['Model usage', 'Queue', 'Support']);
-    // Admin follows `hub-admin` only. Model usage stays, it is not a module. Support needs `queue`.
+    expect(
+      labels(
+        buildNavItems({
+          mode: 'hub',
+          features: {},
+          modules: ['support'],
+          serviceUrls: {},
+          hubAdmin: true,
+        }),
+      ),
+    ).toEqual(['Model usage', 'Support']);
+    // Non-admin viewers never see Support even when `queue` or `support` module is enabled.
+    expect(
+      labels(
+        buildNavItems({
+          mode: 'hub',
+          features: {},
+          modules: ['queue', 'support'],
+          serviceUrls: {},
+          hubAdmin: false,
+        }),
+      ),
+    ).toEqual(['Model usage', 'Queue']);
+    // Admin follows `hub-admin` only. Model usage stays, it is not a module.
     expect(
       labels(
         buildNavItems({
@@ -161,6 +215,7 @@ describe('hub navigation', () => {
           features: {},
           modules: [...modules, 'support'],
           serviceUrls: {},
+          hubAdmin: true,
         }),
       ),
     ).toEqual(['Model usage', 'Specialists', 'Admin']);

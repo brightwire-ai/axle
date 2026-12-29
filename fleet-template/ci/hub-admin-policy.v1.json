@@ -204,7 +204,7 @@
     "rice": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Optional review order for open pull requests and Hub Planka tickets. Issues and github_label_sync stay off until a later phase. Does not change merge classes, auto_when_green, required checks, human gates (needs-human, Needs Casey), or production publish. alters_merge_policy is fixed false. Card fields are planka.custom_fields.",
+      "description": "Optional review order for open pull requests and Hub Planka tickets. Issues and github_label_sync stay off until a later phase. Does not change merge classes, auto_when_green, required checks, human gates (needs-admin, needs-human, Needs Casey), or production publish. alters_merge_policy is fixed false. Card fields are planka.custom_fields.",
       "required": [
         "enabled", "scope", "alters_merge_policy", "note", "gates", "reach", "impact", "confidence",
         "effort", "strategic", "aging", "tie_band", "human_override", "rescore", "planka", "github_label_sync"

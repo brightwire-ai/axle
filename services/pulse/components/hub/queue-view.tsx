@@ -154,7 +154,7 @@ function Waiting({ model, gate }: { model: QueueModel; gate: DecisionGate }) {
                   </ExtLink>
                 </td>
                 <td {...revL(3)} className={cell}>
-                  {rv.routine ? 'Routine' : 'Not routine (human review)'}
+                  {rv.routine ? 'Routine' : 'Not routine (human-only review)'}
                 </td>
                 <td {...revL(4)} className={cell}>
                   {formatAge(ageHours(rv.createdAt, now))}
@@ -244,7 +244,7 @@ function Waiting({ model, gate }: { model: QueueModel; gate: DecisionGate }) {
   );
 }
 
-function Tickets({ model }: { model: QueueModel }) {
+function Tickets({ model, showSupportLink }: { model: QueueModel; showSupportLink: boolean }) {
   const { tickets } = model;
   if (!tickets.ok) return <HubNotice what="Tickets" notice={tickets.notice} />;
   const { rows, metrics } = tickets.data;
@@ -267,12 +267,14 @@ function Tickets({ model }: { model: QueueModel }) {
       </p>
       <div className="flex flex-wrap items-center gap-4">
         <ExportLink href="/api/hub/export/tickets" />
-        <a
-          href="/support"
-          className="touch-target text-sm font-semibold text-brand-purple underline"
-        >
-          Open full Support page
-        </a>
+        {showSupportLink ? (
+          <a
+            href="/support"
+            className="touch-target text-sm font-semibold text-brand-purple underline"
+          >
+            Open full Support page
+          </a>
+        ) : null}
       </div>
       <HubTable
         caption="Support tickets (spoke to hub), oldest first"
@@ -312,12 +314,15 @@ export function QueueView({
   model,
   view,
   gate = { enabled: false, reason: VIEWER_DECISION_HINT },
+  hubAdmin,
 }: {
   model: QueueModel;
   view: 'waiting' | 'tickets';
   gate?: DecisionGate;
+  hubAdmin?: boolean;
 }) {
   const gateSignIn = safeSignInPath(gate.signIn);
+  const showSupportLink = hubAdmin ?? gate.enabled;
   return (
     <>
       {!gate.enabled && gateSignIn && gate.reason ? (
@@ -335,7 +340,11 @@ export function QueueView({
           { href: '/queue?view=tickets', label: 'Tickets', current: view === 'tickets' },
         ]}
       />
-      {view === 'tickets' ? <Tickets model={model} /> : <Waiting model={model} gate={gate} />}
+      {view === 'tickets' ? (
+        <Tickets model={model} showSupportLink={showSupportLink} />
+      ) : (
+        <Waiting model={model} gate={gate} />
+      )}
     </>
   );
 }

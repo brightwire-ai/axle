@@ -168,6 +168,11 @@ describe('HUB_ROUTES (the one routing table)', () => {
       'human-only      GET /api/llm-proxy/budgets (budgets)',
       'human-only      POST /api/llm-proxy/budgets/policy (budgets)',
       'human-only      POST /api/llm-proxy/budgets/reconcile (budgets)',
+      'human-only      GET /api/hub/support/overview (requests:read)',
+      'human-only      GET /api/hub/approvals (requests:read)',
+      'human-only      GET /api/hub/approvals/:id (requests:read)',
+      'human-only      POST /api/hub/approvals/:id/approve (requests:approve)',
+      'human-only      POST /api/hub/approvals/:id/reject (requests:approve)',
     ]);
   });
 
@@ -220,6 +225,9 @@ describe('HUB_ROUTES (the one routing table)', () => {
       '/api/testbed/leases',
       '/api/tenants/:slug/telemetry-opt-in',
       '/api/llm-proxy/budgets',
+      '/api/hub/support/overview',
+      '/api/hub/approvals',
+      '/api/hub/approvals/:id',
     ]);
   });
 

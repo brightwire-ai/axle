@@ -46,7 +46,7 @@ escalation:
 decision_mention:
   prefix: "Decision needed:"
   mention: policy.handles.hub_admin
-  move_to_list: Human Review
+  move_to_list: Admin Review
   digest_until_decided: true
 delegation:
   report_by_minutes: 90  # Default local DISPATCH deadline when the comment omits report_by.
@@ -71,7 +71,7 @@ pr_cleanup:
     adopted: true
     idle_days: 14
     warn_days: 7
-    exempt_labels: [keep-open, human-gated, needs-human]
+    exempt_labels: [keep-open, human-gated, needs-admin, needs-human]
     hold_labels: [hold, on-hold]
 routines:
   overrides: {}
@@ -89,3 +89,4 @@ changelog:
   - {date: "2026-10-29", by: platform, change: "template from the hub admin kit PRD"}
   - {date: "2026-11-13", by: platform, change: "pr_cleanup: this hub's repos, stale-draft threshold, exempt and hold labels; new hubs adopt the sweeper"}
   - {date: "2026-12-20", by: platform, change: "identity: omit deprecated assistant_principal by default (service-client hubs use axle-responder-<harness>)"}
+  - {date: "2026-12-29", by: platform, change: "default move_to_list to Admin Review and add needs-admin alongside legacy needs-human"}

@@ -96,6 +96,7 @@ import {
   renderRunnerNote,
 } from './reporting.js';
 import { deliverResultTurn, ResultDeliveries, requesterSessionKey } from './result-delivery.js';
+import { reviewListKind } from './review-list-compat.js';
 import {
   buildEvidenceEvent,
   buildEvidenceMissingEvent,
@@ -1796,12 +1797,12 @@ function hubTopologyError(hit, { hubSlug, cardId, cardList, detail }) {
       : cardList
         ? `card ${cardId} is on ${cardList}`
         : `card ${cardId} is on an unknown list`);
-  return `owns ${hit.join(', ')} touch fleet topology, roster, decommission or tenant re-designation (${HUB_TOPOLOGY_RULE}); tenant ${hubSlug} requires a card in Human Review (${why})`;
+  return `owns ${hit.join(', ')} touch fleet topology, roster, decommission or tenant re-designation (${HUB_TOPOLOGY_RULE}); tenant ${hubSlug} requires a card in Admin Review or Human Review (${why})`;
 }
 
 /**
  * Refuses an owns list that touches the C72 paths when `slug` is the hub tenant, unless `cardList`
- * is Human Review. Other tenants are not gated. A miss returns; a hit throws 403.
+ * is Admin Review or legacy Human Review. Other tenants are not gated. A miss returns; a hit throws 403.
  */
 export function assertHubTopologyOwns(
   owns,
@@ -1809,7 +1810,7 @@ export function assertHubTopologyOwns(
 ) {
   const hit = ownsTouchingHubTopology(owns);
   if (!hit.length || slug !== hubSlug) return;
-  if (cardList === HUMAN_REVIEW_LIST) return;
+  if (reviewListKind(cardList) !== null) return;
   throw new HttpError(403, hubTopologyError(hit, { hubSlug, cardId, cardList, detail }));
 }
 
@@ -4085,11 +4086,37 @@ export class Runners {
     }
     const cardId = input.cardId || null;
     const owns = Array.isArray(input.owns) ? input.owns : [];
-    // Before any fetch, row or Job: topology owns for the hub tenant need a Human Review card (C72).
+    // #74: Enforce repo path policy strictly BEFORE topology/Planka RPC checks so OWNS outside
+    // policy fail immediately with zero Planka calls and a clear path-policy error.
+    if (Array.isArray(input.task?.paths)) {
+      try {
+        assertOwnsInsidePolicy(owns, input.task.paths);
+      } catch (err) {
+        try {
+          await this.audit?.append?.({
+            slug,
+            event: 'runner.owns-policy-refused',
+            actor: requester,
+            subject: String(input.repo || ''),
+            data: {
+              repo: input.repo,
+              owns,
+              allowedPaths: input.task.paths,
+              cardId,
+              reason: 'owns_outside_policy',
+            },
+          });
+        } catch (auditErr) {
+          log.warn('runner policy refusal audit failed', {
+            repo: input.repo,
+            error: auditErr.message,
+          });
+        }
+        throw err;
+      }
+    }
+    // Before any fetch, row or Job: topology owns for the hub tenant need an Admin Review / Human Review card (C72).
     await this.refuseHubTopologyOwns(owns, { slug, cardId });
-    // llm tasks carry the repo policy paths. Card OWNS outside those paths used to fail only after
-    // the coder edited the checkout. Refuse them here so no Job is started.
-    if (Array.isArray(input.task?.paths)) assertOwnsInsidePolicy(owns, input.task.paths);
     const runnerProfile = this.runnerProfileFor(slug, input.repo);
     const verifyLines = Array.isArray(input.task?.verify) ? input.task.verify : [];
     const needsPython = verifyLines.some((line) => {

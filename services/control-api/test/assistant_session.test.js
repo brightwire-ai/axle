@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { buildRouter, createHandler } from '../src/app.js';
+import { isAllowedAssistantCardMove } from '../src/assistant-session-contract.js';
 import { AssistantSessions } from '../src/assistant-sessions.js';
 import { createAuthenticator } from '../src/auth.js';
 import { HubAdminPolicy } from '../src/hub-admin-policy.js';
@@ -1131,4 +1132,16 @@ test('restricted assistant files GitHub issues via POST /api/repos/axle/issues w
   } finally {
     fx.close();
   }
+});
+
+test('isAllowedAssistantCardMove allows Admin Review, Human Review, and Blockers -> To Do only', () => {
+  assert.equal(isAllowedAssistantCardMove('In Progress', 'Admin Review'), true);
+  assert.equal(isAllowedAssistantCardMove('QA', '  admin   review '), true);
+  assert.equal(isAllowedAssistantCardMove('In Progress', 'Human Review'), true);
+  assert.equal(isAllowedAssistantCardMove('Blockers', 'To Do'), true);
+  assert.equal(isAllowedAssistantCardMove('In Progress', 'Done'), false);
+  assert.equal(isAllowedAssistantCardMove('Backlog', 'In Progress'), false);
+  assert.equal(isAllowedAssistantCardMove('Admin Review', 'To Do'), false);
+  assert.equal(isAllowedAssistantCardMove('Blockers', 'Done'), false);
+  assert.equal(isAllowedAssistantCardMove('In Progress', ''), false);
 });

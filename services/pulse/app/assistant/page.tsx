@@ -58,6 +58,7 @@ export default async function HubAssistantPage() {
         chatUrl={chatUrl}
         pulsePublicUrl={pulsePublicUrl}
         gate={modelAuthGate(caller, '/assistant')}
+        approverLabel={user.email ?? user.name ?? null}
       />
     </div>
   );

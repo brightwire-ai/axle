@@ -390,7 +390,7 @@ identities:
     projectName: Axle templates
     boards:
       - name: "Template: project board"
-        lists: [Backlog, In Progress, QA, Question, Blockers, Human Review, Done]
+        lists: [Backlog, In Progress, QA, Question, Blockers, Admin Review, Done]
       - name: "Template: workflow board"
         lists: [Backlog, This Week, In Progress, Review, Published]
     labels:
@@ -409,7 +409,7 @@ identities:
       - { name: "risk:R0", color: fresh-salad }
       - { name: "risk:R1", color: light-orange }
       - { name: "risk:R2", color: apricot-red }
-      - { name: needs-human, color: pumpkin-orange }
+      - { name: needs-admin, color: pumpkin-orange }
       - { name: over-estimate, color: orange-peel }
       - { name: stalled, color: dark-granite }
       - { name: residual, color: desert-sand }

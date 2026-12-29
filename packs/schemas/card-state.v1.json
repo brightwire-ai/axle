@@ -32,7 +32,10 @@
         "qa",
         "question",
         "blocked",
+        "admin-review",
+        "needs-admin",
         "human-review",
+        "needs-human",
         "done"
       ]
     },
@@ -227,7 +230,10 @@
               "plan",
               "cards",
               "executing",
+              "admin-review",
+              "needs-admin",
               "human-review",
+              "needs-human",
               "closeout",
               "done"
             ]
@@ -254,7 +260,10 @@
               "qa",
               "question",
               "blocked",
+              "admin-review",
+              "needs-admin",
               "human-review",
+              "needs-human",
               "done"
             ]
           },
