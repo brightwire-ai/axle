@@ -751,6 +751,112 @@ test('a stamped tenant child counts reserved jobs against the parent remainder',
   );
 });
 
+test('a non-coding runner does not consume the child coding budget', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+    18: description({ runner: 'coding', budget: 2 }),
+  };
+  const keys = childKeys();
+  const r = rig({ texts, childScope: true, llmKeys: keys, config: { maxBudgetUsd: 25 } });
+  r.pool.tables.runners.push({
+    id: 'parent-runner',
+    slug: 'hub',
+    requester: 'hub-agent:main',
+    status: 'running',
+    card_id: '10',
+    budget_usd: 2,
+    result: { spendUsd: 0 },
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  r.pool.tables.runners.push({
+    id: 'edit-runner',
+    slug: 'hub',
+    requester: 'hub-agent:engineering',
+    status: 'running',
+    card_id: '11',
+    budget_usd: 2,
+    task: { kind: 'edit' },
+    result: {},
+    created_at: new Date('2026-12-02T00:01:00Z'),
+    _seq: 1,
+  });
+
+  const coding = await r.runners.dispatchCard({ cardId: '18' }, ENGINEERING);
+  assert.equal(coding.task.kind, 'llm');
+  assert.equal(coding.budgetUsd, 2);
+});
+
+test('parent spend during child admission cannot oversubscribe the remainder', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+    18: description({ runner: 'coding', budget: 2 }),
+  };
+  const keys = childKeys();
+  const r = rig({ texts, childScope: true, llmKeys: keys, config: { maxBudgetUsd: 25 } });
+  r.pool.tables.runners.push({
+    id: 'parent-runner',
+    slug: 'hub',
+    requester: 'hub-agent:main',
+    status: 'running',
+    card_id: '10',
+    budget_usd: 2,
+    result: { spendUsd: 0 },
+    repo: REPO,
+    branch: 'card/10-parent',
+    title: 'parent',
+    task: { kind: 'llm' },
+    pull_request: true,
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+
+  let releaseParentRead;
+  const parentReadHeld = new Promise((resolve) => {
+    releaseParentRead = resolve;
+  });
+  let sawParentRead = false;
+  const original = r.pool.query.bind(r.pool);
+  r.pool.query = async (sql, args = []) => {
+    const result = await original(sql, args);
+    if (
+      String(sql).includes('budget_usd AS "budgetUsd", result, status FROM runners') &&
+      args[0] === 'parent-runner' &&
+      r.runners.childBudgetLocks.has('parent-runner')
+    ) {
+      sawParentRead = true;
+      await parentReadHeld;
+    }
+    return result;
+  };
+
+  const dispatch = r.runners.dispatchCard({ cardId: '18' }, ENGINEERING);
+  const started = Date.now();
+  while (!sawParentRead) {
+    if (Date.now() - started > 2000) throw new Error('child admission did not read the parent');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  let spendSettled = false;
+  const spend = r.runners
+    .progress('parent-runner', { spendUsd: 2 }, { kind: 'runner', runnerId: 'parent-runner' })
+    .then((value) => {
+      spendSettled = true;
+      return value;
+    });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(spendSettled, false, 'parent spend waits for the child admission lock');
+
+  releaseParentRead();
+  const coding = await dispatch;
+  await spend;
+  assert.equal(coding.task.kind, 'llm');
+  const parent = r.pool.tables.runners.find((row) => row.id === 'parent-runner');
+  assert.equal(parent.result.spendUsd, 2);
+});
+
 test('a child coding job cannot exceed the child or parent budget cap', async () => {
   const texts = {
     15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),

@@ -3040,12 +3040,6 @@ export class Runners {
       return this.startSubagent({ spec: runSpec, ref, slug, principal, previous, child });
     }
     this.requireEnabled();
-    await this.enforceChildCodingBudget({
-      spec: runSpec,
-      principal,
-      slug,
-      admittedPersona,
-    });
     await this.assertBoardSeatsCodingAgent({
       slug,
       boardId: spec.boardId,
@@ -3964,10 +3958,13 @@ export class Runners {
   async reservedChildCodingUsd({ slug, requester }) {
     if (!requester) return 0;
     const { rows } = await this.pool.query(
-      `SELECT budget_usd AS "budgetUsd" FROM runners WHERE slug = $1 AND requester = $2 AND status IN ('queued', 'running')`,
+      `SELECT budget_usd AS "budgetUsd", task FROM runners WHERE slug = $1 AND requester = $2 AND status IN ('queued', 'running')`,
       [slug, requester],
     );
-    return rows.reduce((sum, row) => sum + (Number(row.budgetUsd) || 0), 0);
+    return rows.reduce((sum, row) => {
+      if (row.task?.kind !== 'llm') return sum;
+      return sum + (Number(row.budgetUsd) || 0);
+    }, 0);
   }
 
   /**
@@ -4008,6 +4005,21 @@ export class Runners {
     return async () => {
       release();
     };
+  }
+
+  /**
+   * Parent spend and status changes take the same lock as child coding
+   * admission, so a parent cannot end or spend between the remainder check
+   * and the child job insert.
+   */
+  async withChildBudgetLock(runnerId, work) {
+    if (this.cfg.childScope !== true || !runnerId) return work();
+    const release = await this.acquireChildBudgetLock(runnerId);
+    try {
+      return await work();
+    } finally {
+      await release();
+    }
   }
 
   /** Live parent runner recorded on the child directive. Terminal parents do not authorize a child job. */
@@ -4714,9 +4726,11 @@ export class Runners {
       } catch (err) {
         log.error('runner job creation failed', { id, error: err.message, status: err.status });
         const http = runnerK8sError(err);
-        await this.pool.query(
-          `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1`,
-          [id, JSON.stringify({ error: 'job creation failed', detail: http.message })],
+        await this.withChildBudgetLock(id, () =>
+          this.pool.query(
+            `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1`,
+            [id, JSON.stringify({ error: 'job creation failed', detail: http.message })],
+          ),
         );
         await this.releaseIssueOwnership({
           id,
@@ -5560,9 +5574,11 @@ export class Runners {
       ...(body.spendUsd != null ? { spendUsd: body.spendUsd } : {}),
     };
     const pr = body.pr || (r.pr && typeof r.pr === 'object' ? r.pr : null);
-    const { rowCount } = await this.pool.query(
-      `UPDATE runners SET pr = $2, result = $3, last_heartbeat_at = now() WHERE id = $1 AND status = 'running'`,
-      [id, pr ? JSON.stringify(pr) : null, JSON.stringify(result)],
+    const { rowCount } = await this.withChildBudgetLock(id, () =>
+      this.pool.query(
+        `UPDATE runners SET pr = $2, result = $3, last_heartbeat_at = now() WHERE id = $1 AND status = 'running'`,
+        [id, pr ? JSON.stringify(pr) : null, JSON.stringify(result)],
+      ),
     );
     if (!rowCount) throw new HttpError(409, 'runner is no longer running');
     const fresh = await this.get(id);
@@ -5726,9 +5742,11 @@ export class Runners {
    * report uses the same path as any other failed run. No secret is stored.
    */
   async failQueuedRunner(id, { slug, requester, repo, jobName, error }) {
-    const { rowCount } = await this.pool.query(
-      `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1 AND status = 'queued'`,
-      [id, JSON.stringify({ error, reportedAt: new Date(this.now()).toISOString() })],
+    const { rowCount } = await this.withChildBudgetLock(id, () =>
+      this.pool.query(
+        `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1 AND status = 'queued'`,
+        [id, JSON.stringify({ error, reportedAt: new Date(this.now()).toISOString() })],
+      ),
     );
     if (!rowCount) return null;
     await this.releaseIssueOwnership({ id, slug });
@@ -6239,10 +6257,12 @@ export class Runners {
       const spendUsd = await this.llmKeys.spend(r.llmKeyAlias);
       const revoked = await this.llmKeys.revoke(r.llmKeyAlias);
       if (spendUsd != null) {
-        await this.pool.query(`UPDATE runners SET result = $2 WHERE id = $1`, [
-          r.id,
-          JSON.stringify({ ...((await this.get(r.id))?.result || {}), keySpendUsd: spendUsd }),
-        ]);
+        await this.withChildBudgetLock(r.id, async () => {
+          await this.pool.query(`UPDATE runners SET result = $2 WHERE id = $1`, [
+            r.id,
+            JSON.stringify({ ...((await this.get(r.id))?.result || {}), keySpendUsd: spendUsd }),
+          ]);
+        });
       }
       await this.audit.append({
         slug: r.slug,
@@ -6477,17 +6497,19 @@ export class Runners {
       ...(input.model ? { reportedModel: input.model } : {}),
       ...(input.models ? { reportedModels: input.models } : {}),
     };
-    const { rowCount } = await this.pool.query(
-      `UPDATE runners SET status = $2, result = $3, pr = $4, completed_at = now(), bootstrap_hash = NULL, elapsed_ms = $5, outcome = $6, change_rounds = $7 WHERE id = $1 AND status IN ('queued', 'running')`,
-      [
-        id,
-        input.status,
-        JSON.stringify(result),
-        input.pr ? JSON.stringify(input.pr) : null,
-        elapsedMs,
-        outcome,
-        changeRounds,
-      ],
+    const { rowCount } = await this.withChildBudgetLock(id, () =>
+      this.pool.query(
+        `UPDATE runners SET status = $2, result = $3, pr = $4, completed_at = now(), bootstrap_hash = NULL, elapsed_ms = $5, outcome = $6, change_rounds = $7 WHERE id = $1 AND status IN ('queued', 'running')`,
+        [
+          id,
+          input.status,
+          JSON.stringify(result),
+          input.pr ? JSON.stringify(input.pr) : null,
+          elapsedMs,
+          outcome,
+          changeRounds,
+        ],
+      ),
     );
     if (!rowCount) throw new HttpError(409, 'runner completed concurrently');
     await this.releaseIssueOwnership(r);
@@ -6799,12 +6821,14 @@ export class Runners {
     const elapsedMs = Number.isFinite(createdMs)
       ? Math.max(0, Math.round(this.silenceClock() - createdMs))
       : null;
-    const { rows } = await this.pool.query(
-      `UPDATE runners SET status = 'cancelled', outcome = 'cancelled', elapsed_ms = $4, completed_at = now(), bootstrap_hash = NULL,
+    const { rows } = await this.withChildBudgetLock(id, () =>
+      this.pool.query(
+        `UPDATE runners SET status = 'cancelled', outcome = 'cancelled', elapsed_ms = $4, completed_at = now(), bootstrap_hash = NULL,
               result = jsonb_build_object('error', 'cancelled by hub', 'cancelledBy', $2, 'reason', $3)
        WHERE id = $1 AND status IN ('queued', 'running')
        RETURNING id, slug, requester, repo, title, branch, task, ticket, pr, job_name AS "jobName", card, card_id AS "cardId", llm_key_alias AS "llmKeyAlias", budget_usd AS "budgetUsd", timeout_seconds AS "timeoutSeconds", dispatch_owner AS "dispatchOwner"`,
-      [id, canceller, why || null, elapsedMs],
+        [id, canceller, why || null, elapsedMs],
+      ),
     );
     const r = rows[0];
     if (!r) {
@@ -6960,12 +6984,14 @@ export class Runners {
       const elapsedMs = Number.isFinite(createdMs)
         ? Math.max(0, Math.round(this.silenceClock() - createdMs))
         : null;
-      const { rows } = await this.pool.query(
-        `UPDATE runners SET status = 'timed-out', outcome = 'timed-out', elapsed_ms = $3, completed_at = now(), bootstrap_hash = NULL,
+      const { rows } = await this.withChildBudgetLock(cand.id, () =>
+        this.pool.query(
+          `UPDATE runners SET status = 'timed-out', outcome = 'timed-out', elapsed_ms = $3, completed_at = now(), bootstrap_hash = NULL,
                 result = jsonb_build_object('error', 'no result within timeout')
          WHERE id = $1 AND status IN ('queued', 'running') AND created_at < now() - ($2 || ' seconds')::interval
          RETURNING id, slug, requester, repo, base, branch, title, body, task, ticket, card, card_id AS "cardId", pr, job_name AS "jobName", timeout_seconds AS "timeoutSeconds", llm_key_alias AS "llmKeyAlias", budget_usd AS "budgetUsd"`,
-        [cand.id, String(cand.timeoutSeconds || this.cfg.timeoutSeconds), elapsedMs],
+          [cand.id, String(cand.timeoutSeconds || this.cfg.timeoutSeconds), elapsedMs],
+        ),
       );
       stale.rows.push(...rows);
     }
@@ -7069,18 +7095,33 @@ export class Runners {
     if (!(sf.enabled && sf.readyQueue)) return 0;
     const leaseSeconds =
       Number(this.cfg.heartbeatLeaseSeconds) > 0 ? Number(this.cfg.heartbeatLeaseSeconds) : 300;
-    const { rows } = await this.pool.query(
-      `UPDATE runners SET status = 'timed-out', completed_at = now(), bootstrap_hash = NULL,
-              result = jsonb_build_object('error', 'runner heartbeat expired; lease reclaimed')
-       WHERE status = 'running'
+    const live = await this.pool.query(
+      `SELECT id FROM runners WHERE status = 'running'
          AND (
            (last_heartbeat_at IS NOT NULL AND last_heartbeat_at < now() - ($1 || ' seconds')::interval)
            OR (last_heartbeat_at IS NULL AND claimed_at IS NOT NULL AND claimed_at < now() - ($1 || ' seconds')::interval)
            OR (last_heartbeat_at IS NULL AND claimed_at IS NULL AND created_at < now() - ($1 || ' seconds')::interval)
-         )
-       RETURNING id, slug, requester, repo, base, branch, title, body, task, ticket, card, card_id AS "cardId", pr, job_name AS "jobName", timeout_seconds AS "timeoutSeconds", llm_key_alias AS "llmKeyAlias", budget_usd AS "budgetUsd", last_heartbeat_at AS "lastHeartbeatAt"`,
+         )`,
       [String(leaseSeconds)],
     );
+    const rows = [];
+    for (const cand of live.rows) {
+      const updated = await this.withChildBudgetLock(cand.id, () =>
+        this.pool.query(
+          `UPDATE runners SET status = 'timed-out', completed_at = now(), bootstrap_hash = NULL,
+              result = jsonb_build_object('error', 'runner heartbeat expired; lease reclaimed')
+       WHERE id = $1 AND status = 'running'
+         AND (
+           (last_heartbeat_at IS NOT NULL AND last_heartbeat_at < now() - ($2 || ' seconds')::interval)
+           OR (last_heartbeat_at IS NULL AND claimed_at IS NOT NULL AND claimed_at < now() - ($2 || ' seconds')::interval)
+           OR (last_heartbeat_at IS NULL AND claimed_at IS NULL AND created_at < now() - ($2 || ' seconds')::interval)
+         )
+       RETURNING id, slug, requester, repo, base, branch, title, body, task, ticket, card, card_id AS "cardId", pr, job_name AS "jobName", timeout_seconds AS "timeoutSeconds", llm_key_alias AS "llmKeyAlias", budget_usd AS "budgetUsd", last_heartbeat_at AS "lastHeartbeatAt"`,
+          [cand.id, String(leaseSeconds)],
+        ),
+      );
+      rows.push(...updated.rows);
+    }
     for (const r of rows) {
       await this.releaseIssueOwnership(r);
       await this.audit.append({
