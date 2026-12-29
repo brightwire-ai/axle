@@ -2121,7 +2121,8 @@ export function isHubAdminSession(principal) {
     principal.kind === 'service-account' ||
     principal.kind === 'assistant' ||
     principal.kind === 'observer' ||
-    principal.kind === 'partner-telemetry'
+    principal.kind === 'partner-telemetry' ||
+    principal.kind === AUDITOR_KIND
   )
     return false;
   if (principal.binding && principal.binding !== 'hub') return false;
@@ -2305,7 +2306,8 @@ export function toolCatalog(env = process.env, principal = null) {
     assistant ||
     observer ||
     principal?.kind === 'partner-telemetry' ||
-    principal?.kind === 'service-account'
+    principal?.kind === 'service-account' ||
+    principal?.kind === AUDITOR_KIND
   ) {
     const allowed = new Set(
       selectAllowed(
@@ -4411,6 +4413,14 @@ export async function callTool(name, args, auth, deps) {
     const allowed = allowedToolNames(edgeEnv(deps), auth.principal);
     if (!allowed.includes(name)) {
       throw Object.assign(new Error(`partner telemetry principal cannot call ${name}`), {
+        code: 'forbidden',
+      });
+    }
+  }
+  if (auth?.principal?.kind === AUDITOR_KIND) {
+    const allowed = allowedToolNames(edgeEnv(deps), auth.principal);
+    if (!allowed.includes(name)) {
+      throw Object.assign(new Error(`auditor principal cannot call ${name}`), {
         code: 'forbidden',
       });
     }

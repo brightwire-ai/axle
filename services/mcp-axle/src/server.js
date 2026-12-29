@@ -1,10 +1,11 @@
 import { createServer } from 'node:http';
 import { ASSISTANT_ROW_ID_RE } from '../../control-api/src/assistant-session-contract.js';
+import { AUDITOR_KIND } from '../../control-api/src/coding-agent-contract.js';
 import {
   PREMIUM_MODEL_USE_SKILL,
   SHIPPED_SKILLS_REPO,
 } from '../../control-api/src/shipped-skills-path.js';
-import { authorize, callTool, sessionView, toolCatalog } from './edge.js';
+import { allowedToolNames, authorize, callTool, sessionView, toolCatalog } from './edge.js';
 
 // RFC 9728 scopes_supported. An MCP client that registers itself (Claude, through
 // the MCP TypeScript SDK) names exactly this list in its dynamic client
@@ -357,6 +358,13 @@ async function proxyMentionRenew(req, res, deps) {
       return;
     }
     send(res, 502, { error: err.message });
+    return;
+  }
+  if (
+    auth?.principal?.kind === AUDITOR_KIND &&
+    !allowedToolNames(deps.env || process.env, auth.principal).includes('mention_queue_ack')
+  ) {
+    send(res, 403, { error: 'auditor principal cannot call mention_queue_ack' });
     return;
   }
   const chunks = [];

@@ -17,6 +17,7 @@ extraPaths:
   - services/control-api/src/shipped-skills-path.js
   - services/control-api/src/testbed-lease-contract.js
   - services/control-api/src/foundry-config.js
+  - services/control-api/src/coding-agent-contract.js
 timeoutMinutes: 20
 test:
   image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
