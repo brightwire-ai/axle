@@ -25,7 +25,16 @@ Every tool directory under `docs/maintainers/agents/<tool>/` contains three vers
 
 - [`claude-code`](claude-code/runbook.md) — Local Claude Code CLI (`coding-agent` lane, branch prefix `agent/claude-code/`).
 - [`antigravity`](antigravity/runbook.md) — Local or cloud Antigravity harness (`coding-agent` lane, branch prefix `agent/antigravity/`).
-- [`grok-bot`](grok-bot/runbook.md) — External read-only independent auditor (`independent-auditor` lane, `maintainer:` comment prefix, no push access).
+- [`grok-bot`](grok-bot/runbook.md) — External read-only auditor and researcher (`independent-auditor` lane, files `research-proposal` issues, zero hub/testbed access).
+
+## Harness placement
+
+Placement matches [internal-maintainers.md](../internal-maintainers.md#harness-and-subscription-placement) and [roles.md](../roles.md):
+
+- **Maintenance Spoke gateway personas** handle in-loop work; the spoke `main` agent (`axle-maintainer`) is the primary internal maintainer and performs mark-ready and merges.
+- **Out-of-band coding sessions** (`claude-code`, `antigravity`) on dedicated maintainer workstations are secondary internal maintainers: they push `agent/<tool>/*` branches and open draft PRs only, and never merge.
+- **External auditor and researcher (`grok-bot`)** performs public repository audits and `research-proposal` filing with zero Axle hub, testbed, fleet, or partner-telemetry credentials.
+- **Public contributors** work from forks and need no GitHub App.
 
 ## Branch-scoped git push helper setup
 

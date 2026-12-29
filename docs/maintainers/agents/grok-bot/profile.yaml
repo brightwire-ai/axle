@@ -1,6 +1,6 @@
 schemaVersion: agent-profile.v1
 tool: grok-bot
-displayName: Grok Bot (independent auditor)
+displayName: Grok Bot (external auditor and researcher)
 lane: independent-auditor
 branchPrefix: ""
 draftPrOnly: false
@@ -11,8 +11,8 @@ capabilities:
   allow:
     - read-issues-and-prs
     - read-docs
-    - read-hub-status
     - post-maintainer-audit-comment
+    - file-research-proposal-issue
   deny:
     - approve-pr
     - merge-or-enqueue-pr
@@ -22,3 +22,5 @@ capabilities:
     - dispatch-coding-agent
     - edit-labels-settings-secrets
     - deploy-or-operate-hub
+    - read-hub-or-testbed-diagnostics
+    - hold-hub-or-testbed-credentials
