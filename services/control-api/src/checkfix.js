@@ -1745,6 +1745,7 @@ export class CheckFixLoop {
       created = await this.runners.create(runnerInput, dispatchPrincipal, {
         slug: review.slug,
         expectedOwner,
+        internalCreate: true,
       });
     } else {
       throw new HttpError(503, 'runners service is not configured for check-fix dispatch');

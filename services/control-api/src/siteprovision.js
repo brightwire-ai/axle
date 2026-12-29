@@ -1821,7 +1821,10 @@ export class SiteProvisioner {
           tenantPolicies: { [r.slug]: [{ repo, paths: ['site/**'], ops: ['write'] }] },
         },
       );
-      const run = await this.runners.create(input, RUNNER_PRINCIPAL(r.id), { slug: r.slug });
+      const run = await this.runners.create(input, RUNNER_PRINCIPAL(r.id), {
+        slug: r.slug,
+        internalCreate: true,
+      });
       application.seed = { runnerId: run.id, repo };
     } catch (err) {
       log.warn('site seed brief failed', { id: r.id, error: err.message });

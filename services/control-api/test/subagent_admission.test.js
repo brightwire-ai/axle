@@ -727,9 +727,55 @@ test('a child cannot use runners.create for a non-governed edit, preview, or pul
   assert.equal(r.pool.tables.runners.length, 0);
   assert.equal(r.kube.jobs.length, 0);
 
-  const coding = await r.runners.create(governedCodingInput(), ENGINEERING);
+  await assert.rejects(
+    r.runners.create(governedCodingInput(), ENGINEERING),
+    (e) => e.status === 403 && /child turn/.test(e.message),
+  );
+  assert.equal(r.pool.tables.runners.length, 0);
+
+  const coding = await r.runners.dispatchCard({ cardId: '17' }, ENGINEERING);
   assert.equal(coding.task.kind, 'llm');
   assert.equal(r.pool.tables.runners.length, 1);
+});
+
+test('a tenant create with no trusted session stamp fails closed', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+  };
+  const r = rig({ texts, childScope: true });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  const unstamped = { kind: 'tenant', slug: 'hub', persona: 'engineering' };
+  await assert.rejects(
+    r.runners.create(
+      {
+        repo: REPO,
+        title: 'edit the note',
+        body: 'edit',
+        reason: 'direct edit',
+        task: { kind: 'edit', ops: [{ op: 'write', path: 'docs/note.md', content: 'x\n' }] },
+      },
+      unstamped,
+      { slug: 'hub' },
+    ),
+    (e) => e.status === 403 && /trusted session stamp/.test(e.message),
+  );
+  assert.equal(r.pool.tables.runners.length, 0);
+});
+
+test('an internal create keeps a trusted capability and does not need a tenant stamp', async () => {
+  const r = rig({ texts: {}, childScope: true });
+  const created = await r.runners.create(
+    {
+      repo: REPO,
+      title: 'seed',
+      body: 'seed',
+      reason: 'internal',
+      task: { kind: 'edit', ops: [{ op: 'write', path: 'docs/note.md', content: 'x\n' }] },
+    },
+    { kind: 'control-api', slug: null, requester: 'control-api:request:1' },
+    { slug: 'hub', internalCreate: true },
+  );
+  assert.equal(created.task.kind, 'edit');
 });
 
 test('route and tool dispatch refuse a child non-governed runner create', async () => {

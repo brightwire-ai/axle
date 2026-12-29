@@ -3298,6 +3298,7 @@ export class Runners {
       expectedOwner: retryExpectedOwner,
       notificationOrigin,
       admittedPersona,
+      cardAdmitted: true,
     });
     if (this.runnerNotifications && created?.id && ref.cardId) {
       await this.runnerNotifications
@@ -4205,21 +4206,24 @@ export class Runners {
       expectedOwner = '',
       notificationOrigin = null,
       admittedPersona = '',
+      cardAdmitted = false,
+      internalCreate = false,
     } = {},
   ) {
     this.requireEnabled();
     const slugForChild =
       slugOverride || (principal.kind === 'hub' ? this.cfg.hubSlug : principal.slug);
+    // A caller-supplied cardId is not admission. Only dispatchCard sets cardAdmitted
+    // after it has loaded and authorized the card.
     const governedCoding =
+      cardAdmitted === true &&
       Boolean(input.cardId) &&
       input.task?.kind === 'llm' &&
       input.pullRequest !== false &&
       !input.pull;
-    if (!governedCoding) {
-      // Internal create callers (check-fix, site seed) have no tenant stamp.
-      // Route dispatch already fail-closes a missing stamp when child scope is on.
-      const trusted = trustedChildPersona(principal, admittedPersona);
-      if (!(principal?.kind === 'tenant' && trusted.missing)) {
+    if (this.cfg.childScope === true && internalCreate !== true) {
+      this.childCallerPersona(principal, admittedPersona);
+      if (!governedCoding) {
         await this.refuseIfChildTurn({
           principal,
           slug: slugForChild,
@@ -4227,14 +4231,14 @@ export class Runners {
           admittedPersona,
         });
       }
-    }
-    if (governedCoding || input.task?.kind === 'llm') {
-      await this.enforceChildCodingBudget({
-        spec: { budgetUsd: input.budgetUsd },
-        principal,
-        slug: slugForChild,
-        admittedPersona,
-      });
+      if (governedCoding || input.task?.kind === 'llm') {
+        await this.enforceChildCodingBudget({
+          spec: { budgetUsd: input.budgetUsd },
+          principal,
+          slug: slugForChild,
+          admittedPersona,
+        });
+      }
     }
     if (input.pull) {
       if (principal.kind !== 'hub-agent')
