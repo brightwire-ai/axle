@@ -222,6 +222,13 @@ so its outcome is **unknown**.
 - A **confirmed terminal failure** (`failed` or `timed-out`) with an acknowledged original `runnerId`,
   a complete inventory, no sibling active or unrecognized runner, an unused retry budget, and passing
   ownership and policy checks is the only case allowed to retry once.
+- When retrying a confirmed terminal failure (including via a forked card), pass the original
+  reconciliation metadata in `submission`
+  (`{"cardId": "<id>", "submission": {"acknowledged": true, "runnerId": "<original-runner-id>", "transport": "response"}}`)
+  or via `X-Axle-Dispatch-Acknowledged` / `X-Axle-Dispatch-Runner-Id` / `X-Axle-Dispatch-Transport`
+  headers (optional `X-Axle-Dispatch-Id` correlates the dispatch). Omitting reconciliation metadata
+  still triggers server-side enforcement: active runs across all branches, late completions, and
+  unacknowledged terminal failures hold with HTTP `409`.
 
 On a later turn (an event wakes you, or the sweep's turn): `control_api_request GET
 /api/tenants/<slug>/runners/<id>`. The runner's `status` is one of **queued**, **running**,
@@ -235,9 +242,12 @@ where the platform supports it; until then you post it and name the runner id as
 - `failed` or `timed-out` (confirmed terminal failure only — never a submission transport timeout):
   **resubmit once** with the **log excerpt** folded into the brief of a
   **forked card** `<cardId>.1` (`fork_reason: fix`, `fix_cycle` +1, same branch, parent's report
-  in `## INPUTS`) and dispatch that card only after verifying the original dispatch identity,
-  complete inventory, unused retry budget, and passing ownership and policy checks; a second failure
-  is `## REPORT blocked` and **Blockers** with the two log excerpts; there is no third attempt. In that same turn,
+  in `## INPUTS`) and dispatch that card with the original `submission` metadata (`acknowledged: true`,
+  original `runnerId`, `transport: "response"`) or matching `X-Axle-Dispatch-*` headers only after
+  verifying the original dispatch identity, complete inventory, unused retry budget, and passing
+  ownership and policy checks. The server resolves the fork's parent card server-side and reconciles
+  against the parent's runner ledger and single-retry budget (unresolved forks hold with HTTP `409`).
+  A second failure is `## REPORT blocked` and **Blockers** with the two log excerpts; there is no third attempt. In that same turn,
   `sessions_send` the fronted seat (`main` on the hub) the plain status: what failed, the
   retry already under way or that the card is Blocked, the color and who merges (red,
   yellow, or green; no class name), and the card link. On the hub, a red pull request or

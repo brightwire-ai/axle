@@ -304,6 +304,18 @@ CREATE INDEX IF NOT EXISTS runners_repo_branch_created_idx ON runners (repo, bra
 CREATE UNIQUE INDEX IF NOT EXISTS runners_active_lease_idx
   ON runners (slug, card_id, branch)
   WHERE card_id IS NOT NULL AND status IN ('queued', 'running', 'partial');
+-- Cross-branch card-level active execution lock and dispatch correlation id:
+-- root_card_id groups a card and its fix-retry forks under one active slot across replicas,
+-- and dispatch_id correlates retries by original dispatch identity.
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS root_card_id text;
+ALTER TABLE runners ADD COLUMN IF NOT EXISTS dispatch_id text;
+UPDATE runners SET root_card_id = card_id WHERE root_card_id IS NULL AND card_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS runners_active_card_idx
+  ON runners (slug, root_card_id)
+  WHERE root_card_id IS NOT NULL AND status IN ('queued', 'running', 'partial');
+CREATE INDEX IF NOT EXISTS runners_slug_dispatch_id_idx
+  ON runners (slug, dispatch_id)
+  WHERE dispatch_id IS NOT NULL;
 -- Write-time canonical GitHub issue ownership lock (#2408): at most one active runner per
 -- (slug, canonical_issue) regardless of card_id or branch, plus pre-card/pre-handoff reservations.
 ALTER TABLE runners ADD COLUMN IF NOT EXISTS canonical_issue text;

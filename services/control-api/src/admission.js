@@ -109,6 +109,47 @@ export async function activeRunnerForLease(pool, scope) {
 }
 
 /**
+ * The active (queued | running | partial) row for a card or its root card lineage across all
+ * branches, or null. Used to resolve cross-process `runners_active_card_idx` collisions.
+ */
+export async function activeRunnerForCard(pool, { slug, cardId = null, rootCardId = null }) {
+  const slugStr = String(slug || '');
+  const cid = cardId == null ? null : String(cardId);
+  const rid = rootCardId == null ? cid : String(rootCardId);
+  if (!cid && !rid) return null;
+  const seen = new Set();
+  const candidates = [];
+  const collect = async (col, val) => {
+    if (!val) return;
+    const { rows } = await pool.query(
+      `SELECT id, branch, status, card_id AS "cardId", root_card_id AS "rootCardId", card_hash AS "cardHash", dispatch_generation AS "dispatchGeneration"
+       FROM runners
+       WHERE slug = $1 AND ${col} = $2
+       ORDER BY dispatch_generation DESC, created_at DESC, id ASC`,
+      [slugStr, val],
+    );
+    for (const r of rows || []) {
+      if (!r?.id || seen.has(r.id)) continue;
+      if (!RUNNER_ACTIVE_STATES.includes(r.status)) continue;
+      seen.add(r.id);
+      candidates.push({
+        id: r.id,
+        branch: r.branch ?? null,
+        status: r.status,
+        cardId: r.cardId ?? null,
+        rootCardId: r.rootCardId ?? null,
+        cardHash: r.cardHash ?? null,
+        generation: Number(r.dispatchGeneration) || 1,
+      });
+    }
+  };
+  await collect('root_card_id', rid);
+  if (cid) await collect('card_id', cid);
+  if (rid && rid !== cid) await collect('card_id', rid);
+  return candidates[0] || null;
+}
+
+/**
  * Resolve a lost admission race against the row that won it (F3, F4): an unchanged brief is handed
  * the existing runner; a changed brief is refused because it would need the generation transitioned
  * (cancel/redirect, unit 8) rather than joined.
@@ -128,13 +169,20 @@ export async function resolveLeaseCollision(pool, scope) {
 // - `gates`: one per (slug, cardId, branch) lease scope
 // - `cardGates`: one per (slug, cardId) card scope (prevents cross-branch active duplicates & retry races)
 // - `issueGates`: global per canonicalIssue so concurrent cross-spoke admissions serialize cleanly
-// Strict lock order: issue gate -> card gate -> lease gate so cycles are impossible.
+// Strict lock order: issue gate -> sorted card gates -> lease gate so cycles are impossible.
 // No database connection or transaction is ever held across these gates, network fetches,
 // or nested pool queries — cross-process serialization is enforced by the partial unique
-// indexes (runners_active_lease_idx, runners_active_issue_idx, and issue_ownership_global_active_idx).
-const gates = new Map();
-const cardGates = new Map();
-const issueGates = new Map();
+// indexes (runners_active_card_idx, runners_active_lease_idx, runners_active_issue_idx, and
+// issue_ownership_global_active_idx).
+export function createGateRegistry() {
+  return {
+    gates: new Map(),
+    cardGates: new Map(),
+    issueGates: new Map(),
+  };
+}
+
+const defaultRegistry = createGateRegistry();
 
 function cardGateKey(slug, cardId) {
   return `${slug}\u0000${cardId}`;
@@ -157,6 +205,24 @@ async function acquireGate(map, key) {
     map.delete(key);
     release();
   };
+}
+
+async function acquireCardGates(map, slug, ids) {
+  const keys = [
+    ...new Set(ids.filter((v) => v != null && String(v) !== '').map((v) => cardGateKey(slug, v))),
+  ].sort();
+  const releases = [];
+  try {
+    for (const key of keys) {
+      releases.push(await acquireGate(map, key));
+    }
+    return () => {
+      for (let i = releases.length - 1; i >= 0; i -= 1) releases[i]();
+    };
+  } catch (err) {
+    for (let i = releases.length - 1; i >= 0; i -= 1) releases[i]();
+    throw err;
+  }
 }
 
 /**
@@ -204,18 +270,23 @@ export async function admitExecution(
   {
     slug,
     cardId,
+    rootCardId = null,
     branch,
     cardHash = null,
     canonicalIssue = null,
     ownershipGeneration = null,
     ownershipCheck = null,
     dispatchGate = null,
+    allowIdempotentShortCircuit = true,
+    gateRegistry = null,
   },
   insert,
 ) {
   if (typeof insert !== 'function') throw new Error('admission needs an insert callback');
+  const registry = gateRegistry || defaultRegistry;
   const scope = {
     ...leaseScope({ slug, cardId, branch }),
+    rootCardId: rootCardId == null ? null : String(rootCardId),
     cardHash: cardHash == null ? null : String(cardHash),
     canonicalIssue: canonicalIssue == null ? null : String(canonicalIssue),
     ownershipGeneration: ownershipGeneration == null ? null : Number(ownershipGeneration),
@@ -236,28 +307,40 @@ export async function admitExecution(
     };
   }
   const releaseIssue = scope.canonicalIssue
-    ? await acquireGate(issueGates, issueGateKey(scope.slug, scope.canonicalIssue))
+    ? await acquireGate(registry.issueGates, issueGateKey(scope.slug, scope.canonicalIssue))
     : null;
-  let releaseCard = null;
+  let releaseCards = null;
   let releaseLease = null;
   try {
-    releaseCard = await acquireGate(cardGates, cardGateKey(scope.slug, scope.cardId));
-    releaseLease = await acquireGate(gates, leaseKey(scope));
+    releaseCards = await acquireCardGates(registry.cardGates, scope.slug, [
+      scope.cardId,
+      scope.rootCardId,
+    ]);
+    releaseLease = await acquireGate(registry.gates, leaseKey(scope));
+    // Preserve idempotent adoption of an active same-brief lease BEFORE running external
+    // ownership reads so an unchanged re-dispatch returns the active runner even if its own
+    // open draft PR or a transient GitHub failure would fail ownership verification.
+    if (allowIdempotentShortCircuit === true) {
+      const existingActive = await activeRunnerForLease(pool, scope);
+      if (existingActive && sameBrief(existingActive.cardHash, scope.cardHash)) {
+        return { kind: 'existing', runner: existingActive.id };
+      }
+    }
     let gateResult = null;
+    if (typeof dispatchGate === 'function') {
+      gateResult = await dispatchGate({ client: pool });
+      if (gateResult?.adoptRunnerId) {
+        return { kind: 'existing', runner: gateResult.adoptRunnerId };
+      }
+    }
     if (typeof ownershipCheck === 'function') {
       try {
         await ownershipCheck({ client: pool, generation: null, supersedesRunnerId: null });
       } catch (ownershipErr) {
-        if (typeof dispatchGate === 'function') {
-          await dispatchGate({ client: pool, ownershipOk: false, ownershipError: ownershipErr });
+        if (typeof gateResult?.onOwnershipError === 'function') {
+          gateResult.onOwnershipError(ownershipErr);
         }
         throw ownershipErr;
-      }
-    }
-    if (typeof dispatchGate === 'function') {
-      gateResult = await dispatchGate({ client: pool, ownershipOk: true });
-      if (gateResult?.adoptRunnerId) {
-        return { kind: 'existing', runner: gateResult.adoptRunnerId };
       }
     }
     // An active row already holds this lease. Do not invent a generation for it:
@@ -279,26 +362,133 @@ export async function admitExecution(
       ownershipGeneration: scope.ownershipGeneration,
       dispatchOutcome: gateResult?.decision || null,
       isRetry: gateResult?.isRetry === true,
+      gateResult,
     });
     return { kind: 'admitted', runner };
   } finally {
     if (releaseLease) releaseLease();
-    if (releaseCard) releaseCard();
+    if (releaseCards) releaseCards();
     if (releaseIssue) releaseIssue();
   }
 }
 
 /**
- * The unique-index backstop for cross-process races (23505 on runners_active_lease_idx or
- * runners_active_issue_idx): answer with the row that won the key — same brief handed back,
- * changed brief/issue refused — or fail closed with a deterministic 409 when unresolved.
+ * Serialize gateway subagent admission using the same `issueGates -> cardGates` lock order as
+ * `admitExecution`, running dispatch reconciliation before ownership verification so active
+ * same-hash subagents are adopted idempotently.
+ */
+export async function admitSubagent(
+  pool,
+  {
+    slug,
+    cardId,
+    rootCardId = null,
+    canonicalIssue = null,
+    ownershipCheck = null,
+    dispatchGate = null,
+    gateRegistry = null,
+  },
+  start,
+) {
+  if (typeof start !== 'function') throw new Error('subagent admission needs a start callback');
+  const registry = gateRegistry || defaultRegistry;
+  const slugStr = String(slug || '');
+  const cid = cardId == null ? null : String(cardId);
+  const rid = rootCardId == null ? null : String(rootCardId);
+  const issueKey = canonicalIssue == null ? null : String(canonicalIssue);
+
+  const releaseIssue = issueKey
+    ? await acquireGate(registry.issueGates, issueGateKey(slugStr, issueKey))
+    : null;
+  let releaseCards = null;
+  try {
+    releaseCards = await acquireCardGates(registry.cardGates, slugStr, [cid, rid]);
+    let gateResult = null;
+    if (typeof dispatchGate === 'function') {
+      gateResult = await dispatchGate({ client: pool });
+      if (gateResult?.adoptRecord || gateResult?.adoptRunnerId) {
+        return {
+          kind: 'existing',
+          runner: gateResult.adoptRecord || { id: gateResult.adoptRunnerId },
+        };
+      }
+    }
+    if (typeof ownershipCheck === 'function') {
+      try {
+        await ownershipCheck({ client: pool });
+      } catch (ownershipErr) {
+        if (typeof gateResult?.onOwnershipError === 'function') {
+          gateResult.onOwnershipError(ownershipErr);
+        }
+        throw ownershipErr;
+      }
+    }
+    const result = await start({
+      isRetry: gateResult?.isRetry === true,
+      dispatchOutcome: gateResult?.decision || null,
+      gateResult,
+    });
+    return { kind: 'admitted', runner: result };
+  } finally {
+    if (releaseCards) releaseCards();
+    if (releaseIssue) releaseIssue();
+  }
+}
+
+/**
+ * The unique-index backstop for cross-process races (23505 on runners_active_card_idx,
+ * runners_active_lease_idx, or runners_active_issue_idx): answer with the row that won the
+ * key — same brief handed back, changed brief/branch/issue refused — or fail closed with a
+ * deterministic 409 when unresolved.
  */
 export async function resolveUniqueViolation(
   pool,
   err,
-  { slug, cardId, branch, cardHash = null, canonicalIssue = null },
+  {
+    slug,
+    cardId,
+    rootCardId = null,
+    branch,
+    cardHash = null,
+    canonicalIssue = null,
+    hasExplicitSubmission = false,
+  },
 ) {
   if (err?.code !== '23505') throw err;
+  if (err?.constraint === 'runners_active_card_idx') {
+    const active = await activeRunnerForCard(pool, { slug, cardId, rootCardId });
+    if (
+      active &&
+      !hasExplicitSubmission &&
+      active.branch === branch &&
+      sameBrief(active.cardHash, cardHash)
+    ) {
+      return active.id;
+    }
+    if (active) {
+      throw new HttpError(
+        409,
+        `dispatch held for card ${cardId || 'unknown'} (active runner ${active.id} already holds this card on branch ${active.branch || 'unknown'})`,
+        {
+          code: 'dispatch_outcome_hold',
+          hold: true,
+          action: hasExplicitSubmission ? 'wait' : 'adopt',
+          outcome: 'active',
+          reason: hasExplicitSubmission ? 'runner-active' : 'late-acceptance',
+          runnerId: active.id,
+          attempts: null,
+          retriesLeft: null,
+          attemptsStatus: 'unknown',
+          retriesLeftStatus: 'unknown',
+        },
+      );
+    }
+    throw new HttpError(
+      409,
+      `card ${cardId || 'unknown'} already has an active runner (unresolved after a card race)`,
+      { code: 'dispatch_outcome_hold', hold: true },
+    );
+  }
   if (err?.constraint === 'runners_active_issue_idx' && canonicalIssue) {
     await resolveIssueCollision(pool, { slug, canonicalIssue, cardId, branch });
     if (cardId && branch) {

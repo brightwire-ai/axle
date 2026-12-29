@@ -976,6 +976,29 @@ export class Directives {
     return null;
   }
 
+  /**
+   * List `run-subagent` directives for a tenant (and optionally lookup one by directive id across
+   * tenants so cross-tenant mismatches are surfaced to `classifyDispatchOutcome`).
+   */
+  async listSubagents({ slug, runnerId = null } = {}) {
+    const { rows } = await this.pool.query(
+      `SELECT id, slug, params, requester, status, result FROM directives WHERE slug = $1 AND type = 'run-subagent'`,
+      [String(slug || '')],
+    );
+    const out = Array.isArray(rows) ? [...rows] : [];
+    const targetId = typeof runnerId === 'string' && runnerId.trim() ? runnerId.trim() : null;
+    if (targetId && !targetId.startsWith('subagent:')) {
+      const byId = await this.pool.query(
+        `SELECT id, slug, params, requester, status, result FROM directives WHERE id = $1 AND type = 'run-subagent'`,
+        [targetId],
+      );
+      for (const r of byId?.rows || []) {
+        if (!out.some((existing) => existing.id === r.id)) out.push(r);
+      }
+    }
+    return out;
+  }
+
   /** Run-turns already issued for one ticket, oldest first. The blocker resume cap, its idempotency key, and the ticket-wake coalesce read this. */
   async listByTicket(slug, ticket) {
     const { rows } = await this.pool.query(

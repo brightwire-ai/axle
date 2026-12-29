@@ -58,7 +58,7 @@ import { validateNamespaceName } from './diagnostics.js';
 import { parseWindow } from './digest.js';
 import { DIRECTIVE_TYPES, validateDirectiveInput, validateResultInput } from './directives.js';
 import { admittedAgent, CARD_READ, grantCardId } from './dispatch-grants.js';
-import { submissionFromHeaders } from './dispatch-reconcile.js';
+import { dispatchIdFromHeaders, submissionFromHeaders } from './dispatch-reconcile.js';
 import { registerEmailTurn } from './email-turn.js';
 import { spokeWebPersona } from './firecrawl-contract.js';
 import { parseShape } from './fleetread.js';
@@ -5712,12 +5712,14 @@ export function buildRouter(svc) {
         'runners are not configured (RUNNER_JOB_TEMPLATE_PATH / Kubernetes client)',
       );
     const submission = submissionFromHeaders(req?.headers);
+    const dispatchId = dispatchIdFromHeaders(req?.headers);
     // Card reference only. An inline brief, including a pull repair, is 400 and creates nothing.
     return {
       status: 201,
       body: await svcRunners.dispatchCard(body, principal, {
         route: 'operator',
         ...(submission ? { submission } : {}),
+        ...(dispatchId ? { dispatchId } : {}),
       }),
     };
   });
@@ -5933,6 +5935,7 @@ export function buildRouter(svc) {
       dispatchExpectedOwner = ownerIdentityForPrincipal(ownershipCaller);
     }
     const submission = submissionFromHeaders(req?.headers);
+    const dispatchId = dispatchIdFromHeaders(req?.headers);
     return {
       status: 201,
       body: await svcRunners.dispatchCard(body, principal, {
@@ -5946,6 +5949,7 @@ export function buildRouter(svc) {
         admittedPersona: req.headers['x-axle-agent'],
         ...(dispatchExpectedOwner ? { expectedOwner: dispatchExpectedOwner } : {}),
         ...(submission ? { submission } : {}),
+        ...(dispatchId ? { dispatchId } : {}),
         // Requester session from the same turn binding, stored only when it
         // names that persona. Absent or mismatched: the run posts nothing.
         requesterSession: requesterSessionFromTurn(
@@ -6211,11 +6215,14 @@ export function buildRouter(svc) {
     fenceTenantReview(principal, review);
     return checkfixReady().state(review);
   });
-  r.add('POST', '/api/reviews/:id/check-fix', async ({ principal, params, body }) => {
+  r.add('POST', '/api/reviews/:id/check-fix', async ({ principal, params, body, req }) => {
     requireScope(principal, 'runners:create');
     const review = await reviewsReady().mustGet(params.id);
     fenceTenantReview(principal, review);
-    return checkfixReady().step(review, { principal, input: body || {} });
+    const headerSub = submissionFromHeaders(req?.headers);
+    const input = body && typeof body === 'object' && !Array.isArray(body) ? { ...body } : {};
+    if (headerSub && input.submission === undefined) input.submission = headerSub;
+    return checkfixReady().step(review, { principal, input });
   });
   // ---- tenant-scoped reviews (spoke wiki): the tenant's reviewer persona, through its sidecar proxy ----
   const tenantReview = async (principal, slug, id) => {

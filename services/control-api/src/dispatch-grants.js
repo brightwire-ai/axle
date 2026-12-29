@@ -30,7 +30,10 @@ export function admittedAgent(header) {
   return personaId(header);
 }
 
-/** `{ cardId }` only. A persona field, or any other field, is refused. */
+/**
+ * `/dispatch-grants` accepts `{ cardId }` only. A persona field, or any other field, is refused.
+ * (The sidecar extracts `cardId` from `{ card | cardId, submission? }` via `cardDispatchId`.)
+ */
 export function grantCardId(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return '';
   if (Object.keys(body).some((key) => key !== 'cardId')) return '';
