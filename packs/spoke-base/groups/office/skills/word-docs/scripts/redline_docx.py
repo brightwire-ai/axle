@@ -301,6 +301,8 @@ def validate_spec(spec):
             raise RedlineError("text must stay inside one paragraph")
         elif any(ord(c) < 32 and c != "\t" for c in text):
             raise RedlineError("text contains a character Word cannot store")
+        if op == "replace" and text == find:
+            raise RedlineError("replace text must differ from find")
         occurrence = edit.get("occurrence", 1)
         if (
             not isinstance(occurrence, int)
@@ -311,6 +313,73 @@ def validate_spec(spec):
             raise RedlineError("occurrence must be a positive integer")
         clean.append({"op": op, "find": find, "text": text, "occurrence": occurrence})
     return author, date, clean
+
+
+STORY_PART_RE = re.compile(
+    r"^word/(document|header\d+|footer\d+|footnotes|endnotes|comments)\.xml$"
+)
+REVISION_TAGS = ("ins", "del", "moveFrom", "moveTo")
+OFF_VALUES = {"0", "false", "off"}
+
+
+def _xml_root(data):
+    if not data:
+        return None
+    payload = data[3:] if data.startswith(b"\xef\xbb\xbf") else data
+    try:
+        return ET.fromstring(payload)
+    except ET.ParseError:
+        return None
+
+
+def document_protection_enforced(files):
+    root = _xml_root(files.get("word/settings.xml"))
+    if root is None:
+        return False
+    protection = root.find(q("documentProtection"))
+    if protection is None:
+        return False
+    enforcement = (protection.get(q("enforcement")) or "1").strip().lower()
+    return enforcement not in OFF_VALUES
+
+
+def revision_history(files):
+    counts = {name: 0 for name in REVISION_TAGS}
+    for part, data in files.items():
+        if not STORY_PART_RE.match(part):
+            continue
+        root = _xml_root(data)
+        if root is None:
+            continue
+        for name in REVISION_TAGS:
+            counts[name] += sum(1 for _el in root.iter(q(name)))
+    return counts
+
+
+def admit_clean_source(files):
+    if document_protection_enforced(files):
+        raise RedlineError("document protection is enforced; the source was not edited")
+    counts = revision_history(files)
+    total = sum(counts.values())
+    if total:
+        parts = []
+        labels = {
+            "ins": "insertion",
+            "del": "deletion",
+            "moveFrom": "move-from",
+            "moveTo": "move-to",
+        }
+        for name in REVISION_TAGS:
+            n = counts[name]
+            if not n:
+                continue
+            label = labels[name]
+            parts.append(f"{n} {label}{'' if n == 1 else 's'}")
+        detail = ", ".join(parts)
+        raise RedlineError(
+            "document has unresolved revision history "
+            f"({detail}; {total} total); clean-source mode refused the edit"
+        )
 
 
 def header_footer_has(files, needle):
@@ -1040,6 +1109,7 @@ def store_package(files, infos):
 
 def _redline(data, author, date, edits):
     files, infos = load_package(data)
+    admit_clean_source(files)
     xml = files["word/document.xml"]
     if len(xml) > MAX_XML:
         raise RedlineError("document body exceeds 8 MiB")

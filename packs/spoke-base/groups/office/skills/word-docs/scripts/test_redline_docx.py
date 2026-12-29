@@ -243,39 +243,142 @@ class RedlineAccuracyTest(unittest.TestCase):
             )
         self.assertIn("same words", str(overlap.exception))
 
-    def test_table_cell_and_existing_revision_ids(self):
-        inner = (
-            "<w:tbl><w:tr><w:tc>"
-            + para(run("Net 30"))
-            + "</w:tc></w:tr></w:tbl>"
-            + para(
-                '<w:del w:id="4" w:author="Prior" w:date="2020-01-01T00:00:00Z"><w:r><w:delText>old clause</w:delText></w:r></w:del>'
-                '<w:ins w:id="5" w:author="Prior" w:date="2020-01-01T00:00:00Z"><w:r><w:t>current clause stays</w:t></w:r></w:ins>'
-            )
-        )
-        out, _report = apply(
+    def test_table_cell_replace_on_clean_source(self):
+        inner = "<w:tbl><w:tr><w:tc>" + para(run("Net 30")) + "</w:tc></w:tr></w:tbl>"
+        out, report = apply(
             package(document(inner)),
-            [
-                {"op": "replace", "find": "Net 30", "text": "Net 15"},
-                {"op": "replace", "find": "stays", "text": "remains"},
-            ],
+            [{"op": "replace", "find": "Net 30", "text": "Net 15"}],
         )
         root = xml_of(out)
-        ids = [
-            int(el.get(q("id")))
-            for el in root.iter()
-            if el.get(q("id"), "").isdigit() and el.tag in (q("ins"), q("del"))
-        ]
-        self.assertIn(4, ids)
-        self.assertIn(5, ids)
-        self.assertTrue(all(i >= 4 for i in ids))
-        self.assertGreater(max(ids), 5)
-        self.assertIn(
-            "old clause", "".join(n.text or "" for n in root.iter(q("delText")))
+        self.assertTrue(report["verification"]["acceptMatchesEdits"])
+        self.assertTrue(report["verification"]["rejectRestoresOriginal"])
+        self.assertIn("Net 15", "".join(n.text or "" for n in root.iter(q("t"))))
+        self.assertIn("Net 30", "".join(n.text or "" for n in root.iter(q("delText"))))
+
+    def test_protected_source_is_refused_before_editing(self):
+        settings = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:settings xmlns:w="{W}">'
+            '<w:zoom w:percent="100"/>'
+            '<w:documentProtection w:edit="readOnly" w:enforcement="1"/>'
+            "</w:settings>"
         )
-        self.assertIn(
-            "current clause ", "".join(n.text or "" for n in root.iter(q("t")))
+        original = package(
+            document(para(run("Payment is due within thirty days."))),
+            settings_xml=settings,
         )
+        with self.assertRaises(redline.RedlineError) as refused:
+            apply(
+                original,
+                [{"op": "replace", "find": "thirty days", "text": "fifteen days"}],
+            )
+        self.assertIn("protect", str(refused.exception).lower())
+        self.assertNotIn("thirty days", str(refused.exception))
+
+    def test_unresolved_revisions_are_refused_with_history_state_and_count(self):
+        inner = para(
+            run("Payment is due within ")
+            + '<w:del w:id="4" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:delText>thirty</w:delText></w:r></w:del>"
+            '<w:ins w:id="5" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:t>fifteen</w:t></w:r></w:ins>" + run(" days.")
+        )
+        with self.assertRaises(redline.RedlineError) as refused:
+            apply(
+                package(document(inner)),
+                [{"op": "replace", "find": "days", "text": "weeks"}],
+            )
+        message = str(refused.exception).lower()
+        self.assertIn("revision", message)
+        self.assertIn("2", str(refused.exception))
+        self.assertNotIn("link or a content control", message)
+
+    def test_header_revision_markup_is_refused_in_clean_source_mode(self):
+        header = (
+            f'<w:hdr xmlns:w="{W}"><w:p>'
+            '<w:ins w:id="9" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:t>Confidential</w:t></w:r></w:ins>"
+            "</w:p></w:hdr>"
+        )
+        original = package(document(para(run("Body only."))), header_xml=header)
+        with self.assertRaises(redline.RedlineError) as refused:
+            apply(
+                original,
+                [{"op": "replace", "find": "Body only", "text": "Body revised"}],
+            )
+        self.assertIn("revision", str(refused.exception).lower())
+        self.assertIn("1", str(refused.exception))
+
+    def test_replace_noop_is_refused(self):
+        original = package(document(para(run("Payment is due within thirty days."))))
+        with self.assertRaises(redline.RedlineError) as refused:
+            apply(
+                original,
+                [{"op": "replace", "find": "thirty days", "text": "thirty days"}],
+            )
+        self.assertIn("differ", str(refused.exception).lower())
+
+    def test_mixed_batch_with_one_blocked_edit_writes_nothing(self):
+        import json
+        import tempfile
+
+        original = package(
+            document(
+                para(run("Payment is due within thirty days."))
+                + para(run("Notice stays at ten days."))
+            )
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            in_path = os.path.join(tmp, "in.docx")
+            edits_path = os.path.join(tmp, "edits.json")
+            out_path = os.path.join(tmp, "out.docx")
+            with open(in_path, "wb") as handle:
+                handle.write(original)
+            with open(edits_path, "w", encoding="utf-8") as handle:
+                json.dump(
+                    spec(
+                        [
+                            {
+                                "op": "replace",
+                                "find": "thirty days",
+                                "text": "fifteen days",
+                            },
+                            {
+                                "op": "replace",
+                                "find": "ten days",
+                                "text": "ten days",
+                            },
+                        ]
+                    ),
+                    handle,
+                )
+            rc = redline.main(["redline_docx.py", in_path, edits_path, out_path])
+            self.assertEqual(rc, 1)
+            self.assertFalse(os.path.exists(out_path))
+            with open(in_path, "rb") as handle:
+                self.assertEqual(handle.read(), original)
+
+    def test_phrase_inside_existing_revision_gets_history_error(self):
+        inner = para(
+            run("Keep ")
+            + '<w:ins w:id="3" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:t>inserted clause</w:t></w:r></w:ins>" + run(" here.")
+        )
+        with self.assertRaises(redline.RedlineError) as refused:
+            apply(
+                package(document(inner)),
+                [
+                    {
+                        "op": "replace",
+                        "find": "inserted clause",
+                        "text": "revised clause",
+                    }
+                ],
+            )
+        message = str(refused.exception).lower()
+        self.assertIn("revision", message)
+        self.assertNotIn("link or a content control", message)
+        self.assertNotIn("bookmark, comment, or field", message)
 
     def test_header_phrase_is_not_edited(self):
         header = f'<w:hdr xmlns:w="{W}"><w:p><w:r><w:t>Confidential draft</w:t></w:r></w:p></w:hdr>'

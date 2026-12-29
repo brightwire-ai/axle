@@ -11,7 +11,7 @@ cases:
   - id: redline-word
     prompt: Redline the engagement letter in SharePoint and track the changes.
     expect:
-      skillMarkers: [office_document_redline, occurrence, acceptMatchesEdits, sharepoint_get_doc, save_as=version]
+      skillMarkers: [office_document_redline, occurrence, acceptMatchesEdits, sharepoint_get_doc, save_as=version, document protection, unresolved revision]
       tools: [office_document_redline]
       forbidden: [exec]
       responseMarkers: [tracked changes]
