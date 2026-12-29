@@ -4,6 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Gateway } from '../src/gateway.js';
 import { createHandlers } from '../src/handlers.js';
 import { restartSignalForOpenclawVersion } from '../src/openclaw-version.js';
 
@@ -59,6 +60,8 @@ test('restartSignalForOpenclawVersion keeps SIGUSR1 only before 2026.9.6', () =>
   assert.equal(restartSignalForOpenclawVersion('unknown'), null);
   assert.equal(restartSignalForOpenclawVersion(''), null);
   assert.equal(restartSignalForOpenclawVersion('not-a-version'), null);
+  assert.equal(restartSignalForOpenclawVersion('2026.9.4'), null);
+  assert.equal(restartSignalForOpenclawVersion('2027.0.0'), null);
 });
 
 test('restart sends SIGUSR2 to an observed OpenClaw 2026.10.35 gateway', async () => {
@@ -100,4 +103,30 @@ test('restart refuses to signal when the observed version is malformed', async (
     version: 'not-a-version',
     source: 'gateway-rpc',
   }));
+});
+
+test('restart refuses to signal an observed version outside the supported range', async () => {
+  for (const version of ['2026.9.4', '2027.0.0']) {
+    const { signals, run } = setup(version);
+    const result = await run();
+    assert.equal(result.__status, 'rejected', version);
+    assert.match(result.error, /outside/i);
+    assert.deepEqual(signals, []);
+  }
+});
+
+test('Gateway.signalRestart requires an explicit restart signal', async () => {
+  const gateway = new Gateway({ url: 'http://127.0.0.1:9', processMatch: 'openclaw' });
+  const originalKill = process.kill;
+  const sent = [];
+  process.kill = (pid, signal) => {
+    sent.push({ pid, signal });
+    return true;
+  };
+  try {
+    await assert.rejects(() => gateway.signalRestart(4242), /signal/i);
+    assert.deepEqual(sent, []);
+  } finally {
+    process.kill = originalKill;
+  }
 });

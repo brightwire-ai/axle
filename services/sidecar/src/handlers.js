@@ -365,11 +365,19 @@ export function createHandlers({
       );
     const before = await gateway.health();
     const runtime = await observeRuntime(before);
-    const signal = restartSignalForOpenclawVersion(runtime.observedVersion);
+    const signal = restartSignalForOpenclawVersion(
+      runtime.observedVersion,
+      cfg.supportedOpenclawRange,
+    );
     if (!signal) {
+      const observed = runtime.observedVersion || 'unknown';
+      const reason =
+        observed === 'unknown'
+          ? 'gateway OpenClaw version is unknown; refusing to guess the restart signal'
+          : `gateway OpenClaw version ${observed} is outside the supported range; refusing to guess the restart signal`;
       return {
         __status: 'rejected',
-        error: `gateway OpenClaw version is unknown (${runtime.observedVersion || 'unknown'}); refusing to guess the restart signal`,
+        error: reason,
         idleGate: gate,
       };
     }

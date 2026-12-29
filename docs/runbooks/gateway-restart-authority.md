@@ -9,7 +9,7 @@ A directive goes to the spoke sidecar, never to the agent ([ADR-003](../adr/ADR-
 | Class | What it is | Turns in flight |
 |---|---|---|
 | Soft reload | Directive `reload-config`. The gateway watches its config (`gateway.reload.mode=hybrid`) and applies the mounted base. The sidecar re-hashes and records the result. `params.force=true` is not this class: it calls `restart` and runs the idle gate | Kept, when the gateway accepts the reload |
-| Hard restart | Directive `restart`. Default `sidecar.restart.mode` is `signal`: SIGUSR2 to an OpenClaw 2026.10.35 gateway process, which drains and restarts (`shareProcessNamespace` is required). An observed 2026.9.5 gateway still receives SIGUSR1. An unknown observed version refuses the signal restart. `pod-delete` deletes the pod and the Deployment recreates it | Lost when the process is signaled or the pod is replaced |
+| Hard restart | Directive `restart`. Default `sidecar.restart.mode` is `signal`: SIGUSR2 to an OpenClaw 2026.10.35 gateway process, which drains and restarts (`shareProcessNamespace` is required). An observed 2026.9.5 gateway still receives SIGUSR1. An unknown or unsupported observed version refuses the signal restart. `pod-delete` deletes the pod and the Deployment recreates it | Lost when the process is signaled or the pod is replaced |
 | Fleet roll | A pack, chart, or image pin in a fleet pull request. Argo sync replaces the pod | Lost when the pod is replaced. The quiet-window rule below applies |
 
 Prefer a soft reload when the change is config the gateway already watches. A pin is a fleet roll because the image, the chart, or the environment changed. Batch pins for one spoke into one pull request so the pod restarts once.

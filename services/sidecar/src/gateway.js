@@ -777,7 +777,10 @@ export class Gateway {
     };
   }
 
-  async signalRestart(pid, signal = 'SIGUSR2') {
+  async signalRestart(pid, signal) {
+    if (signal !== 'SIGUSR1' && signal !== 'SIGUSR2') {
+      throw new Error('restart signal is required');
+    }
     process.kill(pid, signal);
   }
 
