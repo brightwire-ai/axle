@@ -1212,6 +1212,21 @@ policy:
   adminPolicies: []
   # Self-correcting before_tool_call redirect hints for claimed exclusive tools (plugins/policy-engine, SC05). Default off.
   specialistRedirects: false
+  # Per-turn read and discovery budget enforced across nested Code Mode calls, retries, and invocations.
+  # Default off. When enabled, configure limitsByRole (and/or defaultLimits) with non-negative integers;
+  # missing or invalid limits fail closed. Use wider role limits for larger authorized reviews.
+  # Example:
+  #   turnReadBudget:
+  #     enabled: true
+  #     limitsByRole:
+  #       maintenance-inventory:
+  #         maxReads: 25
+  #         maxDiscovery: 10
+  #       authorized-review:
+  #         maxReads: 120
+  #         maxDiscovery: 30
+  turnReadBudget:
+    enabled: false
   # Per-persona allow/deny from the pack manifest is applied by the plugin at
   # runtime; this is the operator (Tier-0) layer only.
 

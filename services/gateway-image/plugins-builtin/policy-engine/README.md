@@ -10,10 +10,11 @@ Shape expected (from the current implementation in the seed repository):
 
 ```
 policy-engine/
+  README.md               hooks, builtins, turnReadBudget config, runtime API
   package.json            "openclaw": { "extensions": ["./dist/index.js"] }
-  openclaw.plugin.json    id: policy-engine; configSchema { enabled, adminPolicies }
-  dist/index.js           register(): before_tool_call hook at priority 80, fail-closed
-  dist/{engine,builder,builtins,types}.js
+  openclaw.plugin.json    id: policy-engine; configSchema { enabled, adminPolicies, specialistRedirects, specialistsPath, turnReadBudget }
+  dist/index.js           register(): before_tool_call, before_agent_run, agent_end, gateway_stop hooks at priority 80, fail-closed
+  dist/{engine,builder,builtins,card-spawn,specialist-redirect,turn-read-budget,turn-read-budget-enforcer,types}.js
 ```
 
 The chart loads it from `/axle/plugins-builtin/policy-engine` and feeds its

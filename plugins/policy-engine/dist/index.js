@@ -18,6 +18,14 @@ const builder = require("./builder");
 const approveGate = require("./builtins/approve_gate");
 const toolCap = require("./builtins/tool_cap");
 const costBudget = require("./builtins/cost_budget");
+const turnReadBudgetBuiltin = require("./builtins/turn_read_budget");
+const { createTurnReadBudget } = require("./turn-read-budget");
+const {
+  createTurnReadBudgetEnforcer,
+  formatBlockReason,
+  mergeTurnReadBudgetConfigs,
+  NO_ACTIONS,
+} = require("./turn-read-budget-enforcer");
 const { decideSubagentSpawn } = require("./card-spawn");
 const {
   DEFAULT_SPECIALISTS_PATH,
@@ -31,15 +39,83 @@ const builtins = Object.freeze({
   approve_gate: approveGate,
   tool_cap: toolCap,
   cost_budget: costBudget,
+  turn_read_budget: turnReadBudgetBuiltin,
 });
 
-/** @type {{ enabled: boolean, adminPolicies: any[], specialistRedirects: boolean, specialistsPath: string }} */
+/** @type {{ enabled: boolean, adminPolicies: any[], specialistRedirects: boolean, specialistsPath: string, turnReadBudget: any, turnBudgetEnforcer: ReturnType<typeof createTurnReadBudgetEnforcer> | null }} */
 let STATE = {
   enabled: true,
   adminPolicies: [],
   specialistRedirects: false,
   specialistsPath: DEFAULT_SPECIALISTS_PATH,
+  turnReadBudget: null,
+  turnBudgetEnforcer: null,
 };
+
+const EMPTY_COUNTS = Object.freeze({
+  remoteReads: 0,
+  discovery: 0,
+  nestedReads: 0,
+  invocations: 0,
+  refused: 0,
+});
+
+/**
+ * Build a shared turn-read-budget enforcer when either plugin config
+ * `turnReadBudget.enabled === true` or `adminPolicies` includes one or more
+ * `turn_read_budget` entries. Returns null when disabled/unconfigured.
+ * @param {unknown} rawBudgetConfig
+ * @param {any[]} adminPolicies
+ */
+function buildTurnBudgetState(rawBudgetConfig, adminPolicies) {
+  const configs = [];
+  if (
+    rawBudgetConfig &&
+    typeof rawBudgetConfig === "object" &&
+    !Array.isArray(rawBudgetConfig) &&
+    /** @type {Record<string, unknown>} */ (rawBudgetConfig).enabled === true
+  ) {
+    configs.push(rawBudgetConfig);
+  }
+  if (Array.isArray(adminPolicies)) {
+    for (const policy of adminPolicies) {
+      if (policy && typeof policy === "object" && policy.type === "turn_read_budget") {
+        configs.push(policy);
+      }
+    }
+  }
+  if (!configs.length) {
+    return { turnReadBudget: null, turnBudgetEnforcer: null };
+  }
+  const merged = mergeTurnReadBudgetConfigs(configs);
+  return {
+    turnReadBudget: merged,
+    turnBudgetEnforcer: createTurnReadBudgetEnforcer(merged),
+  };
+}
+
+/**
+ * Apply plugin or test configuration to module STATE.
+ * @param {any} cfg
+ */
+function applyState(cfg) {
+  const c = cfg && typeof cfg === "object" ? cfg : {};
+  resetSpecialistRedirectCache();
+  if (STATE.turnBudgetEnforcer) {
+    STATE.turnBudgetEnforcer.endAllTurns();
+  }
+  turnReadBudgetBuiltin.resetAll();
+  const adminPolicies = normalizeAdminPolicies(c.adminPolicies);
+  const budgetState = buildTurnBudgetState(c.turnReadBudget, adminPolicies);
+  STATE = {
+    enabled: normalizeEnabled(c.enabled),
+    adminPolicies,
+    specialistRedirects: normalizeSpecialistRedirects(c.specialistRedirects),
+    specialistsPath: normalizeSpecialistsPath(c.specialistsPath),
+    turnReadBudget: budgetState.turnReadBudget,
+    turnBudgetEnforcer: budgetState.turnBudgetEnforcer,
+  };
+}
 
 function normalizeSpecialistRedirects(raw) {
   if (raw === true || raw === "true" || raw === 1) return true;
@@ -130,6 +206,10 @@ function buildEngineFromTiers(tiers) {
 }
 
 function getStatus() {
+  const turnReadBudget =
+    STATE.enabled && STATE.turnBudgetEnforcer
+      ? STATE.turnBudgetEnforcer.statusSummary()
+      : { enabled: false, configuredRoles: [], hasDefaultLimits: false };
   return {
     enabled: STATE.enabled,
     adminPolicyCount: STATE.adminPolicies.length,
@@ -140,7 +220,166 @@ function getStatus() {
     ),
     builtins: Object.keys(builtins),
     verdicts: { ...types.VERDICT },
+    turnReadBudget,
   };
+}
+
+/**
+ * Admit a tool call against the active turn read budget enforcer (if enabled).
+ * @param {any} callSpec
+ * @param {any} [context]
+ */
+function admitTurnRead(callSpec, context) {
+  if (!STATE.enabled || !STATE.turnBudgetEnforcer) {
+    return {
+      allow: true,
+      verdict: types.VERDICT.ALLOW,
+      reason: "turn_read_budget_disabled",
+      hold: false,
+      partialCoverage: false,
+      counts: { ...EMPTY_COUNTS },
+      limits: null,
+      actions: { ...NO_ACTIONS },
+    };
+  }
+  return STATE.turnBudgetEnforcer.admitToolCall(callSpec, context);
+}
+
+/**
+ * Admit before sending and only invoke remoteFn when allowed and not aborted.
+ * @param {any} callSpec
+ * @param {any} context
+ * @param {() => any} remoteFn
+ */
+async function guardTurnRead(callSpec, context, remoteFn) {
+  if (!STATE.enabled || !STATE.turnBudgetEnforcer) {
+    const signal = (context && context.signal) || (callSpec && callSpec.signal);
+    if (signal && signal.aborted) {
+      const err = new Error("turn aborted before remote request");
+      err.name = "AbortError";
+      throw err;
+    }
+    const decision = admitTurnRead(callSpec, context);
+    const value = await remoteFn();
+    return { ok: true, blocked: false, decision, value };
+  }
+  return STATE.turnBudgetEnforcer.guardCall(callSpec, context, remoteFn);
+}
+
+/**
+ * Run a turn with guaranteed endTurn() cleanup across success, error,
+ * cancellation (AbortSignal), and retries.
+ * @param {{ turnId: string, sessionId?: string, role?: string, signal?: AbortSignal }} turnCtx
+ * @param {(handle: object) => any} fn
+ */
+async function runTurn(turnCtx, fn) {
+  if (!STATE.enabled || !STATE.turnBudgetEnforcer) {
+    const ctx = turnCtx && typeof turnCtx === "object" ? turnCtx : {};
+    const turnId = typeof ctx.turnId === "string" ? ctx.turnId.trim() : "";
+    if (!turnId) {
+      throw new TypeError("runTurn requires a non-blank turnId");
+    }
+    const signal = ctx.signal;
+    if (signal && signal.aborted) {
+      const err = new Error("turn aborted before start");
+      err.name = "AbortError";
+      throw err;
+    }
+    const baseCtx = { turnId, sessionId: ctx.sessionId, role: ctx.role, signal };
+    const handle = {
+      turnId,
+      role: ctx.role,
+      admit: (callSpec) => admitTurnRead(callSpec, baseCtx),
+      invoke: (callSpec, remoteFn) => guardTurnRead(callSpec, baseCtx, remoteFn),
+      codeMode: async (invocationId, invFn) => {
+        if (signal && signal.aborted) {
+          const err = new Error("turn aborted before code_mode invocation");
+          err.name = "AbortError";
+          throw err;
+        }
+        return invFn({
+          turnId,
+          role: ctx.role,
+          invocationId,
+          admit: (callSpec) => admitTurnRead(callSpec, { ...baseCtx, nested: true, invocationId }),
+          invoke: (callSpec, remoteFn) =>
+            guardTurnRead(callSpec, { ...baseCtx, nested: true, invocationId }, remoteFn),
+          snapshot: () => getTurnReadBudgetSnapshot(turnId),
+          isHeld: () => false,
+        });
+      },
+      snapshot: () => getTurnReadBudgetSnapshot(turnId),
+      isHeld: () => false,
+    };
+    try {
+      return await fn(handle);
+    } finally {
+      endTurn(turnId);
+    }
+  }
+  return STATE.turnBudgetEnforcer.runTurn(turnCtx, fn);
+}
+
+/**
+ * Return payload-free read-budget counts and last-applied limits for a turn.
+ * @param {string} turnId
+ */
+function getTurnReadBudgetSnapshot(turnId) {
+  if (STATE.turnBudgetEnforcer) {
+    return STATE.turnBudgetEnforcer.snapshot(turnId);
+  }
+  return turnReadBudgetBuiltin.snapshot(turnId);
+}
+
+/**
+ * Drop all read-budget state (including holds) for a turn.
+ * @param {string | undefined} turnId
+ */
+function endTurn(turnId) {
+  if (STATE.turnBudgetEnforcer) {
+    STATE.turnBudgetEnforcer.endTurn(turnId);
+  }
+  turnReadBudgetBuiltin.endTurn(turnId);
+}
+
+/**
+ * Extract turn identifiers from lifecycle hook event/context objects.
+ * @param {any} event
+ * @param {any} context
+ */
+function hookTurnInfo(event, context) {
+  const ev = event && typeof event === "object" ? event : {};
+  const ctxIn = context && typeof context === "object" ? context : {};
+  const sessionIdRaw =
+    ctxIn.sessionId || ctxIn.sessionKey || ev.sessionId || ev.sessionKey;
+  const sessionId =
+    typeof sessionIdRaw === "string" && sessionIdRaw.trim() ? sessionIdRaw.trim() : undefined;
+  const turnIdRaw = ev.turnId || ctxIn.turnId || ev.runId || ctxIn.runId;
+  const turnId =
+    typeof turnIdRaw === "string" && turnIdRaw.trim()
+      ? turnIdRaw.trim()
+      : sessionId
+        ? `session:${sessionId}`
+        : undefined;
+  const roleRaw = ev.role || ctxIn.role || ctxIn.agentId || ev.agentId;
+  const role = typeof roleRaw === "string" && roleRaw.trim() ? roleRaw.trim() : undefined;
+  return { turnId, sessionId, role };
+}
+
+/**
+ * Log a payload-free denial notice for turn_read_budget.
+ * @param {any} toolName
+ * @param {any} ev
+ * @param {any} ctxIn
+ * @param {any} decision
+ */
+function logTurnBudgetDeny(toolName, ev, ctxIn, decision) {
+  const info = hookTurnInfo(ev, ctxIn);
+  const c = (decision && decision.counts) || EMPTY_COUNTS;
+  const action = decision && decision.blockedAction ? ` blockedAction=${decision.blockedAction}` : "";
+  console.warn(
+    `${LOG_PREFIX} TURN_BUDGET_DENY tool=${toolName || "?"} turn=${info.turnId || "?"} reason=${(decision && decision.reason) || "?"}${action} reads=${c.remoteReads} discovery=${c.discovery} refused=${c.refused} partialCoverage=true hold=true`
+  );
 }
 
 /**
@@ -254,6 +493,18 @@ function createBeforeToolCallHandler() {
         return { block: true, blockReason: spawn.reason };
       }
 
+      if (
+        STATE.enabled &&
+        STATE.turnBudgetEnforcer &&
+        STATE.turnBudgetEnforcer.isTurnHeldForEvent(ev, ctxIn)
+      ) {
+        const heldDecision = STATE.turnBudgetEnforcer.admitToolCall(ev, ctxIn);
+        if (!heldDecision.allow) {
+          logTurnBudgetDeny(toolName, ev, ctxIn, heldDecision);
+          return { block: true, blockReason: formatBlockReason(heldDecision) };
+        }
+      }
+
       const redirect = decideSpecialistRedirect(toolName, agentId, sessionId, STATE);
       if (redirect.redirect) {
         console.warn(
@@ -270,7 +521,10 @@ function createBeforeToolCallHandler() {
         agentId,
         phase: "before_tool",
         runId,
-        meta: { commit: false },
+        meta: {
+          commit: false,
+          turnReadBudgetHandled: Boolean(STATE.enabled && STATE.turnBudgetEnforcer),
+        },
       };
 
       const result = evaluateStacked({
@@ -278,6 +532,20 @@ function createBeforeToolCallHandler() {
         agent: [],
         ctx: evalCtx,
       });
+
+      if (
+        result &&
+        result.verdict === types.VERDICT.ALLOW &&
+        STATE.enabled &&
+        STATE.turnBudgetEnforcer
+      ) {
+        const budgetDecision = STATE.turnBudgetEnforcer.admitToolCall(ev, ctxIn);
+        if (!budgetDecision.allow) {
+          logTurnBudgetDeny(toolName, ev, ctxIn, budgetDecision);
+          return { block: true, blockReason: formatBlockReason(budgetDecision) };
+        }
+      }
+
       return mapVerdictToHookResult(result, evalCtx, params);
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
@@ -286,6 +554,60 @@ function createBeforeToolCallHandler() {
         block: true,
         blockReason: "policy-engine error (fail-closed)",
       };
+    }
+  };
+}
+
+/**
+ * Build before_agent_run handler: binds turn tracking and clears any stale
+ * unclosed turn previously bound to the same session.
+ */
+function createBeforeAgentRunHandler() {
+  return function beforeAgentRunHandler(event, context) {
+    try {
+      if (!STATE.enabled || !STATE.turnBudgetEnforcer) return;
+      const info = hookTurnInfo(event, context);
+      if (info.turnId) {
+        STATE.turnBudgetEnforcer.beginTurn(info);
+      }
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      console.warn(`${LOG_PREFIX} before_agent_run error: ${msg}`);
+    }
+  };
+}
+
+/**
+ * Build agent_end handler: guarantees endTurn() cleanup across success,
+ * error, and cancellation paths.
+ */
+function createAgentEndHandler() {
+  return function agentEndHandler(event, context) {
+    try {
+      const info = hookTurnInfo(event, context);
+      if (info.turnId) {
+        endTurn(info.turnId);
+      }
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      console.warn(`${LOG_PREFIX} agent_end error: ${msg}`);
+    }
+  };
+}
+
+/**
+ * Build gateway_stop handler: clears all active turn-read-budget state.
+ */
+function createGatewayStopHandler() {
+  return function gatewayStopHandler() {
+    try {
+      if (STATE.turnBudgetEnforcer) {
+        STATE.turnBudgetEnforcer.endAllTurns();
+      }
+      turnReadBudgetBuiltin.resetAll();
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      console.warn(`${LOG_PREFIX} gateway_stop error: ${msg}`);
     }
   };
 }
@@ -303,16 +625,17 @@ const runtimeApi = {
   builder,
   noteToolAllowed,
   decideSpecialistRedirect,
+  createTurnReadBudget,
+  createTurnReadBudgetEnforcer,
+  admitTurnRead,
+  guardTurnRead,
+  runTurn,
+  getTurnReadBudgetSnapshot,
+  endTurn,
   /** test helper */
   _getState: () => STATE,
   _setStateForTests: (s) => {
-    resetSpecialistRedirectCache();
-    STATE = {
-      enabled: normalizeEnabled(s && s.enabled),
-      adminPolicies: normalizeAdminPolicies(s && s.adminPolicies),
-      specialistRedirects: normalizeSpecialistRedirects(s && s.specialistRedirects),
-      specialistsPath: normalizeSpecialistsPath(s && s.specialistsPath),
-    };
+    applyState(s);
   },
 };
 
@@ -322,15 +645,9 @@ const runtimeApi = {
  */
 function register(pluginApi) {
   const cfg = (pluginApi && pluginApi.pluginConfig) || {};
-  resetSpecialistRedirectCache();
-  STATE = {
-    enabled: normalizeEnabled(cfg.enabled),
-    adminPolicies: normalizeAdminPolicies(cfg.adminPolicies),
-    specialistRedirects: normalizeSpecialistRedirects(cfg.specialistRedirects),
-    specialistsPath: normalizeSpecialistsPath(cfg.specialistsPath),
-  };
+  applyState(cfg);
   console.log(
-    `${LOG_PREFIX} enabled=${STATE.enabled} adminPolicies=${STATE.adminPolicies.length} specialistRedirects=${STATE.specialistRedirects}`
+    `${LOG_PREFIX} enabled=${STATE.enabled} adminPolicies=${STATE.adminPolicies.length} specialistRedirects=${STATE.specialistRedirects} turnReadBudget=${Boolean(STATE.turnBudgetEnforcer)}`
   );
 
   try {
@@ -369,6 +686,15 @@ function register(pluginApi) {
       pluginApi.on("before_tool_call", createBeforeToolCallHandler(), {
         priority: 80,
       });
+      pluginApi.on("before_agent_run", createBeforeAgentRunHandler(), {
+        priority: 80,
+      });
+      pluginApi.on("agent_end", createAgentEndHandler(), {
+        priority: 80,
+      });
+      pluginApi.on("gateway_stop", createGatewayStopHandler(), {
+        priority: 80,
+      });
       console.log(`${LOG_PREFIX} before_tool_call hook attached (priority 80)`);
     } else {
       console.warn(
@@ -398,5 +724,15 @@ module.exports.noteToolAllowed = noteToolAllowed;
 module.exports.decideSpecialistRedirect = decideSpecialistRedirect;
 module.exports.mapVerdictToHookResult = mapVerdictToHookResult;
 module.exports.createBeforeToolCallHandler = createBeforeToolCallHandler;
+module.exports.createBeforeAgentRunHandler = createBeforeAgentRunHandler;
+module.exports.createAgentEndHandler = createAgentEndHandler;
+module.exports.createGatewayStopHandler = createGatewayStopHandler;
+module.exports.createTurnReadBudget = createTurnReadBudget;
+module.exports.createTurnReadBudgetEnforcer = createTurnReadBudgetEnforcer;
+module.exports.admitTurnRead = admitTurnRead;
+module.exports.guardTurnRead = guardTurnRead;
+module.exports.runTurn = runTurn;
+module.exports.getTurnReadBudgetSnapshot = getTurnReadBudgetSnapshot;
+module.exports.endTurn = endTurn;
 module.exports._setStateForTests = runtimeApi._setStateForTests;
 module.exports._getState = runtimeApi._getState;

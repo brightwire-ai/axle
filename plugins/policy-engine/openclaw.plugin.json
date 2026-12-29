@@ -31,6 +31,66 @@
         "type": "string",
         "default": "/home/node/.openclaw/overlay/specialists.local.json5",
         "description": "Path to the sidecar-managed specialists.local.json5 index."
+      },
+      "turnReadBudget": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Optional per-turn remote read and discovery budget shared across nested Code Mode calls, retries, and additional invocations. Default off.",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Enable runtime per-turn read budget enforcement. When false or omitted, no budget is enforced unless an adminPolicy sets type=turn_read_budget."
+          },
+          "limitsByRole": {
+            "type": "object",
+            "description": "Map of role/agentId to { maxReads, maxDiscovery } non-negative integer limits.",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["maxReads", "maxDiscovery"],
+              "properties": {
+                "maxReads": { "type": "integer", "minimum": 0 },
+                "maxDiscovery": { "type": "integer", "minimum": 0 }
+              }
+            }
+          },
+          "defaultLimits": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["maxReads", "maxDiscovery"],
+            "description": "Fallback { maxReads, maxDiscovery } limits for roles not listed in limitsByRole.",
+            "properties": {
+              "maxReads": { "type": "integer", "minimum": 0 },
+              "maxDiscovery": { "type": "integer", "minimum": 0 }
+            }
+          },
+          "localTools": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Additional tool names classified as local (consume no budget)."
+          },
+          "discoveryTools": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Additional tool names counted against maxDiscovery."
+          },
+          "remoteReadTools": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Additional tool names counted against maxReads."
+          },
+          "sideEffectTools": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Additional tool names blocked when a turn is held or exhausted."
+          },
+          "codeModeTools": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Additional tool names treated as Code Mode invocation boundaries."
+          }
+        }
       }
     }
   }
