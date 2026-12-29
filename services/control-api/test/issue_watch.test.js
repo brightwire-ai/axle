@@ -337,10 +337,11 @@ test('IssueWatcher routes wakes by creator kind, enforces coalesce/daily-cap/mut
   const first = await watcher.tick();
   assert.equal(first.checked, 3);
   assert.equal(first.wakes, 3);
-  // #10 -> hub-agent carlos directive, #12 -> triage seat sonya-support directive, #11 -> mentionQueue
+  // #10 -> hub-agent carlos directive, #12 -> filing spoke persona, #11 -> mentionQueue
   assert.equal(directives.created.length, 2);
   assert.equal(directives.created[0].params.agent, 'carlos');
-  assert.equal(directives.created[1].params.agent, 'sonya-support');
+  assert.equal(directives.created[1].params.agent, 'main');
+  assert.equal(directives.created[1].slug, 'acme');
   assert.equal(mentionQueue.events.length, 1);
   assert.equal(mentionQueue.events[0].rule, 'ISSUE_FOLLOW');
   assert.equal(mentionQueue.events[0].userId, 'control-api');

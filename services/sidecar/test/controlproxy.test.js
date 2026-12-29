@@ -443,7 +443,7 @@ test('site-render is GET only for this tenant, including the default allowlist',
 test("hub-issue POST files one platform issue and GET reads this spoke's filings; the default allowlist carries it", async () => {
   const calls = [];
   const fetchImpl = async (url, init) => {
-    calls.push({ url, method: init.method, body: init.body });
+    calls.push({ url, method: init.method, body: init.body, headers: init.headers });
     return {
       status: 201,
       text: async () =>
@@ -459,13 +459,20 @@ test("hub-issue POST files one platform issue and GET reads this spoke's filings
   assert.ok(p.resources.includes('hub-issue'));
   const url = new URL('http://localhost/control-api/api/tenants/canary/hub-issue');
   const post = await p.handle(
-    fakeReq({ method: 'POST', headers: { 'x-axle-persona': 'main' } }),
+    fakeReq({
+      method: 'POST',
+      headers: {
+        'x-axle-persona': 'main',
+        'x-axle-session': 'agent:main:chat:filing-1',
+      },
+    }),
     url,
     async () => JSON.stringify({ title: 'Runner briefs stall', body: 'What happened.' }),
   );
   assert.equal(post.status, 201);
   assert.equal(calls[0].url, 'http://control-api:8080/api/tenants/canary/hub-issue');
   assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].headers['x-axle-session'], 'agent:main:chat:filing-1');
   assert.deepEqual(JSON.parse(calls[0].body), {
     title: 'Runner briefs stall',
     body: 'What happened.',

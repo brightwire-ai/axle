@@ -1175,10 +1175,14 @@ CREATE TABLE IF NOT EXISTS issue_watches (
   muted               boolean NOT NULL DEFAULT false,
   muted_by            text NOT NULL DEFAULT '',
   muted_at            timestamptz,
+  gateway_slug        text NOT NULL DEFAULT '',
+  filing_session      text NOT NULL DEFAULT '',
   created_at          timestamptz NOT NULL DEFAULT now(),
   updated_at          timestamptz NOT NULL DEFAULT now(),
   UNIQUE (repo, issue_number)
 );
+ALTER TABLE issue_watches ADD COLUMN IF NOT EXISTS gateway_slug text NOT NULL DEFAULT '';
+ALTER TABLE issue_watches ADD COLUMN IF NOT EXISTS filing_session text NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS issue_watches_active_idx
   ON issue_watches (state, muted, last_checked_at);
 

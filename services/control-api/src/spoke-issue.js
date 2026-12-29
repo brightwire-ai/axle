@@ -77,7 +77,7 @@ export class SpokeIssueFiling {
    * File one issue as this spoke. The caller (app.js) has already checked the token is this
    * tenant's. Returns the issue (number, url) and the linked support request.
    */
-  async file({ slug, persona, title, body, repo, principal }) {
+  async file({ slug, persona, title, body, repo, principal, session = '' }) {
     this.requireEnabled();
     await this.tenants.mustExist(slug);
     if (!this.enabledFor(slug)) throw new HttpError(403, this.filingRefusal(slug));
@@ -121,6 +121,8 @@ export class SpokeIssueFiling {
         actor,
         audit: { audit: `spoke ${slug}`, for: slug },
         spoke: { slug, persona: who },
+        session,
+        gatewaySlug: slug,
       });
       // The link the hub triages: a support request whose payload names the issue. The summary is
       // redacted here; requests.create audits the payload it is given.

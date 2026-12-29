@@ -59,6 +59,7 @@ import {
   WORKFLOW_INPUT_VAL_RE,
 } from './hub-workflows-contract.js';
 import { independentMergeGap, runnerCommitPresent } from './independent-review.js';
+import { filingSessionForPersona } from './issue-watch.js';
 import { log } from './log.js';
 import { classifyQueueError, landPullRequest, queueLookupFailedMessage } from './merge-queue.js';
 import { colourWithLift, loadMergeClasses } from './mergeclasses.js';
@@ -4012,7 +4013,13 @@ export class Repos {
     spoke = null,
     affects = null,
     principal = null,
+    session = '',
+    gatewaySlug = '',
   }) {
+    if (session) {
+      const filingPersona = spoke ? String(spoke.persona || '') : String(principal?.persona || '');
+      filingSessionForPersona(session, filingPersona);
+    }
     let r;
     if (spoke) {
       this.requireReadable();
@@ -4076,12 +4083,27 @@ export class Repos {
       // and on spoke-issue audit rows (spoke-issue.js).
       const room = spoke ? null : await this.assertCallerCap(caller);
       if (this.shouldDelegate(r)) {
+        const filingPersona = spoke
+          ? String(spoke.persona || '')
+          : String(principal?.persona || '');
+        const filingGateway = String(
+          gatewaySlug ||
+            spoke?.slug ||
+            (String(this.cfg.issueFrom || 'hub') !== 'hub'
+              ? this.cfg.issueFrom
+              : this.cfg.hubSlug) ||
+            caller ||
+            '',
+        );
         const out = await this.requireDelegate().createIssue({
           repo: r,
           title: redTitle.text,
           body: text,
           labels: applied,
           caller,
+          persona: filingPersona,
+          gatewaySlug: filingGateway,
+          ...(session ? { session: String(session) } : {}),
         });
         await this.finishWrite(actor, r, {
           op: spoke ? 'spoke-issue' : 'issue-create',
@@ -4147,8 +4169,26 @@ export class Repos {
    * (from:<edge> or from:<spoke>), never from:hub. Redaction and the daily cap run
    * again here. Audited as repo.write on this hub.
    */
-  async acceptDelegatedIssue({ repo, title, body, labels, caller, actor, edge }) {
+  async acceptDelegatedIssue({
+    repo,
+    title,
+    body,
+    labels,
+    caller,
+    actor,
+    edge,
+    persona = '',
+    gatewaySlug = '',
+    session = '',
+  }) {
     this.requirePlatform();
+    const filingPersona = String(persona || '')
+      .trim()
+      .toLowerCase();
+    const filingGateway = String(gatewaySlug || '')
+      .trim()
+      .toLowerCase();
+    if (session) filingSessionForPersona(session, filingPersona);
     const r = this.resolveIssue(repo);
     const who = String(caller || '')
       .trim()
@@ -4205,6 +4245,9 @@ export class Repos {
         url: out.url,
         labels: out.labels?.length ? out.labels : asked,
         redactions,
+        persona: filingPersona,
+        gatewaySlug: filingGateway,
+        session: session ? String(session) : '',
         remainingToday: Math.max(0, room.cap - room.filedToday - 1),
       };
     });

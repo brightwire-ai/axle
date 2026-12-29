@@ -65,6 +65,7 @@ import { FOUNDRY_NOT_CONFIGURED } from './foundry-config.js';
 import { GITHUB_ACTIONS_ISSUER, unverifiedIssuer } from './github-oidc.js';
 import { HttpError, Router, readJson, readJsonWithRaw, sendJson } from './http.js';
 import { ownerIdentityForPrincipal } from './issue-ownership.js';
+import { filingSessionForPersona } from './issue-watch.js';
 import { TURN_ID_RE, TURN_TOKEN_VIA } from './jwt.js';
 import { validateLessonInput } from './lessons.js';
 import { ALIAS_RE, MODEL_RE } from './llmproxy.js';
@@ -2912,7 +2913,11 @@ export function buildRouter(svc) {
   addSpokeGithubRoute(
     'POST',
     '/api/tenants/:slug/hub-issue',
-    async ({ principal, params, body, query }) => {
+    async ({ principal, params, body, query, req }) => {
+      const session = filingSessionForPersona(
+        req?.headers?.['x-axle-session'],
+        principal.persona || '',
+      );
       const out = await spokeIssueReady().file({
         slug: params.slug,
         persona: principal.persona || null,
@@ -2920,6 +2925,7 @@ export function buildRouter(svc) {
         body: body?.body,
         repo: body?.repo || query.get('repo'),
         principal,
+        session,
       });
       if (issueWatcher) {
         await issueWatcher.safeRecordFiled({
@@ -2927,6 +2933,8 @@ export function buildRouter(svc) {
           number: out.number,
           principal,
           requestId: out.requestId || '',
+          gatewaySlug: params.slug,
+          session,
         });
       }
       return {
@@ -6397,7 +6405,30 @@ export function buildRouter(svc) {
       caller: body?.caller,
       actor: actorOf(principal),
       edge: principal.caller,
+      persona: body?.persona,
+      gatewaySlug: body?.gatewaySlug,
+      session: body?.session,
     });
+    // Record on the hub that receives GitHub webhooks. The customer edge already
+    // stores its own watch, but the platform App delivers comments here. Routing
+    // the wake back to the edge would need a hub-to-edge channel this deployment
+    // does not have; the existing platform-repos channel is edge-to-hub only.
+    if (issueWatcher) {
+      const persona = String(issue.persona || body?.persona || '');
+      const gatewaySlug = String(issue.gatewaySlug || body?.gatewaySlug || '');
+      await issueWatcher.safeRecordFiled({
+        repo: issue.repo,
+        number: issue.number,
+        principal: {
+          kind: gatewaySlug && gatewaySlug !== hubSlug ? 'tenant' : 'hub-agent',
+          persona,
+          slug: gatewaySlug,
+        },
+        labels: issue.labels || [],
+        gatewaySlug,
+        session: issue.session || body?.session || '',
+      });
+    }
     return { status: 201, body: issue };
   });
   r.add('GET', '/api/platform-repos/tree', async ({ principal, query }) => {
@@ -6924,7 +6955,7 @@ export function buildRouter(svc) {
   // A customer edge (issueFrom other than hub) also opens a hub support request. Plain spoke agents
   // are refused; they use /api/tenants/:slug/hub-issue, which is on unless the kill switch or an
   // opt-out says otherwise.
-  r.add('POST', '/api/repos/:repo/issues', async ({ principal, params, body }) => {
+  r.add('POST', '/api/repos/:repo/issues', async ({ principal, params, body, req }) => {
     if (!hubIssueCaller(principal)) {
       throw new HttpError(
         403,
@@ -6938,6 +6969,10 @@ export function buildRouter(svc) {
     // A customer edge must be able to link the support request before GitHub is asked.
     if (reposReady().linksSupportRequest && !requests)
       throw new HttpError(503, 'hub support requests are not configured');
+    const session = filingSessionForPersona(
+      req?.headers?.['x-axle-session'],
+      principal.persona || '',
+    );
     const issue = await reposReady().createIssue({
       repo: params.repo,
       title: body?.title,
@@ -6947,6 +6982,8 @@ export function buildRouter(svc) {
       affects: body?.affects,
       actor: actorOf(principal),
       principal,
+      session,
+      gatewaySlug: principal.slug || hubSlug,
     });
     if (!reposReady().linksSupportRequest) {
       if (issueWatcher) {
@@ -6956,6 +6993,8 @@ export function buildRouter(svc) {
           principal,
           requestId: body?.requestId || '',
           labels: issue.labels || [],
+          gatewaySlug: principal.slug || hubSlug,
+          session,
         });
       }
       return { status: 201, body: issue };
@@ -7002,6 +7041,8 @@ export function buildRouter(svc) {
         principal,
         requestId: request.id,
         labels: issue.labels || [],
+        gatewaySlug: principal.slug || hubSlug,
+        session,
       });
     }
     return {
