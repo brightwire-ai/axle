@@ -180,20 +180,28 @@ describe('Header nav overflow protection at 1280px and 375px (#2296 R2)', () => 
     expect(html).toContain('truncate');
   });
 
-  it('uses compact pills and wrapping-safe layout on a full hub nav so 1280px does not overflow', () => {
+  it('uses compact pills and wrapping-safe layout on a full hub nav so 1280px does not overflow, and gates Support strictly on hubAdmin', () => {
+    const baseHubState = {
+      mode: 'hub' as const,
+      clientName: 'Acme Hub',
+      brandLogo: '',
+      brandSlug: 'acme-hub',
+      features: { dashboards: true, publicDashboards: false, pageforge: false },
+      modules: ['fleet', 'spend', 'queue', 'projects', 'hub-admin'],
+      serviceUrls: {
+        chat: 'https://chat.example.test',
+        argo: 'https://argocd.example.test',
+      },
+    };
+    const viewerHtml = renderToStaticMarkup(<Sidebar initialState={baseHubState} />);
+    expect(viewerHtml).not.toContain('data-nav-item="support"');
+    expect(viewerHtml).not.toContain('href="/support"');
+
     const html = renderToStaticMarkup(
       <Sidebar
         initialState={{
-          mode: 'hub',
-          clientName: 'Acme Hub',
-          brandLogo: '',
-          brandSlug: 'acme-hub',
-          features: { dashboards: true, publicDashboards: false, pageforge: false },
-          modules: ['fleet', 'spend', 'queue', 'projects', 'hub-admin'],
-          serviceUrls: {
-            chat: 'https://chat.example.test',
-            argo: 'https://argocd.example.test',
-          },
+          ...baseHubState,
+          hubAdmin: true,
         }}
       />,
     );

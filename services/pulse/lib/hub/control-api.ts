@@ -540,6 +540,37 @@ export const HUB_ROUTES: readonly HubRoute[] = Object.freeze([
     auth: 'human-only',
     scope: 'budgets',
   },
+  // Hub Pulse Support dashboard (#95) & unified verified approvals (#70): hub-realm hub-admin human only.
+  {
+    method: 'GET',
+    pattern: '/api/hub/support/overview',
+    auth: 'human-only',
+    scope: 'requests:read',
+  },
+  {
+    method: 'GET',
+    pattern: '/api/hub/approvals',
+    auth: 'human-only',
+    scope: 'requests:read',
+  },
+  {
+    method: 'GET',
+    pattern: '/api/hub/approvals/:id',
+    auth: 'human-only',
+    scope: 'requests:read',
+  },
+  {
+    method: 'POST',
+    pattern: '/api/hub/approvals/:id/approve',
+    auth: 'human-only',
+    scope: 'requests:approve',
+  },
+  {
+    method: 'POST',
+    pattern: '/api/hub/approvals/:id/reject',
+    auth: 'human-only',
+    scope: 'requests:approve',
+  },
 ]);
 
 const routeRe = (pattern: string) =>

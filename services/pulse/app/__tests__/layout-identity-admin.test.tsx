@@ -80,6 +80,7 @@ describe('RootLayout Keycloak Identity admin gating (#2380)', () => {
     expect(viewerHtml).not.toContain('auth.example.test');
     expect(viewerHtml).toContain('argocd.example.test');
     expect(viewerHtml).toContain('"identityAdminAccess":false');
+    expect(viewerHtml).toContain('"hubAdmin":false');
 
     state.session = { user: { id: 'a', roles: ['pulse-admin'], groups: ['hub-admins'] } };
     state.identityAdmin = {
@@ -92,9 +93,26 @@ describe('RootLayout Keycloak Identity admin gating (#2380)', () => {
     expect(adminNoConsoleHtml).not.toContain('auth.example.test');
     expect(adminNoConsoleHtml).toContain('argocd.example.test');
     expect(adminNoConsoleHtml).toContain('"identityAdminAccess":false');
+    expect(adminNoConsoleHtml).toContain('"hubAdmin":true');
   });
 
-  it('includes serviceUrls.identity and identityAdminAccess=true for an authorized console operator', async () => {
+  it('sets hubAdmin=false for operator and viewerOnly sessions even when roles include pulse-admin', async () => {
+    process.env.PULSE_MODE = 'hub';
+    state.session = {
+      user: { id: 'op', roles: ['pulse-admin'], groups: ['hub-admins'] },
+      operator: true,
+    };
+    const opHtml = renderToStaticMarkup(await RootLayout({ children: <p>ok</p> }));
+    expect(opHtml).toContain('"hubAdmin":false');
+
+    state.session = {
+      user: { id: 'vo', roles: ['pulse-admin'], viewerOnly: true },
+    };
+    const voHtml = renderToStaticMarkup(await RootLayout({ children: <p>ok</p> }));
+    expect(voHtml).toContain('"hubAdmin":false');
+  });
+
+  it('includes serviceUrls.identity, identityAdminAccess=true, and hubAdmin=true for an authorized console operator', async () => {
     process.env.PULSE_MODE = 'hub';
     process.env.IDENTITY_URL = 'https://auth.example.test/admin/hub/console/';
     process.env.ARGO_URL = 'https://argocd.example.test';
@@ -109,5 +127,6 @@ describe('RootLayout Keycloak Identity admin gating (#2380)', () => {
     const html = renderToStaticMarkup(await RootLayout({ children: <p>ok</p> }));
     expect(html).toContain('https://auth.example.test/admin/hub/console/');
     expect(html).toContain('"identityAdminAccess":true');
+    expect(html).toContain('"hubAdmin":true');
   });
 });

@@ -6,6 +6,8 @@
  */
 
 import { HUB_ASSISTANT_SLUG } from '@/lib/model-auth';
+import { loadPendingApprovals } from './approvals';
+import type { PendingApprovalItem } from './approvals-model';
 import {
   type AssistantStatusPayload,
   buildHaaSubscriptions,
@@ -30,6 +32,8 @@ export interface HubAssistantModel {
   modelAuthStale: boolean;
   modelAuthNotice: string | null;
   hubSlug: string;
+  /** Pending verified approvals awaiting hub-admin sign-off (#70). */
+  pendingApprovals?: HubResult<PendingApprovalItem[]>;
 }
 
 export function resolveHubSlug(env: Record<string, string | undefined> = process.env): string {
@@ -44,9 +48,10 @@ export async function loadHubAssistant(
   const hubSlug = opts.hubSlug ?? resolveHubSlug();
   const client = hubClient(opts);
 
-  const [rawStatus, rawModelAuth] = await Promise.all([
+  const [rawStatus, rawModelAuth, rawApprovals] = await Promise.all([
     client.read<unknown>('/api/hub/assistant/status'),
     readTenantModelAuth(HUB_ASSISTANT_SLUG, opts),
+    loadPendingApprovals({ ...opts, status: 'pending', limit: 50 }),
   ]);
 
   let status: HubResult<AssistantStatusPayload>;
@@ -85,6 +90,11 @@ export async function loadHubAssistant(
     now,
   });
 
+  const pendingApprovals: HubResult<PendingApprovalItem[]> =
+    !rawApprovals.ok && rawApprovals.status === 404
+      ? { ok: true, data: [] }
+      : rawApprovals;
+
   return {
     status,
     subscriptions,
@@ -92,6 +102,7 @@ export async function loadHubAssistant(
     modelAuthStale: Boolean(modelAuthData?.stale),
     modelAuthNotice,
     hubSlug,
+    pendingApprovals,
   };
 }
 

@@ -23,7 +23,7 @@ export default async function QueuePage({
         title="Queue"
         subtitle="What is waiting on a human, oldest first. Hub admins decide here as themselves."
       />
-      <QueueView model={model} view={view} gate={decisionGate(caller)} />
+      <QueueView model={model} view={view} gate={decisionGate(caller)} hubAdmin={caller.admin} />
     </div>
   );
 }

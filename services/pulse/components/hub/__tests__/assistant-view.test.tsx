@@ -168,6 +168,47 @@ describe('HubAssistantView', () => {
     expect(html.match(/>Release</g)).toHaveLength(1);
   });
 
+  it('renders Pending Approvals (Verified Session) panel with ApprovalActionCard and chat-text refusal notice (#70)', () => {
+    const model = sampleModel('online');
+    model.pendingApprovals = {
+      ok: true,
+      data: [
+        {
+          approvalId: 'plan:turn-9',
+          targetKind: 'plan',
+          targetId: 'turn-9',
+          requestId: null,
+          planId: 'turn-9',
+          turnId: 'turn-9',
+          cardId: null,
+          action: 'tenant.reconcile',
+          riskTier: 'medium',
+          tierCode: 'T2',
+          requiresConfirmationStep: false,
+          scope: { tenant: 'acme', resource: 'plan:turn-9', target: 'reconcile' },
+          summary: 'Reconcile gateway config for acme',
+          payloadHash: 'sha256:1111222233334444',
+          expiresAt: '2099-12-29T12:00:00Z',
+          surfaceOrigin: 'openwebui',
+          status: 'pending',
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <HubAssistantView
+        initialModel={model}
+        chatUrl="https://hub-chat.example.test"
+        gate={{ actions: 'enabled' }}
+        approverLabel="admin@example.test"
+      />,
+    );
+    expect(html).toContain('Pending Approvals (Verified Session)');
+    expect(html).toContain('Chat messages never approve actions');
+    expect(html).toContain('data-testid="approval-card-plan:turn-9"');
+    expect(html).toContain('Reconcile gateway config for acme');
+    expect(html).toContain('>Approve</button>');
+  });
+
   it('renders Panel 3 as a compact read-only AI Model Subscriptions summary linking to /models#hub-assistant', () => {
     const html = renderToStaticMarkup(
       <HubAssistantView

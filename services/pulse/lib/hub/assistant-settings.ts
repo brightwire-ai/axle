@@ -21,10 +21,26 @@ export const AUTO_MODE_ON_EXPLANATION =
 export const AUTO_MODE_PERMISSIONS_NOTE =
   'Toggling Auto mode grants no additional permissions. Protected actions, tenant exclusions, and human-only approval rules remain enforced server-side.';
 
+export type AssistantSettingsSurface = 'pulse-support' | 'pulse-admin';
+
+export const ASSISTANT_SETTINGS_SURFACES: readonly AssistantSettingsSurface[] = [
+  'pulse-support',
+  'pulse-admin',
+] as const;
+
+export const DEFAULT_AUTO_MODE_GUARDRAILS: readonly string[] = [
+  'Merges and production rollouts',
+  'Secret writes and credential changes',
+  'Policy and access expansions',
+  'Destructive or human-only actions',
+];
+
 export interface AssistantSettingsBehavior {
   off: string;
   on: string;
   permissionsNote: string;
+  guardrails?: string[];
+  protectedCategories?: string[];
 }
 
 export type AssistantSettingsSource = 'default' | 'stored' | 'legacy-config';
@@ -48,6 +64,15 @@ function normalizeSource(raw: unknown, configured: boolean): AssistantSettingsSo
   return configured ? 'stored' : 'default';
 }
 
+function normalizeStringList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = raw
+    .filter((v): v is string => typeof v === 'string')
+    .map((v) => v.replace(/\s+/g, ' ').trim().slice(0, 140))
+    .filter(Boolean);
+  return cleaned.length > 0 ? cleaned.slice(0, 20) : undefined;
+}
+
 function normalizeSettings(raw: unknown): HubAssistantSettings | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
@@ -59,6 +84,8 @@ function normalizeSettings(raw: unknown): HubAssistantSettings | null {
   const needsAdminAutoMode = obj.needsAdminAutoMode;
   const configured = Boolean(obj.configured);
   const source = normalizeSource(obj.source, configured);
+  const guardrails = normalizeStringList(behaviorRaw.guardrails);
+  const protectedCategories = normalizeStringList(behaviorRaw.protectedCategories);
   return {
     deploymentId: String(obj.deploymentId || 'hub'),
     needsAdminAutoMode,
@@ -81,6 +108,8 @@ function normalizeSettings(raw: unknown): HubAssistantSettings | null {
         typeof behaviorRaw.permissionsNote === 'string' && behaviorRaw.permissionsNote
           ? behaviorRaw.permissionsNote
           : AUTO_MODE_PERMISSIONS_NOTE,
+      ...(guardrails ? { guardrails } : {}),
+      ...(protectedCategories ? { protectedCategories } : {}),
     },
   };
 }
@@ -104,12 +133,18 @@ export async function loadAssistantSettings(
 
 export async function updateAssistantSettings(
   opts: HubWriteOptions,
-  input: { needsAdminAutoMode: boolean },
+  input: { needsAdminAutoMode: boolean; surface?: AssistantSettingsSurface },
 ): Promise<HubWriteResult<HubAssistantSettings>> {
+  const payload: Record<string, unknown> = {
+    needsAdminAutoMode: Boolean(input.needsAdminAutoMode),
+  };
+  if (input.surface && ASSISTANT_SETTINGS_SURFACES.includes(input.surface)) {
+    payload.surface = input.surface;
+  }
   const res = await hubWrite<unknown>(
     { ...opts, method: 'PUT' },
     '/api/hub/admin/assistant/settings',
-    { needsAdminAutoMode: Boolean(input.needsAdminAutoMode) },
+    payload,
   );
   if (!res.ok) return res;
   const parsed = normalizeSettings(res.data);

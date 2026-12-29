@@ -138,6 +138,8 @@ export interface NavState {
   serviceUrls: Record<string, string>;
   /** Hub mode: true only when the signed-in human hub admin holds Keycloak console access (#2380). */
   identityAdminAccess?: boolean;
+  /** Hub mode: true only for a signed-in human hub admin (never viewers, operator, or viewerOnly). */
+  hubAdmin?: boolean;
 }
 
 /**
@@ -203,18 +205,19 @@ export function buildNavItems(state: NavState | null): NavItem[] {
       { id: 'dashboards', label: 'Dashboards', href: '/dashboards', icon: 'dashboard' },
       { id: 'hub-admin', label: 'Admin', href: '/admin', icon: 'admin_panel_settings' },
     ] as const;
-    // Hub pages follow their PULSE_MODULES id (Models follows `fleet`; Support follows `queue`;
-    // Admin follows `hub-admin`; Assistant status/queue and Secrets live inside Admin);
-    // Dashboards follows its feature flag.
+    // Hub pages follow their PULSE_MODULES id (Models follows `fleet`; Support follows `queue` or `support`
+    // and is strictly restricted to hub admins; Admin follows `hub-admin`; Assistant status/queue and Secrets
+    // live inside Admin); Dashboards follows its feature flag.
     const moduleOf = (id: string) => (id === 'models' ? 'fleet' : id === 'support' ? 'queue' : id);
     const pages: NavItem[] = hubPages
-      .filter(
-        (page) =>
-          page.id === 'model-usage' ||
-          (page.id === 'dashboards'
-            ? Boolean(state.features.dashboards)
-            : enabled.has(moduleOf(page.id))),
-      )
+      .filter((page) => {
+        if (page.id === 'model-usage') return true;
+        if (page.id === 'dashboards') return Boolean(state.features.dashboards);
+        if (page.id === 'support') {
+          return Boolean(state.hubAdmin) && (enabled.has('queue') || enabled.has('support'));
+        }
+        return enabled.has(moduleOf(page.id));
+      })
       .map((page) => ({ href: page.href, label: page.label, icon: page.icon, group: 'primary' }));
     const dedicatedAssistantUrl = safeChatUrl(
       state.serviceUrls['assistant-chat'] ?? state.serviceUrls.assistantchat,

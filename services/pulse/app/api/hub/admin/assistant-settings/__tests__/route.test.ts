@@ -165,6 +165,29 @@ describe('/api/hub/admin/assistant-settings', () => {
     expect(calls.every((c) => c.bearer === HUMAN)).toBe(true);
   });
 
+  it('accepts optional validated surface on PUT and rejects invalid surface values', async () => {
+    const okSupport = await PUT(
+      putReq({ needsAdminAutoMode: true, surface: 'pulse-support' }),
+    );
+    expect(okSupport.status).toBe(200);
+    expect(calls[calls.length - 1]?.body).toEqual({
+      needsAdminAutoMode: true,
+      surface: 'pulse-support',
+    });
+
+    const okAdmin = await PUT(putReq({ needsAdminAutoMode: false, surface: 'pulse-admin' }));
+    expect(okAdmin.status).toBe(200);
+    expect(calls[calls.length - 1]?.body).toEqual({
+      needsAdminAutoMode: false,
+      surface: 'pulse-admin',
+    });
+
+    const countBefore = calls.length;
+    const badSurface = await PUT(putReq({ needsAdminAutoMode: true, surface: 'open-webui' }));
+    expect(badSurface.status).toBe(400);
+    expect(calls).toHaveLength(countBefore);
+  });
+
   it('fails closed when human sign-in token is missing or refresh failed', async () => {
     state.humanToken = null;
     state.humanState = 'retry';
