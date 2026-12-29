@@ -434,7 +434,7 @@ test('toolCatalog enforces the auditor allowlist including in testbed env with o
   assert.deepEqual(toolCatalog(TESTBED_OBSERVER_ENV, { ...AUDITOR, binding: undefined }), []);
 });
 
-test('callTool refuses removed and early-dispatched tools for auditors before upstream calls and permits allowlisted reads', async () => {
+test('callTool refuses removed, early-dispatched, and privileged tools for auditors before upstream calls and permits allowlisted reads', async () => {
   const seen = [];
   const deps = {
     controlApiBase: 'http://control-api.test',
@@ -447,6 +447,8 @@ test('callTool refuses removed and early-dispatched tools for auditors before up
       });
     },
   };
+  assert.equal(deps.env.MCP_AXLE_AGENT_PROFILES_ENABLED, 'true');
+  assert.equal(deps.env.MCP_AXLE_AGENT_GIT_PUSH_ENABLED, 'true');
   const auditorAuth = { principal: AUDITOR, controlToken: 'tok-auditor' };
   const nonHubAuth = { principal: NON_HUB_AUDITOR, controlToken: 'tok-auditor-bad' };
 
@@ -465,13 +467,25 @@ test('callTool refuses removed and early-dispatched tools for auditors before up
     ['operator_capabilities', {}],
     ['testbed_lease_status', {}],
     ['maintainer_handoff_list', {}],
+    ['agent_git_token', { repo: 'example-org/axle', branch: 'agent/grok-bot/audit-check' }],
+    [
+      'repos_pull_open',
+      {
+        repo: 'axle',
+        head: 'agent/grok-bot/audit-check',
+        base: 'main',
+        title: 'Audit change',
+        body: 'Proposed change',
+      },
+    ],
+    ['repos_pull_merge', { repo: 'axle', number: '1' }],
   ];
 
   for (const [name, args] of deniedCalls) {
     await assert.rejects(
       () => callTool(name, args, auditorAuth, deps),
-      (err) => err.code === 'forbidden',
-      `auditor callTool(${name}) must reject with forbidden`,
+      (err) => err.code === 'forbidden' && err.message === `auditor principal cannot call ${name}`,
+      `auditor callTool(${name}) must reject at edge gate with forbidden`,
     );
   }
   assert.equal(seen.length, 0, 'refused auditor calls must make zero upstream requests');
@@ -485,8 +499,8 @@ test('callTool refuses removed and early-dispatched tools for auditors before up
   ]) {
     await assert.rejects(
       () => callTool(name, args, nonHubAuth, deps),
-      (err) => err.code === 'forbidden',
-      `non-hub auditor callTool(${name}) must reject with forbidden`,
+      (err) => err.code === 'forbidden' && err.message === `auditor principal cannot call ${name}`,
+      `non-hub auditor callTool(${name}) must reject at edge gate with forbidden`,
     );
   }
   assert.equal(seen.length, 0, 'non-hub auditor calls must make zero upstream requests');
@@ -586,6 +600,73 @@ test('MCP wire handler enforces auditor allowlist on tools/list, tools/call, and
     assert.equal(seen.length, 1);
     assert.equal(seen[0].url, 'http://control-api.test/api/repos');
     assert.equal(seen[0].headers.authorization, 'Bearer api-auditor');
+  });
+});
+
+test('POST /mentions/renew still succeeds for an allowed non-auditor caller', async () => {
+  const seen = [];
+  const turnPostId = `turn:${'d'.repeat(24)}`;
+  const server = createEdgeServer({
+    resource: 'https://mcp.example.test/mcp',
+    issuer: 'https://auth.example.test/realms/hub',
+    controlApiBase: 'http://control-api.test',
+    env: TESTBED_OBSERVER_ENV,
+    exchange: async (token) => {
+      if (token === 'hub-admin-tok') {
+        return {
+          principal: { ...HUB_ADMIN, subject: 'sub-hub-admin' },
+          controlToken: 'api-hub-admin',
+        };
+      }
+      throw Object.assign(new Error('invalid token'), { code: 'unauthenticated' });
+    },
+    fetchImpl: async (url, opts = {}) => {
+      const body = opts.body ? JSON.parse(opts.body) : null;
+      seen.push({
+        url: String(url),
+        method: opts.method || 'GET',
+        authorization: opts.headers?.authorization,
+        body,
+      });
+      const args = body?.arguments || {};
+      return new Response(
+        JSON.stringify({
+          id: 'turn-1',
+          postId: args.postId,
+          status: 'acked',
+          action: 'renew',
+          responder: args.responder,
+        }),
+        {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        },
+      );
+    },
+  });
+
+  await withEdge(server, async (base) => {
+    const ok = await fetch(`${base}/mentions/renew`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer hub-admin-tok',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ postId: turnPostId, responder: 'claude-code' }),
+    });
+    assert.equal(ok.status, 200);
+    const body = await ok.json();
+    assert.equal(body.action, 'renew');
+    assert.equal(body.postId, turnPostId);
+    assert.equal(body.responder, 'claude-code');
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].url, 'http://control-api.test/api/hub/mentions');
+    assert.equal(seen[0].method, 'POST');
+    assert.equal(seen[0].authorization, 'Bearer api-hub-admin');
+    assert.deepEqual(seen[0].body, {
+      name: 'mention_queue_ack',
+      arguments: { action: 'renew', postId: turnPostId, responder: 'claude-code' },
+    });
   });
 });
 
