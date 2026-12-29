@@ -22,13 +22,7 @@ export const CODING_AGENT_SCOPES = Object.freeze([
   'docs:read',
 ]);
 
-export const AUDITOR_SCOPES = Object.freeze([
-  'agent-profile:read',
-  'repos:read',
-  'docs:read',
-  'diagnostics:read',
-  'tenants:read',
-]);
+export const AUDITOR_SCOPES = Object.freeze(['agent-profile:read', 'repos:read', 'docs:read']);
 
 // Explicit MCP tool allowlists enforced by mcp-axle/src/allowed-tools.js.
 // Coding agents may read repo/docs state, fetch their profile, mint a branch-scoped push token
@@ -58,7 +52,8 @@ export const CODING_AGENT_ALLOWED_MCP_TOOLS = Object.freeze([
   'repos_pull_open',
 ]);
 
-// Independent auditor is strictly read-only plus `maintainer:` audit observation comments.
+// Independent auditor has zero hub/tenant/fleet/diagnostics access: strictly read-only
+// repository and docs tools, `agent_profile`, plus `maintainer:` audit observation comments.
 export const AUDITOR_ALLOWED_MCP_TOOLS = Object.freeze([
   'agent_profile',
   'docs_list',
@@ -80,12 +75,6 @@ export const AUDITOR_ALLOWED_MCP_TOOLS = Object.freeze([
   'repos_pull_files',
   'repos_pull_reviews',
   'repos_pulls_overview',
-  'tenants_list',
-  'tenants_get',
-  'fleet_status',
-  'diagnostics_argocd',
-  'diagnostics_pods',
-  'diagnostics_events',
 ]);
 
 export const AGENT_PROFILE_MCP_TOOL_NAMES = Object.freeze(['agent_profile', 'agent_git_token']);

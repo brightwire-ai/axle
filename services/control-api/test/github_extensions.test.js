@@ -174,13 +174,7 @@ function makeHttpHarness({
           branchPrefix: '',
           binding: 'hub',
           client: 'axle-auditor-grok',
-          scopes: [
-            'agent-profile:read',
-            'repos:read',
-            'docs:read',
-            'diagnostics:read',
-            'tenants:read',
-          ],
+          scopes: ['agent-profile:read', 'repos:read', 'docs:read'],
         };
       }
       throw Object.assign(new Error('invalid token'), { status: 401 });

@@ -12,9 +12,16 @@ import {
 } from '../src/agent-profiles.js';
 import { buildRouter } from '../src/app.js';
 import {
+  AUDITOR_ALLOWED_MCP_TOOLS,
   AUDITOR_KIND,
+  AUDITOR_ROLE,
+  AUDITOR_SCOPES,
+  allowedMcpToolsForLane,
+  CODING_AGENT_ALLOWED_MCP_TOOLS,
   CODING_AGENT_KIND,
+  CODING_AGENT_SCOPES,
   parseCodingAgentClients,
+  scopesForAgentLane,
   validateAgentBranch,
 } from '../src/coding-agent-contract.js';
 import { parseAgentProfilesConfig } from '../src/config.js';
@@ -167,8 +174,12 @@ test('OidcVerifier maps listed coding-agent & auditor service accounts without h
   assert.equal(coder.agentTool, 'claude-code');
   assert.equal(coder.branchPrefix, 'agent/claude-code/');
   assert.equal(coder.coreApproval, false);
-  assert.ok(coder.scopes.includes('agent-profile:read'));
-  assert.ok(coder.scopes.includes('agent-git:push'));
+  assert.deepEqual(coder.scopes, [
+    'agent-profile:read',
+    'agent-git:push',
+    'repos:read',
+    'docs:read',
+  ]);
 
   const auditorJwt = makeJwt(privateKey, kid, {
     iss: TEST_ISSUER,
@@ -181,11 +192,14 @@ test('OidcVerifier maps listed coding-agent & auditor service accounts without h
   });
   const auditor = await verifier.verify(auditorJwt);
   assert.equal(auditor.kind, AUDITOR_KIND);
-  assert.equal(auditor.role, 'independent-auditor');
+  assert.equal(auditor.role, AUDITOR_ROLE);
   assert.equal(auditor.agentTool, 'grok-bot');
   assert.equal(auditor.branchPrefix, '');
   assert.equal(auditor.coreApproval, false);
-  assert.ok(!auditor.scopes.includes('agent-git:push'));
+  assert.deepEqual(auditor.scopes, ['agent-profile:read', 'repos:read', 'docs:read']);
+  for (const denied of ['diagnostics:read', 'tenants:read', 'fleet:read', 'agent-git:push']) {
+    assert.ok(!auditor.scopes.includes(denied), `auditor must not receive scope ${denied}`);
+  }
 
   // Tenant-realm service account is refused even with matching clientId.
   const tenantSaJwt = makeJwt(privateKey, kid, {
@@ -281,16 +295,58 @@ test('AgentProfileCatalog enforces feature flag, identity binding, SHA-256 diges
   const audProfile = catalog.getProfile(auditor);
   assert.equal(audProfile.tool, 'grok-bot');
   assert.equal(audProfile.gitPushEnabled, false);
-  assert.ok(!audProfile.effectiveTools.includes('agent_git_token'));
-  assert.ok(!audProfile.effectiveTools.includes('repos_pull_open'));
+  for (const kept of [
+    'agent_profile',
+    'docs_read',
+    'repos_list',
+    'repos_pulls_overview',
+    'repos_issue_comment',
+  ]) {
+    assert.ok(audProfile.effectiveTools.includes(kept), `auditor should keep ${kept}`);
+  }
+  for (const removed of [
+    'tenants_list',
+    'tenants_get',
+    'fleet_status',
+    'diagnostics_argocd',
+    'diagnostics_pods',
+    'diagnostics_events',
+    'agent_git_token',
+    'repos_pull_open',
+  ]) {
+    assert.ok(!audProfile.effectiveTools.includes(removed), `auditor must not get ${removed}`);
+  }
 
-  // Hub admin can list all profiles and inspect antigravity directly.
+  // Hub admin can list all profiles and inspect antigravity and grok-bot directly.
   const hubAdmin = { kind: 'human', role: 'hub-admin', binding: 'hub', email: 'a@example.com' };
   const all = catalog.listProfiles(hubAdmin);
   assert.deepEqual(
     all.profiles.map((p) => p.tool),
     ['antigravity', 'claude-code', 'grok-bot'],
   );
+  const grokForAdmin = catalog.getProfile(hubAdmin, 'grok-bot');
+  assert.equal(grokForAdmin.tool, 'grok-bot');
+  for (const kept of [
+    'agent_profile',
+    'docs_read',
+    'repos_list',
+    'repos_pulls_overview',
+    'repos_issue_comment',
+  ]) {
+    assert.ok(grokForAdmin.effectiveTools.includes(kept), `grok-bot should keep ${kept}`);
+  }
+  for (const removed of [
+    'tenants_list',
+    'tenants_get',
+    'fleet_status',
+    'diagnostics_argocd',
+    'diagnostics_pods',
+    'diagnostics_events',
+    'agent_git_token',
+    'repos_pull_open',
+  ]) {
+    assert.ok(!grokForAdmin.effectiveTools.includes(removed), `grok-bot must not get ${removed}`);
+  }
   const agy = catalog.getProfile(hubAdmin, 'antigravity');
   assert.equal(agy.tool, 'antigravity');
   assert.throws(
@@ -424,6 +480,89 @@ test('AgentGitTokenBroker enforces coding-agent lane, repo allowlist, branch pre
   assert.equal(afterWindow.token, SYNTHETIC_TOKEN);
 });
 
+test('auditor lane contract has zero hub, tenant, fleet, or diagnostics scopes or MCP tools while coding-agent grants stay unchanged', () => {
+  const expectedAuditorScopes = ['agent-profile:read', 'repos:read', 'docs:read'];
+  assert.equal(AUDITOR_ROLE, 'independent-auditor');
+  assert.deepEqual(AUDITOR_SCOPES, expectedAuditorScopes);
+  assert.deepEqual(scopesForAgentLane(AUDITOR_KIND), expectedAuditorScopes);
+  assert.deepEqual(scopesForAgentLane('independent-auditor'), expectedAuditorScopes);
+  for (const deniedScope of [
+    'diagnostics:read',
+    'tenants:read',
+    'fleet:read',
+    'telemetry:read',
+    'testbed:verify',
+    'agent-git:push',
+  ]) {
+    assert.ok(!AUDITOR_SCOPES.includes(deniedScope), `AUDITOR_SCOPES must omit ${deniedScope}`);
+  }
+
+  const expectedAuditorTools = [
+    'agent_profile',
+    'docs_list',
+    'docs_read',
+    'repos_list',
+    'repos_branches',
+    'repos_commits',
+    'repos_file',
+    'repos_tree',
+    'repos_search',
+    'repos_issues',
+    'repos_issue',
+    'repos_issue_comments',
+    'repos_issue_comment',
+    'repos_pulls',
+    'repos_pull',
+    'repos_pull_comments',
+    'repos_pull_diff',
+    'repos_pull_files',
+    'repos_pull_reviews',
+    'repos_pulls_overview',
+  ];
+  assert.deepEqual(AUDITOR_ALLOWED_MCP_TOOLS, expectedAuditorTools);
+  assert.deepEqual(
+    allowedMcpToolsForLane(AUDITOR_KIND, { gitPushEnabled: true }),
+    expectedAuditorTools,
+  );
+  assert.deepEqual(
+    allowedMcpToolsForLane('independent-auditor', { gitPushEnabled: true }),
+    expectedAuditorTools,
+  );
+  for (const deniedTool of [
+    'tenants_list',
+    'tenants_get',
+    'fleet_status',
+    'diagnostics_argocd',
+    'diagnostics_pods',
+    'diagnostics_events',
+    'diagnostics_logs',
+    'tenants_podLogs',
+    'partner_telemetry_tenants',
+    'testbed_lease_status',
+    'agent_git_token',
+    'repos_pull_open',
+    'repos_pull_merge',
+  ]) {
+    assert.ok(
+      !AUDITOR_ALLOWED_MCP_TOOLS.includes(deniedTool),
+      `AUDITOR_ALLOWED_MCP_TOOLS must omit ${deniedTool}`,
+    );
+  }
+
+  // Coding-agent grants remain unchanged.
+  const expectedCoderScopes = ['agent-profile:read', 'agent-git:push', 'repos:read', 'docs:read'];
+  assert.deepEqual(CODING_AGENT_SCOPES, expectedCoderScopes);
+  assert.deepEqual(scopesForAgentLane(CODING_AGENT_KIND), expectedCoderScopes);
+  const coderToolsOn = allowedMcpToolsForLane(CODING_AGENT_KIND, { gitPushEnabled: true });
+  assert.deepEqual(coderToolsOn, [...CODING_AGENT_ALLOWED_MCP_TOOLS]);
+  assert.ok(coderToolsOn.includes('agent_git_token'));
+  assert.ok(coderToolsOn.includes('repos_pull_open'));
+  const coderToolsOff = allowedMcpToolsForLane(CODING_AGENT_KIND, { gitPushEnabled: false });
+  assert.ok(!coderToolsOff.includes('agent_git_token'));
+  assert.ok(coderToolsOff.includes('agent_profile'));
+  assert.ok(coderToolsOff.includes('repos_pull_open'));
+});
+
 test('Control API router exposes GET /api/hub/agent-profile(s) and POST /api/hub/agent-git/token', async () => {
   const agentProfiles = new AgentProfileCatalog({ enabled: true, gitPushEnabled: true });
   const agentGitTokens = new AgentGitTokenBroker({
@@ -462,6 +601,76 @@ test('Control API router exposes GET /api/hub/agent-profile(s) and POST /api/hub
     params: matchToken.params,
   });
   assert.equal(tok.token, SYNTHETIC_TOKEN);
+});
+
+test('Control API router refuses auditor principal with lane scopes on hub, tenant, fleet, and diagnostics routes', async () => {
+  const router = buildRouter({
+    agentProfiles: new AgentProfileCatalog({ enabled: true, gitPushEnabled: false }),
+    tenants: {
+      async list() {
+        return [{ slug: 'acme' }];
+      },
+      async get(slug) {
+        return slug === 'acme' ? { slug: 'acme' } : null;
+      },
+      async mustExist(slug) {
+        return { slug };
+      },
+    },
+    fleetStatus: {
+      async status() {
+        return { tenants: [], hub: [], unavailable: {} };
+      },
+    },
+    diagnostics: {
+      enabled: true,
+      async namespaces() {
+        return [];
+      },
+      async pods() {
+        return [];
+      },
+      async events() {
+        return [];
+      },
+      async argocdApplications() {
+        return [];
+      },
+    },
+  });
+  const auditor = {
+    kind: AUDITOR_KIND,
+    lane: AUDITOR_KIND,
+    role: AUDITOR_ROLE,
+    binding: 'hub',
+    client: 'axle-auditor-grok',
+    agentTool: 'grok-bot',
+    scopes: scopesForAgentLane(AUDITOR_KIND),
+  };
+
+  for (const routePath of [
+    '/api/tenants',
+    '/api/tenants/acme',
+    '/api/fleet/status',
+    '/api/diagnostics/namespaces',
+    '/api/diagnostics/namespaces/axle-hub/pods',
+    '/api/diagnostics/namespaces/axle-hub/events',
+    '/api/diagnostics/argocd/applications',
+  ]) {
+    const match = router.match('GET', routePath);
+    assert.ok(match.route, `expected GET route ${routePath}`);
+    await assert.rejects(
+      () =>
+        match.route.handlers[0]({
+          principal: auditor,
+          url: new URL(`http://localhost${routePath}`),
+          query: new URLSearchParams(),
+          params: match.params,
+        }),
+      (err) => err.status === 403,
+      `auditor must be refused 403 on ${routePath}`,
+    );
+  }
 });
 
 test('AgentProfileCatalog serves shared maintainer skills with SHA-256 digests and stays in sync with Dockerfile and build.yaml', () => {

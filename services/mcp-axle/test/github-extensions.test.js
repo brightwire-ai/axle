@@ -39,7 +39,7 @@ const AUDITOR = {
   branchPrefix: '',
   binding: 'hub',
   client: 'axle-auditor-grok',
-  scopes: ['agent-profile:read', 'repos:read', 'docs:read', 'diagnostics:read', 'tenants:read'],
+  scopes: ['agent-profile:read', 'repos:read', 'docs:read'],
 };
 const OBSERVER_RO = {
   kind: 'observer',
