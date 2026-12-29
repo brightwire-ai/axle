@@ -85,6 +85,9 @@ spec:
       annotations:
         axle.dev/needs-k8s-api: {{ ternary "true" "false" .Values.sidecar.enabled | quote }}
         checksum/base: {{ include (print .Template.BasePath "/configmaps.yaml") . | sha256sum }}
+        {{- if $admEnabled }}
+        checksum/agent-db-verify: {{ .Files.Get "files/agent-db-migrate/stamp_verify.py" | sha256sum }}
+        {{- end }}
         {{- if and (eq (include "axle-spoke.cloudProvider" .) "azure") (not (hasKey (.Values.gateway.podAnnotations | default dict) "cluster-autoscaler.kubernetes.io/safe-to-evict")) }}
         # A scale-down must not evict the gateway mid-turn. Azure only: on GKE
         # Autopilot safe-to-evict "false" raises the pod CPU request to at least 500m.
