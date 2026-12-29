@@ -996,6 +996,27 @@ data:
       sleep "$interval"
     done
 {{- end }}
+{{- $adm := $g.agentDbMigrate | default dict }}
+{{- $admEnabled := true }}{{- if hasKey $adm "enabled" }}{{ $admEnabled = $adm.enabled }}{{ end }}
+{{- if $admEnabled }}
+---
+# Read-only verifier for agent-db-migrate stamp reuse and target-schema checks.
+# Kept in its own ConfigMap (well under the 1 MiB Kubernetes ConfigMap limit) and
+# mounted read-only into the agent-db-migrate init container only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-db-migrate
+  namespace: {{ include "axle-spoke.namespace" . }}
+  labels:
+    {{- include "axle-spoke.labels" . | nindent 4 }}
+    axle.dev/component: gateway
+  annotations:
+    {{- include "axle-spoke.wave" "-3" | nindent 4 }}
+data:
+  stamp_verify.py: |
+    {{- .Files.Get "files/agent-db-migrate/stamp_verify.py" | nindent 4 }}
+{{- end }}
 ---
 # Directive channel (ADR-003 channel 2). The Control API patches the
 # axle.dev/directive annotation; the sidecar patches data with results. Both

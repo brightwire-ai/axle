@@ -33,6 +33,8 @@
 {{- $admEnabled := true }}{{- if hasKey $adm "enabled" }}{{ $admEnabled = $adm.enabled }}{{ end }}
 {{- $admMaxMinutes := int ($adm.maxMinutes | default 45) }}
 {{- $admHeadroomMiB := 1024 }}{{- if hasKey $adm "minFreeHeadroomMiB" }}{{ $admHeadroomMiB = int $adm.minFreeHeadroomMiB }}{{ end }}
+{{- $admTargetSchema := 27 }}{{- if hasKey $adm "targetSchemaVersion" }}{{ $admTargetSchema = int $adm.targetSchemaVersion }}{{ end }}
+{{- if lt $admTargetSchema 1 }}{{ fail "gateway.agentDbMigrate.targetSchemaVersion must be >= 1" }}{{ end }}
 {{- $gwKeys := list $tokens.gatewayAuthToken $tokens.litellmKey $tokens.mcpToken }}
 {{- if .Values.gateway.memory.rag.enabled }}{{ $gwKeys = append $gwKeys .Values.gateway.memory.rag.tokenKey }}{{ end }}
 {{- if and .Values.gateway.memory.mempalace.enabled (eq (.Values.gateway.memory.mempalace.transport | default "stdio") "http") }}{{ $gwKeys = append $gwKeys .Values.gateway.memory.mempalace.tokenKey }}{{ end }}
@@ -1068,10 +1070,11 @@ spec:
             - name: tmp
               mountPath: /tmp
         {{- if $admEnabled }}
-        # 4. Pre-start OpenClaw agent-DB migration (issue #2156). Runs after compose-config
-        #    (which tightened runtime/ and runtime/tmp/ for #2135 and seeded overlay/) and
+        # 4. Pre-start OpenClaw agent-DB migration. Runs after compose-config
+        #    (which tightened runtime/ and runtime/tmp/ and seeded overlay/) and
         #    before sidecar/gateway so no writer holds openclaw-agent.sqlite. Mounts state via
         #    subPath: runtime (never the PVC root) so /home/node/.openclaw stays image 0750.
+        #    Uses ConfigMap/agent-db-migrate (stamp_verify.py) read-only on every boot.
         - name: agent-db-migrate
           image: {{ .Values.images.gateway }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
@@ -1079,16 +1082,32 @@ spec:
           args:
             - |
               python3 - <<'PY'
-              import datetime, glob, json, os, re, shutil, sqlite3, stat, subprocess, sys
+              import datetime, json, os, re, shutil, stat, subprocess, sys
+
+              sys.dont_write_bytecode = True
 
               runtime = os.environ.get("OPENCLAW_STATE_DIR", "/home/node/.openclaw/runtime")
               oc_bin = os.environ.get("AXLE_OPENCLAW_BIN", "openclaw")
               max_minutes = int(os.environ.get("AXLE_AGENT_DB_MIGRATE_MAX_MINUTES", "45"))
               headroom_mib = int(os.environ.get("AXLE_AGENT_DB_MIGRATE_HEADROOM_MIB", "1024"))
+              verifier_dir = os.environ.get("AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR", "/axle/agent-db-migrate")
+              target_schema_raw = os.environ.get("AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA", "{{ $admTargetSchema }}")
+              try:
+                  target_schema = int(target_schema_raw)
+              except (TypeError, ValueError):
+                  sys.exit(f"agent-db-migrate: invalid AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA {target_schema_raw!r}")
+              if target_schema <= 0:
+                  sys.exit(f"agent-db-migrate: AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA must be >= 1, got {target_schema}")
 
-              # 1. Always sweep orphaned SQLite read-only temp copies before checking free space (#2155).
+              # 1. Always sweep orphaned SQLite read-only temp copies before checking free space.
               {{- include "axle-spoke.sweepOrphanedSqliteReadonlyTmp" . | nindent 14 }}
               _sweep_orphaned_sqlite_readonly_v2(os.path.join(runtime, "tmp"), "agent-db-migrate")
+
+              # Load the read-only stamp verifier mounted from ConfigMap/agent-db-migrate.
+              if not os.path.isfile(os.path.join(verifier_dir, "stamp_verify.py")):
+                  sys.exit(f"agent-db-migrate: verifier stamp_verify.py not found in {verifier_dir}")
+              sys.path.insert(0, verifier_dir)
+              import stamp_verify as sv
 
               # 2. Detect OpenClaw version from the running gateway image.
               ver_res = subprocess.run([oc_bin, "--version"], capture_output=True, text=True, timeout=30)
@@ -1105,59 +1124,110 @@ spec:
 
               state_dir = os.path.join(runtime, "state")
               stamp_path = os.path.join(state_dir, f".agent-db-migrated-{ver_str}")
-              if os.path.islink(stamp_path):
-                  sys.exit(f"agent-db-migrate: stamp path {stamp_path} is a symlink")
-              if os.path.isfile(stamp_path):
-                  print(f"agent-db-migrate: stamp present ({stamp_path}); skipping")
-                  sys.exit(0)
+              now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+              def verify_state(expected_schema, allow_empty=False):
+                  try:
+                      return sv.verify_agent_db_state(
+                          runtime,
+                          openclaw_version=ver_str,
+                          expected_schema=expected_schema,
+                          allow_empty=allow_empty,
+                      )
+                  except sv.StampVerifyError as exc:
+                      sys.exit(f"agent-db-migrate: {exc}")
 
               def write_stamp(record):
+                  if os.path.islink(state_dir):
+                      sys.exit(f"agent-db-migrate: refusing symlinked state directory {state_dir}")
+                  if os.path.exists(state_dir) and not os.path.isdir(state_dir):
+                      sys.exit(f"agent-db-migrate: state path {state_dir} is not a directory")
                   os.makedirs(state_dir, mode=0o750, exist_ok=True)
+                  if os.path.islink(stamp_path):
+                      sys.exit(f"agent-db-migrate: stamp path {stamp_path} is a symlink")
+                  if os.path.exists(stamp_path) and not os.path.isfile(stamp_path):
+                      sys.exit(f"agent-db-migrate: stamp path {stamp_path} is not a regular file")
                   tmp_stamp = f"{stamp_path}.{os.getpid()}.tmp"
-                  with open(tmp_stamp, "w", encoding="utf-8") as fh:
-                      json.dump(record, fh, indent=2, sort_keys=True)
-                      fh.write("\n")
+                  open_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                  if hasattr(os, "O_NOFOLLOW"):
+                      open_flags |= os.O_NOFOLLOW
+                  fd = os.open(tmp_stamp, open_flags, 0o640)
+                  try:
+                      with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                          json.dump(record, fh, indent=2, sort_keys=True)
+                          fh.write("\n")
+                  except Exception:
+                      try:
+                          os.unlink(tmp_stamp)
+                      except OSError:
+                          pass
+                      raise
                   os.chmod(tmp_stamp, 0o640)
                   os.replace(tmp_stamp, stamp_path)
 
-              def find_dbs():
-                  paths = sorted(glob.glob(os.path.join(runtime, "agents", "*", "agent", "openclaw-agent.sqlite")))
-                  for p in paths:
-                      if os.path.islink(p):
-                          sys.exit(f"agent-db-migrate: refusing symlinked agent DB {p}")
-                  return paths
+              def remove_stale_stamp():
+                  if os.path.islink(state_dir):
+                      sys.exit(f"agent-db-migrate: refusing symlinked state directory {state_dir}")
+                  if os.path.islink(stamp_path):
+                      sys.exit(f"agent-db-migrate: stamp path {stamp_path} is a symlink")
+                  if os.path.exists(stamp_path):
+                      if not os.path.isfile(stamp_path):
+                          sys.exit(f"agent-db-migrate: stamp path {stamp_path} is not a regular file")
+                      os.unlink(stamp_path)
 
-              def read_user_version(path):
-                  con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-                  try:
-                      row = con.execute("PRAGMA user_version").fetchone()
-                      if not row or not isinstance(row[0], int):
-                          sys.exit(f"agent-db-migrate: unreadable PRAGMA user_version on {path}: {row!r}")
-                      return row[0]
-                  finally:
-                      con.close()
-
-              dbs = find_dbs()
-              now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-              if not dbs:
-                  write_stamp({"openclawVersion": ver_str, "dbCount": 0, "skipped": "no-agent-dbs", "migratedAt": now_iso})
-                  print(f"agent-db-migrate: no agent DBs found; wrote stamp {stamp_path}")
+              # Pre-2026.10 OpenClaw releases do not run the 2026.10+ doctor migration,
+              # but still validate stamp integrity and full database inventory read-only.
+              if ver_tuple is not None and ver_tuple < (2026, 10, 0):
+                  pre_probe = verify_state(target_schema, allow_empty=True)
+                  if pre_probe["dbCount"] == 0:
+                      if pre_probe["action"] == sv.ACTION_NO_AGENT_DBS and pre_probe["ok"]:
+                          print("agent-db-migrate: no agent DBs found; not writing stamp")
+                          sys.exit(0)
+                      sys.exit(f"agent-db-migrate: {pre_probe['reason']}")
+                  versions = set(pre_probe["versions"].values())
+                  if len(versions) != 1 or next(iter(versions)) < 1:
+                      sys.exit(f"agent-db-migrate: pre-2026.10 agent DBs have invalid or mixed schema versions: {sorted(versions)}")
+                  only_ver = next(iter(versions))
+                  pre = verify_state(only_ver, allow_empty=False)
+                  if pre["ok"] and pre["action"] == sv.ACTION_COMPLETE and pre["stamp"] is not None:
+                      print(f"agent-db-migrate: verified {pre['dbCount']} agent DB(s) at v{only_ver} for openclaw {ver_str}; skipping doctor")
+                      sys.exit(0)
+                  write_stamp({
+                      "openclawVersion": ver_str,
+                      "schemaVersion": only_ver,
+                      "dbCount": pre["dbCount"],
+                      "skipped": sv.SKIP_PRE_2026_10,
+                      "migratedAt": now_iso,
+                  })
+                  final = verify_state(only_ver, allow_empty=False)
+                  if not (final["ok"] and final["action"] == sv.ACTION_COMPLETE and final["stamp"] is not None):
+                      sys.exit(f"agent-db-migrate: post-stamp verification failed (action={final['action']}): {final['reason']}")
+                  print(f"agent-db-migrate: openclaw {ver_str} < 2026.10.0 ({final['dbCount']} DBs at v{only_ver}); skipping doctor")
                   sys.exit(0)
 
-              before = {p: read_user_version(p) for p in dbs}
-              if ver_tuple is not None and ver_tuple < (2026, 10, 0):
-                  versions = set(before.values())
-                  if len(versions) == 1 and next(iter(versions)) >= 1:
-                      write_stamp({"openclawVersion": ver_str, "schemaVersion": next(iter(versions)), "dbCount": len(dbs), "skipped": "pre-2026.10", "migratedAt": now_iso})
-                      print(f"agent-db-migrate: openclaw {ver_str} < 2026.10.0 ({len(dbs)} DBs at v{next(iter(versions))}); skipping doctor")
+              # 3. Always re-verify inventory, database schema versions, and any existing stamp.
+              pre = verify_state(target_schema, allow_empty=True)
+              if pre["dbCount"] == 0:
+                  if pre["action"] == sv.ACTION_NO_AGENT_DBS and pre["ok"]:
+                      print("agent-db-migrate: no agent DBs found; not writing stamp")
                       sys.exit(0)
+                  sys.exit(f"agent-db-migrate: {pre['reason']}")
 
-              # 3. Free-space preflight: doctor writes a .bak copy of every DB before migrating.
+              if pre["ok"] and pre["action"] == sv.ACTION_COMPLETE and pre["stamp"] is not None:
+                  print(f"agent-db-migrate: verified {pre['dbCount']} agent DB(s) at schema v{target_schema} ({stamp_path}); skipping doctor")
+                  sys.exit(0)
+
+              # 4. Free-space preflight: doctor writes a .bak copy of every DB before migrating.
+              db_paths = [os.path.join(runtime, rel) for rel in pre["versions"]]
               db_bytes = 0
-              for p in dbs:
+              for p in db_paths:
                   for cand in (p, p + "-wal", p + "-shm"):
-                      if os.path.isfile(cand) and not os.path.islink(cand):
-                          db_bytes += os.path.getsize(cand)
+                      try:
+                          st = os.lstat(cand)
+                      except FileNotFoundError:
+                          continue
+                      if stat.S_ISREG(st.st_mode):
+                          db_bytes += st.st_size
               free_override = os.environ.get("AXLE_AGENT_DB_MIGRATE_FREE_BYTES")
               if free_override is not None and free_override != "":
                   free_bytes = int(free_override)
@@ -1175,10 +1245,15 @@ spec:
                       f"refusing to migrate without touching DBs"
                   )
 
-              # 4. Run `openclaw doctor --fix --non-interactive` with bounded timeout.
+              if pre["stamp"] is not None:
+                  print(f"agent-db-migrate: removing stale stamp ({pre['reason']})")
+                  remove_stale_stamp()
+
+              # 5. Run `openclaw doctor --fix --non-interactive` with bounded timeout.
               #    In containers without a host service manager, doctor may exit 1 after completing
-              #    all DB migrations; gate success on signal-free termination + uniform schema > 21.
-              print(f"agent-db-migrate: migrating {len(dbs)} agent DB(s) for openclaw {ver_str} (before={sorted(set(before.values()))}, timeout={max_minutes}m)")
+              #    all DB migrations; accept exit 1 only when stamp_verify independently proves
+              #    complete verification at target_schema.
+              print(f"agent-db-migrate: migrating {pre['dbCount']} agent DB(s) for openclaw {ver_str} (target=v{target_schema}, before={sorted(set(pre['versions'].values()))}, timeout={max_minutes}m)")
               try:
                   doc_res = subprocess.run([oc_bin, "doctor", "--fix", "--non-interactive"], timeout=max_minutes * 60)
               except subprocess.TimeoutExpired:
@@ -1186,27 +1261,31 @@ spec:
               if doc_res.returncode < 0:
                   sys.exit(f"agent-db-migrate: openclaw doctor --fix terminated by signal {-doc_res.returncode}")
 
-              # 5. Post-migration verification: every agent DB must share one PRAGMA user_version > 21.
-              after_dbs = find_dbs()
-              if not after_dbs:
-                  sys.exit("agent-db-migrate: agent DBs disappeared during migration")
-              after = {p: read_user_version(p) for p in after_dbs}
-              versions = set(after.values())
-              if len(versions) != 1:
-                  detail = ", ".join(f"{os.path.relpath(k, runtime)}=v{v}" for k, v in sorted(after.items()))
-                  sys.exit(f"agent-db-migrate: mixed agent DB schema versions after doctor (exit {doc_res.returncode}): {detail}")
-              only_ver = next(iter(versions))
-              if only_ver <= 21:
-                  sys.exit(f"agent-db-migrate: agent DBs remained at schema version {only_ver} (expected > 21, doctor exit {doc_res.returncode})")
+              # 6. Post-migration verification: every agent DB must independently verify at target_schema.
+              post = verify_state(target_schema, allow_empty=False)
+              if not sv.doctor_exit_acceptable(doc_res.returncode, post):
+                  if not post["ok"]:
+                      mixed_note = " (mixed schema versions)" if len(set(post["versions"].values())) > 1 else ""
+                      sys.exit(
+                          f"agent-db-migrate: verification failed after doctor (exit {doc_res.returncode}, "
+                          f"action={post['action']}){mixed_note}: {post['reason']}"
+                      )
+                  sys.exit(
+                      f"agent-db-migrate: unsupported doctor exit code {doc_res.returncode} "
+                      f"despite verified schema v{target_schema}"
+                  )
 
               write_stamp({
                   "openclawVersion": ver_str,
-                  "schemaVersion": only_ver,
-                  "dbCount": len(after_dbs),
+                  "schemaVersion": target_schema,
+                  "dbCount": post["dbCount"],
                   "doctorExitCode": doc_res.returncode,
                   "migratedAt": now_iso,
               })
-              print(f"agent-db-migrate: verified {len(after_dbs)} agent DB(s) at schema v{only_ver} (doctor exit {doc_res.returncode}); wrote {stamp_path}")
+              final = verify_state(target_schema, allow_empty=False)
+              if not (final["ok"] and final["action"] == sv.ACTION_COMPLETE and final["stamp"] is not None):
+                  sys.exit(f"agent-db-migrate: post-stamp verification failed (action={final['action']}): {final['reason']}")
+              print(f"agent-db-migrate: verified {final['dbCount']} agent DB(s) at schema v{target_schema} (doctor exit {doc_res.returncode}); wrote {stamp_path}")
               PY
           envFrom:
             - configMapRef:
@@ -1216,6 +1295,8 @@ spec:
               value: {{ $admMaxMinutes | quote }}
             - name: AXLE_AGENT_DB_MIGRATE_HEADROOM_MIB
               value: {{ $admHeadroomMiB | quote }}
+            - name: AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA
+              value: {{ $admTargetSchema | quote }}
             {{- range $key := $gwKeys }}
             - name: {{ $key }}
               valueFrom:
@@ -1231,6 +1312,9 @@ spec:
           resources:
             {{- toYaml ($adm.resources | default $profile.resources.init) | nindent 12 }}
           volumeMounts:
+            - name: agent-db-migrate
+              mountPath: /axle/agent-db-migrate
+              readOnly: true
             - name: base
               mountPath: /axle/base
               readOnly: true
@@ -2330,6 +2414,12 @@ spec:
         - name: pack-crons
           configMap:
             name: pack-crons
+            defaultMode: 0440
+        {{- end }}
+        {{- if $admEnabled }}
+        - name: agent-db-migrate
+          configMap:
+            name: agent-db-migrate
             defaultMode: 0440
         {{- end }}
         {{- if and .Values.pack.verify.signature.enabled .Values.pack.verify.signature.publicKey }}

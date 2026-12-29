@@ -27,6 +27,7 @@ is the opt-in alternative when the tenant AppProject allows the Namespace kind.
 | -3 | `ConfigMap/gateway-env` | Non-secret env: paths, read-only flag, include roots, proxy vars | |
 | -3 | `ConfigMap/axle-policy` | `policy.json` for the policy-engine plugin | 17 |
 | -3 | `ConfigMap/axle-directives` | Empty; Control API annotates, sidecar writes results | ADR-003 |
+| -3 | `ConfigMap/agent-db-migrate` | Read-only `stamp_verify.py` verifier mounted only by `agent-db-migrate` | |
 | 0 | `Deployment/gateway` | init `unpack-pack`, `verify-pack`, `compose-config`, `agent-db-migrate`, `sidecar`; container `gateway` | 10.1 |
 | 5 | `Service/gateway`, `HTTPRoute/gateway` | ClusterIP; route for `tenant.hostname` on the shared Gateway | Plan 5.1.4 |
 | 8-10 | `pulse.*` (gated) | ServiceAccount (WI to the tenant GSA), ConfigMap `pulse-config` + `pulse-gcp-credential`, ExternalSecret `pulse-secrets`, Deployment, Service, NetworkPolicy, HTTPRoute (`<slug>-pulse.<domain>`) | 22, 22.1 |
@@ -98,11 +99,16 @@ The built-in `cron` tool is not in that deny list. Hub seats that already allow 
 
 ## Agent-DB migration at boot (`gateway.agentDbMigrate`)
 
-When `gateway.agentDbMigrate.enabled` is true (the default), the pod runs an `agent-db-migrate` init container after `compose-config` and before `sidecar` and `gateway`. On every boot both `compose-config` and `agent-db-migrate` sweep orphaned `runtime/tmp/openclaw-*/openclaw-sqlite-readonly-v2-*` directories (strictly contained inside `runtime/tmp` via realpath checks, skipping symlinks, and logging the swept count and reclaimed bytes). Once per OpenClaw version, if `runtime/state/.agent-db-migrated-<version>` is absent and agent SQLite databases exist under `runtime/agents/*/agent/openclaw-agent.sqlite` on OpenClaw `>= 2026.10.0`:
+When `gateway.agentDbMigrate.enabled` is true (the default), the pod runs an `agent-db-migrate` init container after `compose-config` and before `sidecar` and `gateway`, mounting `ConfigMap/agent-db-migrate` (`stamp_verify.py`) read-only at `/axle/agent-db-migrate`. On every boot both `compose-config` and `agent-db-migrate` sweep orphaned `runtime/tmp/openclaw-*/openclaw-sqlite-readonly-v2-*` directories (strictly contained inside `runtime/tmp` via realpath checks, skipping symlinks, and logging the swept count and reclaimed bytes). On OpenClaw `>= 2026.10.0`:
 
-- It checks free disk space on the state volume (`free >= sum(agent DB sizes) + gateway.agentDbMigrate.minFreeHeadroomMiB`, default `1024` MiB) and exits without touching any database if space is insufficient.
+- It never trusts `runtime/state/.agent-db-migrated-<version>` blindly. On every boot, `stamp_verify.py` re-reads the full `runtime/agents/*/agent/openclaw-agent.sqlite` inventory and validates every database's `PRAGMA user_version` (including committed WAL frames without creating `-shm`) against `gateway.agentDbMigrate.targetSchemaVersion` (default `27`) as well as stamp consistency (`openclawVersion`, `schemaVersion`, `dbCount`).
+- When no agent databases exist, it exits cleanly without calling `doctor` and does **not** write a stamp, so a database restored later is migrated on the next boot. A pre-existing `skipped: no-agent-dbs` stamp is re-checked and replaced once a database appears.
+- Malformed, oversized, or symlinked stamps, symlinked databases or sidecars, hot rollback journals, and empty runtimes paired with a stamp claiming databases exist all fail closed without calling `doctor`.
+- Stale stamps or mismatched inventories remove the stale stamp only after the free-space check passes, then re-run `openclaw doctor --fix --non-interactive`.
+- It checks free disk space on the state volume (`free >= sum(agent DB sizes) + gateway.agentDbMigrate.minFreeHeadroomMiB`, default `1024` MiB) and exits without touching any database or existing stamp if space is insufficient.
 - It runs `openclaw doctor --fix --non-interactive` with a timeout of `gateway.agentDbMigrate.maxMinutes` (default `45` minutes).
-- It verifies every agent DB reports the same `PRAGMA user_version` (`> 21`) before writing the versioned stamp. Subsequent boots skip `doctor`.
+- It accepts doctor exit `0` only when every agent database independently verifies at `targetSchemaVersion`. Doctor exit `1` (no service manager in a container) is tolerated only when `stamp_verify.py` independently reports complete verification at `targetSchemaVersion`. Any other exit code, signal, timeout, mixed schema version, or incomplete progress fails closed without writing a stamp.
+- After writing the versioned stamp atomically, it re-runs `stamp_verify.py` read-only to confirm completion before exiting `0`.
 
 Take a snapshot of the `openclaw-state` persistent volume before the first `2026.9.5` -> `2026.10.35` rollout. A large multi-GB state volume can take 30–40 minutes on that first boot while `openclaw doctor --fix` runs integrity checks and writes `.bak` copies beside each database (kept for operator cleanup).
 

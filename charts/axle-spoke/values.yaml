@@ -891,12 +891,14 @@ gateway:
     waitTimeoutMs: 0
     allowedCallers:
       - main
-  # Pre-start OpenClaw agent-DB migration initContainer (issue #2156). OpenClaw 2026.10.35
-  # requires agent SQLite DBs at schema > 21 (v21 -> v27) and refuses sessions.list until
-  # `openclaw doctor --fix --non-interactive` migrates them. Runs after compose-config and
-  # before sidecar/gateway, short-circuiting on runtime/state/.agent-db-migrated-<version>.
+  # Pre-start OpenClaw agent-DB migration initContainer. Runs after compose-config and
+  # before sidecar/gateway, verifying every agent SQLite DB against targetSchemaVersion
+  # via the read-only stamp verifier (ConfigMap/agent-db-migrate) on every boot.
   agentDbMigrate:
     enabled: true
+    # Release-specific target PRAGMA user_version required for every agent SQLite database.
+    # Update alongside OpenClaw pin moves that change the agent database schema.
+    targetSchemaVersion: 27
     # Subprocess timeout in minutes (large multi-GB hubs can take ~35 min on first upgrade).
     maxMinutes: 45
     # Free-space headroom (MiB) required on the state volume in addition to sum(agent DB sizes)
