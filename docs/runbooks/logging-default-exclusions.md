@@ -13,7 +13,7 @@ previewed the filters and intends to change the live project.
 it.
 
 > **Update 2026-12-15 (COST-DEC):** `axle-pg` is now ZONAL (`postgres_availability_type`
-> in `terraform/gcp/envs/example-env`). Changed live with `gcloud sql instances patch axle-pg
+> in the installation's GCP environment root). Changed live with `gcloud sql instances patch axle-pg
 > --availability-type=ZONAL` in a 02:00 CT window. The REGIONAL checks below describe the November
 > change and no longer hold: a plan after that date shows no availability diff for `axle-pg`.
 
@@ -28,7 +28,8 @@ it.
 | `axle-pg` tier and availability | `db-custom-2-7680`, REGIONAL | unchanged |
 
 Flow-log sampling and the MySQL tier are wired in
-`terraform/gcp/envs/example-cloud` (`flow_log_sampling`, `mysql_tier`).
+the installation's GCP environment root (`flow_log_sampling`, `mysql_tier`).
+This repository ships the GKE and SQL modules under `terraform/gcp/modules/`.
 Logging components are the GKE module default.
 
 ## Terraform plan and apply
@@ -67,13 +68,13 @@ the cluster.
 ## `_Default` sink exclusions
 
 `$PROJECT_ID` is `project_id` in the gitignored tfvars for
-`terraform/gcp/envs/example-env`. On this hub that is `example-project-b`.
+the installation's GCP environment root. On this hub that is `example-project-b`.
 
 These commands need permission to update logging sinks (Logging Admin, or
 `roles/logging.configWriter`). They do not run from Terraform. The filters
 are the `default_log_exclusions` output. The strings live in
-`terraform/gcp/modules/logging-exclusions/main.tf` and the env re-exports
-them. Filters are one
+`terraform/gcp/modules/logging-exclusions/main.tf` and the installation
+environment root re-exports them. Filters are one
 line and contain no commas, because `gcloud` splits `--add-exclusion` on
 commas.
 

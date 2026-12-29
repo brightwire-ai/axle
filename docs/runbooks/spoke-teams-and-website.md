@@ -77,7 +77,7 @@ RSC permissions:
 (Consolidated from docs/runbooks/site-module.md 8)
 
 ### Custom Domains
-In `terraform/gcp/envs/example-cloud/site-domains.auto.tfvars.json`:
+In `site-domains.auto.tfvars.json` in the installation's GCP environment root:
 ```json
 "site_custom_domains": {
   "<slug>": {

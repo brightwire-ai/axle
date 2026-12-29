@@ -51,8 +51,10 @@ gcloud resource-manager folders add-iam-policy-binding "$FOLDER_ID" \
 
 ## Then, from the operator seat
 
+`<gcp-environment-root>` is the installation's GCP environment root. This repository ships `terraform/gcp/modules/` and does not contain that root.
+
 ```sh
-cd terraform/gcp/envs/example-cloud
+cd <gcp-environment-root>
 sed -i 's/^enable_org_policies = false.*/enable_org_policies = true/' terraform.tfvars
 terraform plan -out=/tmp/orgpol.tfplan     # expect: 8 google_org_policy_policy to add, nothing else
 terraform apply /tmp/orgpol.tfplan

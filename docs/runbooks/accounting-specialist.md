@@ -1,9 +1,11 @@
 # Accounting specialist (Books opt-in)
 
-Operator runbook for a spoke that already runs Akaunting (Books) and wants one
-runtime **accounting** seat. Default is off: shipping the template, pins or
-policy does not commission a seat. There is no automatic accounting provisioner
-and no new opt-in flag; create only through `main` after an explicit human yes.
+Operator runbook for a spoke that already runs a bring-your-own Akaunting
+(Books) instance and wants one runtime **accounting** seat. This repository
+does not ship an Akaunting module. Default is off: shipping the template, pins
+or policy does not commission a seat. There is no automatic accounting
+provisioner and no new opt-in flag; create only through `main` after an
+explicit human yes.
 
 Status: procedure for the default-off path. This runbook does **not** prove
 successful commissioning or acceptance on any spoke, and does not claim fleet
@@ -37,8 +39,10 @@ it is not commissioning, U9 acceptance, or customer promotion.
 
 1. **Module entitlement.** `spokes/<slug>/modules.yaml` has `akaunting` or `books`
    with `enabled: true` and not `state: uninstall`
-   ([module lifecycle](module-authoring.md#6-lifecycle)). Confirm the Akaunting
-   Application is Synced/Healthy and the company in Books is the intended one.
+   ([module lifecycle](module-authoring.md#6-lifecycle)). That entry names a
+   bring-your-own Akaunting module supplied outside this repository. Confirm
+   the Akaunting Application is Synced/Healthy and the company in Books is the
+   intended one.
 2. **Module pause / disable is a blocker.** If Books is `enabled: false`, paused,
    or otherwise out of service, stop. Re-enable only through a **reviewed** module
    opt-in / fleet change. Do not silently lift a pause to make the specialist
@@ -204,6 +208,6 @@ a greenfield opt-in with no predecessor.
 | [`services/sidecar/src/specialists.js`](../../services/sidecar/src/specialists.js) | Projection twin, seat files, identity marker |
 | [`services/mcp/akaunting/tools.yaml`](../../services/mcp/akaunting/tools.yaml) | Books tool manifest |
 | [`services/mcp/mercury/tools.yaml`](../../services/mcp/mercury/tools.yaml) | Read-only bank tools |
-| `modules/akaunting/module.yaml` | Books module contract |
+| Bring-your-own Akaunting module | Books module contract, supplied outside this repository |
 | [`tools/migrate/carry-persona-state.sh`](../../tools/migrate/carry-persona-state.sh) | Ticketed predecessor carry |
 | [agent-memory.md](agent-memory.md) | Memory index / soak signals |

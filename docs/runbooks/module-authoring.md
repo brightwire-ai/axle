@@ -127,8 +127,9 @@ The same hand-off carries the platform mail relay: with `mail.enabled` on the hu
 `SMTP_PASSWORD`, `SMTP_FROM`) is rendered next to the client secrets and named in the
 same Role; a module that sends mail reads it through `SecretStore/module-<name>-hub`
 into `Secret/module-<name>-mail` and opens `mail.relay.cidrs:port` in its egress
-policy (`docs/runbooks/platform-mail.md`; `modules/mattermost`, `twenty`, `akaunting`,
-`planka`; the hub's own Planka has no hand-off and reads `platform--mail--*` directly).
+policy (`docs/runbooks/platform-mail.md`; `modules/mattermost`, `twenty`,
+`planka`, and a bring-your-own Akaunting module when one is installed; the hub's
+own Planka has no hand-off and reads `platform--mail--*` directly).
 
 ## 5. Data provisioning (until the Control API owns it)
 
@@ -288,22 +289,23 @@ see `docs/runbooks/chat-module.md` (Chat vs Threads, wiring, security notes).
    `hub/values.yaml` `tenantRealms`, the platform `toTenantNamespaces`
    entry for the MCP server, then the spoke entry in `modules.yaml`.
 
-## 9. Worked examples: rag-api, docs, akaunting (2026-09-21)
+## 9. Worked examples: rag-api, docs, documenso (2026-09-21)
 
-Three more modules extend the pattern; the differences from Planka/Twenty are
-what a new module author most often needs.
+Three more modules in this repository extend the pattern; the differences from
+Planka/Twenty are what a new module author most often needs. Akaunting is
+bring-your-own and is not a worked example here: this repository does not ship
+that module.
 
 | Module | Front door | Data | Identity needs | Distinct hooks |
 |---|---|---|---|---|
 | `rag-api` | none (in-namespace Service `rag-api:8100`, bearer `tenant--<slug>--RAG_API_TOKEN`; ingress from the gateway pod labels only) | Postgres `<slug>_rag` as role `rag_<slug>` with `vector`, docs bucket `documents/` (read) | backup bucket write, docs bucket read | migrate = `python -m app.migrate` with the module image (dimension guard); verify ingests a probe, searches it with the skill's exact contract, expects the top hit, deletes it |
 | `docs` | `<slug>-docs` behind oauth2-proxy (client `docs`); `public.enabled` adds `<slug>-docs-public` ungated | docs bucket: `documents/` in, `site/` (+`site-public/`) out (derived) | docs bucket read/write | "migration" = in-cluster Docusaurus build Job (`docs-builder` image) in wave -1 plus a rebuild CronJob; nginx pods mirror `site/` with module-tools `sync.sh` (init + refresher, atomic generation swap) |
-| `akaunting` | `<slug>-books` behind oauth2-proxy (client `akaunting`, shared with the image's Socialite login) | MySQL `akaunting_<slug>` (optional instance, `enable_mysql`), storage PVC | backup bucket write | backup/restore with `mariadb-dump`/`mariadb` (module-tools ships the MariaDB client); migrate = `axle-entrypoint.sh install` (artisan install or migrate) |
 | `documenso` (2026-09-29) | `<slug>-sign`, native OIDC (client `documenso`) plus the instance's own e-mail/password accounts; a pre-Axle hostname is an `edge.redirects` 302 | Postgres `documenso_<slug>`; module-owned bucket `<project>-<slug>-documenso` over the S3-compatible XML API with an HMAC key of the storage-only `documenso-<slug>@` (Terraform `tenant_documenso`; key made with gcloud, never in state); no PVC | backup bucket write (hooks); the server itself uses no Google identity | no migrate hook (the image's start script runs `prisma migrate deploy`); PKCS#12 signing certificate mounted as a file; verify checks certificate status, the OIDC authorize URL and an S3 list with the HMAC key (`docs/runbooks/documenso.md`) |
 
 Lessons carried into the charts:
 
-- **Images that are the module release** (rag-api, rag-indexer, docs-builder,
-  akaunting) are pinned by digest in `values.yaml` and built by
+- **Images that are the module release** (rag-api, rag-indexer, docs-builder)
+  are pinned by digest in `values.yaml` and built by
   `services/<name>/cloudbuild.yaml` or `modules/<name>/image/cloudbuild.yaml`
   (build, smoke as non-root on a read-only root, push, resolve digest, cosign
   with KMS). The repo `.gcloudignore` must not exclude the image context
@@ -327,12 +329,12 @@ Lessons carried into the charts:
   cloudsqlsuperuser`, `GRANT CONNECT ... TO postgres`, `\c <db>`, `CREATE
   EXTENSION IF NOT EXISTS vector`, `ALTER SCHEMA public OWNER TO <role>` (the
   `postgres` user loses CONNECT after the revoke unless granted back).
-- **MySQL modules** wait for `enable_mysql` (needs-apply): Akaunting supports
-  MySQL/MariaDB only and its image ships `pdo_mysql` without `pdo_pgsql`.
-- **Upstream images that assume root** (Akaunting's `chown` at start, Apache
-  on 80) are rebuilt: fixed uid, port 8080, runtime dirs under `/tmp`, config
-  from the environment, an entrypoint with `serve|install|migrate` so the
-  install runs in the migration hook and never on pod start.
+- **MySQL modules** wait for `enable_mysql` (needs-apply). A bring-your-own
+  Akaunting module uses MySQL/MariaDB only.
+- **Upstream images that assume root** are rebuilt: fixed uid, port 8080,
+  runtime dirs under `/tmp`, config from the environment, an entrypoint with
+  `serve|install|migrate` so the install runs in the migration hook and never
+  on pod start.
 - **A restored dump can be newer than the module image.** Twenty pins were
   `v2.12.0` (the brightwire legacy tag) while two legacy tenants ran `v2.15.0`
   (`docker.io/twentycrm/twenty@sha256:0f4ff761...`); their restores succeeded, the

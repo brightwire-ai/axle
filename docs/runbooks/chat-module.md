@@ -182,9 +182,10 @@ the dump, not by downloading the object back.
 
 The Terraform and the fleet values are two separate steps, in this order:
 
-1. `terraform apply` in `terraform/gcp/envs/example-cloud` (the hub-admin
-   skill `docs/skills/hub-admin/terraform-apply/SKILL.md`). This creates the
-   `<prefix>-hub-chat-backups` bucket (CMEK, uniform access, public access
+1. `terraform apply` in the installation's GCP environment root (the hub-admin
+   skill `docs/skills/hub-admin/terraform-apply/SKILL.md`). This repository
+   ships `terraform/gcp/modules/` and does not contain that environment root.
+   This creates the `<prefix>-hub-chat-backups` bucket (CMEK, uniform access, public access
    prevention enforced, 365-day retention — `is_locked = false` on purpose:
    locking is irreversible and is Casey's call), its CMEK, the `hub-chat-backup@`
    GSA with objectCreator on that bucket only, and the Workload Identity binding

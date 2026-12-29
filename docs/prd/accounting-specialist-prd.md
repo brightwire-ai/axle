@@ -48,7 +48,7 @@ Four spokes have Books today (Brightwire, Tenant C, Tenant D, Tenant F). Only Br
 
 | Area | Today | Source |
 |---|---|---|
-| Books module | Akaunting behind oauth2-proxy on the tenant realm; MySQL only; agents reach it through `mcp-akaunting` on the governed gateway. The tenant API user (read-api permission) is created by the local admin after first install; its login is the integration credential. Upgrades are fleet PRs with hub-admin approval and a pre-upgrade dump | `brightwire-ai/axle:modules/akaunting/module.yaml`, `modules/akaunting/data-contract.yaml` |
+| Books module | Akaunting behind oauth2-proxy on the tenant realm; MySQL only; agents reach it through `mcp-akaunting` on the governed gateway. The tenant API user (read-api permission) is created by the local admin after first install; its login is the integration credential. Upgrades are fleet PRs with hub-admin approval and a pre-upgrade dump | bring-your-own Akaunting module (not shipped in this repository) |
 | Books tool surface | 32 tools in the manifest (re-counted on axle main `8b6b82b6`; the PDF plan's "33" is off by one): 10 read (lists, `get_document`, `get_report`, `get_settings`, `status`), 12 write (create and update of contacts, invoices, bills, accounts, categories, `mark_invoice_sent`, `update_setting`), 3 financial (`create_transaction`, `record_payment`, `update_transaction`), 7 destructive (every `delete_*`). The gateway refuses any tool not in the manifest | `brightwire-ai/axle:services/mcp/akaunting/tools.yaml` |
 | Books write gates | Three server env gates (`writes`, `ledgerWrites`, `settings`) default off in code; the hub turns all three on for the shared server serving the four Books tenants (Casey 2026-10-16) | `brightwire-ai/axle:services/mcp/akaunting/src/server.ts`; `your-org/fleet-repo:hub/values.yaml` (akaunting server block) |
 | Tool policy tiers | read allow; write allow + audit; financial allow + audit (for Akaunting ledger records; unrelated servers require their own manifest review); destructive and identity require hub-admin approval; exec deny. Brightwire, Tenant C, Tenant D and Tenant F workspace-pilot-readonly sets say the same for Akaunting. The comments in `default.yaml` say the destructive tier is shared with other servers and is deliberately not opened for Akaunting | `your-org/fleet-repo:policies/tool-policies/default.yaml`, `brightwire.yaml`, `tenant-c.yaml`, `tenant-d.yaml`, `workspace-pilot-readonly.yaml` (rechecked fleet main `ffe8d6e0`) |
@@ -88,7 +88,7 @@ Four spokes have Books today (Brightwire, Tenant C, Tenant D, Tenant F). Only Br
 
 ### 3.2 What was read
 
-- `brightwire-ai/axle:modules/akaunting/module.yaml`, `data-contract.yaml` — module shape, API user, lifecycle, secret slots.
+- Bring-your-own Akaunting module — module shape, API user, lifecycle, secret slots. The module is not shipped in this repository.
 - `brightwire-ai/axle:services/mcp/akaunting/tools.yaml`, `src/server.ts` (gate lines) — 32 tools, tiers, three gates.
 - `brightwire-ai/axle:services/mcp/mercury/tools.yaml`, `README.md` — read-only bank server, token slot, fail-closed.
 - `brightwire-ai/axle:services/pulse/lib/integrations/credential-catalog.ts` — tenant-enterable servers and keys.
@@ -329,8 +329,7 @@ Verification at each step: the verify-turn transcript, the projected allow list 
 
 ## 13. Sources
 
-- `brightwire-ai/axle:modules/akaunting/module.yaml` — Books module, API user, lifecycle
-- `brightwire-ai/axle:modules/akaunting/data-contract.yaml` — secret slots, retention
+- Bring-your-own Akaunting module — Books module, API user, lifecycle, secret slots, retention. The module is not shipped in this repository.
 - `brightwire-ai/axle:services/mcp/akaunting/tools.yaml` — 32 tools and tiers
 - `brightwire-ai/axle:services/mcp/akaunting/src/server.ts` — write, ledger and settings gates
 - `brightwire-ai/axle:services/mcp/mercury/tools.yaml`, `README.md` — read-only bank server, token slot

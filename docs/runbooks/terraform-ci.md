@@ -1,6 +1,6 @@
 # Runbook: Terraform from GitHub Actions
 
-Plan and apply `terraform/gcp/envs/example-cloud` from GitHub Actions. The Azure root's CI (validate and the ephemeral install test) is the section "Azure: validate and the ephemeral install test" below. The laptop path stays for this bootstrap and for break-glass. Nothing here is live until the steps below are applied.
+This repository ships reusable GCP modules under `terraform/gcp/modules/`. It does not contain a GCP environment root. Plan and apply for a GCP installation run from that installation's own repository, in its GCP environment root, which calls those modules. The Azure root's CI (validate and the ephemeral install test) is the section "Azure: validate and the ephemeral install test" below. The laptop path stays for this bootstrap and for break-glass. Nothing here is live until the steps below are applied.
 
 Workflow: `.github/workflows/terraform.yml`. Identity: `terraform/gcp/modules/identities/terraform_ci.tf`. The variables default to off, so a merge that does not edit `terraform.tfvars` adds no resources.
 
@@ -24,14 +24,14 @@ Apply refuses a plan that destroys or replaces a resource unless the dispatch in
 
 ## One-time bootstrap
 
-Run this on the Mac Studio, in `terraform/gcp/envs/example-cloud`, with the existing gitignored `terraform.tfvars` and `backend.hcl`. Do not replace those files from the examples. Do not print them.
+Run this on the operator machine, in the installation's GCP environment root (not in this repository), with the existing gitignored `terraform.tfvars` and `backend.hcl`. Do not replace those files from the examples. Do not print them.
 
 `$PROJECT_ID` is `project_id` in `terraform.tfvars`. On this hub that is `example-project-b`.
 
 ### 1. Confirm the state prefix
 
 ```sh
-cd terraform/gcp/envs/example-cloud
+cd <gcp-environment-root>
 grep -E '^prefix[[:space:]]*=' backend.hcl
 ```
 
@@ -197,7 +197,7 @@ gh workflow run terraform.yml --repo brightwire-ai/axle --ref main \
 
 ## Azure: validate and the ephemeral install test
 
-Everything above is the GCP root `terraform/gcp/envs/example-cloud`. The Azure root `terraform/azure` has no plan
+Everything above is the installation's GCP environment root, which lives in that installation's own repository and calls `terraform/gcp/modules/` from this repository. The Azure root `terraform/azure` has no plan
 or apply job in this repository: a customer's subscription is applied by its owner ([Azure hub install](azure-hub-install.md)
 section 3). Two workflows cover it without customer credentials.
 

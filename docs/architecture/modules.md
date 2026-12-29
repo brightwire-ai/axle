@@ -35,7 +35,8 @@ Each row is `modules/<name>/module.yaml`. The display name is the manifest's. Th
 | `rag-api` | RAG | pgvector search over those documents, queried by the gateway's rag MCP tools |
 | `open-webui` | Chat (Open WebUI) | A chat console for people, with its own virtual key `tenant-<slug>-chat` so that spend is separate from the agent gateway |
 | `documenso` | Sign (Documenso) | E-sign. The tenant's people prepare documents. External recipients sign through a mailed link. The signing certificate stays in Secret Manager |
-| `akaunting` | Books (Akaunting) | Accounting behind oauth2-proxy. `services/mcp/akaunting` is in the repo. The module manifest marks the tool surface `pending-port` until the hub registers it |
+
+Akaunting (Books) is bring-your-own. This repository does not ship an Akaunting module. A spoke that runs Akaunting supplies that module from outside this tree. Agents still reach a connected Books instance through `services/mcp/akaunting` on the governed gateway.
 
 Installing or upgrading a module is a fleet pull request. Argo applies it. It is not a `kubectl` from a persona ([ADR-003](../adr/ADR-003-hub-spoke-contract.md)). Authoring a new module follows `docs/runbooks/module-authoring.md`: a manifest, a chart, a data contract, and a catalog entry. A module without a data contract is not installable ([ADR-004](../adr/ADR-004-package-types.md)).
 
@@ -63,7 +64,7 @@ These processes live on the hub. A tool without a risk tier is not exposed. The 
 | `fireflies` | Transcript read |
 | `mercury` | Banking read-only |
 | `serpapi` | Web search read |
-| `akaunting` | The Books module's API. Package is ported. Hub registration waits on the MCP service account (`modules/akaunting/module.yaml`) |
+| `akaunting` | The Books API for a bring-your-own Akaunting instance. The MCP package is in this repository (`services/mcp/akaunting`). The Akaunting module itself is not shipped here |
 
 Credentials for a server are `int--<server>--<slug>--<KEY>` in Secret Manager. A person enters the value in Pulse. The name list comes from the server's credential schema. A persona does not see the value. Source: `services/control-api/README.md`, secret entry; [ADR-008](../adr/ADR-008-hub-ticket-escalation.md) (4).
 
