@@ -15,7 +15,7 @@ download() {
   local attempt=1 wait=2
   mkdir -p "$(dirname "$dest")"
   while :; do
-    if curl -fsSL "$url" -o "$dest"; then
+    if curl -fsSL --connect-timeout 10 --max-time 60 "$url" -o "$dest"; then
       return 0
     fi
     if [ "$attempt" -ge 5 ]; then
@@ -38,7 +38,6 @@ done
 
 k8s_files=(
   configmap-v1.json
-  secret-v1.json
   service-v1.json
   serviceaccount-v1.json
   namespace-v1.json
@@ -51,10 +50,7 @@ k8s_files=(
   rolebinding-rbac-v1.json
   clusterrole-rbac-v1.json
   clusterrolebinding-rbac-v1.json
-  priorityclass-scheduling-v1.json
   horizontalpodautoscaler-autoscaling-v2.json
-  validatingadmissionpolicy-admissionregistration-v1.json
-  validatingadmissionpolicybinding-admissionregistration-v1.json
 )
 
 for f in "${k8s_files[@]}"; do
@@ -66,15 +62,10 @@ done
 crd_files=(
   external-secrets.io/secretstore_v1.json
   external-secrets.io/externalsecret_v1.json
-  external-secrets.io/clustersecretstore_v1.json
   gateway.networking.k8s.io/httproute_v1.json
   gateway.networking.k8s.io/gateway_v1.json
   networking.gke.io/healthcheckpolicy_v1.json
   networking.gke.io/gcpbackendpolicy_v1.json
-  cert-manager.io/certificate_v1.json
-  cert-manager.io/clusterissuer_v1.json
-  cilium.io/ciliumnetworkpolicy_v2.json
-  gateway.nginx.org/proxysettingspolicy_v1alpha1.json
 )
 
 for f in "${crd_files[@]}"; do

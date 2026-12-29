@@ -1,0 +1,4 @@
+# CRDs that chart kubeconform runs already skipped because no schema was
+# available on that path. A rendered kind with no vendored schema fails the
+# guard unless it is listed here as "apiVersion kind".
+external-secrets.io/v1 ClusterSecretStore

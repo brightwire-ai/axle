@@ -3,11 +3,13 @@
 #
 #   kubeconform_validate [kubeconform arguments...]
 #
-# Schema lookup uses the checked-in Kubernetes 1.31.0 strict schemas first.
-# When the caller also asks for the CRDs-catalog location, the checked-in CRD
-# subset is used instead of the network. A download that still happens is
-# retried with backoff. Invalid resources are never retried, so validation
-# stays as strict as the flags the caller passed.
+# Schema lookup uses only the checked-in Kubernetes 1.31.0 strict schemas and,
+# when the caller asks for the CRD catalog, the checked-in CRD subset. There is
+# no remote fallback. Before kubeconform runs, a guard fails if a rendered kind
+# has no vendored schema, unless that CRD is on the committed allowlist of
+# kinds that already had no schema. A remaining download is retried with
+# backoff. Invalid resources are never retried, so validation stays as strict
+# as the flags the caller passed.
 
 _AXLE_CHARTS_TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _AXLE_REPO_DIR="$(cd "${_AXLE_CHARTS_TESTS_DIR}/../.." && pwd)"
@@ -72,6 +74,24 @@ kubeconform_validate() {
     cmd+=(-schema-location "${_AXLE_CRD_SCHEMA_LOCATION}")
   fi
   cmd+=("${kept[@]}")
+
+  local -a guard_args=()
+  local i=0
+  while [ "$i" -lt "${#kept[@]}" ]; do
+    if [ "${kept[$i]}" = "-schema-location" ]; then
+      guard_args+=(-schema-location "${kept[$((i + 1))]}")
+      i=$((i + 2))
+      continue
+    fi
+    if [ -f "${kept[$i]}" ]; then
+      guard_args+=("${kept[$i]}")
+    fi
+    i=$((i + 1))
+  done
+  if ! python3 "${_AXLE_CHARTS_TESTS_DIR}/kubeconform_schema_guard.py" "${guard_args[@]}"; then
+    rm -rf "$work"
+    return 1
+  fi
 
   while :; do
     rc=0
