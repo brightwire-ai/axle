@@ -175,7 +175,7 @@ export function ReleasesView({
                       <code>{ctx.adoptWorkflow.workflow}</code>
                     )
                   ) : (
-                    <span className="text-brand-ink-soft">adopt-release.yml not allowlisted</span>
+                    <span className="text-brand-ink-soft">adopt-release dispatch unavailable</span>
                   )}
                 </div>
                 <div className="text-xs text-brand-ink-soft">

@@ -3792,9 +3792,13 @@
                 }
               }
             },
+            "releaseAdoptImplicit": {
+              "type": "boolean",
+              "description": "When true (default), Hub Pulse adoption and auto-update sweeps may dispatch the configured fleet repo's adopt-release.yml on fleet.baseBranch even if workflowAllowlist is empty (REPOS_RELEASE_ADOPT_IMPLICIT). Explicit workflowAllowlist entries take precedence. Does not widen general or MCP workflow dispatch. Set false to disable the implicit permit."
+            },
             "workflowAllowlist": {
               "type": "array",
-              "description": "Allowlisted GitHub Actions workflows a hub-admin session may dispatch and inspect through Axle MCP (REPOS_WORKFLOW_ALLOWLIST). Empty fails closed.",
+              "description": "Allowlisted GitHub Actions workflows a hub-admin session may dispatch and inspect through Axle MCP (REPOS_WORKFLOW_ALLOWLIST). Empty fails closed for general and MCP dispatch. Hub Pulse adoption may still use the implicit fleet adopt-release permit unless releaseAdoptImplicit is false.",
               "items": {
                 "type": "object",
                 "additionalProperties": false,

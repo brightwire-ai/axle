@@ -213,6 +213,20 @@ ConfigMap `axle-directives` is runtime state. The spoke Application ignores diff
 
 People sign into the Argo CD UI through Keycloak. Group `hub-admins` maps to Argo `role:admin`. Everyone else is `role:readonly`. Source: `charts/axle-argocd-bootstrap/README.md`.
 
+## Hub Pulse release adoption
+
+Hub Pulse `/admin/releases` can save an opt-in auto-update policy and run one-click adoption. Automated sweeps stay off until a hub admin saves a non-off mode. Saving and dispatch still require a hub-admin MFA session, an explicit confirmation, and an audit event.
+
+When `FLEET_REPO` and the hub GitHub App are configured, Hub Pulse adoption and auto-update sweeps may dispatch that fleet repository's `adopt-release.yml` on `FLEET_BASE_BRANCH` even if `controlApi.repos.workflowAllowlist` is empty. The implicit permit is limited to that repository, that workflow file, and that base branch. Mutable version aliases (`main`, `latest`, `edge`, `HEAD`) stay refused. Production hubs still refuse the testbed-only `main` auto-update channel.
+
+`REPOS_WORKFLOW_ALLOWLIST` stays fail-closed for general workflow dispatch, run listing, and MCP `repos_workflow_dispatch` / `repos_workflow_runs`. An explicit `adopt-release.yml` allowlist entry takes precedence over the implicit permit, including its pinned ref and allowed inputs. Set `controlApi.repos.releaseAdoptImplicit: false` (`REPOS_RELEASE_ADOPT_IMPLICIT=false`) to disable the implicit permit. Malformed fleet repository names, base branches, or flag values fail closed.
+
+Hub Pulse shows the adoption warning only when no fleet repository or GitHub App access is configured, or release-adoption dispatch is explicitly disabled.
+
+### Upgrade impact
+
+A hub that saved `tagged` or `main` while sweeps were idle, because `adopt-release.yml` was missing from `workflowAllowlist`, will start dispatching after this change if the fleet repository and GitHub App are configured and the implicit permit is left on. Sweeps remain off for hubs that never saved a policy, and for hubs whose saved mode is `off`. To keep a previously saved policy idle, set the mode back to `off` before upgrading, or set `controlApi.repos.releaseAdoptImplicit: false`.
+
 ## What does not roll a pod
 
 - A docs merge in this repo.

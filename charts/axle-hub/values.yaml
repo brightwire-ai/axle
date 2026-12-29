@@ -613,6 +613,11 @@ controlApi:
     #       allowedInputs:
     #         - conformance_checks
     workflowAllowlist: []
+    # Implicit Hub Pulse / auto-update permit for the configured fleet repo's adopt-release.yml
+    # on fleet.baseBranch (REPOS_RELEASE_ADOPT_IMPLICIT). Default on when the fleet repo and
+    # GitHub App are configured. Does not widen workflowAllowlist, general dispatch, or MCP
+    # workflow tools. Set false to require an explicit adopt-release.yml allowlist entry.
+    releaseAdoptImplicit: true
   # Opt-out deterministic poller for platform GitHub issues filed by or affecting this deployment
   # (services/control-api/src/issue-watch.js). Automatically watches issues opened via
   # repos_issue_create / hub_issue_file and discovers open from:<caller> / affects:<caller> issues,

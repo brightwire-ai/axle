@@ -549,7 +549,7 @@ export class ReleaseAutoUpdate {
       return { action: 'up-to-date', version: candidate.version };
     }
 
-    const runsOut = await this.repos.workflowRuns({
+    const runsOut = await this.repos.workflowRunsReleaseAdopt({
       repo: ctx.adoptWorkflow.repo,
       workflow: ctx.adoptWorkflow.workflow,
       limit: 5,
@@ -667,7 +667,7 @@ export class ReleaseAutoUpdate {
       downgrade: false,
     });
     const dispatchedAt = new Date(this.now()).toISOString();
-    const out = await this.repos.dispatchWorkflow({
+    const out = await this.repos.dispatchReleaseAdoptWorkflow({
       repo: target.repo,
       workflow: target.workflow,
       inputs: target.inputs,

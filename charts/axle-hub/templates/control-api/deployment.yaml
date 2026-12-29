@@ -729,6 +729,12 @@ spec:
             - name: REPOS_WORKFLOW_ALLOWLIST
               value: {{ toJson . | quote }}
             {{- end }}
+            {{- $releaseAdoptImplicit := true }}
+            {{- if kindIs "bool" $c.repos.releaseAdoptImplicit }}
+            {{- $releaseAdoptImplicit = $c.repos.releaseAdoptImplicit }}
+            {{- end }}
+            - name: REPOS_RELEASE_ADOPT_IMPLICIT
+              value: {{ ternary "true" "false" $releaseAdoptImplicit | quote }}
             {{- else if and $c.repos $c.repos.workflowAllowlist }}
             {{- fail "controlApi.repos.workflowAllowlist requires controlApi.repos.allowlist" }}
             {{- end }}

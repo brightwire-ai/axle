@@ -98,6 +98,15 @@ function makeHarness({
   oidcVerifier = null,
   now = Date.now,
   staleDispatchTimeoutMs = undefined,
+  workflowAllowlist = [
+    {
+      repo: FLEET,
+      workflow: 'adopt-release.yml',
+      ref: 'main',
+      allowedInputs: ['version', 'digest', 'downgrade'],
+    },
+  ],
+  releaseAdoptImplicit = true,
 } = {}) {
   const pool = new MemPool();
   const audit = new FakeAudit();
@@ -179,15 +188,9 @@ function makeHarness({
     config: {
       org: ORG,
       allowlist: ['example-fleet'],
-      fleet: { repo: FLEET },
-      workflowAllowlist: [
-        {
-          repo: FLEET,
-          workflow: 'adopt-release.yml',
-          ref: 'main',
-          allowedInputs: ['version', 'digest', 'downgrade'],
-        },
-      ],
+      fleet: { repo: FLEET, base: 'main' },
+      workflowAllowlist,
+      releaseAdoptImplicit,
     },
   });
   const releaseAutoUpdate = new ReleaseAutoUpdate({
@@ -864,4 +867,99 @@ test('ReleaseAutoUpdate.sweep emits release.auto-update.blocked audit event when
   assert.equal(blockedEvent.data.number, 77);
   assert.equal(blockedEvent.data.headRef, 'release/v1.8.0');
   assert.match(String(blockedEvent.data.reason || ''), /PR #77 checks failed/);
+});
+
+test('auto-update save and sweep work with workflowAllowlist [] when fleet and GitHub App are configured', async () => {
+  const dispatches = [];
+  const h = makeHarness({
+    workflowAllowlist: [],
+    workflowDispatches: dispatches,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.5.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+
+  const initial = await h.call(HUB_ADMIN, 'GET', '/api/hub/releases/auto-update');
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.mode, 'off');
+
+  const idle = await h.releaseAutoUpdate.sweep();
+  assert.equal(idle.skipped, 'off');
+  assert.equal(dispatches.length, 0);
+
+  const preview = await h.call(HUB_ADMIN, 'POST', '/api/confirmations', {
+    action: 'release.auto-update.set',
+    mode: 'tagged',
+    autoMerge: false,
+  });
+  assert.equal(preview.status, 200);
+  await h.call(HUB_ADMIN, 'POST', `/api/confirmations/${preview.body.id}/accept`);
+  const saved = await h.call(HUB_ADMIN, 'POST', '/api/hub/releases/auto-update', {
+    mode: 'tagged',
+    autoMerge: false,
+    confirmationId: preview.body.id,
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.mode, 'tagged');
+
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.action, 'dispatched');
+  assert.equal(swept.version, 'v1.5.0');
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].workflow, 'adopt-release.yml');
+  assert.equal(dispatches[0].ref, 'main');
+});
+
+test('a previously saved idle auto-update policy starts sweeping after the implicit adopt-release permit', async () => {
+  const dispatches = [];
+  const h = makeHarness({
+    workflowAllowlist: [],
+    workflowDispatches: dispatches,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.6.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+  await h.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.action, 'dispatched');
+  assert.equal(dispatches.length, 1);
+});
+
+test('explicitly disabling the implicit adopt-release permit keeps sweeps idle even after a saved policy', async () => {
+  const dispatches = [];
+  const h = makeHarness({
+    workflowAllowlist: [],
+    releaseAdoptImplicit: false,
+    workflowDispatches: dispatches,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.6.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+  await h.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.skipped, 'workflow-not-configured');
+  assert.equal(dispatches.length, 0);
 });

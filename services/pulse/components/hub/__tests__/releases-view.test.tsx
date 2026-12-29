@@ -180,6 +180,33 @@ describe('ReleasesView', () => {
     expect(html).toContain('Off (manual 1-click)');
     expect(html).toContain('Disabled on production hubs');
     expect(html).not.toContain('Pause / Disable Auto-update');
+    expect(html).not.toContain('REPOS_WORKFLOW_ALLOWLIST');
+  });
+
+  it('shows the adoption warning only when adopt-release dispatch is unavailable', () => {
+    const m = baseModel();
+    m.hubContext = {
+      ok: true,
+      data: {
+        fleetRepo: null,
+        fleetUrl: null,
+        platformRepo: 'example-org/axle',
+        platformUrl: 'https://github.com/example-org/axle',
+        issueFrom: 'hub',
+        adoptWorkflow: {
+          configured: false,
+          repo: null,
+          workflow: 'adopt-release.yml',
+          ref: 'main',
+          allowedInputs: [],
+          unavailableReason: 'no-fleet',
+        },
+      },
+    };
+    const html = renderToStaticMarkup(<ReleasesView model={m} />);
+    expect(html).toContain('no fleet repository or GitHub App');
+    expect(html).toContain('adopt-release dispatch unavailable');
+    expect(html).not.toContain('Adopt v1.4.0');
   });
 
   it('shows active auto-update status, pause button, last adoption metadata, and blocked PR warning', () => {

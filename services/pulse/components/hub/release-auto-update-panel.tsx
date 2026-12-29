@@ -192,9 +192,9 @@ export function ReleaseAutoUpdatePanel({
 
       {!workflowConfigured ? (
         <p className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950">
-          Note: <code>adopt-release.yml</code> is not yet allowlisted in{' '}
-          <code>REPOS_WORKFLOW_ALLOWLIST</code> on this Control API; automated sweeps will stay idle
-          until it is configured.
+          Note: release adoption dispatch is unavailable because no fleet repository or GitHub App
+          access is configured, or release-adoption dispatch is explicitly disabled. Automated
+          sweeps stay idle until that is restored.
         </p>
       ) : null}
 

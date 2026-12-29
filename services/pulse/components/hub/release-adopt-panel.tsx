@@ -442,8 +442,8 @@ export function ReleaseAdoptPanel({
 
       {!adoptWorkflow.configured ? (
         <p className="text-xs text-brand-ink-soft">
-          One-click adoption is off until <code>adopt-release.yml</code> is listed in{' '}
-          <code>REPOS_WORKFLOW_ALLOWLIST</code> on this hub&apos;s Control API.
+          One-click adoption is off until a fleet repository and GitHub App access are configured,
+          and release-adoption dispatch is not explicitly disabled.
         </p>
       ) : manifests.length === 0 ? (
         <p className="text-xs text-brand-ink-soft">
