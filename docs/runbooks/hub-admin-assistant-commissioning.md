@@ -21,7 +21,9 @@ Their verification steps confirm that the Axle MCP read tools answer. That check
 
 > **Verification gate vs. supplementary interactive sweep:** Section B is gated fail-closed by an external executable
 > MCP verifier supplied by the deployment (maintained outside this repository) that checks the Step 0 wanted features
-> and exits non-zero whenever any tool for a wanted feature is missing, skipped, `FAIL (not configured)`, or `FAIL`.
+> and exits non-zero whenever any tool for a wanted feature is missing, skipped, `FAIL (not configured)`, or `FAIL` —
+> except when a wanted feature such as `chat` accepts either of two tools, in which case one passing tool satisfies it,
+> the alternative not used may be absent, skipped, or not configured, and it fails only if neither passes.
 > Without an external verifier and its recorded output and exit status, section B stays `BLOCKED`. Inside any signed-in
 > harness session, you can also load [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) (or paste
 > the [appendix self-check prompt](#appendix-self-check-prompt)) as a supplementary interactive sweep; it cannot by
@@ -54,10 +56,13 @@ Commissioning is done when:
   commissioning);
 - section B passes via the deployment's external executable MCP verifier (maintained outside this repository) exiting
   `0` with recorded output and zero missing, skipped, `FAIL (not configured)`, or failing tools for every wanted
-  feature in Step 0 (without an external verifier and its recorded evidence, section B stays `BLOCKED` and
-  commissioning is not done);
+  feature in Step 0 — except when a wanted feature such as `chat` accepts either of two tools, in which case one
+  passing tool satisfies it, the alternative not used may be absent, skipped, or not configured, and it fails only if
+  neither passes (without an external verifier and its recorded evidence, section B stays `BLOCKED` and commissioning
+  is not done);
 - every wanted feature in Step 0 passes (no missing, skipped, `FAIL (not configured)`, or failing tool for a wanted
-  feature);
+  feature, except that when a feature such as `chat` accepts either of two tools, one passing tool satisfies it, the
+  alternative not used may be absent, skipped, or not configured, and it fails only if neither passes);
 - section D shows no missing required access and no unreviewed write permissions;
 - every failure links to an open issue or a fleet pull request in the commissioning record.
 
@@ -77,8 +82,9 @@ verifier — follow one minimal contract:
   - **Exit codes:** `0` means every required check passed; any non-zero exit code means a failure or error. For A1,
     the recorded output must also contain zero `FAIL` lines (alongside the required negative probes as the runtime
     user). For section B, any missing (`FAIL (not listed)`), skipped, `FAIL (not configured)`, or `FAIL` tool for a
-    wanted feature must exit non-zero; without an external verifier and its recorded evidence, section B stays
-    `BLOCKED`.
+    wanted feature must exit non-zero — except when a feature such as `chat` accepts either of two tools, in which
+    case one passing tool satisfies it, the alternative not used may be absent, skipped, or not configured, and it
+    fails only if neither passes. Without an external verifier and its recorded evidence, section B stays `BLOCKED`.
 - **Evidence format:** a compact record containing the verifier name and version, UTC timestamp, non-secret inputs
   (never tokens or secret values), per-check result lines (including the wanted-features summary table and client/token
   source name for section B), and exit code. Use the same record shape for A1 (with
@@ -100,10 +106,23 @@ verifier — follow one minimal contract:
   deployment's fleet repository titled `Hub admin assistant commissioning: <deployment> <date>` (opened in step 1 of
   [How to run it](#how-to-run-it)).
 
+#### Provenance limitation
+
+Each external verifier's name, version, and output are self-reported by the operator. This repository cannot verify
+them, and verifying verifier provenance is out of scope. The A1 and section B gates remain fail-closed as written; to
+keep verifier evidence trustworthy, operators should:
+
+- keep the verifier source in a version-controlled repository the deployment controls;
+- record the source revision alongside the evidence in the commissioning record;
+- have changes to the verifier reviewed before relying on it for commissioning;
+- periodically confirm the verifier fails on a known-bad input.
+
 ## 0. Wanted features
 
 Decide which optional features this deployment wants before running checks. For a **wanted** feature,
-`FAIL (not configured)` counts as a **failure**. For an **unwanted** feature, it is expected and recorded as `N/A`.
+`FAIL (not configured)` counts as a **failure** (when a feature such as `chat` accepts either of two tools, one
+passing tool satisfies it, the alternative not used may be absent, skipped, or not configured, and it fails only if
+neither passes). For an **unwanted** feature, it is expected and recorded as `N/A`.
 
 | Feature | Single enablement / write step | Chart / fleet setting | Read-only check | Check ID |
 |---|---|---|---|---|
@@ -155,7 +174,9 @@ Section B is a **fail-closed gate**:
   external executable MCP verifier against the Step 0 wanted features and record its output, wanted-features summary
   table, and exit status in the commissioning record. The verifier must reject unknown or empty wanted-feature values
   with a non-zero exit and must exit non-zero whenever any tool for a wanted feature is missing (`FAIL (not listed)`),
-  skipped, `FAIL (not configured)`, or `FAIL`.
+  skipped, `FAIL (not configured)`, or `FAIL` — except when a feature such as `chat` accepts either of two tools, in
+  which case one passing tool satisfies it, the alternative not used may be absent, skipped, or not configured, and it
+  fails only if neither passes.
 - **Fail-closed rule:** without an external executable MCP verifier and its recorded output and exit status, section B
   stays **`BLOCKED`** and commissioning is **not done**.
 - **Wanted feature contract (feature-to-tool mapping):**
@@ -164,7 +185,9 @@ Section B is a **fail-closed gate**:
   - **Write tools are checked as listed only and never called** by the section B verifier (`hub_conversation` for
     `seats`; `repos_issue_create` for `docs`). Write-side verification happens in section C.
   - Feature-to-tool mapping:
-    - `chat`: passes when **either** `hub_chat_list_channels` or `mattermost_list_channels` passes.
+    - `chat`: passes when **either** `hub_chat_list_channels` or `mattermost_list_channels` passes; the alternative
+      not used may be absent (`FAIL (not listed)`), skipped, or not configured (`FAIL (not configured)`), and `chat`
+      fails only if neither passes.
     - `cloud-cost`: `cloud_cost_report`.
     - `docs`: `docs_read` (read check) and `repos_issue_create` (listed only, never called).
     - `foundry`: `foundry_models`.
@@ -187,14 +210,17 @@ Pass criteria:
 - The deployment's external executable MCP verifier exits `0`, with its output, wanted-features summary table, and exit
   status recorded in the commissioning record (without an external verifier, section B stays `BLOCKED`).
 - Every tool belonging to a **wanted** feature in Step 0 reports `PASS` or `PASS (no data)` (or
-  `PASS (reachable, no data)`), following the feature-to-tool mapping above (`chat` passes on either
-  `hub_chat_list_channels` or `mattermost_list_channels`; `render` covers `html_render`, `diagram_render`, and
-  `tenants_pulse_render`; write tools `hub_conversation` and `repos_issue_create` are checked as listed only and never
-  called).
+  `PASS (reachable, no data)`), following the feature-to-tool mapping above (when a feature such as `chat` accepts
+  either of two tools — `hub_chat_list_channels` or `mattermost_list_channels` — one passing tool satisfies it, the
+  alternative not used may be absent, skipped, or not configured, and it fails only if neither passes; `render` covers
+  `html_render`, `diagram_render`, and `tenants_pulse_render`; write tools `hub_conversation` and `repos_issue_create`
+  are checked as listed only and never called).
 - No tool reports a bare `FAIL`.
 - Any missing (`FAIL (not listed)`), skipped (including skipped render probes when `render` or `pulse` is wanted),
   `FAIL (not configured)`, or failing tool for a wanted feature counts as a failure and must cause the verifier to exit
-  non-zero.
+  non-zero — except when a feature such as `chat` accepts either of two tools, in which case one passing tool
+  satisfies it, the alternative not used may be absent, skipped, or not configured, and it fails only if neither
+  passes.
 - The recorded verifier output names the client/token source (`codex`, `claude-code`, `cursor`, or `antigravity`) and
   prints no tokens.
 
