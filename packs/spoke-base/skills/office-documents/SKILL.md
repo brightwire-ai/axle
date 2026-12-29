@@ -3,7 +3,7 @@ name: office-documents
 description: "Create Word documents and PowerPoint presentations, save a clean Word draft as the next version of an existing file, and redline a Word document with tracked changes, in the firm's SharePoint. Use for .docx files, .pptx decks, memos, reports, presentations, a new version of a Word file, and tracked changes. Returns a SharePoint file link. Does not accept file bytes or a path."
 metadata:
   owner: axle-platform
-  version: 1.3.2
+  version: 1.3.3
   verification: fixtures/office-documents.eval.yaml
 ---
 
@@ -97,8 +97,9 @@ wording (omit it for `delete`). `author` is the name of the person who asked.
   whose `text` equals `find`. Revision markup includes insertions, deletions,
   moves, formatting changes, and table or cell changes in the main document,
   headers, footers, footnotes, endnotes, comments, and the glossary. Report
-  the error and leave the original file unchanged. A mixed batch writes
-  nothing when any edit is blocked.
+  the error and leave the original file unchanged. Word 2010 co-authoring
+  conflict insertions and deletions are refused the same way. A mixed batch
+  writes nothing when any edit is blocked.
 - Do not cross a paragraph, a line break, or a table cell. Headers, footers,
   comments, and formatting-only changes are outside this tool. If the phrase is
   only in a header or footer, say so and stop.

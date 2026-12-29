@@ -396,7 +396,6 @@ def _normalize_part_target(target, source_part="word/document.xml"):
         return ""
     if raw.startswith("/"):
         parts = []
-        base = []
     else:
         base = source_part.replace("\\", "/").split("/")[:-1]
         parts = list(base)
