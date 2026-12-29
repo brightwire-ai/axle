@@ -158,10 +158,11 @@ case "$*" in
         fi
       fi
       printf '\nConnection terminated unexpectedly\n'
+      exit "${STUB_AFTER_EXIT:-0}"
     else
       cat "$STUB_BEFORE_FILE"
+      exit "${STUB_BEFORE_EXIT:-0}"
     fi
-    exit 0
     ;;
   "command:prod upgrade")
     if [ "${STUB_UPGRADE_FAIL:-0}" = "1" ]; then
@@ -242,7 +243,8 @@ seed_markers() {
 # run_migrate <has_core> <app_ver> <no_ws> [script_args...]
 # Optional caller env overrides:
 #   TEST_OLD_ENV_SKIP, STUB_FAIL_MARKER_REGCLASS, STUB_FAIL_MARKER_READ,
-#   STUB_FAIL_MARKER_WRITE, STUB_UPGRADE_FAIL, STUB_AFTER_STATE, STUB_AFTER_NO_SUMMARY
+#   STUB_FAIL_MARKER_WRITE, STUB_UPGRADE_FAIL, STUB_AFTER_STATE, STUB_AFTER_NO_SUMMARY,
+#   STUB_BEFORE_EXIT, STUB_AFTER_EXIT
 run_migrate() {
   local has_core=$1 app_ver=$2 no_ws=$3
   shift 3
@@ -500,6 +502,26 @@ rc=0; STUB_AFTER_NO_SUMMARY=1 run_migrate "t" "v2.24.0" "0" || rc=$?
 assert_eq "$rc" 1 "post-upgrade missing Summary must exit 1"
 assert_upgrade_called "post-upgrade missing Summary"
 assert_marker_not_written "post-upgrade missing Summary must not write marker"
+
+# Pre-upgrade upgrade:status printing valid output but exiting non-zero must fail closed before upgrade.
+reset_markers
+write_status "$tmp/before.txt" "2.24.0" "2.15.0" "behind" "2.15.0"
+rc=0; STUB_BEFORE_EXIT=2 run_migrate "t" "v2.24.0" "0" || rc=$?
+assert_eq "$rc" 1 "pre-upgrade upgrade:status non-zero exit must exit 1"
+assert_upgrade_not_called "pre-upgrade upgrade:status non-zero exit"
+assert_marker_not_written "pre-upgrade upgrade:status non-zero exit"
+assert_grep 'ERROR:.*upgrade:status.*2' "$tmp/out.txt" "pre-upgrade non-zero exit error names exit code"
+assert_grep 'Inferred version: 2\.15\.0' "$tmp/out.txt" "pre-upgrade non-zero exit prints stripped output tail"
+
+# Post-upgrade upgrade:status printing valid output but exiting non-zero must fail closed without writing a marker.
+reset_markers
+write_status "$tmp/before.txt" "2.24.0" "2.15.0" "behind" "2.15.0"
+rc=0; STUB_AFTER_EXIT=3 run_migrate "t" "v2.24.0" "0" || rc=$?
+assert_eq "$rc" 1 "post-upgrade upgrade:status non-zero exit must exit 1"
+assert_upgrade_called "post-upgrade upgrade:status non-zero exit"
+assert_marker_not_written "post-upgrade upgrade:status non-zero exit"
+assert_grep 'ERROR:.*upgrade:status.*3' "$tmp/out.txt" "post-upgrade non-zero exit error names exit code"
+assert_grep 'Instance: Up to date' "$tmp/out.txt" "post-upgrade non-zero exit prints stripped output tail"
 
 # Idempotent marker write (ON CONFLICT DO NOTHING) across repeated runs.
 seed_markers "2.24.0"

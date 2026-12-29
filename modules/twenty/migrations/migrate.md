@@ -56,6 +56,10 @@ under `set -e`, plus
    `-verify-schema` hook repeats the `upgrade:status` assertion after the
    rollout (`verify/verify-schema.sh`).
 
+If either pre-upgrade or post-upgrade `yarn command:prod upgrade:status` exits
+non-zero, the hook prints the tail of its output with the exit code and fails
+before running `upgrade` or recording a completion marker.
+
 `yarn database:migrate:prod` (`run-instance-commands`) is not called on an
 existing database: `upgrade` runs the same instance commands inside its
 sequence, and `run-instance-commands` refuses the cross-version jumps that

@@ -38,6 +38,19 @@ valid_xyz() {
   printf '%s\n' "$1" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'
 }
 strip() { sed "s/$(printf '\033')\[[0-9;]*m//g"; }
+# run_upgrade_status <phase>: runs upgrade:status, strips ANSI codes into $status_out,
+# and fails closed with the tail of its output if yarn exits non-zero.
+run_upgrade_status() {
+  status_phase=$1
+  status_rc=0
+  status_raw=$(yarn command:prod upgrade:status 2>&1) || status_rc=$?
+  status_out=$(printf '%s\n' "$status_raw" | strip)
+  if [ "$status_rc" -ne 0 ]; then
+    printf '%s\n' "$status_out" | tail -n 30
+    log "ERROR: $status_phase upgrade:status exited with code $status_rc"
+    exit 1
+  fi
+}
 # newer A B: true when the numeric X.Y.Z part of version A is greater than B.
 newer() { awk -v a="$1" -v b="$2" 'BEGIN { sub(/[-+].*$/, "", a); sub(/[-+].*$/, "", b); split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'; }
 # summary <report>: the indented Summary block of an upgrade:status report (empty when the format is
@@ -109,7 +122,8 @@ until yarn command:prod cache:flush; do
   log "cache:flush failed, retrying in 10s ($i/12)"; sleep 10
 done
 
-before=$(yarn command:prod upgrade:status 2>&1 | strip)
+run_upgrade_status "pre-upgrade"
+before=$status_out
 db_max=""
 for v in $(printf '%s\n' "$before" | awk '/^[ \t]*Inferred version:/ { v = $3; sub(/^v/, "", v); if (v ~ /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z._-]+)?(\+[0-9A-Za-z._-]+)?$/) print v }'); do
   if [ -z "$db_max" ] || newer "$v" "$db_max"; then db_max=$v; fi
@@ -153,7 +167,8 @@ log "yarn command:prod upgrade (instance and workspace upgrade commands up to $A
 yarn command:prod upgrade
 yarn command:prod cache:flush
 
-after=$(yarn command:prod upgrade:status 2>&1 | strip)
+run_upgrade_status "post-upgrade"
+after=$status_out
 s=$(summary "$after")
 [ -n "$s" ] || { printf '%s\n' "$after" | tail -30; log "ERROR: no Summary in the upgrade:status output"; exit 1; }
 printf '%s\n' "$s" | sed 's/^/[module-migrate] upgrade:status: /'
