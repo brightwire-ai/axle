@@ -3878,7 +3878,7 @@ export class Runners {
     if (child.params?.parent?.runnerId && !parent) {
       throw new HttpError(
         403,
-        'child parent runner is missing; refused before a job or a directive',
+        'child parent runner is missing or no longer active; refused before a job or a directive',
       );
     }
     if (parent) caps.push(remainingUsd(parent.budgetUsd, parentSpend(parent.result)));
@@ -3953,12 +3953,12 @@ export class Runners {
     return persona ? `tenant:${principal.slug || slug}/${persona}` : actorOf(principal);
   }
 
-  /** Live parent runner recorded on the child directive. */
+  /** Live parent runner recorded on the child directive. Terminal parents do not authorize a child job. */
   async parentRunnerForChild(child, slug) {
     const runnerId = String(child?.params?.parent?.runnerId || '');
     if (!runnerId) return null;
     const { rows } = await this.pool.query(
-      `SELECT id, card_id AS "cardId", budget_usd AS "budgetUsd", result, status FROM runners WHERE id = $1 AND slug = $2`,
+      `SELECT id, card_id AS "cardId", budget_usd AS "budgetUsd", result, status FROM runners WHERE id = $1 AND slug = $2 AND status IN ('queued', 'running')`,
       [runnerId, slug],
     );
     return rows[0] || null;

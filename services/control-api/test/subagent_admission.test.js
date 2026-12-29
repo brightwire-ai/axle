@@ -635,6 +635,40 @@ test('a stamped child turn cannot exceed the parent remaining budget', async () 
   assert.equal(coding.budgetUsd, 2);
 });
 
+test('a child coding job is refused after the parent runner is no longer active', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 8 }),
+    18: description({ runner: 'coding', budget: 2 }),
+  };
+  const keys = childKeys();
+  const r = rig({ texts, childScope: true, llmKeys: keys, config: { maxBudgetUsd: 25 } });
+  r.pool.tables.runners.push({
+    id: 'parent-runner',
+    slug: 'hub',
+    requester: 'hub-agent:main',
+    status: 'running',
+    card_id: '10',
+    budget_usd: 8,
+    result: { spendUsd: 0 },
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  const parent = r.pool.tables.runners.find((row) => row.id === 'parent-runner');
+  parent.status = 'succeeded';
+  parent.result = { spendUsd: 0 };
+
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '18' }, ENGINEERING),
+    (e) => e.status === 403 && /parent runner is missing|no longer active/.test(e.message),
+  );
+  assert.equal(
+    r.pool.tables.runners.filter((row) => row.id !== 'parent-runner').length,
+    0,
+    'no coding row after the parent authority ended',
+  );
+});
+
 test('a child coding job cannot exceed the child or parent budget cap', async () => {
   const texts = {
     15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
