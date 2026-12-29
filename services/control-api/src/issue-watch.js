@@ -508,8 +508,14 @@ export class MemIssueWatchStore {
         creatorActor:
           input.creatorActor !== undefined ? String(input.creatorActor) : existing.creatorActor,
         requestId: input.requestId || existing.requestId,
-        gatewaySlug: input.gatewaySlug || existing.gatewaySlug || '',
-        filingSession: input.filingSession || existing.filingSession || '',
+        gatewaySlug:
+          input.gatewaySlug !== undefined
+            ? String(input.gatewaySlug || '')
+            : existing.gatewaySlug || '',
+        filingSession:
+          input.filingSession !== undefined
+            ? String(input.filingSession || '')
+            : existing.filingSession || '',
         state: input.state || existing.state,
         updatedAt: ts,
       };
@@ -671,8 +677,8 @@ export class PgIssueWatchStore {
          creator_persona = EXCLUDED.creator_persona,
          creator_actor = EXCLUDED.creator_actor,
          request_id = CASE WHEN EXCLUDED.request_id <> '' THEN EXCLUDED.request_id ELSE issue_watches.request_id END,
-         gateway_slug = CASE WHEN EXCLUDED.gateway_slug <> '' THEN EXCLUDED.gateway_slug ELSE issue_watches.gateway_slug END,
-         filing_session = CASE WHEN EXCLUDED.filing_session <> '' THEN EXCLUDED.filing_session ELSE issue_watches.filing_session END,
+         gateway_slug = EXCLUDED.gateway_slug,
+         filing_session = EXCLUDED.filing_session,
          state = EXCLUDED.state,
          updated_at = EXCLUDED.updated_at
        RETURNING *`,
