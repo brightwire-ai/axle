@@ -1244,25 +1244,34 @@ export function evaluateTurnProof({ directiveStatus, result, enforcedTools = [] 
       if (typeof item === 'string' && item.trim()) {
         normalizedCalls.push({ name: item.trim(), count: 1, ok: 0 });
       } else if (isPlainObject(item) && typeof item.name === 'string' && item.name.trim()) {
-        const rawCount = Number(item.count);
-        const count = Number.isFinite(rawCount) && rawCount > 0 ? Math.trunc(rawCount) : 1;
+        const rawCount = item.count;
+        const rawFailed = item.failed;
+        const rawOk = item.ok;
+        const count = rawCount === undefined ? 1 : rawCount;
+        const countValid = Number.isSafeInteger(count) && count >= 1;
+        const hasFailed = rawFailed !== undefined;
+        const failedValid =
+          !hasFailed ||
+          (countValid && Number.isSafeInteger(rawFailed) && rawFailed >= 0 && rawFailed <= count);
         let okCount = 0;
-        if (typeof item.ok === 'boolean') {
-          okCount = item.ok ? count : 0;
-        } else if (typeof item.ok === 'number') {
-          okCount = Number.isFinite(item.ok) && item.ok >= 0 ? Math.trunc(item.ok) : 0;
-        } else if (typeof item.failed === 'number') {
-          okCount = Number.isFinite(item.failed) ? Math.max(0, count - Math.trunc(item.failed)) : 0;
-        } else if (Array.isArray(item.phases)) {
-          // Sidecar aggregateToolCalls omits `ok` when a tool emitted only `start` without a
-          // `result` event; fail closed and require confirmed completion.
-          okCount = 0;
-        } else {
-          okCount = 0;
+        if (countValid && failedValid) {
+          if (rawOk !== undefined) {
+            if (typeof rawOk === 'boolean') {
+              okCount = rawOk ? count : 0;
+            } else if (typeof rawOk === 'number') {
+              okCount = Number.isSafeInteger(rawOk) && rawOk >= 0 && rawOk <= count ? rawOk : 0;
+            }
+          } else if (hasFailed) {
+            okCount = count - rawFailed;
+          } else if (Array.isArray(item.phases)) {
+            // Sidecar aggregateToolCalls omits `ok` when a tool emitted only `start` without a
+            // `result` event; fail closed and require confirmed completion.
+            okCount = 0;
+          }
         }
         normalizedCalls.push({
           name: item.name.trim(),
-          count,
+          count: countValid ? count : 0,
           ok: okCount,
         });
       }

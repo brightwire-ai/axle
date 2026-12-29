@@ -3528,3 +3528,92 @@ test('evaluateTurnProof rejects bare strings and unconfirmed objects while keepi
     { status: 'verified_tool_backed', toolCount: 1, tools: ['github__github_get_issue'] },
   );
 });
+
+test('evaluateTurnProof fails closed on malformed counters while rejecting disallowed tools and keeping valid controls verified', () => {
+  const mainTools = [...SPOKE_PERSONA_READ_ONLY_TOOLS.main];
+  const allowed = 'github__github_get_issue';
+  const disallowed = 'github__github_pull_merge';
+
+  const malformedCases = [
+    ['negative failed (-1)', { name: allowed, count: 1, failed: -1 }],
+    ['negative fractional failed (-0.5)', { name: allowed, count: 1, failed: -0.5 }],
+    ['fractional failed', { name: allowed, count: 2, failed: 0.5 }],
+    ['failed > count', { name: allowed, count: 2, failed: 3 }],
+    ['failed > implicit count', { name: allowed, failed: 2 }],
+    ['NaN failed', { name: allowed, count: 2, failed: Number.NaN }],
+    ['Infinity failed', { name: allowed, count: 2, failed: Number.POSITIVE_INFINITY }],
+    ['-Infinity failed', { name: allowed, count: 2, failed: Number.NEGATIVE_INFINITY }],
+    ['negative failed alongside ok: true', { name: allowed, count: 1, failed: -1, ok: true }],
+    ['null failed alongside ok: true', { name: allowed, count: 1, failed: null, ok: true }],
+    ['numeric ok > count', { name: allowed, count: 1, ok: 2 }],
+    ['numeric ok > implicit count', { name: allowed, ok: 2 }],
+    ['negative numeric ok', { name: allowed, count: 2, ok: -1 }],
+    ['fractional ok', { name: allowed, count: 2, ok: 1.5 }],
+    ['NaN ok', { name: allowed, count: 2, ok: Number.NaN }],
+    ['count 0', { name: allowed, count: 0, ok: true }],
+    ['count -1', { name: allowed, count: -1, ok: true }],
+    ['count 1.5', { name: allowed, count: 1.5, ok: true }],
+    ['string count', { name: allowed, count: '2', ok: true }],
+    ['null count', { name: allowed, count: null, ok: true }],
+    ['null ok with failed: 0', { name: allowed, count: 2, ok: null, failed: 0 }],
+    ['string ok with failed: 0', { name: allowed, count: 2, ok: 'true', failed: 0 }],
+  ];
+  for (const [label, entry] of malformedCases) {
+    assert.deepEqual(
+      evaluateTurnProof({
+        directiveStatus: 'done',
+        enforcedTools: mainTools,
+        result: { toolCalls: [entry] },
+      }),
+      { status: 'completed_no_tool_proof', toolCount: 0, tools: [] },
+      label,
+    );
+  }
+
+  for (const [label, entry] of [
+    ['disallowed with negative failed', { name: disallowed, count: 1, failed: -1 }],
+    ['disallowed with malformed count', { name: disallowed, count: 0, ok: true }],
+    [
+      'disallowed with non-boolean/non-number ok',
+      { name: disallowed, count: '2', ok: null, failed: 0 },
+    ],
+  ]) {
+    assert.deepEqual(
+      evaluateTurnProof({
+        directiveStatus: 'done',
+        enforcedTools: mainTools,
+        result: { toolCalls: [entry] },
+      }),
+      {
+        status: 'rejected',
+        toolCount: 0,
+        tools: [],
+        disallowedTools: [disallowed],
+      },
+      label,
+    );
+  }
+
+  const validControls = [
+    ['count: 2, failed: 0', { name: allowed, count: 2, failed: 0 }, 2],
+    ['count: 2, failed: 1', { name: allowed, count: 2, failed: 1 }, 1],
+    ['count: 2, ok: 2', { name: allowed, count: 2, ok: 2 }, 2],
+    ['ok: true', { name: allowed, ok: true }, 1],
+    [
+      'sidecar shape with phases and reply',
+      { name: allowed, phases: ['start', 'result'], ok: true, reply: 'checked' },
+      1,
+    ],
+  ];
+  for (const [label, entry, expectedToolCount] of validControls) {
+    assert.deepEqual(
+      evaluateTurnProof({
+        directiveStatus: 'done',
+        enforcedTools: mainTools,
+        result: { toolCalls: [entry] },
+      }),
+      { status: 'verified_tool_backed', toolCount: expectedToolCount, tools: [allowed] },
+      label,
+    );
+  }
+});
