@@ -874,6 +874,8 @@ test('a failed config build keeps the served tree and records the reasons in the
       { skipped: true, reason: 'unchanged since the failed build' },
     );
   } finally {
+    // Node 24.24 keeps the read-only fixture mode on the copy. rmSync needs write permission.
+    makeWritable(root);
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
