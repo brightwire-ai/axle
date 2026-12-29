@@ -82,8 +82,8 @@ upstream container images.
    software under its upstream license. The MCP integration that talks to a
    connected Books instance remains in this repository at
    `services/mcp/akaunting`.
-   Decided 2026-12-07. The Akaunting module and its patched image are not
-   part of the public snapshot.
+   Decided 2026-12-07 on #1674. The Akaunting module and its patched image
+   are not part of the public snapshot.
 
 7. **Open WebUI.** `modules/open-webui/module.yaml` pins v0.11.3. The upstream
    `LICENSE` at tag `v0.11.3` is the Open WebUI License: a BSD-style grant plus
