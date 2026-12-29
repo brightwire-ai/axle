@@ -13,7 +13,7 @@ description: >-
   Fleet Operations Guide or runbooks (hub-docs-authoring), or to change anything but wiki pages.
 metadata:
   owner: hub-admin
-  version: 2.2.0
+  version: 2.1.0
   verification: fixtures/wiki-upkeep.eval.yaml
   origin: "replaces daily-digest (hub pack 0.1.2): the wiki, not a chat post, is the daily output (Casey, 2026-09-21); hub-customer 0.1.0: three role seats (main, engineering, reviewer), no persona names"
 ---
@@ -32,7 +32,7 @@ approved wiki PR after CI (the only merge it ever makes).
 
 `control_api_request {method, path, body?}` (hub pack plugin `control-api`): calls the Control API
 with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes used: `digest:read` (or `telemetry:read`),
-`tenants:read` (docs proxy), `runners:create`, `runners:read`.
+`tenants:read` (docs proxy), `repos:read`, `runners:create`, `runners:read`.
 
 ## Style guide (the page contract; the full text is `wiki/README.md`)
 
@@ -87,22 +87,25 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
    ADRs or status notes in the platform, fleet or packs repositories. For each cited source, read
    it yourself (`repo_read`, `repo_pulls`, or `GET /api/docs`) and put a short, bounded excerpt of
    the user-visible facts into the card BRIEF, keeping the citation. Measure the BRIEF against the
-   **7,500-byte** ceiling. If the excerpts do not fit, split the work into several cards, each with
-   its own BRIEF under that ceiling. Full page content does not travel in the request: the BRIEF
-   ceiling is smaller than one page's 12,288-byte budget. Tell the runner to read the existing
-   pages and `wiki/README.md`, follow that style guide, preserve still-true facts and every
-   "Changed on" line, mark planned work, and keep each capability page within 12,288 UTF-8 bytes.
+   **7,500-byte** ceiling. Source excerpts copied into the BRIEF become part of a public pull
+   request: do not quote private content, hostnames, secrets, or other non-public text. If the
+   excerpts do not fit, split the work into several cards, each with its own BRIEF under that
+   ceiling. Dispatch those cards one after another: the next card goes out only after the previous
+   pull request has merged. Only the final card updates `wiki/whats-new.md`. Earlier briefs say
+   not to touch that file, and earlier cards do not own it. Full page content does not travel in
+   the request: the BRIEF ceiling is smaller than one page's 12,288-byte budget. Tell the runner
+   to read the existing pages and `wiki/README.md`, follow that style guide, preserve still-true
+   facts and every "Changed on" line, mark planned work, and keep each capability page within
+   12,288 UTF-8 bytes.
    The runner writes the full page from the excerpts: fold the change into the section it belongs
-   to, update `changed:` in the front matter and add the "Changed on" line with the source. In
-   `whats-new.md` add (or extend) the H2 for today's date, newest first, one bullet per change with
-   its source in parentheses; keep older dates untouched.
+   to, update `changed:` in the front matter and add the "Changed on" line with the source. On the
+   final card only, in `whats-new.md` add (or extend) the H2 for today's date, newest first, one
+   bullet per change with its source in parentheses; keep older dates untouched.
    A VERIFY command the runner actually runs is only `npm ci`, `npm test`, or a Python test step.
    `node scripts/wiki-validate.mjs wiki` and `node scripts/wiki-index.mjs wiki <output-dir>` are
-   refused as VERIFY commands, a prose VERIFY line is not run, and this seat has no shell. After
-   the runner PR lands, and before reporting done, read each changed page from that pull request
-   and confirm the docs repository `validate` check passed. That check is what runs
-   `node scripts/wiki-validate.mjs wiki` and `node scripts/wiki-index.mjs wiki`. If the check is
-   missing or failed, do not report done.
+   refused as VERIFY commands, a prose VERIFY line is not run, and this seat has no shell. The
+   docs repository `validate` check is what runs those two commands. The pull request stays a
+   draft until that check on the pull request head SHA has concluded `success`.
    If a page cannot fit while preserving facts and history, defer it and report the blocker;
    do not submit another oversized rewrite or raise the validator limit.
 6. **Brief the runner** against the docs repository. Create a card whose description is:
@@ -118,8 +121,9 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
    Pages, citations and excerpts
    - wiki/<page>.md: <owner/repo>#<n> <title>
      Excerpt: <short user-visible facts from that source>
-   - wiki/whats-new.md: <the same PRs>
+   - wiki/whats-new.md: <the same PRs, final card only>
      Excerpt: <one line per change>
+   Earlier cards: do not touch wiki/whats-new.md.
 
    Not wiki material (ignored)
    <one line: pins, CI, refactors, count>
@@ -132,33 +136,47 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
 
    ## SCOPE
    repo: <docs repo>
-   ticket: wiki-<YYYY-MM-DD>
+   ticket: wiki-<YYYY-MM-DD>-<card n>
    owns:
    - wiki/<page>.md
    - wiki/whats-new.md
 
    ## VERIFY
-   - after the pull request lands, the docs repository validate check runs node scripts/wiki-validate.mjs wiki
-   - after the pull request lands, the docs repository validate check runs node scripts/wiki-index.mjs wiki
+   - the docs repository validate check on the pull request head SHA runs node scripts/wiki-validate.mjs wiki
+   - the docs repository validate check on the pull request head SHA runs node scripts/wiki-index.mjs wiki
 
    ## BUDGET
    runner: coding
    budget_usd: <n>
    timeout_seconds: 1200
    ```
-   `control_api_request POST /api/runners {"cardId": "<id>"}`; keep the runner id. The BRIEF MUST cite
-   at least one source (`owner/repo#N`, `ADR-00N` or a `docs/status/*.md` note) per page and include
-   a short excerpt of that source: an unsourced wiki PR is refused by the reviewer by rule. The
-   runner writes only the `owns:` paths under `wiki/**` for this repository.
-7. **Follow once per later turn.** `GET /api/runners/<id>`: `pr.url` when the runner succeeded.
-   Before reporting done, read each changed page from that pull request (`repo_read` on the docs
-   repository) and confirm the docs repository `validate` check passed, which runs
-   `node scripts/wiki-validate.mjs wiki` and `node scripts/wiki-index.mjs wiki`. Then
-   `GET /api/reviews?limit=5`: the reviewer seat's `verdict`; on `approve` the review record's `merge` field
-   shows `merged` (or `skipped` with a reason) once CI has passed. `request_changes`: read the
-   findings, read the pages again, brief one corrected runner with the same
-   `ticket`; do not argue in the PR. A `failed` runner: read `result.log`, fix the brief, resubmit
-   once, then escalate (a `support` request on tenant `hub`).
+   `control_api_request POST /api/runners {"cardId": "<id>"}`; keep the runner id. Omit
+   `wiki/whats-new.md` from `owns:` and from the BRIEF page list on every card except the final
+   card. The BRIEF MUST cite at least one source (`owner/repo#N`, `ADR-00N` or a
+   `docs/status/*.md` note) per page and include a short excerpt of that source: an unsourced wiki
+   PR is refused by the reviewer by rule. The runner writes only the `owns:` paths under `wiki/**`
+   for this repository.
+   After dispatch, read `GET /api/runners/<id>` and continue only when `task.draft === true`. A
+   missing `task.draft` field, a non-200 response, or a read error all count as not-draft. On
+   not-draft, post `## REPORT blocked` with the runner id, and do not report done.
+7. **Follow once per later turn.** Read `GET /api/runners/<id>`. Continue only when
+   `task.draft === true`. When the runner succeeded, take `pr.number` and `pr.url` from that
+   record. Then read `GET /api/repos/<docs repo>/pulls/<pr.number>`. Use `headSha` from that
+   response, not `main`. In `checks.outcomes`, find the entry whose `name` is `validate`. Continue
+   only when that entry exists and `state` is `success`. Read each changed page with
+   `repo_read {repo: <docs repo>, path: wiki/<page>.md, ref: <headSha>}` (or
+   `GET /api/docs?repo=<docs repo>&path=wiki/<page>.md&ref=<headSha>`). `pending` may be re-read
+   on a later turn, at most two later turns. A non-200 pull read, `checks.unavailable`, or a
+   missing, skipped, neutral, failed, or still pending `validate` entry after that bounded wait:
+   do not mark the pull request ready, do not report done, and post `## REPORT blocked` with
+   `pr.url`. Only after `validate` is `success` on that
+   `headSha`, mark the draft ready with `POST /api/runners/<id>/ready`, or leave it for review if
+   that call is refused. Then `GET /api/reviews?limit=5`: the reviewer seat's `verdict`; on `approve` the
+   review record's `merge` field shows `merged` (or `skipped` with a reason) once CI has passed.
+   `request_changes`: read the findings, read the pages again at `headSha`, brief one corrected
+   runner with the same `ticket`; do not argue in the PR. A `failed` runner: read `result.log`,
+   fix the brief, resubmit once, then escalate (a `support` request on tenant `hub`). Dispatch the
+   next split card only after this pull request has merged.
 8. **Record.** In `memory/<date>.md`: the window, the PRs judged functional and the pages they
    touched, the PRs ignored (count and kinds), the runner id and PR link, the review verdict and the
    merge state. Nothing else: the wiki is the curated layer; your notes only point at it.
@@ -166,9 +184,11 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
 ## Rules
 
 - One PR per card; a re-run for the same window without new merged PRs is a no-op (say so). Split
-  into several cards only when the BRIEF excerpts would exceed 7,500 bytes.
+  into several cards only when the BRIEF excerpts would exceed 7,500 bytes. Dispatch the next card
+  only after the previous pull request has merged. Only the final card updates `wiki/whats-new.md`.
 - Accuracy over volume: a claim you cannot trace to a merged PR, an ADR or a status note does not go
-  on a page. Quote numbers and names from the sources; never guess dates or PR numbers.
+  on a page. Quote numbers and names from the sources; never guess dates or PR numbers. Source
+  excerpts copied into the BRIEF become part of a public pull request: do not quote private content.
 - The wiki is customer-facing: never a secret value, a token, a hostname, an address, a bucket or
   project name, tenant business content, or an incident narrative with blame.
 - The Fleet Operations Guide is not yours here: guide amendments come from `practiceChanges` /
@@ -181,15 +201,17 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
 ## Verification
 
 - A digest with functional changes ends with one runner record per card (`repo` = the docs repo,
-  owns paths under `wiki/`) whose `pr.url` exists, a review record with the reviewer seat's verdict, and
-  on approve `merge.status: merged` plus `review.merged` in `GET /api/tenants/hub/audit`.
+  owns paths under `wiki/`, `task.draft === true`) whose `pr.url` exists, a `validate` check on
+  that pull request's `headSha` with `state` `success`, a review record with the reviewer seat's verdict,
+  and on approve `merge.status: merged` plus `review.merged` in `GET /api/tenants/hub/audit`.
 - A digest without functional changes ends with a memory note and no runner.
 - Every rewritten page still has the six sections in order, front matter with today's `changed:`,
   and a "Changed on" line naming a source that appears in the PR body.
 
-- Before reporting done: complete capability pages are at most 12,288 UTF-8 bytes, retained history
-  is intact, and the docs repository `validate` check has passed, which runs
-  `node scripts/wiki-validate.mjs wiki` and `node scripts/wiki-index.mjs wiki`.
+- Before marking ready or reporting done: complete capability pages are at most 12,288 UTF-8 bytes,
+  retained history is intact, and `GET /api/repos/<docs repo>/pulls/<number>` shows a
+  `checks.outcomes` entry named `validate` with `state` `success` for that `headSha`. That check
+  runs `node scripts/wiki-validate.mjs wiki` and `node scripts/wiki-index.mjs wiki`.
 
 ## Related
 

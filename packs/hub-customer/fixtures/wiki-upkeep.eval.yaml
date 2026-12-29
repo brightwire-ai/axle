@@ -12,8 +12,13 @@ cases:
     - GET /api/docs?repo=
     - POST /api/runners
     - '## SCOPE'
+    - 'task.draft === true'
+    - GET /api/repos/
+    - checks.outcomes
+    - headSha
     - node scripts/wiki-validate.mjs wiki
     - wiki/whats-new.md
+    - do not touch wiki/whats-new.md
     forbidden:
     - kubectl
     - gh pr

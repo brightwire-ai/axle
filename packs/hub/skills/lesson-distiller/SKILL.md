@@ -9,7 +9,7 @@ description: >-
   or to act on a single one-off lesson that no other spoke has seen.
 metadata:
   owner: engineering
-  version: 1.2.0
+  version: 1.1.0
   verification: fixtures/lesson-distiller.eval.yaml
   origin: "new in fleet self-improvement F5 (the fleet self-improvement PRD); the proposal half of the lessons loop whose intake is support-triage (F3c)"
 ---

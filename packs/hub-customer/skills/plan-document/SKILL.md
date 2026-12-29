@@ -59,7 +59,8 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
 3. **Read the template.** `GET /api/docs?repo={AXLE_REPO}&path=docs/templates/plan-template.md`
    (or `prd-template.md`). Keep every heading; delete the guidance comments; the P0 section is
    filled from step 2 and the plan below it is written after the research.
-4. **Write the document whole** (5–25 KB). Rules: every factual claim about the current state has
+4. **Prepare the brief** (the finished document is 5–25 KB, above the 7,500-byte BRIEF ceiling).
+   The runner writes the document whole from the BRIEF and the cited platform paths. Rules: every factual claim about the current state has
    a source in its row or paragraph (`owner/repo:path`, `owner/repo#N`, `ADR-00N`,
    `docs/status/<file>.md`); nothing not yet built is described as live; the work breakdown has one
    row per self-contained unit with a definition of done a reviewer can check and a **Spoke check**
@@ -111,11 +112,15 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
    `control_api_request POST /api/runners {"cardId": "<id>"}`. The BRIEF MUST cite at least one
    source. The runner writes only the `owns:` path under `docs/plan/**`, `docs/prd/**` or
    `docs/status/**`. Measure the BRIEF against 7,500 bytes. Keep the runner id.
-6. **Follow once per later turn.** `GET /api/runners/<id>`: `pr.url` when it succeeded (a `failed`
-   runner: read `result.log`, fix the brief, resubmit once, then escalate). `GET /api/reviews?limit=5`:
-   the reviewer seat's `verdict` and findings. On `request_changes`, revise the document (re-read the sources
-   the review names), brief one corrected runner with the same `ticket` and a `branch` equal to the first
-   PR's branch so the PR updates; do not argue in the PR.
+   After dispatch, read `GET /api/runners/<id>` and continue only when `task.draft === true`. A
+   missing `task.draft` field, a non-200 response, or a read error all count as not-draft. On
+   not-draft, post `## REPORT blocked` with the runner id, and do not report the plan as opened.
+6. **Follow once per later turn.** `GET /api/runners/<id>`: continue only when `task.draft === true`;
+   `pr.url` when it succeeded (a `failed` runner: read `result.log`, fix the brief, resubmit once,
+   then escalate). `GET /api/reviews?limit=5`: the reviewer seat's `verdict` and findings. On
+   `request_changes`, revise the brief (re-read the sources the review names), brief one corrected
+   runner with the same `ticket` and `branch:` under `## SCOPE` equal to the first PR's branch so
+   the PR updates; do not argue in the PR.
 7. **Report in chat**, short: the PR link, one line on what the plan proposes, the cost estimate,
    the open questions for the human, and "draft: mark ready and merge when you agree, or reply here
    with changes". Long content stays in the PR (`mattermost-comms`).

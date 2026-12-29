@@ -40,10 +40,9 @@ name: hub-customer
 #   async ## REPORT comment); harness-review 1.1.0 reads gateways sequentially in-seat; hub-delegation-router 2.0.1;
 #   hub-diagnostic 2.2.1. Bakes spoke-base 0.4.118.
 # 0.1.48 (2026-12-29): hub runner examples dispatch with {"cardId": "<id>"}; SCOPE, BUDGET, VERIFY and
-#   BRIEF live on the card. wiki-upkeep 2.1.0 follows that route.
-# 0.1.49 (2026-12-29): wiki-upkeep 2.2.0 puts source excerpts on the card; plan-document 1.2.0 uses
-#   the card route; wiki cron text follows.
-version: 0.1.49
+#   BRIEF live on the card. wiki-upkeep 2.1.0 puts source excerpts on the card and checks the docs
+#   validate result on the pull request head; plan-document 1.2.0 checks task.draft === true.
+version: 0.1.48
 description: >-
   The Axle hub agent team for a customer hub, built from the gateway template (ADR-009) and composed
   from the hub pack: three role seats, Hub Ops (`main`, the only fronted seat, which also runs support,
@@ -207,7 +206,7 @@ skills:
     origin: seed hub gcp-docs; REWRITE
   - name: wiki-upkeep
     owner: hub-admin
-    description: Daily product-wiki upkeep from the digest (GET /api/digest) and the current pages (GET /api/docs/list, GET /api/docs); functional changes become one card-dispatched runner PR whose runner writes wiki pages from cited sources for the reviewer seat's review and the Control API's auto-merge.
+    description: Daily product-wiki upkeep from the digest (GET /api/digest) and the current pages (GET /api/docs/list, GET /api/docs); functional changes become card-dispatched draft runner PRs whose runner writes wiki pages from cited source excerpts, checked on the pull request head before ready, for the reviewer seat's review and the Control API's auto-merge.
     verification: fixtures/wiki-upkeep.eval.yaml
     origin: replaces daily-digest (0.1.2); ADR-006 amended 2026-09-21
   - name: plan-document
@@ -345,14 +344,16 @@ crons:
     timeoutSeconds: 1800
     necessity: ops
     costEstimateUsdMonthly: 0.72
-    description: Daily product-wiki upkeep from the digest (skill wiki-upkeep, guide section 13) on main; one runner PR of rewritten pages, reviewed by the reviewer seat.
+    description: Daily product-wiki upkeep from the digest (skill wiki-upkeep, guide section 13) on main; draft runner PRs of rewritten pages, checked on the pull request head before ready, reviewed by the reviewer seat.
     message: >-
       Run the wiki-upkeep skill for the last 24 hours: read GET /api/digest, read the affected wiki pages
       and each cited source, put short source excerpts on the card, and dispatch the runner with
-      {"cardId": "<id>"}. Split into several cards if the BRIEF would exceed 7,500 bytes. After the
-      pull request lands, confirm the docs validate check before reporting done. When practiceChanges
-      is non-empty brief the second runner against the Fleet Operations Guide. Record the window,
-      pages, runner and review ids in today's memory file.
+      {"cardId": "<id>"}. Continue only when GET /api/runners/<id> shows task.draft === true. Split
+      cards go out one after another, and only the final card updates wiki/whats-new.md. Before
+      marking ready, read GET /api/repos/<docs repo>/pulls/<number> and continue only when the
+      validate check on that headSha has state success. When practiceChanges is non-empty brief the
+      second runner against the Fleet Operations Guide. Record the window, pages, runner and review
+      ids in today's memory file.
   - name: hub-fleet-health
     declarationKey: axle.hub.fleet-health
     agent: main
@@ -467,6 +468,8 @@ files:
     sha256: 2f8f873259e90b0b9ea7c3199868241d7544221e3c6bdabb39670b15ba3afff0
   - path: defaults/personas/reviewer/SOUL.md
     sha256: 22d8104c86aa90350f895eab5a9c7c40565316a9721d867e460e0087bf86cb22
+  - path: plugins/control-api/dist/index.js
+    sha256: 3af33b74d420f88122ac1af745508ecdbca230146f9f69f1e4570f4daa983ffb
   - path: plugins/control-api/openclaw.plugin.json
     sha256: c1afa8af1f7baa69c58a7341f77c3c1a273e3ebe3ca6748c5526f7b7157ace55
   - path: plugins/control-api/package.json
@@ -510,7 +513,7 @@ files:
   - path: skills/pack-authoring/SKILL.md
     sha256: 37e3e38e21aa5bfb7fd14ca85490723db9f4190f87cb273f93b38dcfc96ec347
   - path: skills/plan-document/SKILL.md
-    sha256: 6457f86f4a4cf4a42b9022c10b47659811b6d5417c8b92ebb4dd2cd0305d3067
+    sha256: 4e75bed9f2edf2085a907158bcc7d41e4e63ed7c53471216da802334a4129824
   - path: skills/platform-issue/SKILL.md
     sha256: 2b481f80544ffb09838889e927b035ca8567b9bf00931e70a252815acb570423
   - path: skills/seat-activation/SKILL.md
@@ -530,6 +533,6 @@ files:
   - path: skills/support-triage/SKILL.md
     sha256: 42b11bd94dcb31f7ec472d5e3fddbec65f1294e9666d3c1b7d35f6b52be3a185
   - path: skills/wiki-upkeep/SKILL.md
-    sha256: 4516273a84b9229b8a2f026cd9586ced1179b1fa052b1ccf2a38439e2d0af1c4
+    sha256: fd746a91ad9b7713cc4a491bcd3ef936ada078ba2cabf08e6b1172e526933834
   - path: templates/ENVIRONMENT.md
     sha256: 787400be3dd910f5ed0c1b87378fc0b5a2d3ca1911883c1fa8c4dea01b898995
