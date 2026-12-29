@@ -1090,17 +1090,19 @@ function hasRootDocument(relPaths) {
   return false;
 }
 
-/** The image ships the scaffold read-only. Node 24.24 keeps that mode on fs.cpSync. */
+/** The image ships the scaffold read-only. Node 24.24 keeps that mode on fs.cpSync.
+ * Add owner write, and owner execute on directories, without widening other bits. */
 function makeWritable(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
     if (e.isSymbolicLink()) continue;
+    const mode = fs.statSync(p).mode & 0o777;
     if (e.isDirectory()) {
-      fs.chmodSync(p, 0o755);
+      fs.chmodSync(p, mode | 0o700);
       makeWritable(p);
-    } else fs.chmodSync(p, 0o644);
+    } else fs.chmodSync(p, mode | 0o200);
   }
-  fs.chmodSync(dir, 0o755);
+  fs.chmodSync(dir, (fs.statSync(dir).mode & 0o777) | 0o700);
 }
 
 /** Top-level section folders with markdown page counts (stable alpha order). */

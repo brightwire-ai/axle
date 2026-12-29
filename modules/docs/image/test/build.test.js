@@ -55,13 +55,17 @@ test('makeWritable lets a read-only scaffold copy be rewritten and removed', () 
   try {
     fs.mkdirSync(path.join(copied, 'src/css'), { recursive: true });
     fs.writeFileSync(path.join(copied, 'src/css/brand.css'), 'old\n');
+    const script = path.join(copied, 'src/css/tool.sh');
+    fs.writeFileSync(script, '#!/bin/sh\n');
     fs.chmodSync(path.join(copied, 'src/css/brand.css'), 0o444);
+    fs.chmodSync(script, 0o555);
     fs.chmodSync(path.join(copied, 'src/css'), 0o555);
     fs.chmodSync(path.join(copied, 'src'), 0o555);
     fs.chmodSync(copied, 0o555);
     makeWritable(copied);
     assert.strictEqual(fs.statSync(path.join(copied, 'src/css')).mode & 0o777, 0o755);
     assert.strictEqual(fs.statSync(path.join(copied, 'src/css/brand.css')).mode & 0o777, 0o644);
+    assert.strictEqual(fs.statSync(script).mode & 0o777, 0o755);
     fs.writeFileSync(path.join(copied, 'src/css/brand.css'), 'new\n');
     assert.strictEqual(fs.readFileSync(path.join(copied, 'src/css/brand.css'), 'utf8'), 'new\n');
   } finally {
