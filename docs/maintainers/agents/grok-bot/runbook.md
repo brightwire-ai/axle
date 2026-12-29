@@ -4,6 +4,8 @@ This runbook governs the external read-only **independent-auditor** lane defined
 
 **Boundary:** This role holds **zero** hub, testbed, fleet, or partner-telemetry credentials. All audit and research evidence comes strictly from public repository state (and public upstream sources for research sweeps).
 
+Runtime enforcement of this boundary — including why `profile.yaml` capabilities are declarative and where hub-side grants live — is documented in [Enforcement of the auditor boundary](../README.md#enforcement-of-the-auditor-boundary).
+
 ## 1. Session startup (every run)
 
 1. Read the versioned [profile.yaml](profile.yaml), `runbook.md`, and [skills.md](skills.md) directly from `docs/maintainers/agents/grok-bot/` in the public repository at session start, and verify your active `lane` (`independent-auditor`) and read-only capabilities there — do not call a hub MCP tool.

@@ -82,7 +82,7 @@ A cross-review is evidence that a second reader inspected the draft. Post it as 
 
 A maintainer routes routine single-card work to Software Factory runners and heavy multi-file or review work to sanctioned external harnesses.
 
-Keep well-scoped single-card fixes on Software Factory runners (`services/runner`, `card/*`). Offload heavy multi-file features, complex interactive debugging, and cross-model `axle/independent-review` passes to sanctioned external harnesses and internal subscriptions (`antigravity`, `claude-code`, `codex`, `cursor`, `grok-bot`) per [internal maintainers](internal-maintainers.md). One active owner per issue.
+Keep well-scoped single-card fixes on Software Factory runners (`services/runner`, `card/*`). Offload heavy multi-file features, complex interactive debugging, and cross-model `axle/independent-review` passes to sanctioned external harnesses and internal subscriptions (`antigravity`, `claude-code`, `codex`, `cursor`) per [internal maintainers](internal-maintainers.md). The external auditor and researcher lane ([`grok-bot`](agents/grok-bot/runbook.md)) is not a routing target for offloaded work. One active owner per issue.
 
 **Rationale.** Matching task shape to the right runner and subscription maximizes quality and puts non-gateway AI subscriptions to their highest-leverage use.
 

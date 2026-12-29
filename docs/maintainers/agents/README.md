@@ -36,6 +36,10 @@ Placement matches [internal-maintainers.md](../internal-maintainers.md#harness-a
 - **External auditor and researcher (`grok-bot`)** performs read-only public repository audits and `research-proposal:` filing with zero Axle hub, testbed, fleet, or partner-telemetry credentials.
 - **Public contributors** work from forks and need no GitHub App.
 
+## Enforcement of the auditor boundary
+
+The `capabilities` lists in `profile.yaml` are declarative and grant or revoke nothing at runtime (`services/control-api/src/agent-profiles.js` serves `profile.yaml` as metadata only). For any hub-issued `auditor`-lane client, runtime scopes and MCP tool grants come from `AUDITOR_SCOPES` and `AUDITOR_ALLOWED_MCP_TOOLS` in `services/control-api/src/coding-agent-contract.js`. Agent profiles are off by default (`agentProfiles.enabled: false` and `agentProfiles.clients: []` in `charts/axle-hub/values.yaml`). The external auditor and researcher lane (`grok-bot`) is operated without a hub client, reading public repository state directly. No `auditor`-lane client may be provisioned on a hub whose deployed contract still grants tenant, fleet, diagnostics, or testbed access to that lane.
+
 ## Branch-scoped git push helper setup
 
 Configure Git in a coding-agent worktree to use `tools/maintainers/axle-git-credential-helper.mjs` instead of any personal access token:
