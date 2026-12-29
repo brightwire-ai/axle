@@ -5787,9 +5787,9 @@ paths:
         the prior row is `commented`, `failed`, a timed-out `pending` row, or an approved comment;
         fresh requests are capped per head SHA and refused while a review is active (`pending`),
         when changes were requested, or when a full approval already exists.
-        After a well-formed no-blocker review on the current head, the reviewer dismisses its
-        own earlier CHANGES_REQUESTED reviews when REVIEWS_SELF_DISMISS_SUPERSEDED is omitted
-        or true.
+        After a well-formed automated no-blocker review on the current head, the hub reviewer
+        dismisses its own earlier CHANGES_REQUESTED reviews when REVIEWS_SELF_DISMISS_SUPERSEDED
+        is omitted or true. Manual decisions do not dismiss earlier change requests.
       requestBody:
         required: true
         content:
@@ -5823,8 +5823,8 @@ paths:
       description: >-
         Posts a GitHub PR review with the standard reviewer header (persona = caller, model = body.model or n/a);
         approve is refused (400) unless the review is routine. Updates status and audits review.posted with actor
-        hub-agent:<persona>. The latest decision wins. A real approve on the current head dismisses this
-        posting App's own earlier CHANGES_REQUESTED reviews when REVIEWS_SELF_DISMISS_SUPERSEDED is omitted or true.
+        hub-agent:<persona>. The latest decision wins. A manual decision does not dismiss earlier
+        CHANGES_REQUESTED reviews. Only a well-formed automated no-blocker review does that.
         Never merges, except that an approve on a REVIEW_AUTO_MERGE
         repository whose files all match its paths starts the audited auto-merge (see the Review `merge` field).
       requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ReviewDecisionInput' } } } }

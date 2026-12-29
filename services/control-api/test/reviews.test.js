@@ -126,6 +126,17 @@ test('parseVerdict accepts JSON or a JSON block in prose, normalises and caps', 
       .findingsValid,
     false,
   );
+  assert.deepEqual(
+    parseVerdict(
+      '{"verdict":"comment","summary":"ok","findings":["keep me",1,"also"],"no_blockers":true}',
+    ).findings,
+    ['keep me', 'also'],
+  );
+  assert.equal(
+    parseVerdict('{"verdict":"comment","summary":"ok","findings":["keep me",1],"no_blockers":true}')
+      .findingsValid,
+    false,
+  );
   assert.equal(
     parseVerdict('{"verdict":"comment","summary":"ok","findings":[],"no_blockers":true}')
       .noBlockers,

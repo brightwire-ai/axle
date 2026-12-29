@@ -401,8 +401,11 @@ export function parseVerdict(content) {
     .slice(0, 600);
   const findingsValid =
     Array.isArray(obj.findings) && obj.findings.every((f) => typeof f === 'string');
-  const findings = findingsValid
+  // Keep valid strings for the posted review even when the array is mixed.
+  // A mixed or non-array findings value stays blocking for dismissal.
+  const findings = Array.isArray(obj.findings)
     ? obj.findings
+        .filter((f) => typeof f === 'string')
         .map((f) => f.trim().slice(0, 500))
         .filter(Boolean)
         .slice(0, 20)

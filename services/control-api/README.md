@@ -388,8 +388,9 @@ review (`postedAs: review`) dismisses this posting App's own earlier `CHANGES_RE
 when the model answer is well-formed, `findings` is an empty array, `no_blockers` is true, the review
 was not downgraded except for `non_routine_paths`, the reviewed input was complete, and the pull
 request head still equals the pinned sha. Only reviews strictly older than the new review and submitted
-against a different commit are dismissed. The head is re-read before each dismissal. Another
-reviewer's review is left in place. Dismissal is audited `review.dismissed`; a failed dismissal is
+against a different commit are dismissed. A change request on the same commit is never dismissed
+automatically. Manual decisions do not dismiss earlier change requests. The head is re-read before
+each dismissal. Another reviewer's review is left in place. Dismissal is audited `review.dismissed`; a failed dismissal is
 audited `review.dismiss-failed`, logged, and does not fail the review. Non-routine paths are still not approved. The review body starts with
 `**Reviewer:** ${REVIEWER_DISPLAY} (hub reviewer persona \`${REVIEWER_PERSONA}\`) · model \`<model>\` via LiteLLM · runner \`<id8>\` · review \`<id8>\``,
 then summary and findings, then `Routine paths: yes|no — approval counts only for routine paths.` followed by

@@ -161,6 +161,7 @@ test('nothing is dismissed when findings are missing, malformed, or non-empty', 
   for (const answer of [
     { verdict: 'comment', summary: 'Looks fine.', no_blockers: true },
     { verdict: 'comment', summary: 'Looks fine.', findings: [1], no_blockers: true },
+    { verdict: 'comment', summary: 'Looks fine.', findings: ['keep me', 1], no_blockers: true },
     { verdict: 'comment', summary: 'Looks fine.', findings: ['note'], no_blockers: true },
     { verdict: 'approve', summary: 'Looks fine.', findings: [], no_blockers: false },
   ]) {
@@ -171,6 +172,20 @@ test('nothing is dismissed when findings are missing, malformed, or non-empty', 
     await reviews.requestForRunner(RUNNER);
     assert.equal(reviewerGithub.dismissals.length, 0, JSON.stringify(answer));
   }
+});
+
+test('mixed findings stay on the posted review and do not dismiss', async () => {
+  const { reviewerGithub, reviews } = build({
+    answer: {
+      verdict: 'comment',
+      summary: 'Looks fine.',
+      findings: ['keep me', 1],
+      no_blockers: true,
+    },
+  });
+  await reviews.requestForRunner(RUNNER);
+  assert.match(reviewerGithub.reviews[0].body, /\n- keep me\n/);
+  assert.equal(reviewerGithub.dismissals.length, 0);
 });
 
 test('another reviewer CHANGES_REQUESTED is never dismissed', async () => {
