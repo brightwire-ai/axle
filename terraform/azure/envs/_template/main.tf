@@ -310,8 +310,18 @@ locals {
   node_service_endpoints = local.pe ? [] : ["Microsoft.Storage", "Microsoft.KeyVault", "Microsoft.CognitiveServices"]
   paas_allowed_subnets   = local.pe ? [] : [module.network.subnet_ids["nodes"]]
 
+  # Per-service allowlists. null keeps operator_ip_ranges, so an existing
+  # configuration that only sets that shared list plans no firewall change.
+  # A set list replaces the shared list for that service only. Copy live IP
+  # rules into the matching list when adopting, so Terraform keeps those rules
+  # instead of rewriting the firewall from operator_ip_ranges alone.
+  key_vault_ip_ranges = var.key_vault_ip_ranges != null ? var.key_vault_ip_ranges : var.operator_ip_ranges
+  storage_ip_ranges   = var.storage_ip_ranges != null ? var.storage_ip_ranges : var.operator_ip_ranges
+  registry_ip_ranges  = var.registry_ip_ranges != null ? var.registry_ip_ranges : var.operator_ip_ranges
+  foundry_ip_ranges   = var.foundry_ip_ranges != null ? var.foundry_ip_ranges : var.operator_ip_ranges
+
   # Storage IP rules reject /32 suffixes.
-  storage_ip_rules = [for c in var.operator_ip_ranges : trimsuffix(c, "/32")]
+  storage_ip_rules = [for c in local.storage_ip_ranges : trimsuffix(c, "/32")]
 
   api_server_authorized_ip_ranges = length(var.api_server_authorized_ip_ranges) == 0 ? [] : distinct(concat(
     var.api_server_authorized_ip_ranges,
@@ -377,7 +387,7 @@ module "keyvault" {
   private_endpoint_subnet_id    = module.network.subnet_ids["private_endpoints"]
   private_dns_zone_id           = try(module.network.private_dns_zone_ids["vault"], null)
   public_network_access_enabled = local.data_public_access
-  allowed_ip_ranges             = var.operator_ip_ranges
+  allowed_ip_ranges             = local.key_vault_ip_ranges
   allowed_subnet_ids            = local.paas_allowed_subnets
   tags                          = local.tags
 }
@@ -510,7 +520,7 @@ module "registry" {
   private_endpoint_subnet_id    = module.network.subnet_ids["private_endpoints"]
   private_dns_zone_id           = try(module.network.private_dns_zone_ids["acr"], null)
   public_network_access_enabled = local.public_access
-  allowed_ip_ranges             = var.operator_ip_ranges
+  allowed_ip_ranges             = local.registry_ip_ranges
   cache_rules                   = var.acr_cache_rules
   tags                          = merge(local.tags, { "axle-plane" = "platform" })
 }
@@ -635,7 +645,7 @@ module "foundry" {
   private_endpoint_subnet_id    = module.network.subnet_ids["private_endpoints"]
   private_dns_zone_ids          = local.pe ? [for z in ["cognitiveservices", "openai", "aiservices"] : module.network.private_dns_zone_ids[z]] : []
   public_network_access_enabled = local.public_access
-  allowed_ip_ranges             = var.operator_ip_ranges
+  allowed_ip_ranges             = local.foundry_ip_ranges
   allowed_subnet_ids            = local.paas_allowed_subnets
   deployments                   = local.foundry_deployments
   roles                         = local.foundry_roles

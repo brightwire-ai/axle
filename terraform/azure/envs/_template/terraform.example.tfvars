@@ -46,6 +46,13 @@ mcp_server_tenants = {}
 admin_group_object_ids          = [] # extra groups; axle-aks-admins (modules/entra) is always added
 api_server_authorized_ip_ranges = ["203.0.113.10/32"]
 operator_ip_ranges              = ["203.0.113.10"]
+# Optional per-service firewall lists. Leave unset to keep operator_ip_ranges on
+# every service. Set a list to change that service only. When adopting an
+# existing hub, copy each service's live IP rules into the matching list.
+# key_vault_ip_ranges = ["203.0.113.10", "203.0.113.20"]
+# storage_ip_ranges   = ["203.0.113.10", "203.0.113.20"]
+# registry_ip_ranges  = ["203.0.113.10"]
+# foundry_ip_ranges   = ["203.0.113.10"]
 
 # --- Entra (modules/entra). The Terraform identity needs Application Administrator, Groups
 # Administrator and Privileged Role Administrator (or entra_admin_consent_enabled = false). ---

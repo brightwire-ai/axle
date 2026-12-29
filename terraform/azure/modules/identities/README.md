@@ -29,6 +29,12 @@ and every data-plane role assignment.
 | `release-importer` (GitHub) | `fleet_repository`: `.github/workflows/adopt-release.yml@refs/heads/main` | AcrPush and `axle-<prefix>-registry-network` on the registry (the adopt-release workflow adds its runner's address to the registry firewall for the run, imports a release and opens the pins PR) |
 | `content-publisher` (GitHub) | `content_publisher_repositories` | Blob Data Contributor on each tenant's `dashboards` and `docs` containers and the hub `dashboards` and `docs` containers (content repos publish brand kits, dashboards, documents, the wiki and the website source; plan unit A3) |
 
+If a plan proposes creating `azurerm_role_assignment.control_api_docs["<slug>"]` and Azure already
+has that Storage Blob Data Reader assignment for the same principal, container scope and role,
+import the existing assignment into the operator workspace. Do not apply a create. The import id
+is the container resource id plus `/providers/Microsoft.Authorization/roleAssignments/<assignment-id>`.
+See `envs/_template/README.md` "Adopting an existing hub".
+
 The kubelet identity gets AcrPull. Vault grants are vault-scoped: Azure RBAC on individual secrets needs
 the secrets to exist, so prefix-level scoping (GCP IAM conditions) is approximated by one vault per tenant.
 
