@@ -9,8 +9,8 @@
 # a FROM; the same pinned OpenClaw and MemPalace versions as
 # services/gateway-image/build.yaml are installed here instead, and those pins
 # move together (bumps are reviewed like OpenClaw bumps).
-ARG NODE_IMAGE=node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
-ARG PY_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+ARG PY_IMAGE=python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 ARG OPENCLAW_VERSION=2026.9.5
 ARG MEMPALACE_VERSION=3.11.0
 # Same tag the repo's own CI secrets job runs (docs: .github/workflows/ci.yml).

@@ -9,7 +9,7 @@
 # openclaw@2026.9.5 declares engines.node ">=24.16.0 <25 || >=26.1.0", so 22
 # would be refused by npm (EBADENGINE) and is unsupported upstream. The base
 # is therefore Node 24 LTS; NODE_IMAGE is an ARG so the choice is explicit.
-ARG NODE_IMAGE=node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 ARG OPENCLAW_VERSION=2026.10.35
 # MemPalace (deep memory MCP server, PRD 10.5 memory planes). 3.10.0 carried
 # upstream the two fixes the legacy hub kept as hand patches (hnsw sync

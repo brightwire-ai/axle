@@ -7,7 +7,7 @@ image: control-api
 context: .
 dockerfile: services/control-api/Dockerfile
 buildArgs:
-  NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  NODE_IMAGE: node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 # The suite reads services/mcp/planka/tools.yaml and docs/templates/site from the
 # repo root (hub_planka.test.js, fleet.test.js). The test mount is the repo, not
 # the image context.
@@ -37,7 +37,7 @@ extraPaths:
   - deploy/templates/spoke-deployment.yaml
   - services/mcp/planka/templates/**
 test:
-  image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  image: node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
   dir: .
   # python3 is required by haa-access.test.js (generated Cloud Shell grant scripts and fake gcloud/az stubs).
   run: apt-get update && apt-get install -y --no-install-recommends git python3 && rm -rf /var/lib/apt/lists/* && cd services/control-api && npm ci --ignore-scripts --no-audit --no-fund && npm test

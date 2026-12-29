@@ -2,7 +2,7 @@
 # (no runtime downloads: pods have no outbound HTTPS), non-root, read-only root compatible (the
 # converter writes only to /tmp). Built by cloudbuild.yaml; the test stage runs the API tests and
 # the golden conversions offline against the baked models and must pass for the image to exist.
-ARG PYTHON_IMAGE=python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9
+ARG PYTHON_IMAGE=python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 FROM ${PYTHON_IMAGE} AS base
 ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \

@@ -3,7 +3,7 @@
 # production node_modules on a slim Node runtime. Non-root, works with
 # readOnlyRootFilesystem (nothing is written at runtime; attachments are held
 # in memory and uploaded to GCS).
-ARG NODE_IMAGE=node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /app

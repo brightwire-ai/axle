@@ -11,7 +11,7 @@ substitutions:
   _REPOSITORY: axle-images
   _IMAGE: runner
   _CONTEXT: services/runner
-  _NODE_IMAGE: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+  _NODE_IMAGE: node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
   # gh CLI release pinned in the Dockerfile; sha256 of gh_${_GH_VERSION}_linux_amd64.tar.gz
   # from https://github.com/cli/cli/releases/download/v${_GH_VERSION}/gh_${_GH_VERSION}_checksums.txt
   _GH_VERSION: "2.76.2"
@@ -36,7 +36,7 @@ steps:
   # test/llm.test.mjs drives a real git checkout (C62: coder writes outside OWNS are reverted), and the
   # slim node image ships no git, so the step installs it first.
   - id: test
-    name: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+    name: node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
     dir: ${_CONTEXT}
     entrypoint: bash
     args: ['-ec', 'apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null && npm test && npm run lint']

@@ -71,7 +71,7 @@ pypdf==5.1.0
 Generate `requirements.lock` with hashes, using the same CPython 3.12 pin the derivative will copy (`services/memory-archive/build.yaml`):
 
 ```bash
-PY_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+PY_IMAGE=python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 
 docker run --rm -v "$PWD":/work -w /work "${PY_IMAGE}" \
   bash -lc 'pip install --disable-pip-version-check --no-cache-dir pip-tools==7.4.1 \
@@ -91,7 +91,7 @@ The derivative is a two-stage Dockerfile next to that lockfile. Stage 1 is the d
 # Per-repository derivative of the signed axle runner-python image.
 # Build from the application repository that owns requirements.lock.
 
-ARG PY_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+ARG PY_IMAGE=python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 ARG RUNNER_PYTHON_IMAGE=ghcr.io/brightwire-ai/axle/runner-python@sha256:<runner-python-digest>
 
 FROM ${PY_IMAGE} AS cpython

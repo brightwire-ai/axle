@@ -6,7 +6,7 @@
 # Build context: services/runner (paths below are relative to it).
 # F5: the base is the digest below, the node 24 bookworm-slim index as of 2026-12-02.
 # A tag does not admit the image. Keep build.yaml and cloudbuild.yaml on this digest.
-ARG NODE_IMAGE=node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 # ---- tools: fetch and verify the pinned gh and biome releases (the only build-time
 #      downloads besides apt and the npm CLIs below). The runtime stage never has curl.

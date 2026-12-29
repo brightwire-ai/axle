@@ -10,13 +10,13 @@ image: runner
 context: services/runner
 timeoutMinutes: 45
 buildArgs:
-  NODE_IMAGE: "node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f"
+  NODE_IMAGE: "node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202"
   GH_VERSION: "2.76.2"
   GH_SHA256: "62544b0f3759bbf1155c0ac3d75838b5fe23d66dfb75cf8368f84fff8f82b93e"
   CODER_NPM_PACKAGE: ""
   OPENCLAW_NPM_PACKAGE: "openclaw@2026.9.5"
 test:
-  image: "node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f"
+  image: "node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202"
   dir: services/runner
   # test/llm.test.mjs and test/lib.test.mjs drive a real git checkout. The slim image ships no git.
   run: apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null && npm test && npm run lint

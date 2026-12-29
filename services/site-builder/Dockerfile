@@ -1,7 +1,7 @@
 # site-builder: Astro kit (platform package) + build.js. Renders a tenant's published site/ overlay
 # into a static site and writes it to the tenant bucket (Workload Identity). Non-root, read-only root
 # compatible: the build runs in /work (emptyDir); the kit under /app is immutable. Node 24, digest-pinned.
-ARG NODE_IMAGE=node:24-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 FROM ${NODE_IMAGE} AS deps
 WORKDIR /app/kit
