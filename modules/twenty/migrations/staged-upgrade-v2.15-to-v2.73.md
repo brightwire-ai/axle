@@ -72,17 +72,20 @@ downgrade check and before `yarn command:prod upgrade`:
   workspace row to raise the highest inferred version. To handle that without
   weakening version checks, `migrations/migrate.sh` records each completed
   upgrade in the Twenty database itself, in table
-  `axle_migrate.completed_stage (version text primary key, completed_at
-  timestamptz not null default now())`:
-  - **Write:** only after the post-upgrade `upgrade:status` Summary passes its
-    `Up to date` assertion, the hook idempotently creates the `axle_migrate`
-    schema and `completed_stage` table and inserts the validated `X.Y.Z` image
-    version (`ON CONFLICT (version) DO NOTHING`) using `psql -v
-    ON_ERROR_STOP=1` so any write failure fails the hook.
+  `axle_migrate.completed_stage (version text primary key CHECK (version ~
+  '^[0-9]+[.][0-9]+[.][0-9]+$'), completed_at timestamptz not null default
+  now())`:
+  - **Write:** only after the post-upgrade `upgrade:status` output passes both
+    inferred-version validation and its `Summary` `Up to date` assertion, the
+    hook idempotently creates the `axle_migrate` schema and `completed_stage`
+    table and inserts the validated plain `X.Y.Z` image version (`ON CONFLICT
+    (version) DO NOTHING`) using `psql -v ON_ERROR_STOP=1` so any write failure
+    fails the hook.
   - **Read:** only when the `2.24.0` boundary would otherwise be refused
     (`db_max < 2.24.0 < image`). The hook checks existence first with
     `to_regclass('axle_migrate.completed_stage')` so a missing table means no
-    marker, while any `psql` error fails the hook.
+    marker, then verifies every row in the table has a plain `X.Y.Z` version;
+    any non-`X.Y.Z` marker row or `psql` error fails closed.
   - **Rule:** the `2.24.0` boundary counts as reached only if `db_max >=
     2.24.0` or a marker row for exact version `2.24.0` exists (logged when
     used). All other boundaries (`2.35.0`, `2.45.0`, `2.55.0`, `2.69.0`) keep
@@ -103,6 +106,13 @@ downgrade check and before `yarn command:prod upgrade`:
   Summary is already `Up to date` are exempt from the staged-upgrade guard;
   each documented single hop and upgrades beyond `v2.73.0` that cross no
   boundary pass it cleanly.
+- **Strict `X.Y.Z` release versions only:** `migrations/migrate.sh` accepts
+  only plain `X.Y.Z` release versions for the image (`APP_VERSION`, optional
+  leading `v`, checked before any database work), pre-upgrade and post-upgrade
+  `Inferred version:` values (optional leading `v`, with literal `unknown`
+  ignored), and `axle_migrate.completed_stage` marker rows (enforced on write
+  with a `CHECK` constraint and on read across every row in the table). Any
+  prerelease, build-suffixed, or other non-`X.Y.Z` version fails closed.
 - **No bypass:** There is no bypass for the staged-upgrade guard (no chart
   value, environment variable, or CLI flag; `migrations/migrate.sh` rejects any
   argument with a non-zero exit). The only way past a stage boundary is to run

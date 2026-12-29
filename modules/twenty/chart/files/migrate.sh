@@ -51,8 +51,56 @@ run_upgrade_status() {
     exit 1
   fi
 }
-# newer A B: true when the numeric X.Y.Z part of version A is greater than B.
-newer() { awk -v a="$1" -v b="$2" 'BEGIN { sub(/[-+].*$/, "", a); sub(/[-+].*$/, "", b); split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'; }
+# newer A B: true when plain X.Y.Z version A is greater than B.
+newer() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'; }
+# parse_inferred_versions <phase> <report>: validates every "Inferred version:"
+# value in <report> and sets inferred_max to the highest plain X.Y.Z version
+# (empty when none are present or all are "unknown"). Only plain X.Y.Z (with
+# optional leading v) or literal "unknown" are accepted; anything else fails closed.
+parse_inferred_versions() {
+  piv_phase=$1
+  piv_report=$2
+  inferred_max=""
+  piv_bad=$(printf '%s\n' "$piv_report" | awk '
+    /^[ \t]*Inferred version:/ {
+      val = $0
+      sub(/^[ \t]*Inferred version:[ \t]*/, "", val)
+      sub(/[ \t\r]+$/, "", val)
+      if (val == "unknown") next
+      norm = val
+      sub(/^v/, "", norm)
+      if (norm !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) {
+        print "BAD:" val
+        exit 0
+      }
+    }
+  ')
+  case "$piv_bad" in
+    "") ;;
+    BAD:*)
+      piv_val=${piv_bad#BAD:}
+      printf '%s\n' "$piv_report" | tail -n 30
+      log "ERROR: $piv_phase upgrade:status reported unsupported Inferred version '$piv_val' (only plain X.Y.Z release versions are supported)"
+      exit 1
+      ;;
+    *)
+      log "ERROR: unexpected output validating $piv_phase Inferred version values: '$piv_bad'"
+      exit 1
+      ;;
+  esac
+  for piv_v in $(printf '%s\n' "$piv_report" | awk '
+    /^[ \t]*Inferred version:/ {
+      val = $0
+      sub(/^[ \t]*Inferred version:[ \t]*/, "", val)
+      sub(/[ \t\r]+$/, "", val)
+      if (val == "unknown") next
+      sub(/^v/, "", val)
+      print val
+    }
+  '); do
+    if [ -z "$inferred_max" ] || newer "$piv_v" "$inferred_max"; then inferred_max=$piv_v; fi
+  done
+}
 # summary <report>: the indented Summary block of an upgrade:status report (empty when the format is
 # unknown); bounded because Nest logs shutdown noise after it ("Connection terminated" from a cron).
 summary() { printf '%s\n' "$1" | awk '/^Summary/ { f = 1; print; next } f { if ($0 ~ /^  /) print; else exit }'; }
@@ -62,8 +110,8 @@ up_to_date() {
   ! printf '%s\n' "$1" | grep -qE '[1-9][0-9]* (behind|failed)'
 }
 # check_completed_stage <X.Y.Z>: sets marker_present=t if axle_migrate.completed_stage exists
-# and has a row for that exact version, else f. Missing table means no marker; any psql error
-# fails closed.
+# and has a row for that exact version, else f. Missing table means no marker; any non-X.Y.Z
+# row in the table or any psql error fails closed.
 check_completed_stage() {
   stage_ver=$1
   marker_present=f
@@ -76,6 +124,21 @@ check_completed_stage() {
     t) ;;
     f) return 0 ;;
     *) log "ERROR: unexpected psql output checking axle_migrate.completed_stage: '$marker_table'"; exit 1 ;;
+  esac
+  bad_marker=$(psql -v ON_ERROR_STOP=1 -tAc "SELECT 'bad:' || COALESCE(version, '<null>') FROM axle_migrate.completed_stage WHERE version IS NULL OR version !~ '^[0-9]+[.][0-9]+[.][0-9]+\$' ORDER BY version NULLS FIRST LIMIT 1" "$PG_DATABASE_URL") || {
+    log "ERROR: failed to validate axle_migrate.completed_stage"
+    exit 1
+  }
+  case "$bad_marker" in
+    "") ;;
+    bad:*)
+      log "ERROR: invalid marker version '${bad_marker#bad:}' in axle_migrate.completed_stage (only plain X.Y.Z release versions are supported)"
+      exit 1
+      ;;
+    *)
+      log "ERROR: unexpected psql output validating axle_migrate.completed_stage: '$bad_marker'"
+      exit 1
+      ;;
   esac
   marker_found=$(psql -v ON_ERROR_STOP=1 -tAc "SELECT EXISTS (SELECT 1 FROM axle_migrate.completed_stage WHERE version = '$stage_ver')" "$PG_DATABASE_URL") || {
     log "ERROR: failed to read axle_migrate.completed_stage for v$stage_ver"
@@ -93,7 +156,7 @@ record_completed_stage() {
   psql -v ON_ERROR_STOP=1 -q "$PG_DATABASE_URL" <<SQL || { log "ERROR: failed to record completion marker for v$stage_ver in axle_migrate.completed_stage"; exit 1; }
 CREATE SCHEMA IF NOT EXISTS axle_migrate;
 CREATE TABLE IF NOT EXISTS axle_migrate.completed_stage (
-  version text PRIMARY KEY,
+  version text PRIMARY KEY CHECK (version ~ '^[0-9]+[.][0-9]+[.][0-9]+\$'),
   completed_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO axle_migrate.completed_stage (version)
@@ -124,10 +187,8 @@ done
 
 run_upgrade_status "pre-upgrade"
 before=$status_out
-db_max=""
-for v in $(printf '%s\n' "$before" | awk '/^[ \t]*Inferred version:/ { v = $3; sub(/^v/, "", v); if (v ~ /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z._-]+)?(\+[0-9A-Za-z._-]+)?$/) print v }'); do
-  if [ -z "$db_max" ] || newer "$v" "$db_max"; then db_max=$v; fi
-done
+parse_inferred_versions "pre-upgrade" "$before"
+db_max=$inferred_max
 [ -n "$db_max" ] || { printf '%s\n' "$before" | tail -30; log "ERROR: no 'Inferred version' in the upgrade:status output (format changed with this image?)"; exit 1; }
 log "image $APP_VERSION; database last migrated by Twenty $db_max"
 if newer "$db_max" "$image"; then
@@ -169,6 +230,7 @@ yarn command:prod cache:flush
 
 run_upgrade_status "post-upgrade"
 after=$status_out
+parse_inferred_versions "post-upgrade" "$after"
 s=$(summary "$after")
 [ -n "$s" ] || { printf '%s\n' "$after" | tail -30; log "ERROR: no Summary in the upgrade:status output"; exit 1; }
 printf '%s\n' "$s" | sed 's/^/[module-migrate] upgrade:status: /'

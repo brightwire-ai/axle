@@ -406,5 +406,35 @@ assert_eq "$rc" 0 "v2.35.0 must succeed after restoring post-2.24.0 backup (outp
 assert_eq "$(state_version twenty_copy)" "2.35.0" "v2.35.0 after post-2.24.0 restore must reach 2.35.0"
 assert_eq "$(all_markers twenty_copy)" "2.24.0,2.35.0" "v2.35.0 after post-2.24.0 restore must record 2.35.0"
 
+# 10. Marker table CHECK constraint and read-side validation reject non-X.Y.Z rows.
+for bad_marker in "2.24.0-rc.1" "2.24.0+build.1" "v2.24.0"; do
+  rc=0
+  psql_app twenty_copy -q -c "INSERT INTO axle_migrate.completed_stage (version) VALUES ('${bad_marker}');" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "CHECK constraint on axle_migrate.completed_stage must reject '${bad_marker}'"
+done
+
+# Even on a pre-existing table without the CHECK constraint, read-side validation fails closed.
+create_app_db twenty_bad_marker
+psql_app twenty_bad_marker -q <<'SQL'
+CREATE SCHEMA core;
+CREATE TABLE core.fake_twenty_state (
+  id integer PRIMARY KEY CHECK (id = 1),
+  version text NOT NULL
+);
+INSERT INTO core.fake_twenty_state (id, version) VALUES (1, '2.23.0');
+CREATE SCHEMA axle_migrate;
+CREATE TABLE axle_migrate.completed_stage (
+  version text PRIMARY KEY,
+  completed_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO axle_migrate.completed_stage (version) VALUES ('2.24.0'), ('2.24.0-rc.1');
+SQL
+
+rc=0; run_migrate twenty_bad_marker "v2.35.0" || rc=$?
+assert_eq "$rc" 1 "prerelease marker row in unconstrained table must fail closed"
+assert_grep 'ERROR:' "$tmp/out.txt" "prerelease marker row failure must log ERROR"
+assert_grep '2\.24\.0-rc\.1' "$tmp/out.txt" "prerelease marker row failure must name offending version"
+assert_eq "$(state_version twenty_bad_marker)" "2.23.0" "refused run must leave state unchanged"
+
 echo "postgres e2e ok ($(psql --version), role ${app_user})"
 pass

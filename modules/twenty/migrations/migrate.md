@@ -29,8 +29,8 @@ under `set -e`, plus
    only when `db_max >= 2.24.0` or a completion marker row for exact version
    `2.24.0` exists in `axle_migrate.completed_stage` (queried only when
    `2.24.0` would otherwise be refused, checking existence with `to_regclass`
-   first so a missing table means no marker while any `psql` error fails
-   closed; using the marker is logged). All other boundaries compare `db_max`
+   first so a missing table means no marker while any non-`X.Y.Z` marker row
+   or `psql` error fails closed; using the marker is logged). All other boundaries compare `db_max`
    only. Trade-off: a lagging workspace does not hold the guard back, and the
    guard does not replace the per-stage "Up to date" gate (the post-upgrade
    assertion still requires the instance and every workspace to be up to date).
@@ -43,10 +43,11 @@ under `set -e`, plus
 3. an **assertion and completion marker** afterwards: the instance and every
    workspace must report "Up to date" (`upgrade:status` Summary). Only after
    that assertion succeeds does the hook idempotently create
-   `axle_migrate.completed_stage (version text primary key, completed_at
-   timestamptz not null default now())` and record the validated `X.Y.Z` image
-   version (`ON CONFLICT (version) DO NOTHING`) with `psql -v ON_ERROR_STOP=1`
-   so a write failure fails the hook. Storing the marker in a dedicated schema
+   `axle_migrate.completed_stage (version text primary key CHECK (version ~
+   '^[0-9]+[.][0-9]+[.][0-9]+$'), completed_at timestamptz not null default
+   now())` and record the validated `X.Y.Z` image version (`ON CONFLICT
+   (version) DO NOTHING`) with `psql -v ON_ERROR_STOP=1` so a write failure
+   fails the hook. Storing the marker in a dedicated schema
    inside the Twenty database needs no Kubernetes RBAC (the hook sets
    `automountServiceAccountToken: false` and has no ServiceAccount token), uses
    the same database role that already creates Twenty's schemas, is included in
@@ -59,6 +60,22 @@ under `set -e`, plus
 If either pre-upgrade or post-upgrade `yarn command:prod upgrade:status` exits
 non-zero, the hook prints the tail of its output with the exit code and fails
 before running `upgrade` or recording a completion marker.
+
+Only plain `X.Y.Z` release versions are accepted everywhere; prerelease,
+build-suffixed, or any other non-`X.Y.Z` versions fail closed:
+
+- **Image (`APP_VERSION`):** must be plain `X.Y.Z` (optional leading `v`),
+  validated before any database work.
+- **Inferred versions (`upgrade:status`):** every `Inferred version:` value in
+  both pre-upgrade and post-upgrade output must be plain `X.Y.Z` (optional
+  leading `v`) or the literal `unknown` (ignored as before). Any other value
+  exits `1` naming the offending value before downgrade checks, stage checks,
+  or marker writes; a prerelease value is never silently dropped alongside a
+  valid version.
+- **Completion markers (`axle_migrate.completed_stage`):** validated as plain
+  `X.Y.Z` on write (and enforced by a table `CHECK` constraint) and on read
+  (if the table contains any row whose `version` is not plain `X.Y.Z`, reading
+  markers fails closed).
 
 `yarn database:migrate:prod` (`run-instance-commands`) is not called on an
 existing database: `upgrade` runs the same instance commands inside its

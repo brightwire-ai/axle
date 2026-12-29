@@ -68,6 +68,23 @@ case "$sql" in
       printf 'f\n'
     fi
     ;;
+  *"FROM axle_migrate.completed_stage WHERE version IS NULL OR version !~ '^[0-9]+[.][0-9]+[.][0-9]+$'"*)
+    printf 'validate_markers\n' >> "$STUB_PSQL_LOG"
+    if [ "${STUB_FAIL_MARKER_VALIDATE:-0}" = "1" ]; then
+      printf 'psql: simulated marker validation error\n' >&2
+      exit 2
+    fi
+    if [ ! -f "$STUB_MARKER_DB" ]; then
+      printf 'ERROR: relation "axle_migrate.completed_stage" does not exist\n' >&2
+      exit 1
+    fi
+    while IFS= read -r line; do
+      if ! printf '%s\n' "$line" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+        printf 'bad:%s\n' "$line"
+        exit 0
+      fi
+    done < "$STUB_MARKER_DB"
+    ;;
   *"FROM axle_migrate.completed_stage WHERE version = '"*)
     ver=$(printf '%s\n' "$sql" | sed -n "s/.*WHERE version = '\([^']*\)'.*/\1/p")
     printf 'read_marker:%s\n' "$ver" >> "$STUB_PSQL_LOG"
@@ -137,9 +154,19 @@ case "$*" in
       fi
       printf '\n\033[1mAPP_VERSION: %s\033[0m\n\n' "$ver"
       printf '\033[1mInstance\033[0m\n'
-      printf '  Inferred version: %s\n' "$ver"
+      printf '  Inferred version: %s\n' "${STUB_AFTER_INFERRED_VER:-$ver}"
       if [ "${STUB_AFTER_STATE:-up_to_date}" = "behind" ]; then
         printf '  Status:           \033[33mBehind\033[0m\n\n'
+      else
+        printf '  Status:           \033[32mUp to date\033[0m\n\n'
+      fi
+      if [ -n "${STUB_AFTER_WS_INFERRED_VER:-}" ]; then
+        printf '\033[1mWorkspace\033[0m\n'
+        printf '  workspace-1\n'
+        printf '    Inferred version: %s\n' "$STUB_AFTER_WS_INFERRED_VER"
+        printf '    Status:           \033[32mUp to date\033[0m\n\n'
+      fi
+      if [ "${STUB_AFTER_STATE:-up_to_date}" = "behind" ]; then
         printf '\033[1mSummary\033[0m\n'
         printf '  Instance: \033[33mBehind\033[0m\n'
         if [ "${STUB_NO_WORKSPACES:-0}" = "1" ]; then
@@ -148,7 +175,6 @@ case "$*" in
           printf '  Workspaces: \033[32m0 up to date\033[0m, \033[33m1 behind\033[0m, \033[31m0 failed\033[0m (1 total)\n'
         fi
       else
-        printf '  Status:           \033[32mUp to date\033[0m\n\n'
         printf '\033[1mSummary\033[0m\n'
         printf '  Instance: \033[32mUp to date\033[0m\n'
         if [ "${STUB_NO_WORKSPACES:-0}" = "1" ]; then
@@ -303,7 +329,7 @@ assert_marker_not_written() {
 }
 
 assert_marker_not_read() {
-  ! grep -qE '^(to_regclass|read_marker:)' "$tmp/psql.log" || fail "$1: marker table must not be queried (psql log: $(cat "$tmp/psql.log"))"
+  ! grep -qE '^(to_regclass|validate_markers|read_marker:)' "$tmp/psql.log" || fail "$1: marker table must not be queried (psql log: $(cat "$tmp/psql.log"))"
 }
 
 # 1. Direct jump 2.15.0 -> 2.73.0 is refused without calling upgrade or writing a marker.
@@ -637,14 +663,16 @@ assert_eq "$rc" 1 "CLI arg on up-to-date DB must still exit 1"
 assert_upgrade_not_called "CLI arg on up-to-date DB"
 [ ! -s "$tmp/psql.log" ] || fail "CLI arg on up-to-date DB must exit before calling psql"
 
-# Invalid APP_VERSION fails closed before any SQL interpolation or upgrade.
-for bad_ver in "latest" "2.24" "2.24.0'; DROP SCHEMA core;--" "2.24.0-rc.1"; do
+# Invalid APP_VERSION (including prerelease and build-suffixed versions) fails closed before any database work.
+for bad_ver in "latest" "2.24" "2.24.0'; DROP SCHEMA core;--" "2.24.0-rc.1" "v2.35.0-rc.1" "2.35.0+build.1"; do
   reset_markers
   write_status "$tmp/before.txt" "2.24.0" "2.15.0" "behind" "2.15.0"
   rc=0; run_migrate "t" "$bad_ver" "0" || rc=$?
   assert_eq "$rc" 1 "invalid APP_VERSION '$bad_ver' must fail closed"
   assert_upgrade_not_called "invalid APP_VERSION '$bad_ver'"
   [ ! -s "$tmp/psql.log" ] || fail "invalid APP_VERSION '$bad_ver' must exit before calling psql"
+  [ ! -s "$tmp/yarn.log" ] || fail "invalid APP_VERSION '$bad_ver' must exit before calling yarn"
+  assert_grep 'ERROR:' "$tmp/out.txt" "invalid APP_VERSION '$bad_ver' must log ERROR"
 done
 
 # 9. Downgrade is refused.
@@ -667,41 +695,114 @@ rc=0; run_migrate "t" "v2.73.0" "1" || rc=$?
 assert_eq "$rc" 1 "all-unknown inferred version must fail closed"
 assert_upgrade_not_called "all-unknown inferred version"
 
-# 9d. Pre-release inferred versions (e.g. 2.74.0-rc.1) compare on the numeric part so the downgrade guard stays enforced.
+# 9d. Prerelease and build-suffixed inferred versions are refused before downgrade and stage checks.
+# Database 2.24.0-rc.1 -> 2.35.0 must be refused (must not treat 2.24.0-rc.1 as 2.24.0).
+reset_markers
+write_status "$tmp/before.txt" "2.35.0" "2.24.0-rc.1" "behind" "2.24.0-rc.1"
+rc=0; run_migrate "t" "v2.35.0" "0" || rc=$?
+assert_eq "$rc" 1 "prerelease DB 2.24.0-rc.1 -> 2.35.0 must exit 1"
+assert_upgrade_not_called "prerelease DB 2.24.0-rc.1 -> 2.35.0"
+assert_marker_not_written "prerelease DB 2.24.0-rc.1 -> 2.35.0"
+assert_grep 'ERROR:' "$tmp/out.txt" "2.24.0-rc.1 -> 2.35.0 must log ERROR"
+assert_grep '2\.24\.0-rc\.1' "$tmp/out.txt" "2.24.0-rc.1 -> 2.35.0 error must name offending value"
+
+# Build-suffixed inferred version is also refused.
+reset_markers
+write_status "$tmp/before.txt" "2.35.0" "2.24.0+build.1" "behind" "2.24.0+build.1"
+rc=0; run_migrate "t" "v2.35.0" "0" || rc=$?
+assert_eq "$rc" 1 "build-suffixed DB 2.24.0+build.1 -> 2.35.0 must exit 1"
+assert_upgrade_not_called "build-suffixed DB 2.24.0+build.1 -> 2.35.0"
+assert_marker_not_written "build-suffixed DB 2.24.0+build.1 -> 2.35.0"
+assert_grep 'ERROR:' "$tmp/out.txt" "2.24.0+build.1 error must log ERROR"
+assert_grep '2\.24\.0\+build\.1' "$tmp/out.txt" "2.24.0+build.1 error must name offending value"
+
+# 9e. Prerelease 2.24.0-rc.1 alongside a valid 2.24.0 must be refused (never silently dropped).
+reset_markers
+write_status "$tmp/before.txt" "2.35.0" "2.24.0" "behind" "2.24.0-rc.1"
+rc=0; run_migrate "t" "v2.35.0" "0" || rc=$?
+assert_eq "$rc" 1 "valid 2.24.0 + prerelease 2.24.0-rc.1 -> 2.35.0 must exit 1"
+assert_upgrade_not_called "valid 2.24.0 + prerelease 2.24.0-rc.1 -> 2.35.0"
+assert_marker_not_written "valid 2.24.0 + prerelease 2.24.0-rc.1 -> 2.35.0"
+assert_grep 'ERROR:' "$tmp/out.txt" "valid 2.24.0 + 2.24.0-rc.1 must log ERROR"
+assert_grep '2\.24\.0-rc\.1' "$tmp/out.txt" "valid 2.24.0 + 2.24.0-rc.1 error must name offending value"
+
+reset_markers
+write_status "$tmp/before.txt" "2.35.0" "2.24.0-rc.1" "behind" "2.24.0"
+rc=0; run_migrate "t" "v2.35.0" "0" || rc=$?
+assert_eq "$rc" 1 "prerelease 2.24.0-rc.1 + valid 2.24.0 -> 2.35.0 must exit 1"
+assert_upgrade_not_called "prerelease 2.24.0-rc.1 + valid 2.24.0 -> 2.35.0"
+assert_marker_not_written "prerelease 2.24.0-rc.1 + valid 2.24.0 -> 2.35.0"
+assert_grep 'ERROR:' "$tmp/out.txt" "2.24.0-rc.1 + valid 2.24.0 must log ERROR"
+assert_grep '2\.24\.0-rc\.1' "$tmp/out.txt" "2.24.0-rc.1 + valid 2.24.0 error must name offending value"
+
+# 9f. Downgrade case with prerelease (2.74.0-rc.1 -> 2.73.0) is refused before downgrade check.
+reset_markers
 write_status "$tmp/before.txt" "2.73.0" "2.74.0-rc.1" "behind" "2.74.0-rc.1"
 rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
-assert_eq "$rc" 1 "pre-release downgrade 2.74.0-rc.1 -> 2.73.0 must exit 1"
-assert_upgrade_not_called "pre-release downgrade 2.74.0-rc.1 -> 2.73.0"
-assert_grep 'cannot downgrade' "$tmp/out.txt" "pre-release downgrade must trigger downgrade guard, not parse failure"
+assert_eq "$rc" 1 "prerelease downgrade 2.74.0-rc.1 -> 2.73.0 must exit 1"
+assert_upgrade_not_called "prerelease downgrade 2.74.0-rc.1 -> 2.73.0"
+assert_marker_not_written "prerelease downgrade 2.74.0-rc.1 -> 2.73.0"
+assert_grep 'ERROR:' "$tmp/out.txt" "2.74.0-rc.1 -> 2.73.0 must log ERROR"
+assert_grep '2\.74\.0-rc\.1' "$tmp/out.txt" "2.74.0-rc.1 -> 2.73.0 error must name offending value"
+assert_not_grep 'cannot downgrade' "$tmp/out.txt" "2.74.0-rc.1 -> 2.73.0 must fail version validation before downgrade check"
 
-# 9e. Pre-release Workspace version alongside Instance "unknown" or an older Instance version still triggers the downgrade guard.
 write_status "$tmp/before.txt" "2.73.0" "unknown" "behind" "2.74.0-rc.1"
 rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
-assert_eq "$rc" 1 "downgrade with Instance unknown + Workspace 2.74.0-rc.1 must exit 1"
-assert_upgrade_not_called "downgrade unknown + 2.74.0-rc.1"
-assert_grep 'cannot downgrade' "$tmp/out.txt" "unknown + 2.74.0-rc.1 must trigger downgrade guard"
+assert_eq "$rc" 1 "Instance unknown + Workspace 2.74.0-rc.1 -> 2.73.0 must exit 1"
+assert_upgrade_not_called "Instance unknown + Workspace 2.74.0-rc.1 -> 2.73.0"
+assert_grep '2\.74\.0-rc\.1' "$tmp/out.txt" "unknown + 2.74.0-rc.1 error must name offending value"
 
-write_status "$tmp/before.txt" "2.73.0" "2.73.0" "behind" "2.74.0-rc.1"
-rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
-assert_eq "$rc" 1 "downgrade with Instance 2.73.0 + Workspace 2.74.0-rc.1 must exit 1"
-assert_upgrade_not_called "downgrade 2.73.0 + 2.74.0-rc.1"
-assert_grep 'cannot downgrade' "$tmp/out.txt" "2.73.0 + 2.74.0-rc.1 must trigger downgrade guard"
-
-# 9f. Pre-release inferred version matching the image's numeric version is not a downgrade.
+# Leading 'v' on a plain X.Y.Z inferred version is accepted.
 reset_markers
-write_status "$tmp/before.txt" "2.74.0" "2.74.0-rc.1" "behind" "2.74.0-rc.1"
-rc=0; run_migrate "t" "v2.74.0" "0" || rc=$?
-assert_eq "$rc" 0 "pre-release 2.74.0-rc.1 -> 2.74.0 must succeed"
-assert_upgrade_called "pre-release 2.74.0-rc.1 -> 2.74.0"
-assert_marker_recorded "2.74.0" "pre-release 2.74.0-rc.1 -> 2.74.0"
+write_status "$tmp/before.txt" "2.35.0" "v2.24.0" "behind" "v2.24.0"
+rc=0; run_migrate "t" "v2.35.0" "0" || rc=$?
+assert_eq "$rc" 0 "plain X.Y.Z with optional leading v (v2.24.0 -> 2.35.0) must succeed"
+assert_upgrade_called "v2.24.0 -> 2.35.0"
+assert_marker_recorded "2.35.0" "v2.24.0 -> 2.35.0"
 
-# 9g. Pre-release inferred version crossing a stage boundary is still refused by the staged-upgrade guard.
+# 9g. Prerelease in post-upgrade upgrade:status output fails closed and writes no marker.
 reset_markers
-write_status "$tmp/before.txt" "2.73.0" "2.15.0-rc.1" "behind" "2.15.0-rc.1"
-rc=0; run_migrate "t" "v2.73.0" "0" || rc=$?
-assert_eq "$rc" 1 "pre-release stage skip 2.15.0-rc.1 -> 2.73.0 must exit 1"
-assert_upgrade_not_called "pre-release stage skip 2.15.0-rc.1 -> 2.73.0"
-assert_grep 'v2\.24\.0' "$tmp/out.txt" "pre-release stage skip error names next stage v2.24.0"
+write_status "$tmp/before.txt" "2.24.0" "2.15.0" "behind" "2.15.0"
+rc=0; STUB_AFTER_INFERRED_VER="2.24.0-rc.1" run_migrate "t" "v2.24.0" "0" || rc=$?
+assert_eq "$rc" 1 "prerelease in post-upgrade Instance inferred version must exit 1"
+assert_upgrade_called "prerelease in post-upgrade Instance inferred version"
+assert_marker_not_written "prerelease in post-upgrade Instance inferred version must not write marker"
+assert_grep 'ERROR:' "$tmp/out.txt" "post-upgrade prerelease must log ERROR"
+assert_grep '2\.24\.0-rc\.1' "$tmp/out.txt" "post-upgrade prerelease error must name offending value"
+
+reset_markers
+write_status "$tmp/before.txt" "2.24.0" "2.15.0" "behind" "2.15.0"
+rc=0; STUB_AFTER_WS_INFERRED_VER="2.24.0-rc.1" run_migrate "t" "v2.24.0" "0" || rc=$?
+assert_eq "$rc" 1 "prerelease in post-upgrade Workspace inferred version must exit 1"
+assert_upgrade_called "prerelease in post-upgrade Workspace inferred version"
+assert_marker_not_written "prerelease in post-upgrade Workspace inferred version must not write marker"
+assert_grep '2\.24\.0-rc\.1' "$tmp/out.txt" "post-upgrade Workspace prerelease error must name offending value"
+
+# 9g2. A prerelease or non-X.Y.Z marker row in axle_migrate.completed_stage fails closed on read.
+seed_markers "2.24.0-rc.1"
+write_status "$tmp/before.txt" "2.35.0" "2.23.0" "behind"
+rc=0; run_migrate "t" "v2.35.0" "1" || rc=$?
+assert_eq "$rc" 1 "prerelease marker row 2.24.0-rc.1 must fail closed"
+assert_upgrade_not_called "prerelease marker row 2.24.0-rc.1"
+assert_marker_not_written "prerelease marker row 2.24.0-rc.1"
+assert_grep 'ERROR:' "$tmp/out.txt" "prerelease marker row must log ERROR"
+assert_grep '2\.24\.0-rc\.1' "$tmp/out.txt" "prerelease marker row error must name offending value"
+
+seed_markers "2.24.0" "2.24.0-rc.1"
+write_status "$tmp/before.txt" "2.35.0" "2.23.0" "behind"
+rc=0; run_migrate "t" "v2.35.0" "1" || rc=$?
+assert_eq "$rc" 1 "prerelease marker row alongside valid 2.24.0 must fail closed"
+assert_upgrade_not_called "prerelease marker row alongside valid 2.24.0"
+assert_marker_not_written "prerelease marker row alongside valid 2.24.0"
+assert_grep 'ERROR:' "$tmp/out.txt" "prerelease marker alongside 2.24.0 must log ERROR"
+assert_grep '2\.24\.0-rc\.1' "$tmp/out.txt" "prerelease marker alongside 2.24.0 error must name offending value"
+
+seed_markers "2.24.0"
+write_status "$tmp/before.txt" "2.35.0" "2.23.0" "behind"
+rc=0; STUB_FAIL_MARKER_VALIDATE=1 run_migrate "t" "v2.35.0" "1" || rc=$?
+assert_eq "$rc" 1 "marker validation psql error must fail closed"
+assert_upgrade_not_called "marker validation psql error"
+assert_marker_not_written "marker validation psql error"
 
 # 9h. strip() uses portable POSIX sed (no GNU \x1b escape) and strips ANSI escapes under sed --posix.
 ! grep -Fq '\x1b' "${MODULE_DIR}/migrations/migrate.sh" || fail "migrate.sh must not use GNU-only \\x1b in sed"
