@@ -135,7 +135,7 @@ Keeping **`axle-maint` (`main` Chief of Staff)** as the central planner and defa
 3. **External Read-Only Independent Auditor (`grok-bot`):**
    - Keep **Grok Bot** strictly in the external **Independent Auditor** lane (advisory `maintainer:` comments, policy-slip / stall / silent-CI / public-text watch) rather than competing for issue claims or holding blocking review authority.
 4. **Interactive Cross-System Debugging:**
-   - Use local or devbox Antigravity / Claude Code sessions wired via axle-mcp-stdio-bridge.py with scoped `observerTokens` for complex root-cause debugging before handing a crisp, redacted issue spec back to `axle-maint`.
+   - Use local or devbox Antigravity / Claude Code sessions wired via `axle-mcp-stdio-bridge.py` (not included in this repository) with scoped `observerTokens` for complex root-cause debugging before handing a crisp, redacted issue spec back to `axle-maint`.
 
 ---
 
@@ -187,7 +187,7 @@ Keeping **`axle-maint` (`main` Chief of Staff)** as the central planner and defa
    - Propose the **cost-only human gate** model (automated merges across Green, Yellow, and non-cost/non-policy Red once deterministic CI + resolved-family `axle/independent-review` + `merge_group` checks pass, paired with `RUNNER_SPEND_CEILING=true` and token metering fixes);
    - Propose the updated multi-subscription routing rules (replacing Gemini-mechanical/Cursor-harder once `#2323` is ready);
    - Define the **telemetry-only, revocable, default-off partner allowlist** and add negative tests proving telemetry consent cannot read repos, create handoffs, or trigger `testbed:verify`;
-   - Land and verify closure evidence for **`#2329`** (6-minute merge spacing + transitional override sunset path), **`#2288`** (behind-without-conflict rule), and **`#2354`** (updating `tools/hub-admin-vm/templates/AGENTS.md.template`, skills, and packs so issue/comment writes are no longer gated under "Ask first").
+   - Land and verify closure evidence for **`#2329`** (6-minute merge spacing + transitional override sunset path), **`#2288`** (behind-without-conflict rule), and **`#2354`** (updating `tools/hub-admin-vm/templates/AGENTS.md.template` [not included in this repository], skills, and packs so issue/comment writes are no longer gated under "Ask first").
 
 ### Phase 2 — Event-Driven Wakes & Multi-Subscription Harness Wiring
 1. Triage, accept, and implement **`#2323`** (`axle-maint` Antigravity bridge) with `tools/axle-assistant` (`failover.py`) and `agent_profile`:

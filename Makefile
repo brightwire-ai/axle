@@ -18,7 +18,7 @@ REGISTRY ?=
 FLEET_DIR ?=
 DRY_RUN ?= 0
 
-.PHONY: help push-dev test test-charts test-services test-python test-hub-admin-vm test-hub-admin-vm-guest test-oss lint lint-fix lint-tools \
+.PHONY: help push-dev test test-charts test-services test-python test-oss lint lint-fix lint-tools \
 	lint-layering lint-docs lint-yaml lint-shell lint-python lint-node lint-actions lint-terraform
 
 help:
@@ -48,18 +48,7 @@ test-python:
 test-oss:
 	@bash tools/oss/test_export.sh
 
-test-hub-admin-vm-guest:
-	bash tools/hub-admin-vm/tests/test_update_clis.sh
-
-test-hub-admin-vm:
-	node --test tools/hub-admin-vm/guest/render-claude-settings.test.mjs
-	@if [ "$$(uname -s)" = "Linux" ]; then \
-		bash tools/hub-admin-vm/tests/test_update_clis.sh; \
-	else \
-		echo "Skipping tools/hub-admin-vm/tests/test_update_clis.sh on $$(uname -s) (Linux/GNU guest test; run make test-hub-admin-vm-guest on Linux or with GNU coreutils)."; \
-	fi
-
-test: test-oss test-charts test-services test-python test-hub-admin-vm
+test: test-oss test-charts test-services test-python
 
 # One lint entry point. The CI lint job runs the same checks and fails when
 # they are not clean (see the lint job in .github/workflows/ci.yml). Tool

@@ -9,7 +9,7 @@ Run a repeatable Axle MCP commissioning check through the assistant's own MCP se
 
 Companion docs:
 
-- VM and workstation setup: hub-admin-vm and [hub-admin-kit-install](../../../runbooks/hub-admin-kit-install.md).
+- Workstation and poller setup: [hub-admin-kit-install](../../../runbooks/hub-admin-kit-install.md) and [tools/axle-assistant/README.md](../../../../tools/axle-assistant/README.md).
 - Full commissioning checklist: [hub-admin-assistant-commissioning](../../../runbooks/hub-admin-assistant-commissioning.md).
 - Hub health and gateway roster checks: [hub-diagnostics](../hub-diagnostics/SKILL.md).
 - Spoke verification after a change reaches a spoke: [spoke-acceptance](../spoke-acceptance/SKILL.md).
@@ -63,7 +63,7 @@ Before calling tools, confirm two inputs with the operator:
    - Hub Pulse
    - For a **wanted** feature, `FAIL (not configured)` or `FAIL (not listed)` is a commissioning **failure**.
    - For an **unwanted** feature, `FAIL (not configured)` or `FAIL (not listed)` is expected — note it as unwanted rather than widening configuration.
-2. **Client and credential source.** Confirm which MCP client session is executing this check (for example `codex`, `claude-code`, `cursor`, or `antigravity`). If running the companion CLI verifier `tools/hub-admin-vm/guest/bin/axle-mcp-verify.py`, pass `--client <client>` explicitly when more than one client is signed in, and pass `--want <feature,...>` (comma-separated or repeatable; supported: `chat`, `cloud-cost`, `docs`, `foundry`, `memory`, `planka`, `pulse`, `render`, `runners`, `seats`) to fail when a wanted feature's MCP tool is missing, skipped, or `FAIL (not configured)`. Never inspect or print the stored token value.
+2. **Client and credential source.** Confirm which MCP client session is executing this check (for example `codex`, `claude-code`, `cursor`, or `antigravity`) and record the client name in the report header. Never inspect or print the stored token value.
 
 Also record `<deployment>`, `<date>`, `<spoke-slug>`, `<fleet-repo>`, and the expected `<seat-ids>` for the report header.
 

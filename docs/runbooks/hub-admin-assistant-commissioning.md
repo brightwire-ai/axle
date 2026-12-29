@@ -10,7 +10,7 @@ It answers two questions:
 1. Does the assistant have every capability this deployment wants?
 2. Does it have the access those capabilities need, and no more?
 
-hub-admin-vm.md and [hub-admin-kit-install.md](hub-admin-kit-install.md) install the assistant.
+[hub-admin-kit-install.md](hub-admin-kit-install.md) and [tools/axle-assistant/README.md](../../tools/axle-assistant/README.md) install and configure the assistant.
 Their verification steps confirm that the Axle MCP read tools answer. That check is necessary, but it leaves gaps:
 
 - A fresh hub reports most optional features as `FAIL (not configured)`, and the read sweep accepts that unless checked
@@ -19,11 +19,10 @@ Their verification steps confirm that the Axle MCP read tools answer. That check
 - The MCP tool sweep does not inspect access outside the Axle MCP server: GitHub App permissions, the assistant's `gh`
   token, cluster and cloud CLI identities, or Argo CD.
 
-> **Companion tooling:** `axle-mcp-verify.py` accepts `--client` (`codex`, `claude-code`, `cursor`, `antigravity`) or
-> `AXLE_MCP_CLIENT`, and `--want <feature,...>` (comma-separated or repeatable) to fail when a wanted feature's MCP tool
-> is missing, skipped, or `FAIL (not configured)`. For an interactive check inside any signed-in harness session, load
+> **Interactive check:** Inside any signed-in harness session, load
 > [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) (or paste the
-> [appendix self-check prompt](#appendix-self-check-prompt)).
+> [appendix self-check prompt](#appendix-self-check-prompt)). For an automated read sweep from a shell with a hub-admin
+> token, see `tools/conformance/run.py --check axle-mcp-reads` in [azure-hub-install.md](azure-hub-install.md).
 
 ## How to run it
 
@@ -72,12 +71,12 @@ Stop if any check in this section fails.
 
 | # | Check | How | Pass |
 |---|---|---|---|
-| A1 | Machine / service health and runtime isolation | Workstation: `launchctl print` (macOS) or `systemctl --user status axle-assistant-<slug>.service` (Linux). VM: `~/hub-admin-assistant/bin/verify-runtime-isolation.sh` and `systemctl status axle-assistant.service` (when unattended poller is enabled) | Loaded and running; isolation check passes with zero `FAIL` lines |
+| A1 | Machine / service health and runtime isolation | Workstation: `launchctl print` (macOS) or `systemctl --user status axle-assistant-<slug>.service` (Linux). Dedicated VM: `systemctl status axle-assistant.service` (when unattended poller is enabled) and confirm the runtime user holds no cloud, cluster, or admin GitHub credentials | Loaded and running; runtime isolation verified |
 | A2 | Every harness you will use can run non-interactively | Run one minimal non-interactive prompt in each installed harness (`cursor-agent`, `codex`, `claude`, or `agy`). For unattended single-harness Antigravity configs, confirm both `"allowedToolsFlag": null` and `"autoHarnesses": false` are set (see note below) | Each harness responds with the expected admin identity/role and exits cleanly |
-| A3 | Axle MCP sign-in and identity | Call `operator_identity` | Role `hub-admin`, expected principal and binding (on service-client hubs, the responder service account is not required to match a human `identity.assistant_principal`; see hub-admin-vm.md §5a) |
+| A3 | Axle MCP sign-in and identity | Call `operator_identity` | Role `hub-admin`, expected principal and binding (on service-client hubs, the responder service account is not required to match a human `identity.assistant_principal`; see [hub-admin-kit-install.md](hub-admin-kit-install.md)) |
 | A4 | Sign-in survives token renewal | Wait through one token refresh cycle (or >5 minutes) and call `operator_identity` again. If Codex supplied the token, run `codex-mcp-token-info` | Second call succeeds; Codex token (if used) still carries `aud=mcp-axle` |
 | A5 | Admin sign-in enforces MFA (or approved SSO second factor) | Follow [hub-admin-mfa.md](hub-admin-mfa.md) in a private browser session | Sign-in prompts for the second factor |
-| A6 | Tool-approval / confirm-first policy is active | Review harness config per hub-admin-vm.md §4 (and brief confirms writes, deploys, merges, spend, deletes, and access changes) | Assistant asks before unapproved writes and does not auto-approve unrequested mutations |
+| A6 | Tool-approval / confirm-first policy is active | Review harness config per [hub-admin-kit-install.md](hub-admin-kit-install.md) and [tools/axle-assistant/README.md](../../tools/axle-assistant/README.md) (and brief confirms writes, deploys, merges, spend, deletes, and access changes) | Assistant asks before unapproved writes and does not auto-approve unrequested mutations |
 | A7 | Hub-admin skills are readable through Axle MCP | `docs_read` on repo `axle`, path `docs/skills/hub-admin/README.md` | Returns the file contents |
 
 **Single-harness Antigravity poller config traps:**
@@ -86,41 +85,30 @@ Stop if any check in this section fails.
   the hub reports that no responder was available.
 - `"autoHarnesses": false` is required for a single-harness config. Otherwise the poller reports `auth_missing`.
 - If a VM carries a local systemd drop-in or config override (for example, so web chat turns can use attended CLI
-  sign-ins), note it in the commissioning record and re-verify it after any kit re-render (`update-vm.sh`).
+  sign-ins), note it in the commissioning record and re-verify it after any kit re-render or poller update.
 
 ## B. Tool sweep (reads)
 
-Run the read sweep using `axle-mcp-verify.py` (see hub-admin-vm.md §5):
+Run the read sweep using either of these paths (automated PR review C9 is not an MCP tool check and is verified separately in section C):
 
-```bash
-~/hub-admin-assistant/bin/axle-mcp-verify.py \
-  --server <name> --slug <spoke-slug> \
-  --repo <fleet-repo-name> --content-repo <owner>/<content-repo> \
-  --client <codex|claude-code|cursor|antigravity> \
-  --want <feature,...> \
-  --out MCP-VERIFY.md
-```
-
-- Omit `--client` to auto-select the first usable stored token in default order (`codex`, `claude-code`, `cursor`,
-  `antigravity`), or set `AXLE_MCP_CLIENT`.
-- Supported `--want` feature names (comma-separated or repeatable; unknown or empty values exit with an error):
-  `chat`, `cloud-cost`, `docs`, `foundry`, `memory`, `planka`, `pulse`, `render`, `runners`, `seats`.
-  Write tools are checked as listed only and never called (`hub_conversation` for `seats`; `repos_issue_create` for
-  `docs`). `chat` passes when either `hub_chat_list_channels` or `mattermost_list_channels` passes. `render` checks
-  `html_render`, `diagram_render`, and `tenants_pulse_render` (so `--no-render` fails if `render` or `pulse` is wanted).
-  Automated PR review (C9) is not an MCP tool check and is verified separately in section C.
-- If no local credential file is usable for `axle-mcp-verify.py`, load
+- **Interactive sweep inside a signed-in harness session:** load
   [commissioning-check](../skills/hub-admin/commissioning-check/SKILL.md) or run the
-  [appendix self-check prompt](#appendix-self-check-prompt) inside the assistant's own MCP session. It works in any
-  harness.
+  [appendix self-check prompt](#appendix-self-check-prompt). It works in `codex`, `claude-code`, `cursor`, and
+  `antigravity`.
+- **Shell sweep with a hub-admin token:** run the conformance read check, which calls each advertised read tool and
+  skips write tools:
+
+  ```bash
+  AXLE_OPERATOR_TOKEN=<mcp-axle access token> python3 tools/conformance/run.py \
+    --provider <azure|gcp> --fleet <fleet-dir> --report <dir> --check axle-mcp-reads
+  ```
 
 Pass criteria:
 
 - Every tool belonging to a **wanted** feature in Step 0 reports `PASS` or `PASS (reachable, no data)`.
 - No tool reports a bare `FAIL`.
-- Passing `--want` promotes any `FAIL (not configured)` or skipped tool for a wanted feature to `FAIL`, reports missing
-  wanted tools as `FAIL`, adds a `## Wanted features` table to `MCP-VERIFY.md`, and exits non-zero if any row fails.
-- `MCP-VERIFY.md` names the token source (`codex`, `claude-code`, `cursor`, or `antigravity`) and prints no tokens.
+- Any `FAIL (not configured)` or `FAIL (not listed)` for a wanted feature counts as a failure.
+- Record the client/token source (`codex`, `claude-code`, `cursor`, or `antigravity`) and print no tokens.
 
 ## C. Feature checks (one small reversible write per wanted feature)
 
@@ -200,7 +188,7 @@ Card pass criteria:
 | Axle MCP | OAuth sign-in as a member of `hub-admins` (`aud=mcp-axle`) | Responder client-credentials secret (`axle-responder-<harness>`) only, or legacy dedicated assistant sign-in | Shared personal credentials; cross-hub MCP configs |
 | Deployment fleet GitHub repo | Fine-grained token (`gh`) scoped to the customer org / fleet repo only, with expiry | None | Classic broad-scope PATs; access to unrelated orgs |
 | Platform repo (`brightwire-ai/axle`) | None — read and file strictly through Axle MCP (`repos_*` / `docs_read`) | None | Any PAT or `gh` token for `brightwire-ai/axle` |
-| Cluster (`kubectl`) | Read access (`get pods -n platform`, `get applications -n argocd`); write roles only when authorized by the deployment's runbook | None (`verify-runtime-isolation.sh` must fail `kubectl`) | Standing cluster-admin on a read-only workstation or inside `axle-runtime` |
+| Cluster (`kubectl`) | Read access (`get pods -n platform`, `get applications -n argocd`); write roles only when authorized by the deployment's runbook | None (`kubectl` must fail when run as `axle-runtime`) | Standing cluster-admin on a read-only workstation or inside `axle-runtime` |
 | Cloud CLI (`az` / `gcloud`) | Deployment-scoped identity only (`az account show` / `gcloud auth list`) | None | Broad subscription Owner / Project Owner for routine checks; static JSON SA keys on GCP |
 | Secret store (Key Vault / Secret Manager) | List secret **names** only during commissioning; never print values | None | Printing, logging, or pasting secret values into tickets, chat, or prompts |
 | Argo CD | Read access to Application status and health | None | Direct live cluster mutations that bypass the fleet repo |
@@ -237,7 +225,7 @@ Run this short re-check and append the results to the deployment's commissioning
 
 - **After every hub release adoption:** re-run **A3**, **B**, **C1**, **C11**, and **C12**.
 - **After a pack switch or seat retirement:** re-run **C1** and **C12**.
-- **After a VM kit re-render (`update-vm.sh`):** re-run **A1**, **A2**, and verify any local systemd drop-in or config
+- **After a VM kit re-render or poller update:** re-run **A1**, **A2**, and verify any local systemd drop-in or config
   override recorded in the issue is still present.
 
 ## Appendix: self-check prompt

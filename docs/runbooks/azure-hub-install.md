@@ -1199,7 +1199,7 @@ AXLE_OPERATOR_TOKEN=<mcp-axle access token> python3 tools/axle/tools/conformance
   --provider azure --fleet . --report /tmp/conformance --check axle-mcp-reads
 ```
 
-The same call from the hub admin VM is `axle-mcp-verify.py` (hub admin VM section 5).
+For an interactive read sweep from a signed-in hub admin assistant session, see [Hub admin assistant commissioning](hub-admin-assistant-commissioning.md) section B.
 It skips write tools, including `repos_issue_create`. `tenants_podLogs` and `diagnostics_logs` take
 `tail` (the same number as `tailLines`).
 
@@ -1229,7 +1229,7 @@ this table.
 | Tool family | Setting | Expected answer |
 |---|---|---|
 | `repos_*` reads | `controlApi.repos.allowlist` includes the fleet repo. The generator also adds `<org>/<slug>-content`. The GitHub App still has to be installed on a repo before a read of it succeeds | 200 for the fleet repo. Empty allowlist is 503 `repository access is not configured` |
-| `repos_issue_create`, `repos_issues`, `repos_issue` on `axle` | `controlApi.repos.issueFrom` and, on a customer edge, `platformHubUrl`. Not derived. See hub admin VM section 6a | a customer edge without `platformHubUrl` cannot file on the platform repo |
+| `repos_issue_create`, `repos_issues`, `repos_issue` on `axle` | `controlApi.repos.issueFrom` and, on a customer edge, `platformHubUrl`. Not derived. See [Cross-deployment issue coordination](cross-deployment-issue-coordination.md) | a customer edge without `platformHubUrl` cannot file on the platform repo |
 | `tenants_projects`, `fleet_projects` | `controlApi.sweep.tenants` with `mode: report` for `hub` and each spoke. Report mode does not comment, move a card, or wake a persona | 200. Missing sweep is 503 `sweep not configured` |
 | `hub_memory_search`, `hub_memory_note` | `controlApi.hubMemory.enabled: true` queues notes. The palace stays `unavailable` until the hub gateway runs MemPalace over HTTP | search returns `palace: "unavailable"` and still lists queued notes. That is the expected answer before the palace step below |
 | `tenants_site_review` and inventory / compare | `runners.tenantContentRepos.<slug>: <org>/<slug>-content`, rendered even when `runners.enabled` is false. Terraform grants the Control API identity Storage Blob Data Reader on `<slug>-docs` | 200, or a GitHub 404 when that content repo does not exist yet. `no content repository` means the map is missing. 500 `AuthorizationPermissionMismatch` means the blob role is missing |
@@ -1255,8 +1255,7 @@ markers (a re-render replaces everything between the markers):
   `gateway.memory.mempalace.transport: http` and re-running `hub-keys.sh`.
   [Agent memory](agent-memory.md) section 3 is the check. Until then `palace: "unavailable"` is expected.
 - `controlApi.repos.platformHubUrl`, `issueFrom` for a customer edge, and `mergeHumanLogins`. The
-  platform hub origin is not this hub's `mcp` hostname. The minimum chart that accepts
-  `platformHubUrl` is in hub admin VM section 6a.
+  platform hub origin is not this hub's `mcp` hostname. See [Cross-deployment issue coordination](cross-deployment-issue-coordination.md).
 - `controlApi.repos.platformCallers` on the platform hub (a GitHub App id, not known at generate time).
 
 A hub rendered by this release's `new-fleet.py` already has the derived keys inside the generated

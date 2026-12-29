@@ -6,8 +6,6 @@ Covers:
   model discovery, code-paste login flow, logout, and auto-harness construction
 - restricted_session.py clean env allowlist and isolated workspace .agents/mcp_config.json
 - bootstrap.py --harness antigravity and --harnesses failover configs
-- tools/hub-admin-vm/guest/bin/axle-mcp-stdio-bridge.py stdio-to-HTTP MCP bridge
-- tools/hub-admin-vm provisioning, sealing, bootstrap, systemd unit, and isolation checks
 """
 
 from __future__ import annotations
@@ -565,7 +563,7 @@ class AntigravityRestrictedSessionTests(unittest.TestCase):
                 self.assertNotIn("UNTRUSTED_MENTION_TEXT_SECRET", prompt_arg)
                 self.assertNotIn("row-jwt-token-99", prompt_arg)
 
-            # Non-restricted mode (session_token=None, e.g. default bootstrap-customer.sh).
+            # Non-restricted mode (session_token=None, default un-scoped config).
             with rs.prepare_isolated_run(
                 cfg,
                 {"name": "antigravity", "provider": "antigravity"},

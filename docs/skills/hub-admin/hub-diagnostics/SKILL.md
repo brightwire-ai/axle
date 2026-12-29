@@ -78,9 +78,9 @@ A hub upgrade changes Control API and the charts. Two clients of the assistant c
    - `PIPE_RESULT=`: the hub reconciles the Pipe on every sync (`hub.pipes.enabled: true`). A Succeeded pod means it matched or was updated.
    - No such pod: the log is gone (the pod lasts until the next sync or pod cleanup), the report is turned off, or the chart is older than the report. Record "not reported". It is not a pass.
    - A 403 on the read is a result: record it. The line is the result of the last `hub-chat` sync, not a live value.
-10. **Poller.** You cannot check this. No Axle MCP tool reads the VM, and a turn runs as `axle-runtime` with no access to the Mac that hosts it. Record "not checked from here" and ask the hub admin to run `tools/hub-admin-vm/host/check-poller.sh customer.env` on the Mac and share the `POLLER_DRIFT=` line. Exit 0 is current, 1 is drift, 2 is could not check.
+10. **Poller.** You cannot check this. No Axle MCP tool reads the VM, and a turn runs as `axle-runtime` with no access to the Mac that hosts it. Record "not checked from here" and ask the hub admin to run `python3 tools/axle-assistant/poller_drift.py --release <release-dir> --installed <installed-dir>` (directly or via their host wrapper) and share the `POLLER_DRIFT=` line. Exit 0 is current, 1 is drift or not installed, 2 is could not check.
 
-The fix for either is the hub admin's: set `hub.pipes.enabled: true` or run `register-chat-pipe.py --apply` for the Pipe (`docs/runbooks/hub-chat.md`), and `host/update-vm.sh` for the poller (`docs/runbooks/hub-admin-vm.md`). Do not change either from this skill.
+The fix for either is the hub admin's: set `hub.pipes.enabled: true` or run `register-chat-pipe.py --apply` for the Pipe (`docs/runbooks/hub-chat.md`), and updating the installed `axle-assistant` poller and restarting its service (`docs/runbooks/hub-admin-kit-install.md`). Do not change either from this skill.
 
 ## Report
 
