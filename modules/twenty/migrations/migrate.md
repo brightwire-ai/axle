@@ -35,7 +35,7 @@ approval per M5; canary first).
 
 Versioning: the migration set is the Twenty image digest pinned in
 `chart/values.yaml` (`image`), recorded in `module.yaml` `spec.images`
-(`v2.15.0` = `sha256:0f4ff761...`, the legacy production digest).
+(`v2.73.0` = `sha256:89299bb3...`).
 
-For jumping from `v2.15.0` to `v2.69.0`, see the multi-hop sequence in
-[`staged-upgrade-v2.15-to-v2.69.md`](staged-upgrade-v2.15-to-v2.69.md).
+For jumping from `v2.15.0` to `v2.73.0`, see the multi-hop sequence in
+[`staged-upgrade-v2.15-to-v2.73.md`](staged-upgrade-v2.15-to-v2.73.md).

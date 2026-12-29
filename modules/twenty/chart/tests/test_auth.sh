@@ -52,8 +52,8 @@ assert_grep 'value: "https://crm.example.org/auth/microsoft/redirect"' "$out" "e
 assert_grep 'cidr: 20.190.128.0/18' "$out" "Entra egress"
 assert_not_grep 'cidr: 199.36.153.4/30\s*$' <(sed -n '/name: module-twenty-server-egress/,/^---/p' "$out") "no googleapis server egress while only Microsoft is on"
 assert_not_grep 'TWENTY_GOOGLE_CLIENT' "$out" "Google keys stay out while only Microsoft is on"
-assert_not_grep 'AUTH_MICROSOFT_TENANT_ID' "$out" "Twenty (v2.12-v2.15) hard-codes the common endpoint"
-# Microsoft on with defaults: AUTH_MICROSOFT_APIS_CALLBACK_URL (Twenty v2.15 refuses to boot without it) from the
+assert_not_grep 'AUTH_MICROSOFT_TENANT_ID' "$out" "Twenty (v2.12-v2.73) hard-codes the common endpoint"
+# Microsoft on with defaults: AUTH_MICROSOFT_APIS_CALLBACK_URL (Twenty v2.15-v2.73 refuses to boot without it) from the
 # module hostname on server, worker and the migration hook; no APIs callback while Microsoft is off.
 assert_not_grep 'AUTH_MICROSOFT_APIS_CALLBACK_URL' <(render) "no APIs callback while Microsoft is off"
 render --set twenty.auth.microsoft.enabled=true > "$out"
