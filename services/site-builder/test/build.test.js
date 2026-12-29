@@ -808,17 +808,28 @@ test('stage fails an invalid site.yaml and a redirect loop with path and reason 
   assert.strictEqual(err.errors.length, 5);
 });
 
-test('a fixture copied from the read-only image can be edited after makeWritable', () => {
+test('a read-only fixture copy can be edited after makeWritable', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fixture-copy-'));
   const src = path.join(root, 'src');
+  const badRedirects = path.join(FIXTURES, 'bad-config/redirects.yaml');
   try {
     fs.cpSync(path.join(FIXTURES, 'broken'), src, { recursive: true });
-    makeWritable(src);
-    fs.copyFileSync(
-      path.join(FIXTURES, 'bad-config/redirects.yaml'),
-      path.join(src, 'redirects.yaml'),
+    for (const entry of fs.readdirSync(src, { recursive: true, withFileTypes: true })) {
+      const target = path.join(entry.parentPath, entry.name);
+      if (entry.isDirectory()) fs.chmodSync(target, 0o555);
+      else if (entry.isFile()) fs.chmodSync(target, 0o444);
+    }
+    fs.chmodSync(src, 0o555);
+    assert.throws(
+      () => fs.copyFileSync(badRedirects, path.join(src, 'redirects.yaml')),
+      (err) => err && err.code === 'EACCES',
     );
-    assert.ok(fs.existsSync(path.join(src, 'redirects.yaml')));
+    makeWritable(src);
+    fs.copyFileSync(badRedirects, path.join(src, 'redirects.yaml'));
+    assert.strictEqual(
+      fs.readFileSync(path.join(src, 'redirects.yaml'), 'utf8'),
+      fs.readFileSync(badRedirects, 'utf8'),
+    );
   } finally {
     makeWritable(root);
     fs.rmSync(root, { recursive: true, force: true });
