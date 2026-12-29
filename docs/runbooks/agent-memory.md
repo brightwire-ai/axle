@@ -234,7 +234,7 @@ and for the MCP servers a connect line per server on first use.
 | `~/.openclaw/mempalace/palace` | `/home/node/.openclaw/mempalace/palace` (copy the palace directory and `knowledge_graph.sqlite3` on migration; `mempalace repair --mode from-sqlite` does not copy the KG) |
 | `rag-search` skill env `RAG_URL/RAG_TOKEN/RAG_TENANT`, curl helper | `rag-mcp` server, module `rag-api`, token from `tenant--<slug>--RAG_API_TOKEN` |
 | `recall` skill (`recall_cli.py`, `FEATURE_SPOKE_RECALL`) | `recall` skill doctrine: fan-out over the tools, rank fusion, gap note; no scripts, no flag |
-| `memory-core` plugin (bundled) | same, bundled with OpenClaw 2026.9.5 |
+| `memory-core` plugin (bundled) | same, bundled with OpenClaw 2026.10.35 |
 | hub `~/.mempalace` (uv tool install, hand patches) | hub spoke gets the same image; patches not needed at 3.10.0 |
 | hub `workspace/MEMORY.md`, `workspace/memory/`, `agents/<id>/workspace/memory/` and the hub palace | relabelled, not merged: `workspace/<persona>/legacy-hub/` with the legacy banner, `mempalace/palace-legacy` behind the read-only `mempalace-legacy` server; fresh `MEMORY.md` per persona seeded from the pack (section 9) |
 
