@@ -17,6 +17,47 @@ export const REVIEW_LIST_CANONICAL = 'Admin Review';
 export const REVIEW_LIST_LEGACY = 'Human Review';
 export const REVIEW_LIST_NAMES = Object.freeze([REVIEW_LIST_CANONICAL, REVIEW_LIST_LEGACY]);
 
+export const NEEDS_ADMIN_LABEL = 'needs-admin';
+export const NEEDS_HUMAN_LABEL = 'needs-human';
+export const NEEDS_ADMIN_LABELS = Object.freeze([NEEDS_ADMIN_LABEL, NEEDS_HUMAN_LABEL]);
+
+export const REVIEW_STATE_STATUSES = Object.freeze([
+  'admin-review',
+  'human-review',
+  'needs-admin',
+  'needs-human',
+  'human',
+]);
+
+export const HUMAN_ONLY_GATE_LABELS = Object.freeze([
+  'human-only',
+  'protected',
+  'core-approval',
+  'hard-limit',
+  'site-publish',
+]);
+
+const NEEDS_ADMIN_LABEL_NORMS = new Set([
+  'needs-admin',
+  'needs-human',
+  'needs admin',
+  'needs human',
+]);
+
+const REVIEW_STATE_STATUS_NORMS = new Set([
+  'admin-review',
+  'human-review',
+  'needs-admin',
+  'needs-human',
+  'human',
+  'admin review',
+  'human review',
+  'needs admin',
+  'needs human',
+]);
+
+const HUMAN_ONLY_GATE_LABEL_NORMS = new Set(HUMAN_ONLY_GATE_LABELS);
+
 const MIGRATION_ACTIONS = Object.freeze({
   legacy: 'rename-in-place',
   admin: 'none',
@@ -39,6 +80,47 @@ export function reviewListKind(name) {
   if (norm === CANONICAL_NORM) return 'admin';
   if (norm === LEGACY_NORM) return 'legacy';
   return null;
+}
+
+/** True for canonical `needs-admin` or legacy `needs-human` (hyphen or space variants). */
+export function isNeedsAdminLabel(name) {
+  const raw = typeof name === 'string' ? name : name && typeof name === 'object' ? name.name : '';
+  return NEEDS_ADMIN_LABEL_NORMS.has(normalizeListName(raw));
+}
+
+/** True for review-hold STATE statuses (`admin-review`, `human-review`, `needs-admin`, `needs-human`, `human`, and space variants). */
+export function isReviewStateStatus(status) {
+  return REVIEW_STATE_STATUS_NORMS.has(normalizeListName(status));
+}
+
+/**
+ * True when a card or its STATE explicitly requires a human-only gate (cannot be handled as routine
+ * admin review): `owner_type: 'human'`, `approval`/`gate: 'human-only'`, or any label/status in
+ * `HUMAN_ONLY_GATE_LABELS` (`human-only`, `protected`, `core-approval`, `hard-limit`, `site-publish`).
+ */
+export function isHumanOnlyGate(card, state) {
+  const st =
+    state !== undefined
+      ? state && typeof state === 'object' && !Array.isArray(state)
+        ? state
+        : null
+      : card?.state && typeof card.state === 'object' && !Array.isArray(card.state)
+        ? card.state
+        : null;
+  if (st) {
+    if (normalizeListName(st.owner_type) === 'human') return true;
+    const approval = normalizeListName(st.approval);
+    if (approval === 'human-only' || approval === 'human only') return true;
+    const gate = normalizeListName(st.gate);
+    if (gate === 'human-only' || gate === 'human only') return true;
+    if (HUMAN_ONLY_GATE_LABEL_NORMS.has(normalizeListName(st.status))) return true;
+  }
+  const labels = Array.isArray(card?.labels) ? card.labels : [];
+  return labels.some((label) => {
+    const raw =
+      typeof label === 'string' ? label : label && typeof label === 'object' ? label.name : '';
+    return HUMAN_ONLY_GATE_LABEL_NORMS.has(normalizeListName(raw));
+  });
 }
 
 function hasId(id) {

@@ -454,11 +454,11 @@ export class HubPlanka {
   }
 
   /**
-   * Human Review cards across the allowlisted boards (or one project), oldest
-   * change first. Board summaries are read with the hub tenant key. A board
-   * that fails is listed in errors and does not stop the others.
+   * Admin Review (and legacy Human Review) cards across the allowlisted boards (or one project),
+   * deduplicated by cardId, oldest change first. Board summaries are read with the hub tenant key.
+   * A board that fails is listed in errors and does not stop the others.
    */
-  async humanReview(args) {
+  async reviewQueue(args) {
     await this.ensureIndex(true);
     const archived = new RegExp(HUB_PLANKA_ARCHIVE_RULES.archivedPrefixPattern);
     const boards = [...this.boards.values()]
@@ -479,8 +479,14 @@ export class HubPlanka {
       }
     });
     const minDays = args.minDays ?? 0;
+    const seenCardIds = new Set();
     const rows = perBoard
       .flat()
+      .filter((row) => {
+        if (seenCardIds.has(row.cardId)) return false;
+        seenCardIds.add(row.cardId);
+        return true;
+      })
       .filter((row) => row.idleDays == null || row.idleDays >= minDays)
       .sort(
         (a, b) =>
@@ -498,6 +504,11 @@ export class HubPlanka {
       cards: rows.slice(0, limit),
       errors,
     };
+  }
+
+  /** Backward-compatible alias for reviewQueue(). */
+  async humanReview(args) {
+    return this.reviewQueue(args);
   }
 
   /**
@@ -722,7 +733,7 @@ export class HubPlanka {
           if (!isAllowedAssistantCardMove(srcListName, destListName)) {
             throw new HttpError(
               403,
-              'assistant restricted tier may only move cards to Human Review or from Blockers to To Do',
+              'assistant restricted tier may only move cards to Admin Review (or Human Review) or from Blockers to To Do',
             );
           }
         }
@@ -766,8 +777,8 @@ export class HubPlanka {
         });
         return result;
       }
-      if (name === 'planka_list_human_review') {
-        const result = await this.humanReview(args);
+      if (name === 'planka_list_admin_review' || name === 'planka_list_human_review') {
+        const result = await this.reviewQueue(args);
         await this.record(principal, {
           ...base,
           outcome: 'ok',

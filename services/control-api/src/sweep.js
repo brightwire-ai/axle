@@ -57,6 +57,14 @@ import { cardStateObject } from './model-tiers.js';
 import { resolvePersona } from './persona-alias.js';
 import { classifyRunnerFailure } from './reporting.js';
 import { reviewDisposition, workingListFor } from './review-hold.js';
+import {
+  collectReviewCards,
+  isHumanOnlyGate,
+  isNeedsAdminLabel,
+  isReviewStateStatus,
+  resolveReviewLists,
+  reviewListKind,
+} from './review-list-compat.js';
 import { SF_COUNTER_EVENTS } from './sf-counters.js';
 import {
   DEFAULT_MACHINE_AUTHORS,
@@ -152,9 +160,21 @@ export const BOARD_PROFILES = Object.freeze([
 
 /** The profile of a planka_board_summary's lists ({ name, roles }), or null for a list set no rule knows. */
 export function boardProfile(lists, profiles = BOARD_PROFILES) {
-  const names = new Set((lists || []).map((l) => String(l?.name ?? '')));
-  const p = profiles.find((x) => x.lists.every((n) => names.has(n)));
-  return p ? { name: p.name, roles: { ...p.roles } } : null;
+  const entries = Array.isArray(lists) ? lists : [];
+  const names = new Set(entries.map((l) => String(l?.name ?? '')));
+  const reviewResolution = resolveReviewLists(entries);
+  const reviewEntries = entries.filter((l) => reviewListKind(l?.name) !== null);
+  const hasReviewList = reviewResolution.state !== 'none' || reviewEntries.length > 0;
+  const p = profiles.find((x) =>
+    x.lists.every((n) => (n === LISTS.humanReview ? hasReviewList : names.has(n))),
+  );
+  if (!p) return null;
+  const roles = { ...p.roles };
+  for (const list of reviewEntries) {
+    const name = String(list.name);
+    if (name !== LISTS.humanReview) roles[name] = LISTS.humanReview;
+  }
+  return { name: p.name, roles };
 }
 // Bounded turn defaults (plan C21): timeout, tool allowlist and budget lane; the Control API's
 // directive validation (directives.js RUN_TURN_DEFAULTS / RUN_TURN_* env) is the hard cap.
@@ -197,37 +217,27 @@ const HOUR = 3600_000;
 
 // These lists belong to the unblock pass; detection must never mutate them.
 export function isUnblockList(list) {
-  return list === LISTS.blockers || list === LISTS.humanReview;
+  return list === LISTS.blockers || list === LISTS.humanReview || reviewListKind(list) !== null;
 }
 
 /**
  * Already a human gate, so act mode must not wake it and must not let a sweep turn move it.
- * `list` is the list after BOARD_PROFILES role mapping (a workflow list that plays Human Review).
- * Blockers is always a gate. Human Review is a gate only for a human-owned card
- * (reviewDisposition); an agent-owned or STATE-less card there is not waiting on a person.
- * needs-human is the label of that name, or `status: "needs-human"` in the STATE block.
+ * `list` is the list after BOARD_PROFILES role mapping (a workflow list that plays Admin Review /
+ * Human Review). Blockers is always a gate. Admin Review / Human Review is a gate only for a
+ * held card (reviewDisposition); an agent-owned or STATE-less card there is not waiting on review.
+ * Explicit human-only gates (`owner_type: 'human'`, `human-only`, `protected`, `core-approval`,
+ * `hard-limit`, `site-publish`) and `needs-admin` / `needs-human` labels or statuses are gates.
  */
 export function isHumanGate(card, list = card?.list) {
   if (!card) return false;
   if (list === LISTS.blockers) return true;
-  if (list === LISTS.humanReview) return reviewDisposition(card) === 'human';
+  if (list === LISTS.humanReview || reviewListKind(list) !== null)
+    return reviewDisposition(card) === 'human';
   const state =
     card.state && typeof card.state === 'object' && !Array.isArray(card.state) ? card.state : {};
-  if (
-    String(state.owner_type ?? '')
-      .trim()
-      .toLowerCase() === 'human'
-  )
-    return true;
-  if (
-    String(state.status ?? '')
-      .trim()
-      .toLowerCase() === 'needs-human'
-  )
-    return true;
-  return (Array.isArray(card.labels) ? card.labels : []).some(
-    (l) => String(l).trim().toLowerCase() === 'needs-human',
-  );
+  if (isHumanOnlyGate(card, state)) return true;
+  if (isReviewStateStatus(state.status)) return true;
+  return (Array.isArray(card.labels) ? card.labels : []).some((l) => isNeedsAdminLabel(l));
 }
 
 /** Who a human-only escalation wakes. The EPIC human is named on the comment and is not mentioned. */
@@ -1272,13 +1282,26 @@ export function evaluateBoard(summary, ctx = {}) {
   const resets = [];
   const pullStates = ctx.pullStates || {};
   const maxTimeoutSeconds = ctx.maxTimeoutSeconds ?? DISPATCH_TIMEOUT_MAX;
-  // Rules read a card's list through its role (BOARD_PROFILES): `Review` on a workflow-v1 board is QA.
+  // Rules read a card's list through its role (BOARD_PROFILES): `Review` on a workflow-v1 board is QA,
+  // and both `Admin Review` and legacy `Human Review` map onto LISTS.humanReview.
   const roles = ctx.listRoles || {};
-  const role = (name) => roles[name] || name;
+  const role = (name) => roles[name] || (reviewListKind(name) !== null ? LISTS.humanReview : name);
   const epic = summary.epic || null;
   const human = epic?.state?.human ? String(epic.state.human) : null;
-  // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
-  const cards = (summary.cards || []).filter((c) => c && c.id);
+  const reviewResolution = resolveReviewLists(summary.lists);
+  const reviewCardIds = new Set(
+    collectReviewCards(summary.cards || [], reviewResolution).cards.map((c) => String(c.id)),
+  );
+  const seenCardIds = new Set();
+  const cards = [];
+  for (const c of summary.cards || []) {
+    if (!c || !c.id) continue;
+    const key = String(c.id);
+    if (seenCardIds.has(key)) continue;
+    seenCardIds.add(key);
+    cards.push(c);
+  }
+  void reviewCardIds;
   const findings = [];
   const seen = new Set();
   const fire = (rule, card, detail, extra = {}) => {
@@ -1544,7 +1567,7 @@ export function evaluateBoard(summary, ctx = {}) {
           fire(
             'HUMAN_NO_MENTION',
             c,
-            `in ${LISTS.humanReview} and the last comment mentions nobody (@<human> is how a decision is requested)`,
+            `in ${c.list || LISTS.humanReview} and the last comment mentions nobody (@<human> is how a decision is requested)`,
           );
         else if (mentioned === true) {
           const bd = Number.isFinite(ms(lastAt)) ? businessDaysBetween(ms(lastAt), now) : 0;
@@ -2639,14 +2662,25 @@ export class Sweep {
       return skip('nonStandard');
     }
     counts.boards++;
-    const cards = summary.cards || [];
+    const seenBoardCards = new Set();
+    const cards = (summary.cards || []).filter((c) => {
+      if (!c) return false;
+      if (!c.id) return true;
+      const key = String(c.id);
+      if (seenBoardCards.has(key)) return false;
+      seenBoardCards.add(key);
+      return true;
+    });
     counts.cards += cards.length;
     if (sweptBoardIds) sweptBoardIds.add(String(boardId));
     if (sweptCards) for (const c of cards) if (c?.id) sweptCards.push(c);
     const comments = {};
-    for (const c of cards.filter(
-      (x) => role(x.list) === LISTS.humanReview && x.id !== summary.epic?.id,
-    )) {
+    const reviewResolution = resolveReviewLists(summary.lists);
+    const reviewCards =
+      reviewResolution.state !== 'none'
+        ? collectReviewCards(cards, reviewResolution).cards
+        : cards.filter((x) => role(x.list) === LISTS.humanReview);
+    for (const c of reviewCards.filter((x) => x.id !== summary.epic?.id)) {
       const doc = await this.client.call(slug, 'planka_list_comments', { cardId: c.id, limit: 5 });
       comments[c.id] = (doc?.comments || []).map(viewedComment);
     }
@@ -2778,8 +2812,15 @@ export class Sweep {
       writes += await this.applyDoneMoves(slug, summary, result.doneMoves);
       writes += await this.applyRecoveries(slug, cards, result.recoveries, { mode, runId });
       if (result.resets?.length) await this.noteResets(slug, boardId, result.resets);
-      const humanReviewListId =
-        (summary.lists || []).find((l) => l.name === LISTS.humanReview)?.id || null;
+      const reviewTargetListId =
+        reviewResolution.state === 'admin'
+          ? reviewResolution.canonicalId
+          : reviewResolution.state === 'legacy'
+            ? reviewResolution.lists[0]?.id || null
+            : reviewResolution.state === 'mixed'
+              ? reviewResolution.canonicalId || null
+              : null;
+      const reviewListIds = new Set(reviewResolution.lists.map((l) => String(l.id)));
       for (const f of result.findings) {
         const card = byId.get(f.cardId);
         if (isUnblockList(role(card?.list))) continue;
@@ -2790,17 +2831,19 @@ export class Sweep {
           });
           writes++;
         }
-        // Escalation only, and only into Human Review. A `stop` finding (already a human gate) is not moved.
+        // Escalation only, and only into Admin Review (or legacy Human Review). A `stop` finding
+        // (already a human gate) is not moved; a card already on a review list is not double-moved.
         if (
           mode === 'act' &&
           f.action === 'human-review' &&
-          humanReviewListId &&
+          reviewTargetListId &&
           card &&
-          card.list !== LISTS.humanReview
+          reviewListKind(card.list) === null &&
+          !reviewListIds.has(String(card.listId ?? ''))
         ) {
           await this.client.call(slug, 'planka_move_card', {
             cardId: f.cardId,
-            listId: humanReviewListId,
+            listId: reviewTargetListId,
           });
           writes++;
         }

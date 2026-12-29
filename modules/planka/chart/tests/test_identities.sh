@@ -12,12 +12,12 @@ roster=$(mktemp); out=$(mktemp); trap 'rm -f "$roster" "$out"; kill $(jobs -p) 2
 cat > "$roster" <<'JSON'
 {"personas": ["default", "coding-agent"], "emailDomain": "boards.alpha.spokes.example.com", "seedTemplates": true,
  "templates": {"projectName": "Axle templates",
-   "boards": [{"name": "Template: project board", "lists": ["Backlog", "In Progress", "QA", "Question", "Blockers", "Human Review", "Done"]},
+   "boards": [{"name": "Template: project board", "lists": ["Backlog", "In Progress", "QA", "Question", "Blockers", "Admin Review", "Done"]},
               {"name": "Template: workflow board", "lists": ["Backlog", "This Week", "In Progress", "Review", "Published"]}],
    "labels": [{"name": "epic", "color": "berry-red"}, {"name": "planning", "color": "lagoon-blue"}, {"name": "lane:persona", "color": "lilac-eyes"},
               {"name": "lane:coder", "color": "navy-blue"}, {"name": "tier:budget", "color": "light-concrete"}, {"name": "tier:premium", "color": "egg-yellow"},
               {"name": "risk:R0", "color": "fresh-salad"}, {"name": "risk:R1", "color": "light-orange"}, {"name": "risk:R2", "color": "apricot-red"},
-              {"name": "needs-human", "color": "pumpkin-orange"}]}}
+              {"name": "needs-admin", "color": "pumpkin-orange"}]}}
 JSON
 run_hook() { # $1 port, rest extra env
   env PLANKA_URL="http://127.0.0.1:$1" PLANKA_ADMIN_EMAIL=axle-admin@boards.example PLANKA_ADMIN_PASSWORD=admin-secret \
@@ -56,7 +56,7 @@ pr = s["projects"][0]; assert pr["type"] == "private" and pr["isHidden"] is True
 boards = {b["name"]: b for b in s["boards"]}
 assert set(boards) == {"Template: project board", "Template: workflow board"}
 def lists(b): return [l["name"] for l in sorted((l for l in s["lists"] if l["boardId"] == boards[b]["id"] and l["type"] == "active"), key=lambda l: l["position"])]
-assert lists("Template: project board") == ["Backlog", "In Progress", "QA", "Question", "Blockers", "Human Review", "Done"], lists("Template: project board")
+assert lists("Template: project board") == ["Backlog", "In Progress", "QA", "Question", "Blockers", "Admin Review", "Done"], lists("Template: project board")
 assert lists("Template: workflow board") == ["Backlog", "This Week", "In Progress", "Review", "Published"]
 labels = {(l["boardId"], l["name"]): l["color"] for l in s["labels"]}
 assert labels[(boards["Template: project board"]["id"], "epic")] == "berry-red" and labels[(boards["Template: workflow board"]["id"], "risk:R2")] == "apricot-red"
@@ -189,5 +189,32 @@ s = json.loads(sys.argv[1])
 names = [l["name"] for l in sorted((l for l in s["lists"] if l["type"] == "active"), key=lambda l: l["position"])]
 assert names == ["Open", "Human Review", "Approved", "Applied", "Closed", "Rejected", "Cancelled"], names
 PY
+stop_fake
+
+# H. Project board Admin Review + needs-admin upgrade idempotency (#84):
+#    a legacy board with "Human Review" + "needs-human" re-seeded with upgraded "Admin Review" +
+#    "needs-admin" creates zero duplicate lists and zero duplicate labels; 2nd run is a 0-write no-op.
+legacy_proj_roster=$(mktemp)
+trap 'rm -f "$roster" "$out" "$tickets_roster" "$legacy_roster" "$human_review_roster" "$legacy_proj_roster"; kill $(jobs -p) 2>/dev/null || true' EXIT
+cat > "$legacy_proj_roster" <<'JSON'
+{"personas": ["default", "coding-agent"], "emailDomain": "boards.alpha.spokes.example.com", "seedTemplates": true,
+ "templates": {"projectName": "Axle templates",
+   "boards": [{"name": "Template: project board", "lists": ["Backlog", "In Progress", "QA", "Question", "Blockers", "Human Review", "Done"]},
+              {"name": "Template: workflow board", "lists": ["Backlog", "This Week", "In Progress", "Review", "Published"]}],
+   "labels": [{"name": "epic", "color": "berry-red"}, {"name": "planning", "color": "lagoon-blue"}, {"name": "lane:persona", "color": "lilac-eyes"},
+              {"name": "lane:coder", "color": "navy-blue"}, {"name": "tier:budget", "color": "light-concrete"}, {"name": "tier:premium", "color": "egg-yellow"},
+              {"name": "risk:R0", "color": "fresh-salad"}, {"name": "risk:R1", "color": "light-orange"}, {"name": "risk:R2", "color": "apricot-red"},
+              {"name": "needs-human", "color": "pumpkin-orange"}]}}
+JSON
+start_fake FAKE_SECRETS="$SECRETS"
+run_hook "$P" ROSTER_FILE="$legacy_proj_roster" || { cat "$out"; fail "legacy project board seed failed"; }
+assert_eq "$(counter "$P" lists.create)" 12 "legacy seed creates 12 lists"
+assert_eq "$(counter "$P" labels.create)" 20 "legacy seed creates 20 labels"
+run_hook "$P" ROSTER_FILE="$roster" || { cat "$out"; fail "upgraded Admin Review + needs-admin re-seed failed"; }
+assert_eq "$(counter "$P" lists.create)" 12 "re-seeding legacy Human Review with Admin Review creates 0 duplicate lists"
+assert_eq "$(counter "$P" labels.create)" 20 "re-seeding legacy needs-human with needs-admin creates 0 duplicate labels"
+run_hook "$P" ROSTER_FILE="$roster" || { cat "$out"; fail "second upgraded re-seed failed"; }
+assert_eq "$(counter "$P" lists.create)" 12 "second run creates 0 lists"
+assert_eq "$(counter "$P" labels.create)" 20 "second run creates 0 labels"
 stop_fake
 pass

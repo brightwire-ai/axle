@@ -19,6 +19,7 @@ Dated notes under [status/](status/) record what a particular change did. They a
 | How an agent escalates, and when that becomes a GitHub issue | [Agent escalation](guides/agent-escalation.md) |
 | Where the hub admin assistant is reached, and who decides what | [HAA front door standard](guides/haa-front-door-standard.md) |
 | How the running platform fits together | [Architecture](architecture/README.md) |
+| Risk tiers, verified approvals, Auto mode guardrails, and Admin Review migration | [Hub admin approvals & support](architecture/hub-admin-approvals-and-support.md) |
 | How a coding run stays inside the factory | [Secure software factory](architecture/secure-software-factory.md) |
 | Words the platform uses (chart, pack, sidecar, pin) | [Glossary](glossary.md) |
 | A new installation | [Installing Axle](install/README.md) |

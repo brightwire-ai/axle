@@ -131,11 +131,18 @@ const NEXT = {
     'the Job was deleted; the branch and any pull request were left open; the owner may dispatch again',
 };
 
-// Lists a succeeded PR may leave. Human Review is included: a card parked there for a person is
-// not a policy hold once the run opened a PR (plan risk table). Blockers and Done stay put.
-const QA_FROM = new Set(['backlog', 'ready', 'in progress', 'human review']);
+// Lists a succeeded PR may leave. Admin Review and legacy Human Review are included: a card parked
+// there is not a policy hold once the run opened a PR (plan risk table). Blockers and Done stay put.
+const QA_FROM = new Set(['backlog', 'ready', 'in progress', 'admin review', 'human review']);
 // A non-recoverable failure may leave these. Done and QA are not pulled backwards.
-const BLOCK_FROM = new Set(['backlog', 'ready', 'in progress', 'human review', 'question']);
+const BLOCK_FROM = new Set([
+  'backlog',
+  'ready',
+  'in progress',
+  'admin review',
+  'human review',
+  'question',
+]);
 const TERMINAL = new Set(['succeeded', 'failed', 'timed-out', 'cancelled']);
 
 /**

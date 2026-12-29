@@ -13,8 +13,8 @@ Load this at run time with `docs_read`, repo `platform`, path `docs/skills/hub-a
 
 | Section | Read with | What counts |
 |---|---|---|
-| Waiting on you | `planka_list_human_review` | Every card on a Human Review list, oldest first |
-| | `requests_list` with `status: "needs-human"` | Hub tickets in Needs Admin (wire status `needs-human`) |
+| Waiting on you | `planka_list_admin_review` (or legacy `planka_list_human_review`) | Every card on an Admin Review (or legacy Human Review) list, deduplicated by `cardId`, oldest first |
+| | `requests_list` with `status: "needs-admin"` (or wire `status: "needs-human"`) | Hub tickets in Needs Admin (wire status `needs-human`) |
 | | `repos_pulls_overview` on each allowlisted repo | Open, green pull requests whose merge class the policy does not let the assistant merge (`policy.merge`), and pull requests where the hub admin is a requested reviewer |
 | | `planka_list_mentions` with `forMe: true, unanswered: true` | Card mentions of the hub admin with no later comment from them |
 | | `mattermost_list_threads` on `policy.channels.ops` and `policy.channels.gates` | Threads whose last assistant post starts with `policy.decision_mention.prefix` and has no later human post. Skipped on a hub whose `policy.hub.chat_provider` is not `mattermost`; say so in one line |
@@ -48,7 +48,7 @@ Every hub-admin skill and routine uses this when it needs the hub admin to decid
    ```
 
    The message starts with `policy.decision_mention.prefix` and contains the handle. The server refuses a reply that starts with the prefix and leaves out the handle (PRD F9).
-2. Move the card to `policy.decision_mention.move_to_list` (Human Review) and write the same text under `## WAITING ON THE HUB ADMIN` in the card description.
+2. Move the card to `policy.decision_mention.move_to_list` (`Admin Review`, falling back cleanly to legacy `Human Review` on unmigrated single-review boards) and write the same text under `## WAITING ON THE HUB ADMIN` in the card description.
 3. The digest lists it under "Waiting on you" every day until the card leaves that list or the thread has a later human post.
 4. Do not re-mention in the same day. [thread-follow](../thread-follow/SKILL.md) and the digest re-surface it at most once a day.
 5. On a Teams hub the handle mention is a Planka card mention (`@<handle>` in a card comment) until Teams mention entities exist.

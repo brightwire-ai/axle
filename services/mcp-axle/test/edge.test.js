@@ -635,8 +635,12 @@ test('hub planka tools appear only when the edge flags are on, and destructive t
   const readOnly = toolCatalog({ MCP_AXLE_PLANKA_ENABLED: 'true' }).map((tool) => tool.name);
   assert.ok(readOnly.includes('planka_list_board_members'));
   assert.ok(
+    readOnly.includes('planka_list_admin_review'),
+    'the edge-only Admin Review read is shown with writes off',
+  );
+  assert.ok(
     readOnly.includes('planka_list_human_review'),
-    'the edge-only Human Review read is shown with writes off',
+    'the legacy edge-only Human Review alias is shown with writes off',
   );
   const review = toolCatalog({ MCP_AXLE_PLANKA_ENABLED: 'true' }).find(
     (tool) => tool.name === 'planka_list_human_review',
@@ -1199,6 +1203,7 @@ test('request preview and decisions are advertised only to a hub-admin session',
     'requests_preview',
     'requests_close',
     'requests_applied',
+    'requests_needs_admin',
     'requests_needs_human',
   ]);
   const agentCaps = capabilities({}, agent);
@@ -4492,9 +4497,19 @@ test('hub agents can call requests_applied (20+ char evidence) and requests_need
     'hub agent gets requests_applied',
   );
   assert.equal(
+    supportTools.some((t) => t.name === 'requests_needs_admin'),
+    true,
+    'hub agent with requests:triage gets requests_needs_admin',
+  );
+  assert.equal(
     supportTools.some((t) => t.name === 'requests_needs_human'),
     true,
     'hub agent with requests:triage gets requests_needs_human',
+  );
+  assert.equal(
+    toolCatalog({}, reviewerAgent).some((t) => t.name === 'requests_needs_admin'),
+    false,
+    'hub agent without requests:triage does not get requests_needs_admin',
   );
   assert.equal(
     toolCatalog({}, reviewerAgent).some((t) => t.name === 'requests_needs_human'),
@@ -4587,4 +4602,14 @@ test('hub agents can call requests_applied (20+ char evidence) and requests_need
   assert.equal(parked.decidedBy, 'hub-agent:sonya-support');
   assert.equal(seen[1].url, 'http://control.internal/api/requests/req-2/needs-human');
   assert.deepEqual(seen[1].body, { note: 'Delete policy requires human approval' });
+
+  const parkedCanonical = await callTool(
+    'requests_needs_admin',
+    { id: 'req-3', note: 'Security review requires hub admin approval' },
+    auth,
+    deps,
+  );
+  assert.equal(parkedCanonical.status, 'needs-human');
+  assert.equal(seen[2].url, 'http://control.internal/api/requests/req-3/needs-human');
+  assert.deepEqual(seen[2].body, { note: 'Security review requires hub admin approval' });
 });

@@ -196,6 +196,7 @@ export const APPROVE_TOOL = 'requests_approve';
 export const REJECT_TOOL = 'requests_reject';
 export const CLOSE_TOOL = 'requests_close';
 export const APPLIED_TOOL = 'requests_applied';
+export const NEEDS_ADMIN_TOOL = 'requests_needs_admin';
 export const NEEDS_HUMAN_TOOL = 'requests_needs_human';
 export const COMMENT_TOOL = 'requests_comment';
 export const COMMENTS_TOOL = 'requests_comments';
@@ -440,11 +441,32 @@ function appliedTool(principal = null) {
   };
 }
 
+function needsAdminTool() {
+  return {
+    name: NEEDS_ADMIN_TOOL,
+    description:
+      'Park an open request as needs-admin (wire status needs-human) as a hub agent holding requests:triage when a security, cost, delete, policy, or TCB gate requires admin or human approval. Sets status to needs-human and records decidedBy so the spoke and Hub Pulse see the escalation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Request id' },
+        note: {
+          type: 'string',
+          description:
+            'Why admin or human review is needed and what decision is requested, 10-1000 characters',
+        },
+      },
+      required: ['id', 'note'],
+      additionalProperties: false,
+    },
+  };
+}
+
 function needsHumanTool() {
   return {
     name: NEEDS_HUMAN_TOOL,
     description:
-      'Park an open request as needs-human as a hub agent holding requests:triage when a security, cost, delete, policy, or TCB gate requires human approval. Sets status to needs-human and records decidedBy so the spoke and Hub Pulse see the escalation.',
+      'Legacy alias for requests_needs_admin. Park an open request as needs-human as a hub agent holding requests:triage when a security, cost, delete, policy, or TCB gate requires admin or human approval. Sets status to needs-human and records decidedBy so the spoke and Hub Pulse see the escalation.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2153,7 +2175,7 @@ export function toolCatalog(env = process.env, principal = null) {
           previewTool(principal),
           closeTool(principal),
           appliedTool(principal),
-          ...(canHubAgentTriage(principal) ? [needsHumanTool()] : []),
+          ...(canHubAgentTriage(principal) ? [needsAdminTool(), needsHumanTool()] : []),
         ]
       : [];
   const comments =
@@ -2378,7 +2400,11 @@ export function capabilities(env = process.env, principal = null) {
   const withheldDecisions = hubAdmin
     ? []
     : hubAgent
-      ? [APPROVE_TOOL, REJECT_TOOL, ...(hubAgentTriage ? [] : [NEEDS_HUMAN_TOOL])]
+      ? [
+          APPROVE_TOOL,
+          REJECT_TOOL,
+          ...(hubAgentTriage ? [] : [NEEDS_ADMIN_TOOL, NEEDS_HUMAN_TOOL]),
+        ]
       : [...DECISION_TOOLS];
   const canComment = hubAdmin || hubAgent;
   const withheldComments = canComment ? [] : [COMMENT_TOOL, COMMENTS_TOOL];
@@ -2398,8 +2424,8 @@ export function capabilities(env = process.env, principal = null) {
           ? 'Request preview is a human hub-admin session bound to hub, or a hub agent about to close or mark a support request applied. It reads the revision and does not decide.'
           : name === APPLIED_TOOL
             ? 'Marking a request applied is a human hub-admin session bound to hub, or a hub agent marking a support request applied with an evidence note. Compare-and-set on the previewed payload hash and updatedAt.'
-            : name === NEEDS_HUMAN_TOOL
-              ? 'Parking a request as needs-human requires a hub agent holding requests:triage.'
+            : name === NEEDS_ADMIN_TOOL || name === NEEDS_HUMAN_TOOL
+              ? 'Parking a request as needs-admin / needs-human requires a hub agent holding requests:triage.'
               : name === CLOSE_TOOL
                 ? 'Closing a request is a human hub-admin session bound to hub, or a hub agent closing a support request. Compare-and-set on the previewed payload hash and updatedAt. Closed is not a refusal. site-publish stays on the Pulse path. A spoke agent cannot close.'
                 : 'Approving or rejecting a request is a human hub-admin session bound to hub. Compare-and-set on the previewed payload hash and updatedAt. site-publish stays on the Pulse path. A hub agent does not approve or reject here.',
@@ -2495,7 +2521,12 @@ export function capabilities(env = process.env, principal = null) {
     decisions: hubAdmin
       ? [...DECISION_TOOLS]
       : hubAgent
-        ? [PREVIEW_TOOL, CLOSE_TOOL, APPLIED_TOOL, ...(hubAgentTriage ? [NEEDS_HUMAN_TOOL] : [])]
+        ? [
+            PREVIEW_TOOL,
+            CLOSE_TOOL,
+            APPLIED_TOOL,
+            ...(hubAgentTriage ? [NEEDS_ADMIN_TOOL, NEEDS_HUMAN_TOOL] : []),
+          ]
         : [],
     requestComments: canComment ? [COMMENT_TOOL, COMMENTS_TOOL] : [],
     withheld,
@@ -3489,10 +3520,10 @@ async function callDecision(name, args, auth, deps) {
   };
 }
 
-async function callNeedsHuman(args, auth, deps) {
+async function callNeedsHuman(args, auth, deps, toolNameUsed = NEEDS_HUMAN_TOOL) {
   if (!canHubAgentTriage(auth?.principal)) {
     throw Object.assign(
-      new Error(`${NEEDS_HUMAN_TOOL} requires a hub agent holding requests:triage`),
+      new Error(`${toolNameUsed} requires a hub agent holding requests:triage`),
       { code: 'forbidden' },
     );
   }
@@ -4423,7 +4454,8 @@ export async function callTool(name, args, auth, deps) {
   if (name === PREVIEW_TOOL) return callPreview(args, auth, deps);
   if (name === APPROVE_TOOL || name === REJECT_TOOL || name === APPLIED_TOOL)
     return callDecision(name, args, auth, deps);
-  if (name === NEEDS_HUMAN_TOOL) return callNeedsHuman(args, auth, deps);
+  if (name === NEEDS_ADMIN_TOOL || name === NEEDS_HUMAN_TOOL)
+    return callNeedsHuman(args, auth, deps, name);
   if (name === CLOSE_TOOL) return callClose(args, auth, deps);
   if (name === COMMENT_TOOL) return callComment(args, auth, deps);
   if (name === COMMENTS_TOOL) return callComments(args, auth, deps);

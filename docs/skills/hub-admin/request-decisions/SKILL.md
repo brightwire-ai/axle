@@ -4,11 +4,11 @@ Use this when the signed-in hub admin wants the assistant to approve or reject a
 
 Who answers a ticket first, the response times, and the hub-agent handoff are in [hub-tickets](../hub-tickets/SKILL.md). This skill is the call-by-call recipe both roles use.
 
-Approve and reject stay a human hub admin (Keycloak group `hub-admins` in the hub realm); a hub agent and a spoke agent cannot call `requests_approve` or `requests_reject` on Axle MCP. A hub agent may preview any request, close a `support` request (`requests_close`), mark a `support` request applied with a 20+ character evidence note (`requests_applied`), and — when holding `requests:triage` — park an open request for human review (`requests_needs_human`). A spoke agent cannot call any decision tool. A hub admin is a person; an agent never holds that role.
+Approve and reject stay a human hub admin (Keycloak group `hub-admins` in the hub realm); a hub agent and a spoke agent cannot call `requests_approve` or `requests_reject` on Axle MCP. A hub agent may preview any request, close a `support` request (`requests_close`), mark a `support` request applied with a 20+ character evidence note (`requests_applied`), and — when holding `requests:triage` — park an open request for admin/human review (`requests_needs_admin` or legacy alias `requests_needs_human`). A spoke agent cannot call any decision tool. A hub admin is a person; an agent never holds that role.
 
 ## Steps
 
-1. Read the queue with `requests_list` (`status: "open,needs-human"`, `order: "oldest"`) or `requests_get` if you do not already have the request id. An empty list on an older Control API image is not an empty queue; read each status separately.
+1. Read the queue with `requests_list` (`status: "open,needs-admin"` or wire `status: "open,needs-human"`, `order: "oldest"`) or `requests_get` if you do not already have the request id. An empty list on an older Control API image is not an empty queue; read each status separately.
 2. Call `requests_preview` with `{id}`. Read the kind, `payloadHash`, `updatedAt`, `policyClassification`, and `delegation.inside` (`policies/delegation.yaml`). `delegation.inside: false` means a hub agent could not approve it. A hub admin still can, after this preview.
 3. If `mcpDecision` is `refused`, stop. That is a `site-publish`. Production publish and rollback stay on the Pulse path. Do not approve or reject it here. Cancel a pending publish with `requests_cancel` when the hub admin asks to drop it.
 4. If `policyClassification.coreApprovalRequired` is true, the Control API still enforces `coreApproval` on the decision, including when `needsHuman` is true. A `policy` request is in this set when it edits a core path. Do not tell the hub admin it is already decided.
@@ -44,15 +44,15 @@ Spoke agents read the result from `outcome` on `GET /api/tenants/<slug>/requests
 
 A human decision is `channel: mcp` and `decidedBy: hub-admin:<email>` of the signed-in person. The assistant's client id is not the decider. A hub-agent decision records `decidedBy: hub-agent:<persona>`.
 
-## Hub agent support decisions (`requests_close`, `requests_applied`, `requests_needs_human`)
+## Hub agent support decisions (`requests_close`, `requests_applied`, `requests_needs_admin` / `requests_needs_human`)
 
-A hub agent closes or marks kind `support` applied itself after verification, and parks gated tickets as `needs-human`. Approve, reject, and every non-support kind stay with the human hub admin (or delegated Control API approval where configured).
+A hub agent closes or marks kind `support` applied itself after verification, and parks gated tickets in Needs Admin (wire status `needs-human`). Approve, reject, and every non-support kind stay with the human hub admin (or delegated Control API approval where configured).
 
 1. **Close (`requests_close`):** Call `requests_preview` with `{id}`, then `requests_close` with `{id, closeReason, note, payloadHash, updatedAt}`. `closeReason` is `tracked_elsewhere`, `completed_elsewhere`, `duplicate`, `superseded`, or `no_longer_needed` (`other` is refused). `note` is required, 1–1000 characters.
    - `tracked_elsewhere` requires `trackingRef`: a GitHub pull request URL (`https://github.com/<owner>/<repo>/pull/<n>`), a GitHub issue URL (`https://github.com/<owner>/<repo>/issues/<n>`), or a request id.
    - `completed_elsewhere` requires `trackingRef`: a GitHub pull request URL or a request id. A board card URL alone is not enough.
 2. **Mark applied (`requests_applied`):** Call `requests_preview` with `{id}`, then `requests_applied` with `{id, note, payloadHash, updatedAt}` where `note` is 20–1000 characters describing the completed fix and verification evidence.
-3. **Park in Needs Admin (`requests_needs_human`):** Requires `requests:triage`. Call `requests_needs_human` with `{id, note}` (10–1000 characters explaining the gate and decision requested). Moves `open` -> `needs-human` (displayed as **Needs Admin** in Pulse and board setup), sets `decidedBy: hub-agent:<persona>`, alerts the hub approvals channel, and notifies the spoke when `blockerLoop.enabled` is true.
+3. **Park in Needs Admin (`requests_needs_admin`, legacy alias `requests_needs_human`):** Requires `requests:triage`. Call `requests_needs_admin` (or `requests_needs_human`) with `{id, note}` (10–1000 characters explaining the gate and decision requested). Moves `open` -> `needs-human` (displayed as **Needs Admin** in Pulse and board setup), sets `decidedBy: hub-agent:<persona>`, alerts the hub approvals channel, and notifies the spoke when `blockerLoop.enabled` is true.
 4. Confirm with `requests_get`: `status` (`closed`, `applied`, or `needs-human`), `decidedBy: hub-agent:<persona>`, and `outcome`.
 
 For `requests_close` and `requests_applied`, a changed `payloadHash` or `updatedAt` is 409. A second close is 409. `applied` and `cancelled` are 409. A `rejected` support request can be closed once (`correction: true`). Budget, policy, publish, secrets, model auth, and every other non-support kind are 403.

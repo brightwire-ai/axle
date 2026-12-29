@@ -10,6 +10,7 @@
 
 import { cardOrigin } from './card-events.js';
 import { mattermostCall } from './chat.js';
+import { reviewListKind } from './review-list-compat.js';
 
 const WEEKDAYS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 
@@ -293,7 +294,7 @@ export function decisionNeeded(card, comments = [], { machineAuthors = null, det
   if (detail) return String(detail).trim().slice(0, 180);
   const list = String(card?.list || '');
   if (list === 'Blockers') return 'unstick the blocker';
-  if (list === 'Human Review') return 'a decision on this card';
+  if (reviewListKind(list) !== null) return 'a decision on this card';
   return `waiting in ${list || 'this list'}`;
 }
 

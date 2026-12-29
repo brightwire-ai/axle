@@ -14,9 +14,10 @@
 // and a rename undoes it. The gateway's own planka_archive_board stays
 // destructive for agents.
 //
-// planka_list_human_review is `edgeOnly`: mcp-planka has no such tool. The
-// edge reads planka_board_summary per allowlisted board and keeps the cards on
-// the Human Review list.
+// planka_list_admin_review (and legacy alias planka_list_human_review) is
+// `edgeOnly`: mcp-planka has no such tool. The edge reads planka_board_summary
+// per allowlisted board and keeps the cards on Admin Review and legacy Human
+// Review lists, deduplicated by card id.
 //
 // Human-driven writes are attributed to the Keycloak hub admin, not the hub
 // tenant API key. The assistant shares that person's Keycloak subject and
@@ -26,6 +27,18 @@
 // this edge's allowlist checks). Spoke principals are outside this contract.
 
 import { createHash } from 'node:crypto';
+import {
+  collectReviewCards,
+  isHumanOnlyGate,
+  isNeedsAdminLabel,
+  isReviewStateStatus,
+  normalizeListName,
+  REVIEW_LIST_CANONICAL,
+  REVIEW_LIST_LEGACY,
+  REVIEW_LIST_NAMES,
+  resolveReviewLists,
+  reviewListKind,
+} from './review-list-compat.js';
 
 export const HUB_PLANKA_POLICY_VERSION = '2026-10-08';
 
@@ -181,12 +194,26 @@ export const HUB_PLANKA_TOOLS = Object.freeze([
     },
   },
   {
+    name: 'planka_list_admin_review',
+    tier: 'read',
+    scope: 'human-review',
+    edgeOnly: true,
+    description:
+      'Every card on an Admin Review (or legacy Human Review) list across the allowlisted hub boards (or one project), deduplicated by cardId, oldest change first: board, listId, list, listKind, labels, assignees, idle days, the card-state.v1 status and owner, hold (human or return), additive reviewTarget (human, admin, or return), and the EPIC status. Archived boards are skipped. No descriptions or comment texts. withComments adds the last comment shape (one request per card, slow on many boards). Read-only.',
+    args: {
+      projectId: id(false),
+      minDays: { type: 'integer', minimum: 0, maximum: 365 },
+      withComments: bool(),
+      limit: { type: 'integer', minimum: 1, maximum: 300 },
+    },
+  },
+  {
     name: 'planka_list_human_review',
     tier: 'read',
     scope: 'human-review',
     edgeOnly: true,
     description:
-      'Every card on a Human Review list across the allowlisted hub boards (or one project), oldest change first: board, labels, assignees, idle days, the card-state.v1 status and owner, hold (human or return), and the EPIC status. hold human is waiting on a person (owner_type human, status human-review or needs-human, or the needs-human label). hold return is an agent-owned or STATE-less card that belongs on a working list. Archived boards are skipped. No descriptions or comment texts. withComments adds the last comment shape (one request per card, slow on many boards). Read-only.',
+      'Legacy alias for planka_list_admin_review. Every card on an Admin Review or legacy Human Review list across the allowlisted hub boards (or one project), deduplicated by cardId, oldest change first: board, listId, list, listKind, labels, assignees, idle days, the card-state.v1 status and owner, hold (human or return), additive reviewTarget (human, admin, or return), and the EPIC status. Archived boards are skipped. No descriptions or comment texts. withComments adds the last comment shape (one request per card, slow on many boards). Read-only.',
     args: {
       projectId: id(false),
       minDays: { type: 'integer', minimum: 0, maximum: 365 },
@@ -579,51 +606,91 @@ export function archiveEligibility(
   return out(false, 'unknown reason');
 }
 
-/** The board-conventions list a person must act on. Same name the Control API card sweep reads (sweep.js LISTS). */
-export const HUB_PLANKA_HUMAN_REVIEW_LIST = 'Human Review';
-
-const HUMAN_REVIEW_STATUSES = new Set(['human-review', 'needs-human', 'human']);
+/** Canonical board-conventions review list name. */
+export const HUB_PLANKA_ADMIN_REVIEW_LIST = REVIEW_LIST_CANONICAL;
+/** Legacy board-conventions review list name kept for backward compatibility. */
+export const HUB_PLANKA_HUMAN_REVIEW_LIST = REVIEW_LIST_LEGACY;
+export const HUB_PLANKA_REVIEW_LISTS = REVIEW_LIST_NAMES;
 
 /**
- * Same rule as review-hold.js `reviewDisposition`. Inlined so this file stays
- * a single copy mcp-axle can vendor (its only import is node:crypto).
+ * Target reviewer for a review-list card (`'human'`, `'admin'`, or `'return'`).
+ * Explicit human-only gates (`owner_type: 'human'`, `human-only`, `protected`, `core-approval`,
+ * `hard-limit`, `site-publish`) always return `'human'`. Routine review statuses (`admin-review`,
+ * `human-review`, `needs-admin`, `needs-human`, `human`) or labels (`needs-admin`, `needs-human`)
+ * return `'admin'`. Everything else returns `'return'`.
+ */
+export function humanReviewTarget(card) {
+  const state =
+    card?.state && typeof card.state === 'object' && !Array.isArray(card.state) ? card.state : null;
+  if (isHumanOnlyGate(card, state)) return 'human';
+  if (!state || !Object.keys(state).length) return 'return';
+  const labeled = (Array.isArray(card.labels) ? card.labels : []).some((label) =>
+    isNeedsAdminLabel(label),
+  );
+  if (isReviewStateStatus(state.status) || labeled) return 'admin';
+  return 'return';
+}
+
+/**
+ * Same rule as review-hold.js `reviewDisposition`. Preserves `'human' | 'return'` return values
+ * while recognizing both canonical (`admin-review` / `needs-admin`) and legacy (`human-review` /
+ * `needs-human`) holds and explicit human-only gates.
  */
 export function humanReviewHold(card) {
-  const state = card?.state;
-  if (!state || typeof state !== 'object' || Array.isArray(state) || !Object.keys(state).length)
-    return 'return';
-  const status = String(state.status ?? '')
-    .trim()
-    .toLowerCase();
-  const ownerType = String(state.owner_type ?? '')
-    .trim()
-    .toLowerCase();
-  const labeled = (Array.isArray(card.labels) ? card.labels : []).some(
-    (label) => String(label).trim().toLowerCase() === 'needs-human',
-  );
-  if (ownerType === 'human' || HUMAN_REVIEW_STATUSES.has(status) || labeled) return 'human';
-  return 'return';
+  return humanReviewTarget(card) === 'return' ? 'return' : 'human';
 }
 
 const STATE_KEYS = ['card', 'status', 'owner', 'owner_type', 'parent', 'origin', 'human'];
 
 /**
- * Human Review cards of one planka_board_summary, with idle days from the
- * card's last change. Only short card-state.v1 fields are kept. Pure.
+ * Admin Review / legacy Human Review cards of one planka_board_summary, deduplicated by cardId,
+ * with idle days from the card's last change. Only short card-state.v1 fields are kept. Pure.
  */
 export function humanReviewRows(summary, board, nowMs = Date.now()) {
   const cards = Array.isArray(summary?.cards) ? summary.cards : [];
   const epicStatus =
     summary?.epic?.state?.status == null ? null : String(summary.epic.state.status);
-  const want = HUB_PLANKA_HUMAN_REVIEW_LIST.toLowerCase();
+  const hasLists = Array.isArray(summary?.lists) && summary.lists.length > 0;
+  const listMetaById = new Map();
+  const listMetaByName = new Map();
+  let matchedCards;
+  if (hasLists) {
+    const resolution = resolveReviewLists(summary.lists);
+    for (const list of resolution.lists) {
+      const idStr = String(list.id);
+      if (!listMetaById.has(idStr)) listMetaById.set(idStr, list);
+      const norm = normalizeListName(list.name);
+      if (norm && !listMetaByName.has(norm)) listMetaByName.set(norm, list);
+    }
+    matchedCards = collectReviewCards(cards, resolution).cards;
+  } else {
+    const seen = new Set();
+    matchedCards = [];
+    for (const card of cards) {
+      if (!card || typeof card !== 'object') continue;
+      if (reviewListKind(card.list) === null) continue;
+      if (card.id !== null && card.id !== undefined && card.id !== '') {
+        const key = String(card.id);
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      matchedCards.push(card);
+    }
+  }
+
   const rows = [];
-  for (const card of cards) {
-    if (
-      String(card?.list || '')
-        .trim()
-        .toLowerCase() !== want
-    )
-      continue;
+  for (const card of matchedCards) {
+    const meta =
+      card.listId !== null && card.listId !== undefined && card.listId !== ''
+        ? listMetaById.get(String(card.listId)) || null
+        : listMetaByName.get(normalizeListName(card.list)) || null;
+    const listId = meta
+      ? String(meta.id)
+      : card.listId !== null && card.listId !== undefined && card.listId !== ''
+        ? String(card.listId)
+        : null;
+    const listName = meta?.name != null ? String(meta.name) : String(card.list || '');
+    const listKind = meta?.kind ?? reviewListKind(listName);
     const changed = Date.parse(String(card.updatedAt || card.createdAt || ''));
     const state = {};
     if (card.state && typeof card.state === 'object' && !Array.isArray(card.state)) {
@@ -632,12 +699,16 @@ export function humanReviewRows(summary, board, nowMs = Date.now()) {
           state[key] = String(card.state[key]).slice(0, 200);
       }
     }
+    const reviewTarget = humanReviewTarget(card);
     rows.push({
       cardId: String(card.id),
       name: String(card.name || '').slice(0, 200),
       boardId: board.id,
       board: board.name,
       project: board.projectName,
+      listId,
+      list: listName,
+      listKind,
       labels: Array.isArray(card.labels) ? card.labels : [],
       assignees: Array.isArray(card.assignees) ? card.assignees : [],
       dueDate: card.dueDate ?? null,
@@ -645,7 +716,8 @@ export function humanReviewRows(summary, board, nowMs = Date.now()) {
       updatedAt: Number.isFinite(changed) ? new Date(changed).toISOString() : null,
       idleDays: Number.isFinite(changed) ? Math.floor((nowMs - changed) / DAY_MS) : null,
       state,
-      hold: humanReviewHold(card),
+      hold: reviewTarget === 'return' ? 'return' : 'human',
+      reviewTarget,
       stateError: card.stateError ?? null,
       epicStatus,
       ...(card.lastComment !== undefined ? { lastComment: card.lastComment } : {}),

@@ -3,6 +3,13 @@ import { test } from 'node:test';
 
 import {
   collectReviewCards,
+  HUMAN_ONLY_GATE_LABELS,
+  isHumanOnlyGate,
+  isNeedsAdminLabel,
+  isReviewStateStatus,
+  NEEDS_ADMIN_LABEL,
+  NEEDS_ADMIN_LABELS,
+  NEEDS_HUMAN_LABEL,
   normalizeListName,
   REVIEW_LIST_CANONICAL,
   REVIEW_LIST_LEGACY,
@@ -437,4 +444,64 @@ test('inputs are not mutated by any function', () => {
   assert.deepEqual(cards, cardsBefore);
   assert.deepEqual(resolution, resolutionBefore);
   assert.deepEqual(lists, listsBefore);
+});
+
+test('label and review-state helpers recognize canonical and legacy values', () => {
+  assert.equal(NEEDS_ADMIN_LABEL, 'needs-admin');
+  assert.equal(NEEDS_HUMAN_LABEL, 'needs-human');
+  assert.deepEqual([...NEEDS_ADMIN_LABELS], ['needs-admin', 'needs-human']);
+  assert.ok(HUMAN_ONLY_GATE_LABELS.includes('human-only'));
+  assert.ok(HUMAN_ONLY_GATE_LABELS.includes('site-publish'));
+
+  for (const label of [
+    'needs-admin',
+    'needs-human',
+    'Needs Admin',
+    '  NEEDS   HUMAN ',
+    { name: 'needs-admin' },
+  ]) {
+    assert.equal(isNeedsAdminLabel(label), true);
+  }
+  for (const label of ['admin-review', 'human-only', 'blocked', '', null, 42]) {
+    assert.equal(isNeedsAdminLabel(label), false);
+  }
+
+  for (const status of [
+    'admin-review',
+    'human-review',
+    'needs-admin',
+    'needs-human',
+    'human',
+    'Needs Admin',
+    'Needs Human',
+  ]) {
+    assert.equal(isReviewStateStatus(status), true);
+  }
+  for (const status of ['in-progress', 'qa', 'done', 'blocked', '', null]) {
+    assert.equal(isReviewStateStatus(status), false);
+  }
+});
+
+test('isHumanOnlyGate detects explicit human-only markers and excludes routine admin review', () => {
+  assert.equal(isHumanOnlyGate({ state: { owner_type: 'human' } }), true);
+  assert.equal(isHumanOnlyGate({ state: { approval: 'human-only' } }), true);
+  assert.equal(isHumanOnlyGate({ labels: ['human-only'] }), true);
+  assert.equal(isHumanOnlyGate({ labels: ['protected'] }), true);
+  assert.equal(isHumanOnlyGate({ labels: ['core-approval'] }), true);
+  assert.equal(isHumanOnlyGate({ labels: ['hard-limit'] }), true);
+  assert.equal(isHumanOnlyGate({ labels: ['site-publish'] }), true);
+  assert.equal(
+    isHumanOnlyGate(
+      { labels: ['needs-admin'] },
+      { status: 'admin-review', owner_type: 'persona' },
+    ),
+    false,
+  );
+  assert.equal(
+    isHumanOnlyGate(
+      { labels: ['needs-human'] },
+      { status: 'human-review', owner_type: 'assistant' },
+    ),
+    false,
+  );
 });

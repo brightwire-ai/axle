@@ -20,6 +20,7 @@ export const HUB_TICKETS_DECISION_LIST_ALIASES = Object.freeze([
   'Needs Admin',
   'Needs Human',
   'Human Review',
+  'Admin Review',
 ]);
 
 export const HUB_TICKETS_LISTS = Object.freeze([

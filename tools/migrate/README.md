@@ -32,6 +32,7 @@ fleet repo under `docs/migration/`. Runbook: `docs/runbooks/tenant-migration.md`
 | `canonical-state.sh <slug> export\|materialize\|split-plan\|dry-run\|apply\|rollback ...` | **Explicit opt-in** bounded `export-stream`/`receive-stream` (no bulk source `/tmp`), materialize (optional `--schema-only`), `split-plan` for Azure-sized CAS batches, initial|three-way merge. See [Canonical state (opt-in)](#canonical-state-opt-in) | source: read-only iterate stream; host: receive/plan/split; target: bounded CAS apply + journal (Chroma SQL apply blocked) |
 | `twenty-workspace-rows.sh export\|plan\|apply ...` | **Explicit opt-in** source-only Twenty workspace business-row merge (allowlisted `company`/`person`/`opportunity`/`task`/`taskTarget`). Default apply is dry-run; pass `--yes` for live apply (operator opt-in). Exact `to_jsonb`/`jsonb_populate_record` payloads; insert-only if PK absent (ROW_COUNT-accurate); matching alive → noop; soft-deleted/different → fail-closed; schema/PK/FK contract re-checked under locks. See [Twenty workspace rows (opt-in)](#twenty-workspace-rows-opt-in) | source/target: SELECT via Twenty app PG URL; apply writes only with explicit `--yes` |
 | `module-row-delta.sh export\|plan\|apply\|emit-apply ...` | **Explicit opt-in** Planka + Books logical incremental delta. Read-only snapshot, offline plan, dry-run apply unless `--yes`. Preserves target-only rows, updates a shared row only from a three-way base or an explicit resolution hash, and never picks the newest timestamp. See [Planka and Books delta (opt-in)](#planka-and-books-delta-opt-in) | source: read-only node `pg` or PHP PDO stream, no pod file writes; target apply only with `--yes`; `--local` keeps a host `psql`/`mysql` client |
+| `migrate-planka-admin-review.mjs [--dry-run\|--apply] [--include-hub-tickets] [--reattach-mixed-labels] [--projects <a,b>]` | Repeatable, idempotent Planka migration (Axle #84): renames legacy `Human Review` lists -> `Admin Review` and `needs-human` labels -> `needs-admin` in-place via `PATCH /api/lists/:id` and `PATCH /api/labels/:id` (and optionally Hub tickets `Needs Human`/`Human Review` -> `Needs Admin`). Preserves all Planka IDs, card positions, history, attachments, and active claims; holds mixed boards without destructive merges or deletes; skips `[ARCHIVED...]` boards. See [Planka Admin Review & needs-admin migration](#planka-admin-review--needs-admin-migration) | `--dry-run` (default): 0 writes; `--apply`: in-place PATCH renames only (2nd run is a 0-write no-op) |
 | `export-modules.sh <slug> [--execute] [--pvc] [--realm] [--buckets] [--only ...] [--source legacy\|axle] [--to <url>] [--domain-map <old>=<new>]` | Plans (default) or runs module data exports: pg_dump/mysqldump over exec from a source pod that has the client and the DSN (legacy: probed, else the `gcloud sql export` and one-off-Job alternatives; `--source axle`: modules from the source fleet's `modules.yaml`, Axle database names, else the newest module PreSync backup object), PVC tar streams, Keycloak realm read (client secrets stripped; group members) plus `realm-values.yaml` (`lib/realm-to-values.py`: the target `tenantRealms[]` entry), bucket copy source -> local -> target (`gcloud storage rsync` or `azcopy sync --put-md5`) with a name/MD5 comparison in `buckets/<purpose>/verify.json`; dumps archived with `.sha256` sidecars | source: reads; target: bucket or Blob writes |
 | `convert-overlay.py <slug> [--dm-open]` | Legacy `openclaw.json` + `*.local.json5` -> Axle overlay (`entries` roster, `${ENV}` bot-token placeholders, a `default` account -> `main` route binding, `--dm-open` rewrites `dmPolicy: pairing` to `open`, governed-gateway MCP entries), department pack skeleton (personas with tools allow/deny, identity files redacted), `values-fragment.yaml`, `secrets-map.tsv`, `report.md` | local only |
 | `provision-spoke.sh <slug> [--display ..] [--profile ..] [--budget ..] [--commit] [--provider gcp\|azure] [--tf-outputs <json>]` | Renders `spokes/<slug>/{values,modules,pulse-values,egress-allowlist}.yaml` from the reference spoke + inventory + fragment; appends roster, bootstrap tenants, hub `controlApi.tenants`, `tenantRealms`, `governedGateway.tenants`, `mcp.servers.*.tenants`; writes `provision-<slug>.md` (secret names to mint/copy, Terraform step, order of operations). `--provider azure`: `tenant.azure.{clientId,pulseClientId}`, `secrets.azure.*`, module `tenant.azure.clientId` and `az://` backup/Pulse containers from `terraform output -json` (`--tf-outputs`), no `gsaEmail` | fleet checkout only (PR by the operator) |
@@ -513,3 +514,32 @@ tools/migrate/twenty-workspace-rows.sh export \
   --kubeconfig "$SOURCE_KUBECONFIG" --namespace spoke-<slug> \
   --out ~/axle-migrate/<slug>/crm-rows-full/S0
 ```
+
+## Planka Admin Review & needs-admin migration
+
+`migrate-planka-admin-review.mjs` is a repeatable, idempotent CLI to migrate existing Planka boards from legacy `Human Review` / `needs-human` naming to canonical `Admin Review` / `needs-admin` (Axle #84).
+
+### Zero-downtime upgrade order
+
+1. **Deploy runtime dual-name compatibility first** (`control-api`, `mcp-axle`, `mcp-planka`, `pulse`, and `modules/planka` chart). Both `Admin Review` + `Human Review` and `needs-admin` + `needs-human` work side by side with card deduplication by `cardId`.
+2. **Dry-run (default — zero writes):**
+   ```bash
+   PLANKA_URL="https://boards.example.com" \
+   PLANKA_API_KEY="<admin-or-tenant-api-key>" \
+   node tools/migrate/migrate-planka-admin-review.mjs --dry-run
+   ```
+3. **Apply in-place renames** (preserves Planka list/label IDs, card positions, comment history, attachments, and active `mention_queue` claims):
+   ```bash
+   PLANKA_URL="https://boards.example.com" \
+   PLANKA_API_KEY="<admin-or-tenant-api-key>" \
+   node tools/migrate/migrate-planka-admin-review.mjs --apply
+   ```
+   Pass `--include-hub-tickets` to also rename legacy `Needs Human` / `Human Review` on `Hub tickets` boards in-place to `Needs Admin`. Pass `--reattach-mixed-labels` to attach canonical `needs-admin` alongside legacy `needs-human` on mixed-label boards without deleting the legacy label.
+4. **Verify idempotency:** re-run with `--apply` and confirm `"writesCount": 0`.
+
+### Safety guarantees
+
+- **In-place renames only:** `PATCH /api/lists/:id` and `PATCH /api/labels/:id` never recreate lists/labels or drop card attachments/history.
+- **Mixed boards hold safely:** boards with both `Admin Review` and `Human Review` (or duplicate review lists/labels) report `hold-mixed` / `hold-mixed-labels` with card counts and make zero writes. Once an operator drains the legacy list to 0 cards, archive it with `planka_archive_list`.
+- **Archived boards are skipped:** boards matching `/^\[ARCHIVED\b/i` are never modified.
+- **Tests:** `node --test tools/migrate/tests/test_migrate_planka_admin_review.mjs`.

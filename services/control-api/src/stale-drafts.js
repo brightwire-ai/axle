@@ -20,6 +20,8 @@ export const STALE_LABEL = 'stale';
 // overrides. Custom STALE_DRAFT_EXEMPT_LABELS and policy.pr_cleanup labels are always unioned on
 // top of this set.
 export const MANDATORY_HOLD_LABELS = Object.freeze([
+  'admin-review',
+  'needs-admin',
   'human-review',
   'needs-human',
   'human-gated',
@@ -301,7 +303,7 @@ export function renderStaleWarnComment(
   return [
     '## STALE DRAFT',
     `no commits and no comments for ${Math.floor(ev.days)} day(s) (warn at ${warnDays}); a push or a comment resets the clock`,
-    `at ${closeDays} day(s) of inactivity this pull request is closed and its branch \`${pr.headRef || 'head'}\` is kept; reopen it to resume. A keep-open, hold, human-review, or human-gated label leaves it open`,
+    `at ${closeDays} day(s) of inactivity this pull request is closed and its branch \`${pr.headRef || 'head'}\` is kept; reopen it to resume. A keep-open, hold, admin-review, human-review, needs-admin, needs-human, or human-gated label leaves it open`,
     `stale-draft sweeper run ${runId}; no model was called`,
   ].join('\n');
 }

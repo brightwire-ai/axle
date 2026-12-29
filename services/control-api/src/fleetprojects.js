@@ -9,6 +9,7 @@
 
 import { pickColumns, reasonOf } from './fleetread.js';
 import { HttpError } from './http.js';
+import { reviewListKind } from './review-list-compat.js';
 import { boardProfile, isHumanGate, LISTS } from './sweep.js';
 
 /** The only fields a board row may carry (the schema-level allowlist; tests assert nothing else appears). */
@@ -264,7 +265,9 @@ export class FleetProjects {
           ? boardProfile(Object.keys(b.byList).map((name) => ({ name })))
           : null;
         for (const [list, n] of Object.entries(b.byList)) {
-          const col = ROLE_COLUMNS[profile?.roles?.[list] || list];
+          const mappedRole =
+            profile?.roles?.[list] || (reviewListKind(list) !== null ? LISTS.humanReview : list);
+          const col = ROLE_COLUMNS[mappedRole];
           if (col) byRole[col] += n;
           else other += n;
         }
