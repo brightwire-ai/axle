@@ -57,6 +57,7 @@ import { validateNamespaceName } from './diagnostics.js';
 import { parseWindow } from './digest.js';
 import { DIRECTIVE_TYPES, validateDirectiveInput, validateResultInput } from './directives.js';
 import { admittedAgent, CARD_READ, grantCardId } from './dispatch-grants.js';
+import { submissionFromHeaders } from './dispatch-reconcile.js';
 import { registerEmailTurn } from './email-turn.js';
 import { spokeWebPersona } from './firecrawl-contract.js';
 import { parseShape } from './fleetread.js';
@@ -5448,7 +5449,7 @@ export function buildRouter(svc) {
     if (!runners) throw new HttpError(503, 'runners are not configured');
     return runners;
   };
-  r.add('POST', '/api/runners', async ({ principal, body }) => {
+  r.add('POST', '/api/runners', async ({ principal, body, req }) => {
     requireScope(principal, 'runners:create');
     const svcRunners = runnersReady();
     if (!svcRunners.enabled && typeof svcRunners.directives?.create !== 'function')
@@ -5456,10 +5457,14 @@ export function buildRouter(svc) {
         503,
         'runners are not configured (RUNNER_JOB_TEMPLATE_PATH / Kubernetes client)',
       );
+    const submission = submissionFromHeaders(req?.headers);
     // Card reference only. An inline brief, including a pull repair, is 400 and creates nothing.
     return {
       status: 201,
-      body: await svcRunners.dispatchCard(body, principal, { route: 'operator' }),
+      body: await svcRunners.dispatchCard(body, principal, {
+        route: 'operator',
+        ...(submission ? { submission } : {}),
+      }),
     };
   });
   r.add('GET', '/api/runners', async ({ principal, query }) => {
@@ -5673,6 +5678,7 @@ export function buildRouter(svc) {
       const ownershipCaller = resolveSpokeOwnershipPrincipal(principal, req);
       dispatchExpectedOwner = ownerIdentityForPrincipal(ownershipCaller);
     }
+    const submission = submissionFromHeaders(req?.headers);
     return {
       status: 201,
       body: await svcRunners.dispatchCard(body, principal, {
@@ -5685,6 +5691,7 @@ export function buildRouter(svc) {
         // Session persona stamped by the gateway plugin. Not x-axle-persona.
         admittedPersona: req.headers['x-axle-agent'],
         ...(dispatchExpectedOwner ? { expectedOwner: dispatchExpectedOwner } : {}),
+        ...(submission ? { submission } : {}),
         // Requester session from the same turn binding, stored only when it
         // names that persona. Absent or mismatched: the run posts nothing.
         requesterSession: requesterSessionFromTurn(

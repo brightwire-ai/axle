@@ -1625,6 +1625,9 @@ export class CheckFixLoop {
     correctionContext,
     principal,
     track,
+    submission = null,
+    inventoryReader = null,
+    extraInventoryRows = null,
   }) {
     const prev = lineage.latestRunner || null;
     const parentRunId = prev?.id || review.runnerId || null;
@@ -1745,6 +1748,9 @@ export class CheckFixLoop {
       created = await this.runners.create(runnerInput, dispatchPrincipal, {
         slug: review.slug,
         expectedOwner,
+        ...(submission ? { submission } : {}),
+        ...(inventoryReader ? { inventoryReader } : {}),
+        ...(extraInventoryRows ? { extraInventoryRows } : {}),
       });
     } else {
       throw new HttpError(503, 'runners service is not configured for check-fix dispatch');
