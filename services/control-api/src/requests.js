@@ -4214,21 +4214,22 @@ export class Requests {
       let queueState;
       if (isResolved) {
         queueState = 'resolved';
-      } else if (r.status === 'needs-human') {
-        queueState = 'needs-admin';
-        awaitingAdminApproval += 1;
-      } else if (r.status === 'approved') {
-        queueState = 'in-progress';
-        inProgressCount += 1;
-      } else if (firstHubResponseAt) {
-        queueState = 'in-progress';
-        inProgressCount += 1;
-      } else if (escalated) {
-        queueState = 'escalated';
-        openCount += 1;
       } else {
-        queueState = 'open';
         openCount += 1;
+        if (r.status === 'needs-human') {
+          queueState = 'needs-admin';
+          awaitingAdminApproval += 1;
+        } else if (r.status === 'approved') {
+          queueState = 'in-progress';
+          inProgressCount += 1;
+        } else if (firstHubResponseAt) {
+          queueState = 'in-progress';
+          inProgressCount += 1;
+        } else if (escalated) {
+          queueState = 'escalated';
+        } else {
+          queueState = 'open';
+        }
       }
 
       if (Number.isFinite(createdMs) && firstHubResponseAt) {
@@ -4241,10 +4242,21 @@ export class Requests {
       }
 
       const rawCard = r.payload?.cardId || r.payload?.card || null;
-      const cardRef =
+      const cardId =
         typeof rawCard === 'string' && /^[A-Za-z0-9._:-]{1,80}$/.test(rawCard.trim())
           ? rawCard.trim()
           : null;
+      const cardRef = cardId
+        ? {
+            boardId:
+              typeof r.payload?.boardId === 'string' && r.payload.boardId.trim()
+                ? r.payload.boardId.trim().slice(0, 80)
+                : null,
+            cardId,
+            listName: legacyListOf(r.status),
+            url: null,
+          }
+        : null;
 
       const pendingApproval =
         typeof pendingApprovalFor === 'function'
@@ -4258,7 +4270,11 @@ export class Requests {
                 riskTier: tierInfo.riskTier,
                 tierCode: tierInfo.tier,
                 requiresConfirmationStep: tierInfo.requiresConfirmationStep,
-                scope: `${r.slug}:${r.kind}`,
+                scope: {
+                  tenant: r.slug,
+                  resource: `request:${r.id}`,
+                  target: `${r.slug}:${r.kind}`,
+                },
                 summary: `${r.kind} request for ${r.slug} (${r.id})`,
                 payloadHash: requestPayloadHash(r),
                 expiresAt: null,

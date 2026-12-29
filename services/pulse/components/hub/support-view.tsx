@@ -229,7 +229,10 @@ export function SupportView({
         <HubNotice role="alert" tone="warn">
           Your hub admin sign-in has expired. Sign in again to view support tickets, approve
           actions, or change Auto mode (no service-token fallback is used).{' '}
-          <a className="touch-target font-semibold text-brand-purple underline" href={SUPPORT_SIGN_IN}>
+          <a
+            className="touch-target font-semibold text-brand-purple underline"
+            href={SUPPORT_SIGN_IN}
+          >
             Sign in again
           </a>
         </HubNotice>
@@ -454,10 +457,7 @@ export function SupportView({
                     </td>
                     <td {...colL(4)} className={cell}>
                       <div className="space-y-1">
-                        <StateBadge
-                          label={requestStatusLabel(t.status)}
-                          tone={toneOf(t.status)}
-                        />
+                        <StateBadge label={requestStatusLabel(t.status)} tone={toneOf(t.status)} />
                         {t.escalationReason ? (
                           <span className="block text-[11px] text-brand-ink-soft">
                             Escalation: <code>{t.escalationReason}</code>

@@ -3937,12 +3937,30 @@ export function buildRouter(svc) {
       });
       return { ...created, preview };
     }
-    if (body?.action === 'plan.approve') {
+    if (body?.action === 'plan.approve' || body?.action === 'approval.approve') {
       if (principal.role !== 'hub-admin' || principal.binding !== 'hub') {
         throw new HttpError(403, 'plan approval confirmations require a hub-realm hub-admin');
       }
+      const rawApprovalId = typeof body?.approvalId === 'string' ? body.approvalId.trim() : '';
+      const isReqApproval =
+        body?.action === 'approval.approve' &&
+        (rawApprovalId.startsWith('req:') || rawApprovalId.startsWith('request:'));
+      if (isReqApproval) {
+        const reqId = rawApprovalId.slice(rawApprovalId.indexOf(':') + 1).trim();
+        const request = await requests.get(reqId);
+        if (!request) throw new HttpError(404, 'unknown request');
+        return confirmations.create({
+          subject: principal.subject,
+          action: 'request.approve',
+          payloadHash: requestPayloadHash(request),
+          resource: `request:${request.id}`,
+        });
+      }
       if (!plans) throw new HttpError(503, 'assistant plans are not configured');
-      const plan = await plans.store?.getPlan?.(body?.planId);
+      const resolvedPlanId =
+        body?.planId ||
+        (rawApprovalId.startsWith('plan:') ? rawApprovalId.slice('plan:'.length).trim() : '');
+      const plan = await plans.store?.getPlan?.(resolvedPlanId);
       if (!plan) throw new HttpError(404, 'plan not found');
       return confirmations.create({
         subject: principal.subject,

@@ -55,24 +55,25 @@ function makeApproval(overrides: Partial<PendingApprovalItem> = {}): PendingAppr
 
 describe('ApprovalActionCard (#95, #70)', () => {
   it('completes 1-click approval for low-risk item and renders auditId + auto-resume status', async () => {
-    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
-      new Response(
-        JSON.stringify({
-          ok: true,
-          approvalId: 'req:tkt-101',
-          decisionId: 'dec_1',
-          status: 'approved',
-          decidedBy: 'human:admin@example.test via pulse',
-          decidedAt: '2026-12-29T12:01:00Z',
-          surface: 'pulse-support',
-          action: 'support.resolve',
-          riskTier: 'low',
-          tierCode: 'T1',
-          auditId: 'aud_one_click_1',
-          resume: { triggered: true, target: 'mention_queue', eventId: 'evt_77' },
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            approvalId: 'req:tkt-101',
+            decisionId: 'dec_1',
+            status: 'approved',
+            decidedBy: 'human:admin@example.test via pulse',
+            decidedAt: '2026-12-29T12:01:00Z',
+            surface: 'pulse-support',
+            action: 'support.resolve',
+            riskTier: 'low',
+            tierCode: 'T1',
+            auditId: 'aud_one_click_1',
+            resume: { triggered: true, target: 'mention_queue', eventId: 'evt_77' },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -190,14 +191,15 @@ describe('ApprovalActionCard (#95, #70)', () => {
   });
 
   it('handles 409 duplicate and 410 expired cleanly and locks buttons', async () => {
-    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
-      new Response(
-        JSON.stringify({
-          error: 'This approval was already decided. No duplicate action was taken.',
-          code: 'duplicate_approval',
-        }),
-        { status: 409, headers: { 'content-type': 'application/json' } },
-      ),
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({
+            error: 'This approval was already decided. No duplicate action was taken.',
+            code: 'duplicate_approval',
+          }),
+          { status: 409, headers: { 'content-type': 'application/json' } },
+        ),
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 

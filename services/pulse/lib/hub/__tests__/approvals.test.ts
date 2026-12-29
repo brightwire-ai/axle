@@ -115,7 +115,9 @@ describe('loadPendingApprovals and loadApprovalById', () => {
     expect(called).toBe(false);
 
     const okFetch = (async (url: string, init?: RequestInit) => {
-      expect((init?.headers as Record<string, string>)?.authorization).toBe(`Bearer ${HUMAN_TOKEN}`);
+      expect((init?.headers as Record<string, string>)?.authorization).toBe(
+        `Bearer ${HUMAN_TOKEN}`,
+      );
       const u = new URL(url);
       if (u.pathname === '/api/hub/approvals') {
         return json({
@@ -282,7 +284,7 @@ describe('executeApprovalDecision and previewApprovalDecision', () => {
   });
 
   it('surfaces 409 duplicate/already-decided and 410 expired cleanly', async () => {
-    const dupFetch = (async (url: string, init?: RequestInit) => {
+    const dupFetch = (async (_url: string, init?: RequestInit) => {
       if (init?.method === 'POST') {
         return json({ error: 'already decided', code: 'duplicate_approval' }, 409);
       }
@@ -302,7 +304,9 @@ describe('executeApprovalDecision and previewApprovalDecision', () => {
     expect(!dup.ok && dup.notice).toMatch(/already decided/i);
 
     const expFetch = (async () =>
-      json(sampleApproval({ status: 'expired', expiresAt: '2020-01-01T00:00:00Z' }))) as unknown as typeof fetch;
+      json(
+        sampleApproval({ status: 'expired', expiresAt: '2020-01-01T00:00:00Z' }),
+      )) as unknown as typeof fetch;
 
     const exp = await executeApprovalDecision(
       { baseUrl: 'http://control-api:8080', humanToken: HUMAN_TOKEN, fetchImpl: expFetch },
@@ -315,5 +319,42 @@ describe('executeApprovalDecision and previewApprovalDecision', () => {
     );
     expect(exp).toMatchObject({ ok: false, status: 410, code: 'approval_expired' });
     expect(!exp.ok && exp.notice).toMatch(/expired/i);
+  });
+
+  it('sends plan.approve with planId for plan confirmations and normalizes string scopes defensively', async () => {
+    let confirmPayload: Record<string, unknown> | null = null;
+    const planFetch = (async (url: string, init?: RequestInit) => {
+      const u = new URL(url);
+      if (u.pathname === '/api/confirmations') {
+        confirmPayload = JSON.parse(String(init?.body || '{}'));
+        return json({ id: CONFIRM_ID, expiresAt: Date.now() + 300_000 });
+      }
+      return json(
+        sampleApproval({
+          approvalId: 'plan:plan-99',
+          targetKind: 'plan',
+          targetId: 'plan-99',
+          requestId: null,
+          planId: 'plan-99',
+          riskTier: 'high',
+          tierCode: 'T3_VERIFIED',
+          requiresConfirmationStep: true,
+          scope: 'ns/dep',
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const preview = await previewApprovalDecision(
+      { baseUrl: 'http://control-api:8080', humanToken: HUMAN_TOKEN, fetchImpl: planFetch },
+      { id: 'plan:plan-99', action: 'approve', payloadHash: 'sha256:abcdef0123456789' },
+    );
+    expect(preview.ok).toBe(true);
+    if (!preview.ok) throw new Error(preview.notice);
+    expect(confirmPayload).toEqual({
+      action: 'plan.approve',
+      planId: 'plan-99',
+      approvalId: 'plan:plan-99',
+    });
+    expect(preview.data.scope.target).toBe('ns/dep');
   });
 });

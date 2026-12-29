@@ -491,10 +491,7 @@ test('isHumanOnlyGate detects explicit human-only markers and excludes routine a
   assert.equal(isHumanOnlyGate({ labels: ['hard-limit'] }), true);
   assert.equal(isHumanOnlyGate({ labels: ['site-publish'] }), true);
   assert.equal(
-    isHumanOnlyGate(
-      { labels: ['needs-admin'] },
-      { status: 'admin-review', owner_type: 'persona' },
-    ),
+    isHumanOnlyGate({ labels: ['needs-admin'] }, { status: 'admin-review', owner_type: 'persona' }),
     false,
   );
   assert.equal(

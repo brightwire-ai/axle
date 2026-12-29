@@ -5,10 +5,10 @@ import {
   type LinkedIssueState,
   normalizeOverviewTicket,
   normalizeSupportKpis,
-  sortSupportRows,
   SUPPORT_TICKETS_LIMIT,
   type SupportOverviewData,
   type SupportTicketRow,
+  sortSupportRows,
 } from './support-model';
 
 export * from './support-model';
@@ -84,10 +84,9 @@ export async function loadSupportOverview(
       : SUPPORT_TICKETS_LIMIT;
   const limit = Math.max(1, Math.min(SUPPORT_TICKETS_LIMIT, Math.floor(rawLimit)));
 
-  const overviewRes = await client.read<unknown>(
-    `/api/hub/support/overview?limit=${limit}`,
-    { includeErrorDetails: true },
-  );
+  const overviewRes = await client.read<unknown>(`/api/hub/support/overview?limit=${limit}`, {
+    includeErrorDetails: true,
+  });
 
   if (!overviewRes.ok) {
     return {

@@ -224,7 +224,13 @@ describe('parseSupportFilter and dual-name recognition (#95)', () => {
   });
 
   it('dual-recognizes Needs Admin, Needs Human, Human Review, and Admin Review list names', () => {
-    for (const name of ['Needs Admin', 'Needs Human', 'Human Review', 'Admin Review', 'needs-human']) {
+    for (const name of [
+      'Needs Admin',
+      'Needs Human',
+      'Human Review',
+      'Admin Review',
+      'needs-human',
+    ]) {
       expect(isNeedsAdminListName(name), name).toBe(true);
     }
     expect(isNeedsAdminListName('In Progress')).toBe(false);
@@ -385,9 +391,7 @@ describe('loadSupportOverview (#95)', () => {
       'tkt-resolved-auto-0005',
       'tkt-resolved-admin-0006',
     ]);
-    expect(filterSupportRows(rows, 'escalated').map((r) => r.id)).toContain(
-      'tkt-needs-admin-0001',
-    );
+    expect(filterSupportRows(rows, 'escalated').map((r) => r.id)).toContain('tkt-needs-admin-0001');
     expect(filterSupportRows(rows, 'escalated').map((r) => r.id)).toContain(
       'tkt-resolved-admin-0006',
     );
@@ -441,8 +445,8 @@ describe('loadSupportOverview (#95)', () => {
       null,
       NOW,
     );
-    expect(a && b).toBeTruthy();
-    const merged = deduplicateSupportTickets([a!, b!]);
+    if (!a || !b) throw new Error('expected normalized tickets');
+    const merged = deduplicateSupportTickets([a, b]);
     expect(merged).toHaveLength(1);
     expect(merged[0].queueState).toBe('needs-admin');
   });

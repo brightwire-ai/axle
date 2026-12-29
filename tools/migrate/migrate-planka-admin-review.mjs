@@ -306,7 +306,8 @@ export function planBoardMigration(
   boardDoc,
   { includeHubTickets = false, reattachMixedLabels = false, knownListIds = [] } = {},
 ) {
-  const board = boardDoc?.item && typeof boardDoc.item === 'object' ? boardDoc.item : boardDoc || {};
+  const board =
+    boardDoc?.item && typeof boardDoc.item === 'object' ? boardDoc.item : boardDoc || {};
   const boardId = String(board.id ?? '');
   const boardName = String(board.name ?? '');
 
@@ -316,8 +317,20 @@ export function planBoardMigration(
       boardName,
       skipped: true,
       skipReason: 'archived',
-      listPlan: { status: 'skipped_archived', action: 'none', writes: [], warnings: [], preservedIds: [] },
-      labelPlan: { status: 'skipped_archived', action: 'none', writes: [], warnings: [], preservedIds: [] },
+      listPlan: {
+        status: 'skipped_archived',
+        action: 'none',
+        writes: [],
+        warnings: [],
+        preservedIds: [],
+      },
+      labelPlan: {
+        status: 'skipped_archived',
+        action: 'none',
+        writes: [],
+        warnings: [],
+        preservedIds: [],
+      },
       writes: [],
       warnings: [],
     };
@@ -366,9 +379,7 @@ export function createPlankaHttpClient({ baseUrl, apiKey = '', token = '', fetch
   if (!apiKey && !token) {
     throw new Error('PLANKA_API_KEY (or --api-key) or PLANKA_TOKEN (or --token) is required');
   }
-  const authHeaders = apiKey
-    ? { 'x-api-key': apiKey }
-    : { authorization: `Bearer ${token}` };
+  const authHeaders = apiKey ? { 'x-api-key': apiKey } : { authorization: `Bearer ${token}` };
 
   async function request(method, path, body) {
     const res = await fetchImpl(`${root}${path}`, {
@@ -428,9 +439,9 @@ export async function migratePlanka({
     if (allowProjects.size > 0 && !allowProjects.has(normalizeListName(item.name))) continue;
     projectMap.set(String(item.id), { id: String(item.id), name: String(item.name || '') });
   }
-  const boards = (Array.isArray(projectsDoc?.included?.boards) ? projectsDoc.included.boards : []).filter(
-    (b) => b?.id && projectMap.has(String(b.projectId || '')),
-  );
+  const boards = (
+    Array.isArray(projectsDoc?.included?.boards) ? projectsDoc.included.boards : []
+  ).filter((b) => b?.id && projectMap.has(String(b.projectId || '')));
 
   const reportBoards = [];
   let totalWritesPlanned = 0;

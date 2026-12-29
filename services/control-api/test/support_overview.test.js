@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import { buildRouter, createHandler, requestListFilter } from '../src/app.js';
+import { ConfirmationStore } from '../src/confirmations.js';
 import { MemoryPlansStore, PlansService } from '../src/plans.js';
 import { Requests } from '../src/requests.js';
 
@@ -212,7 +213,10 @@ test('GET /api/hub/support/overview computes live KPIs, G3-safe tickets with zer
     audit,
   });
 
-  const router = buildRouter({ requests, plans, audit, hubSlug: 'hub' });
+  const confirmations = new ConfirmationStore({
+    now: () => Date.parse('2026-12-29T11:00:00.000Z'),
+  });
+  const router = buildRouter({ requests, plans, confirmations, audit, hubSlug: 'hub' });
   const principals = {
     'tok-admin': {
       kind: 'human',
@@ -298,7 +302,7 @@ test('GET /api/hub/support/overview computes live KPIs, G3-safe tickets with zer
 
   const { kpis, tickets } = ov.body;
   assert.equal(tickets.length, 4);
-  assert.equal(kpis.openCount, 1);
+  assert.equal(kpis.openCount, 2);
   assert.equal(kpis.awaitingAdminApproval, 1);
   assert.equal(kpis.resolvedCount, 2);
   assert.equal(kpis.resolutionVolume.autoResolved, 1);
@@ -308,6 +312,14 @@ test('GET /api/hub/support/overview computes live KPIs, G3-safe tickets with zer
   assert.equal(kpis.escalationRate.total, 4);
   assert.ok(kpis.escalationRate.ratio > 0);
 
+  const openTicket = tickets.find((t) => t.id === 'req-open-1');
+  assert.deepEqual(openTicket.cardRef, {
+    boardId: null,
+    cardId: 'card-101',
+    listName: 'Open',
+    url: null,
+  });
+
   const needsAdminTicket = tickets.find((t) => t.id === 'req-needs-admin-1');
   assert.equal(needsAdminTicket.queueState, 'needs-admin');
   assert.equal(needsAdminTicket.legacyListName, 'Needs Admin');
@@ -316,6 +328,11 @@ test('GET /api/hub/support/overview computes live KPIs, G3-safe tickets with zer
   assert.equal(needsAdminTicket.pendingApproval.tierCode, 'T3_VERIFIED');
   assert.equal(needsAdminTicket.pendingApproval.riskTier, 'human-only');
   assert.equal(needsAdminTicket.pendingApproval.requiresConfirmationStep, true);
+  assert.deepEqual(needsAdminTicket.pendingApproval.scope, {
+    tenant: 'beta',
+    resource: 'request:req-needs-admin-1',
+    target: 'beta:secret-rotate',
+  });
 
   // GET /api/hub/approvals & GET /api/hub/approvals/:id
   const listRes = await call('tok-admin', 'GET', '/api/hub/approvals?status=pending&limit=50');
@@ -326,11 +343,45 @@ test('GET /api/hub/support/overview computes live KPIs, G3-safe tickets with zer
   assert.equal(detailRes.status, 200);
   assert.equal(detailRes.body.approvalId, 'req:req-needs-admin-1');
   assert.equal(detailRes.body.tierCode, 'T3_VERIFIED');
+  assert.deepEqual(detailRes.body.scope, {
+    tenant: 'beta',
+    resource: 'request:req-needs-admin-1',
+    target: 'beta:secret-rotate',
+  });
+
+  // POST /api/confirmations accepts approval.approve for request targets, and
+  // rejecting a T3_VERIFIED request succeeds 1-click without confirmationId
+  const cnfRes = await call('tok-admin', 'POST', '/api/confirmations', {
+    action: 'approval.approve',
+    approvalId: 'req:req-needs-admin-1',
+  });
+  assert.equal(cnfRes.status, 200);
+  assert.ok(cnfRes.body.id);
+
+  // Approving T3_VERIFIED without confirmationId is still refused 403
+  const unconfirmedApprove = await call(
+    'tok-admin',
+    'POST',
+    '/api/hub/approvals/req:req-needs-admin-1/approve',
+    { surface: 'pulse-support', payloadHash: detailRes.body.payloadHash },
+  );
+  assert.equal(unconfirmedApprove.status, 403);
+  assert.equal(unconfirmedApprove.body.code, 'confirmation_required');
+
+  // Rejecting T3_VERIFIED without confirmationId succeeds cleanly (200)
+  const rejected = await call(
+    'tok-admin',
+    'POST',
+    '/api/hub/approvals/req:req-needs-admin-1/reject',
+    { surface: 'pulse-support', payloadHash: detailRes.body.payloadHash, note: 'Not authorized' },
+  );
+  assert.equal(rejected.status, 200);
+  assert.equal(rejected.body.status, 'rejected');
 
   // preview() includes additive needsAdmin alongside needsHuman
-  const preview = await requests.preview('req-needs-admin-1');
-  assert.equal(preview.needsHuman, true);
-  assert.equal(preview.needsAdmin, true);
+  const preview = await requests.preview('req-open-1');
+  assert.equal(preview.needsHuman, false);
+  assert.equal(preview.needsAdmin, false);
 
   // POST /api/requests/:id/needs-admin delegates identically to /needs-human
   const moved = await call('tok-agent', 'POST', '/api/requests/req-open-1/needs-admin', {
@@ -338,4 +389,7 @@ test('GET /api/hub/support/overview computes live KPIs, G3-safe tickets with zer
   });
   assert.equal(moved.status, 200);
   assert.equal(moved.body.status, 'needs-human');
+  const movedPreview = await requests.preview('req-open-1');
+  assert.equal(movedPreview.needsHuman, true);
+  assert.equal(movedPreview.needsAdmin, true);
 });

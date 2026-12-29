@@ -98,7 +98,9 @@ describe('AssistantApprovalDetailPage (/assistant/approvals/[id]) (#70)', () => 
     state.session = null;
     await expect(
       AssistantApprovalDetailPage({ params: Promise.resolve({ id: 'plan:abc-123' }) }),
-    ).rejects.toThrow('REDIRECT /auth/signin?callbackUrl=%2Fassistant%2Fapprovals%2Fplan%3Aabc-123');
+    ).rejects.toThrow(
+      'REDIRECT /auth/signin?callbackUrl=%2Fassistant%2Fapprovals%2Fplan%3Aabc-123',
+    );
     expect(loadApprovalByIdMock).not.toHaveBeenCalled();
   });
 

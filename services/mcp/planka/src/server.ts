@@ -581,7 +581,7 @@ async function seatWriteScope(
     if ('error' in resolved) {
       if (resolved.error === 'ambiguous')
         return refuse(
-          `ambiguous review list '${a.listName}' on mixed board (${resolved.matches.map((l: any) => l.name).join(', ')}); pass exact listName or listId`,
+          `ambiguous review list '${a.listName}' on mixed board (${resolved.matches.map((l) => String(l.name ?? '')).join(', ')}); pass exact listName or listId`,
         );
       return refuse('target list could not be resolved');
     }

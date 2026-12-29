@@ -34,10 +34,7 @@ const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/g;
 
 export function isValidApprovalId(id: unknown): id is string {
   return (
-    typeof id === 'string' &&
-    APPROVAL_ID_RE.test(id) &&
-    !id.includes('..') &&
-    !id.startsWith('.')
+    typeof id === 'string' && APPROVAL_ID_RE.test(id) && !id.includes('..') && !id.startsWith('.')
   );
 }
 
@@ -46,10 +43,7 @@ export function isValidPayloadHash(hash: unknown): hash is string {
 }
 
 export function isValidApprovalSurface(surface: unknown): surface is ApprovalSurface {
-  return (
-    typeof surface === 'string' &&
-    (APPROVAL_SURFACES as readonly string[]).includes(surface)
-  );
+  return typeof surface === 'string' && (APPROVAL_SURFACES as readonly string[]).includes(surface);
 }
 
 export interface ApprovalScope {
@@ -175,6 +169,10 @@ export function normalizeApprovalStatus(
 }
 
 function normalizeScope(raw: unknown): ApprovalScope {
+  if (typeof raw === 'string') {
+    const target = cleanText(raw, 140);
+    return { tenant: null, resource: null, target };
+  }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { tenant: null, resource: null, target: null };
   }

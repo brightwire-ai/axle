@@ -67,7 +67,15 @@ function normalizeSource(raw: unknown, configured: boolean): AssistantSettingsSo
 function normalizeStringList(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const cleaned = raw
-    .filter((v): v is string => typeof v === 'string')
+    .map((v) => {
+      if (typeof v === 'string') return v;
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const obj = v as Record<string, unknown>;
+        if (typeof obj.summary === 'string') return obj.summary;
+        if (typeof obj.label === 'string') return obj.label;
+      }
+      return '';
+    })
     .map((v) => v.replace(/\s+/g, ' ').trim().slice(0, 140))
     .filter(Boolean);
   return cleaned.length > 0 ? cleaned.slice(0, 20) : undefined;

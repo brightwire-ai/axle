@@ -31,7 +31,8 @@ export default async function SupportPage({
   const user = session?.user as PulseUser | undefined;
   if (!user) redirect('/auth/signin?callbackUrl=%2Fsupport');
 
-  const operator = (session as { operator?: unknown } | null)?.operator === true || user.operator === true;
+  const operator =
+    (session as { operator?: unknown } | null)?.operator === true || user.operator === true;
   const viewerOnly = user.viewerOnly === true;
   if (!isAdmin(user) || operator || viewerOnly) {
     return (

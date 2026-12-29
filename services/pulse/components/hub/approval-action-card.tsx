@@ -130,10 +130,7 @@ export function ApprovalActionCard({
   const [note, setNote] = useState('');
   const confirmHeadingRef = useRef<HTMLParagraphElement>(null);
 
-  const twoStep = requiresTwoStepConfirmation(
-    approval.riskTier,
-    approval.requiresConfirmationStep,
-  );
+  const twoStep = requiresTwoStepConfirmation(approval.riskTier, approval.requiresConfirmationStep);
   const expiry = formatExpiryCountdown(approval.expiresAt);
   const alreadyDecided = approval.status === 'approved' || approval.status === 'rejected';
   const expired = approval.status === 'expired' || isApprovalExpired(approval.expiresAt);
@@ -464,7 +461,10 @@ export function ApprovalActionCard({
               {safeDisabledSignIn ? (
                 <>
                   {' '}
-                  <a href={safeDisabledSignIn} className="font-semibold text-brand-purple underline">
+                  <a
+                    href={safeDisabledSignIn}
+                    className="font-semibold text-brand-purple underline"
+                  >
                     Sign in again
                   </a>
                 </>

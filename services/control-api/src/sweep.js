@@ -1295,7 +1295,7 @@ export function evaluateBoard(summary, ctx = {}) {
   const seenCardIds = new Set();
   const cards = [];
   for (const c of summary.cards || []) {
-    if (!c || !c.id) continue;
+    if (!c?.id) continue;
     const key = String(c.id);
     if (seenCardIds.has(key)) continue;
     seenCardIds.add(key);

@@ -139,9 +139,9 @@ describe('token boundary', () => {
       overview.overview.ok && overview.overview.data.rows[0]?.pendingApproval
         ? overview.overview.data.rows[0].pendingApproval
         : null;
-    expect(approval).not.toBeNull();
+    if (!approval) throw new Error('expected normalized approval');
     const cardHtml = renderToStaticMarkup(
-      createElement(ApprovalActionCard, { approval: approval!, surface: 'pulse-chat' }),
+      createElement(ApprovalActionCard, { approval, surface: 'pulse-chat' }),
     );
     for (const out of [JSON.stringify(overview), supportHtml, toggleHtml, cardHtml]) {
       expect(out).not.toContain('SIGNATURE-SUPPORT-HUMAN');

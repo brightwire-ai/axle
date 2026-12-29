@@ -89,4 +89,4 @@ changelog:
   - {date: "2026-10-29", by: platform, change: "template from the hub admin kit PRD"}
   - {date: "2026-11-13", by: platform, change: "pr_cleanup: this hub's repos, stale-draft threshold, exempt and hold labels; new hubs adopt the sweeper"}
   - {date: "2026-12-20", by: platform, change: "identity: omit deprecated assistant_principal by default (service-client hubs use axle-responder-<harness>)"}
-  - {date: "2026-12-29", by: platform, change: "decision_mention & pr_cleanup: default move_to_list to Admin Review and include needs-admin alongside legacy needs-human"}
+  - {date: "2026-12-29", by: platform, change: "default move_to_list to Admin Review and add needs-admin alongside legacy needs-human"}

@@ -1,10 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type {
-  AssistantSettingsSurface,
-  HubAssistantSettings,
-} from '@/lib/hub/assistant-settings';
+import type { AssistantSettingsSurface, HubAssistantSettings } from '@/lib/hub/assistant-settings';
 import type { HubResult } from '@/lib/hub/control-api';
 import { safeSignInPath } from '@/lib/hub/model-auth-gate';
 
@@ -190,8 +187,7 @@ export function AutoModeToggle({
       </div>
 
       {confirmingEnable ? (
-        <div
-          role="group"
+        <fieldset
           aria-label="Confirm enabling Auto mode"
           data-testid="auto-mode-confirm"
           className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950"
@@ -223,7 +219,7 @@ export function AutoModeToggle({
               Cancel
             </button>
           </div>
-        </div>
+        </fieldset>
       ) : null}
 
       <div

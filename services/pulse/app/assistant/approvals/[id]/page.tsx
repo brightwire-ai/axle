@@ -83,7 +83,7 @@ export default async function AssistantApprovalDetailPage({
             </a>
           </HubNotice>
         )
-      ) : !approvalResult || !approvalResult.ok ? (
+      ) : !approvalResult?.ok ? (
         approvalResult?.status === 404 ? (
           <HubNotice role="status" tone="neutral">
             Approval <code>{id}</code> was not found or is no longer available.

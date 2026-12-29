@@ -288,7 +288,10 @@ describe('SupportView (#95)', () => {
           ...MODEL,
           overview: {
             ok: true,
-            data: { kpis: MODEL.overview.ok ? MODEL.overview.data.kpis : ({} as never), rows: safeRows },
+            data: {
+              kpis: MODEL.overview.ok ? MODEL.overview.data.kpis : ({} as never),
+              rows: safeRows,
+            },
           },
         }}
         filter="all"
@@ -352,12 +355,7 @@ describe('SupportView (#95)', () => {
 
   it('shows reauth sign-in notice and disables controls when session expired', () => {
     const html = renderToStaticMarkup(
-      <SupportView
-        model={null}
-        initialSettings={null}
-        filter="all"
-        sessionState="reauth"
-      />,
+      <SupportView model={null} initialSettings={null} filter="all" sessionState="reauth" />,
     );
     expect(html).toContain('href="/auth/signin?callbackUrl=%2Fsupport"');
     expect(html).toContain('no service-token fallback');

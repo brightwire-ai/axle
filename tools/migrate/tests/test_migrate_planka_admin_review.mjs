@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import {
-  migratePlanka,
-  parseArgs,
-  planBoardMigration,
-} from '../migrate-planka-admin-review.mjs';
+import { migratePlanka, parseArgs, planBoardMigration } from '../migrate-planka-admin-review.mjs';
 
 function makeFakePlanka(seedBoards) {
   const state = structuredClone(seedBoards);
@@ -135,7 +131,11 @@ function buildMatrixBoards() {
     },
     // (e) Archived board (must always be skipped)
     {
-      item: { id: 'b-archived', projectId: 'proj-platform', name: '[ARCHIVED 2026-08-01] Old work' },
+      item: {
+        id: 'b-archived',
+        projectId: 'proj-platform',
+        name: '[ARCHIVED 2026-08-01] Old work',
+      },
       included: {
         lists: [{ id: 'l-arch-hr', name: 'Human Review', type: 'active' }],
         labels: [{ id: 'lb-arch-nh', name: 'needs-human', color: 'pumpkin-orange' }],
@@ -212,7 +212,11 @@ test('dry-run performs zero writes across the entire board matrix', async () => 
   assert.equal(report.writesCount, 0);
   assert.equal(writes.length, 0);
   assert.deepEqual(state, before, 'dry-run must never mutate any board');
-  assert.equal(report.plannedWrites, 5, 'legacy list+label, workflow label, hub-tickets list+label');
+  assert.equal(
+    report.plannedWrites,
+    5,
+    'legacy list+label, workflow label, hub-tickets list+label',
+  );
 });
 
 test('apply renames legacy boards in-place preserving IDs/cards/history, holds mixed boards, skips archived, and 2nd run is 0-write no-op', async () => {

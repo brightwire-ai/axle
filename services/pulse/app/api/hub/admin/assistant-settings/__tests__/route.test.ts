@@ -166,9 +166,7 @@ describe('/api/hub/admin/assistant-settings', () => {
   });
 
   it('accepts optional validated surface on PUT and rejects invalid surface values', async () => {
-    const okSupport = await PUT(
-      putReq({ needsAdminAutoMode: true, surface: 'pulse-support' }),
-    );
+    const okSupport = await PUT(putReq({ needsAdminAutoMode: true, surface: 'pulse-support' }));
     expect(okSupport.status).toBe(200);
     expect(calls[calls.length - 1]?.body).toEqual({
       needsAdminAutoMode: true,

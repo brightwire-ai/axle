@@ -60,7 +60,11 @@ function errorCodeFrom(details?: Record<string, unknown>): string | undefined {
     : undefined;
 }
 
-function conflictOrExpiryNotice(status: number, code: string | undefined, fallback: string): string {
+function conflictOrExpiryNotice(
+  status: number,
+  code: string | undefined,
+  fallback: string,
+): string {
   if (status === 410 || code === 'approval_expired') {
     return 'This approval has expired and was not executed.';
   }
@@ -162,10 +166,14 @@ export async function previewApprovalDecision(
   if (!isValidApprovalId(input.id)) {
     return { ok: false, status: 400, notice: 'Invalid approval id.' };
   }
-  if (!opts.humanToken || !opts.humanToken.trim()) {
+  if (!opts.humanToken?.trim()) {
     return { ok: false, status: 401, notice: HUMAN_REQUIRED, reauth: true };
   }
-  if (input.payloadHash !== undefined && input.payloadHash !== null && !isValidPayloadHash(input.payloadHash)) {
+  if (
+    input.payloadHash !== undefined &&
+    input.payloadHash !== null &&
+    !isValidPayloadHash(input.payloadHash)
+  ) {
     return { ok: false, status: 400, notice: 'Invalid payloadHash.' };
   }
 
@@ -223,10 +231,16 @@ export async function previewApprovalDecision(
         requestId: detail.requestId,
         approvalId: detail.approvalId,
       }
-    : {
-        action: input.action === 'approve' ? 'approval.approve' : 'approval.reject',
-        approvalId: detail.approvalId,
-      };
+    : detail.planId
+      ? {
+          action: input.action === 'approve' ? 'plan.approve' : 'approval.reject',
+          planId: detail.planId,
+          approvalId: detail.approvalId,
+        }
+      : {
+          action: input.action === 'approve' ? 'approval.approve' : 'approval.reject',
+          approvalId: detail.approvalId,
+        };
 
   const cnf = await hubWrite<{ id?: unknown; expiresAt?: unknown }>(
     opts,
@@ -268,9 +282,7 @@ export async function previewApprovalDecision(
       payloadHash: detail.payloadHash,
       confirmationId,
       expiresAt:
-        typeof cnf.data.expiresAt === 'number'
-          ? cnf.data.expiresAt
-          : Date.now() + 5 * 60_000,
+        typeof cnf.data.expiresAt === 'number' ? cnf.data.expiresAt : Date.now() + 5 * 60_000,
     },
   };
 }
@@ -305,7 +317,7 @@ export async function executeApprovalDecision(
   if (!isValidPayloadHash(input.payloadHash)) {
     return { ok: false, status: 400, notice: 'Valid payloadHash is required.' };
   }
-  if (!opts.humanToken || !opts.humanToken.trim()) {
+  if (!opts.humanToken?.trim()) {
     return { ok: false, status: 401, notice: HUMAN_REQUIRED, reauth: true };
   }
 
@@ -411,7 +423,8 @@ export async function executeApprovalDecision(
   const trimmedNote = typeof input.note === 'string' ? input.note.trim().slice(0, 1000) : '';
   if (trimmedNote) body.note = trimmedNote;
   const trimmedKey =
-    typeof input.idempotencyKey === 'string' && /^[A-Za-z0-9._:-]{8,128}$/.test(input.idempotencyKey.trim())
+    typeof input.idempotencyKey === 'string' &&
+    /^[A-Za-z0-9._:-]{8,128}$/.test(input.idempotencyKey.trim())
       ? input.idempotencyKey.trim()
       : '';
   if (trimmedKey) body.idempotencyKey = trimmedKey;

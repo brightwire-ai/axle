@@ -2400,11 +2400,7 @@ export function capabilities(env = process.env, principal = null) {
   const withheldDecisions = hubAdmin
     ? []
     : hubAgent
-      ? [
-          APPROVE_TOOL,
-          REJECT_TOOL,
-          ...(hubAgentTriage ? [] : [NEEDS_ADMIN_TOOL, NEEDS_HUMAN_TOOL]),
-        ]
+      ? [APPROVE_TOOL, REJECT_TOOL, ...(hubAgentTriage ? [] : [NEEDS_ADMIN_TOOL, NEEDS_HUMAN_TOOL])]
       : [...DECISION_TOOLS];
   const canComment = hubAdmin || hubAgent;
   const withheldComments = canComment ? [] : [COMMENT_TOOL, COMMENTS_TOOL];
@@ -3522,10 +3518,9 @@ async function callDecision(name, args, auth, deps) {
 
 async function callNeedsHuman(args, auth, deps, toolNameUsed = NEEDS_HUMAN_TOOL) {
   if (!canHubAgentTriage(auth?.principal)) {
-    throw Object.assign(
-      new Error(`${toolNameUsed} requires a hub agent holding requests:triage`),
-      { code: 'forbidden' },
-    );
+    throw Object.assign(new Error(`${toolNameUsed} requires a hub agent holding requests:triage`), {
+      code: 'forbidden',
+    });
   }
   if (!args || typeof args !== 'object' || Array.isArray(args)) {
     throw Object.assign(new Error('id and note are required'), { code: 'invalid_params' });

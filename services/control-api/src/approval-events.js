@@ -405,11 +405,21 @@ export class PgApprovalDecisionsStore {
 
 function summarizePlanScope(plan) {
   const targets = plan?.envelope?.targets || {};
-  if (targets.namespace && targets.deployment) return `${targets.namespace}/${targets.deployment}`;
-  if (targets.app) return String(targets.app);
-  if (targets.repo && targets.number) return `${targets.repo}#${targets.number}`;
-  if (targets.repo) return String(targets.repo);
-  return String(plan?.hub || 'hub');
+  let target = String(plan?.hub || 'hub');
+  if (targets.namespace && targets.deployment) {
+    target = `${targets.namespace}/${targets.deployment}`;
+  } else if (targets.app) {
+    target = String(targets.app);
+  } else if (targets.repo && targets.number) {
+    target = `${targets.repo}#${targets.number}`;
+  } else if (targets.repo) {
+    target = String(targets.repo);
+  }
+  return {
+    tenant: plan?.hub ? String(plan.hub) : 'hub',
+    resource: `plan:${plan?.id || ''}`,
+    target,
+  };
 }
 
 function mapPlanStatusToApprovalStatus(state) {
@@ -657,7 +667,11 @@ export class ApprovalCoordinator {
       riskTier: cls.riskTier,
       tierCode: cls.tier,
       requiresConfirmationStep: cls.requiresConfirmationStep,
-      scope: `${req.slug}:${req.kind}`,
+      scope: {
+        tenant: req.slug,
+        resource: `request:${req.id}`,
+        target: `${req.slug}:${req.kind}`,
+      },
       summary: safeSummary,
       effect:
         req.kind === 'support'
@@ -1110,8 +1124,11 @@ export class ApprovalCoordinator {
       });
     }
 
-    // Confirmation check for T3_VERIFIED (or whenever confirmationId is supplied)
-    if (this.confirmations && (cls.requiresConfirmationStep || confirmationId)) {
+    // Confirmation check for T3_VERIFIED approvals (rejects stay 1-click unless confirmationId is explicitly supplied)
+    if (
+      this.confirmations &&
+      ((decision === 'approve' && cls.requiresConfirmationStep) || confirmationId)
+    ) {
       if (!confirmationId) {
         const created = this.confirmations.create({
           subject: principal.subject,

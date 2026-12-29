@@ -114,7 +114,9 @@ describe('GET /api/hub/support/overview', () => {
   });
 
   it('returns 200 with no-store using human-only token and never leaks tokens or raw summaries', async () => {
-    const res = await GET(new Request('https://hub.example.test/api/hub/support/overview?limit=25'));
+    const res = await GET(
+      new Request('https://hub.example.test/api/hub/support/overview?limit=25'),
+    );
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
     const body = await res.json();

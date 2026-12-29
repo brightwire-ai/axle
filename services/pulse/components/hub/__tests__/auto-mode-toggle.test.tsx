@@ -60,11 +60,12 @@ describe('AutoModeToggle (#95)', () => {
       updatedBy: 'human:admin@example.test via pulse',
       updatedAt: '2026-12-29T12:05:00Z',
     });
-    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
-      new Response(JSON.stringify(updated), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify(updated), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
     );
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -125,9 +126,9 @@ describe('AutoModeToggle (#95)', () => {
         }),
       );
     });
-    expect(
-      el.querySelector<HTMLButtonElement>('[data-testid="auto-mode-action"]')?.disabled,
-    ).toBe(true);
+    expect(el.querySelector<HTMLButtonElement>('[data-testid="auto-mode-action"]')?.disabled).toBe(
+      true,
+    );
     expect(el.innerHTML).toContain('href="/auth/signin?callbackUrl=%2Fsupport"');
   });
 });

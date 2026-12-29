@@ -178,10 +178,9 @@ describe('/api/hub/approvals and /api/hub/approvals/[id]/decision', () => {
     });
     expect(missingOrigin.status).toBe(403);
 
-    const nonJson = await decide(
-      decisionReq('req:abc-1', body, { contentType: 'text/plain' }),
-      { params: Promise.resolve({ id: 'req:abc-1' }) },
-    );
+    const nonJson = await decide(decisionReq('req:abc-1', body, { contentType: 'text/plain' }), {
+      params: Promise.resolve({ id: 'req:abc-1' }),
+    });
     expect(nonJson.status).toBe(403);
     expect(calls).toEqual([]);
   });
@@ -195,21 +194,30 @@ describe('/api/hub/approvals and /api/hub/approvals/[id]/decision', () => {
     state.user = null;
     expect((await listApprovals()).status).toBe(401);
     expect(
-      (await decide(decisionReq('req:abc-1', body), { params: Promise.resolve({ id: 'req:abc-1' }) }))
-        .status,
+      (
+        await decide(decisionReq('req:abc-1', body), {
+          params: Promise.resolve({ id: 'req:abc-1' }),
+        })
+      ).status,
     ).toBe(401);
 
     state.user = { id: 'viewer', roles: ['pulse-viewer'] };
     expect((await listApprovals()).status).toBe(403);
     expect(
-      (await decide(decisionReq('req:abc-1', body), { params: Promise.resolve({ id: 'req:abc-1' }) }))
-        .status,
+      (
+        await decide(decisionReq('req:abc-1', body), {
+          params: Promise.resolve({ id: 'req:abc-1' }),
+        })
+      ).status,
     ).toBe(403);
 
     state.user = { id: 'op', roles: ['pulse-admin'], operator: true };
     expect(
-      (await decide(decisionReq('req:abc-1', body), { params: Promise.resolve({ id: 'req:abc-1' }) }))
-        .status,
+      (
+        await decide(decisionReq('req:abc-1', body), {
+          params: Promise.resolve({ id: 'req:abc-1' }),
+        })
+      ).status,
     ).toBe(403);
     expect(calls).toEqual([]);
   });

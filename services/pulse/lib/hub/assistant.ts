@@ -91,9 +91,7 @@ export async function loadHubAssistant(
   });
 
   const pendingApprovals: HubResult<PendingApprovalItem[]> =
-    !rawApprovals.ok && rawApprovals.status === 404
-      ? { ok: true, data: [] }
-      : rawApprovals;
+    !rawApprovals.ok && rawApprovals.status === 404 ? { ok: true, data: [] } : rawApprovals;
 
   return {
     status,

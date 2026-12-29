@@ -1,7 +1,4 @@
-import {
-  normalizePendingApproval,
-  type PendingApprovalItem,
-} from './approvals-model';
+import { normalizePendingApproval, type PendingApprovalItem } from './approvals-model';
 
 /**
  * Pure, client-safe types, queue filters, dual-name compatibility helpers, KPI normalizers, and
@@ -401,7 +398,13 @@ function normalizeQueueState(
 ): SupportQueueState {
   if (typeof rawState === 'string') {
     const s = rawState.trim().toLowerCase();
-    if (s === 'open' || s === 'in-progress' || s === 'needs-admin' || s === 'resolved' || s === 'escalated') {
+    if (
+      s === 'open' ||
+      s === 'in-progress' ||
+      s === 'needs-admin' ||
+      s === 'resolved' ||
+      s === 'escalated'
+    ) {
       return s;
     }
     if (s === 'needs-human' || s === 'needs_admin' || s === 'needs_human') return 'needs-admin';
@@ -418,7 +421,12 @@ function normalizeQueueState(
     return 'needs-admin';
   }
   if (escalated) return 'escalated';
-  if (st === 'in-progress' || st === 'triaging' || responseState === 'hub-agent' || responseState === 'hub-admin') {
+  if (
+    st === 'in-progress' ||
+    st === 'triaging' ||
+    responseState === 'hub-agent' ||
+    responseState === 'hub-admin'
+  ) {
     return 'in-progress';
   }
   return 'open';
@@ -430,6 +438,10 @@ function normalizeResolutionSource(raw: unknown): SupportResolutionSource {
 }
 
 function normalizeCardRef(raw: unknown): SupportCardRef | null {
+  if (typeof raw === 'string') {
+    const cardId = cleanLine(raw, 80);
+    return cardId ? { boardId: null, cardId, listName: null, url: null } : null;
+  }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
   const boardId = cleanLine(obj.boardId, 80);
@@ -488,7 +500,12 @@ export function normalizeOverviewTicket(
   const trackingRef = cleanLine(obj.trackingRef, 500);
   const { linkedIssue: parsedIssue, displayRef } = parseTrackingRef(trackingRef, platformRepo);
   let linkedIssue = parsedIssue;
-  if (linkedIssue && obj.linkedIssue && typeof obj.linkedIssue === 'object' && !Array.isArray(obj.linkedIssue)) {
+  if (
+    linkedIssue &&
+    obj.linkedIssue &&
+    typeof obj.linkedIssue === 'object' &&
+    !Array.isArray(obj.linkedIssue)
+  ) {
     const liObj = obj.linkedIssue as Record<string, unknown>;
     const st = typeof liObj.state === 'string' ? liObj.state.trim().toLowerCase() : '';
     const title = cleanLine(liObj.title, 160);
@@ -552,8 +569,7 @@ export function deduplicateSupportTickets(rows: readonly SupportTicketRow[]): Su
     const mergedNeedsAdmin = isNeedsAdminTicket(existing) || isNeedsAdminTicket(row);
     byId.set(row.id, {
       ...existing,
-      queueState:
-        mergedNeedsAdmin && existing.isOpen ? 'needs-admin' : existing.queueState,
+      queueState: mergedNeedsAdmin && existing.isOpen ? 'needs-admin' : existing.queueState,
       pendingApproval: existing.pendingApproval ?? row.pendingApproval,
       cardRef: existing.cardRef ?? row.cardRef,
       legacyListName: existing.legacyListName ?? row.legacyListName,
@@ -624,7 +640,9 @@ export function normalizeSupportKpis(raw: unknown, rows: readonly SupportTicketR
       ),
       other: nonNegInt(
         resVol.other,
-        rows.filter((r) => !r.isOpen && r.resolutionSource !== 'auto' && r.resolutionSource !== 'admin').length,
+        rows.filter(
+          (r) => !r.isOpen && r.resolutionSource !== 'auto' && r.resolutionSource !== 'admin',
+        ).length,
       ),
     },
     escalationRate: {
