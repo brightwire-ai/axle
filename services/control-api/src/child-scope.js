@@ -1,10 +1,11 @@
 // Secure software factory phase 5 (F2). A gateway child does not widen the
-// caller's budget, depth, or runner dispatch. The parent comes from the
-// caller's own run, never from card text. OWNS on a sub-agent card is not a
-// boundary: the child is a gateway turn, and a repository write goes through
-// its own coding card.
+// caller's budget or spawn depth. The parent comes from the caller's own run,
+// never from card text. OWNS on a sub-agent card is not a boundary: the child
+// is a gateway turn, and a repository write goes through its own coding card.
+// Recursive subagent dispatch stays refused. A governed coding job from that
+// admitted seat is not this refusal.
 
-/** Routes and tool names a child turn must not be given. */
+/** Routes and tool names a child turn omits only when a directive still sets omitRunnerDispatch. */
 export const RUNNER_DISPATCH_TOOLS = Object.freeze([
   'POST /api/runners',
   'POST /api/tenants/:slug/runners',

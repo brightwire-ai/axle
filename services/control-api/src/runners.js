@@ -3783,37 +3783,37 @@ export class Runners {
   }
 
   /**
-   * F2. A caller that is itself a child turn cannot dispatch a runner.
+   * F2. A caller that is itself a child turn cannot dispatch another subagent.
    * The child is the open `run-subagent` whose seat is this caller's persona.
-   * A subagent dispatch is a child of a child. Any other dispatch is a runner
-   * dispatch from a child turn. Both are 403 before a row or a directive.
-   * The flag off skips this. Card text is not read.
+   * A coding dispatch from that seat is not this refusal: policy, owner, scope,
+   * and budget still decide it. The flag off skips this. Card text is not read.
    */
   async refuseIfChildTurn({ principal, slug, runner }) {
     if (this.cfg.childScope !== true) return;
+    if (runner !== 'subagent') return;
     const persona = String(principal?.persona || '');
     if (!persona || typeof this.directives?.activeSubagent !== 'function') return;
     const child = await this.directives.activeSubagent({ slug, agent: persona });
     if (!child) return;
-    const subagent = runner === 'subagent';
     await this.noteChildScopeRefusal({
       slug,
       principal,
-      reason: subagent ? 'child' : 'child-turn',
+      reason: 'child',
       parentCardId: child.params?.parent?.cardId || null,
     });
-    if (subagent) throw new HttpError(403, 'a child of a child is refused');
-    throw new HttpError(403, 'a runner dispatch from a child turn is refused');
+    throw new HttpError(403, 'a child of a child is refused');
   }
 
   /**
    * F2. The parent is the caller's active runner, never a line on the card.
-   * No active card: the child still omits runner dispatch, and there is no
-   * budget to cap. A budget above the remainder is 403 before a directive.
+   * No active card: there is no budget to cap. A budget above the remainder
+   * is 403 before a directive. The child keeps runner dispatch so an admitted
+   * seat can launch a governed coding job; recursive subagent dispatch is
+   * refused separately.
    */
   async childBudget({ spec, principal, slug }) {
     const parent = await this.callerParent({ principal, slug });
-    if (!parent) return { omitRunnerDispatch: true, parent: null };
+    if (!parent) return { parent: null };
     const remaining = remainingUsd(parent.budgetUsd, parentSpend(parent.result));
     if (budgetExceeds(spec.budgetUsd, remaining)) {
       await this.noteChildScopeRefusal({
@@ -3830,7 +3830,6 @@ export class Runners {
       );
     }
     return {
-      omitRunnerDispatch: true,
       parent: {
         cardId: parent.cardId,
         runnerId: parent.id,
@@ -3878,15 +3877,64 @@ export class Runners {
     }
   }
 
+  /** The dispatch result for an in-flight sub-agent directive. */
+  subagentDispatchView(row, slug) {
+    const params = row?.params && typeof row.params === 'object' ? row.params : {};
+    const runId = params.runId;
+    return {
+      kind: 'subagent',
+      id: `subagent:${runId}`,
+      runId,
+      directiveId: row.id,
+      status: row.status === 'queued' ? 'queued' : row.status,
+      agent: params.agent,
+      cardId: params.cardId,
+      card: params.card,
+      title: params.title,
+      budgetUsd: params.budgetUsd,
+      timeoutSeconds: params.timeoutSeconds,
+      task: params.task,
+      slug,
+      ...(params.modelTier ? { modelTier: params.modelTier, model: params.model } : {}),
+      ...(params.parent ? { parent: params.parent } : {}),
+      ...(params.llmKeyAlias ? { llmKeyAlias: params.llmKeyAlias } : {}),
+    };
+  }
+
+  /**
+   * Same card, still active: return that run. Same seat on another card:
+   * 409 with the existing directive id. Null when the seat and card are free.
+   */
+  async replayActiveSubagent({ slug, spec, ref }) {
+    if (typeof this.directives?.activeSubagentForCard === 'function') {
+      const sameCard = await this.directives.activeSubagentForCard({
+        slug,
+        cardId: ref.cardId,
+      });
+      if (sameCard) return this.subagentDispatchView(sameCard, slug);
+    }
+    if (typeof this.directives?.activeSubagent !== 'function') return null;
+    const sameSeat = await this.directives.activeSubagent({ slug, agent: spec.agent });
+    if (!sameSeat) return null;
+    throw new HttpError(
+      409,
+      `seat ${spec.agent} already has an active sub-agent run ${sameSeat.id}`,
+    );
+  }
+
   /**
    * Gateway task sub-agent. No runner row and no Job. The child task is the card sections.
    * `previous` is the failed run state a recovery retry appends; a first dispatch omits it.
-   * `child` is the F2 scope (parent from the caller, and the dispatch tools to omit).
+   * `child` is the F2 scope (parent from the caller).
+   * A replay of an active card returns that run. A second active admission of
+   * the same seat is 409 before another directive exists.
    */
   async startSubagent({ spec, ref, slug, principal, previous = null, child = null }) {
     if (!this.directives || typeof this.directives.create !== 'function') {
       throw new HttpError(503, 'sub-agent dispatch needs directives');
     }
+    const replay = await this.replayActiveSubagent({ slug, spec, ref });
+    if (replay) return replay;
     const task = subagentTaskFromCard(spec, { previous });
     const runId = randomUUID();
     const reason = `dispatched from card ${ref.cardId}`;
@@ -3931,7 +3979,6 @@ export class Runners {
       ...(spec.modelTier && spec.sessionModel
         ? { model: spec.sessionModel, modelTier: spec.modelTier }
         : {}),
-      ...(child?.omitRunnerDispatch ? { omitRunnerDispatch: true } : {}),
       ...(child?.parent ? { parent: child.parent } : {}),
       ...(llm ? { llmKeyAlias: llm.alias } : {}),
       ...(spec.provenance
@@ -3967,6 +4014,11 @@ export class Runners {
     } catch (err) {
       if (llm) await this.llmKeys.revoke(llm.alias);
       if (params.reportScope) await this.reportScopes.revoke(runId).catch(() => {});
+      if (err?.code === '23505') {
+        const winner = await this.replayActiveSubagent({ slug, spec, ref });
+        if (winner) return winner;
+        throw new HttpError(409, 'a sub-agent run for this seat is already queued or running');
+      }
       throw err;
     }
     const run = {
@@ -4656,6 +4708,9 @@ export class Runners {
   }
 
   async mustGet(id) {
+    const raw = String(id || '');
+    if (raw.startsWith('subagent:'))
+      throw new HttpError(404, `${raw} is a subagent run, not a coding runner`);
     const r = await this.get(id);
     if (!r) throw new HttpError(404, 'unknown runner');
     return r;
@@ -5172,9 +5227,8 @@ export class Runners {
   }
 
   /**
-   * F2 refusals: budget above the parent's remainder, a child of a child, or
-   * a runner dispatch from a child turn. Recorded before a row or a
-   * directive. Missing audit support counts as zero.
+   * F2 refusals: budget above the parent's remainder, or a child of a child.
+   * Recorded before a row or a directive. Missing audit support counts as zero.
    */
   async countChildScopeRefused({ slug, limit, from, to }) {
     if (typeof this.audit?.countEvents !== 'function') return 0;

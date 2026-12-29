@@ -1,0 +1,286 @@
+// Issue 135: recursive subagent refusal stays, and a governed coding job from
+// an admitted seat is not refused as a recursive subagent.
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Directives } from '../src/directives.js';
+import { parseRepoPolicies, Runners } from '../src/runners.js';
+import { FakeAudit, FakeGitHubApp, FakeKube, FakePool, MemPool } from './fakes.js';
+
+const TEMPLATE = {
+  apiVersion: 'batch/v1',
+  kind: 'Job',
+  metadata: {},
+  spec: {
+    template: {
+      spec: { restartPolicy: 'Never', containers: [{ name: 'runner', image: 'runner:1' }] },
+    },
+  },
+};
+const REPO = 'example-org/fleet';
+const CARD = 'https://boards.example.test/cards/15';
+const ENGINEERING = {
+  kind: 'hub-agent',
+  slug: 'hub',
+  persona: 'engineering',
+  scopes: ['runners:create'],
+};
+const MAIN = { ...ENGINEERING, persona: 'main' };
+
+function description({
+  runner = 'coding',
+  agent = 'engineering',
+  repo = REPO,
+  brief = 'Write the release note for the card.\nSource: example-org/fleet:docs/status/note.md',
+  verify = 'the note names the card',
+  owns = 'docs/**',
+  budget = 8,
+} = {}) {
+  return [
+    '## BRIEF',
+    brief,
+    '## SCOPE',
+    repo ? `repo: ${repo}` : '',
+    'base: main',
+    'owns:',
+    `- ${owns}`,
+    agent ? `agent: ${agent}` : '',
+    '## VERIFY',
+    `- ${verify}`,
+    '## BUDGET',
+    `budget_usd: ${budget}`,
+    'timeout_seconds: 900',
+    'tier: budget',
+    `runner: ${runner}`,
+  ]
+    .filter((line) => line !== '')
+    .join('\n');
+}
+
+function cardsFor(texts) {
+  const calls = [];
+  return {
+    calls,
+    async call(slug, tool, args) {
+      calls.push({ slug, tool, args });
+      if (tool === 'planka_create_comment') return { item: { id: `c${calls.length}` } };
+      if (tool !== 'planka_get_card') throw new Error('Card not found');
+      const text = texts[String(args.cardId)];
+      if (!text) throw new Error('Card not found');
+      return { item: { id: args.cardId, description: text } };
+    },
+  };
+}
+
+function rig({ texts, childScope = true, config = {}, llmKeys = null } = {}) {
+  const pool = new MemPool();
+  const directivePool = new FakePool();
+  const audit = new FakeAudit();
+  const kube = new FakeKube();
+  const cards = cardsFor(texts);
+  const directives = new Directives({
+    pool: directivePool,
+    kube: null,
+    audit,
+    k8sConfig: {
+      namespacePrefix: 'spoke-',
+      directivesConfigMap: 'axle-directives',
+      directiveAnnotation: 'axle.dev/directive',
+    },
+    timeoutSeconds: 900,
+  });
+  const runners = new Runners({
+    pool,
+    kube,
+    audit,
+    github: new FakeGitHubApp(),
+    cards,
+    directives,
+    jobTemplate: TEMPLATE,
+    llmKeys,
+    config: {
+      allowedRepos: [REPO],
+      hubSlug: 'hub',
+      timeoutSeconds: 1800,
+      llm: { enabled: true },
+      childScope,
+      ...config,
+    },
+  });
+  return { pool, directivePool, audit, kube, cards, directives, runners };
+}
+
+function markDirective(directivePool, id, status) {
+  const row = directivePool.directives.find((d) => d.id === id);
+  assert.ok(row, `directive ${id}`);
+  row.status = status;
+  return row;
+}
+
+test('same-seat replay returns the existing report and creates no second directive', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering' }),
+  };
+  const r = rig({ texts, childScope: false });
+  const first = await r.runners.dispatchCard({ card: CARD }, MAIN);
+  assert.equal(first.kind, 'subagent');
+  assert.equal(first.agent, 'engineering');
+  assert.equal(r.directivePool.directives.length, 1);
+
+  const replay = await r.runners.dispatchCard({ card: CARD }, MAIN);
+  assert.equal(replay.kind, 'subagent');
+  assert.equal(replay.runId, first.runId);
+  assert.equal(replay.directiveId, first.directiveId);
+  assert.equal(replay.id, first.id);
+  assert.equal(r.directivePool.directives.length, 1, 'replay creates no second directive');
+  assert.equal(
+    r.cards.calls.filter((c) => c.tool === 'planka_create_comment').length,
+    1,
+    'replay posts no second queued report',
+  );
+});
+
+test('duplicate active admission of the same seat on another card is a conflict', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering' }),
+    16: description({ runner: 'subagent', agent: 'engineering' }),
+  };
+  const r = rig({ texts, childScope: false });
+  const first = await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '16' }, MAIN),
+    (e) => e.status === 409 && /already/.test(e.message) && e.message.includes(first.directiveId),
+  );
+  assert.equal(r.directivePool.directives.length, 1);
+});
+
+test('a genuine terminal failure releases the seat so a later dispatch is accepted', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering' }),
+  };
+  const r = rig({ texts, childScope: false });
+  const first = await r.runners.dispatchCard({ card: CARD }, MAIN);
+  markDirective(r.directivePool, first.directiveId, 'failed');
+  const next = await r.runners.dispatchCard({ card: CARD }, MAIN);
+  assert.equal(next.kind, 'subagent');
+  assert.notEqual(next.runId, first.runId);
+  assert.equal(r.directivePool.directives.length, 2);
+});
+
+test('Main to Reviewer admits the reviewer seat once', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'reviewer' }),
+  };
+  const r = rig({ texts, childScope: true });
+  const started = await r.runners.dispatchCard({ card: CARD }, MAIN);
+  assert.equal(started.kind, 'subagent');
+  assert.equal(started.agent, 'reviewer');
+  const replay = await r.runners.dispatchCard({ card: CARD }, MAIN);
+  assert.equal(replay.runId, started.runId);
+  assert.equal(r.directivePool.directives.length, 1);
+});
+
+test('Main to Engineering to coding: an admitted seat can launch a budgeted coding job', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering' }),
+    17: description({ runner: 'coding', budget: 2 }),
+  };
+  const r = rig({ texts, childScope: true });
+  const admitted = await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  assert.equal(admitted.agent, 'engineering');
+  assert.equal(
+    r.directivePool.directives[0].params.omitRunnerDispatch,
+    undefined,
+    'an admitted seat keeps runner dispatch so it can launch a coding job',
+  );
+
+  const coding = await r.runners.dispatchCard({ cardId: '17' }, ENGINEERING);
+  assert.equal(coding.task.kind, 'llm');
+  assert.equal(r.pool.tables.runners.length, 1);
+  assert.equal(r.kube.jobs.length, 1);
+  assert.equal(r.directivePool.directives.length, 1, 'coding does not create a subagent directive');
+});
+
+test('recursive subagent dispatch from an admitted child seat stays refused', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering' }),
+    16: description({ runner: 'subagent', agent: 'reviewer' }),
+  };
+  const r = rig({ texts, childScope: true });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '16' }, ENGINEERING),
+    (e) => e.status === 403 && /child of a child/.test(e.message),
+  );
+  assert.equal(r.directivePool.directives.length, 1);
+  assert.equal((await r.runners.metrics()).childScopeRefused, 1);
+});
+
+test('coding from an admitted child still fails closed on policy, budget, and scope', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering' }),
+    17: description({ runner: 'coding', budget: 2 }),
+    18: description({ runner: 'coding', owns: 'secrets/**', budget: 2 }),
+  };
+  const humanOnly = parseRepoPolicies({
+    [REPO]: { paths: ['docs/**'], ops: ['write'], principals: ['human'] },
+  });
+  const unbound = rig({
+    texts,
+    childScope: true,
+    config: { repoPolicies: humanOnly, policyFailClosed: true },
+  });
+  await unbound.runners.dispatchCard({ cardId: '15' }, MAIN);
+  await assert.rejects(
+    unbound.runners.dispatchCard({ cardId: '17' }, ENGINEERING),
+    (e) => e.status === 403 && /refused before a job was started/.test(e.message),
+  );
+  assert.equal(unbound.pool.tables.runners.length, 0);
+  assert.equal(unbound.kube.jobs.length, 0);
+
+  const bound = parseRepoPolicies({
+    [REPO]: { paths: ['docs/**'], ops: ['write'], principals: ['hub-agent'] },
+  });
+  const scoped = rig({
+    texts,
+    childScope: true,
+    config: { repoPolicies: bound, policyFailClosed: true },
+  });
+  await scoped.runners.dispatchCard({ cardId: '15' }, MAIN);
+  await assert.rejects(
+    scoped.runners.dispatchCard({ cardId: '18' }, ENGINEERING),
+    (e) => e.status === 403 || e.status === 400,
+  );
+  assert.equal(scoped.pool.tables.runners.length, 0);
+
+  const capped = rig({
+    texts: {
+      15: description({ runner: 'subagent', agent: 'engineering' }),
+      17: description({ runner: 'coding', budget: 9999 }),
+    },
+    childScope: true,
+    config: { maxBudgetUsd: 8 },
+  });
+  await capped.runners.dispatchCard({ cardId: '15' }, MAIN);
+  await assert.rejects(
+    capped.runners.dispatchCard({ cardId: '17' }, ENGINEERING),
+    (e) => e.status === 400 && /budget/.test(e.message),
+  );
+  assert.equal(capped.pool.tables.runners.length, 0);
+});
+
+test('coding-job lookup of a subagent id names the subagent instead of unknown runner', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering' }),
+  };
+  const r = rig({ texts, childScope: false });
+  const started = await r.runners.dispatchCard({ card: CARD }, MAIN);
+  await assert.rejects(
+    r.runners.mustGet(started.id),
+    (e) => e.status === 404 && /subagent/.test(e.message) && !/^unknown runner$/.test(e.message),
+  );
+  await assert.rejects(
+    r.runners.mustGet(started.runId),
+    (e) => e.status === 404 && /unknown runner/.test(e.message),
+  );
+});

@@ -275,11 +275,12 @@ does not change that depth.
 When the flag is on, a `runner: subagent` card dispatched by a caller that is working a
 card gets a parent from that caller, not from card text. The child's budget is at most
 the parent's remainder and is enforced on the child's own model key. A child of a child
-is refused. A runner dispatch from a child turn (`POST /api/runners`,
-`POST /api/tenants/:slug/runners`, `runners_create`) is refused before a job or a
-directive. OWNS on a sub-agent card is not a boundary on the gateway turn. A repository
-write goes through the child's own coding card. The coder config in the job sets child
-depth 1 on the job's model key.
+is refused. A governed coding job from that admitted seat is not refused as a recursive
+subagent; policy, owner, scope, and budget still apply. OWNS on a sub-agent card is not
+a boundary on the gateway turn. A repository write goes through the child's own coding
+card. The coder config in the job sets child depth 1 on the job's model key. One seat
+has at most one active sub-agent run: a replay of the same card returns that run, and a
+second active admission of the seat is a conflict.
 
 `childScopeRefused` on `GET /api/runners/report` and
 `GET /api/tenants/<slug>/runners/report` counts those refusals. The count is the audit

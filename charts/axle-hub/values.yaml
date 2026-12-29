@@ -1339,11 +1339,11 @@ runners:
   policyFailClosed: false
   # Secure software factory phase 5 (F2). Off until a person turns it on.
   # When true, a runner: subagent card dispatched by a caller that is working
-  # a card gets a parent from that caller, a budget no higher than the
-  # parent's remainder on the child's own model key, and the child turn's
-  # tool list omits runner dispatch. A child of a child and a runner
-  # dispatch from a child turn are 403 before a job or a directive. The
-  # coder config in the job sets child depth 1 on the job's model key.
+  # a card gets a parent from that caller, and a budget no higher than the
+  # parent's remainder on the child's own model key. A child of a child is
+  # 403 before a directive. A governed coding job from that admitted seat is
+  # not refused as a recursive subagent. The coder config in the job sets
+  # child depth 1 on the job's model key.
   # Spoke gateway profiles keep subagentsMaxSpawnDepth (the chart default,
   # 3). Rollback is this value false. The runner report's childScopeRefused
   # count is those refusals. Does not widen a token or a policy.

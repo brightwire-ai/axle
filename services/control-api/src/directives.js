@@ -963,6 +963,20 @@ export class Directives {
   async activeSubagent({ slug, agent }) {
     const persona = String(agent || '');
     if (!persona) return null;
+    return this.#openSubagent(slug, (params) => params.agent === persona);
+  }
+
+  /**
+   * An in-flight `run-subagent` for this card. A replay of the same card
+   * returns this row instead of creating another directive.
+   */
+  async activeSubagentForCard({ slug, cardId }) {
+    const id = String(cardId || '');
+    if (!id) return null;
+    return this.#openSubagent(slug, (params) => String(params.cardId || '') === id);
+  }
+
+  async #openSubagent(slug, match) {
     const { rows } = await this.pool.query(
       `SELECT id, params, requester, status FROM directives WHERE slug = $1 AND type = 'run-subagent'`,
       [slug],
@@ -971,7 +985,7 @@ export class Directives {
     for (const row of rows) {
       if (!open.has(row.status)) continue;
       const params = typeof row.params === 'string' ? JSON.parse(row.params) : row.params || {};
-      if (params.agent === persona) return { id: row.id, status: row.status, params };
+      if (match(params)) return { id: row.id, status: row.status, params };
     }
     return null;
   }
