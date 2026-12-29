@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/brightwire-ai/axle/actions/workflows/ci.yml"><img src="https://github.com/brightwire-ai/axle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+  <a href="https://github.com/brightwire-ai/axle/actions/workflows/ci.yml"><img src="https://github.com/brightwire-ai/axle/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/brightwire-ai/axle" alt="License" /></a>
 </p>
 
