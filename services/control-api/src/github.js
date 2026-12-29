@@ -1755,6 +1755,24 @@ export class GitHubClient {
   }
 
   /**
+   * First page of annotations for one check run. `checkRunId` must be a
+   * positive integer string. Throws on any non-2xx so the caller can record
+   * the status. Returns the raw annotation array.
+   */
+  async checkRunAnnotations(repo, checkRunId, { perPage = 50 } = {}) {
+    const id = String(checkRunId ?? '');
+    if (!/^[1-9]\d*$/.test(id)) {
+      throw new Error('check run id must be a positive integer string');
+    }
+    const per = clampPerPage(perPage, 50, 100);
+    const body = await this.api(
+      'GET',
+      `/repos/${repo}/check-runs/${id}/annotations?per_page=${per}`,
+    );
+    return Array.isArray(body) ? body : [];
+  }
+
+  /**
    * Commit status on one sha. `context` is the name branch protection can
    * require. Returns { state, context, sha }.
    */

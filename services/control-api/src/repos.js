@@ -40,6 +40,7 @@
 // edge forwards that one comment. Close, reopen, relabel, assign, and edit are refused
 // for every edge caller.
 
+import { buildCheckFailureDiagnostic } from './check-annotation-diagnostic.js';
 import {
   AUDITOR_KIND,
   CODING_AGENT_KIND,
@@ -2047,7 +2048,15 @@ export class Repos {
               failed: read.failed,
               pending: read.pending,
               total: read.total,
-              ...(read.unavailable ? { unavailable: read.unavailable, missing: read.missing } : {}),
+              ...(read.unavailable
+                ? {
+                    unavailable: read.unavailable,
+                    missing: read.missing,
+                    ...(Array.isArray(read.missingPermissions) && read.missingPermissions.length
+                      ? { missingPermissions: read.missingPermissions }
+                      : {}),
+                  }
+                : {}),
             };
             const reviews = await this.gh(
               this.github.listPullRequestReviews(r, pr.number, { perPage: 100, page: 1 }),
@@ -2148,8 +2157,54 @@ export class Repos {
           httpStatus: status || null,
         };
       }
-      return this.gh(Promise.reject(err));
+      try {
+        return await this.gh(Promise.reject(err));
+      } catch (wrapped) {
+        if (Array.isArray(err.missingPermissions) && err.missingPermissions.length) {
+          wrapped.missingPermissions = err.missingPermissions;
+        }
+        throw wrapped;
+      }
     }
+  }
+
+  /**
+   * Attach `checks.diagnostic` after a head-SHA check read. Annotation fetches
+   * run only for failed check runs that have no title or summary, at most 5
+   * per pull, and never on a healthy head.
+   */
+  async attachCheckDiagnostic(repo, checks) {
+    const annotations = {};
+    const annotationReadErrors = {};
+    const outcomes = Array.isArray(checks?.outcomes) ? checks.outcomes : [];
+    const ids = [];
+    for (const outcome of outcomes) {
+      if (outcome?.kind !== 'check') continue;
+      if (['success', 'neutral', 'skipped', 'pending'].includes(outcome.state)) continue;
+      const title = typeof outcome.title === 'string' ? outcome.title.trim() : '';
+      const summary = typeof outcome.summary === 'string' ? outcome.summary.trim() : '';
+      if (title || summary) continue;
+      if (outcome.id == null || outcome.id === '') continue;
+      ids.push(String(outcome.id));
+      if (ids.length >= 5) break;
+    }
+    for (const id of ids) {
+      try {
+        if (typeof this.github.checkRunAnnotations !== 'function') {
+          const err = new Error('checkRunAnnotations unavailable');
+          err.status = 0;
+          throw err;
+        }
+        annotations[id] = await this.github.checkRunAnnotations(repo, id);
+      } catch (err) {
+        annotations[id] = null;
+        annotationReadErrors[id] = { status: Number(err?.status) || null };
+      }
+    }
+    return {
+      ...checks,
+      diagnostic: buildCheckFailureDiagnostic({ checks, annotations, annotationReadErrors }),
+    };
   }
 
   async pull({ repo, number, actor, spoke = false, slug = null, defaultRepo = null }) {
@@ -2180,9 +2235,24 @@ export class Repos {
       try {
         checks = await this.readChecks(r, pr.headSha);
       } catch (err) {
-        log.warn('commit checks lookup failed', { repo: r, number: n, error: err.message });
-        checks = { pending: 0, failed: 0, total: 0, names: [], unavailable: 'error' };
+        log.warn('commit checks lookup failed', {
+          repo: r,
+          number: n,
+          error: err?.name || err?.constructor?.name || 'Error',
+        });
+        const missingPermissions = Array.isArray(err?.missingPermissions)
+          ? err.missingPermissions
+          : [];
+        checks = {
+          pending: 0,
+          failed: 0,
+          total: 0,
+          names: [],
+          unavailable: 'error',
+          ...(missingPermissions.length ? { missingPermissions } : {}),
+        };
       }
+      checks = await this.attachCheckDiagnostic(r, checks);
     }
     let reviews = [];
     try {
@@ -2209,6 +2279,15 @@ export class Repos {
       checks: checks.unavailable ? `unavailable:${checks.unavailable}` : checks.total,
       reviews: reviewRows.length,
       redactions: red.total,
+      ...(checks.diagnostic
+        ? {
+            diagnostic: {
+              blockReason: checks.diagnostic.blockReason,
+              failures: checks.diagnostic.failures.length,
+              accessError: checks.diagnostic.accessError?.code || null,
+            },
+          }
+        : {}),
     });
     return out;
   }
