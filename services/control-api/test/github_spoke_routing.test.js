@@ -2885,6 +2885,195 @@ test('resolveGithubEventDispatchPolicy table tests for role, persona, and tool s
   );
 });
 
+test('resolveGithubEventDispatchPolicy rejects inherited personas and non-object bindings while accepting own properties', () => {
+  const roleCases = [
+    ['main', 'main', 'main'],
+    ['reviewer', 'reviewer', 'reviewer'],
+    ['engineering', 'engineering', 'engineering'],
+    ['dependency-steward', 'dependencySteward', 'dependency-steward'],
+  ];
+
+  // For each role, an inherited persona key is rejected while the same value as an own property is accepted.
+  for (const [role, key, persona] of roleCases) {
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: baseBinding({ personas: Object.create({ [key]: persona }) }),
+        role,
+        targetPersona: persona,
+      }),
+      { ok: false, reason: 'persona_unresolved' },
+      `expected inherited personas.${key} to fail closed for role ${role}`,
+    );
+
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: baseBinding({ personas: { [key]: persona } }),
+        role,
+        targetPersona: persona,
+      }),
+      { ok: true, enforcedTools: [...SPOKE_PERSONA_READ_ONLY_TOOLS[role]] },
+      `expected own personas.${key} to be accepted for role ${role}`,
+    );
+
+    const nullProtoPersonas = Object.create(null);
+    nullProtoPersonas[key] = persona;
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: baseBinding({ personas: nullProtoPersonas }),
+        role,
+        targetPersona: persona,
+      }),
+      { ok: true, enforcedTools: [...SPOKE_PERSONA_READ_ONLY_TOOLS[role]] },
+      `expected null-prototype own personas.${key} to be accepted for role ${role}`,
+    );
+  }
+
+  // A binding that inherits "personas" from its prototype is rejected for every role.
+  const bindingWithInheritedPersonas = Object.assign(
+    Object.create({
+      personas: {
+        main: 'main',
+        reviewer: 'reviewer',
+        engineering: 'engineering',
+        dependencySteward: 'dependency-steward',
+      },
+    }),
+    baseBinding(),
+  );
+  assert.equal(Object.hasOwn(bindingWithInheritedPersonas, 'personas'), false);
+  for (const [role, , persona] of roleCases) {
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: bindingWithInheritedPersonas,
+        role,
+        targetPersona: persona,
+      }),
+      { ok: false, reason: 'persona_unresolved' },
+      `expected inherited binding.personas to fail closed for role ${role}`,
+    );
+  }
+
+  // Null, undefined, and non-object bindings (or non-object personas) fail closed without throwing.
+  for (const badBinding of [
+    null,
+    undefined,
+    42,
+    'binding',
+    true,
+    [],
+    { personas: null },
+    { personas: [] },
+    { personas: 'main' },
+  ]) {
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: badBinding,
+        role: 'main',
+        targetPersona: 'main',
+      }),
+      { ok: false, reason: 'persona_unresolved' },
+    );
+  }
+
+  // Bindings produced by parseSpokeRoutingBinding always carry own personas and own persona keys.
+  const parsedBinding = parseGithubSpokeRoutingConfig({
+    GITHUB_SPOKE_ROUTING_BINDINGS: [baseBinding()],
+  }).bindings[0];
+  assert.equal(Object.hasOwn(parsedBinding, 'personas'), true);
+  for (const [role, key, persona] of roleCases) {
+    assert.equal(Object.hasOwn(parsedBinding.personas, key), true);
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: parsedBinding,
+        role,
+        targetPersona: persona,
+      }),
+      { ok: true, enforcedTools: [...SPOKE_PERSONA_READ_ONLY_TOOLS[role]] },
+    );
+  }
+});
+
+test('router suppresses inherited persona policy_unresolved without calling directives.create', async () => {
+  const parsedBinding = parseGithubSpokeRoutingConfig({
+    GITHUB_SPOKE_ROUTING_BINDINGS: [baseBinding()],
+  }).bindings[0];
+
+  const inheritedPersonaKeyBinding = {
+    ...parsedBinding,
+    personas: Object.create({
+      main: 'main',
+      reviewer: 'reviewer',
+      engineering: 'engineering',
+      dependencySteward: 'dependency-steward',
+    }),
+  };
+
+  const { personas: inheritedPersonasMap, ...parsedBindingWithoutPersonas } = parsedBinding;
+  const bindingWithInheritedPersonas = Object.assign(
+    Object.create({ personas: inheritedPersonasMap }),
+    parsedBindingWithoutPersonas,
+  );
+  assert.equal(Object.hasOwn(bindingWithInheritedPersonas, 'personas'), false);
+
+  const bindingCases = [
+    { name: 'inherited persona key', binding: inheritedPersonaKeyBinding },
+    { name: 'inherited personas property', binding: bindingWithInheritedPersonas },
+  ];
+
+  for (const dryRun of [true, false]) {
+    for (let i = 0; i < bindingCases.length; i += 1) {
+      const tc = bindingCases[i];
+      let createCalls = 0;
+      const directives = {
+        async listByTicket() {
+          return [];
+        },
+        async create() {
+          createCalls += 1;
+          throw new Error('directives.create must not be called for inherited personas');
+        },
+      };
+      const store = new MemoryGithubSpokeRoutingStore();
+      const router = new GithubSpokeRouter({
+        config: { enabled: true, dryRun, bindings: [tc.binding] },
+        store,
+        github: makeFakeGithub(),
+        directives,
+      });
+
+      const deliveryId = `d-pol-inherited-${i}-${dryRun ? 'dry' : 'live'}`;
+      const res = await router.handleWebhook({
+        event: 'issues',
+        deliveryId,
+        payload: {
+          action: 'opened',
+          installation: { id: INSTALL_ID },
+          repository: { id: REPO_ID, full_name: REPO },
+          sender: { login: 'human-reporter', type: 'User' },
+          issue: { number: 800 + i },
+        },
+      });
+      assert.equal(res.decision, 'suppressed', `${tc.name} (dryRun=${dryRun})`);
+      assert.equal(
+        res.suppressionReason,
+        'policy_unresolved:persona_unresolved',
+        `${tc.name} (dryRun=${dryRun})`,
+      );
+      assert.equal(res.targetPersona, '', `${tc.name} (dryRun=${dryRun})`);
+      assert.deepEqual(res.enforcedTools, [], `${tc.name} (dryRun=${dryRun})`);
+      assert.equal(createCalls, 0, `${tc.name} (dryRun=${dryRun})`);
+
+      const stored = await store.getDelivery(deliveryId);
+      assert.equal(stored?.decision, 'suppressed', `${tc.name} stored (dryRun=${dryRun})`);
+      assert.equal(
+        stored?.suppressionReason,
+        'policy_unresolved:persona_unresolved',
+        `${tc.name} stored reason (dryRun=${dryRun})`,
+      );
+    }
+  }
+});
+
 test('buildSpokeRoutingDirective uses supplied enforcedTools and rejects empty or disallowed lists (Refs #54)', () => {
   const binding = {
     ...baseBinding({

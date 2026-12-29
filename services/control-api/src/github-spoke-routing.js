@@ -1104,10 +1104,13 @@ export function resolveGithubEventDispatchPolicy(
   }
 
   const personaKey = ROLE_TO_PERSONA_KEY[role];
-  const boundPersona =
-    isPlainObject(binding?.personas) && typeof binding.personas[personaKey] === 'string'
-      ? binding.personas[personaKey].trim()
-      : '';
+  const rawPersonas =
+    isPlainObject(binding) && Object.hasOwn(binding, 'personas') ? binding.personas : null;
+  const rawPersona =
+    isPlainObject(rawPersonas) && Object.hasOwn(rawPersonas, personaKey)
+      ? rawPersonas[personaKey]
+      : null;
+  const boundPersona = typeof rawPersona === 'string' ? rawPersona.trim() : '';
   if (
     typeof targetPersona !== 'string' ||
     !targetPersona.trim() ||
