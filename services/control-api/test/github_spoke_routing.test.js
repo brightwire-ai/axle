@@ -3557,6 +3557,9 @@ test('evaluateTurnProof fails closed on malformed counters while rejecting disal
     ['null count', { name: allowed, count: null, ok: true }],
     ['null ok with failed: 0', { name: allowed, count: 2, ok: null, failed: 0 }],
     ['string ok with failed: 0', { name: allowed, count: 2, ok: 'true', failed: 0 }],
+    ['contradictory ok: true with failed: 2', { name: allowed, count: 2, failed: 2, ok: true }],
+    ['contradictory ok + failed > count', { name: allowed, count: 2, failed: 1, ok: 2 }],
+    ['count above int4 max', { name: allowed, count: 2147483648, ok: true }],
   ];
   for (const [label, entry] of malformedCases) {
     assert.deepEqual(
@@ -3598,6 +3601,8 @@ test('evaluateTurnProof fails closed on malformed counters while rejecting disal
     ['count: 2, failed: 0', { name: allowed, count: 2, failed: 0 }, 2],
     ['count: 2, failed: 1', { name: allowed, count: 2, failed: 1 }, 1],
     ['count: 2, ok: 2', { name: allowed, count: 2, ok: 2 }, 2],
+    ['count: 2, failed: 0, ok: true', { name: allowed, count: 2, failed: 0, ok: true }, 2],
+    ['count: 2, failed: 1, ok: 1', { name: allowed, count: 2, failed: 1, ok: 1 }, 1],
     ['ok: true', { name: allowed, ok: true }, 1],
     [
       'sidecar shape with phases and reply',
@@ -3616,4 +3621,23 @@ test('evaluateTurnProof fails closed on malformed counters while rejecting disal
       label,
     );
   }
+
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: {
+        toolCalls: [
+          { name: allowed, count: 2147483647, ok: true },
+          { name: 'github__github_status', count: 2147483647, ok: true },
+        ],
+      },
+    }),
+    {
+      status: 'verified_tool_backed',
+      toolCount: 2147483647,
+      tools: [allowed, 'github__github_status'],
+    },
+    'accumulated verifiedToolCount saturates at int4 max',
+  );
 });

@@ -1229,6 +1229,9 @@ export function buildSpokeRoutingDirective({
   };
 }
 
+// Postgres `integer` (int4) upper bound for `turn_proof_tool_count`.
+const MAX_PG_INT = 2147483647;
+
 /**
  * Evaluate completion evidence to distinguish verified tool-backed turns from inbox acks,
  * zero-tool completions, failed/timed-out turns, or disallowed tool invocations.
@@ -1248,7 +1251,7 @@ export function evaluateTurnProof({ directiveStatus, result, enforcedTools = [] 
         const rawFailed = item.failed;
         const rawOk = item.ok;
         const count = rawCount === undefined ? 1 : rawCount;
-        const countValid = Number.isSafeInteger(count) && count >= 1;
+        const countValid = Number.isSafeInteger(count) && count >= 1 && count <= MAX_PG_INT;
         const hasFailed = rawFailed !== undefined;
         const failedValid =
           !hasFailed ||
@@ -1257,17 +1260,21 @@ export function evaluateTurnProof({ directiveStatus, result, enforcedTools = [] 
         if (countValid && failedValid) {
           if (rawOk !== undefined) {
             if (typeof rawOk === 'boolean') {
-              okCount = rawOk ? count : 0;
+              okCount = rawOk && (!hasFailed || rawFailed === 0) ? count : 0;
             } else if (typeof rawOk === 'number') {
-              okCount = Number.isSafeInteger(rawOk) && rawOk >= 0 && rawOk <= count ? rawOk : 0;
+              okCount =
+                Number.isSafeInteger(rawOk) &&
+                rawOk >= 0 &&
+                rawOk <= count &&
+                (!hasFailed || rawOk + rawFailed <= count)
+                  ? rawOk
+                  : 0;
             }
           } else if (hasFailed) {
             okCount = count - rawFailed;
-          } else if (Array.isArray(item.phases)) {
-            // Sidecar aggregateToolCalls omits `ok` when a tool emitted only `start` without a
-            // `result` event; fail closed and require confirmed completion.
-            okCount = 0;
           }
+          // Sidecar aggregateToolCalls omits `ok` when a tool emitted only `start` without a
+          // `result` event; fail closed and require confirmed completion.
         }
         normalizedCalls.push({
           name: item.name.trim(),
@@ -1287,7 +1294,7 @@ export function evaluateTurnProof({ directiveStatus, result, enforcedTools = [] 
       continue;
     }
     if (call.ok > 0) {
-      verifiedToolCount += call.ok;
+      verifiedToolCount = Math.min(MAX_PG_INT, verifiedToolCount + call.ok);
       if (!verifiedToolNames.includes(call.name)) verifiedToolNames.push(call.name);
     }
   }
