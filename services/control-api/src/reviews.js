@@ -3796,7 +3796,7 @@ export class Reviews {
       // a routine pack or docs PR under an auto-merge policy is reviewed in ordinary code mode (fleet self-improvement
       // P1b follow-up: the first non-wiki routine PRs were judged by the wiki rules).
       let changed = files;
-      let filesComplete = Array.isArray(files);
+      let filesComplete;
       try {
         const listedFiles = await this.github.pullRequestFiles(review.repo, review.prNumber);
         if (!Array.isArray(changed)) changed = listedFiles;
