@@ -87,7 +87,7 @@ export function createGraphApp(deps: {
   app.post(
     ['/graph/:slug', '/graph/:slug/lifecycle'],
     (req, res, next) => {
-      const slug = req.params.slug ?? '';
+      const slug = String(req.params.slug ?? '');
       const binding = SLUG_RE.test(slug) ? deps.bindingFor(slug) : null;
       if (!binding) {
         res.sendStatus(404);

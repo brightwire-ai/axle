@@ -14,11 +14,11 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
-    "express": "4.22.2",
+    "express": "5.3.0",
     "zod": "3.25.76"
   },
   "devDependencies": {
-    "@types/express": "^4.17.25",
+    "@types/express": "^5.0.6",
     "@types/node": "^22.20.0",
     "typescript": "^5.9.3"
   }
