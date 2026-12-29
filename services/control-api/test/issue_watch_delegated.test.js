@@ -58,7 +58,7 @@ function githubFake() {
   };
 }
 
-test('delegated filing is recorded on the webhook hub and a later comment wakes the filing session', async () => {
+test('delegated filing is recorded on the webhook hub and the hub does not dispatch to the edge', async () => {
   const store = new MemIssueWatchStore();
   const directives = makeDirectives();
   const watcher = new IssueWatcher({
@@ -78,6 +78,7 @@ test('delegated filing is recorded on the webhook hub and a later comment wakes 
     directives,
     hubSlug: 'hub',
     spokeTenantExists: async (slug) => slug === 'spoke-a',
+    platformEdgeCallers: ['spoke-a'],
     config: { enabled: true },
   });
 
@@ -93,9 +94,79 @@ test('delegated filing is recorded on the webhook hub and a later comment wakes 
   assert.equal(recorded.filingSession, 'agent:main:chat:filing-1');
 
   const check = await watcher.checkIssue('example-org/platform', 44);
+  assert.equal(check.woke, false);
+  assert.equal(directives.created.length, 0);
+});
+
+test('a production hub watcher does not dispatch to a customer edge whose tenant exists', async () => {
+  const store = new MemIssueWatchStore();
+  const directives = makeDirectives();
+  const repos = new Repos({
+    github: githubFake(),
+    audit: new FakeAudit(),
+    config: {
+      org: 'example-org',
+      allowlist: ['platform'],
+      issueAllowlist: ['example-org/platform'],
+      issueFrom: 'hub',
+      hubSlug: 'hub',
+      platformCallers: { 1001: 'edge' },
+    },
+  });
+  repos.issue = async () => ({ number: 21, state: 'open', labels: ['from:edge'] });
+  repos.issueComments = async () => ({ comments: [{ id: 4, body: 'please confirm' }] });
+  const watcher = new IssueWatcher({
+    store,
+    repos,
+    directives,
+    hubSlug: 'hub',
+    spokeTenantExists: async (slug) => slug === 'edge',
+    platformEdgeCallers: Object.values(repos.cfg.platformCallers || {}),
+    config: { enabled: true },
+  });
+  await watcher.recordFiled({
+    repo: 'example-org/platform',
+    number: 21,
+    principal: { kind: 'hub-agent', persona: 'main' },
+    gatewaySlug: 'edge',
+    session: 'agent:main:chat:filing-21',
+  });
+  const check = await watcher.checkIssue('example-org/platform', 21);
+  assert.equal(check.woke, false);
+  assert.equal(directives.created.length, 0);
+});
+
+test('a customer edge watcher wakes the filing session locally', async () => {
+  const store = new MemIssueWatchStore();
+  const directives = makeDirectives();
+  const watcher = new IssueWatcher({
+    store,
+    repos: {
+      enabled: true,
+      cfg: { issueFrom: 'edge', issueAllowlist: ['example-org/platform'] },
+      async issue() {
+        return { number: 44, state: 'open', labels: ['from:edge'] };
+      },
+      async issueComments() {
+        return { comments: [{ id: 12, body: 'please confirm the retry window' }] };
+      },
+    },
+    directives,
+    hubSlug: 'edge',
+    spokeTenantExists: async () => false,
+    config: { enabled: true },
+  });
+  await watcher.recordFiled({
+    repo: 'example-org/platform',
+    number: 44,
+    principal: { kind: 'hub-agent', persona: 'main' },
+    gatewaySlug: 'edge',
+    session: 'agent:main:chat:filing-1',
+  });
+  const check = await watcher.checkIssue('example-org/platform', 44);
   assert.equal(check.woke, true);
   assert.equal(directives.created.length, 1);
-  assert.equal(directives.created[0].slug, 'spoke-a');
+  assert.equal(directives.created[0].slug, 'edge');
   assert.equal(directives.created[0].params.agent, 'main');
   assert.equal(directives.created[0].params.sessionKey, 'agent:main:chat:filing-1');
 });

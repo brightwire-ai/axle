@@ -812,6 +812,7 @@ export class IssueWatcher {
     hubSlug = 'hub',
     hubSeats = {},
     spokeTenantExists = null,
+    platformEdgeCallers = null,
     config = {},
     now = () => Date.now(),
   } = {}) {
@@ -824,6 +825,9 @@ export class IssueWatcher {
     this.hubSlug = hubSlug || 'hub';
     this.hubSeats = hubSeatsWithDefaults(hubSeats);
     this.spokeTenantExists = spokeTenantExists;
+    this.platformEdgeCallers = new Set(
+      (platformEdgeCallers || []).map((caller) => String(caller || '').trim()).filter(Boolean),
+    );
     this.now = now;
     this.cfg = {
       enabled: config.enabled !== false,
@@ -873,6 +877,14 @@ export class IssueWatcher {
     return String(this.repos?.cfg?.issueFrom || 'hub')
       .trim()
       .toLowerCase();
+  }
+
+  isPlatformEdgeCaller(slug) {
+    const wanted = String(slug || '').trim();
+    if (!wanted) return false;
+    if (this.platformEdgeCallers.has(wanted)) return true;
+    const callers = this.repos?.cfg?.platformCallers || {};
+    return Object.values(callers).some((caller) => String(caller || '').trim() === wanted);
   }
 
   async resolveTriageSeat() {
@@ -1374,6 +1386,9 @@ export class IssueWatcher {
       const requested = String(watch.gatewaySlug || '');
       let targetSlug = this.hubSlug;
       if (requested && requested !== this.hubSlug) {
+        if (this.callerId() === 'hub' && this.isPlatformEdgeCaller(requested)) {
+          return { woke: false, reason: 'remote-gateway' };
+        }
         const local =
           typeof this.spokeTenantExists === 'function'
             ? Boolean(await this.spokeTenantExists(requested))
