@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@drawio/mcp": "1.15.2",
-    "@modelcontextprotocol/sdk": "1.30.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "express": "4.22.2",
     "zod": "3.25.76"
   },

@@ -16,7 +16,7 @@ const transfer = {
   headers: {},
 };
 const token = 'api_test_only_secret';
-const creds = { slug: 'brightwire', token };
+const creds = { slug: 'example', token };
 const recipient = { email: 'signer@example.test', name: 'Signer', role: 'SIGNER' };
 const field = {
   recipientId: 7,
