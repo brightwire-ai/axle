@@ -1679,7 +1679,11 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 2147483647,
-              "description": "Release-specific target PRAGMA user_version required for every agent SQLite database (signed 32-bit SQLite integer). Matches the chart's pinned OpenClaw release; overriding images.gateway to a release with a different agent DB schema requires setting this value to match."
+              "description": "Release-specific target PRAGMA user_version required for every agent SQLite database (signed 32-bit SQLite integer). Tied to the chart's pinned OpenClaw release via axle-spoke.agentDbMigrateRequiredSchema; values below that required schema fail rendering for every image unless unsafeAllowSchemaDowngrade is true on a non-default images.gateway override, and startup still refuses if the running image matches the pinned release or has an unparseable version."
+            },
+            "unsafeAllowSchemaDowngrade": {
+              "type": "boolean",
+              "description": "WARNING / DANGEROUS OVERRIDE (default false): allows rendering targetSchemaVersion below the required schema for the chart's pinned OpenClaw release ONLY when images.gateway is overridden away from the chart default placeholder reference (still fails rendering on the default image reference). Emits a WARNING line in NOTES.txt and a Deployment warning annotation when active. Because every fleet supplies its own gateway digest, the image reference cannot prove which OpenClaw release runs; the init container enforces the pinned release again at startup and unconditionally refuses regardless of this flag if openclaw --version matches the pinned release (numeric tuple, ignoring suffixes) or cannot be parsed."
             },
             "maxMinutes": { "type": "integer", "minimum": 1, "maximum": 180 },
             "minFreeHeadroomMiB": { "type": "integer", "minimum": 0, "maximum": 1048576 },

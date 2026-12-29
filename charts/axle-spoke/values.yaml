@@ -897,10 +897,27 @@ gateway:
   agentDbMigrate:
     enabled: true
     # Release-specific target PRAGMA user_version required for every agent SQLite database.
-    # Matches the chart's pinned OpenClaw release (Chart.yaml appVersion, currently 2026.10.35).
-    # Overriding images.gateway to an OpenClaw >= 2026.10.0 release whose agent DB schema differs
-    # requires setting targetSchemaVersion to that release's exact PRAGMA user_version.
+    # Tied to the chart's pinned OpenClaw release (Chart.yaml appVersion, currently 2026.10.35 -> 27,
+    # mapped in axle-spoke.agentDbMigrateRequiredSchema). Setting targetSchemaVersion below that
+    # required schema fails rendering for every image by default because a lower target lets
+    # unmigrated databases skip `openclaw doctor --fix`. Overriding images.gateway to an
+    # OpenClaw >= 2026.10.0 release with a higher schema works directly; overriding to a release
+    # with a lower schema also requires unsafeAllowSchemaDowngrade: true.
     targetSchemaVersion: 27
+    # WARNING / DANGEROUS OVERRIDE: defaults to false. Allows rendering targetSchemaVersion below
+    # the required schema for the chart's pinned OpenClaw release (27 for 2026.10.35) ONLY when
+    # images.gateway is overridden away from the chart default placeholder reference (rendering
+    # still fails on the default image reference even when this flag is true). When active, the
+    # chart emits a WARNING line in NOTES.txt and an axle.dev/agent-db-migrate-warning annotation
+    # on Deployment/gateway.
+    # IMPORTANT: Because the chart default images.gateway is a placeholder digest and every fleet
+    # supplies its own real digest, the image reference alone cannot prove which OpenClaw release
+    # is inside the container. The init container therefore enforces the pinned release AGAIN at
+    # startup: if targetSchemaVersion < required schema, it unconditionally exits non-zero
+    # (regardless of this flag) whenever `openclaw --version` matches the pinned release (numeric
+    # tuple, ignoring suffixes) or cannot be parsed, refuses without this flag for any release,
+    # and logs a loud WARNING line for a different parsed release when this flag is true.
+    unsafeAllowSchemaDowngrade: false
     # Subprocess timeout in minutes (large multi-GB hubs can take ~35 min on first upgrade).
     maxMinutes: 45
     # Free-space headroom (MiB) required on the state volume in addition to sum(agent DB sizes)

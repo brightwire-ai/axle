@@ -9,3 +9,7 @@ axle-spoke {{ .Chart.Version }} rendered for tenant "{{ include "axle-spoke.slug
 
 Modules are composed into the Application by the fleet repo; see templates/modules/README.md.
 The Control API needs ignoreDifferences on ConfigMap/{{ .Values.sidecar.directivesConfigMap }} (annotations, data).
+{{- with (include "axle-spoke.agentDbMigrateDowngradeWarning" .) }}
+
+WARNING: {{ . }}
+{{- end }}

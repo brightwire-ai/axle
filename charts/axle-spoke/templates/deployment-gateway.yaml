@@ -31,10 +31,22 @@
 {{- $pcEnabled := true }}{{- if hasKey (.Values.pack.crons | default dict) "enabled" }}{{ $pcEnabled = .Values.pack.crons.enabled }}{{ end }}
 {{- $adm := .Values.gateway.agentDbMigrate | default dict }}
 {{- $admEnabled := eq (include "axle-spoke.agentDbMigrateEnabled" .) "true" }}
+{{- $admRequiredSchema := int (include "axle-spoke.agentDbMigrateRequiredSchema" .) }}
 {{- $admMaxMinutes := int ($adm.maxMinutes | default 45) }}
 {{- $admHeadroomMiB := 1024 }}{{- if hasKey $adm "minFreeHeadroomMiB" }}{{ $admHeadroomMiB = int $adm.minFreeHeadroomMiB }}{{ end }}
-{{- $admTargetSchema := 27 }}{{- if hasKey $adm "targetSchemaVersion" }}{{ $admTargetSchema = int $adm.targetSchemaVersion }}{{ end }}
+{{- $admTargetSchema := $admRequiredSchema }}{{- if hasKey $adm "targetSchemaVersion" }}{{ $admTargetSchema = int $adm.targetSchemaVersion }}{{ end }}
+{{- $admUnsafeDowngrade := and (hasKey $adm "unsafeAllowSchemaDowngrade") (kindIs "bool" $adm.unsafeAllowSchemaDowngrade) $adm.unsafeAllowSchemaDowngrade }}
 {{- if or (lt $admTargetSchema 1) (gt $admTargetSchema 2147483647) }}{{ fail "gateway.agentDbMigrate.targetSchemaVersion must be between 1 and 2147483647" }}{{ end }}
+{{- $admIsDefaultImage := eq (lower (trim (toString .Values.images.gateway))) (lower (include "axle-spoke.defaultGatewayImage" .)) }}
+{{- if and $admEnabled (lt $admTargetSchema $admRequiredSchema) }}
+{{- if not $admUnsafeDowngrade }}
+{{- fail (printf "gateway.agentDbMigrate.targetSchemaVersion (%d) is below the required schema (%d) for the chart's pinned OpenClaw release %s; refusing to render because a lower target lets unmigrated databases skip openclaw doctor --fix. Raise targetSchemaVersion to at least %d, or if overriding images.gateway to a different OpenClaw release that requires a lower schema, also set gateway.agentDbMigrate.unsafeAllowSchemaDowngrade=true (still refused at startup if the running image is %s)" $admTargetSchema $admRequiredSchema .Chart.AppVersion $admRequiredSchema .Chart.AppVersion) }}
+{{- end }}
+{{- if $admIsDefaultImage }}
+{{- fail (printf "gateway.agentDbMigrate.targetSchemaVersion (%d) is below the required schema (%d) for the chart's pinned OpenClaw release %s while images.gateway is still the chart default image reference; refusing to render even with gateway.agentDbMigrate.unsafeAllowSchemaDowngrade=true. Override images.gateway to a non-default digest for a different OpenClaw release, or raise targetSchemaVersion to at least %d" $admTargetSchema $admRequiredSchema .Chart.AppVersion $admRequiredSchema) }}
+{{- end }}
+{{- end }}
+{{- $admDowngradeWarning := include "axle-spoke.agentDbMigrateDowngradeWarning" . }}
 {{- $gwKeys := list $tokens.gatewayAuthToken $tokens.litellmKey $tokens.mcpToken }}
 {{- if .Values.gateway.memory.rag.enabled }}{{ $gwKeys = append $gwKeys .Values.gateway.memory.rag.tokenKey }}{{ end }}
 {{- if and .Values.gateway.memory.mempalace.enabled (eq (.Values.gateway.memory.mempalace.transport | default "stdio") "http") }}{{ $gwKeys = append $gwKeys .Values.gateway.memory.mempalace.tokenKey }}{{ end }}
@@ -60,6 +72,9 @@ metadata:
   annotations:
     {{- include "axle-spoke.wave" "0" | nindent 4 }}
     axle.dev/pack-version: {{ .Values.pack.version | quote }}
+    {{- if $admDowngradeWarning }}
+    axle.dev/agent-db-migrate-warning: {{ $admDowngradeWarning | quote }}
+    {{- end }}
 spec:
   replicas: {{ .Values.gateway.replicas }}
   revisionHistoryLimit: 3
@@ -1092,7 +1107,9 @@ spec:
               headroom_mib = int(os.environ.get("AXLE_AGENT_DB_MIGRATE_HEADROOM_MIB", "1024"))
               verifier_dir = os.environ.get("AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR", "/axle/agent-db-migrate")
               chart_oc_ver = "{{ .Chart.AppVersion }}"
+              required_schema = {{ $admRequiredSchema }}
               target_schema_raw = os.environ.get("AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA", "{{ $admTargetSchema }}")
+              unsafe_allow_downgrade = os.environ.get("AXLE_AGENT_DB_MIGRATE_UNSAFE_ALLOW_SCHEMA_DOWNGRADE", "").strip().lower() == "true"
               try:
                   target_schema = int(target_schema_raw)
               except (TypeError, ValueError):
@@ -1122,6 +1139,37 @@ spec:
               else:
                   ver_str = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_ver).strip("_") or "unknown"
                   ver_tuple = None
+
+              pinned_m = re.search(r"(\d+)\.(\d+)\.(\d+)", chart_oc_ver)
+              pinned_ver_tuple = (int(pinned_m.group(1)), int(pinned_m.group(2)), int(pinned_m.group(3))) if pinned_m else None
+              if target_schema < required_schema:
+                  if ver_tuple is None or pinned_ver_tuple is None:
+                      sys.exit(
+                          f"agent-db-migrate: refusing target schema v{target_schema} below required schema "
+                          f"v{required_schema} for pinned OpenClaw {chart_oc_ver}: could not parse detected "
+                          f"OpenClaw version from {raw_ver!r}; refusing regardless of "
+                          f"gateway.agentDbMigrate.unsafeAllowSchemaDowngrade."
+                      )
+                  if ver_tuple == pinned_ver_tuple:
+                      sys.exit(
+                          f"agent-db-migrate: refusing target schema v{target_schema} below required schema "
+                          f"v{required_schema} for pinned OpenClaw {chart_oc_ver}: detected release {ver_str} "
+                          f"matches pinned release {chart_oc_ver}; refusing regardless of "
+                          f"gateway.agentDbMigrate.unsafeAllowSchemaDowngrade so unmigrated databases cannot "
+                          f"skip openclaw doctor --fix."
+                      )
+                  if not unsafe_allow_downgrade:
+                      sys.exit(
+                          f"agent-db-migrate: refusing target schema v{target_schema} below required schema "
+                          f"v{required_schema} for pinned OpenClaw {chart_oc_ver} (detected release {ver_str}): "
+                          f"gateway.agentDbMigrate.unsafeAllowSchemaDowngrade is not enabled."
+                      )
+                  print(
+                      f"agent-db-migrate: WARNING: unsafeAllowSchemaDowngrade is enabled; proceeding with "
+                      f"target schema v{target_schema} below required schema v{required_schema} for chart "
+                      f"pinned OpenClaw {chart_oc_ver} on non-pinned detected release {ver_str}.",
+                      flush=True,
+                  )
 
               state_dir = os.path.join(runtime, "state")
               stamp_path = os.path.join(state_dir, f".agent-db-migrated-{ver_str}")
@@ -1383,6 +1431,10 @@ spec:
               value: {{ $admHeadroomMiB | quote }}
             - name: AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA
               value: {{ $admTargetSchema | quote }}
+            {{- if $admDowngradeWarning }}
+            - name: AXLE_AGENT_DB_MIGRATE_UNSAFE_ALLOW_SCHEMA_DOWNGRADE
+              value: "true"
+            {{- end }}
             {{- range $key := $gwKeys }}
             - name: {{ $key }}
               valueFrom:

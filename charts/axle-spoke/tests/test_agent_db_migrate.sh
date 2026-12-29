@@ -4,20 +4,23 @@ source "$(dirname "$0")/lib.sh"
 skip_without_helm
 
 out=$(mktemp)
-trap 'rm -f "$out"' EXIT
+err_out=$(mktemp)
+notes_out=$(mktemp)
+trap 'rm -f "$out" "$err_out" "$notes_out"' EXIT
 
 # shellcheck disable=SC2119  # render chart defaults; helm overrides are written at the call
 render > "$out"
 
 VERIFIER_SRC="${CHART_DIR}/files/agent-db-migrate/stamp_verify.py"
 
-python3 - "$out" "$VERIFIER_SRC" "$CHART_DIR" "$REPO_DIR" <<'PY' || fail "default agent-db-migrate render/behavior contract failed"
+python3 - "$out" "$VERIFIER_SRC" "$CHART_DIR" "$REPO_DIR" "$HELM" <<'PY' || fail "default agent-db-migrate render/behavior contract failed"
 import json, os, re, shutil, sqlite3, subprocess, sys, tempfile, yaml
 
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 verifier_src = open(sys.argv[2], encoding="utf-8").read()
 chart_dir = sys.argv[3]
 repo_dir = sys.argv[4]
+helm_bin = sys.argv[5]
 
 dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
 spec = dep["spec"]["template"]["spec"]
@@ -74,13 +77,89 @@ if env_map.get("AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA", {}).get("value") != "27":
     render_errors.append(
         f"AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA must default to '27', got {env_map.get('AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA')!r}"
     )
+if "AXLE_AGENT_DB_MIGRATE_UNSAFE_ALLOW_SCHEMA_DOWNGRADE" in env_map:
+    render_errors.append(
+        "default render must not set AXLE_AGENT_DB_MIGRATE_UNSAFE_ALLOW_SCHEMA_DOWNGRADE"
+    )
+if "axle.dev/agent-db-migrate-warning" in dep.get("metadata", {}).get("annotations", {}):
+    render_errors.append(
+        "default render must not set axle.dev/agent-db-migrate-warning annotation"
+    )
 
-# Pin-consistency check: tie default targetSchemaVersion to the pinned OpenClaw release.
+# Pin-consistency check: tie default targetSchemaVersion and template helper mapping to the pinned OpenClaw release.
 KNOWN_PIN_SCHEMAS = {"2026.10.35": 27}
 chart_meta = yaml.safe_load(open(os.path.join(chart_dir, "Chart.yaml"), encoding="utf-8"))
 chart_app_ver = str(chart_meta.get("appVersion", ""))
 chart_values = yaml.safe_load(open(os.path.join(chart_dir, "values.yaml"), encoding="utf-8"))
-values_target = chart_values.get("gateway", {}).get("agentDbMigrate", {}).get("targetSchemaVersion")
+adm_values = chart_values.get("gateway", {}).get("agentDbMigrate", {})
+values_target = adm_values.get("targetSchemaVersion")
+if adm_values.get("unsafeAllowSchemaDowngrade") is not False:
+    render_errors.append(
+        f"values.yaml gateway.agentDbMigrate.unsafeAllowSchemaDowngrade must default to False, got {adm_values.get('unsafeAllowSchemaDowngrade')!r}"
+    )
+helpers_text = open(os.path.join(chart_dir, "templates", "_helpers.tpl"), encoding="utf-8").read()
+helper_block = re.search(
+    r'define\s+"axle-spoke\.agentDbMigrateRequiredSchema"(.*?)end',
+    helpers_text,
+    re.DOTALL,
+)
+if not helper_block:
+    render_errors.append("templates/_helpers.tpl is missing axle-spoke.agentDbMigrateRequiredSchema helper")
+else:
+    json_match = re.search(r"`(\{[^`]+\})`\s*\|\s*fromJson", helper_block.group(1))
+    if not json_match:
+        render_errors.append("axle-spoke.agentDbMigrateRequiredSchema must define a JSON map piped to fromJson")
+    else:
+        try:
+            helper_pin_schemas = json.loads(json_match.group(1))
+        except json.JSONDecodeError as exc:
+            render_errors.append(f"axle-spoke.agentDbMigrateRequiredSchema JSON is invalid: {exc}")
+        else:
+            if helper_pin_schemas != KNOWN_PIN_SCHEMAS:
+                render_errors.append(
+                    f"axle-spoke.agentDbMigrateRequiredSchema ({helper_pin_schemas!r}) does not match KNOWN_PIN_SCHEMAS ({KNOWN_PIN_SCHEMAS!r})"
+                )
+
+default_img_block = re.search(
+    r'define\s+"axle-spoke\.defaultGatewayImage"\s*-?\}\}\s*([^\s{]+)\s*\{\{-?\s*end',
+    helpers_text,
+    re.DOTALL,
+)
+values_default_img = str(chart_values.get("images", {}).get("gateway", ""))
+if not default_img_block or default_img_block.group(1) != values_default_img:
+    render_errors.append(
+        f"axle-spoke.defaultGatewayImage ({default_img_block.group(1) if default_img_block else None!r}) must match values.yaml images.gateway ({values_default_img!r})"
+    )
+
+# Unmapped Chart.yaml appVersion must fail rendering via axle-spoke.agentDbMigrateRequiredSchema.
+unmapped_tmp = tempfile.mkdtemp()
+try:
+    unmapped_chart = os.path.join(unmapped_tmp, "axle-spoke")
+    shutil.copytree(chart_dir, unmapped_chart, ignore=shutil.ignore_patterns("tests"))
+    unmapped_chart_yaml = os.path.join(unmapped_chart, "Chart.yaml")
+    chart_text = open(unmapped_chart_yaml, encoding="utf-8").read()
+    patched_chart_text, nsub = re.subn(
+        r'^appVersion:\s*.*$', 'appVersion: "2026.99.99"', chart_text, count=1, flags=re.MULTILINE
+    )
+    assert nsub == 1, "failed to patch appVersion in temp Chart.yaml"
+    with open(unmapped_chart_yaml, "w", encoding="utf-8") as fh:
+        fh.write(patched_chart_text)
+    unmapped_res = subprocess.run(
+        [helm_bin, "template", "test-release", unmapped_chart],
+        capture_output=True,
+        text=True,
+    )
+    if unmapped_res.returncode == 0:
+        render_errors.append("unmapped Chart.yaml appVersion (2026.99.99) unexpectedly rendered")
+    else:
+        unmapped_err = unmapped_res.stdout + unmapped_res.stderr
+        if "2026.99.99" not in unmapped_err or "agentDbMigrateRequiredSchema" not in unmapped_err:
+            render_errors.append(
+                f"unmapped appVersion failure message missing expected detail: {unmapped_err!r}"
+            )
+finally:
+    shutil.rmtree(unmapped_tmp, ignore_errors=True)
+
 dockerfile_text = open(os.path.join(repo_dir, "services", "gateway-image", "Dockerfile"), encoding="utf-8").read()
 df_match = re.search(r"^ARG OPENCLAW_VERSION=([^\s]+)$", dockerfile_text, re.MULTILINE)
 df_ver = df_match.group(1) if df_match else ""
@@ -1121,6 +1200,99 @@ os.kill(os.getpid(), signal.SIGKILL)
             shutil.rmtree(tmp, ignore_errors=True)
 
     check("runtime targetSchemaVersion max bound", test_runtime_schema_max)
+
+    # 21. Runtime pinned-release enforcement when targetSchemaVersion < required schema.
+    def test_runtime_pinned_release_schema_guard():
+        # 21a. Detected pinned release 2026.10.35 with target=21 and unsafeAllowSchemaDowngrade=true
+        #      must refuse before any stamp/DB handling, never call doctor, and write no stamp.
+        for label, version_banner in [
+            ("pinned exact", f"OpenClaw {VER} (eff307f)"),
+            ("pinned with prerelease suffix", f"OpenClaw {VER}-rc.1 (eff307f)"),
+            ("pinned with build suffix", f"OpenClaw {VER}+custom.4"),
+            ("unparseable version", "OpenClaw dev-snapshot"),
+            ("empty version", ""),
+        ]:
+            tmp = make_tmp()
+            try:
+                rt = os.path.join(tmp, "runtime")
+                db = os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite")
+                make_db(db, 21)
+                call_log = os.path.join(tmp, "calls.log")
+                fake = os.path.join(tmp, "openclaw")
+                write_fake_openclaw(fake, version_banner, "sys.exit(0)")
+                res = run_migrate(
+                    rt,
+                    fake,
+                    {
+                        "FAKE_CALL_LOG": call_log,
+                        "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": "21",
+                        "AXLE_AGENT_DB_MIGRATE_UNSAFE_ALLOW_SCHEMA_DOWNGRADE": "true",
+                        **FREE_OK,
+                    },
+                )
+                assert res.returncode != 0, f"{label} with target 21 must refuse even with unsafe flag: {res.stdout} {res.stderr}"
+                combined = res.stdout + res.stderr
+                assert "21" in combined and "27" in combined and VER in combined, (label, combined)
+                assert call_count(call_log) == 0, f"{label} refusal must happen before doctor"
+                assert not os.path.exists(os.path.join(rt, "state")), f"{label} refusal must write no stamp"
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+
+        # 21b. Different release >= 2026.10.0 with target=21 and NO unsafe flag must refuse and write no stamp.
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), 21)
+            call_log = os.path.join(tmp, "calls.log")
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, "OpenClaw 2026.10.10 (abc1234)", "sys.exit(0)")
+            res = run_migrate(
+                rt,
+                fake,
+                {
+                    "FAKE_CALL_LOG": call_log,
+                    "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": "21",
+                    **FREE_OK,
+                },
+            )
+            assert res.returncode != 0, f"non-pinned release without unsafe flag must refuse: {res.stdout} {res.stderr}"
+            combined = res.stdout + res.stderr
+            assert "unsafeAllowSchemaDowngrade" in combined and "21" in combined and "27" in combined, combined
+            assert call_count(call_log) == 0
+            assert not os.path.exists(os.path.join(rt, "state"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+        # 21c. Different release >= 2026.10.0 with target=21 AND unsafeAllowSchemaDowngrade=true
+        #      logs a loud WARNING line and proceeds normally against target=21.
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            db = os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite")
+            make_db(db, 21)
+            call_log = os.path.join(tmp, "calls.log")
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, "OpenClaw 2026.10.10 (abc1234)", "sys.exit(0)")
+            res = run_migrate(
+                rt,
+                fake,
+                {
+                    "FAKE_CALL_LOG": call_log,
+                    "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": "21",
+                    "AXLE_AGENT_DB_MIGRATE_UNSAFE_ALLOW_SCHEMA_DOWNGRADE": "true",
+                    **FREE_OK,
+                },
+            )
+            assert res.returncode == 0, (res.stdout, res.stderr)
+            combined = res.stdout + res.stderr
+            assert "WARNING:" in combined and "21" in combined and "27" in combined and "2026.10.10" in combined, combined
+            assert call_count(call_log) == 0
+            stamp = read_stamp(rt, "2026.10.10")
+            assert stamp["openclawVersion"] == "2026.10.10" and stamp["schemaVersion"] == 21 and stamp["dbCount"] == 1, stamp
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    check("runtime pinned-release schema guard (refuse pinned/unparseable/unflagged, warn on custom+flag)", test_runtime_pinned_release_schema_guard)
 finally:
     try:
         os.chmod(verifier_dir, 0o700)
@@ -1168,5 +1340,148 @@ PY
 ! render --set gateway.agentDbMigrate.targetSchemaVersion=-1 >/dev/null 2>&1 || fail "negative targetSchemaVersion accepted"
 render --set gateway.agentDbMigrate.targetSchemaVersion=2147483647 >/dev/null 2>&1 || fail "targetSchemaVersion=2147483647 rejected"
 ! render --set gateway.agentDbMigrate.targetSchemaVersion=2147483648 >/dev/null 2>&1 || fail "targetSchemaVersion=2147483648 accepted"
+! render --set gateway.agentDbMigrate.unsafeAllowSchemaDowngrade=yes >/dev/null 2>&1 || fail "non-boolean unsafeAllowSchemaDowngrade accepted"
+
+# Render-time pinned-release targetSchemaVersion enforcement.
+CUSTOM_GW_IMAGE="registry.example.com/axle/gateway@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+
+# Default/pinned image with targetSchemaVersion=21 (no flag) fails with target, pinned release, and required schema.
+if render --set gateway.agentDbMigrate.targetSchemaVersion=21 >"$out" 2>"$err_out"; then
+  fail "default image with targetSchemaVersion=21 unexpectedly rendered"
+fi
+python3 - "$err_out" <<'PY' || fail "default image targetSchemaVersion=21 error message missing required details"
+import sys
+err = open(sys.argv[1], encoding="utf-8").read()
+for needle in ("21", "27", "2026.10.35", "unsafeAllowSchemaDowngrade"):
+    assert needle in err, (needle, err)
+print("default image target=21 refused ok")
+PY
+
+# Default/pinned image with targetSchemaVersion=21 AND unsafeAllowSchemaDowngrade=true still fails.
+if render \
+  --set gateway.agentDbMigrate.targetSchemaVersion=21 \
+  --set gateway.agentDbMigrate.unsafeAllowSchemaDowngrade=true >"$out" 2>"$err_out"; then
+  fail "default image with targetSchemaVersion=21 and unsafeAllowSchemaDowngrade=true unexpectedly rendered"
+fi
+python3 - "$err_out" <<'PY' || fail "default image targetSchemaVersion=21 + unsafe flag error message missing required details"
+import sys
+err = open(sys.argv[1], encoding="utf-8").read()
+for needle in ("21", "27", "2026.10.35", "default image", "unsafeAllowSchemaDowngrade"):
+    assert needle in err, (needle, err)
+print("default image target=21 + unsafe flag refused ok")
+PY
+
+# Default/pinned image with targetSchemaVersion=27 passes with no downgrade warning in Deployment or NOTES.txt.
+render --set gateway.agentDbMigrate.targetSchemaVersion=27 > "$out"
+KUBECONFIG=/dev/null "${HELM}" install --dry-run=client test-release "${CHART_DIR}" \
+  --set gateway.agentDbMigrate.targetSchemaVersion=27 > "$notes_out"
+python3 - "$out" "$notes_out" <<'PY' || fail "default image targetSchemaVersion=27 render contract failed"
+import sys, yaml
+dep = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
+assert "axle.dev/agent-db-migrate-warning" not in dep["metadata"].get("annotations", {}), dep["metadata"].get("annotations")
+mig = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "agent-db-migrate")
+env_map = {e["name"]: e.get("value") for e in mig["env"]}
+assert env_map["AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA"] == "27", env_map
+assert "AXLE_AGENT_DB_MIGRATE_UNSAFE_ALLOW_SCHEMA_DOWNGRADE" not in env_map, env_map
+notes_section = open(sys.argv[2], encoding="utf-8").read().split("\nNOTES:\n", 1)[1]
+assert "WARNING:" not in notes_section, notes_section
+print("default image target=27 clean render ok")
+PY
+
+# Custom image with targetSchemaVersion=21 and NO unsafe flag fails with clear error.
+if render \
+  --set "images.gateway=${CUSTOM_GW_IMAGE}" \
+  --set gateway.agentDbMigrate.targetSchemaVersion=21 >"$out" 2>"$err_out"; then
+  fail "custom image with targetSchemaVersion=21 and no unsafe flag unexpectedly rendered"
+fi
+python3 - "$err_out" <<'PY' || fail "custom image targetSchemaVersion=21 without unsafe flag error message missing required details"
+import sys
+err = open(sys.argv[1], encoding="utf-8").read()
+for needle in ("21", "27", "2026.10.35", "unsafeAllowSchemaDowngrade"):
+    assert needle in err, (needle, err)
+print("custom image target=21 without flag refused ok")
+PY
+
+# Custom image with targetSchemaVersion=21 AND unsafeAllowSchemaDowngrade=true renders with
+# Deployment warning annotation, NOTES.txt WARNING line, initContainer env flag, and enforces pinned release at startup.
+render \
+  --set "images.gateway=${CUSTOM_GW_IMAGE}" \
+  --set gateway.agentDbMigrate.targetSchemaVersion=21 \
+  --set gateway.agentDbMigrate.unsafeAllowSchemaDowngrade=true > "$out"
+KUBECONFIG=/dev/null "${HELM}" install --dry-run=client test-release "${CHART_DIR}" \
+  --set "images.gateway=${CUSTOM_GW_IMAGE}" \
+  --set gateway.agentDbMigrate.targetSchemaVersion=21 \
+  --set gateway.agentDbMigrate.unsafeAllowSchemaDowngrade=true > "$notes_out"
+python3 - "$out" "$notes_out" "$VERIFIER_SRC" <<'PY' || fail "custom image targetSchemaVersion=21 + unsafe flag render/runtime contract failed"
+import os, shutil, sqlite3, subprocess, sys, tempfile, yaml
+
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+notes_section = open(sys.argv[2], encoding="utf-8").read().split("\nNOTES:\n", 1)[1]
+verifier_src = open(sys.argv[3], encoding="utf-8").read()
+
+dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
+ann = dep["metadata"].get("annotations", {}).get("axle.dev/agent-db-migrate-warning", "")
+for needle in ("21", "27", "2026.10.35", "unsafeAllowSchemaDowngrade"):
+    assert needle in ann, (needle, ann)
+
+warning_lines = [line for line in notes_section.splitlines() if line.startswith("WARNING:")]
+assert warning_lines, notes_section
+for needle in ("21", "27", "2026.10.35", "unsafeAllowSchemaDowngrade"):
+    assert needle in warning_lines[0], (needle, warning_lines[0])
+
+mig = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "agent-db-migrate")
+env_map = {e["name"]: e["value"] for e in mig["env"] if "value" in e}
+assert env_map["AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA"] == "21", env_map
+assert env_map["AXLE_AGENT_DB_MIGRATE_UNSAFE_ALLOW_SCHEMA_DOWNGRADE"] == "true", env_map
+
+# End-to-end check using the exact rendered env vars and init script:
+# a custom digest that actually runs pinned OpenClaw 2026.10.35 still refuses at startup.
+body = mig["args"][0].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+tmp = os.path.realpath(tempfile.mkdtemp())
+try:
+    vdir = os.path.join(tmp, "verifier")
+    os.makedirs(vdir)
+    with open(os.path.join(vdir, "stamp_verify.py"), "w", encoding="utf-8") as fh:
+        fh.write(verifier_src)
+    rt = os.path.join(tmp, "runtime")
+    db = os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite")
+    os.makedirs(os.path.dirname(db), exist_ok=True)
+    con = sqlite3.connect(db)
+    con.execute("PRAGMA user_version = 21")
+    con.commit()
+    con.close()
+    fake = os.path.join(tmp, "openclaw")
+    with open(fake, "w", encoding="utf-8") as fh:
+        fh.write("#!/usr/bin/env python3\nimport sys\nprint('OpenClaw 2026.10.35 (eff307f)')\nsys.exit(0)\n")
+    os.chmod(fake, 0o755)
+    run_env = dict(os.environ)
+    run_env.update(env_map)
+    run_env.update({
+        "OPENCLAW_STATE_DIR": rt,
+        "AXLE_OPENCLAW_BIN": fake,
+        "AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR": vdir,
+        "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": str(100 * 1024 * 1024),
+    })
+    res = subprocess.run([sys.executable, "-c", body], env=run_env, capture_output=True, text=True)
+    assert res.returncode != 0, (res.stdout, res.stderr)
+    assert not os.path.exists(os.path.join(rt, "state")), "refusal must write no stamp"
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+print("custom image target=21 + unsafe flag warning render + startup refusal ok")
+PY
+
+# Disabled agentDbMigrate with targetSchemaVersion=21 still renders cleanly without warnings.
+render --set gateway.agentDbMigrate.enabled=false --set gateway.agentDbMigrate.targetSchemaVersion=21 > "$out"
+KUBECONFIG=/dev/null "${HELM}" install --dry-run=client test-release "${CHART_DIR}" \
+  --set gateway.agentDbMigrate.enabled=false --set gateway.agentDbMigrate.targetSchemaVersion=21 > "$notes_out"
+python3 - "$out" "$notes_out" <<'PY' || fail "disabled agentDbMigrate with targetSchemaVersion=21 failed"
+import sys, yaml
+dep = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
+assert "axle.dev/agent-db-migrate-warning" not in dep["metadata"].get("annotations", {})
+notes_section = open(sys.argv[2], encoding="utf-8").read().split("\nNOTES:\n", 1)[1]
+assert "WARNING:" not in notes_section, notes_section
+print("disabled gate with target=21 ok")
+PY
 
 pass
