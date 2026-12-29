@@ -241,6 +241,10 @@ hibernation is off. The trigger URL is not an output.
   databases of `tenant_module_names` with their role passwords in the tenant vault appear (plan unit A16d); the
   fleet install's tenants step (`tools/install/tenants.sh`) then creates the roles and mints the tenant's other
   secrets. The tenant databases carry `prevent_destroy`: removing a tenant takes them out of state first.
+- Tests: `make -C terraform test-azure` plans both profiles against mocked providers (no credentials).
+- Teardown: vault names stay reserved for 90 days (purge protection), the audit containers keep blobs
+  until their retention expires, and the state account lock must be removed by hand.
+
 ## Adopting an existing hub
 
 `operator_ip_ranges` still feeds the Key Vault, storage, registry and Foundry firewalls when the
@@ -263,7 +267,3 @@ terraform import 'module.identities.azurerm_role_assignment.control_api_docs["ex
 ```
 
 The next plan must show that assignment as imported, with no create, update or delete.
-
-- Tests: `make -C terraform test-azure` plans both profiles against mocked providers (no credentials).
-- Teardown: vault names stay reserved for 90 days (purge protection), the audit containers keep blobs
-  until their retention expires, and the state account lock must be removed by hand.

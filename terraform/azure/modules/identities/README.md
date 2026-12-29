@@ -7,12 +7,6 @@ and every data-plane role assignment.
 | Identity (`id-<prefix>-...`) | KSA | Grants |
 |---|---|---|
 | `control-api` | `platform/control-api` | Key Vault Secrets Officer on the platform vault and every tenant vault; Storage Blob Data Contributor on each tenant audit container and the hub audit container; Storage Blob Data Reader on each `<slug>-docs` container (site review). Opt-in, default off: Cost Management Reader (`control_api_cost_reader_enabled`) and the custom role `axle-<prefix>-cloud-power-reader` (`control_api_power_reader_enabled`, list and power-state read only) |
-
-If a plan proposes creating `azurerm_role_assignment.control_api_docs["<slug>"]` and Azure already
-has that Storage Blob Data Reader assignment for the same principal, container scope and role,
-import the existing assignment into the operator workspace. Do not apply a create. The import id
-is the container resource id plus `/providers/Microsoft.Authorization/roleAssignments/<assignment-id>`.
-See `envs/_template/README.md` "Adopting an existing hub".
 | `llm-proxy` | `platform/llm-proxy` | Secrets User on the platform vault; Foundry role in `modules/foundry` |
 | `governed-gateway` | `platform/governed-gateway` | Secrets User on the platform vault |
 | `mcp-<name>` | `platform/mcp-<name>` | Secrets User on the platform vault and on the vault of each tenant in `mcp_server_tenants[<name>]` (its per-tenant SecretStores) |
@@ -34,6 +28,12 @@ See `envs/_template/README.md` "Adopting an existing hub".
 | `cluster_readers` (any principal) | none: named object ids from the env's `cluster_readers` | the custom role `axle-<prefix>-cluster-reader` (data actions `managedClusters/*/read` except `secrets/read`: every Kubernetes object, Argo CD Applications and pod logs, no Secrets, exec, port-forward or write) and Azure Kubernetes Service Cluster User Role on the cluster, so the operator seat can diagnose an install from day 0. Remove the entry and apply to revoke |
 | `release-importer` (GitHub) | `fleet_repository`: `.github/workflows/adopt-release.yml@refs/heads/main` | AcrPush and `axle-<prefix>-registry-network` on the registry (the adopt-release workflow adds its runner's address to the registry firewall for the run, imports a release and opens the pins PR) |
 | `content-publisher` (GitHub) | `content_publisher_repositories` | Blob Data Contributor on each tenant's `dashboards` and `docs` containers and the hub `dashboards` and `docs` containers (content repos publish brand kits, dashboards, documents, the wiki and the website source; plan unit A3) |
+
+If a plan proposes creating `azurerm_role_assignment.control_api_docs["<slug>"]` and Azure already
+has that Storage Blob Data Reader assignment for the same principal, container scope and role,
+import the existing assignment into the operator workspace. Do not apply a create. The import id
+is the container resource id plus `/providers/Microsoft.Authorization/roleAssignments/<assignment-id>`.
+See `envs/_template/README.md` "Adopting an existing hub".
 
 The kubelet identity gets AcrPull. Vault grants are vault-scoped: Azure RBAC on individual secrets needs
 the secrets to exist, so prefix-level scoping (GCP IAM conditions) is approximated by one vault per tenant.
