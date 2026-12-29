@@ -10,8 +10,8 @@
 ## Research-proposal filing
 
 - Follow the rubric and watchlist linked in [`../../spoke/researcher.md`](../../spoke/researcher.md) without copying it into this file.
-- File proposals as public `research-proposal` issues grounded in public repository paths and primary upstream links.
-- Never add `accepted` or triage labels, never open execution cards, and never dispatch coding workers.
+- File each brief as a public issue whose title starts with `research-proposal:` (or as a GitHub Discussion), grounded in public repository paths and primary upstream links; the spoke `main` agent applies the `research-proposal` label, and this lane never edits labels itself.
+- Never add `accepted`, triage, edit labels, open execution cards, or dispatch coding workers.
 - Operate with zero hub, testbed, fleet, or partner-telemetry credentials.
 
 ## Escalation priority

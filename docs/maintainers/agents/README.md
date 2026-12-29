@@ -1,6 +1,6 @@
 # Versioned agent profiles
 
-This directory holds the versioned role profiles, runbooks, and tool-specific skills served to local CLI coding agents and the independent auditor through the Axle MCP `agent_profile` tool (#2328).
+This directory holds the versioned role profiles, runbooks, and tool-specific skills served to local CLI coding agents through the Axle MCP `agent_profile` tool (#2328). The external auditor and researcher lane (`grok-bot`, `independent-auditor`) instead reads these files directly from the public repository, so it needs no hub credential.
 
 Shared governance rules live in [roles.md](../roles.md), [policy.md](../policy.md), and [AGENTS.md](../../../AGENTS.md). Transparent Maintenance Spoke personas live in [spoke/README.md](../spoke/README.md). Shared cross-vendor engineering, release, and testbed verification skills live in [engineering-guardrails.md](../engineering-guardrails.md), [release-and-adoption.md](../release-and-adoption.md), and [testbed-mcp-verification.md](../testbed-mcp-verification.md). Do not duplicate policy or shared skill rules in per-tool files; link them. This directory names no customer, tenant, deployment hostname, secret, or personal identity.
 
@@ -16,7 +16,7 @@ Every tool directory under `docs/maintainers/agents/<tool>/` contains three vers
 
 ## Mandatory invariants
 
-1. **Zero local routines or private rule copies.** Agents load their role, runbooks, and skills from `agent_profile` at the start of every session. Recurring work runs as hub cron jobs or cards on the maintenance spoke's own Planka board — never ad-hoc local memory.
+1. **Zero local routines or private rule copies.** Agents load their role, runbooks, and skills from `agent_profile` at the start of every session (the external auditor and researcher lane instead reads these files directly from the public repository, so it needs no hub credential). Recurring work runs as hub cron jobs or cards on the maintenance spoke's own Planka board — never ad-hoc local memory.
 2. **Board isolation.** Local CLI coding agents read and update only GitHub Issues and the **maintenance spoke's own Planka board** — never a deployment hub's Planka board.
 3. **Zero owner impersonation.** Every CLI authenticates with its own dedicated Keycloak service client and pushes only through short-lived, branch-scoped GitHub App tokens (`agent/<tool>/*`) via `tools/maintainers/axle-git-credential-helper.mjs` — never a personal access token or the owner's GitHub account.
 4. **Forced-draft pull requests.** Coding agents push signed-off commits (`git commit -s`), open **draft** pull requests referencing the issue and acceptance criteria, and never approve, merge, enqueue, force-push, or edit repository settings/secrets.
@@ -25,15 +25,15 @@ Every tool directory under `docs/maintainers/agents/<tool>/` contains three vers
 
 - [`claude-code`](claude-code/runbook.md) — Local Claude Code CLI (`coding-agent` lane, branch prefix `agent/claude-code/`).
 - [`antigravity`](antigravity/runbook.md) — Local or cloud Antigravity harness (`coding-agent` lane, branch prefix `agent/antigravity/`).
-- [`grok-bot`](grok-bot/runbook.md) — External read-only auditor and researcher (`independent-auditor` lane, files `research-proposal` issues, zero hub/testbed access).
+- [`grok-bot`](grok-bot/runbook.md) — External read-only auditor and researcher (`independent-auditor` lane, files `research-proposal:` issues or GitHub Discussions, zero hub/testbed access).
 
 ## Harness placement
 
 Placement matches [internal-maintainers.md](../internal-maintainers.md#harness-and-subscription-placement) and [roles.md](../roles.md):
 
-- **Maintenance Spoke gateway personas** handle in-loop work; the spoke `main` agent (`axle-maintainer`) is the primary internal maintainer and performs mark-ready and merges.
-- **Out-of-band coding sessions** (`claude-code`, `antigravity`) on dedicated maintainer workstations are secondary internal maintainers: they push `agent/<tool>/*` branches and open draft PRs only, and never merge.
-- **External auditor and researcher (`grok-bot`)** performs public repository audits and `research-proposal` filing with zero Axle hub, testbed, fleet, or partner-telemetry credentials.
+- **Maintenance Spoke gateway personas** handle in-loop work; the spoke `main` agent (GitHub identity `axle-maintainer`) is the primary internal maintainer and performs mark-ready and merges.
+- **Out-of-band coding sessions on dedicated maintainer workstations** (for example, `claude-code` and `antigravity` sessions) are secondary internal maintainers: they push `agent/<tool>/*` branches and open draft PRs only, and never merge.
+- **External auditor and researcher (`grok-bot`)** performs read-only public repository audits and `research-proposal:` filing with zero Axle hub, testbed, fleet, or partner-telemetry credentials.
 - **Public contributors** work from forks and need no GitHub App.
 
 ## Branch-scoped git push helper setup

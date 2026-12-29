@@ -17,9 +17,9 @@ The [Axle Maintenance Spoke](spoke/README.md) (`main`) owns the primary autonomo
 
 This role holds repository access plus **read-only** Testbed MCP or Hub Admin mediated logs on hubs explicitly configured with `hub.deploymentTier: testbed`, plus local `kind` for pre-merge debugging.
 
-**Non-overlap with the spoke [`diagnostics`](spoke/diagnostics.md) persona:** the internal maintainer / testbed-diagnostics role debugs and authors `Validation Spec` items from **outside** the Maintenance Spoke loop; the spoke `diagnostics` persona owns **in-loop** `hub-verify` report reads (and Validation Spec checks inside the spoke loop). Neither upgrades the hub, merges fleet pin pull requests, or holds write Testbed MCP tokens. Live upgrades and Validation Spec execution belong to the testbed Hub Admin Agent ([policy.md](policy.md#testbed-verify), [testbed hub verification plan](testbed-hub-verification-plan.md)).
+**Non-overlap with the spoke [`diagnostics`](spoke/diagnostics.md) persona:** the internal maintainer / testbed-diagnostics role debugs and authors `Validation Spec` items from **outside** the Maintenance Spoke loop, for the out-of-band work it handles; the spoke `diagnostics` persona authors `Validation Spec` items for spoke-dispatched work and owns **in-loop** `hub-verify` report reads. Neither upgrades the hub, merges fleet pin pull requests, or holds write Testbed MCP tokens. Live upgrades and Validation Spec execution belong to the testbed Hub Admin Agent ([policy.md](policy.md#testbed-verify), [testbed hub verification plan](testbed-hub-verification-plan.md)).
 
-- **Allowed for general maintainers:** read-only diagnostics, `observer:logs` when granted, and local `kind` for pre-merge debugging.
+- **Allowed for this role:** read-only diagnostics, `observer:logs` when granted, and local `kind` for pre-merge debugging.
 - **Never on production or customer fleets.** Production hubs fail closed (`403`), and customer fleet repositories are strictly off-limits to maintainer bots.
 - **No write-capable maintainer GitHub App on fleet repos.** Write-capable maintainer Apps stay installed on `brightwire-ai/axle` only ([`policy.md#fleet-read-isolation`](policy.md#fleet-read-isolation)).
 - **Optional read-only internal fleet App:** When a maintainer bot needs fleet repository reads outside MCP, use a separate strictly read-only `<maintainer-name>-fleet-ro` App ([`fleet-readonly-app-manifest.json`](fleet-readonly-app-manifest.json)) installed only on approved internal/testbed fleet repositories.
@@ -30,7 +30,7 @@ This role holds repository access plus **read-only** Testbed MCP or Hub Admin me
 | --- | --- |
 | **Maintenance Spoke gateway personas** | In-loop work. The spoke `main` agent (GitHub identity `axle-maintainer`) is the primary internal maintainer and performs mark-ready and merges. |
 | **Out-of-band coding sessions on dedicated maintainer workstations** | Secondary internal maintainers (for example, Claude Code and Antigravity sessions). Push branches (`agent/<tool>/*`) and open draft PRs only; never merge. |
-| **External auditor and researcher (`agents/grok-bot/`)** | Read-only public repository audits and `research-proposal` filing; holds zero Axle hub, testbed, fleet, or partner-telemetry credentials. |
+| **External auditor and researcher (`agents/grok-bot/`)** | Read-only public repository audits and `research-proposal:` filing; holds zero Axle hub, testbed, fleet, or partner-telemetry credentials. |
 | **Public contributors** | Work from forks and need no GitHub App. |
 
 ## Highest-Leverage Uses for Non-OpenClaw AI Subscriptions
@@ -43,14 +43,14 @@ Because the Maintenance Spoke handles routine single-card issues, extra subscrip
 2. **"Big Rock" Multi-File Offload & Live Debugging**
    - Take complex multi-file features, UI overhauls, or tricky debugging (read-only testbed diagnostics or local `kind`) that benefit from interactive planning loops or dedicated CLI harnesses (`agent/<tool>/*`).
 3. **Out-of-Band Meta-Auditing (Advisory, External)**
-   - Performed by the external auditor/researcher lane ([`agents/grok-bot/runbook.md`](agents/grok-bot/runbook.md)) strictly from public repository state with **zero hub or testbed access**.
+   - Performed by default by the external auditor/researcher lane ([`agents/grok-bot/runbook.md`](agents/grok-bot/runbook.md)) strictly from public repository state with **zero hub or testbed access** (other non-OpenClaw subscriptions may also run advisory sweeps under the same read-only public-repo rules).
    - Checks for stalled `agent:running` cards, expired claim leases (> 4 hours), silent CI failures, layering/public-text leaks, and public testbed-verification comment hygiene.
    - Posts concise `maintainer:` observations only — never takes over, changes labels, triages, or dispatches.
 4. **Long-Context Upstream & Frontier Research Sweeps (External)**
-   - Performed by the external auditor/researcher lane ([`agents/grok-bot/runbook.md`](agents/grok-bot/runbook.md)) with **zero hub or testbed access**, running the [`spoke/researcher.md`](spoke/researcher.md) rubric:
+   - Performed by default by the external auditor/researcher lane ([`agents/grok-bot/runbook.md`](agents/grok-bot/runbook.md)) with **zero hub or testbed access** (other idle long-context subscriptions may also run sweeps under the same isolated read-only boundary), following the [`spoke/researcher.md`](spoke/researcher.md) rubric:
      - Diffing full upstream releases (OpenClaw, Twenty CRM, Planka, Mattermost, Argo CD, Keycloak, Open WebUI, LiteLLM) against Axle's codebase
      - Digesting long YouTube engineering transcripts, X/Twitter threads, blogs, and external repos
-     - Filing crisp `research-proposal` issues (never adding `accepted`, triaging, opening cards, or dispatching coders)
+     - Filing crisp `research-proposal:` issues or GitHub Discussions (never editing labels, adding `accepted`, triaging, opening cards, or dispatching coders)
 5. **Idle-Quota Quality Sweeps**
    - Add missing unit/chart/repro tests, perform targeted security/edge-case interrogation (`AGENTS.md` Interrogate playbook), and open small draft PRs fixing doc-vs-code drift.
 
