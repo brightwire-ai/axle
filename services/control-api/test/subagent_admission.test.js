@@ -669,6 +669,47 @@ test('a child coding job is refused after the parent runner is no longer active'
   );
 });
 
+test('concurrent child coding jobs cannot exceed the parent remaining budget', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+    18: description({ runner: 'coding', budget: 2 }),
+    19: description({ runner: 'coding', budget: 2 }),
+  };
+  const keys = childKeys();
+  const r = rig({ texts, childScope: true, llmKeys: keys, config: { maxBudgetUsd: 25 } });
+  r.pool.tables.runners.push({
+    id: 'parent-runner',
+    slug: 'hub',
+    requester: 'hub-agent:main',
+    status: 'running',
+    card_id: '10',
+    budget_usd: 2,
+    result: { spendUsd: 0 },
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+
+  const results = await Promise.allSettled([
+    r.runners.dispatchCard({ cardId: '18' }, ENGINEERING),
+    r.runners.dispatchCard({ cardId: '19' }, ENGINEERING),
+  ]);
+  const admitted = results.filter((row) => row.status === 'fulfilled');
+  const refused = results.filter((row) => row.status === 'rejected');
+  assert.equal(
+    admitted.length,
+    1,
+    'only one concurrent child coding job fits the parent remainder',
+  );
+  assert.equal(refused.length, 1);
+  assert.equal(refused[0].reason.status, 403);
+  assert.equal(
+    r.pool.tables.runners.filter((row) => row.id !== 'parent-runner').length,
+    1,
+    'the second concurrent job does not create a runner',
+  );
+});
+
 test('a child coding job cannot exceed the child or parent budget cap', async () => {
   const texts = {
     15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),

@@ -2597,6 +2597,7 @@ export class Runners {
     this.delegatedFollowup = delegatedFollowup;
     this.runnerNotifications = runnerNotifications;
     this.kube = kube;
+    this.childBudgetLocks = new Map();
     this.audit = audit;
     this.github = github;
     this.reviewerGithub = reviewerGithub;
@@ -3873,7 +3874,6 @@ export class Runners {
     if (!child) return;
     const caps = [];
     const childBudget = Number(child.params?.budgetUsd);
-    if (Number.isFinite(childBudget)) caps.push(childBudget);
     const parent = await this.parentRunnerForChild(child, slug);
     if (child.params?.parent?.runnerId && !parent) {
       throw new HttpError(
@@ -3881,7 +3881,14 @@ export class Runners {
         'child parent runner is missing or no longer active; refused before a job or a directive',
       );
     }
-    if (parent) caps.push(remainingUsd(parent.budgetUsd, parentSpend(parent.result)));
+    const reserved = await this.reservedChildCodingUsd({
+      slug,
+      requester: this.trustedRequester(principal, slug, admittedPersona),
+    });
+    if (Number.isFinite(childBudget)) caps.push(remainingUsd(childBudget, reserved));
+    if (parent) {
+      caps.push(remainingUsd(remainingUsd(parent.budgetUsd, parentSpend(parent.result)), reserved));
+    }
     if (!caps.length) return;
     const cap = Math.min(...caps);
     if (!budgetExceeds(spec.budgetUsd, cap)) return;
@@ -3951,6 +3958,56 @@ export class Runners {
     if (principal?.kind !== 'tenant') return actorOf(principal);
     const persona = this.childCallerPersona(principal, admittedPersona);
     return persona ? `tenant:${principal.slug || slug}/${persona}` : actorOf(principal);
+  }
+
+  /** Budget already reserved by this child's queued or running coding jobs. */
+  async reservedChildCodingUsd({ slug, requester }) {
+    if (!requester) return 0;
+    const { rows } = await this.pool.query(
+      `SELECT budget_usd AS "budgetUsd" FROM runners WHERE slug = $1 AND requester = $2 AND status IN ('queued', 'running')`,
+      [slug, requester],
+    );
+    return rows.reduce((sum, row) => sum + (Number(row.budgetUsd) || 0), 0);
+  }
+
+  /**
+   * Serialize child coding admission for one parent runner. Postgres uses a
+   * session advisory lock; the in-memory pool uses a process mutex.
+   */
+  async acquireChildBudgetLock(key) {
+    const lockKey = String(key || '');
+    if (!lockKey) return async () => {};
+    if (typeof this.pool.connect === 'function') {
+      const client = await this.pool.connect();
+      try {
+        await client.query('SELECT pg_advisory_lock(hashtext($1))', [`child-budget:${lockKey}`]);
+      } catch (err) {
+        if (typeof client.release === 'function') client.release();
+        throw err;
+      }
+      return async () => {
+        try {
+          await client.query('SELECT pg_advisory_unlock(hashtext($1))', [
+            `child-budget:${lockKey}`,
+          ]);
+        } finally {
+          if (typeof client.release === 'function') client.release();
+        }
+      };
+    }
+    const previous = this.childBudgetLocks.get(lockKey) || Promise.resolve();
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    this.childBudgetLocks.set(
+      lockKey,
+      previous.then(() => held),
+    );
+    await previous;
+    return async () => {
+      release();
+    };
   }
 
   /** Live parent runner recorded on the child directive. Terminal parents do not authorize a child job. */
@@ -4221,529 +4278,548 @@ export class Runners {
       input.task?.kind === 'llm' &&
       input.pullRequest !== false &&
       !input.pull;
-    if (this.cfg.childScope === true && internalCreate !== true) {
-      this.childCallerPersona(principal, admittedPersona);
-      if (!governedCoding) {
-        await this.refuseIfChildTurn({
-          principal,
-          slug: slugForChild,
-          runner: 'preview',
-          admittedPersona,
-        });
+    let releaseChildBudget = null;
+    try {
+      if (this.cfg.childScope === true && internalCreate !== true) {
+        this.childCallerPersona(principal, admittedPersona);
+        if (!governedCoding) {
+          await this.refuseIfChildTurn({
+            principal,
+            slug: slugForChild,
+            runner: 'preview',
+            admittedPersona,
+          });
+        }
+        if (governedCoding || input.task?.kind === 'llm') {
+          const child = await this.activeChildTurn({
+            principal,
+            slug: slugForChild,
+            admittedPersona,
+          });
+          if (child) {
+            releaseChildBudget = await this.acquireChildBudgetLock(
+              child.params?.parent?.runnerId || child.id,
+            );
+          }
+          await this.enforceChildCodingBudget({
+            spec: { budgetUsd: input.budgetUsd },
+            principal,
+            slug: slugForChild,
+            admittedPersona,
+          });
+        }
       }
-      if (governedCoding || input.task?.kind === 'llm') {
-        await this.enforceChildCodingBudget({
-          spec: { budgetUsd: input.budgetUsd },
-          principal,
-          slug: slugForChild,
-          admittedPersona,
-        });
+      if (input.pull) {
+        if (principal.kind !== 'hub-agent')
+          throw new HttpError(403, 'repairing a pull request is a hub-agent action');
+        input = await this.prepareRepair(input);
       }
-    }
-    if (input.pull) {
-      if (principal.kind !== 'hub-agent')
-        throw new HttpError(403, 'repairing a pull request is a hub-agent action');
-      input = await this.prepareRepair(input);
-    }
-    const requester = actorOf(principal);
-    // Tenant-scoped briefs (POST /api/tenants/:slug/runners) are recorded on that tenant even when the hub
-    // token files them on the tenant's behalf; everything else the hub files is the hub's.
-    const slug = slugOverride || (principal.kind === 'hub' ? this.cfg.hubSlug : principal.slug);
-    if (!slug) throw new HttpError(400, 'principal has no tenant');
-    if (codingPolicyUnbound(input, { enabled: this.cfg.policyFailClosed === true })) {
-      const principalKind = principal?.kind || 'unknown';
-      try {
-        await this.audit?.append?.({
-          slug,
-          event: 'runner.policy-refused',
-          actor: requester,
-          subject: String(input.repo || ''),
-          data: { repo: input.repo, principalKind, reason: 'unbound' },
-        });
-      } catch (err) {
-        log.warn('runner policy refusal audit failed', { repo: input.repo, error: err.message });
-      }
-      throw new HttpError(
-        403,
-        `repo ${input.repo} has no runner policy binding principal ${principalKind}; ` +
-          'coding dispatch refused before a job was started',
-      );
-    }
-    // S012: at most runners.maxActiveCoding queued or running coding runs on this hub. Every coding
-    // Job runs in the one runners namespace, so llm rows of every slug count.
-    const codingCap = this.cfg.maxActiveCoding;
-    if (typeof codingCap === 'number' && input.task?.kind === 'llm') {
-      const active = await this.pool.query(
-        `SELECT id, task FROM runners WHERE status IN ('queued', 'running')`,
-      );
-      const running = active.rows.filter((r) => r.task?.kind === 'llm').length;
-      if (running >= codingCap) {
+      const requester = actorOf(principal);
+      // Tenant-scoped briefs (POST /api/tenants/:slug/runners) are recorded on that tenant even when the hub
+      // token files them on the tenant's behalf; everything else the hub files is the hub's.
+      const slug = slugOverride || (principal.kind === 'hub' ? this.cfg.hubSlug : principal.slug);
+      if (!slug) throw new HttpError(400, 'principal has no tenant');
+      if (codingPolicyUnbound(input, { enabled: this.cfg.policyFailClosed === true })) {
+        const principalKind = principal?.kind || 'unknown';
         try {
           await this.audit?.append?.({
             slug,
-            event: 'runner.cap-refused',
+            event: 'runner.policy-refused',
             actor: requester,
             subject: String(input.repo || ''),
-            data: { repo: input.repo, running, cap: codingCap },
+            data: { repo: input.repo, principalKind, reason: 'unbound' },
           });
         } catch (err) {
-          log.warn('runner cap refusal audit failed', { repo: input.repo, error: err.message });
+          log.warn('runner policy refusal audit failed', { repo: input.repo, error: err.message });
         }
         throw new HttpError(
-          429,
-          `coding run cap reached: ${running} coding runs are queued or running ` +
-            `(runners.maxActiveCoding ${codingCap}); dispatch again when one finishes`,
+          403,
+          `repo ${input.repo} has no runner policy binding principal ${principalKind}; ` +
+            'coding dispatch refused before a job was started',
         );
       }
-    }
-    const cardId = input.cardId || null;
-    const owns = Array.isArray(input.owns) ? input.owns : [];
-    // Before any fetch, row or Job: topology owns for the hub tenant need a Human Review card (C72).
-    await this.refuseHubTopologyOwns(owns, { slug, cardId });
-    // llm tasks carry the repo policy paths. Card OWNS outside those paths used to fail only after
-    // the coder edited the checkout. Refuse them here so no Job is started.
-    if (Array.isArray(input.task?.paths)) assertOwnsInsidePolicy(owns, input.task.paths);
-    const runnerProfile = this.runnerProfileFor(slug, input.repo);
-    const verifyLines = Array.isArray(input.task?.verify) ? input.task.verify : [];
-    const needsPython = verifyLines.some((line) => {
-      const c = classifyVerifyLine(line);
-      return c.kind === 'command' && c.requiresPython === true;
-    });
-    if (needsPython && runnerProfile !== 'python-chromium') {
-      throw new HttpError(
-        400,
-        `VERIFY command requires runnerProfile "python-chromium" on repository ${input.repo}`,
-      );
-    }
-    const template = this.loadTemplate(runnerProfile);
-    const id = randomUUID();
-    const timeoutSeconds = input.timeoutSeconds || null;
-    const branch =
-      (await this.resolveBranch({
-        slug,
-        repo: input.repo,
-        branch: input.branch,
-        cardId,
-        title: input.title,
-        resume: input.task?.resume !== false,
-        freshId: id,
-      })) || `runner/${id.slice(0, 8)}`;
-    // Atomic admission (work-topology unit 1). The lease is (slug, card, branch)
-    // over the active set. An identical dispatch of an active row returns that
-    // runner and spends nothing. A changed brief is 409. The insert records the
-    // generation only when no active row holds the lease.
-    const dispatchOwner = resolveDispatchOwner(requester);
-    const canonicalIssue =
-      this.issueOwnership && input.canonicalIssue
-        ? canonicalIssueRef(input.canonicalIssue).key
-        : null;
-    let resolvedOwnershipGen =
-      this.issueOwnership && canonicalIssue
-        ? (ownershipGeneration ?? input.ownershipGeneration ?? null)
-        : null;
-    const existingPrNum = input.task?.existingHead?.number ?? input.task?.existingHead?.prNumber;
-    const allowPullNumbers = existingPrNum ? [Number(existingPrNum)] : [];
-    const expectedIssueOwner = expectedOwner || ownerIdentityForPrincipal(principal) || '';
-    const plankaReadPersona =
-      principal?.persona && principal.persona !== 'control-api' && principal.persona !== 'checkfix'
-        ? principal.persona
-        : null;
-    const ownershipCheck =
-      this.issueOwnership && canonicalIssue
-        ? async ({ client }) => {
-            const verified = await this.issueOwnership.verifyIssueOwnership({
+      // S012: at most runners.maxActiveCoding queued or running coding runs on this hub. Every coding
+      // Job runs in the one runners namespace, so llm rows of every slug count.
+      const codingCap = this.cfg.maxActiveCoding;
+      if (typeof codingCap === 'number' && input.task?.kind === 'llm') {
+        const active = await this.pool.query(
+          `SELECT id, task FROM runners WHERE status IN ('queued', 'running')`,
+        );
+        const running = active.rows.filter((r) => r.task?.kind === 'llm').length;
+        if (running >= codingCap) {
+          try {
+            await this.audit?.append?.({
               slug,
-              canonicalIssue,
-              expectedOwner: expectedIssueOwner,
-              authority: principal?.authority || 'verified',
-              principal,
-              persona: plankaReadPersona,
-              boardId: input.boardId || null,
-              boardName: input.boardName || null,
-              currentCardId: cardId,
-              allowPullNumbers,
-              acceptedAt,
-              ignoreReservationGeneration: resolvedOwnershipGen,
-              db: client,
+              event: 'runner.cap-refused',
+              actor: requester,
+              subject: String(input.repo || ''),
+              data: { repo: input.repo, running, cap: codingCap },
             });
-            if (resolvedOwnershipGen == null && verified?.reservation?.generation != null) {
-              resolvedOwnershipGen = Number(verified.reservation.generation);
-            }
+          } catch (err) {
+            log.warn('runner cap refusal audit failed', { repo: input.repo, error: err.message });
           }
-        : null;
-    const admitted = await admitExecution(
-      this.pool,
-      {
-        slug,
-        cardId,
-        branch,
-        cardHash: input.cardHash ?? null,
-        canonicalIssue,
-        ownershipGeneration: resolvedOwnershipGen,
-        ownershipCheck,
-      },
-      async ({ generation, supersedesRunnerId, client = this.pool }) => {
-        const fetched = await this.materializeFetches(input.repo, input.task, {
-          slug,
-          hubAgentAudit: input.hubAgentAudit || '',
-        });
-        let task = fetched.task;
-        if (this.cfg.auditRecord === true && task?.kind === 'llm') {
-          task = { ...task, runId: randomUUID() };
+          throw new HttpError(
+            429,
+            `coding run cap reached: ${running} coding runs are queued or running ` +
+              `(runners.maxActiveCoding ${codingCap}); dispatch again when one finishes`,
+          );
         }
-        const direct = input.pullRequest === false;
-        assertDirectPreviewBrief({
+      }
+      const cardId = input.cardId || null;
+      const owns = Array.isArray(input.owns) ? input.owns : [];
+      // Before any fetch, row or Job: topology owns for the hub tenant need a Human Review card (C72).
+      await this.refuseHubTopologyOwns(owns, { slug, cardId });
+      // llm tasks carry the repo policy paths. Card OWNS outside those paths used to fail only after
+      // the coder edited the checkout. Refuse them here so no Job is started.
+      if (Array.isArray(input.task?.paths)) assertOwnsInsidePolicy(owns, input.task.paths);
+      const runnerProfile = this.runnerProfileFor(slug, input.repo);
+      const verifyLines = Array.isArray(input.task?.verify) ? input.task.verify : [];
+      const needsPython = verifyLines.some((line) => {
+        const c = classifyVerifyLine(line);
+        return c.kind === 'command' && c.requiresPython === true;
+      });
+      if (needsPython && runnerProfile !== 'python-chromium') {
+        throw new HttpError(
+          400,
+          `VERIFY command requires runnerProfile "python-chromium" on repository ${input.repo}`,
+        );
+      }
+      const template = this.loadTemplate(runnerProfile);
+      const id = randomUUID();
+      const timeoutSeconds = input.timeoutSeconds || null;
+      const branch =
+        (await this.resolveBranch({
           slug,
           repo: input.repo,
-          branch,
-          contentRepo: this.cfg.tenantRepos?.[slug] || null,
-          // biome-ignore lint/complexity/noUselessTernary: ternary is existing and left unchanged
-          pullRequest: direct ? false : true,
-        });
-        const review = direct ? false : input.review;
-        const jobName = `runner-${id.slice(0, 8)}`;
-        const boot = mintRunnerBootstrapToken(id);
-        const parentRunId =
-          input.parentRunId || task?.parent?.runnerId || supersedesRunnerId || null;
-        let parentMeta = null;
-        if (parentRunId) {
-          try {
-            const parentRes = await this.pool.query(
-              `SELECT build_id AS "buildId", target, track FROM runners WHERE id = $1`,
-              [parentRunId],
-            );
-            parentMeta = parentRes.rows[0] || null;
-          } catch {
-            parentMeta = null;
-          }
-        }
-        const laneTarget =
-          inferLaneTarget({
-            target: input.target ?? parentMeta?.target ?? null,
-            pullRequest: !direct,
-            branch,
-            owns,
-            task,
-          }) || null;
-        const laneTrack = input.track ?? parentMeta?.track ?? null;
-        const buildId = resolveBuildId({
-          buildId: input.buildId ?? null,
-          parentBuildId: parentMeta?.buildId ?? null,
+          branch: input.branch,
           cardId,
-          target: laneTarget,
-          runnerId: id,
-        });
-        const reviewId = input.reviewId ?? null;
-        const coderRuns = input.coderRuns ?? (task?.kind === 'llm' ? 1 : 0);
-        const changeRounds = input.changeRounds ?? 0;
-        const elapsedMs = input.elapsedMs ?? null;
-        const outcome = input.outcome ?? 'queued';
-        // Store the report scope before the runner row (keyed by the new id). A scope failure then
-        // creates nothing; a later INSERT failure leaves only a scope for an id no runner has.
-        const scoped = Boolean(input.reportScope?.boardId && cardId);
-        if (scoped) {
-          await this.reportScopes.put({
-            runId: id,
-            slug,
-            boardId: input.reportScope.boardId,
-            cardId,
-            writer: input.reportScope.writer,
-            requesterSession: input.reportScope.requesterSession,
-          });
-        }
-        const insertSql = `INSERT INTO runners (id, slug, requester, repo, base, branch, title, body, task, reason, ticket, review, pull_request, status, job_name, bootstrap_hash, bootstrap_expires_at, card, card_id, budget_usd, timeout_seconds, tier, owns, llm_key_alias, card_hash, dispatch_generation, dispatch_owner, supersedes_runner_id, build_id, parent_run_id, review_id, target, track, coder_runs, change_rounds, elapsed_ms, outcome, canonical_issue, issue_ownership_generation)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'queued',$14,$15, now() + ($16 || ' seconds')::interval, $17, $18, $19, $20, $21, $22, NULL, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37)`;
-        const insertArgs = [
-          id,
+          title: input.title,
+          resume: input.task?.resume !== false,
+          freshId: id,
+        })) || `runner/${id.slice(0, 8)}`;
+      // Atomic admission (work-topology unit 1). The lease is (slug, card, branch)
+      // over the active set. An identical dispatch of an active row returns that
+      // runner and spends nothing. A changed brief is 409. The insert records the
+      // generation only when no active row holds the lease.
+      const dispatchOwner = resolveDispatchOwner(requester);
+      const canonicalIssue =
+        this.issueOwnership && input.canonicalIssue
+          ? canonicalIssueRef(input.canonicalIssue).key
+          : null;
+      let resolvedOwnershipGen =
+        this.issueOwnership && canonicalIssue
+          ? (ownershipGeneration ?? input.ownershipGeneration ?? null)
+          : null;
+      const existingPrNum = input.task?.existingHead?.number ?? input.task?.existingHead?.prNumber;
+      const allowPullNumbers = existingPrNum ? [Number(existingPrNum)] : [];
+      const expectedIssueOwner = expectedOwner || ownerIdentityForPrincipal(principal) || '';
+      const plankaReadPersona =
+        principal?.persona &&
+        principal.persona !== 'control-api' &&
+        principal.persona !== 'checkfix'
+          ? principal.persona
+          : null;
+      const ownershipCheck =
+        this.issueOwnership && canonicalIssue
+          ? async ({ client }) => {
+              const verified = await this.issueOwnership.verifyIssueOwnership({
+                slug,
+                canonicalIssue,
+                expectedOwner: expectedIssueOwner,
+                authority: principal?.authority || 'verified',
+                principal,
+                persona: plankaReadPersona,
+                boardId: input.boardId || null,
+                boardName: input.boardName || null,
+                currentCardId: cardId,
+                allowPullNumbers,
+                acceptedAt,
+                ignoreReservationGeneration: resolvedOwnershipGen,
+                db: client,
+              });
+              if (resolvedOwnershipGen == null && verified?.reservation?.generation != null) {
+                resolvedOwnershipGen = Number(verified.reservation.generation);
+              }
+            }
+          : null;
+      const admitted = await admitExecution(
+        this.pool,
+        {
           slug,
-          requester,
-          input.repo,
-          input.base,
-          branch,
-          input.title,
-          input.body,
-          JSON.stringify(task),
-          input.reason,
-          input.ticket,
-          review,
-          !direct,
-          jobName,
-          boot.hash,
-          String(this.cfg.bootstrapTtlSeconds),
-          input.card || null,
           cardId,
-          input.budgetUsd ?? null,
-          timeoutSeconds,
-          input.tier || null,
-          JSON.stringify(owns),
-          input.cardHash || null,
-          generation,
-          dispatchOwner,
-          supersedesRunnerId,
-          buildId,
-          parentRunId,
-          reviewId,
-          laneTarget,
-          laneTrack,
-          coderRuns,
-          changeRounds,
-          elapsedMs,
-          outcome,
+          branch,
+          cardHash: input.cardHash ?? null,
           canonicalIssue,
-          resolvedOwnershipGen,
-        ];
-        try {
-          if (
-            this.issueOwnership &&
-            canonicalIssue &&
-            resolvedOwnershipGen != null &&
-            typeof this.pool.connect === 'function'
-          ) {
-            // Short DB-only transaction: zero network I/O and zero nested pool queries.
-            const txClient = await this.pool.connect();
+          ownershipGeneration: resolvedOwnershipGen,
+          ownershipCheck,
+        },
+        async ({ generation, supersedesRunnerId, client = this.pool }) => {
+          const fetched = await this.materializeFetches(input.repo, input.task, {
+            slug,
+            hubAgentAudit: input.hubAgentAudit || '',
+          });
+          let task = fetched.task;
+          if (this.cfg.auditRecord === true && task?.kind === 'llm') {
+            task = { ...task, runId: randomUUID() };
+          }
+          const direct = input.pullRequest === false;
+          assertDirectPreviewBrief({
+            slug,
+            repo: input.repo,
+            branch,
+            contentRepo: this.cfg.tenantRepos?.[slug] || null,
+            // biome-ignore lint/complexity/noUselessTernary: ternary is existing and left unchanged
+            pullRequest: direct ? false : true,
+          });
+          const review = direct ? false : input.review;
+          const jobName = `runner-${id.slice(0, 8)}`;
+          const boot = mintRunnerBootstrapToken(id);
+          const parentRunId =
+            input.parentRunId || task?.parent?.runnerId || supersedesRunnerId || null;
+          let parentMeta = null;
+          if (parentRunId) {
             try {
-              await txClient.query('BEGIN');
-              await txClient.query(insertSql, insertArgs);
-              await this.issueOwnership.bindRunner(
-                txClient,
-                slug,
-                canonicalIssue,
-                resolvedOwnershipGen,
-                id,
-                { leaseMs: (Number(timeoutSeconds) || 0) * 1000 },
+              const parentRes = await this.pool.query(
+                `SELECT build_id AS "buildId", target, track FROM runners WHERE id = $1`,
+                [parentRunId],
               );
-              await txClient.query('COMMIT');
-            } catch (txErr) {
-              await txClient.query('ROLLBACK').catch(() => {});
-              throw txErr;
-            } finally {
-              if (typeof txClient.release === 'function') txClient.release();
-            }
-          } else {
-            await client.query(insertSql, insertArgs);
-            if (this.issueOwnership && canonicalIssue && resolvedOwnershipGen != null) {
-              await this.issueOwnership.bindRunner(
-                client,
-                slug,
-                canonicalIssue,
-                resolvedOwnershipGen,
-                id,
-                { leaseMs: (Number(timeoutSeconds) || 0) * 1000 },
-              );
+              parentMeta = parentRes.rows[0] || null;
+            } catch {
+              parentMeta = null;
             }
           }
-        } catch (err) {
-          if (scoped) await this.reportScopes.revoke(id).catch(() => {});
-          if (
-            err?.code !== '23505' ||
-            (err?.constraint !== 'runners_active_lease_idx' &&
-              err?.constraint !== 'runners_active_issue_idx')
-          )
-            throw err;
-          const winnerId = await resolveUniqueViolation(this.pool, err, {
-            slug,
+          const laneTarget =
+            inferLaneTarget({
+              target: input.target ?? parentMeta?.target ?? null,
+              pullRequest: !direct,
+              branch,
+              owns,
+              task,
+            }) || null;
+          const laneTrack = input.track ?? parentMeta?.track ?? null;
+          const buildId = resolveBuildId({
+            buildId: input.buildId ?? null,
+            parentBuildId: parentMeta?.buildId ?? null,
             cardId,
-            branch,
-            cardHash: input.cardHash ?? null,
-            canonicalIssue,
+            target: laneTarget,
+            runnerId: id,
           });
-          return { existingId: winnerId };
-        }
-        return {
-          id,
-          generation,
-          supersedesRunnerId,
-          media: fetched.media,
-          direct,
-          review,
-          jobName,
-          boot,
-          task,
-          lane: { buildId, parentRunId, target: laneTarget, track: laneTrack },
-        };
-      },
-    );
-    if (admitted.runner?.existingId) return await this.get(admitted.runner.existingId);
-    if (admitted.kind === 'existing') return await this.get(admitted.runner);
-    const { generation, supersedesRunnerId, media, direct, review, jobName, boot, task, lane } =
-      admitted.runner;
-    if (this.runnerNotifications && (cardId || notificationOrigin)) {
-      await this.runnerNotifications
-        .subscribe({
-          runnerId: id,
-          slug,
-          cardId: cardId || '',
-          ownerPersona: notificationOrigin?.ownerPersona || dispatchOwner,
-          originChannel: notificationOrigin?.originChannel || '',
-          originThreadId: notificationOrigin?.originThreadId || '',
-          originConversationId: notificationOrigin?.originConversationId || '',
-          originPrincipalSubject: notificationOrigin?.originPrincipalSubject || '',
-          originPrincipalEmail: notificationOrigin?.originPrincipalEmail || '',
-        })
-        .catch((err) =>
-          log.warn('runner notification subscribe failed', {
-            runner: id,
-            cardId: cardId || null,
-            error: err?.message || 'unknown',
-          }),
-        );
-    }
-    input = { ...input, task };
-    const mintBlock = await this.workflowPermissionBlock(input.task, input.repo, requester, owns);
-    if (mintBlock) {
-      await this.failQueuedRunner(id, {
-        slug,
-        requester,
-        repo: input.repo,
-        jobName,
-        error: mintBlock,
-      });
-      throw new HttpError(422, mintBlock);
-    }
-    const manifest = renderJob(template, {
-      id,
-      namespace: this.cfg.namespace,
-      requester,
-      repo: input.repo,
-      controlApiUrl: this.cfg.controlApiUrl,
-      bootstrapToken: boot.token,
-      timeoutSeconds: timeoutSeconds || this.cfg.timeoutSeconds,
-      childScope: this.cfg.childScope === true,
-      playbooks: Boolean(this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks),
-    });
-    if (input.task?.runId) {
-      try {
-        await this.writeOpeningRecord({
-          id,
-          slug,
-          requester,
-          input,
-          manifest,
-          lane,
-        });
-      } catch (err) {
-        log.error('runner audit record write failed', { id, error: err.message });
+          const reviewId = input.reviewId ?? null;
+          const coderRuns = input.coderRuns ?? (task?.kind === 'llm' ? 1 : 0);
+          const changeRounds = input.changeRounds ?? 0;
+          const elapsedMs = input.elapsedMs ?? null;
+          const outcome = input.outcome ?? 'queued';
+          // Store the report scope before the runner row (keyed by the new id). A scope failure then
+          // creates nothing; a later INSERT failure leaves only a scope for an id no runner has.
+          const scoped = Boolean(input.reportScope?.boardId && cardId);
+          if (scoped) {
+            await this.reportScopes.put({
+              runId: id,
+              slug,
+              boardId: input.reportScope.boardId,
+              cardId,
+              writer: input.reportScope.writer,
+              requesterSession: input.reportScope.requesterSession,
+            });
+          }
+          const insertSql = `INSERT INTO runners (id, slug, requester, repo, base, branch, title, body, task, reason, ticket, review, pull_request, status, job_name, bootstrap_hash, bootstrap_expires_at, card, card_id, budget_usd, timeout_seconds, tier, owns, llm_key_alias, card_hash, dispatch_generation, dispatch_owner, supersedes_runner_id, build_id, parent_run_id, review_id, target, track, coder_runs, change_rounds, elapsed_ms, outcome, canonical_issue, issue_ownership_generation)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'queued',$14,$15, now() + ($16 || ' seconds')::interval, $17, $18, $19, $20, $21, $22, NULL, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37)`;
+          const insertArgs = [
+            id,
+            slug,
+            requester,
+            input.repo,
+            input.base,
+            branch,
+            input.title,
+            input.body,
+            JSON.stringify(task),
+            input.reason,
+            input.ticket,
+            review,
+            !direct,
+            jobName,
+            boot.hash,
+            String(this.cfg.bootstrapTtlSeconds),
+            input.card || null,
+            cardId,
+            input.budgetUsd ?? null,
+            timeoutSeconds,
+            input.tier || null,
+            JSON.stringify(owns),
+            input.cardHash || null,
+            generation,
+            dispatchOwner,
+            supersedesRunnerId,
+            buildId,
+            parentRunId,
+            reviewId,
+            laneTarget,
+            laneTrack,
+            coderRuns,
+            changeRounds,
+            elapsedMs,
+            outcome,
+            canonicalIssue,
+            resolvedOwnershipGen,
+          ];
+          try {
+            if (
+              this.issueOwnership &&
+              canonicalIssue &&
+              resolvedOwnershipGen != null &&
+              typeof this.pool.connect === 'function'
+            ) {
+              // Short DB-only transaction: zero network I/O and zero nested pool queries.
+              const txClient = await this.pool.connect();
+              try {
+                await txClient.query('BEGIN');
+                await txClient.query(insertSql, insertArgs);
+                await this.issueOwnership.bindRunner(
+                  txClient,
+                  slug,
+                  canonicalIssue,
+                  resolvedOwnershipGen,
+                  id,
+                  { leaseMs: (Number(timeoutSeconds) || 0) * 1000 },
+                );
+                await txClient.query('COMMIT');
+              } catch (txErr) {
+                await txClient.query('ROLLBACK').catch(() => {});
+                throw txErr;
+              } finally {
+                if (typeof txClient.release === 'function') txClient.release();
+              }
+            } else {
+              await client.query(insertSql, insertArgs);
+              if (this.issueOwnership && canonicalIssue && resolvedOwnershipGen != null) {
+                await this.issueOwnership.bindRunner(
+                  client,
+                  slug,
+                  canonicalIssue,
+                  resolvedOwnershipGen,
+                  id,
+                  { leaseMs: (Number(timeoutSeconds) || 0) * 1000 },
+                );
+              }
+            }
+          } catch (err) {
+            if (scoped) await this.reportScopes.revoke(id).catch(() => {});
+            if (
+              err?.code !== '23505' ||
+              (err?.constraint !== 'runners_active_lease_idx' &&
+                err?.constraint !== 'runners_active_issue_idx')
+            )
+              throw err;
+            const winnerId = await resolveUniqueViolation(this.pool, err, {
+              slug,
+              cardId,
+              branch,
+              cardHash: input.cardHash ?? null,
+              canonicalIssue,
+            });
+            return { existingId: winnerId };
+          }
+          return {
+            id,
+            generation,
+            supersedesRunnerId,
+            media: fetched.media,
+            direct,
+            review,
+            jobName,
+            boot,
+            task,
+            lane: { buildId, parentRunId, target: laneTarget, track: laneTrack },
+          };
+        },
+      );
+      if (admitted.runner?.existingId) return await this.get(admitted.runner.existingId);
+      if (admitted.kind === 'existing') return await this.get(admitted.runner);
+      const { generation, supersedesRunnerId, media, direct, review, jobName, boot, task, lane } =
+        admitted.runner;
+      if (this.runnerNotifications && (cardId || notificationOrigin)) {
+        await this.runnerNotifications
+          .subscribe({
+            runnerId: id,
+            slug,
+            cardId: cardId || '',
+            ownerPersona: notificationOrigin?.ownerPersona || dispatchOwner,
+            originChannel: notificationOrigin?.originChannel || '',
+            originThreadId: notificationOrigin?.originThreadId || '',
+            originConversationId: notificationOrigin?.originConversationId || '',
+            originPrincipalSubject: notificationOrigin?.originPrincipalSubject || '',
+            originPrincipalEmail: notificationOrigin?.originPrincipalEmail || '',
+          })
+          .catch((err) =>
+            log.warn('runner notification subscribe failed', {
+              runner: id,
+              cardId: cardId || null,
+              error: err?.message || 'unknown',
+            }),
+          );
+      }
+      input = { ...input, task };
+      const mintBlock = await this.workflowPermissionBlock(input.task, input.repo, requester, owns);
+      if (mintBlock) {
         await this.failQueuedRunner(id, {
           slug,
           requester,
           repo: input.repo,
           jobName,
-          error: 'audit record could not be written',
+          error: mintBlock,
         });
-        throw new HttpError(503, 'audit record could not be written; no job was started');
+        throw new HttpError(422, mintBlock);
       }
-    }
-    try {
-      await this.kube.createJob(this.cfg.namespace, manifest);
-    } catch (err) {
-      log.error('runner job creation failed', { id, error: err.message, status: err.status });
-      const http = runnerK8sError(err);
-      await this.pool.query(
-        `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1`,
-        [id, JSON.stringify({ error: 'job creation failed', detail: http.message })],
-      );
-      await this.releaseIssueOwnership({
+      const manifest = renderJob(template, {
         id,
-        slug,
-        cardId,
-        canonicalIssue,
-        issueOwnershipGeneration: resolvedOwnershipGen,
+        namespace: this.cfg.namespace,
+        requester,
+        repo: input.repo,
+        controlApiUrl: this.cfg.controlApiUrl,
+        bootstrapToken: boot.token,
+        timeoutSeconds: timeoutSeconds || this.cfg.timeoutSeconds,
+        childScope: this.cfg.childScope === true,
+        playbooks: Boolean(
+          this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks,
+        ),
       });
-      await this.audit.append({
-        slug,
-        event: 'runner.failed',
-        actor: 'control-api',
-        subject: id,
-        data: withRunId(input.task, {
-          requester,
-          repo: input.repo,
-          jobName,
-          error: 'job creation failed',
-        }),
-      });
-      await this.notifyTicketOnTerminal(
-        { id, slug, ticket: input.ticket, task: input.task, status: 'failed' },
-        'failed',
-      );
-      await this.notifyRunnerNotificationsOnTerminal(
-        {
+      if (input.task?.runId) {
+        try {
+          await this.writeOpeningRecord({
+            id,
+            slug,
+            requester,
+            input,
+            manifest,
+            lane,
+          });
+        } catch (err) {
+          log.error('runner audit record write failed', { id, error: err.message });
+          await this.failQueuedRunner(id, {
+            slug,
+            requester,
+            repo: input.repo,
+            jobName,
+            error: 'audit record could not be written',
+          });
+          throw new HttpError(503, 'audit record could not be written; no job was started');
+        }
+      }
+      try {
+        await this.kube.createJob(this.cfg.namespace, manifest);
+      } catch (err) {
+        log.error('runner job creation failed', { id, error: err.message, status: err.status });
+        const http = runnerK8sError(err);
+        await this.pool.query(
+          `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1`,
+          [id, JSON.stringify({ error: 'job creation failed', detail: http.message })],
+        );
+        await this.releaseIssueOwnership({
           id,
           slug,
           cardId,
-          dispatchOwner,
-          repo: input.repo,
-          title: input.title,
-          status: 'failed',
-        },
-        'failed',
-        { error: `job creation failed: ${http.message}` },
-      );
-      throw http;
-    }
-    if (input.repair) {
+          canonicalIssue,
+          issueOwnershipGeneration: resolvedOwnershipGen,
+        });
+        await this.audit.append({
+          slug,
+          event: 'runner.failed',
+          actor: 'control-api',
+          subject: id,
+          data: withRunId(input.task, {
+            requester,
+            repo: input.repo,
+            jobName,
+            error: 'job creation failed',
+          }),
+        });
+        await this.notifyTicketOnTerminal(
+          { id, slug, ticket: input.ticket, task: input.task, status: 'failed' },
+          'failed',
+        );
+        await this.notifyRunnerNotificationsOnTerminal(
+          {
+            id,
+            slug,
+            cardId,
+            dispatchOwner,
+            repo: input.repo,
+            title: input.title,
+            status: 'failed',
+          },
+          'failed',
+          { error: `job creation failed: ${http.message}` },
+        );
+        throw http;
+      }
+      if (input.repair) {
+        await this.audit.append({
+          slug,
+          event: 'runner.repair',
+          actor: requester,
+          subject: id,
+          data: {
+            repo: input.repo,
+            pull: input.repair.pull,
+            branch,
+            base: input.base,
+            mergeClass: input.repair.mergeClass,
+            colour: input.repair.colour,
+            files: input.repair.files.slice(0, 50),
+            persona: principal.persona || null,
+          },
+        });
+      }
       await this.audit.append({
         slug,
-        event: 'runner.repair',
+        event: 'runner.created',
         actor: requester,
         subject: id,
-        data: {
+        data: withRunId(input.task, {
           repo: input.repo,
-          pull: input.repair.pull,
-          branch,
           base: input.base,
-          mergeClass: input.repair.mergeClass,
-          colour: input.repair.colour,
-          files: input.repair.files.slice(0, 50),
-          persona: principal.persona || null,
-        },
+          branch,
+          title: input.title,
+          jobName,
+          review,
+          pullRequest: !direct,
+          reason: input.reason,
+          ticket: input.ticket,
+          card: input.card || null,
+          cardId,
+          budgetUsd: input.budgetUsd ?? null,
+          timeoutSeconds,
+          tier: input.tier || null,
+          owns,
+          dispatchGeneration: generation,
+          dispatchOwner,
+          supersedesRunnerId,
+          ...(media.length ? { media } : {}),
+          ...(input.hubAgentAudit ? { hubAgentAudit: input.hubAgentAudit } : {}),
+          ...(input.cardAccess
+            ? { cardAccess: input.cardAccess, persona: input.cardAccessPersona }
+            : {}),
+          ...(input.task?.provenance ? { provenance: input.task.provenance } : {}),
+          ...(input.task?.provenanceSourceId
+            ? { provenanceSourceId: input.task.provenanceSourceId }
+            : {}),
+        }),
       });
+      if (this.chat?.enabled) {
+        this.chat
+          .post(
+            `:robot_face: runner \`${id.slice(0, 8)}\` queued by ${requester}: ${input.title} (${input.repo})`,
+            { runner: id },
+          )
+          .catch(() => {});
+      }
+      const created = await this.get(id);
+      this.reporter?.fire(created, 'queued');
+      return created;
+    } finally {
+      if (releaseChildBudget) await releaseChildBudget();
     }
-    await this.audit.append({
-      slug,
-      event: 'runner.created',
-      actor: requester,
-      subject: id,
-      data: withRunId(input.task, {
-        repo: input.repo,
-        base: input.base,
-        branch,
-        title: input.title,
-        jobName,
-        review,
-        pullRequest: !direct,
-        reason: input.reason,
-        ticket: input.ticket,
-        card: input.card || null,
-        cardId,
-        budgetUsd: input.budgetUsd ?? null,
-        timeoutSeconds,
-        tier: input.tier || null,
-        owns,
-        dispatchGeneration: generation,
-        dispatchOwner,
-        supersedesRunnerId,
-        ...(media.length ? { media } : {}),
-        ...(input.hubAgentAudit ? { hubAgentAudit: input.hubAgentAudit } : {}),
-        ...(input.cardAccess
-          ? { cardAccess: input.cardAccess, persona: input.cardAccessPersona }
-          : {}),
-        ...(input.task?.provenance ? { provenance: input.task.provenance } : {}),
-        ...(input.task?.provenanceSourceId
-          ? { provenanceSourceId: input.task.provenanceSourceId }
-          : {}),
-      }),
-    });
-    if (this.chat?.enabled) {
-      this.chat
-        .post(
-          `:robot_face: runner \`${id.slice(0, 8)}\` queued by ${requester}: ${input.title} (${input.repo})`,
-          { runner: id },
-        )
-        .catch(() => {});
-    }
-    const created = await this.get(id);
-    this.reporter?.fire(created, 'queued');
-    return created;
   }
 
   /**
