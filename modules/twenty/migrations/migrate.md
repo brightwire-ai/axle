@@ -36,12 +36,10 @@ under `set -e`, plus
    assertion still requires the instance and every workspace to be up to date).
    Fresh databases and up-to-date re-syncs are exempt from the staged-upgrade
    guard; documented single hops and upgrades beyond `v2.73.0` crossing no
-   boundary pass it without an override. No chart value or environment variable
-   bypasses the guard; an approved one-shot override uses a manual one-off Job
-   passing `--allow-stage-skip-to=<X.Y.Z>` matching the image version (logged
-   as a warning; mismatch or unknown argument exits non-zero; never bypasses
-   the downgrade guard; see
-   [`staged-upgrade-v2.15-to-v2.73.md`](staged-upgrade-v2.15-to-v2.73.md#manual-one-shot-override));
+   boundary pass it cleanly. There is no bypass (no chart value, environment
+   variable, or CLI flag; `migrate.sh` rejects any argument with a non-zero
+   exit): the only way past a stage boundary is to run the real stage image
+   (see [`staged-upgrade-v2.15-to-v2.73.md`](staged-upgrade-v2.15-to-v2.73.md));
 3. an **assertion and completion marker** afterwards: the instance and every
    workspace must report "Up to date" (`upgrade:status` Summary). Only after
    that assertion succeeds does the hook idempotently create
@@ -52,10 +50,11 @@ under `set -e`, plus
    inside the Twenty database needs no Kubernetes RBAC (the hook sets
    `automountServiceAccountToken: false` and has no ServiceAccount token), uses
    the same database role that already creates Twenty's schemas, is included in
-   `backup.sh`'s `pg_dump` and dropped and restored by `restore.sh`, and stays
-   out of `public`-schema table counts. The PostSync `-verify-schema` hook
-   repeats the `upgrade:status` assertion after the rollout
-   (`verify/verify-schema.sh`).
+   `backup.sh`'s `pg_dump` and explicitly dropped (`DROP SCHEMA IF EXISTS
+   axle_migrate CASCADE;`) before restore and replayed from the dump by
+   `restore.sh`, and stays out of `public`-schema table counts. The PostSync
+   `-verify-schema` hook repeats the `upgrade:status` assertion after the
+   rollout (`verify/verify-schema.sh`).
 
 `yarn database:migrate:prod` (`run-instance-commands`) is not called on an
 existing database: `upgrade` runs the same instance commands inside its
@@ -74,6 +73,6 @@ Versioning: the migration set is the Twenty image digest pinned in
 `chart/values.yaml` (`image`), recorded in `module.yaml` `spec.images`
 (`v2.73.0` = `sha256:89299bb3...`).
 
-For jumping from `v2.15.0` to `v2.73.0`, `migrate.sh` enforces the multi-hop
+For upgrading from `v2.15.0` to `v2.73.0`, `migrate.sh` enforces the multi-hop
 sequence in
 [`staged-upgrade-v2.15-to-v2.73.md`](staged-upgrade-v2.15-to-v2.73.md).

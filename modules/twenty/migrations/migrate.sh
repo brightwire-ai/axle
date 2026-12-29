@@ -14,10 +14,9 @@
 #      documented staged-upgrade boundary (STAGE_BOUNDARIES; see
 #      migrations/staged-upgrade-v2.15-to-v2.73.md) is refused before `upgrade`
 #      runs. For the 2.24.0 boundary, completion is satisfied by db_max >= 2.24.0
-#      or a completion marker row for 2.24.0 in axle_migrate.completed_stage. No
-#      env var or chart value bypasses this guard; a manual one-off Job can pass
-#      `--allow-stage-skip-to=<X.Y.Z>` matching the image version (logged as a
-#      warning; never bypasses the downgrade guard);
+#      or a completion marker row for 2.24.0 in axle_migrate.completed_stage.
+#      There is no bypass (no chart value, environment variable, or CLI flag);
+#      the only way past a stage boundary is to run the real stage image;
 #   3. afterwards the instance and every workspace must report "Up to date", and
 #      only then is the image version recorded in axle_migrate.completed_stage.
 # `database:migrate:prod` (run-instance-commands) is deliberately not called on an
@@ -90,32 +89,12 @@ ON CONFLICT (version) DO NOTHING;
 SQL
 }
 
-valid_xyz "$image" || { log "ERROR: APP_VERSION '$APP_VERSION' is not a valid X.Y.Z version"; exit 1; }
-
-allow_stage_skip_to=""
-for arg in "$@"; do
-  case "$arg" in
-    --allow-stage-skip-to=*)
-      if [ -n "$allow_stage_skip_to" ]; then
-        log "ERROR: duplicate --allow-stage-skip-to argument"
-        exit 1
-      fi
-      allow_stage_skip_to=${arg#--allow-stage-skip-to=}
-      if ! valid_xyz "$allow_stage_skip_to"; then
-        log "ERROR: invalid --allow-stage-skip-to value '$allow_stage_skip_to' (expected X.Y.Z)"
-        exit 1
-      fi
-      ;;
-    *)
-      log "ERROR: unknown argument '$arg'"
-      exit 1
-      ;;
-  esac
-done
-if [ -n "$allow_stage_skip_to" ] && [ "$allow_stage_skip_to" != "$image" ]; then
-  log "ERROR: --allow-stage-skip-to=$allow_stage_skip_to does not match image version $image"
+if [ "$#" -gt 0 ]; then
+  log "ERROR: unexpected argument '$1' (migrate.sh accepts no arguments)"
   exit 1
 fi
+
+valid_xyz "$image" || { log "ERROR: APP_VERSION '$APP_VERSION' is not a valid X.Y.Z version"; exit 1; }
 
 has_core=$(psql -v ON_ERROR_STOP=1 -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'core')" "$PG_DATABASE_URL")
 if [ "$has_core" = "f" ]; then
@@ -160,9 +139,7 @@ if [ "$has_core" != "f" ] && { [ -z "$before_summary" ] || ! up_to_date "$before
     fi
   done
   if [ -n "$next_stage" ]; then
-    if [ -n "$allow_stage_skip_to" ] && [ "$allow_stage_skip_to" = "$image" ]; then
-      log "WARNING: --allow-stage-skip-to=$allow_stage_skip_to; bypassing staged upgrade guard for database v$db_max -> image v$image (next allowed stage: v$next_stage)"
-    elif [ "$next_stage" = "2.24.0" ]; then
+    if [ "$next_stage" = "2.24.0" ]; then
       log "ERROR: refusing staged upgrade skip from database v$db_max to image v$image; next allowed stage is v$next_stage (no completion marker for v2.24.0 was found in axle_migrate.completed_stage; running the v2.24.0 stage records it). Pin values.image to the digest listed for v$next_stage in the plan's table (modules/twenty/migrations/staged-upgrade-v2.15-to-v2.73.md)."
       exit 1
     else

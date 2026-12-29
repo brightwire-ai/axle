@@ -138,7 +138,6 @@ per fleet change with its pre-upgrade backup and verification gates, and remove 
 refusing any rollout that would skip a boundary, and records completed stages in `axle_migrate.completed_stage`
 after the post-upgrade `Up to date` check passes. Fresh databases and already up-to-date re-syncs are exempt
 from the staged-upgrade guard; documented single hops and upgrades beyond `v2.73.0` crossing no boundary pass
-it without an override. No chart value or environment variable bypasses the guard; an approved one-shot
-override runs a manual one-off Job as documented in
-[`migrations/staged-upgrade-v2.15-to-v2.73.md`](migrations/staged-upgrade-v2.15-to-v2.73.md#manual-one-shot-override)
-(warnings are logged, and the downgrade guard stays enforced).
+it cleanly. There is no bypass (no chart value, environment variable, or CLI flag); the only way past a stage
+boundary is to run the real stage image as documented in
+[`migrations/staged-upgrade-v2.15-to-v2.73.md`](migrations/staged-upgrade-v2.15-to-v2.73.md).

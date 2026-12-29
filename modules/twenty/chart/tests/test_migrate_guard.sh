@@ -581,8 +581,9 @@ assert_eq "$rc" 0 "post-2.73 upgrade 2.73.0 -> 2.90.0 must succeed"
 assert_upgrade_called "2.73.0 -> 2.90.0"
 assert_marker_recorded "2.90.0" "2.73.0 -> 2.90.0"
 
-# 8. Old env var MIGRATE_ALLOW_STAGE_SKIP has no effect; only --allow-stage-skip-to=<X.Y.Z>
-#    matching the exact image version bypasses the staged-upgrade guard (logged as WARNING).
+# 8. No bypass exists: legacy env MIGRATE_ALLOW_STAGE_SKIP has no effect, and
+#    migrate.sh rejects any CLI argument (including --allow-stage-skip-to=2.73.0)
+#    with a non-zero exit before calling psql or yarn.
 reset_markers
 write_status "$tmp/before.txt" "2.73.0" "2.15.0" "behind" "2.15.0"
 rc=0; TEST_OLD_ENV_SKIP="true" run_migrate "t" "v2.73.0" "0" || rc=$?
@@ -590,40 +591,29 @@ assert_eq "$rc" 1 "legacy env MIGRATE_ALLOW_STAGE_SKIP=true must have no effect"
 assert_upgrade_not_called "legacy env MIGRATE_ALLOW_STAGE_SKIP=true"
 assert_marker_not_written "legacy env MIGRATE_ALLOW_STAGE_SKIP=true"
 
-reset_markers
-write_status "$tmp/before.txt" "2.73.0" "2.15.0" "behind" "2.15.0"
-rc=0; run_migrate "t" "v2.73.0" "0" "--allow-stage-skip-to=2.73.0" || rc=$?
-assert_eq "$rc" 0 "matching --allow-stage-skip-to=2.73.0 must allow 2.15.0 -> 2.73.0 (output: $(cat "$tmp/out.txt"))"
-assert_upgrade_called "matching --allow-stage-skip-to=2.73.0"
-assert_marker_recorded "2.73.0" "matching --allow-stage-skip-to=2.73.0"
-assert_grep 'WARNING:.*--allow-stage-skip-to=2\.73\.0' "$tmp/out.txt" "override bypass must be logged as WARNING"
-
-# Mismatched, malformed, unknown, extra, or duplicate CLI arguments exit non-zero before upgrade.
 for bad_arg in \
+  "--allow-stage-skip-to=2.73.0" \
   "--allow-stage-skip-to=2.35.0" \
-  "--allow-stage-skip-to=v2.73.0" \
-  "--allow-stage-skip-to=" \
-  "--allow-stage-skip-to=2.73.0-rc.1" \
   "--allow-stage-skip-to" \
   "--unknown" \
+  "--help" \
   "2.73.0"; do
   reset_markers
   write_status "$tmp/before.txt" "2.73.0" "2.15.0" "behind" "2.15.0"
   rc=0; run_migrate "t" "v2.73.0" "0" "$bad_arg" || rc=$?
-  assert_eq "$rc" 1 "bad CLI arg '$bad_arg' must exit 1"
-  assert_upgrade_not_called "bad CLI arg '$bad_arg'"
-  assert_marker_not_written "bad CLI arg '$bad_arg'"
+  assert_eq "$rc" 1 "CLI arg '$bad_arg' must exit 1"
+  assert_upgrade_not_called "CLI arg '$bad_arg'"
+  assert_marker_not_written "CLI arg '$bad_arg'"
+  [ ! -s "$tmp/psql.log" ] || fail "CLI arg '$bad_arg' must exit before calling psql"
 done
 
+# Any CLI argument is rejected even when the hop itself would otherwise be allowed.
 reset_markers
-write_status "$tmp/before.txt" "2.73.0" "2.15.0" "behind" "2.15.0"
-rc=0; run_migrate "t" "v2.73.0" "0" "--allow-stage-skip-to=2.73.0" "--extra" || rc=$?
-assert_eq "$rc" 1 "extra unknown CLI arg alongside valid override must exit 1"
-assert_upgrade_not_called "extra unknown CLI arg"
-
-rc=0; run_migrate "t" "v2.73.0" "0" "--allow-stage-skip-to=2.73.0" "--allow-stage-skip-to=2.73.0" || rc=$?
-assert_eq "$rc" 1 "duplicate --allow-stage-skip-to must exit 1"
-assert_upgrade_not_called "duplicate --allow-stage-skip-to"
+write_status "$tmp/before.txt" "2.73.0" "2.73.0" "up_to_date" "2.73.0"
+rc=0; run_migrate "t" "v2.73.0" "0" "--allow-stage-skip-to=2.73.0" || rc=$?
+assert_eq "$rc" 1 "CLI arg on up-to-date DB must still exit 1"
+assert_upgrade_not_called "CLI arg on up-to-date DB"
+[ ! -s "$tmp/psql.log" ] || fail "CLI arg on up-to-date DB must exit before calling psql"
 
 # Invalid APP_VERSION fails closed before any SQL interpolation or upgrade.
 for bad_ver in "latest" "2.24" "2.24.0'; DROP SCHEMA core;--" "2.24.0-rc.1"; do
@@ -635,19 +625,13 @@ for bad_ver in "latest" "2.24" "2.24.0'; DROP SCHEMA core;--" "2.24.0-rc.1"; do
   [ ! -s "$tmp/psql.log" ] || fail "invalid APP_VERSION '$bad_ver' must exit before calling psql"
 done
 
-# 9. Downgrade is still refused, even with matching --allow-stage-skip-to.
+# 9. Downgrade is refused.
 reset_markers
 write_status "$tmp/before.txt" "2.69.0" "2.73.0" "behind" "2.73.0"
 rc=0; run_migrate "t" "v2.69.0" "0" || rc=$?
 assert_eq "$rc" 1 "downgrade 2.73.0 -> 2.69.0 must exit 1"
 assert_upgrade_not_called "downgrade 2.73.0 -> 2.69.0"
 assert_grep 'cannot downgrade' "$tmp/out.txt" "downgrade error message"
-
-write_status "$tmp/before.txt" "2.69.0" "2.73.0" "behind" "2.73.0"
-rc=0; run_migrate "t" "v2.69.0" "0" "--allow-stage-skip-to=2.69.0" || rc=$?
-assert_eq "$rc" 1 "downgrade must remain refused with matching --allow-stage-skip-to"
-assert_upgrade_not_called "downgrade with --allow-stage-skip-to=2.69.0"
-assert_grep 'cannot downgrade' "$tmp/out.txt" "downgrade error with override"
 
 # 9b. Upstream v2.35+ downgrade where Instance reports "unknown" and Workspace reports the newer version.
 write_status "$tmp/before.txt" "2.73.0" "unknown" "behind" "2.74.0"
@@ -737,7 +721,9 @@ assert script_stages == plan_stages, f"migrate.sh {script_stages} != plan {plan_
 print(f"stage boundaries match plan: {script_stages}")
 PY
 
-# 11. Rendered chart and chart values expose no stage-skip bypass.
+# 11. Scripts, chart values, and rendered chart expose no stage-skip bypass.
+! grep -q 'allow-stage-skip' "${MODULE_DIR}/migrations/migrate.sh" || fail "migrate.sh must not contain allow-stage-skip"
+grep -Fq 'DROP SCHEMA IF EXISTS axle_migrate CASCADE;' "${MODULE_DIR}/migrations/restore.sh" || fail "restore.sh must explicitly drop axle_migrate"
 ! grep -q 'allowStageSkip' "${CHART_DIR}/values.yaml" || fail "chart/values.yaml must not define allowStageSkip"
 ! grep -q 'allowStageSkip' "${CHART_DIR}/values.schema.json" || fail "chart/values.schema.json must not define allowStageSkip"
 

@@ -94,17 +94,40 @@ downgrade check and before `yarn command:prod upgrade`:
     inside the Twenty database needs no Kubernetes RBAC (the migrate hook runs
     with `automountServiceAccountToken: false` and has no ServiceAccount
     token), uses the same database role that already creates Twenty's schemas,
-    is included automatically in `migrations/backup.sh`'s `pg_dump` and
-    dropped and restored by `migrations/restore.sh` (so restoring a pre-stage
-    backup also removes later markers), and stays out of the `public`-schema
-    table counts logged by `backup.sh` and `restore.sh`.
+    travels with the database across `migrations/backup.sh` and
+    `migrations/restore.sh` (see
+    [Marker lifecycle across backup and restore](#marker-lifecycle-across-backup-and-restore)),
+    and stays out of the `public`-schema table counts logged by `backup.sh` and
+    `restore.sh`.
 - Fresh databases (`core` schema absent) and re-syncs where the pre-upgrade
   Summary is already `Up to date` are exempt from the staged-upgrade guard;
   each documented single hop and upgrades beyond `v2.73.0` that cross no
-  boundary pass it without any override.
-- **No values bypass:** No chart value or environment variable bypasses the
-  staged-upgrade guard. For an approved exceptional jump, use the
-  [Manual one-shot override](#manual-one-shot-override) procedure below.
+  boundary pass it cleanly.
+- **No bypass:** There is no bypass for the staged-upgrade guard (no chart
+  value, environment variable, or CLI flag; `migrations/migrate.sh` rejects any
+  argument with a non-zero exit). The only way past a stage boundary is to run
+  the real stage image.
+
+### Marker lifecycle across backup and restore
+
+Completion markers live in `axle_migrate.completed_stage` inside the module
+database, so their state stays coupled to the schema snapshot being backed up
+or restored:
+
+- **Backup (`migrations/backup.sh`):** runs `pg_dump` over the whole database.
+  A pre-stage backup taken before `v2.24.0` contains no `axle_migrate` schema
+  or completion markers; a backup taken after a completed `v2.24.0` (or later)
+  stage includes `axle_migrate.completed_stage` and its recorded rows.
+- **Restore (`migrations/restore.sh`):** explicitly runs
+  `DROP SCHEMA IF EXISTS axle_migrate CASCADE;` before its generic non-system
+  schema drop so stale completion markers from a later stage never survive a
+  restore, then replays the backup dump into the database.
+- **Restoring a pre-`v2.24.0` backup:** removes `axle_migrate` completely and
+  does not recreate it, so a subsequent `v2.35.0` (or later) migrate hook fails
+  closed naming `v2.24.0` until the real `v2.24.0` stage runs again.
+- **Restoring a post-`v2.24.0` backup:** replays `axle_migrate.completed_stage`
+  from the dump alongside the migrated schema, bringing the `2.24.0` completion
+  marker back so advancing to `v2.35.0` succeeds via the marker.
 
 Repeat these steps sequentially for Stages 1 through 6; never skip a stage gate
 on a spoke tenant that has not completed the prior stage's workspace commands:
@@ -137,71 +160,6 @@ on a spoke tenant that has not completed the prior stage's workspace commands:
    workspaces up to date` before rolling out other spokes or starting the next
    stage.
 
-## Manual one-shot override
-
-The chart never exposes a values or environment-variable bypass for the
-staged-upgrade guard, and nothing persists in chart or fleet values. To run a
-deliberate one-shot jump past an intermediate stage boundary:
-
-- **Prerequisites:** hub admin approval (per M5), a verified pre-upgrade
-  database backup (from the Sync wave `-3` backup hook and its `.sha256`
-  sidecar), and an operator with permission to create, watch, and delete Jobs
-  in the spoke namespace (`spoke-<slug>`).
-- **Guardrails:** `sh /scripts/migrate.sh --allow-stage-skip-to=<X.Y.Z>`
-  applies only to that single invocation and only when `<X.Y.Z>` exactly
-  matches the container's `APP_VERSION` (without a leading `v`). Any mismatch
-  or unknown argument exits non-zero, bypassing a stage boundary logs a
-  warning, and the downgrade guard is never bypassed.
-
-Procedure (replace `<slug>` and `<X.Y.Z>`):
-
-1. Copy the failed `module-twenty-migrate` Job spec into a one-off Job with a
-   new name, no Argo CD hook annotations, `backoffLimit: 0`, and
-   `--allow-stage-skip-to=<X.Y.Z>` appended to the container command:
-
-   ```sh
-   kubectl -n spoke-<slug> get job module-twenty-migrate -o json | jq '
-     {
-       apiVersion,
-       kind,
-       metadata: {
-         name: "module-twenty-migrate-override",
-         namespace: .metadata.namespace,
-         labels: ((.metadata.labels // {}) | del(."argocd.argoproj.io/instance"))
-       },
-       spec: (
-         .spec
-         | del(.selector, .manualSelector)
-         | .backoffLimit = 0
-         | .template.metadata.labels |= ((. // {}) | del(."controller-uid", ."batch.kubernetes.io/controller-uid", ."job-name", ."batch.kubernetes.io/job-name"))
-         | .template.spec.containers |= map(
-             if .name == "migrate"
-             then .command = ["sh", "/scripts/migrate.sh", "--allow-stage-skip-to=<X.Y.Z>"]
-             else .
-             end
-           )
-       )
-     }
-   ' | kubectl create -f -
-   ```
-
-2. Watch the one-off Job until it completes and inspect its logs:
-
-   ```sh
-   kubectl -n spoke-<slug> wait --for=condition=complete --timeout=1800s job/module-twenty-migrate-override
-   kubectl -n spoke-<slug> logs job/module-twenty-migrate-override
-   ```
-
-3. Delete the one-off Job:
-
-   ```sh
-   kubectl -n spoke-<slug> delete job module-twenty-migrate-override
-   ```
-
-4. Re-sync the spoke's Twenty Argo CD Application. Because the database is now
-   up to date for `<X.Y.Z>`, the normal migrate hook passes cleanly and nothing
-   persists in fleet or chart values.
-
 ## Pre-upgrade checks and upstream changes
 
 Verified against upstream sources at `twenty/v2.73.0` and upstream release
@@ -220,8 +178,8 @@ notes:
   from Node 24 to Node 26.15.
 - **Database pause and hook deadline:** Since `v2.73`, `yarn command:prod upgrade`
   can pause while PostgreSQL is under pressure (up to 10 minutes per wait).
-  `hooks.activeDeadlineSeconds` defaults to `1500`; raise it for large databases
-  or a direct jump. Upstream's own entrypoint passes `--disable-database-pause`
+  `hooks.activeDeadlineSeconds` defaults to `1500`; raise it for large
+  databases. Upstream's own entrypoint passes `--disable-database-pause`
   and flushes only the `engine:workspace,engine:core-entity` cache namespaces.
   `migrations/migrate.sh` stays POSIX `sh` and avoids `v2.73`-only CLI flags so
   the same script (including the enforced staged-upgrade guard) continues to
@@ -264,3 +222,6 @@ version newer than `APP_VERSION`.
 To roll back a failed stage, revert `values.image` / the chart pin to the
 previous known good stage **and** restore that stage's pre-upgrade Sync-wave
 backup via `restore.fromObject` (`migrations/restore.sh`) in the same sync.
+`migrations/restore.sh` explicitly drops `axle_migrate` before replaying the
+dump so stale completion markers from the failed or later stage do not survive
+the rollback, while restoring any markers that were present in the backup.
