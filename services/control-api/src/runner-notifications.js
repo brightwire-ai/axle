@@ -867,6 +867,10 @@ export class RunnerNotifications {
 
     // Enforce creator / dispatch-owner authorization before allowing mutation.
     const callerActor = actorOf(principal);
+    const trustedTenantRequester =
+      principal?.kind === 'tenant' && principal.admittedAgent
+        ? `tenant:${principal.slug}/${principal.admittedAgent}`
+        : '';
     const runnerOwner = cleanPersona(runner.dispatchOwner);
     const isHubToken = principal?.kind === 'hub';
     const isHubAdmin =
@@ -880,7 +884,9 @@ export class RunnerNotifications {
     } else if (!authorized && principal?.kind === 'tenant') {
       if (principal.slug === runner.slug) {
         const callerPersona = cleanPersona(principal.persona);
-        const creatorIsSame = runner.requester === callerActor;
+        const creatorIsSame =
+          runner.requester === callerActor ||
+          (Boolean(trustedTenantRequester) && runner.requester === trustedTenantRequester);
         const ownerIsSame =
           Boolean(callerPersona) && Boolean(runnerOwner) && callerPersona === runnerOwner;
         const runnerHasPersonaCreator = /^tenant:[^/]+\/[^/]+$/.test(

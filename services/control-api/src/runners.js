@@ -4314,7 +4314,10 @@ export class Runners {
           throw new HttpError(403, 'repairing a pull request is a hub-agent action');
         input = await this.prepareRepair(input);
       }
-      const requester = actorOf(principal);
+      const requester =
+        this.cfg.childScope === true && internalCreate !== true
+          ? this.trustedRequester(principal, slugForChild, admittedPersona)
+          : actorOf(principal);
       // Tenant-scoped briefs (POST /api/tenants/:slug/runners) are recorded on that tenant even when the hub
       // token files them on the tenant's behalf; everything else the hub files is the hub's.
       const slug = slugOverride || (principal.kind === 'hub' ? this.cfg.hubSlug : principal.slug);
@@ -6699,7 +6702,9 @@ export class Runners {
   async markReady(id, principal) {
     if (!this.github) throw new HttpError(503, 'runners need the GitHub App (repo-scoped tokens)');
     const r = await this.mustGet(id);
-    if (principal.kind !== 'hub' && r.requester !== actorOf(principal)) {
+    const briefingRequester =
+      this.cfg.childScope === true ? this.trustedRequester(principal, r.slug) : actorOf(principal);
+    if (principal.kind !== 'hub' && r.requester !== briefingRequester) {
       throw new HttpError(
         403,
         'only the persona that briefed this runner (or the hub token) may mark its PR ready',

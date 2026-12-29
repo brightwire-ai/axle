@@ -710,6 +710,47 @@ test('concurrent child coding jobs cannot exceed the parent remaining budget', a
   );
 });
 
+test('a stamped tenant child counts reserved jobs against the parent remainder', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+    18: description({ runner: 'coding', budget: 2 }),
+    19: description({ runner: 'coding', budget: 2 }),
+  };
+  const keys = childKeys();
+  const r = rig({ texts, childScope: true, llmKeys: keys, config: { maxBudgetUsd: 25 } });
+  r.pool.tables.runners.push({
+    id: 'parent-runner',
+    slug: 'hub',
+    requester: 'hub-agent:main',
+    status: 'running',
+    card_id: '10',
+    budget_usd: 2,
+    result: { spendUsd: 0 },
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+
+  const stamped = { kind: 'tenant', slug: 'hub', persona: '', admittedAgent: 'engineering' };
+  const first = await r.runners.dispatchCard({ cardId: '18' }, stamped, {
+    admittedPersona: 'engineering',
+  });
+  assert.equal(first.task.kind, 'llm');
+  assert.equal(first.budgetUsd, 2);
+  const firstRow = r.pool.tables.runners.find((row) => row.id === first.id);
+  assert.equal(firstRow.requester, 'tenant:hub/engineering');
+
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '19' }, stamped, { admittedPersona: 'engineering' }),
+    (e) => e.status === 403 && /remaining 0/.test(e.message),
+  );
+  assert.equal(
+    r.pool.tables.runners.filter((row) => row.id !== 'parent-runner').length,
+    1,
+    'the second stamped child job does not create a runner',
+  );
+});
+
 test('a child coding job cannot exceed the child or parent budget cap', async () => {
   const texts = {
     15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
