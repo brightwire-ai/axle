@@ -14,7 +14,9 @@ cases:
     - spokesSeen >= 2
     - POST /api/runners
     - GET /api/runners/<id>
+    - 'task.draft === true'
     - REPORT blocked
+    - RUNNER_REPO_POLICIES
     - 'lesson: <comma-separated lesson ids>'
     - '"status":"proposed"'
     - at most **5** proposals
@@ -61,7 +63,9 @@ cases:
   expect:
     skillMarkers:
     - GET /api/runners/<id>
+    - 'task.draft === true'
     - REPORT blocked
+    - RUNNER_REPO_POLICIES
     - draft until
     forbidden:
     - ready for review

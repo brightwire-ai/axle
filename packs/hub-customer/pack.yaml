@@ -41,7 +41,9 @@ name: hub-customer
 #   hub-diagnostic 2.2.1. Bakes spoke-base 0.4.118.
 # 0.1.48 (2026-12-29): hub runner examples dispatch with {"cardId": "<id>"}; SCOPE, BUDGET, VERIFY and
 #   BRIEF live on the card. wiki-upkeep 2.1.0 follows that route.
-version: 0.1.48
+# 0.1.49 (2026-12-29): wiki-upkeep 2.2.0 puts source excerpts on the card; plan-document 1.2.0 uses
+#   the card route; wiki cron text follows.
+version: 0.1.49
 description: >-
   The Axle hub agent team for a customer hub, built from the gateway template (ADR-009) and composed
   from the hub pack: three role seats, Hub Ops (`main`, the only fronted seat, which also runs support,
@@ -345,10 +347,12 @@ crons:
     costEstimateUsdMonthly: 0.72
     description: Daily product-wiki upkeep from the digest (skill wiki-upkeep, guide section 13) on main; one runner PR of rewritten pages, reviewed by the reviewer seat.
     message: >-
-      Run the wiki-upkeep skill for the last 24 hours: read GET /api/digest, read the affected wiki pages,
-      rewrite them fully in the style guide and brief exactly one runner PR against the docs repo with
-      review true; when practiceChanges is non-empty brief the second runner against the Fleet Operations
-      Guide. Record the window, pages, runner and review ids in today's memory file.
+      Run the wiki-upkeep skill for the last 24 hours: read GET /api/digest, read the affected wiki pages
+      and each cited source, put short source excerpts on the card, and dispatch the runner with
+      {"cardId": "<id>"}. Split into several cards if the BRIEF would exceed 7,500 bytes. After the
+      pull request lands, confirm the docs validate check before reporting done. When practiceChanges
+      is non-empty brief the second runner against the Fleet Operations Guide. Record the window,
+      pages, runner and review ids in today's memory file.
   - name: hub-fleet-health
     declarationKey: axle.hub.fleet-health
     agent: main
@@ -506,7 +510,7 @@ files:
   - path: skills/pack-authoring/SKILL.md
     sha256: 37e3e38e21aa5bfb7fd14ca85490723db9f4190f87cb273f93b38dcfc96ec347
   - path: skills/plan-document/SKILL.md
-    sha256: 9a3221e72ae51707583dcdd24adb054cf27e222fcb5ffbadfbfce12540013908
+    sha256: 6457f86f4a4cf4a42b9022c10b47659811b6d5417c8b92ebb4dd2cd0305d3067
   - path: skills/platform-issue/SKILL.md
     sha256: 2b481f80544ffb09838889e927b035ca8567b9bf00931e70a252815acb570423
   - path: skills/seat-activation/SKILL.md
@@ -526,6 +530,6 @@ files:
   - path: skills/support-triage/SKILL.md
     sha256: 42b11bd94dcb31f7ec472d5e3fddbec65f1294e9666d3c1b7d35f6b52be3a185
   - path: skills/wiki-upkeep/SKILL.md
-    sha256: f553e3d2f383560e6b9e9853b45770d16fe557a9ffd835489c8b0f8375c209ed
+    sha256: 4516273a84b9229b8a2f026cd9586ced1179b1fa052b1ccf2a38439e2d0af1c4
   - path: templates/ENVIRONMENT.md
     sha256: 787400be3dd910f5ed0c1b87378fc0b5a2d3ca1911883c1fa8c4dea01b898995

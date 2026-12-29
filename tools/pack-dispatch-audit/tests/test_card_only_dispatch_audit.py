@@ -1052,29 +1052,20 @@ class CliTest(TempDirCase):
 
 # Brief keys the card route refuses, plus `draft`, which is also not a card key.
 NEARBY_DISPATCH_KEYS = frozenset(audit.INLINE_BRIEF_KEYS) | {"draft"}
-# `repo` and `body` also appear on read-tool signatures (`repo_search {repo, q}`,
-# `control_api_request {method, path, body?}`). A nearby shape is a dispatch body
-# when it carries one of these keys, which those tools do not use.
-DISPATCH_BODY_MARKERS = frozenset(
+# Known non-dispatch brace shapes that can sit near a runners route mention.
+KNOWN_NON_DISPATCH_SHAPES = frozenset(
     {
-        "title",
-        "task",
-        "draft",
-        "review",
-        "ticket",
-        "reason",
-        "budget_usd",
-        "timeout_seconds",
-        "pull",
-        "pullRequest",
-        "tier",
-        "base",
-        "branch",
+        frozenset({"method", "path", "body"}),
+        frozenset({"repo", "path"}),
+        frozenset({"repo", "path", "ref"}),
+        frozenset({"repo", "q"}),
+        frozenset({"repo", "state"}),
+        frozenset({"type", "reason", "ticket", "params"}),
+        frozenset({"reason"}),
     }
 )
-# `{method, path, body?}` is the control_api_request signature, not a runner body.
-TOOL_SIGNATURE_KEYS = frozenset({"method", "path", "body"})
-NEARBY_ROUTE_WINDOW = 10
+# plan-document kept a fenced body 32 lines after the route; 10 lines missed it.
+NEARBY_ROUTE_WINDOW = 80
 PACK_SCAN_SUFFIXES = audit.SCAN_SUFFIXES
 
 
@@ -1084,10 +1075,11 @@ def _shape_keys(body: str, *, is_balanced: bool) -> tuple[str, ...]:
 
 
 def nearby_dispatch_bodies(text: str) -> list[tuple[int, tuple[str, ...], str]]:
-    """Brace or fenced JSON bodies within 10 lines of a POST …/runners route.
+    """Brace or fenced JSON bodies within 80 lines of a POST …/runners route.
 
     The forward-reading auditor looks only after the route, so a body written
-    above `POST /api/runners` is invisible to it. This scan covers that window.
+    above `POST /api/runners` is invisible to it. A 10-line window also missed
+    a body more than 10 lines after a bare route mention.
     """
     lines = text.splitlines()
     hits: list[tuple[int, tuple[str, ...], str]] = []
@@ -1100,13 +1092,9 @@ def nearby_dispatch_bodies(text: str) -> list[tuple[int, tuple[str, ...], str]]:
         for _, _, body, is_balanced in audit._brace_groups(window, 0, len(window)):
             keys = _shape_keys(body, is_balanced=is_balanced)
             keyset = frozenset(keys)
-            if not keyset or keyset <= TOOL_SIGNATURE_KEYS:
+            if not keyset or keyset <= frozenset(audit.CARD_KEYS):
                 continue
-            if not (keyset & DISPATCH_BODY_MARKERS):
-                continue
-            # Directives `{type, reason, ticket, params}` share reason/ticket with a
-            # runner body. A dispatch body uses only card keys, brief keys, or draft.
-            if keyset - (NEARBY_DISPATCH_KEYS | frozenset(audit.CARD_KEYS)):
+            if keyset in KNOWN_NON_DISPATCH_SHAPES:
                 continue
             refused = tuple(key for key in keys if key in NEARBY_DISPATCH_KEYS)
             if refused:
@@ -1154,7 +1142,27 @@ class BodyBeforeRouteTest(unittest.TestCase):
         )
         self.assertEqual(nearby_dispatch_bodies(text), [])
 
-    def test_hub_packs_have_no_brief_keys_within_ten_lines_of_a_runners_route(
+    def test_detector_flags_a_body_more_than_ten_lines_after_the_route(self) -> None:
+        gap = "\n".join(f"note {n}" for n in range(32))
+        text = (
+            "`control_api_request POST /api/runners`\n"
+            f"{gap}\n"
+            "```json\n"
+            '{"repo": "<platform repo>", "title": "docs(plan): topic", '
+            '"review": true, "task": {"kind": "edit", "ops": []}}\n'
+            "```\n"
+        )
+        hits = nearby_dispatch_bodies(text)
+        self.assertTrue(hits)
+        self.assertTrue({"repo", "title", "review", "task"} <= set(hits[0][1]))
+
+    def test_card_body_with_owns_is_not_exempt(self) -> None:
+        text = 'POST /api/runners {"cardId": "<id>", "owns": ["wiki/**"]}\n'
+        hits = nearby_dispatch_bodies(text)
+        self.assertTrue(hits)
+        self.assertIn("owns", hits[0][1])
+
+    def test_hub_packs_have_no_brief_keys_within_lookahead_of_a_runners_route(
         self,
     ) -> None:
         packs = [REPO_ROOT / path for path in audit.DEFAULT_PATHS]

@@ -9,7 +9,7 @@ description: >-
   or to act on a single one-off lesson that no other spoke has seen.
 metadata:
   owner: engineering
-  version: 1.1.0
+  version: 1.2.0
   verification: fixtures/lesson-distiller.eval.yaml
   origin: "new in fleet self-improvement F5 (the fleet self-improvement PRD); the proposal half of the lessons loop whose intake is support-triage (F3c)"
 ---
@@ -102,9 +102,15 @@ timeout_seconds: 1200
   BRIEF — that trailer is how the Control API ties the PR back to the lessons it answers.
 - **Draft is owned by the packs repo's runner policy** (`draft: true` in its
   `RUNNER_REPO_POLICIES` entry, which the Control API applies as `task.draft`). The dispatch
-  body cannot set it. After dispatch, read `GET /api/runners/<id>` and confirm the record
-  shows the task as draft. If it does not, post `## REPORT blocked` naming the packs-repo
-  runner policy, and do **not** move the cluster's lessons to `proposed`.
+  body cannot set it. If the packs repository runner policy is readable, confirm that entry
+  has `draft: true` before dispatch. After dispatch, read `GET /api/runners/<id>` and continue
+  only when `task.draft === true`. A missing `task.draft` field, a non-200 response, or a read
+  error all count as not-draft. The returned `body` text is not the draft flag. On not-draft,
+  cancel the job if this token can (`POST /api/runners/<id>/cancel` is hub-principal only; a
+  hub-agent token cannot), post `## REPORT blocked` on the dispatched card naming the runner
+  id and the packs-repo runner policy, do **not** move the cluster's lessons to `proposed`,
+  and stop dispatching further clusters in that run. Recheck `task.draft === true` before
+  deciding the lessons as `proposed`.
 
 Then, for **every** lesson in that cluster:
 
@@ -145,8 +151,8 @@ Nothing eligible: post the note anyway (it is the evidence the run happened) and
 
 ## Verification
 
-- Every PR this skill opened is a draft, touches one artefact, adds one eval case and ends with
-  a `lesson:` trailer.
+- Every PR this skill opened is a draft (`task.draft === true` on `GET /api/runners/<id>`),
+  touches one artefact, adds one eval case and ends with a `lesson:` trailer.
 - Every lesson in a proposed cluster reads back `proposed` with the same `proposalPr`.
 - No run opened more than 5 proposals, and no rejected `dedupeKey` was re-proposed without new
   evidence.
@@ -154,7 +160,7 @@ Nothing eligible: post the note anyway (it is the evidence the run happened) and
 ## Changelog
 
 - 2026-12-29 — Card-only dispatch: SCOPE, BUDGET and BRIEF live on the card; draft comes from
-  the packs-repo runner policy; after dispatch, `GET /api/runners/<id>` must show a draft task.
+  the packs-repo runner policy; after dispatch, continue only when `task.draft === true`.
 - 2026-10-21 — Dry run procedure stops after the fifth proposal (PRD D4).
 - 2026-10-18 — New skill: the weekly dry run of the lessons loop (fleet self-improvement PRD
   F5); intake stays in `support-triage` (F3c). Draft proposals only, cap 5, run note on card F5.

@@ -14,7 +14,7 @@ description: >-
   product wiki (`wiki-upkeep`), or to merge anything: a human marks the draft ready and merges.
 metadata:
   owner: hub-admin
-  version: 1.3.0
+  version: 1.4.0
   verification: fixtures/plan-document.eval.yaml
   origin: "new in hub pack 0.1.4 (ADR-006 Stage 1 planning work from hub chat; Casey, 2026-09-21); 1.1.0 Spoke check per work-breakdown row (Casey 2026-10-19); 1.2.0 the chat line uses the color and, when a human must act, the two handles; 1.3.0 AP1 mentions human @<hub admin> only, never @hub-admin-assistant"
 ---
@@ -71,16 +71,46 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
    human are listed once. Use `<slug>`, `<project>`, `<org>` in examples; never a hostname, address,
    bucket or project name, image digest, secret name or value, or tenant business content.
    Status line: `draft (P0 research)`; the "Sources" section repeats every citation.
-5. **Brief ONE runner** against the platform repository with a single `write` op:
-   ```json
-   {"repo": "{AXLE_REPO}", "title": "docs(plan): <topic> — draft plan", "base": "main",
-    "body": "Draft plan for <change>, requested by <human> in <channel> on <date> (skill plan-document, ADR-006 Stage 1).\n\n## Summary\n<three lines>\n\n## Sources per section\n- 2 Current state: owner/repo:path, owner/repo:path\n- 3 P0 research: owner/repo:path, owner/repo#N\n- 4 Target design: ADR-00N, owner/repo:path\n- 7 Cost estimate: owner/repo:path (basis)\n\n## Open questions for a human\n<list or none>\n\nReviewer: governance (routine docs/**). Draft PR: a human marks it ready and merges; the Control API never merges it.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
-    "reason": "plan requested by <human>: <topic>", "ticket": "plan-<YYYY-MM-DD>-<topic>", "review": true,
-    "task": {"kind": "edit", "ops": [{"op": "write", "path": "docs/plan/<topic>-plan.md", "content": "<the full document>"}]}}
+5. **Brief ONE runner** against the platform repository. The document is 5–25 KB, above the
+   7,500-byte BRIEF ceiling, so the BRIEF carries the outline, the required headings, and short
+   excerpts of sources the runner cannot read. The runner checks out the platform repository and
+   writes the file from that BRIEF and the cited platform paths. Create a card whose description is:
    ```
-   The Control API accepts, for your token, only `write` ops under `docs/plan/**`, `docs/prd/**`
-   and `docs/status/**` on this repository, opens the PR as a **draft**, and refuses (400) a body that
-   cites no source; anything else is 403 before a Job exists. Keep the runner id.
+   ## BRIEF
+   docs(plan): <topic> — draft plan
+   Draft plan for <change>, requested by <human> on <date> (skill plan-document, ADR-006 Stage 1).
+   Read docs/templates/plan-template.md (or prd-template.md). Keep every heading. Write the whole
+   document. Every current-state claim cites a source. Nothing unbuilt is described as live.
+
+   Summary
+   <three lines>
+
+   Sources per section
+   - 2 Current state: owner/repo:path
+     Excerpt: <short facts>
+   - 3 P0 research: owner/repo:path, owner/repo#N
+   - 4 Target design: ADR-00N, owner/repo:path
+   - 7 Cost estimate: owner/repo:path (basis)
+
+   Open questions for a human
+   <list or none>
+
+   Reviewer: governance (routine docs/**). Draft PR: a human marks it ready and merges; the Control API never merges it.
+
+   ## SCOPE
+   repo: <platform repo>
+   ticket: plan-<YYYY-MM-DD>-<topic>
+   owns:
+   - docs/plan/<topic>-plan.md
+
+   ## BUDGET
+   runner: coding
+   budget_usd: <n>
+   timeout_seconds: 1200
+   ```
+   `control_api_request POST /api/runners {"cardId": "<id>"}`. The BRIEF MUST cite at least one
+   source. The runner writes only the `owns:` path under `docs/plan/**`, `docs/prd/**` or
+   `docs/status/**`. Measure the BRIEF against 7,500 bytes. Keep the runner id.
 6. **Follow once per later turn.** `GET /api/runners/<id>`: `pr.url` when it succeeded (a `failed`
    runner: read `result.log`, fix the brief, resubmit once, then escalate). `GET /api/reviews?limit=5`:
    Gabriela's `verdict` and findings. On `request_changes`, revise the document (re-read the sources
@@ -98,7 +128,7 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
 
 ## Rules
 
-- One document, one PR, one `write` op per run; a second document (a PRD next to a plan) is a second
+- One document, one PR, one card per run; a second document (a PRD next to a plan) is a second
   run and a second PR.
 - The file name is what the human asked for; when a sibling document exists on the same topic
   (`repo_tree {repo: "{AXLE_REPO}", path: "docs/plan"}` or an open PR from `repo_pulls`), pick a
@@ -115,7 +145,7 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
 
 ## Verification
 
-- The run ends with one runner record (`repo` = the platform repo, one `write` op under
+- The run ends with one runner record (`repo` = the platform repo, owns path under
   `docs/plan/` or `docs/prd/`) whose `pr.url` exists and whose PR is a draft; a review record with
   Gabriela's verdict; and a chat message carrying the PR link.
 - Every work-breakdown row has a Spoke check (spoke, test message, expected result), or names a

@@ -1,6 +1,6 @@
 // Parser checks for the hub pack card-only dispatch examples.
 // Extracted POST /api/runners bodies must pass assertCardOnlyDispatch.
-// Synthetic cards for the rewritten templates must pass parseCardBrief
+// Card templates extracted from the pack skills must pass parseCardBrief
 // and dispatchGaps, with BRIEF under the 7,500-byte ceiling.
 
 import assert from 'node:assert/strict';
@@ -23,6 +23,12 @@ const ROUTE_RE =
   /POST(?:\\?["'`])?[\s`]+(?:\\?["'`])?[^\s`'"]*?\/api\/(?:hub\/|tenants\/(?:<[^>\s]+>|\{[^}\s]+\}|[A-Za-z0-9][A-Za-z0-9._-]*)\/)?runners(?![A-Za-z0-9_/%~+@=-])/g;
 const CARD_ID = '123456';
 const CARD_URL = 'https://boards.example.test/cards/123456';
+const TEMPLATE_SKILLS = [
+  'skills/wiki-upkeep/SKILL.md',
+  'skills/lesson-distiller/SKILL.md',
+  'skills/plan-document/SKILL.md',
+  'skills/seat-activation/SKILL.md',
+];
 
 function walk(dir, files = []) {
   for (const name of readdirSync(dir)) {
@@ -47,7 +53,7 @@ function extractCardBodies(text) {
   return bodies;
 }
 
-function materialize(raw) {
+function materializeDispatch(raw) {
   const normalized = raw
     .replace(/'<id>'/g, `"${CARD_ID}"`)
     .replace(/"<id>"/g, `"${CARD_ID}"`)
@@ -56,62 +62,64 @@ function materialize(raw) {
   return JSON.parse(normalized);
 }
 
-function wikiCard() {
-  return [
-    '## BRIEF',
-    'wiki: 2026-12-29 — 1 page from 1 merged change',
-    'Product wiki upkeep. The runner writes each page from the cited sources.',
-    'wiki/cost-management.md: example-org/platform#12 Cost tiers changed.',
-    'wiki/whats-new.md: example-org/platform#12',
-    'Not wiki material: pin bumps, CI, refactors.',
-    'Deferred to tomorrow: none.',
-    'Per-page budget: 12288 UTF-8 bytes.',
-    '',
-    '## SCOPE',
-    'repo: example-org/docs',
-    'ticket: wiki-2026-12-29',
-    'owns:',
-    '- wiki/cost-management.md',
-    '- wiki/whats-new.md',
-    '',
-    '## VERIFY',
-    '- wiki-validate passes: node scripts/wiki-validate.mjs wiki',
-    '- wiki-index passes: node scripts/wiki-index.mjs wiki out',
-    '',
-    '## BUDGET',
-    'runner: coding',
-    'budget_usd: 5',
-    'timeout_seconds: 1200',
-    '',
-  ].join('\n');
+function extractCardTemplates(text) {
+  const templates = [];
+  const fence = /```[^\n]*\n([\s\S]*?)```/g;
+  for (const match of text.matchAll(fence)) {
+    const body = match[1];
+    if (body.includes('## BRIEF') && body.includes('## SCOPE') && body.includes('## BUDGET')) {
+      templates.push(body);
+    }
+  }
+  return templates;
 }
 
-function lessonCard() {
-  return [
-    '## BRIEF',
-    'lesson: retry the named fixture when the eval misses the symptom',
-    'The lessons report a missed eval case. This change adds one fixture case.',
-    'Source: example-org/packs#9',
-    'Evidence: recurrence 2, spokes roster-canary, lessons 11,12.',
-    'Dry run: draft until a human reads it.',
-    'lesson: 11,12',
-    '',
-    '## SCOPE',
-    'repo: example-org/packs',
-    'ticket: lesson-eval-miss',
-    'owns:',
-    '- hub/skills/wiki-upkeep/SKILL.md',
-    '- hub/fixtures/wiki-upkeep.eval.yaml',
-    '',
-    '## BUDGET',
-    'runner: coding',
-    'budget_usd: 5',
-    'timeout_seconds: 1200',
-    '',
-  ].join('\n');
+function materializeTemplate(text) {
+  return text
+    .replaceAll('<docs repo>', 'example-org/docs')
+    .replaceAll('<packs repo>', 'example-org/packs')
+    .replaceAll('<agent-packs repo>', 'example-org/agent-packs')
+    .replaceAll('<platform repo>', 'example-org/platform')
+    .replaceAll('<page>', 'cost-management')
+    .replaceAll('<slug>', 'roster-canary')
+    .replaceAll('<YYYY-MM-DD>', '2026-12-29')
+    .replaceAll('<n>', '5')
+    .replaceAll('<m>', '1')
+    .replaceAll('<since>', '2026-12-28')
+    .replaceAll('<until>', '2026-12-29')
+    .replaceAll('<skill>', 'wiki-upkeep')
+    .replaceAll('<the symptom in one line>', 'eval misses the symptom')
+    .replaceAll('<what the lessons report, and what this changes>', 'Add one fixture case.')
+    .replaceAll('<owner/repo>#<n>', 'example-org/platform#12')
+    .replaceAll('<owner/repo>', 'example-org/platform')
+    .replaceAll('<title>', 'Cost tiers changed')
+    .replaceAll('<short user-visible facts from that source>', 'Cost tiers changed for customers.')
+    .replaceAll('<one line per change>', 'Cost tiers changed.')
+    .replaceAll('<one line: pins, CI, refactors, count>', 'pins, CI, refactors: 3')
+    .replaceAll('<pages, or none>', 'none')
+    .replaceAll('<dedupeKey>', 'eval-miss')
+    .replaceAll('<one artefact>', 'hub/skills/wiki-upkeep/SKILL.md')
+    .replaceAll('<one eval fixture>', 'hub/fixtures/wiki-upkeep.eval.yaml')
+    .replaceAll('<ids>', '11,12')
+    .replaceAll('<id>', '11')
+    .replaceAll('<slugs>', 'roster-canary')
+    .replaceAll('<topic>', 'site-plan')
+    .replaceAll('<change>', 'replace the site module')
+    .replaceAll('<human>', 'operator')
+    .replaceAll('<date>', '2026-12-29')
+    .replaceAll('<three lines>', 'Replace the site module.')
+    .replaceAll('<short facts>', 'The current site module is documented.')
+    .replaceAll('<list or none>', 'none')
+    .replaceAll('owner/repo:path', 'example-org/platform:docs/status/note.md')
+    .replaceAll('owner/repo#N', 'example-org/platform#12')
+    .replaceAll('ADR-00N', 'ADR-006')
+    .replaceAll('(basis)', '(runner minutes)');
 }
 
-function seatCard() {
+function seatCardFromSkill(text) {
+  if (!text.includes('budget_usd: 5') || !text.includes('timeout_seconds: 1800')) {
+    return null;
+  }
   return [
     '## BRIEF',
     'seat activation: compose the department pack',
@@ -160,7 +168,7 @@ test('extracted hub pack runner examples pass assertCardOnlyDispatch', () => {
   }
   assert.ok(extracted.length > 0, 'expected card-only runner examples in the hub packs');
   for (const item of extracted) {
-    const body = materialize(item.raw);
+    const body = materializeDispatch(item.raw);
     assert.doesNotThrow(
       () => assertCardOnlyDispatch(body),
       `${item.file} example ${item.raw} must pass assertCardOnlyDispatch`,
@@ -168,21 +176,45 @@ test('extracted hub pack runner examples pass assertCardOnlyDispatch', () => {
   }
 });
 
-test('wiki-upkeep, lesson-distiller and seat-activation cards parse with no dispatch gaps', () => {
-  for (const [name, description] of [
-    ['wiki-upkeep', wikiCard()],
-    ['lesson-distiller', lessonCard()],
-    ['seat-activation', seatCard()],
-  ]) {
-    const spec = parseCardBrief(description, { cardId: CARD_ID });
-    assert.equal(spec.runner, 'coding', name);
-    assert.deepEqual(dispatchGaps(description), [], name);
+test('card templates extracted from the hub packs parse with no dispatch gaps', () => {
+  const extracted = [];
+  for (const pack of PACKS) {
+    for (const skill of TEMPLATE_SKILLS) {
+      const file = join(ROOT, pack, skill);
+      let text;
+      try {
+        text = readFileSync(file, 'utf8');
+      } catch (err) {
+        if (err && err.code === 'ENOENT') continue;
+        throw err;
+      }
+      const templates = extractCardTemplates(text);
+      if (skill.endsWith('seat-activation/SKILL.md')) {
+        const card = seatCardFromSkill(text);
+        assert.ok(card, `${pack}/${skill} must name the seat-activation budget`);
+        extracted.push({ file: `${pack}/${skill}`, description: card });
+        continue;
+      }
+      assert.ok(templates.length > 0, `${pack}/${skill} must contain a card template`);
+      for (const template of templates) {
+        extracted.push({
+          file: `${pack}/${skill}`,
+          description: materializeTemplate(template),
+        });
+      }
+    }
+  }
+  assert.ok(extracted.length >= 6, 'expected card templates in both hub packs');
+  for (const item of extracted) {
+    const spec = parseCardBrief(item.description, { cardId: CARD_ID });
+    assert.equal(spec.runner, 'coding', item.file);
+    assert.deepEqual(dispatchGaps(item.description), [], item.file);
     const briefBytes = Buffer.byteLength(spec.brief, 'utf8');
     assert.ok(
       briefBytes < RUNNER_BRIEF_MAX_BYTES,
-      `${name} BRIEF is ${briefBytes} bytes; ceiling is ${RUNNER_BRIEF_MAX_BYTES}`,
+      `${item.file} BRIEF is ${briefBytes} bytes; ceiling is ${RUNNER_BRIEF_MAX_BYTES}`,
     );
     const body = runnerBodyFromCard(spec, { card: null, cardId: CARD_ID });
-    assert.equal(body.task.kind, 'llm', name);
+    assert.equal(body.task.kind, 'llm', item.file);
   }
 });

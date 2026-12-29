@@ -127,7 +127,9 @@ name: hub
 #   async ## REPORT comment); harness-review 1.1.0 reads gateways sequentially in-seat. Bakes spoke-base 0.4.118.
 # 0.3.106 (2026-12-29): hub runner examples dispatch with {"cardId": "<id>"}; SCOPE, BUDGET, VERIFY and
 #   BRIEF live on the card. wiki-upkeep 2.1.0 and lesson-distiller 1.1.0 follow that route.
-version: 0.3.106
+# 0.3.107 (2026-12-29): wiki-upkeep 2.2.0 puts source excerpts on the card; lesson-distiller 1.2.0
+#   checks task.draft === true; plan-document 1.4.0 uses the card route; wiki cron text follows.
+version: 0.3.107
 description: >-
   The Axle hub agent team, built from the gateway template (ADR-009): Carlos (chief of staff, the only
   fronted seat), and six backplane seats: Sonya (service desk), Mateo (reliability), Diego (deployment),
@@ -675,10 +677,12 @@ crons:
     costEstimateUsdMonthly: 0.72
     description: Daily product-wiki upkeep from the digest (skill wiki-upkeep, guide section 13), on main since hub pack 0.3.66; one runner PR of rewritten pages.
     message: >-
-      Run the wiki-upkeep skill for the last 24 hours: read GET /api/digest, read the affected wiki pages,
-      rewrite them fully in the style guide and brief exactly one runner PR against the docs repo with
-      review true; when practiceChanges is non-empty brief the second runner against the Fleet Operations
-      Guide. Record the window, pages, runner and review ids in today's memory file.
+      Run the wiki-upkeep skill for the last 24 hours: read GET /api/digest, read the affected wiki pages
+      and each cited source, put short source excerpts on the card, and dispatch the runner with
+      {"cardId": "<id>"}. Split into several cards if the BRIEF would exceed 7,500 bytes. After the
+      pull request lands, confirm the docs validate check before reporting done. When practiceChanges
+      is non-empty brief the second runner against the Fleet Operations Guide. Record the window,
+      pages, runner and review ids in today's memory file.
       BLOCKER-ONLY ESCALATION (AP1 human escalation; never mention the hub admin assistant):
       Main runs the sweep itself; load any named skill via GET /api/docs if needed.
       For a blocked project, policy refusal, missing permission, failed run with no
@@ -994,7 +998,7 @@ files:
   - path: skills/k8s-fault-tree/SKILL.md
     sha256: f13dd6912042be96c825e7f807ce984ef34180b20c98df0038f53ff400391c55
   - path: skills/lesson-distiller/SKILL.md
-    sha256: 281055844c7771f57c1c18408ed68b0ef219552d615ba94c338e987e2905bbbd
+    sha256: d97a270b6e190d1d0ea9d1198afd5c775da1f049002a80abc39916b0f2709437
   - path: skills/mcp-tool-description-testing/SKILL.md
     sha256: 47ca2fcf4e82b4af92c6b6c624cb9a306bc7dda61ffaaa86bc947ce1acd368ac
   - path: skills/model-perf-audit/SKILL.md
@@ -1008,7 +1012,7 @@ files:
   - path: skills/pack-authoring/SKILL.md
     sha256: 60d627311e24bc96eef4cd612ef3ae0e412c477283969625e67a73356c4c40b2
   - path: skills/plan-document/SKILL.md
-    sha256: c097b8ab3467ed8637ce135438cd4ca687702ffa6d38318d16fed3e2a695ffba
+    sha256: 7c1e62e24a1c882882a656b6e07f87d62581e46a73091cd69f381a51b0cc77c5
   - path: skills/platform-issue/SKILL.md
     sha256: 2b481f80544ffb09838889e927b035ca8567b9bf00931e70a252815acb570423
   - path: skills/pr/CREDITS.md
@@ -1074,4 +1078,4 @@ files:
   - path: skills/wayfinder/check.sh
     sha256: 2871fb4acde18dbf5eadf10688f5f8c1928c662a0883fa0a6316a2a8ba153303
   - path: skills/wiki-upkeep/SKILL.md
-    sha256: 62aa678cb13cfaacb7240ce43fe9f01ada0ddcbcc5359a67e41baf313e983b40
+    sha256: ca7ad2fa427b204f3655fad6d0f95d2185c119d18bed3138e7f6eed0964677f6
