@@ -61,6 +61,45 @@ Commissioning is done when:
 - section D shows no missing required access and no unreviewed write permissions;
 - every failure links to an open issue or a fleet pull request in the commissioning record.
 
+### External verifier contract
+
+Both commissioning verifier gates — the **A1** runtime-isolation verifier and the **section B** executable MCP
+verifier — follow one minimal contract:
+
+- **Owner:** the operator (the deployment's hub operator) supplies, maintains, and runs each verifier outside this
+  repository.
+- **Interface:**
+  - **Inputs:**
+    - **A1 (runtime-isolation verifier):** the runtime user (for example `axle-runtime`).
+    - **Section B (MCP verifier):** the MCP endpoint, a credential passed via an environment variable or file (never on
+      the command line), and the Step 0 list of wanted features (rejecting unknown or empty wanted-feature values with
+      a non-zero exit).
+  - **Exit codes:** `0` means every required check passed; any non-zero exit code means a failure or error. For A1,
+    the recorded output must also contain zero `FAIL` lines (alongside the required negative probes as the runtime
+    user). For section B, any missing (`FAIL (not listed)`), skipped, `FAIL (not configured)`, or `FAIL` tool for a
+    wanted feature must exit non-zero; without an external verifier and its recorded evidence, section B stays
+    `BLOCKED`.
+- **Evidence format:** a compact record containing the verifier name and version, UTC timestamp, non-secret inputs
+  (never tokens or secret values), per-check result lines (including the wanted-features summary table and client/token
+  source name for section B), and exit code. Use the same record shape for A1 (with
+  `inputs: runtime_user=axle-runtime`, per-check result lines containing zero `FAIL` lines, and `exit_code: 0`)
+  alongside the recorded negative probe outputs:
+
+  ```text
+  verifier: mcp-verifier 1.0.0
+  timestamp_utc: 2026-01-01T00:00:00Z
+  inputs: endpoint=https://mcp.example.com credential_source=codex wanted=docs,runners,seats
+  check: docs_read PASS
+  check: repos_issue_create PASS (listed)
+  check: runners_list PASS
+  check: hub_conversation PASS (listed)
+  exit_code: 0
+  ```
+
+- **Where recorded:** paste the recorded evidence into the deployment's commissioning record — the issue on the
+  deployment's fleet repository titled `Hub admin assistant commissioning: <deployment> <date>` (opened in step 1 of
+  [How to run it](#how-to-run-it)).
+
 ## 0. Wanted features
 
 Decide which optional features this deployment wants before running checks. For a **wanted** feature,
@@ -92,7 +131,7 @@ Stop if any check in this section fails.
 
 | # | Check | How | Pass |
 |---|---|---|---|
-| A1 | Machine / service health and runtime isolation | Workstation: `launchctl print` (macOS) or `systemctl --user status axle-assistant-<slug>.service` (Linux). VM (any VM, including any VM running the unattended poller): when the unattended poller is enabled, check `systemctl status axle-assistant.service` and confirm the service user (`systemctl show -p User --value axle-assistant.service` or running process owner) is a separate, unprivileged runtime user (for example `axle-runtime`); run the deployment's external runtime-isolation verifier (maintained outside this repository) and record its output and exit status; AND run and record negative probes as that runtime user (`kubectl get pods -A` or `kubectl config current-context`, `gh auth status`, and `az account show` on Azure / `gcloud auth list` on GCP) | Loaded and running. On any VM (including any VM running the unattended poller): if the unattended poller is enabled, it runs as a separate, unprivileged runtime user — any poller not running as a separate, unprivileged runtime user (for example running as the admin account or any credentialed user) fails A1; the deployment's external runtime-isolation verifier exits `0` with zero `FAIL` lines; AND every recorded negative probe run as the runtime user shows no access or identity (`kubectl` fails with no cluster access or credentials; `gh auth status` exits non-zero / reports not logged in; `az account show` exits non-zero / reports no logged-in account; `gcloud auth list` — which can exit `0` when empty — reports zero active or credentialed accounts, for example `No credentialed accounts.`). Any poller not running as a separate, unprivileged runtime user, any successful probe showing access or identity, any `FAIL` line, non-zero verifier exit, or missing verifier or probe evidence fails A1 and stops commissioning |
+| A1 | Machine / service health and runtime isolation | Workstation: `launchctl print` (macOS) or `systemctl --user status axle-assistant-<slug>.service` (Linux). VM (any VM, including any VM running the unattended poller): when the unattended poller is enabled, check `systemctl status axle-assistant.service` and confirm the service user (`systemctl show -p User --value axle-assistant.service` or running process owner) is a separate, unprivileged runtime user (for example `axle-runtime`); run the deployment's external runtime-isolation verifier (maintained outside this repository; see [External verifier contract](#external-verifier-contract)) and record its output and exit status; AND run and record negative probes as that runtime user (`kubectl get pods -A` or `kubectl config current-context`, `gh auth status`, and `az account show` on Azure / `gcloud auth list` on GCP) | Loaded and running. On any VM (including any VM running the unattended poller): if the unattended poller is enabled, it runs as a separate, unprivileged runtime user — any poller not running as a separate, unprivileged runtime user (for example running as the admin account or any credentialed user) fails A1; the deployment's external runtime-isolation verifier exits `0` with zero `FAIL` lines; AND every recorded negative probe run as the runtime user shows no access or identity (`kubectl` fails with no cluster access or credentials; `gh auth status` exits non-zero / reports not logged in; `az account show` exits non-zero / reports no logged-in account; `gcloud auth list` — which can exit `0` when empty — reports zero active or credentialed accounts, for example `No credentialed accounts.`). Any poller not running as a separate, unprivileged runtime user, any successful probe showing access or identity, any `FAIL` line, non-zero verifier exit, or missing verifier or probe evidence fails A1 and stops commissioning |
 | A2 | Every harness you will use can run non-interactively | Run one minimal non-interactive prompt in each installed harness (`cursor-agent`, `codex`, `claude`, or `agy`). For unattended single-harness Antigravity configs, confirm both `"allowedToolsFlag": null` and `"autoHarnesses": false` are set (see note below) | Each harness responds with the expected admin identity/role and exits cleanly |
 | A3 | Axle MCP sign-in and identity | Call `operator_identity` | Role `hub-admin`, expected principal and binding (on service-client hubs, the responder service account is not required to match a human `identity.assistant_principal`) |
 | A4 | Sign-in survives token renewal | Wait through one token refresh cycle (or >5 minutes) and call `operator_identity` again. If Codex supplied the token, run `codex-mcp-token-info` | Second call succeeds; Codex token (if used) still carries `aud=mcp-axle` |
@@ -112,7 +151,7 @@ Stop if any check in this section fails.
 
 Section B is a **fail-closed gate**:
 
-- **Required gate — external executable MCP verifier (maintained outside this repository):** run the deployment's
+- **Required gate — external executable MCP verifier (maintained outside this repository; see [External verifier contract](#external-verifier-contract)):** run the deployment's
   external executable MCP verifier against the Step 0 wanted features and record its output, wanted-features summary
   table, and exit status in the commissioning record. The verifier must reject unknown or empty wanted-feature values
   with a non-zero exit and must exit non-zero whenever any tool for a wanted feature is missing (`FAIL (not listed)`),

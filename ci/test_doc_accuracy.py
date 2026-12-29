@@ -8,6 +8,7 @@ Run: python3 -m unittest discover -s ci -p 'test_doc_accuracy.py'
 
 from __future__ import annotations
 
+import glob
 import re
 import unittest
 from pathlib import Path
@@ -133,6 +134,9 @@ _SUB_CD_RE = re.compile(
     r"(?<!\$)\(\s*cd\s+(?!-)((?:\$\([^)]*\)|[^\s;&|<>)'\"\\])+)\s*&&([^()]*)\)"
 )
 _CMD_RE = re.compile(rf"(?:^|[\s(;&|])(?:bash|cd|pytest\s+-q)\s+{_PATH}")
+_NODE_TEST_RE = re.compile(
+    r"(?:^|[\s(;&|])node\s+--test((?:\s+(?!#|\d+[<>])[^\s;&|<>()\\]+)+)"
+)
 _UNITTEST_RE = re.compile(
     rf"(?:^|[\s(;&|])unittest\s+discover\s+-s\s+{_PATH}(?:\s+-p\s+['\"]([^'\"]+)['\"])?"
 )
@@ -140,10 +144,24 @@ _UNITTEST_RE = re.compile(
 
 def _extract_paths(text: str) -> list[str]:
     paths = [p for p in _CMD_RE.findall(text) if "$" not in p]
+    for args in _NODE_TEST_RE.findall(text):
+        for raw in args.split():
+            p = raw.strip("'\"")
+            if p and not p.startswith("-") and "$" not in p:
+                paths.append(p)
     for d, pat in _UNITTEST_RE.findall(text):
         if "$" not in d:
             paths.append(f"{d}/{pat}" if pat and not set("$*?[") & set(pat) else d)
     return paths
+
+
+def _path_exists(root: Path, path: str) -> bool:
+    if glob.has_magic(path):
+        return any(
+            (root / match).is_file()
+            for match in glob.iglob(path, root_dir=root, recursive=True)
+        )
+    return (root / path).exists()
 
 
 def check_makefile_tests(
@@ -174,7 +192,7 @@ def check_makefile_tests(
                     checked.append(base)
                     checked += [f"{base.rstrip('/')}/{p}" for p in _extract_paths(sub)]
             checked.extend(_extract_paths(_SUB_CD_RE.sub(" ", line)))
-    return missing_prereqs, checked, [p for p in checked if not (root / p).exists()]
+    return missing_prereqs, checked, [p for p in checked if not _path_exists(root, p)]
 
 
 class MakefileTestTargetsTest(unittest.TestCase):
@@ -196,3 +214,26 @@ class MakefileTestTargetsTest(unittest.TestCase):
         prereqs, _, missing = check_makefile_tests(fixture, ROOT)
         self.assertEqual(prereqs, ["test-undefined"])
         self.assertEqual(missing, ["tools/missing.sh", "ci/missing", "ci/missing.py"])
+
+    def test_makefile_checker_checks_node_test_paths_and_globs(self):
+        fixture = (
+            "test-node:\n"
+            "\tnode --test tools/hub-admin-vm/guest/render-claude-settings.test.mjs\n"
+            "\t@node --test ci/*.test.js tools/hub-admin-vm/guest/*.test.mjs\n"
+            "\t@node --test 'tools/hub-admin-vm/**/*.test.mjs' ci/github-seat-policy.test.js\n"
+            "\t@node --test charts/* # directory-only glob matches no files\n"
+            "test: test-node\n"
+        )
+        prereqs, checked, missing = check_makefile_tests(fixture, ROOT)
+        self.assertEqual(prereqs, [])
+        self.assertIn("ci/*.test.js", checked)
+        self.assertIn("ci/github-seat-policy.test.js", checked)
+        self.assertEqual(
+            missing,
+            [
+                "tools/hub-admin-vm/guest/render-claude-settings.test.mjs",
+                "tools/hub-admin-vm/guest/*.test.mjs",
+                "tools/hub-admin-vm/**/*.test.mjs",
+                "charts/*",
+            ],
+        )
