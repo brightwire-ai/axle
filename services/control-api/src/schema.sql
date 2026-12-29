@@ -73,6 +73,44 @@ CREATE INDEX IF NOT EXISTS directives_slug_lane_status_idx ON directives (slug, 
 -- One active gateway sub-agent per tenant and seat, and per tenant and card.
 -- A replay or a second admission while the first is queued, dispatched, or
 -- running fails the insert; the dispatch path returns the existing run or 409.
+-- Existing databases may already hold the duplicate active rows this index
+-- forbids. Deactivate the older duplicates first so startup migrate cannot fail.
+UPDATE directives d
+   SET status = 'failed',
+       completed_at = COALESCE(d.completed_at, now()),
+       result = COALESCE(d.result, '{}'::jsonb) || '{"error":"duplicate active sub-agent run deactivated at upgrade"}'::jsonb
+ WHERE d.type = 'run-subagent'
+   AND d.status IN ('queued', 'dispatched', 'running')
+   AND d.params->>'agent' IS NOT NULL
+   AND EXISTS (
+     SELECT 1 FROM directives newer
+      WHERE newer.type = 'run-subagent'
+        AND newer.slug = d.slug
+        AND newer.status IN ('queued', 'dispatched', 'running')
+        AND newer.params->>'agent' = d.params->>'agent'
+        AND (
+          newer.created_at > d.created_at
+          OR (newer.created_at = d.created_at AND newer.id > d.id)
+        )
+   );
+UPDATE directives d
+   SET status = 'failed',
+       completed_at = COALESCE(d.completed_at, now()),
+       result = COALESCE(d.result, '{}'::jsonb) || '{"error":"duplicate active sub-agent run deactivated at upgrade"}'::jsonb
+ WHERE d.type = 'run-subagent'
+   AND d.status IN ('queued', 'dispatched', 'running')
+   AND d.params->>'cardId' IS NOT NULL
+   AND EXISTS (
+     SELECT 1 FROM directives newer
+      WHERE newer.type = 'run-subagent'
+        AND newer.slug = d.slug
+        AND newer.status IN ('queued', 'dispatched', 'running')
+        AND newer.params->>'cardId' = d.params->>'cardId'
+        AND (
+          newer.created_at > d.created_at
+          OR (newer.created_at = d.created_at AND newer.id > d.id)
+        )
+   );
 CREATE UNIQUE INDEX IF NOT EXISTS directives_active_subagent_seat_idx
   ON directives (slug, (params->>'agent'))
   WHERE type = 'run-subagent'

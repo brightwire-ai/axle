@@ -2,9 +2,11 @@
 // an admitted seat is not refused as a recursive subagent.
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { trustedChildPersona } from '../src/child-scope.js';
 import { Directives } from '../src/directives.js';
-import { parseRepoPolicies, Runners } from '../src/runners.js';
+import { parseRepoPolicies, previewBranch, Runners } from '../src/runners.js';
 import { FakeAudit, FakeGitHubApp, FakeKube, FakePool, MemPool } from './fakes.js';
 
 const TEMPLATE = {
@@ -267,6 +269,176 @@ test('coding from an admitted child still fails closed on policy, budget, and sc
     (e) => e.status === 400 && /budget/.test(e.message),
   );
   assert.equal(capped.pool.tables.runners.length, 0);
+});
+
+test('a child turn cannot launch a cardless site-preview push', async () => {
+  const slug = 'spoke';
+  const content = 'example-org/content';
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering' }),
+  };
+  const r = rig({
+    texts,
+    childScope: true,
+    config: {
+      tenantRepos: { [slug]: content },
+      tenantPolicies: {
+        [slug]: [{ repo: content, paths: ['site/**'], ops: ['write', 'replace'] }],
+      },
+    },
+  });
+  const main = { kind: 'tenant', slug, persona: 'main', admittedAgent: 'main' };
+  await r.runners.dispatchCard({ cardId: '15' }, main, {
+    slug,
+    route: 'tenant',
+    admittedPersona: 'main',
+  });
+  const preview = {
+    title: 'site: tweak the hero',
+    reason: 'dev site iteration for the hero line',
+    body: 'dev site iteration for the hero line',
+    base: 'main',
+    branch: previewBranch(slug),
+    pullRequest: false,
+    task: {
+      kind: 'edit',
+      ops: [{ op: 'replace', path: 'site/pages/home.mdx', find: 'Welcome', replace: 'Hello' }],
+    },
+  };
+  const child = {
+    kind: 'tenant',
+    slug,
+    persona: 'engineering',
+    admittedAgent: 'engineering',
+  };
+  await assert.rejects(
+    r.runners.dispatchCard(preview, child, {
+      slug,
+      route: 'tenant',
+      admittedPersona: 'engineering',
+    }),
+    (e) => e.status === 403 && /child turn/.test(e.message),
+  );
+  assert.equal(r.pool.tables.runners.length, 0);
+  assert.equal(r.kube.jobs.length, 0);
+});
+
+test('recursive subagent refusal uses the authenticated session, not X-Axle-Persona', async () => {
+  assert.deepEqual(
+    trustedChildPersona(
+      { kind: 'tenant', persona: 'reviewer', admittedAgent: 'engineering' },
+      'engineering',
+    ),
+    { persona: '', mismatch: true },
+  );
+  assert.deepEqual(
+    trustedChildPersona({ kind: 'tenant', persona: '', admittedAgent: 'engineering' }, ''),
+    { persona: 'engineering', mismatch: false },
+  );
+  assert.deepEqual(trustedChildPersona({ kind: 'hub-agent', persona: 'engineering' }, ''), {
+    persona: 'engineering',
+    mismatch: false,
+  });
+
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering' }),
+    16: description({ runner: 'subagent', agent: 'reviewer' }),
+  };
+  const r = rig({ texts, childScope: true });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+
+  const omitted = { kind: 'tenant', slug: 'hub', persona: '', admittedAgent: 'engineering' };
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '16' }, omitted, { admittedPersona: 'engineering' }),
+    (e) => e.status === 403 && /child of a child/.test(e.message),
+  );
+
+  const forged = {
+    kind: 'tenant',
+    slug: 'hub',
+    persona: 'reviewer',
+    admittedAgent: 'engineering',
+  };
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '16' }, forged, { admittedPersona: 'engineering' }),
+    (e) => e.status === 403 && /failing closed/.test(e.message),
+  );
+  assert.equal(r.directivePool.directives.length, 1);
+});
+
+test('a child coding job cannot exceed the child or parent budget cap', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+    17: description({ runner: 'coding', budget: 8 }),
+    18: description({ runner: 'coding', budget: 2 }),
+  };
+  const r = rig({ texts, childScope: true, config: { maxBudgetUsd: 25 } });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '17' }, ENGINEERING),
+    (e) => e.status === 403 && /above the child's remaining 2/.test(e.message),
+  );
+  assert.equal(r.pool.tables.runners.length, 0);
+  const coding = await r.runners.dispatchCard({ cardId: '18' }, ENGINEERING);
+  assert.equal(coding.task.kind, 'llm');
+  assert.equal(coding.budgetUsd, 2);
+  assert.equal(r.pool.tables.runners.length, 1);
+});
+
+test('schema.sql deactivates duplicate active subagent rows before the unique indexes', () => {
+  const sql = readFileSync(new URL('../src/schema.sql', import.meta.url), 'utf8');
+  const seatDedup = sql.indexOf("newer.params->>'agent' = d.params->>'agent'");
+  const cardDedup = sql.indexOf("newer.params->>'cardId' = d.params->>'cardId'");
+  const seatIdx = sql.indexOf(
+    'CREATE UNIQUE INDEX IF NOT EXISTS directives_active_subagent_seat_idx',
+  );
+  const cardIdx = sql.indexOf(
+    'CREATE UNIQUE INDEX IF NOT EXISTS directives_active_subagent_card_idx',
+  );
+  assert.ok(
+    seatDedup > 0 && seatIdx > seatDedup,
+    'seat dedup UPDATE precedes the seat unique index',
+  );
+  assert.ok(
+    cardDedup > 0 && cardIdx > cardDedup,
+    'card dedup UPDATE precedes the card unique index',
+  );
+  assert.match(sql, /duplicate active sub-agent run deactivated at upgrade/);
+
+  const rows = [
+    {
+      id: 'old',
+      slug: 'hub',
+      agent: 'engineering',
+      cardId: '15',
+      status: 'queued',
+      created_at: '2026-12-01T00:00:00Z',
+    },
+    {
+      id: 'new',
+      slug: 'hub',
+      agent: 'engineering',
+      cardId: '16',
+      status: 'running',
+      created_at: '2026-12-02T00:00:00Z',
+    },
+  ];
+  const open = new Set(['queued', 'dispatched', 'running']);
+  for (const row of rows) {
+    const newerSeat = rows.some(
+      (other) =>
+        other.slug === row.slug &&
+        other.agent === row.agent &&
+        open.has(other.status) &&
+        (other.created_at > row.created_at ||
+          (other.created_at === row.created_at && other.id > row.id)),
+    );
+    if (open.has(row.status) && newerSeat) row.status = 'failed';
+  }
+  assert.equal(rows.find((r) => r.id === 'old').status, 'failed');
+  assert.equal(rows.find((r) => r.id === 'new').status, 'running');
+  const activeSeats = rows.filter((r) => open.has(r.status)).map((r) => `${r.slug}:${r.agent}`);
+  assert.deepEqual(activeSeats, ['hub:engineering']);
 });
 
 test('coding-job lookup of a subagent id names the subagent instead of unknown runner', async () => {

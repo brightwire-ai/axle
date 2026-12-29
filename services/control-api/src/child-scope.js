@@ -63,3 +63,28 @@ export function omitRunnerDispatch(tools) {
 export function childTurnOpen(status) {
   return OPEN_CHILD.has(status);
 }
+
+const PERSONA_RE = /^[a-z][a-z0-9-]{0,40}$/;
+
+function personaId(value) {
+  const s = String(value || '')
+    .trim()
+    .toLowerCase();
+  return PERSONA_RE.test(s) ? s : '';
+}
+
+/**
+ * Child-scope identity. Hub-agent persona comes from the token. A tenant
+ * turn uses the gateway-stamped admitted agent, never the caller
+ * `X-Axle-Persona` header. A header that disagrees with the stamp fails closed.
+ */
+export function trustedChildPersona(principal, admittedPersona = '') {
+  const kind = principal?.kind || '';
+  if (kind === 'tenant') {
+    const admitted = personaId(admittedPersona) || personaId(principal?.admittedAgent);
+    const header = personaId(principal?.persona);
+    if (header && admitted && header !== admitted) return { persona: '', mismatch: true };
+    return { persona: admitted, mismatch: false };
+  }
+  return { persona: personaId(principal?.persona), mismatch: false };
+}

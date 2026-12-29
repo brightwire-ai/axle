@@ -275,8 +275,10 @@ does not change that depth.
 When the flag is on, a `runner: subagent` card dispatched by a caller that is working a
 card gets a parent from that caller, not from card text. The child's budget is at most
 the parent's remainder and is enforced on the child's own model key. A child of a child
-is refused. A governed coding job from that admitted seat is not refused as a recursive
-subagent; policy, owner, scope, and budget still apply. OWNS on a sub-agent card is not
+and a cardless preview push from that child are refused. Child identity comes from the
+authenticated token or the gateway-stamped session, never from a caller persona header.
+A governed coding job from that admitted seat is not refused as a recursive
+subagent; policy, owner, scope, and the child's budget cap still apply. OWNS on a sub-agent card is not
 a boundary on the gateway turn. A repository write goes through the child's own coding
 card. The coder config in the job sets child depth 1 on the job's model key. One seat
 has at most one active sub-agent run: a replay of the same card returns that run, and a

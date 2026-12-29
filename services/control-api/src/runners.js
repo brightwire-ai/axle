@@ -50,7 +50,7 @@ import {
   runnerBodyFromCard,
   subagentTaskFromCard,
 } from './card-dispatch.js';
-import { budgetExceeds, parentSpend, remainingUsd } from './child-scope.js';
+import { budgetExceeds, parentSpend, remainingUsd, trustedChildPersona } from './child-scope.js';
 import {
   codingBillingRoute,
   codingJobTopology,
@@ -2941,7 +2941,12 @@ export class Runners {
     if (route === 'tenant' && isSitePreviewPushBody(body)) {
       this.requireEnabled();
       if (!slug) throw new HttpError(400, 'principal has no tenant');
-      await this.refuseIfChildTurn({ principal, slug, runner: 'coding' });
+      await this.refuseIfChildTurn({
+        principal,
+        slug,
+        runner: 'preview',
+        admittedPersona,
+      });
       return this.acceptSitePreviewPush(body, principal, { slug, actor, hubAgentAudit });
     }
     const ref = assertCardOnlyDispatch(body);
@@ -2978,7 +2983,12 @@ export class Runners {
       runSpec = { ...spec, budgetUsd };
       await this.markRecoveryAttempt(slug, ref.cardId, spec.hash, previous);
     }
-    await this.refuseIfChildTurn({ principal, slug, runner: runSpec.runner });
+    await this.refuseIfChildTurn({
+      principal,
+      slug,
+      runner: runSpec.runner,
+      admittedPersona,
+    });
     if (runSpec.runner === 'subagent') {
       if (pullRequest === false)
         throw new HttpError(400, 'pullRequest false is only a coding runner preview push');
@@ -3017,6 +3027,12 @@ export class Runners {
       return this.startSubagent({ spec: runSpec, ref, slug, principal, previous, child });
     }
     this.requireEnabled();
+    await this.enforceChildCodingBudget({
+      spec: runSpec,
+      principal,
+      slug,
+      admittedPersona,
+    });
     await this.assertBoardSeatsCodingAgent({
       slug,
       boardId: spec.boardId,
@@ -3783,25 +3799,77 @@ export class Runners {
   }
 
   /**
-   * F2. A caller that is itself a child turn cannot dispatch another subagent.
-   * The child is the open `run-subagent` whose seat is this caller's persona.
-   * A coding dispatch from that seat is not this refusal: policy, owner, scope,
-   * and budget still decide it. The flag off skips this. Card text is not read.
+   * Trusted seat for child-scope checks. Tenant identity is the gateway stamp
+   * or the token, never a caller `X-Axle-Persona` header.
    */
-  async refuseIfChildTurn({ principal, slug, runner }) {
+  childCallerPersona(principal, admittedPersona = '') {
+    const trusted = trustedChildPersona(principal, admittedPersona);
+    if (trusted.mismatch)
+      throw new HttpError(
+        403,
+        'tenant X-Axle-Persona must match the authenticated session; failing closed',
+      );
+    return trusted.persona;
+  }
+
+  /** The open child turn for this caller, or null. */
+  async activeChildTurn({ principal, slug, admittedPersona = '' }) {
+    const persona = this.childCallerPersona(principal, admittedPersona);
+    if (!persona || typeof this.directives?.activeSubagent !== 'function') return null;
+    return this.directives.activeSubagent({ slug, agent: persona });
+  }
+
+  /**
+   * F2. Child-scope checks apply to every child principal. A child cannot
+   * dispatch another subagent or a cardless preview push. A card-backed
+   * coding job is not this refusal: policy, owner, scope, and budget still
+   * decide it. The flag off skips this. Card text is not read.
+   */
+  async refuseIfChildTurn({ principal, slug, runner, admittedPersona = '' }) {
     if (this.cfg.childScope !== true) return;
-    if (runner !== 'subagent') return;
-    const persona = String(principal?.persona || '');
-    if (!persona || typeof this.directives?.activeSubagent !== 'function') return;
-    const child = await this.directives.activeSubagent({ slug, agent: persona });
+    const child = await this.activeChildTurn({ principal, slug, admittedPersona });
     if (!child) return;
+    if (runner === 'coding') return;
     await this.noteChildScopeRefusal({
       slug,
       principal,
-      reason: 'child',
+      reason: runner === 'subagent' ? 'child' : 'child-turn',
       parentCardId: child.params?.parent?.cardId || null,
     });
-    throw new HttpError(403, 'a child of a child is refused');
+    if (runner === 'subagent') throw new HttpError(403, 'a child of a child is refused');
+    throw new HttpError(403, 'a cardless runner dispatch from a child turn is refused');
+  }
+
+  /**
+   * F2. A coding job from a child turn cannot exceed that child's budget or
+   * the parent's remaining budget. The flag off skips this.
+   */
+  async enforceChildCodingBudget({ spec, principal, slug, admittedPersona = '' }) {
+    if (this.cfg.childScope !== true) return;
+    const child = await this.activeChildTurn({ principal, slug, admittedPersona });
+    if (!child) return;
+    const caps = [];
+    const childBudget = Number(child.params?.budgetUsd);
+    if (Number.isFinite(childBudget)) caps.push(childBudget);
+    const parentRemaining = Number(child.params?.parent?.remainingUsd);
+    if (Number.isFinite(parentRemaining)) caps.push(parentRemaining);
+    const parent = await this.callerParent({ principal, slug });
+    if (parent) caps.push(remainingUsd(parent.budgetUsd, parentSpend(parent.result)));
+    if (!caps.length) return;
+    const cap = Math.min(...caps);
+    if (!budgetExceeds(spec.budgetUsd, cap)) return;
+    await this.noteChildScopeRefusal({
+      slug,
+      principal,
+      reason: 'budget',
+      parentCardId: child.params?.parent?.cardId || child.params?.cardId || null,
+      budgetUsd: spec.budgetUsd,
+      remainingUsd: cap,
+    });
+    throw new HttpError(
+      403,
+      `child budget_usd ${spec.budgetUsd} is above the child's remaining ${cap}; refused before a job or a directive`,
+    );
   }
 
   /**
