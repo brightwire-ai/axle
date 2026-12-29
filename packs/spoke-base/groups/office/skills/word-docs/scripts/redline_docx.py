@@ -21,6 +21,8 @@ import zipfile
 from xml.etree import ElementTree as ET
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 SETTINGS_REL = (
@@ -351,25 +353,58 @@ REVISION_TAGS = (
     "customXmlMoveToRangeEnd",
 )
 REVISION_TAG_SET = set(REVISION_TAGS)
+CONFLICT_TAGS = {"conflictIns", "conflictDel"}
+STORY_REL_TYPES = {
+    f"{REL_NS}/header",
+    f"{REL_NS}/footer",
+    f"{REL_NS}/footnotes",
+    f"{REL_NS}/endnotes",
+    f"{REL_NS}/comments",
+    f"{REL_NS}/glossaryDocument",
+}
 OFF_VALUES = {"0", "false", "off"}
 
 
-def _w_local(tag):
+def _tag_parts(tag):
     if not isinstance(tag, str) or not tag.startswith("{"):
-        return ""
+        return "", ""
     ns, _, local = tag[1:].partition("}")
+    return ns, local
+
+
+def _w_local(tag):
+    ns, local = _tag_parts(tag)
     return local if ns == W else ""
 
 
 def is_revision_element(tag):
-    local = _w_local(tag)
-    if not local:
+    ns, local = _tag_parts(tag)
+    if ns == W14 and local in CONFLICT_TAGS:
+        return True
+    if ns != W or not local:
         return False
     if local in REVISION_TAG_SET:
         return True
     if local.endswith("Change"):
         return True
     return local.startswith("customXml") and "Range" in local
+
+
+def _related_story_parts(files):
+    parts = set()
+    root = _xml_root(files.get("word/_rels/document.xml.rels"))
+    if root is None:
+        return parts
+    for rel in root:
+        if (rel.get("Type") or "") not in STORY_REL_TYPES:
+            continue
+        target = (rel.get("Target") or "").replace("\\", "/").lstrip("/")
+        if not target or ".." in target.split("/"):
+            continue
+        path = target if target.startswith("word/") else f"word/{target}"
+        if path in files:
+            parts.add(path)
+    return parts
 
 
 def _xml_root(data):
@@ -395,8 +430,9 @@ def document_protection_enforced(files):
 
 def revision_history(files):
     counts = {}
+    related = _related_story_parts(files)
     for part, data in files.items():
-        if not STORY_PART_RE.match(part):
+        if part not in related and not STORY_PART_RE.match(part):
             continue
         root = _xml_root(data)
         if root is None:
@@ -406,7 +442,10 @@ def revision_history(files):
         for el in root.iter():
             if not is_revision_element(el.tag):
                 continue
-            name = _w_local(el.tag)
+            ns, local = _tag_parts(el.tag)
+            name = local if ns in {W, W14} else ""
+            if not name:
+                continue
             counts[name] = counts.get(name, 0) + 1
     return counts
 

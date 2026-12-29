@@ -23,7 +23,9 @@ def q(local):
     return f"{{{W}}}{local}"
 
 
-def package(document_xml, settings_xml=None, header_xml=None, extra_parts=None):
+def package(
+    document_xml, settings_xml=None, header_xml=None, extra_parts=None, extra_rels=None
+):
     settings_xml = settings_xml or (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         f'<w:settings xmlns:w="{W}"><w:zoom w:percent="100"/></w:settings>'
@@ -57,6 +59,7 @@ def package(document_xml, settings_xml=None, header_xml=None, extra_parts=None):
             if header_xml
             else ""
         )
+        + (extra_rels or "")
         + "</Relationships>"
     )
     buf = io.BytesIO()
@@ -419,6 +422,45 @@ class RedlineAccuracyTest(unittest.TestCase):
                         ],
                     )
                 self.assertIn("revision", str(refused.exception).lower())
+
+    def test_conflict_and_related_story_revisions_are_refused(self):
+        w14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+        conflict = document(
+            para(
+                f'<w14:conflictIns xmlns:w14="{w14}" w:id="1" w:author="Prior" '
+                'w:date="2020-01-01T00:00:00Z">'
+                + run("thirty days")
+                + "</w14:conflictIns>"
+            )
+        )
+        with self.assertRaises(redline.RedlineError) as refused:
+            apply(
+                package(conflict),
+                [{"op": "replace", "find": "thirty days", "text": "fifteen days"}],
+            )
+        self.assertIn("revision", str(refused.exception).lower())
+
+        header = (
+            f'<w:hdr xmlns:w="{W}"><w:p>'
+            '<w:ins w:id="2" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:t>Confidential</w:t></w:r></w:ins>"
+            "</w:p></w:hdr>"
+        )
+        related = package(
+            document(para(run("Body only."))),
+            extra_parts={"word/hdr_first.xml": header},
+            extra_rels=(
+                '<Relationship Id="rIdHdrFirst" '
+                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+                'Target="hdr_first.xml"/>'
+            ),
+        )
+        with self.assertRaises(redline.RedlineError) as related_refused:
+            apply(
+                related,
+                [{"op": "replace", "find": "Body only", "text": "Body revised"}],
+            )
+        self.assertIn("revision", str(related_refused.exception).lower())
 
     def test_replace_noop_is_refused(self):
         original = package(document(para(run("Payment is due within thirty days."))))
