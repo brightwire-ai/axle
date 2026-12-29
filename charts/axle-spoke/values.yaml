@@ -897,7 +897,9 @@ gateway:
   agentDbMigrate:
     enabled: true
     # Release-specific target PRAGMA user_version required for every agent SQLite database.
-    # Update alongside OpenClaw pin moves that change the agent database schema.
+    # Matches the chart's pinned OpenClaw release (Chart.yaml appVersion, currently 2026.10.35).
+    # Overriding images.gateway to an OpenClaw >= 2026.10.0 release whose agent DB schema differs
+    # requires setting targetSchemaVersion to that release's exact PRAGMA user_version.
     targetSchemaVersion: 27
     # Subprocess timeout in minutes (large multi-GB hubs can take ~35 min on first upgrade).
     maxMinutes: 45

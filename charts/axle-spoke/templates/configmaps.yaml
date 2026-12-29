@@ -996,13 +996,14 @@ data:
       sleep "$interval"
     done
 {{- end }}
-{{- $adm := $g.agentDbMigrate | default dict }}
-{{- $admEnabled := true }}{{- if hasKey $adm "enabled" }}{{ $admEnabled = $adm.enabled }}{{ end }}
+{{- $admEnabled := eq (include "axle-spoke.agentDbMigrateEnabled" .) "true" }}
 {{- if $admEnabled }}
 ---
 # Read-only verifier for agent-db-migrate stamp reuse and target-schema checks.
 # Kept in its own ConfigMap (well under the 1 MiB Kubernetes ConfigMap limit) and
 # mounted read-only into the agent-db-migrate init container only.
+# Because the ConfigMap name is fixed, stamp_verify.py's public function signatures
+# are a cross-revision contract during rollouts and rollbacks.
 apiVersion: v1
 kind: ConfigMap
 metadata:

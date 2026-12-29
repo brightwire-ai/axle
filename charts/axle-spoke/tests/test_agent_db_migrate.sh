@@ -11,11 +11,13 @@ render > "$out"
 
 VERIFIER_SRC="${CHART_DIR}/files/agent-db-migrate/stamp_verify.py"
 
-python3 - "$out" "$VERIFIER_SRC" <<'PY' || fail "default agent-db-migrate render/behavior contract failed"
-import json, os, shutil, sqlite3, subprocess, sys, tempfile, yaml
+python3 - "$out" "$VERIFIER_SRC" "$CHART_DIR" "$REPO_DIR" <<'PY' || fail "default agent-db-migrate render/behavior contract failed"
+import json, os, re, shutil, sqlite3, subprocess, sys, tempfile, yaml
 
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 verifier_src = open(sys.argv[2], encoding="utf-8").read()
+chart_dir = sys.argv[3]
+repo_dir = sys.argv[4]
 
 dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
 spec = dep["spec"]["template"]["spec"]
@@ -73,6 +75,39 @@ if env_map.get("AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA", {}).get("value") != "27":
         f"AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA must default to '27', got {env_map.get('AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA')!r}"
     )
 
+# Pin-consistency check: tie default targetSchemaVersion to the pinned OpenClaw release.
+KNOWN_PIN_SCHEMAS = {"2026.10.35": 27}
+chart_meta = yaml.safe_load(open(os.path.join(chart_dir, "Chart.yaml"), encoding="utf-8"))
+chart_app_ver = str(chart_meta.get("appVersion", ""))
+chart_values = yaml.safe_load(open(os.path.join(chart_dir, "values.yaml"), encoding="utf-8"))
+values_target = chart_values.get("gateway", {}).get("agentDbMigrate", {}).get("targetSchemaVersion")
+dockerfile_text = open(os.path.join(repo_dir, "services", "gateway-image", "Dockerfile"), encoding="utf-8").read()
+df_match = re.search(r"^ARG OPENCLAW_VERSION=([^\s]+)$", dockerfile_text, re.MULTILINE)
+df_ver = df_match.group(1) if df_match else ""
+if chart_app_ver != df_ver:
+    render_errors.append(
+        f"Chart.yaml appVersion ({chart_app_ver!r}) differs from services/gateway-image/Dockerfile OPENCLAW_VERSION ({df_ver!r})"
+    )
+if chart_app_ver not in KNOWN_PIN_SCHEMAS:
+    render_errors.append(
+        f"No targetSchemaVersion mapping recorded for pinned OpenClaw {chart_app_ver!r}; update KNOWN_PIN_SCHEMAS after verifying PRAGMA user_version"
+    )
+else:
+    expected_pin_schema = KNOWN_PIN_SCHEMAS[chart_app_ver]
+    if values_target != expected_pin_schema:
+        render_errors.append(
+            f"values.yaml targetSchemaVersion ({values_target!r}) does not match expected schema {expected_pin_schema} for OpenClaw {chart_app_ver!r}"
+        )
+    if env_map.get("AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA", {}).get("value") != str(expected_pin_schema):
+        render_errors.append(
+            f"rendered AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA does not match expected schema {expected_pin_schema} for OpenClaw {chart_app_ver!r}"
+        )
+
+script = mig["args"][0]
+body = script.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+if "os.fsync(" not in body:
+    render_errors.append("agent-db-migrate init script must call os.fsync() for durable stamp writes")
+
 # Prepare a read-only verifier directory matching the pod's read-only ConfigMap mount.
 verifier_dir = os.path.realpath(tempfile.mkdtemp())
 verifier_file = os.path.join(verifier_dir, "stamp_verify.py")
@@ -80,9 +115,6 @@ with open(verifier_file, "w", encoding="utf-8") as fh:
     fh.write(cm_verifier_text)
 os.chmod(verifier_file, 0o444)
 os.chmod(verifier_dir, 0o555)
-
-script = mig["args"][0]
-body = script.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
 
 
 def make_tmp():
@@ -261,6 +293,7 @@ try:
 
     # 2. Full disk fails with clear free-space message and leaves DBs and existing stamp untouched.
     def test_full_disk():
+        # 2a. No stamp present + v21 DB.
         tmp = make_tmp()
         try:
             rt = os.path.join(tmp, "runtime")
@@ -280,7 +313,29 @@ try:
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    check("full disk fail-closed", test_full_disk)
+        # 2b. Pre-existing stale stamp + v26 DB -> stamp bytes stay untouched and doctor is not called.
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            db_main = os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite")
+            make_db(db_main, 26, payload_bytes=200000)
+            stamp_p = write_stamp(rt, VER, {"openclawVersion": VER, "schemaVersion": 26, "dbCount": 1})
+            before_bytes = open(stamp_p, "rb").read()
+            call_log = os.path.join(tmp, "calls.log")
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
+
+            res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"})
+            assert res.returncode != 0, "full disk with stale stamp must fail"
+            combined = (res.stdout + res.stderr).lower()
+            assert "free space" in combined or "insufficient" in combined, combined
+            assert not os.path.exists(call_log), "doctor must not run when disk is full"
+            assert read_ver(db_main) == 26, "DB must be untouched"
+            assert open(stamp_p, "rb").read() == before_bytes, "existing stale stamp must remain untouched on failed preflight"
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    check("full disk fail-closed (no stamp and existing stale stamp untouched)", test_full_disk)
 
     # 3. Mixed PRAGMA user_version after doctor fails closed and writes no stamp.
     def test_mixed_versions():
@@ -363,34 +418,44 @@ sys.exit(0)
     check("unsupported doctor exits fail-closed", test_unsupported_doctor_exits)
 
     # 7. Missing markers:
-    #    - missing stamp with DB already at v27 runs doctor, verifies target, writes stamp (and fails on exit 2 / SIGKILL)
-    #    - stamp missing schemaVersion re-runs doctor and rewrites valid stamp (fails on v26 no progress)
-    #    - stamp missing openclawVersion fails closed without calling doctor
+    #    - missing stamp with DB already at v27 writes verified stamp without preflight or doctor
+    #    - missing stamp with v26 DB runs doctor and fails on exit 2 without writing stamp
+    #    - stamp missing schemaVersion re-runs doctor on v26 and refreshes stamp on v27 without doctor
+    #    - stamp missing openclawVersion fails closed without calling doctor (with recovery guidance)
     #    - uninitialized DB (user_version 0) with no progress fails closed
+    #    - corrupt DB, hot rollback journal, and symlinked DB/dir still fail closed without doctor
     def test_missing_markers():
-        # 7a. Missing stamp with DB at v27
+        # 7a. Missing stamp with DB at v27 under low free space -> writes verified stamp without doctor.
         tmp = make_tmp()
         try:
             rt = os.path.join(tmp, "runtime")
             make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), 27)
             call_log = os.path.join(tmp, "calls.log")
             fake = os.path.join(tmp, "openclaw")
-            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
-            res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
-            assert res.returncode == 0, (res.stdout, res.stderr)
-            assert call_count(call_log) == 1, "missing stamp must run doctor"
-            assert read_stamp(rt)["schemaVersion"] == 27
-
-            # Repeat with doctor exit 2 -> fails closed
-            os.unlink(os.path.join(rt, "state", STAMP_NAME))
             write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(2)")
-            res_bad = run_migrate(rt, fake, FREE_OK)
-            assert res_bad.returncode != 0, "missing stamp + doctor exit 2 must fail closed"
+            res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"})
+            assert res.returncode == 0, (res.stdout, res.stderr)
+            assert call_count(call_log) == 0, "missing stamp with verified v27 DB must skip doctor and preflight"
+            stamp = read_stamp(rt)
+            assert stamp["openclawVersion"] == VER and stamp["schemaVersion"] == 27 and stamp["dbCount"] == 1
+            assert "skipped" not in stamp and "doctorExitCode" not in stamp, stamp
+
+            # Next boot also skips doctor.
+            res2 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"})
+            assert res2.returncode == 0 and call_count(call_log) == 0
+
+            # Missing stamp with v26 DB still runs doctor and fails closed on doctor exit 2.
+            os.unlink(os.path.join(rt, "state", STAMP_NAME))
+            os.unlink(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"))
+            make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), 26)
+            res_bad = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
+            assert res_bad.returncode != 0, "missing stamp + v26 DB + doctor exit 2 must fail closed"
+            assert call_count(call_log) == 1, "missing stamp + v26 DB must run doctor"
             assert not os.path.exists(os.path.join(rt, "state", STAMP_NAME))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-        # 7b. Stamp missing schemaVersion
+        # 7b. Stamp missing schemaVersion: v26 runs doctor; v27 refreshes stamp under low free space without doctor.
         tmp = make_tmp()
         try:
             rt = os.path.join(tmp, "runtime")
@@ -401,7 +466,7 @@ sys.exit(0)
             write_fake_openclaw(fake_nop, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
             res_nop = run_migrate(rt, fake_nop, {"FAKE_CALL_LOG": call_log, **FREE_OK})
             assert res_nop.returncode != 0, "stamp missing schemaVersion with v26 DB must fail closed"
-            assert call_count(call_log) == 1, "stamp missing schemaVersion must not skip doctor"
+            assert call_count(call_log) == 1, "stamp missing schemaVersion must not skip doctor for v26 DB"
             assert not os.path.exists(os.path.join(rt, "state", STAMP_NAME)), "stale stamp must be removed before failed doctor"
 
             write_stamp(rt, VER, {"openclawVersion": VER, "dbCount": 1})
@@ -410,21 +475,31 @@ sys.exit(0)
             res_fix = run_migrate(rt, fake_fix, FREE_OK)
             assert res_fix.returncode == 0, (res_fix.stdout, res_fix.stderr)
             assert read_stamp(rt)["schemaVersion"] == 27
+
+            # Now DB is v27: stamp missing schemaVersion refreshes without doctor or migration-sized free space.
+            write_stamp(rt, VER, {"openclawVersion": VER, "dbCount": 1})
+            call_log2 = os.path.join(tmp, "calls2.log")
+            res_ref = run_migrate(rt, fake_nop, {"FAKE_CALL_LOG": call_log2, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"})
+            assert res_ref.returncode == 0, (res_ref.stdout, res_ref.stderr)
+            assert call_count(call_log2) == 0, "v27 DB with stamp missing schemaVersion must refresh without doctor"
+            assert read_stamp(rt)["schemaVersion"] == 27
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-        # 7c. Stamp missing openclawVersion -> malformed, fails closed without calling doctor
+        # 7c. Stamp missing openclawVersion -> malformed, fails closed without calling doctor, with recovery instructions.
         tmp = make_tmp()
         try:
             rt = os.path.join(tmp, "runtime")
             make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), 27)
-            write_stamp(rt, VER, {"schemaVersion": 27, "dbCount": 1})
+            stamp_p = write_stamp(rt, VER, {"schemaVersion": 27, "dbCount": 1})
             call_log = os.path.join(tmp, "calls.log")
             fake = os.path.join(tmp, "openclaw")
             write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
             res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
             assert res.returncode != 0, "stamp missing openclawVersion must fail closed"
             assert call_count(call_log) == 0, "malformed stamp must not call doctor"
+            assert stamp_p in (res.stdout + res.stderr), (res.stdout, res.stderr)
+            assert "remove" in (res.stdout + res.stderr).lower(), (res.stdout, res.stderr)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -441,11 +516,49 @@ sys.exit(0)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    check("missing markers", test_missing_markers)
+        # 7e. Corrupt DB, hot rollback journal, and symlinked agent DB/dir still fail closed without doctor.
+        for label, setup in [
+            ("corrupt db", lambda rt: (
+                os.makedirs(os.path.join(rt, "agents", "main", "agent"), exist_ok=True),
+                open(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), "wb").write(b"not a sqlite file" * 20),
+            )),
+            ("hot rollback journal", lambda rt: (
+                make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), 27),
+                open(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite-journal"), "wb").write(b"hot"),
+            )),
+            ("symlinked agent db", lambda rt: (
+                make_db(os.path.join(rt, "real.sqlite"), 27),
+                os.makedirs(os.path.join(rt, "agents", "main", "agent"), exist_ok=True),
+                os.symlink(os.path.join(rt, "real.sqlite"), os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite")),
+            )),
+            ("symlinked agent dir", lambda rt: (
+                make_db(os.path.join(rt, "real_agent", "agent", "openclaw-agent.sqlite"), 27),
+                os.makedirs(os.path.join(rt, "agents"), exist_ok=True),
+                os.symlink(os.path.join(rt, "real_agent"), os.path.join(rt, "agents", "main")),
+            )),
+        ]:
+            tmp = make_tmp()
+            try:
+                rt = os.path.join(tmp, "runtime")
+                setup(rt)
+                call_log = os.path.join(tmp, "calls.log")
+                fake = os.path.join(tmp, "openclaw")
+                write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
+                res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"})
+                assert res.returncode != 0, f"{label} must fail closed"
+                assert call_count(call_log) == 0, f"{label} must not call doctor"
+                assert not os.path.exists(os.path.join(rt, "state", STAMP_NAME)), f"{label} must not write stamp"
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+
+    check("missing markers and fail-closed corrupt/journal/symlink guards", test_missing_markers)
 
     # 8. Removed and restored databases.
     def test_removed_and_restored_dbs():
-        # 8a. 2 DBs migrated -> 1 removed -> next boot re-verifies and updates stamp dbCount to 1 -> following boot skips doctor.
+        # 8a. 2 v27 DBs with no stamp -> writes stamp (dbCount=2) without doctor.
+        #     Remove 1 DB under low free space -> refreshes dbCount=1 without doctor.
+        #     Add a 2nd v27 DB under low free space -> refreshes dbCount=2 without doctor.
+        #     Following boot -> skips doctor.
         tmp = make_tmp()
         try:
             rt = os.path.join(tmp, "runtime")
@@ -457,27 +570,40 @@ sys.exit(0)
             fake = os.path.join(tmp, "openclaw")
             write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", bump_all_to(27, exit_code=0))
 
-            res1 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
-            assert res1.returncode == 0 and read_stamp(rt)["dbCount"] == 2 and call_count(call_log) == 1
+            res1 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"})
+            assert res1.returncode == 0 and read_stamp(rt)["dbCount"] == 2 and call_count(call_log) == 0
 
             os.unlink(db_b)
-            res2 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
+            res2 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"})
             assert res2.returncode == 0, (res2.stdout, res2.stderr)
-            assert call_count(call_log) == 2, "removed DB causing dbCount mismatch must re-run doctor"
+            assert call_count(call_log) == 0, "removed DB with remaining v27 DB must refresh stamp without doctor"
             assert read_stamp(rt)["dbCount"] == 1
 
-            res3 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
-            assert res3.returncode == 0 and call_count(call_log) == 2, "consistent post-removal boot must skip doctor"
+            make_db(db_b, 27)
+            res3 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"})
+            assert res3.returncode == 0, (res3.stdout, res3.stderr)
+            assert call_count(call_log) == 0, "added v27 DB must refresh stamp without doctor or migration-sized free space"
+            assert read_stamp(rt)["dbCount"] == 2
 
-            # 8b. All DBs removed while stamp claims dbCount=1 -> fail closed without calling doctor.
+            res4 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"})
+            assert res4.returncode == 0 and call_count(call_log) == 0, "consistent post-roster-change boot must skip doctor"
+
+            # 8b. All DBs removed while stamp claims dbCount=2 -> fail closed without calling doctor,
+            #     leaving stamp bytes untouched and printing recovery instructions.
             os.unlink(db_a)
-            res4 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
-            assert res4.returncode != 0, "all DBs removed with dbCount=1 stamp must fail closed"
-            assert call_count(call_log) == 2, "empty runtime with stale dbCount stamp must not call doctor"
+            os.unlink(db_b)
+            stamp_p = os.path.join(rt, "state", STAMP_NAME)
+            before_bytes = open(stamp_p, "rb").read()
+            res5 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
+            assert res5.returncode != 0, "all DBs removed with dbCount=2 stamp must fail closed"
+            assert call_count(call_log) == 0, "empty runtime with stale dbCount stamp must not call doctor"
+            assert open(stamp_p, "rb").read() == before_bytes, "empty runtime fail-closed must leave stamp untouched"
+            combined5 = (res5.stdout + res5.stderr).lower()
+            assert "data loss" in combined5 and "volume" in combined5 and stamp_p.lower() in combined5, combined5
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-        # 8c. 1 DB migrated -> 2nd DB restored at v26 -> next boot migrates both to v27 and updates dbCount to 2.
+        # 8c. 1 v27 DB -> writes stamp without doctor; 2nd DB restored at v26 -> migrates both to v27 and updates dbCount to 2.
         tmp = make_tmp()
         try:
             rt = os.path.join(tmp, "runtime")
@@ -488,13 +614,13 @@ sys.exit(0)
             fake = os.path.join(tmp, "openclaw")
             write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", bump_all_to(27, exit_code=0))
 
-            res1 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
-            assert res1.returncode == 0 and read_stamp(rt)["dbCount"] == 1
+            res1 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"})
+            assert res1.returncode == 0 and read_stamp(rt)["dbCount"] == 1 and call_count(call_log) == 0
 
             make_db(db_b, 26)
             res2 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
             assert res2.returncode == 0, (res2.stdout, res2.stderr)
-            assert call_count(call_log) == 2, "restored v26 DB must trigger migration"
+            assert call_count(call_log) == 1, "restored v26 DB must trigger migration"
             assert read_ver(db_a) == 27 and read_ver(db_b) == 27
             assert read_stamp(rt)["dbCount"] == 2
         finally:
@@ -529,8 +655,9 @@ sys.exit(0)
 
     # 9. Malformed and stale stamps, plus target schema bump.
     def test_malformed_and_stale_stamps():
-        # 9a. Malformed stamps fail closed without calling doctor and without overwriting the stamp.
+        # 9a. Malformed stamps fail closed without calling doctor, leave bytes untouched, and print recovery instructions.
         for label, setup in [
+            ("empty file", lambda rt: write_stamp(rt, VER, None, raw="")),
             ("invalid json", lambda rt: write_stamp(rt, VER, None, raw="{not json")),
             ("json array", lambda rt: write_stamp(rt, VER, None, raw="[1]")),
             ("oversized", lambda rt: write_stamp(rt, VER, {"openclawVersion": VER, "schemaVersion": 27, "pad": "x" * 70000})),
@@ -554,16 +681,19 @@ sys.exit(0)
                 res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
                 assert res.returncode != 0, f"malformed stamp ({label}) must fail closed"
                 assert call_count(call_log) == 0, f"malformed stamp ({label}) must not call doctor"
+                combined = res.stdout + res.stderr
+                assert stamp_p in combined and "remove" in combined.lower(), f"malformed stamp ({label}) missing recovery instructions: {combined}"
                 if before_bytes is not None:
                     assert open(stamp_p, "rb").read() == before_bytes, f"malformed stamp ({label}) must not be overwritten"
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
 
-        # 9b. Stale stamps re-run doctor and update when DBs reach v27 (or fail when doctor makes no progress).
+        # 9b. Stale stamps: beside v26 DB re-run doctor; beside v27 DB under low free space refresh stamp without doctor.
         for label, record in [
             ("schemaVersion 26", {"openclawVersion": VER, "schemaVersion": 26, "dbCount": 1}),
             ("wrong openclawVersion", {"openclawVersion": "2026.9.5", "schemaVersion": 27, "dbCount": 1}),
             ("unknown skipped", {"openclawVersion": VER, "schemaVersion": 27, "dbCount": 1, "skipped": "other"}),
+            ("legacy no-agent-dbs", {"openclawVersion": VER, "dbCount": 0, "skipped": "no-agent-dbs"}),
         ]:
             tmp = make_tmp()
             try:
@@ -584,6 +714,15 @@ sys.exit(0)
                 assert res_fix.returncode == 0, (label, res_fix.stdout, res_fix.stderr)
                 updated = read_stamp(rt)
                 assert updated["openclawVersion"] == VER and updated["schemaVersion"] == 27 and "skipped" not in updated, updated
+
+                # Same stale stamp beside a verified v27 DB refreshes stamp without doctor or migration-sized free space.
+                write_stamp(rt, VER, record)
+                call_log2 = os.path.join(tmp, "calls2.log")
+                res_ref = run_migrate(rt, fake_nop, {"FAKE_CALL_LOG": call_log2, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"})
+                assert res_ref.returncode == 0, (label, res_ref.stdout, res_ref.stderr)
+                assert call_count(call_log2) == 0, f"stale stamp ({label}) beside v27 DB must not run doctor"
+                refreshed = read_stamp(rt)
+                assert refreshed["openclawVersion"] == VER and refreshed["schemaVersion"] == 27 and "skipped" not in refreshed, refreshed
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
 
@@ -714,21 +853,56 @@ sys.exit(0)
             write_stamp(rt, "2026.9.5", None, raw="{bad")
             res3 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log})
             assert res3.returncode != 0 and call_count(call_log) == 0
+
+            # Mixed schema versions fail closed without calling doctor.
+            os.unlink(os.path.join(rt, "state", ".agent-db-migrated-2026.9.5"))
+            make_db(os.path.join(rt, "agents", "other", "agent", "openclaw-agent.sqlite"), 20)
+            res4 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log})
+            assert res4.returncode != 0 and call_count(call_log) == 0
+            assert "mixed" in (res4.stdout + res4.stderr).lower(), (res4.stdout, res4.stderr)
+
+            # v0 DB fails closed without calling doctor.
+            os.unlink(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"))
+            os.unlink(os.path.join(rt, "agents", "other", "agent", "openclaw-agent.sqlite"))
+            make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), 0)
+            res5 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log})
+            assert res5.returncode != 0 and call_count(call_log) == 0
+
+            # Empty runtime with dbCount=1 stamp fails closed with recovery guidance.
+            os.unlink(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"))
+            stamp_pre = write_stamp(rt, "2026.9.5", {"openclawVersion": "2026.9.5", "schemaVersion": 21, "dbCount": 1, "skipped": "pre-2026.10"})
+            res6 = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log})
+            assert res6.returncode != 0 and call_count(call_log) == 0
+            assert stamp_pre in (res6.stdout + res6.stderr) and "data loss" in (res6.stdout + res6.stderr).lower()
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    check("pre-2026.10 skip, reuse, and malformed stamp fail-closed", test_pre_2026_10)
+    check("pre-2026.10 skip, reuse, malformed stamp, mixed/v0, and empty-with-stamp fail-closed", test_pre_2026_10)
 
-    # 13. Signal-killed doctor (e.g. SIGKILL / OOM) fails closed even if DBs happen to be v27.
+    # 13. Signal-killed doctor (e.g. SIGKILL / OOM) fails closed even if DBs reached v27.
     def test_signal_killed():
         tmp = make_tmp()
         try:
             rt = os.path.join(tmp, "runtime")
-            make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), 27)
+            make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), 21)
+            call_log = os.path.join(tmp, "calls.log")
             fake = os.path.join(tmp, "openclaw")
-            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "import signal; os.kill(os.getpid(), signal.SIGKILL)")
-            res = run_migrate(rt, fake, FREE_OK)
+            write_fake_openclaw(
+                fake,
+                f"OpenClaw {VER} (eff307f)",
+                """
+import glob, signal
+for p in glob.glob(os.path.join(os.environ["OPENCLAW_STATE_DIR"], "agents", "*", "agent", "openclaw-agent.sqlite")):
+    con = sqlite3.connect(p)
+    con.execute("PRAGMA user_version = 27")
+    con.commit()
+    con.close()
+os.kill(os.getpid(), signal.SIGKILL)
+""",
+            )
+            res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
             assert res.returncode != 0, "signal-killed doctor must fail closed"
+            assert call_count(call_log) == 1, "doctor must actually run in signal-killed test"
             assert not os.path.exists(os.path.join(rt, "state", STAMP_NAME))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -755,6 +929,198 @@ sys.exit(0)
             shutil.rmtree(tmp, ignore_errors=True)
 
     check("symlink sweep safety", test_symlink_sweep)
+
+    # 15. Downgrade refusal: DBs newer than targetSchemaVersion fail before preflight, stamp removal, or doctor.
+    def test_downgrade_refusal():
+        # 15a. v28 DB with existing v27 stamp and low free space.
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            db = os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite")
+            make_db(db, 28)
+            stamp_p = write_stamp(rt, VER, {"openclawVersion": VER, "schemaVersion": 27, "dbCount": 1})
+            before_bytes = open(stamp_p, "rb").read()
+            call_log = os.path.join(tmp, "calls.log")
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
+            res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024"})
+            assert res.returncode != 0, "v28 DB above target v27 must fail closed"
+            assert "downgrade" in (res.stdout + res.stderr).lower(), (res.stdout, res.stderr)
+            assert call_count(call_log) == 0, "downgrade must not call doctor"
+            assert open(stamp_p, "rb").read() == before_bytes, "existing stamp must remain untouched on downgrade refusal"
+            assert read_ver(db) == 28
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+        # 15b. v28 DB with no stamp.
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            db = os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite")
+            make_db(db, 28)
+            call_log = os.path.join(tmp, "calls.log")
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
+            res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
+            assert res.returncode != 0 and "downgrade" in (res.stdout + res.stderr).lower()
+            assert call_count(call_log) == 0
+            assert not os.path.exists(os.path.join(rt, "state", STAMP_NAME))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+        # 15c. Mixed v26 + v28 DBs -> still refused as downgrade before doctor.
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            db_a = os.path.join(rt, "agents", "alpha", "agent", "openclaw-agent.sqlite")
+            db_b = os.path.join(rt, "agents", "beta", "agent", "openclaw-agent.sqlite")
+            make_db(db_a, 26)
+            make_db(db_b, 28)
+            stamp_p = write_stamp(rt, VER, {"openclawVersion": VER, "schemaVersion": 27, "dbCount": 2})
+            before_bytes = open(stamp_p, "rb").read()
+            call_log = os.path.join(tmp, "calls.log")
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
+            res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, **FREE_OK})
+            assert res.returncode != 0 and "downgrade" in (res.stdout + res.stderr).lower()
+            assert call_count(call_log) == 0
+            assert open(stamp_p, "rb").read() == before_bytes
+            assert read_ver(db_a) == 26 and read_ver(db_b) == 28
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    check("downgrade refusal before preflight, stamp removal, or doctor", test_downgrade_refusal)
+
+    # 16. images.gateway override version mismatch reports an actionable targetSchemaVersion hint.
+    def test_version_mismatch_hint():
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), 21)
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, "OpenClaw 2026.11.0 (abc1234)", bump_all_to(28, exit_code=0))
+            res = run_migrate(rt, fake, FREE_OK)
+            assert res.returncode != 0
+            combined = res.stdout + res.stderr
+            assert "targetSchemaVersion" in combined and "images.gateway" in combined, combined
+            assert not os.path.exists(os.path.join(rt, "state", ".agent-db-migrated-2026.11.0"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    check("images.gateway version mismatch diagnostic hint", test_version_mismatch_hint)
+
+    # 17. Leftover temp stamp collision, stale temp sweep, and symlink temp safety.
+    def test_leftover_temp_stamp():
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), 27)
+            state_dir = os.path.join(rt, "state")
+            os.makedirs(state_dir, exist_ok=True)
+            extra_tmp = os.path.join(state_dir, f"{STAMP_NAME}.99999.tmp")
+            open(extra_tmp, "w", encoding="utf-8").write("stale")
+            outside = os.path.join(tmp, "outside.txt")
+            open(outside, "w", encoding="utf-8").write("keep")
+            link_tmp = os.path.join(state_dir, f"{STAMP_NAME}.link.tmp")
+            os.symlink(outside, link_tmp)
+
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
+            preamble = (
+                "import os\n"
+                f"open(os.path.join({state_dir!r}, f'{STAMP_NAME}.{{os.getpid()}}.tmp'), 'w', encoding='utf-8').write('collide')\n"
+            )
+            env = dict(os.environ)
+            env.update({
+                "OPENCLAW_STATE_DIR": rt,
+                "AXLE_OPENCLAW_BIN": fake,
+                "AXLE_AGENT_DB_MIGRATE_MAX_MINUTES": "1",
+                "AXLE_AGENT_DB_MIGRATE_HEADROOM_MIB": "1",
+                "AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR": verifier_dir,
+                "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": "27",
+                "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": "1024",
+            })
+            res = subprocess.run([sys.executable, "-c", preamble + body], env=env, capture_output=True, text=True)
+            assert res.returncode == 0, (res.stdout, res.stderr)
+            assert read_stamp(rt)["schemaVersion"] == 27
+            assert not os.path.exists(extra_tmp), "stale regular .tmp stamp must be cleaned up"
+            remaining_regular = [
+                n for n in os.listdir(state_dir)
+                if n.startswith(f"{STAMP_NAME}.") and n.endswith(".tmp") and not os.path.islink(os.path.join(state_dir, n))
+            ]
+            assert remaining_regular == [], remaining_regular
+            assert os.path.isfile(outside) and open(outside, encoding="utf-8").read() == "keep", "symlinked .tmp target must not be touched"
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    check("leftover temp stamp cleanup and symlink safety", test_leftover_temp_stamp)
+
+    # 18. Missing verifier file fails closed without calling doctor.
+    def test_missing_verifier():
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), 27)
+            call_log = os.path.join(tmp, "calls.log")
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
+            res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR": "/nonexistent"})
+            assert res.returncode != 0 and call_count(call_log) == 0
+            assert "stamp_verify.py" in (res.stdout + res.stderr)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    check("missing verifier fail-closed", test_missing_verifier)
+
+    # 19. Doctor timeout fails closed without writing a stamp.
+    def test_doctor_timeout():
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            make_db(os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite"), 21)
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
+            preamble = (
+                "import subprocess\n"
+                "_orig_run = subprocess.run\n"
+                "def _timeout_run(cmd, *a, **kw):\n"
+                "    if len(cmd) > 1 and cmd[1] == 'doctor':\n"
+                "        raise subprocess.TimeoutExpired(cmd, kw.get('timeout', 0))\n"
+                "    return _orig_run(cmd, *a, **kw)\n"
+                "subprocess.run = _timeout_run\n"
+            )
+            env = dict(os.environ)
+            env.update({
+                "OPENCLAW_STATE_DIR": rt,
+                "AXLE_OPENCLAW_BIN": fake,
+                "AXLE_AGENT_DB_MIGRATE_MAX_MINUTES": "1",
+                "AXLE_AGENT_DB_MIGRATE_HEADROOM_MIB": "1",
+                "AXLE_AGENT_DB_MIGRATE_VERIFIER_DIR": verifier_dir,
+                "AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": "27",
+                **FREE_OK,
+            })
+            res = subprocess.run([sys.executable, "-c", preamble + body], env=env, capture_output=True, text=True)
+            assert res.returncode != 0 and "timed out" in (res.stdout + res.stderr).lower(), (res.stdout, res.stderr)
+            assert not os.path.exists(os.path.join(rt, "state", STAMP_NAME))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    check("doctor timeout fail-closed", test_doctor_timeout)
+
+    # 20. Runtime targetSchemaVersion upper bound (signed 32-bit int max).
+    def test_runtime_schema_max():
+        tmp = make_tmp()
+        try:
+            rt = os.path.join(tmp, "runtime")
+            os.makedirs(rt, exist_ok=True)
+            fake = os.path.join(tmp, "openclaw")
+            write_fake_openclaw(fake, f"OpenClaw {VER} (eff307f)", "sys.exit(0)")
+            res = run_migrate(rt, fake, {"AXLE_AGENT_DB_MIGRATE_TARGET_SCHEMA": "2147483648"})
+            assert res.returncode != 0 and "2147483647" in (res.stdout + res.stderr), (res.stdout, res.stderr)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    check("runtime targetSchemaVersion max bound", test_runtime_schema_max)
 finally:
     try:
         os.chmod(verifier_dir, 0o700)
@@ -800,5 +1166,7 @@ PY
 ! render --set gateway.agentDbMigrate.minFreeHeadroomMiB=-1 >/dev/null 2>&1 || fail "negative headroom accepted"
 ! render --set gateway.agentDbMigrate.targetSchemaVersion=0 >/dev/null 2>&1 || fail "targetSchemaVersion=0 accepted"
 ! render --set gateway.agentDbMigrate.targetSchemaVersion=-1 >/dev/null 2>&1 || fail "negative targetSchemaVersion accepted"
+render --set gateway.agentDbMigrate.targetSchemaVersion=2147483647 >/dev/null 2>&1 || fail "targetSchemaVersion=2147483647 rejected"
+! render --set gateway.agentDbMigrate.targetSchemaVersion=2147483648 >/dev/null 2>&1 || fail "targetSchemaVersion=2147483648 accepted"
 
 pass

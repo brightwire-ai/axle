@@ -1678,7 +1678,8 @@
             "targetSchemaVersion": {
               "type": "integer",
               "minimum": 1,
-              "description": "Release-specific target PRAGMA user_version required for every agent SQLite database."
+              "maximum": 2147483647,
+              "description": "Release-specific target PRAGMA user_version required for every agent SQLite database (signed 32-bit SQLite integer). Matches the chart's pinned OpenClaw release; overriding images.gateway to a release with a different agent DB schema requires setting this value to match."
             },
             "maxMinutes": { "type": "integer", "minimum": 1, "maximum": 180 },
             "minFreeHeadroomMiB": { "type": "integer", "minimum": 0, "maximum": 1048576 },

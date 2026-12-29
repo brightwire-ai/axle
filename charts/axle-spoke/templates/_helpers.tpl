@@ -595,3 +595,10 @@ def _sweep_orphaned_sqlite_readonly_v2(runtime_tmp_dir, label):
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/* Pre-start agent-DB migration initContainer & ConfigMap gate: "true" unless gateway.agentDbMigrate.enabled=false. */}}
+{{- define "axle-spoke.agentDbMigrateEnabled" -}}
+{{- $adm := .Values.gateway.agentDbMigrate | default dict -}}
+{{- $on := true -}}{{- if hasKey $adm "enabled" -}}{{- $on = $adm.enabled -}}{{- end -}}
+{{- if $on -}}true{{- end -}}
+{{- end -}}
