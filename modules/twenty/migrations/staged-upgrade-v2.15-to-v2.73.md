@@ -25,12 +25,20 @@ registry).
 | Stage | Target tag | Delta | Verified multi-arch digest (`docker.io/twentycrm/twenty`) |
 |---|---|---:|---|
 | 0 (baseline) | `v2.15.0` | — | `sha256:0f4ff7617ca3dbf17b10f566bbcf5b1b3c6dffd409e6da6d7ba0493d1583f330` |
-| 1 | `v2.25.0` | +10 | `sha256:fbf7ae3d787cfc250c919b8b677ebec5fcf459658a95c85b26d06e2c4785d92d` |
-| 2 | `v2.35.0` | +10 | `sha256:a8ab7d34ac102a3c75d4538f917b57ab3f3f853a2afcdf01b4e6fcb7dec2cd6f` |
+| 1 | `v2.24.0` | +9 | `sha256:333b6e3d06904293b3bdad9f4a5eb1489fa8719d886b3e6811aff1d0b85b860c` |
+| 2 | `v2.35.0` | +11 | `sha256:a8ab7d34ac102a3c75d4538f917b57ab3f3f853a2afcdf01b4e6fcb7dec2cd6f` |
 | 3 | `v2.45.0` | +10 | `sha256:81b6444c146fc39aec5e8de6ff6f996c78714910abf117f129ba78c925690dfd` |
 | 4 | `v2.55.0` | +10 | `sha256:5afac62daadedf25525fda6cb1c8df865272a14c87a658bf3df8f03fe30f9946` |
 | 5 | `v2.69.0` | +14 | `sha256:c90d0d7ac9fab266f7bbc5c21a640decf6caa75716433ec60fab7195619aa1ad` |
 | 6 (target) | `v2.73.0` | +4 | `sha256:89299bb3ae657a1569d8dff5845ebb2955086e9746d3352805b611ca5d6a22ed` |
+
+Stage 1 stops at `v2.24.0` rather than `v2.25.0` because `v2.15.0` -> `v2.25.0`
+fails reproducibly in upstream's `AddMessageCampaignStatFieldsCommand`
+(`Field metadata not found`); that code remains in upstream through `v2.30.0`
+and is fixed from `v2.31.0`, so hopping `v2.24.0` -> `v2.35.0` avoids it. This
+six-hop chain passed end to end locally on one small workspace against real
+upstream images, and still requires canary spoke validation before broader
+rollout.
 
 ## Per-stage execution and verification gate
 
@@ -47,22 +55,23 @@ hooks read `APP_VERSION` from the image itself, so each overridden stage runs
 the matching version check automatically.
 
 `migrations/migrate.sh` enforces the intermediate stage boundaries
-(`2.25.0`, `2.35.0`, `2.45.0`, `2.55.0`, `2.69.0`) automatically after the
+(`2.24.0`, `2.35.0`, `2.45.0`, `2.55.0`, `2.69.0`) automatically after the
 downgrade check and before `yarn command:prod upgrade`:
 
 - On an existing database (`core` schema present) whose pre-upgrade
   `upgrade:status` Summary is not already `Up to date`, the hook exits `1` if
-  any boundary lies strictly between the lowest `Inferred version:` (across the
-  instance and provisioned workspaces) and the image `APP_VERSION`. The error
-  names both versions, the next allowed stage, the digest table in this plan,
-  and the overrides.
-- **Why the lowest inferred version is used:** Each documented stage has
-  instance commands recorded for the instance and every provisioned workspace,
-  so after a complete hop the instance and all workspaces report that exact
-  stage. Checking the lowest `Inferred version:` ensures a lagging workspace
-  cannot skip a stage boundary. A workspace that did not advance on an earlier
-  hop, or a database from an off-plan version, may be refused and needs
-  operator review before advancing or opting out.
+  any boundary lies strictly between the highest `Inferred version:` (across
+  the instance and provisioned workspaces) and the image `APP_VERSION`. The
+  error names both versions, the next allowed stage, the digest table in this
+  plan, and the overrides.
+- **Why the highest inferred version is used:** One inferred version can lag
+  the stage just completed (for example, after a complete `v2.24.0` hop, the
+  `v2.35.0` image reports the instance as `2.23.0` and the workspace as
+  `2.24.0`), so checking the lowest inferred version falsely refuses a valid
+  hop. Using the highest `Inferred version:` avoids that false refusal.
+  Trade-off: a lagging workspace does not hold the staged-upgrade guard back;
+  the post-upgrade `upgrade:status` check still requires the instance and every
+  workspace to be `Up to date`.
 - Fresh databases (`core` schema absent) and re-syncs where the pre-upgrade
   Summary is already `Up to date` are exempt from the staged-upgrade guard;
   each documented single hop and upgrades beyond `v2.73.0` that cross no
@@ -82,7 +91,7 @@ on a spoke tenant that has not completed the prior stage's workspace commands:
    - In the same fleet change that adopts the new `module-twenty` chart version,
      set `values.image` on that spoke's `twenty` entry in
      `spokes/<slug>/modules.yaml` to the Stage 1 digest
-     (`docker.io/twentycrm/twenty@sha256:fbf7ae3d787cfc250c919b8b677ebec5fcf459658a95c85b26d06e2c4785d92d`).
+     (`docker.io/twentycrm/twenty@sha256:333b6e3d06904293b3bdad9f4a5eb1489fa8719d886b3e6811aff1d0b85b860c`).
    - Advance `values.image` one stage per fleet change through Stage 5.
    - For Stage 6 (`v2.73.0`), remove the `values.image` override so the spoke
      uses the chart default.
@@ -93,7 +102,7 @@ on a spoke tenant that has not completed the prior stage's workspace commands:
    passes under `set -eu`:
    - `yarn command:prod upgrade:status` confirms no inferred database version
      exceeds `APP_VERSION` (downgrade guard) and no stage boundary lies
-     strictly between the lowest inferred database version and `APP_VERSION`
+     strictly between the highest inferred database version and `APP_VERSION`
      (staged-upgrade guard).
    - `yarn command:prod upgrade` runs instance and per-workspace upgrade
      commands up to `APP_VERSION`, flanked by `yarn command:prod cache:flush`.

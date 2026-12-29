@@ -153,7 +153,7 @@ assert_eq "$rc" 1 "direct 2.15.0 -> 2.73.0 must exit 1"
 assert_upgrade_not_called "direct 2.15.0 -> 2.73.0"
 assert_grep '2\.15\.0' "$tmp/out.txt" "direct skip error names DB version"
 assert_grep '2\.73\.0' "$tmp/out.txt" "direct skip error names image version"
-assert_grep 'v2\.25\.0' "$tmp/out.txt" "direct skip error names next allowed stage"
+assert_grep 'v2\.24\.0' "$tmp/out.txt" "direct skip error names next allowed stage"
 assert_grep 'staged-upgrade-v2\.15-to-v2\.73\.md' "$tmp/out.txt" "direct skip error points to plan"
 assert_grep 'values\.image.*digest' "$tmp/out.txt" "direct skip error directs operator to pin values.image to the stage digest"
 assert_grep 'table' "$tmp/out.txt" "direct skip error references the plan table"
@@ -161,8 +161,8 @@ assert_grep 'migrate\.allowStageSkip' "$tmp/out.txt" "direct skip error mentions
 
 # 2. Every documented single hop is allowed.
 for hop in \
-  "2.15.0:2.25.0" \
-  "2.25.0:2.35.0" \
+  "2.15.0:2.24.0" \
+  "2.24.0:2.35.0" \
   "2.35.0:2.45.0" \
   "2.45.0:2.55.0" \
   "2.55.0:2.69.0" \
@@ -181,14 +181,14 @@ rc=0; run_migrate "t" "v2.73.0" "false" "1" || rc=$?
 assert_eq "$rc" 0 "documented hop 2.69.0 -> 2.73.0 with no workspaces must succeed"
 assert_upgrade_called "documented hop 2.69.0 -> 2.73.0 with no workspaces"
 
-# 3. Intermediate stage skips (2.25 -> 2.45, 2.55 -> 2.73) are refused without calling upgrade.
-write_status "$tmp/before.txt" "2.45.0" "2.25.0" "behind" "2.25.0"
+# 3. Intermediate stage skips (2.24 -> 2.45, 2.55 -> 2.73) are refused without calling upgrade.
+write_status "$tmp/before.txt" "2.45.0" "2.24.0" "behind" "2.24.0"
 rc=0; run_migrate "t" "v2.45.0" "false" || rc=$?
-assert_eq "$rc" 1 "skip 2.25.0 -> 2.45.0 must exit 1"
-assert_upgrade_not_called "skip 2.25.0 -> 2.45.0"
-assert_grep '2\.25\.0' "$tmp/out.txt" "2.25 -> 2.45 error names DB version"
-assert_grep '2\.45\.0' "$tmp/out.txt" "2.25 -> 2.45 error names image version"
-assert_grep 'v2\.35\.0' "$tmp/out.txt" "2.25 -> 2.45 error names next stage v2.35.0"
+assert_eq "$rc" 1 "skip 2.24.0 -> 2.45.0 must exit 1"
+assert_upgrade_not_called "skip 2.24.0 -> 2.45.0"
+assert_grep '2\.24\.0' "$tmp/out.txt" "2.24 -> 2.45 error names DB version"
+assert_grep '2\.45\.0' "$tmp/out.txt" "2.24 -> 2.45 error names image version"
+assert_grep 'v2\.35\.0' "$tmp/out.txt" "2.24 -> 2.45 error names next stage v2.35.0"
 
 write_status "$tmp/before.txt" "2.73.0" "2.55.0" "behind" "2.55.0"
 rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
@@ -196,18 +196,22 @@ assert_eq "$rc" 1 "skip 2.55.0 -> 2.73.0 must exit 1"
 assert_upgrade_not_called "skip 2.55.0 -> 2.73.0"
 assert_grep 'v2\.69\.0' "$tmp/out.txt" "2.55 -> 2.73 error names next stage v2.69.0"
 
-# 4. Multi-workspace partial state: lagging workspace blocks skipping past its next stage,
-#    but retrying the stage it lagged behind is allowed.
-write_status "$tmp/before.txt" "2.35.0" "2.25.0" "behind" "2.25.0" "2.15.0"
+# 4. Highest inferred version drives the guard: after a complete v2.24.0 hop, v2.35.0
+#    can report Instance 2.23.0 and Workspace 2.24.0; advancing to 2.35.0 is allowed,
+#    while skipping ahead to 2.45.0 from that same pair is refused (next stage v2.35.0).
+write_status "$tmp/before.txt" "2.35.0" "2.23.0" "behind" "2.24.0"
 rc=0; run_migrate "t" "v2.35.0" "false" || rc=$?
-assert_eq "$rc" 1 "lagging workspace 2.15.0 must block 2.35.0"
-assert_upgrade_not_called "lagging workspace 2.15.0 -> 2.35.0"
-assert_grep 'v2\.25\.0' "$tmp/out.txt" "lagging workspace error names v2.25.0"
+assert_eq "$rc" 0 "instance 2.23.0 + workspace 2.24.0 -> 2.35.0 must succeed (output: $(cat "$tmp/out.txt"))"
+assert_upgrade_called "instance 2.23.0 + workspace 2.24.0 -> 2.35.0"
+assert_grep 'image v2\.35\.0; database last migrated by Twenty 2\.24\.0' "$tmp/out.txt" "single log line reports highest inferred version 2.24.0"
 
-write_status "$tmp/before.txt" "2.25.0" "2.25.0" "behind" "2.25.0" "2.15.0"
-rc=0; run_migrate "t" "v2.25.0" "false" || rc=$?
-assert_eq "$rc" 0 "retrying v2.25.0 for lagging workspace must succeed"
-assert_upgrade_called "retrying v2.25.0 for lagging workspace"
+write_status "$tmp/before.txt" "2.45.0" "2.23.0" "behind" "2.24.0"
+rc=0; run_migrate "t" "v2.45.0" "false" || rc=$?
+assert_eq "$rc" 1 "instance 2.23.0 + workspace 2.24.0 -> 2.45.0 must exit 1"
+assert_upgrade_not_called "instance 2.23.0 + workspace 2.24.0 -> 2.45.0"
+assert_grep '2\.24\.0' "$tmp/out.txt" "2.23.0/2.24.0 -> 2.45.0 error names highest inferred version 2.24.0"
+assert_grep '2\.45\.0' "$tmp/out.txt" "2.23.0/2.24.0 -> 2.45.0 error names image version 2.45.0"
+assert_grep 'v2\.35\.0' "$tmp/out.txt" "2.23.0/2.24.0 -> 2.45.0 error names next stage v2.35.0"
 
 # 5. Fresh database (has_core=f) goes straight to v2.73.0 without being blocked.
 write_status "$tmp/before.txt" "2.73.0" "2.73.0" "up_to_date"
@@ -314,7 +318,7 @@ write_status "$tmp/before.txt" "2.73.0" "2.15.0-rc.1" "behind" "2.15.0-rc.1"
 rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
 assert_eq "$rc" 1 "pre-release stage skip 2.15.0-rc.1 -> 2.73.0 must exit 1"
 assert_upgrade_not_called "pre-release stage skip 2.15.0-rc.1 -> 2.73.0"
-assert_grep 'v2\.25\.0' "$tmp/out.txt" "pre-release stage skip error names next stage v2.25.0"
+assert_grep 'v2\.24\.0' "$tmp/out.txt" "pre-release stage skip error names next stage v2.24.0"
 
 # 9h. strip() uses portable POSIX sed (no GNU \x1b escape) and strips ANSI escapes under sed --posix.
 ! grep -Fq '\x1b' "${MODULE_DIR}/migrations/migrate.sh" || fail "migrate.sh must not use GNU-only \\x1b in sed"

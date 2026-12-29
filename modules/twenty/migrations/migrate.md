@@ -19,8 +19,13 @@ under `set -e`, plus
 2. a **staged-upgrade guard**: on an existing database (`core` schema present)
    whose pre-upgrade `upgrade:status` Summary is not already "Up to date", the
    hook fails with exit `1` before `yarn command:prod upgrade` if any
-   documented stage boundary (`2.25.0`, `2.35.0`, `2.45.0`, `2.55.0`, `2.69.0`)
-   lies strictly between the lowest inferred database version and `APP_VERSION`.
+   documented stage boundary (`2.24.0`, `2.35.0`, `2.45.0`, `2.55.0`, `2.69.0`)
+   lies strictly between the highest inferred database version and `APP_VERSION`.
+   The highest inferred version is used because one inferred version can lag
+   the stage just completed (for example, after a `v2.24.0` hop, `v2.35.0`
+   reports the instance as `2.23.0` and the workspace as `2.24.0`). Trade-off:
+   a lagging workspace does not hold the guard back, while the post-upgrade
+   assertion still requires every workspace to be up to date.
    Fresh databases and up-to-date re-syncs are exempt from the staged-upgrade
    guard; documented single hops and upgrades beyond `v2.73.0` crossing no
    boundary pass it without an override. Setting
