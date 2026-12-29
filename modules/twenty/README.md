@@ -135,7 +135,8 @@ per fleet change with its pre-upgrade backup and verification gates, and remove 
 
 `migrations/migrate.sh` enforces the documented stage boundaries (`2.25.0`, `2.35.0`, `2.45.0`, `2.55.0`,
 `2.69.0`) before running `yarn command:prod upgrade` on an existing database that is not already up to date,
-refusing any rollout that would skip a boundary. Fresh databases, already up-to-date re-syncs, documented
-single hops, and upgrades beyond `v2.73.0` crossing no boundary are never blocked. To opt out explicitly for
-a controlled skip, set `migrate.allowStageSkip: true` (rendered as `MIGRATE_ALLOW_STAGE_SKIP="true"` only on
-the migrate hook container; bypasses are logged as warnings, and the downgrade guard stays enforced).
+refusing any rollout that would skip a boundary. Fresh databases and already up-to-date re-syncs are exempt
+from the staged-upgrade guard; documented single hops and upgrades beyond `v2.73.0` crossing no boundary pass
+it without an override. To opt out explicitly for a controlled skip, set `migrate.allowStageSkip: true`
+(rendered as `MIGRATE_ALLOW_STAGE_SKIP="true"` only on the migrate hook container; bypasses are logged as
+warnings, and the downgrade guard stays enforced).

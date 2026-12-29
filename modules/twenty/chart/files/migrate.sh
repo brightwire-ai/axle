@@ -28,9 +28,9 @@ cd /app/packages/twenty-server
 image=${APP_VERSION#v}
 # Intermediate stage boundaries from migrations/staged-upgrade-v2.15-to-v2.73.md.
 STAGE_BOUNDARIES="2.25.0 2.35.0 2.45.0 2.55.0 2.69.0"
-strip() { sed 's/\x1b\[[0-9;]*m//g'; }
-# newer A B: true when dotted version A is greater than B.
-newer() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'; }
+strip() { sed "s/$(printf '\033')\[[0-9;]*m//g"; }
+# newer A B: true when the numeric X.Y.Z part of version A is greater than B.
+newer() { awk -v a="$1" -v b="$2" 'BEGIN { sub(/[-+].*$/, "", a); sub(/[-+].*$/, "", b); split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'; }
 # summary <report>: the indented Summary block of an upgrade:status report (empty when the format is
 # unknown); bounded because Nest logs shutdown noise after it ("Connection terminated" from a cron).
 summary() { printf '%s\n' "$1" | awk '/^Summary/ { f = 1; print; next } f { if ($0 ~ /^  /) print; else exit }'; }
@@ -56,7 +56,7 @@ done
 before=$(yarn command:prod upgrade:status 2>&1 | strip)
 db_max=""
 db_min=""
-for v in $(printf '%s\n' "$before" | awk '/^[ \t]*Inferred version:/ { v = $3; sub(/^v/, "", v); if (v ~ /^[0-9]+\.[0-9]+\.[0-9]+$/) print v }'); do
+for v in $(printf '%s\n' "$before" | awk '/^[ \t]*Inferred version:/ { v = $3; sub(/^v/, "", v); if (v ~ /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z._-]+)?(\+[0-9A-Za-z._-]+)?$/) print v }'); do
   if [ -z "$db_max" ] || newer "$v" "$db_max"; then db_max=$v; fi
   if [ -z "$db_min" ] || newer "$db_min" "$v"; then db_min=$v; fi
 done
@@ -85,7 +85,7 @@ if [ "$has_core" != "f" ] && { [ -z "$before_summary" ] || ! up_to_date "$before
     if [ "${MIGRATE_ALLOW_STAGE_SKIP:-false}" = "true" ]; then
       log "WARNING: migrate.allowStageSkip=true (MIGRATE_ALLOW_STAGE_SKIP=true); bypassing staged upgrade guard for database v$db_min -> image v$image (next allowed stage: v$next_stage)"
     else
-      log "ERROR: refusing staged upgrade skip from database v$db_min to image v$image; next allowed stage is v$next_stage. Pin values.image to v$next_stage and follow modules/twenty/migrations/staged-upgrade-v2.15-to-v2.73.md, or set migrate.allowStageSkip=true to opt out."
+      log "ERROR: refusing staged upgrade skip from database v$db_min to image v$image; next allowed stage is v$next_stage. Pin values.image to the digest listed for v$next_stage in the plan's table (modules/twenty/migrations/staged-upgrade-v2.15-to-v2.73.md), or set migrate.allowStageSkip=true to opt out."
       exit 1
     fi
   fi

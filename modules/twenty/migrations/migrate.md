@@ -21,8 +21,9 @@ under `set -e`, plus
    hook fails with exit `1` before `yarn command:prod upgrade` if any
    documented stage boundary (`2.25.0`, `2.35.0`, `2.45.0`, `2.55.0`, `2.69.0`)
    lies strictly between the lowest inferred database version and `APP_VERSION`.
-   Fresh databases, up-to-date re-syncs, documented single hops, and upgrades
-   beyond `v2.73.0` crossing no boundary proceed normally. Setting
+   Fresh databases and up-to-date re-syncs are exempt from the staged-upgrade
+   guard; documented single hops and upgrades beyond `v2.73.0` crossing no
+   boundary pass it without an override. Setting
    `migrate.allowStageSkip: true` (rendered as `MIGRATE_ALLOW_STAGE_SKIP="true"`
    only on the migrate hook container) explicitly opts out and logs a warning
    when bypassing a stage boundary; it never bypasses the downgrade guard;

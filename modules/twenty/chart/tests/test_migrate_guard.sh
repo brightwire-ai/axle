@@ -155,7 +155,8 @@ assert_grep '2\.15\.0' "$tmp/out.txt" "direct skip error names DB version"
 assert_grep '2\.73\.0' "$tmp/out.txt" "direct skip error names image version"
 assert_grep 'v2\.25\.0' "$tmp/out.txt" "direct skip error names next allowed stage"
 assert_grep 'staged-upgrade-v2\.15-to-v2\.73\.md' "$tmp/out.txt" "direct skip error points to plan"
-assert_grep 'values\.image' "$tmp/out.txt" "direct skip error mentions values.image override"
+assert_grep 'values\.image.*digest' "$tmp/out.txt" "direct skip error directs operator to pin values.image to the stage digest"
+assert_grep 'table' "$tmp/out.txt" "direct skip error references the plan table"
 assert_grep 'migrate\.allowStageSkip' "$tmp/out.txt" "direct skip error mentions opt-out"
 
 # 2. Every documented single hop is allowed.
@@ -215,22 +216,22 @@ assert_eq "$rc" 0 "fresh DB to v2.73.0 must succeed"
 grep -Fxq "database:init:prod" "$tmp/yarn.log" || fail "fresh DB must run database:init:prod"
 assert_upgrade_called "fresh DB to v2.73.0"
 
-# 5b. Even if post-init upgrade:status reported a lagging version, has_core=f still bypasses the stage guard.
+# 5b. Even if post-init upgrade:status reported a lagging version, has_core=f still exempts it from the stage guard.
 write_status "$tmp/before.txt" "2.73.0" "2.15.0" "behind"
 rc=0; run_migrate "f" "v2.73.0" "false" "1" || rc=$?
-assert_eq "$rc" 0 "fresh DB must never be blocked by stage guard"
+assert_eq "$rc" 0 "fresh DB must be exempt from stage guard"
 assert_upgrade_called "fresh DB lagging status"
 
-# 6. Re-sync where pre-upgrade Summary is already up to date is never blocked.
+# 6. Re-sync where pre-upgrade Summary is already up to date is exempt from the staged-upgrade guard.
 write_status "$tmp/before.txt" "2.73.0" "2.73.0" "up_to_date" "2.73.0"
 rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
 assert_eq "$rc" 0 "up-to-date re-sync at v2.73.0 must succeed"
 assert_upgrade_called "up-to-date re-sync at v2.73.0"
 
-# 6b. Up-to-date pre-upgrade Summary never blocks even if inferred version lagged (e.g. command-free release).
+# 6b. Up-to-date pre-upgrade Summary is exempt from the staged-upgrade guard even if inferred version lagged (e.g. command-free release).
 write_status "$tmp/before.txt" "2.73.0" "2.15.0" "up_to_date" "2.15.0"
 rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
-assert_eq "$rc" 0 "up-to-date Summary must never be blocked"
+assert_eq "$rc" 0 "up-to-date Summary must be exempt from stage guard"
 assert_upgrade_called "up-to-date Summary lagging inferred version"
 
 # 7. Upgrades beyond 2.73.0 that cross no boundary are allowed.
@@ -281,6 +282,55 @@ write_status "$tmp/before.txt" "2.73.0" "unknown" "behind"
 rc=0; run_migrate "t" "v2.73.0" "false" "1" || rc=$?
 assert_eq "$rc" 1 "all-unknown inferred version must fail closed"
 assert_upgrade_not_called "all-unknown inferred version"
+
+# 9d. Pre-release inferred versions (e.g. 2.74.0-rc.1) compare on the numeric part so the downgrade guard stays enforced.
+write_status "$tmp/before.txt" "2.73.0" "2.74.0-rc.1" "behind" "2.74.0-rc.1"
+rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+assert_eq "$rc" 1 "pre-release downgrade 2.74.0-rc.1 -> 2.73.0 must exit 1"
+assert_upgrade_not_called "pre-release downgrade 2.74.0-rc.1 -> 2.73.0"
+assert_grep 'cannot downgrade' "$tmp/out.txt" "pre-release downgrade must trigger downgrade guard, not parse failure"
+
+# 9e. Pre-release Workspace version alongside Instance "unknown" or an older Instance version still triggers the downgrade guard.
+write_status "$tmp/before.txt" "2.73.0" "unknown" "behind" "2.74.0-rc.1"
+rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+assert_eq "$rc" 1 "downgrade with Instance unknown + Workspace 2.74.0-rc.1 must exit 1"
+assert_upgrade_not_called "downgrade unknown + 2.74.0-rc.1"
+assert_grep 'cannot downgrade' "$tmp/out.txt" "unknown + 2.74.0-rc.1 must trigger downgrade guard"
+
+write_status "$tmp/before.txt" "2.73.0" "2.73.0" "behind" "2.74.0-rc.1"
+rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+assert_eq "$rc" 1 "downgrade with Instance 2.73.0 + Workspace 2.74.0-rc.1 must exit 1"
+assert_upgrade_not_called "downgrade 2.73.0 + 2.74.0-rc.1"
+assert_grep 'cannot downgrade' "$tmp/out.txt" "2.73.0 + 2.74.0-rc.1 must trigger downgrade guard"
+
+# 9f. Pre-release inferred version matching the image's numeric version is not a downgrade.
+write_status "$tmp/before.txt" "2.74.0" "2.74.0-rc.1" "behind" "2.74.0-rc.1"
+rc=0; run_migrate "t" "v2.74.0" "false" || rc=$?
+assert_eq "$rc" 0 "pre-release 2.74.0-rc.1 -> 2.74.0 must succeed"
+assert_upgrade_called "pre-release 2.74.0-rc.1 -> 2.74.0"
+
+# 9g. Pre-release inferred version crossing a stage boundary is still refused by the staged-upgrade guard.
+write_status "$tmp/before.txt" "2.73.0" "2.15.0-rc.1" "behind" "2.15.0-rc.1"
+rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+assert_eq "$rc" 1 "pre-release stage skip 2.15.0-rc.1 -> 2.73.0 must exit 1"
+assert_upgrade_not_called "pre-release stage skip 2.15.0-rc.1 -> 2.73.0"
+assert_grep 'v2\.25\.0' "$tmp/out.txt" "pre-release stage skip error names next stage v2.25.0"
+
+# 9h. strip() uses portable POSIX sed (no GNU \x1b escape) and strips ANSI escapes under sed --posix.
+! grep -Fq '\x1b' "${MODULE_DIR}/migrations/migrate.sh" || fail "migrate.sh must not use GNU-only \\x1b in sed"
+if sed --posix '' </dev/null >/dev/null 2>&1; then
+  real_sed=$(command -v sed)
+  cat > "$tmp/bin/sed" <<EOF
+#!/bin/sh
+exec "$real_sed" --posix "\$@"
+EOF
+  chmod +x "$tmp/bin/sed"
+  write_status "$tmp/before.txt" "2.73.0" "2.69.0" "behind" "2.69.0"
+  rc=0; run_migrate "t" "v2.73.0" "false" || rc=$?
+  rm -f "$tmp/bin/sed"
+  assert_eq "$rc" 0 "migrate.sh must work under sed --posix (output: $(cat "$tmp/out.txt"))"
+  assert_upgrade_called "sed --posix hop 2.69.0 -> 2.73.0"
+fi
 
 # 10. Stages encoded in migrate.sh match the intermediate stages in the staged upgrade plan.
 python3 - "${MODULE_DIR}/migrations/migrate.sh" "${MODULE_DIR}/migrations/staged-upgrade-v2.15-to-v2.73.md" <<'PY' || fail "stage boundaries in migrate.sh diverge from staged-upgrade-v2.15-to-v2.73.md"

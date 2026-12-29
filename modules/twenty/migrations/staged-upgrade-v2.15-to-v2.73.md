@@ -54,10 +54,19 @@ downgrade check and before `yarn command:prod upgrade`:
   `upgrade:status` Summary is not already `Up to date`, the hook exits `1` if
   any boundary lies strictly between the lowest `Inferred version:` (across the
   instance and provisioned workspaces) and the image `APP_VERSION`. The error
-  names both versions, the next allowed stage, this plan, and the overrides.
-- Fresh databases (`core` schema absent), re-syncs where the pre-upgrade
-  Summary is already `Up to date`, each documented single hop, and upgrades
-  beyond `v2.73.0` that cross no boundary are never blocked.
+  names both versions, the next allowed stage, the digest table in this plan,
+  and the overrides.
+- **Why the lowest inferred version is used:** Each documented stage has
+  instance commands recorded for the instance and every provisioned workspace,
+  so after a complete hop the instance and all workspaces report that exact
+  stage. Checking the lowest `Inferred version:` ensures a lagging workspace
+  cannot skip a stage boundary. A workspace that did not advance on an earlier
+  hop, or a database from an off-plan version, may be refused and needs
+  operator review before advancing or opting out.
+- Fresh databases (`core` schema absent) and re-syncs where the pre-upgrade
+  Summary is already `Up to date` are exempt from the staged-upgrade guard;
+  each documented single hop and upgrades beyond `v2.73.0` that cross no
+  boundary pass it without an override.
 - **Explicit opt-out:** To bypass the staged-upgrade guard deliberately (for
   example in a controlled one-shot jump), set `migrate.allowStageSkip: true` in
   the spoke's `twenty` module values (default `false`, validated as boolean).
