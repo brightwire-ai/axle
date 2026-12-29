@@ -1,0 +1,72 @@
+// Restart signal selection. OpenClaw 2026.9.5 restarts on SIGUSR1. From 2026.9.6,
+// including the pinned 2026.10.35 runtime, the restart signal is SIGUSR2 and
+// SIGUSR1 starts the Node inspector instead.
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createHandlers } from '../src/handlers.js';
+import { restartSignalForOpenclawVersion } from '../src/openclaw-version.js';
+
+function setup(version) {
+  const signals = [];
+  const gateway = {
+    waitForIdle: async () => ({ idle: true, source: 'sessions.list' }),
+    findPid: async () => 4242,
+    health: async () => ({ health: 'ok', live: { status: 200 }, ready: { status: 200 } }),
+    signalRestart: async (pid, signal) => {
+      signals.push({ pid, signal });
+    },
+    waitHealthy: async () => ({ healthy: true, sawDown: true }),
+    rpc: {
+      enabled: true,
+      serverInfo: async () => ({ version, source: 'gateway-rpc' }),
+    },
+  };
+  const handlers = createHandlers({
+    config: {
+      restart: { mode: 'signal', idleWaitSeconds: 0, gracePeriodSeconds: 5 },
+      pod: { name: 'gateway-1' },
+      chartOpenclawVersion: '2026.10.35',
+      gatewayVersionFile: '',
+    },
+    gateway,
+    kube: {},
+    state: { paused: false },
+  });
+  return {
+    signals,
+    run: () =>
+      handlers.restart({
+        type: 'restart',
+        reason: 'roll',
+        ticket: 'OPS-1',
+        requester: 'hub',
+        params: {},
+      }),
+  };
+}
+
+test('restartSignalForOpenclawVersion keeps SIGUSR1 only before 2026.9.6', () => {
+  assert.equal(restartSignalForOpenclawVersion('2026.9.5'), 'SIGUSR1');
+  assert.equal(restartSignalForOpenclawVersion('OpenClaw 2026.9.5 (abc)'), 'SIGUSR1');
+  assert.equal(restartSignalForOpenclawVersion('2026.9.6'), 'SIGUSR2');
+  assert.equal(restartSignalForOpenclawVersion('2026.10.35'), 'SIGUSR2');
+  assert.equal(restartSignalForOpenclawVersion('unknown'), 'SIGUSR2');
+  assert.equal(restartSignalForOpenclawVersion(''), 'SIGUSR2');
+});
+
+test('restart sends SIGUSR2 to an observed OpenClaw 2026.10.35 gateway', async () => {
+  const { signals, run } = setup('2026.10.35');
+  const result = await run();
+  assert.deepEqual(signals, [{ pid: 4242, signal: 'SIGUSR2' }]);
+  assert.equal(result.mechanism, 'SIGUSR2');
+  assert.equal(result.pid, 4242);
+  assert.equal(result.healthyAfter, true);
+});
+
+test('restart still sends SIGUSR1 when the observed gateway is OpenClaw 2026.9.5', async () => {
+  const { signals, run } = setup('2026.9.5');
+  const result = await run();
+  assert.deepEqual(signals, [{ pid: 4242, signal: 'SIGUSR1' }]);
+  assert.equal(result.mechanism, 'SIGUSR1');
+});

@@ -2,8 +2,10 @@
 // 127.0.0.1:<port>, the gateway's WebSocket RPC on the same port, and (with
 // shareProcessNamespace) the gateway's PID.
 //
-// Restart mechanism (v1): SIGUSR1 to the gateway process. OpenClaw 2026.9.5
-// treats an external SIGUSR1 as a restart request and performs its own drain.
+// Restart mechanism (v1): a Unix signal to the gateway process. OpenClaw 2026.9.5
+// treats an external SIGUSR1 as a restart request. From 2026.9.6, including the
+// pinned 2026.10.35 runtime, the restart signal is SIGUSR2 and the gateway
+// performs its own drain.
 // The sidecar adds an outer idle gate (waitForIdle): it asks the gateway's RPC
 // for sessions with a live controller (sessions.list -> hasActiveRun / activeRunIds)
 // and for running tasks (status -> tasks.byStatus) and waits until both are zero,
@@ -775,7 +777,7 @@ export class Gateway {
     };
   }
 
-  async signalRestart(pid, signal = 'SIGUSR1') {
+  async signalRestart(pid, signal = 'SIGUSR2') {
     process.kill(pid, signal);
   }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sidecar v1 contract (PRD 10.4, services/sidecar): shared PID namespace for
-# the SIGUSR1 restart, Control API token synced and mounted only into the
+# the signal restart, Control API token synced and mounted only into the
 # sidecar, policy layer mounted read-only for hash checks, GKE identity
 # audience derivation, and the pods delete verb only in pod-delete mode.
 source "$(dirname "$0")/lib.sh"

@@ -1042,7 +1042,8 @@ sidecar:
     maxTimeoutSeconds: 600
   hashCheckIntervalSeconds: 300
   restart:
-    # signal: SIGUSR1 to the gateway process (OpenClaw's own drain-safe restart;
+    # signal: restart signal to the gateway process (SIGUSR2 on OpenClaw 2026.10.35,
+    #         SIGUSR1 on an observed 2026.9.5 gateway; OpenClaw's own drain-safe restart;
     #         requires the pod's shared PID namespace, set below).
     # pod-delete: delete the pod through the API (adds the `pods` delete verb to
     #         the sidecar Role; the Deployment recreates the pod).
