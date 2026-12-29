@@ -6,8 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/brightwire-ai/axle/actions/workflows/ci.yml"><img src="https://github.com/brightwire-ai/axle/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/brightwire-ai/axle/actions/workflows/dco.yml"><img src="https://github.com/brightwire-ai/axle/actions/workflows/dco.yml/badge.svg" alt="DCO" /></a>
+  <a href="https://github.com/brightwire-ai/axle/actions/workflows/ci.yml"><img src="https://github.com/brightwire-ai/axle/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/brightwire-ai/axle" alt="License" /></a>
 </p>
 
@@ -62,7 +61,7 @@ Read more: [Agent runtime](docs/architecture/agent-runtime.md) · [Modules and P
 <details>
 <summary><b>Identity, roles &amp; Axle MCP assistant edge</b></summary>
 
-Keycloak runs a `hub` realm (with Entra SSO support on Azure installations) plus one isolated `client-<slug>` realm per tenant. Group membership maps directly to roles (`hub-admins`, `spoke-admins`, `spoke-users`), while hub agents, spoke agents, and runners use scoped service tokens. **Axle MCP** (`services/mcp-axle`) lets hub-admin assistants (Claude, Codex, Cursor) sign in as the human via OAuth/PKCE and RFC 8693 token exchange—holding no standing admin token.
+Keycloak runs a `hub` realm (with Entra SSO support on Azure installations) plus one isolated `client-<slug>` realm per tenant. Group membership maps directly to roles (`hub-admins`, `spoke-admins`, `spoke-users`), while hub agents, spoke agents, and runners use scoped service tokens. **Axle MCP** (`services/mcp-axle`) lets hub-admin assistants (Claude, Codex, Cursor) sign in as the human via OAuth/PKCE and RFC 8693 token exchange, holding no standing admin token.
 
 Read more: [Identity and roles](docs/architecture/identity-and-roles.md) · [Axle MCP](docs/architecture/axle-mcp.md)
 
@@ -71,7 +70,7 @@ Read more: [Identity and roles](docs/architecture/identity-and-roles.md) · [Axl
 <details>
 <summary><b>Model routing, LiteLLM proxy &amp; spend guardrails</b></summary>
 
-Provider API keys stay on the hub LiteLLM proxy, and each tenant receives a scoped virtual key (`tenant-<slug>`) governed by a model allowlist and budget alerts. Seats follow ordered model chains with automatic failover across subscription sign-ins and `litellm/default`, opt-in `max` tier delegation on cards, and automated thread compaction.
+Provider API keys stay on the hub LiteLLM proxy, and each tenant receives a scoped virtual key (`tenant-<slug>`) governed by a model allowlist, LiteLLM budget alerts, and an optional router tier clamp when spend crosses the configured threshold. Seats follow ordered model chains with automatic failover across subscription sign-ins and `litellm/default`, opt-in `max` tier (`model_tier` on a card), and automated thread compaction.
 
 Read more: [Models and LiteLLM](docs/architecture/models-and-litellm.md)
 
@@ -89,7 +88,7 @@ Read more: [Secure software factory](docs/architecture/secure-software-factory.m
 <details>
 <summary><b>Multi-channel communication (Mattermost, Teams, email)</b></summary>
 
-Spoke gateways bundle trusted `@openclaw/mattermost` and `@openclaw/msteams` channel plugins directly in the gateway image for mention-routed team chat, alongside inbound spoke email hooks routed through the hub receiver.
+Spoke gateways connect to mention-routed team chat and spoke email (see the [Channels](#channels) table below).
 
 Read more: [Chat channels runbook](docs/runbooks/channels.md)
 
@@ -98,7 +97,7 @@ Read more: [Chat channels runbook](docs/runbooks/channels.md)
 <details>
 <summary><b>Opt-in spoke modules &amp; governed MCP servers</b></summary>
 
-Modules are tenant-scoped applications enabled declaratively in `spokes/<slug>/modules.yaml` and never deployed at zero replicas ([ADR-004](docs/adr/ADR-004-package-types.md)). Hub-hosted MCP servers under `services/mcp/` sit behind `governed-gateway`, which enforces risk-tiered tool policies from each server's `tools.yaml` and keeps credentials out of spoke namespaces.
+Tenants opt into spoke modules declaratively ([ADR-004](docs/adr/ADR-004-package-types.md)) and reach policy-governed hub MCP servers without holding integration credentials (see the tables below).
 
 Read more: [Modules and MCP servers](docs/architecture/modules.md)
 
@@ -131,32 +130,42 @@ Enabled per tenant via `spokes/<slug>/modules.yaml` (see [Modules](docs/architec
 
 ### Governed MCP servers (`services/mcp/`)
 
-Run hub-side in the `platform` namespace behind `governed-gateway`; spokes call them with short-lived tenant tokens:
+Packages under `services/mcp/`; an installation enables each server in the fleet's `hub/values.yaml` (`mcp.servers`), and enabled servers run in the `platform` namespace behind the governed gateway (spokes call them with short-lived tenant tokens):
 
 | Category | Servers | What they cover |
 |---|---|---|
-| Google Workspace | `gmail`, `gdrive` | Mailbox read/draft/gated send, Calendar read, allowlisted Drive/Docs/Sheets/Slides |
-| Microsoft 365 | `outlook`, `sharepoint`, `ms-teams` | Outlook mail/calendar, SharePoint sites/files/Excel, Teams channels/messages/transcripts via Microsoft Graph |
-| Tenant modules | `planka`, `mattermost`, `crm`, `sign`, `akaunting` | Boards, public Threads history, Twenty CRM, Documenso e-sign, Books API |
-| Mail & meetings | `mail`, `fireflies` | Outbound spoke email via platform Mailgun; read-only Fireflies transcripts |
+| Google Workspace | `gmail`, `gdrive` | Gmail read, opt-in drafts, opt-in persona- and allowlisted-recipient send, primary Calendar read; allowlisted Drive/Docs/Sheets/Slides |
+| Microsoft 365 | `outlook`, `sharepoint`, `ms-teams` | Outlook calendar, mail, drafts, and policy-gated send; SharePoint sites, files, and Excel; Teams channels, messages, and transcripts via Microsoft Graph |
+| Tenant modules | `planka`, `mattermost`, `crm` *(pending)*, `sign` | Boards, public Threads history, Twenty CRM (tool surface `pending-port`), Documenso e-sign |
+| Mail & meetings | `mail`, `fireflies` | Outbound spoke email via the platform mail provider; read-only Fireflies transcripts |
 | Cloud, code & DNS | `github`, `aws`, `cloudflare` | Governed GitHub repo/issue/PR workflows; tenant Route 53 DNS; tenant Cloudflare DNS |
 | Finance, search & media | `mercury`, `serpapi`, `drawio`, `image-gen`, `youtube` | Read-only Mercury banking; SerpApi search; offline diagram XML validation; LiteLLM image generation; public YouTube captions |
 
 ## Quick start
 
-Axle is a Kubernetes platform deployed via Terraform, Helm, and Argo CD—there is no `pip`/`npm` package, standalone end-user Docker image, or `docker compose` stack.
+Axle is a Kubernetes platform deployed via Terraform, Helm, and Argo CD; there is no `pip`/`npm` package, standalone end-user Docker image, or `docker compose` stack.
 
-The supported customer installation target is **Azure**, and the documented public path is the [launch test](docs/install/launch-test.md) using the public distribution registry `ghcr.io/brightwire-ai/axle` with anonymous pull (no vendor credentials). Generic agent packs are not yet public; see [Installing Axle](docs/install/README.md) for current prerequisites and placeholders.
+The supported customer installation target is **Azure**, and the documented public path is the [launch test](docs/install/launch-test.md) using the public distribution registry `ghcr.io/brightwire-ai/axle` with anonymous pull (no vendor credentials).
+
+**Current status:** The public install path cannot yet be completed end to end until generic agent packs are published from this repository (`packsRepo` remains on `example-vendor/...` placeholders, and a missing generic pack fails the launch test). See [Installing Axle](docs/install/README.md) and the [launch test](docs/install/launch-test.md) for prerequisites and pass criteria.
+
+The commands below are the first steps of a multi-step installation runbook, not a one-command install. Before running them, install the workstation tools listed in step 2 of the [launch test](docs/install/launch-test.md) (`git`, `az`, `terraform`, `kubectl`, `kubelogin`, `helm`, `python3`, `gh`, `oras`, `cosign`, `jq`, `openssl`) and complete the prerequisite admin steps in the [Azure hub install runbook](docs/runbooks/azure-hub-install.md).
 
 ```bash
 # 1. Verify Azure subscription prerequisites and region readiness
 python3 tools/azure/preflight.py --region <region> --profile small
 
-# 2. Dry-run the public release import against your ACR (anonymous pull, verifies signatures)
-tools/release/import-release.sh --public --dry-run main <acr>
+# 2. Apply Terraform from terraform/azure/envs/_template
+#    (follow section 3 of docs/runbooks/azure-hub-install.md for init, variables, and apply order)
+terraform -chdir=terraform/azure/envs/_template apply
+
+# 3. Read <acr> from Terraform output and dry-run the public release import
+#    (anonymous pull from ghcr.io/brightwire-ai/axle, verifies signatures)
+ACR="$(terraform -chdir=terraform/azure/envs/_template output -raw acr_login_server)"
+tools/release/import-release.sh --public --dry-run main "$ACR"
 ```
 
-From there, follow the [launch test](docs/install/launch-test.md) and the [Azure hub install runbook](docs/runbooks/azure-hub-install.md) to provision infrastructure with Terraform (`terraform/azure/envs/_template`), render your fleet repository from `fleet-template/`, and run the install and conformance workflows.
+From there, follow the remaining steps in the [launch test](docs/install/launch-test.md) and the [Azure hub install runbook](docs/runbooks/azure-hub-install.md) to write release pins, render your fleet repository from `fleet-template/`, and run the install and conformance workflows.
 
 ## How it works
 
@@ -170,6 +179,8 @@ flowchart LR
   argo --> api
   argo --> side
 ```
+
+*Hub admin actions flow through Axle MCP and the Control API to the spoke sidecar and OpenClaw gateway; fleet git desired state is applied by Argo CD.*
 
 - **Hub (`platform`, `hub`, `runners`):** Hosts the Control API, LiteLLM proxy, Keycloak, governed MCP gateway and servers, hub agent team, and short-lived coding runners.
 - **Spoke (`spoke-<slug>`):** Hosts one tenant's OpenClaw gateway + runtime sidecar, state disk, optional Pulse console, and opt-in modules.
@@ -197,11 +208,13 @@ flowchart LR
 | Layer | Location | What it provides |
 |---|---|---|
 | Cloud foundation (Azure) | [`terraform/azure/`](terraform/azure/README.md) ([template](terraform/azure/envs/_template/README.md)) | AKS, Key Vault, ACR, PostgreSQL, storage, networking, workload identities, and Entra setup ([Azure foundation](docs/runbooks/azure-foundation.md)) |
-| Platform & admission chart | [`charts/axle-platform`](charts/axle-platform/README.md) | Cluster-wide admission policies (digest-only images, no automounted tokens) and External Secrets wiring |
+| Platform & admission chart | [`charts/axle-platform`](charts/axle-platform/README.md) | Cluster-wide admission policies (digest-only images, no automounted tokens, ExternalSecret key-prefix policy), platform network baseline, shared edge Gateway, and namespaces |
 | Hub chart | [`charts/axle-hub`](charts/axle-hub/README.md) | Control API, governed MCP gateway, per-server MCP deployments, coding runners, Keycloak realm bootstrap |
 | Spoke chart | [`charts/axle-spoke`](charts/axle-spoke/README.md) | Per-tenant OpenClaw gateway, runtime sidecar, state disk, network policies, and optional Pulse console |
 | Argo CD bootstrap chart | [`charts/axle-argocd-bootstrap`](charts/axle-argocd-bootstrap/README.md) | App-of-apps reconciling `hub`, `spokes`, and enabled spoke modules from the fleet repository |
 | Fleet repository template | [`fleet-template/`](fleet-template/README.md) | Config-only desired state (`bootstrap/`, `hub/`, `spokes/<slug>/`, `versions.yaml`, `policies/`) with `install` and `adopt-release` workflows |
+
+In addition to the four Axle charts above, Keycloak, LiteLLM, External Secrets Operator, and Argo CD are installed from upstream Helm charts pinned in the fleet repository's `versions.yaml` and `bootstrap/`.
 
 ## Release verification & supply chain
 
@@ -238,16 +251,13 @@ Read more: [Release and deploy](docs/architecture/release-and-deploy.md)
 | `schemas/`, `ci/`, `tests/` | Contracts and automated validation |
 | `docs/` | Glossary, architecture pages, PRDs, plans, ADRs, operations guides, runbooks, and status notes |
 
-</details>
+### Additional documentation
 
-### Key documentation links
-
-- Documentation index: [`docs/README.md`](docs/README.md)
-- Operator glossary: [`docs/glossary.md`](docs/glossary.md)
 - Product requirements & plans: [`docs/prd/axle-platform-prd.md`](docs/prd/axle-platform-prd.md) · [`docs/plan/axle-implementation-plan.md`](docs/plan/axle-implementation-plan.md)
 - Architecture decisions: [`docs/adr/`](docs/adr/)
-- Operations guide & runbooks: [`docs/operations/fleet-operations-guide.md`](docs/operations/fleet-operations-guide.md) · [`docs/runbooks/`](docs/runbooks/)
 - Status notes: [`docs/status/`](docs/status/)
+
+</details>
 
 ## Checks
 
