@@ -808,12 +808,31 @@ test('stage fails an invalid site.yaml and a redirect loop with path and reason 
   assert.strictEqual(err.errors.length, 5);
 });
 
+test('a fixture copied from the read-only image can be edited after makeWritable', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fixture-copy-'));
+  const src = path.join(root, 'src');
+  try {
+    fs.cpSync(path.join(FIXTURES, 'broken'), src, { recursive: true });
+    makeWritable(src);
+    fs.copyFileSync(
+      path.join(FIXTURES, 'bad-config/redirects.yaml'),
+      path.join(src, 'redirects.yaml'),
+    );
+    assert.ok(fs.existsSync(path.join(src, 'redirects.yaml')));
+  } finally {
+    makeWritable(root);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a failed config build keeps the served tree and records the reasons in the manifest', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cfgfail-'));
   const out = path.join(root, 'out');
   const src = path.join(root, 'src');
   try {
     fs.cpSync(path.join(FIXTURES, 'broken'), src, { recursive: true });
+    // The image ships /app read-only. Node 24.24 keeps that directory mode on the copy.
+    makeWritable(src);
     await main(localEnv(src, out, '2030-01-01T00:00:00Z'));
     const good = readManifest(out);
     assert.deepStrictEqual(good.checks.config, { errors: [] });

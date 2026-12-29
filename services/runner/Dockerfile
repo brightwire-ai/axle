@@ -4,7 +4,7 @@
 # in process memory.
 #
 # Build context: services/runner (paths below are relative to it).
-# F5: the base is the digest below, the node 24 bookworm-slim index as of 2026-12-02.
+# F5: the base is the digest below, the node 24 bookworm-slim index as of 2026-12-29.
 # A tag does not admit the image. Keep build.yaml and cloudbuild.yaml on this digest.
 ARG NODE_IMAGE=node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
