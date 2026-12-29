@@ -407,8 +407,11 @@ export class FakeGitHubApp {
     this.slug = slug;
     this.prAuthor = prAuthor;
     this.reviews = [];
+    this.priorReviews = [];
+    this.dismissals = [];
     this.failReviewWith = null;
     this.failReviewOnce = null;
+    this.failDismissWith = null;
     this.identityCalls = 0;
     this.prCommits = [];
   }
@@ -520,13 +523,43 @@ export class FakeGitHubApp {
     }
     const id = 9000 + this.reviews.length;
     const recorded = commitId || null;
-    this.reviews.push({ repo, number, event, body, id, commitId: recorded });
+    const submittedAt = this.nextSubmittedAt || '2026-06-01T00:00:00Z';
+    this.reviews.push({ repo, number, event, body, id, commitId: recorded, submittedAt });
     return {
       id,
       state: event,
       url: `https://github.com/${repo}/pull/${number}#pullrequestreview-${id}`,
       commitId: recorded,
+      submittedAt,
     };
+  }
+  async listPullRequestReviewsAll() {
+    if (this.listReviewsIncomplete) {
+      return { items: [], complete: false, pages: 1, reason: 'page_cap_reached' };
+    }
+    const posted = this.reviews.map((r) => ({
+      id: r.id,
+      author: `${this.slug}[bot]`,
+      state:
+        r.event === 'APPROVE'
+          ? 'APPROVED'
+          : r.event === 'REQUEST_CHANGES'
+            ? 'CHANGES_REQUESTED'
+            : 'COMMENTED',
+      body: r.body,
+      submittedAt: r.submittedAt || '2026-06-01T00:00:00Z',
+      commitId: r.commitId,
+      url: `https://github.com/${r.repo}/pull/${r.number}#pullrequestreview-${r.id}`,
+    }));
+    return { items: [...this.priorReviews, ...posted], complete: true, pages: 1 };
+  }
+  async dismissPullRequestReview(repo, number, reviewId, { message } = {}) {
+    if (this.failDismissWith) throw this.failDismissWith;
+    if (Array.isArray(this.failDismissIds) && this.failDismissIds.includes(reviewId)) {
+      throw new Error(`github dismiss refused for ${reviewId}`);
+    }
+    this.dismissals.push({ repo, number, id: reviewId, message });
+    return { id: reviewId, state: 'DISMISSED', url: null };
   }
   async createCommitStatus(repo, sha, input) {
     this.statuses = this.statuses || [];

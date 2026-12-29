@@ -1514,7 +1514,29 @@ export class GitHubClient {
     const payload = { event, body };
     if (commitId) payload.commit_id = commitId;
     const j = await this.api('POST', `/repos/${repo}/pulls/${number}/reviews`, payload);
-    return { id: j.id, state: j.state, url: j.html_url, commitId: j.commit_id || null };
+    return {
+      id: j.id,
+      state: j.state,
+      url: j.html_url,
+      commitId: j.commit_id || null,
+      submittedAt: j.submitted_at || null,
+    };
+  }
+
+  /**
+   * Dismiss a submitted pull-request review (PUT .../reviews/{id}/dismissals).
+   * GitHub requires a non-empty message. Returns { id, state, url }.
+   */
+  async dismissPullRequestReview(repo, number, reviewId, { message } = {}) {
+    const text = String(message || '').trim();
+    if (!text) throw new Error('dismissal message is required');
+    const id = Number(reviewId);
+    if (!Number.isInteger(id) || id <= 0) throw new Error('invalid review id');
+    const j = await this.api('PUT', `/repos/${repo}/pulls/${number}/reviews/${id}/dismissals`, {
+      message: text,
+      event: 'DISMISS',
+    });
+    return { id: j.id ?? id, state: j.state || 'DISMISSED', url: j.html_url || null };
   }
 
   /** { state: open|closed, merged: bool, mergedAt, mergeCommit, author } (author = `user.login`, e.g. `<app-slug>[bot]`). */

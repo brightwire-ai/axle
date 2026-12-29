@@ -1869,6 +1869,10 @@ spec:
             # every non-tenant pull request requires independent verification, not only runner PRs.
             - name: REVIEW_ALL_PR_SOURCES
               value: {{ ternary "true" "false" (eq ($rv.reviewAllSources | default false) true) | quote }}
+            # Default true. Helm `default` treats boolean false as empty, so do not use it here.
+            # Absent stays on; an explicit false turns the feature off.
+            - name: REVIEWS_SELF_DISMISS_SUPERSEDED
+              value: {{ ternary "true" "false" (ne $rv.selfDismissSuperseded false) | quote }}
             {{- $tenantRoutine := $rv.tenantRoutinePaths | default (list "wiki/**" "datasets/**" "dashboards/**" "content/**") }}
             # Tenant routine paths (plan C61): a tenant review is routine (approve counts) only inside these.
             - name: REVIEW_TENANT_ROUTINE_PATHS

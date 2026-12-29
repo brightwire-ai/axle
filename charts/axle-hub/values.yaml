@@ -895,6 +895,11 @@ controlApi:
     # verification before merge, not only runner-authored pull requests. Tenant
     # reviews remain unchanged. Rollback is this value false.
     reviewAllSources: false
+    # After a real approve, or a comment whose model answer set no_blockers true,
+    # dismiss this reviewer App's own earlier CHANGES_REQUESTED reviews when the
+    # pull request head is still the reviewed sha. Default on. Set false to leave
+    # earlier change requests in force (REVIEWS_SELF_DISMISS_SUPERSEDED).
+    selfDismissSuperseded: true
     # Tenant reviews (docs/runbooks/spoke-wiki.md; spoke project workflow, plan C61): a tenant runner's review is
     # decided by the tenant's own reviewer persona through the tenant-scoped routes (the hub reviewer never reads
     # tenant content). A review is routine when every changed file is under `tenantRoutinePaths`
