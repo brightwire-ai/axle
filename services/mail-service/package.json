@@ -10,7 +10,7 @@
     "migrate": "node src/migrate.mjs"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.5.17"
+    "@electric-sql/pglite": "0.6.4"
   },
   "dependencies": {
     "pg": "8.23.1"
