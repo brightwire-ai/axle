@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
-    "express": "4.22.2",
+    "express": "4.22.3",
     "zod": "3.25.76"
   },
   "devDependencies": {
