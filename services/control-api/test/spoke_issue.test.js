@@ -433,6 +433,7 @@ test('routes: POST /api/repos/:repo/issues is a hub write; spoke filing is the t
       { title: 'Runner briefs stall on retry', body: 'What happened.' },
       {
         'x-axle-persona': 'main',
+        'x-axle-agent': 'main',
         'x-axle-session': 'agent:reviewer:chat:other-1',
       },
     );
@@ -444,6 +445,18 @@ test('routes: POST /api/repos/:repo/issues is a hub write; spoke filing is the t
       { title: 'Runner briefs stall on retry', body: 'What happened.' },
       {
         'x-axle-persona': 'main',
+        'x-axle-session': 'agent:main:chat:filing-1',
+      },
+    );
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /session/i);
+    res = await post(
+      '/api/tenants/acme/hub-issue',
+      tenantToken,
+      { title: 'Runner briefs stall on retry', body: 'What happened.' },
+      {
+        'x-axle-persona': 'main',
+        'x-axle-agent': 'main',
         'x-axle-session': 'agent:main:chat:filing-1',
       },
     );

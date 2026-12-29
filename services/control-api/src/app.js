@@ -2919,11 +2919,17 @@ export function buildRouter(svc) {
       if (admitted && claimed && admitted !== claimed) {
         throw new HttpError(403, 'x-axle-persona must match the gateway filing persona');
       }
-      const filingPersona = admitted || claimed;
-      const session = filingSessionForPersona(req?.headers?.['x-axle-session'], filingPersona);
+      // The watch binds only to the gateway stamp. X-Axle-Persona is caller-supplied
+      // and is left unset when two sessions call at once, so a missing stamp records
+      // no persona and no session and the later wake goes to triage.
+      const sessionHeader = String(req?.headers?.['x-axle-session'] || '').trim();
+      if (sessionHeader && !admitted) {
+        throw new HttpError(400, 'x-axle-session requires the gateway filing persona');
+      }
+      const session = admitted ? filingSessionForPersona(sessionHeader, admitted) : '';
       const out = await spokeIssueReady().file({
         slug: params.slug,
-        persona: filingPersona || null,
+        persona: admitted || claimed || null,
         title: body?.title,
         body: body?.body,
         repo: body?.repo || query.get('repo'),
@@ -2934,7 +2940,7 @@ export function buildRouter(svc) {
         await issueWatcher.safeRecordFiled({
           repo: out.repo,
           number: out.number,
-          principal: { ...principal, persona: filingPersona },
+          principal: { ...principal, persona: admitted },
           requestId: out.requestId || '',
           gatewaySlug: params.slug,
           session,
