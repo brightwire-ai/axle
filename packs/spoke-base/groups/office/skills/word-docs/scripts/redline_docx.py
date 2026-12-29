@@ -316,10 +316,60 @@ def validate_spec(spec):
 
 
 STORY_PART_RE = re.compile(
-    r"^word/(document|header\d+|footer\d+|footnotes|endnotes|comments)\.xml$"
+    r"^word/(?:document|header[^/]*|footer[^/]*|footnotes|endnotes|comments|"
+    r"glossary/[^/]+)\.xml$",
+    re.IGNORECASE,
 )
-REVISION_TAGS = ("ins", "del", "moveFrom", "moveTo")
+REVISION_TAGS = (
+    "ins",
+    "del",
+    "moveFrom",
+    "moveTo",
+    "moveFromRangeStart",
+    "moveFromRangeEnd",
+    "moveToRangeStart",
+    "moveToRangeEnd",
+    "rPrChange",
+    "pPrChange",
+    "sectPrChange",
+    "tblPrChange",
+    "tblPrExChange",
+    "tblGridChange",
+    "trPrChange",
+    "tcPrChange",
+    "numberingChange",
+    "cellIns",
+    "cellDel",
+    "cellMerge",
+    "customXmlInsRangeStart",
+    "customXmlInsRangeEnd",
+    "customXmlDelRangeStart",
+    "customXmlDelRangeEnd",
+    "customXmlMoveFromRangeStart",
+    "customXmlMoveFromRangeEnd",
+    "customXmlMoveToRangeStart",
+    "customXmlMoveToRangeEnd",
+)
+REVISION_TAG_SET = set(REVISION_TAGS)
 OFF_VALUES = {"0", "false", "off"}
+
+
+def _w_local(tag):
+    if not isinstance(tag, str) or not tag.startswith("{"):
+        return ""
+    ns, _, local = tag[1:].partition("}")
+    return local if ns == W else ""
+
+
+def is_revision_element(tag):
+    local = _w_local(tag)
+    if not local:
+        return False
+    if local in REVISION_TAG_SET:
+        return True
+    if local.endswith("Change"):
+        return True
+    return local.startswith("customXml") and "Range" in local
 
 
 def _xml_root(data):
@@ -344,15 +394,20 @@ def document_protection_enforced(files):
 
 
 def revision_history(files):
-    counts = {name: 0 for name in REVISION_TAGS}
+    counts = {}
     for part, data in files.items():
         if not STORY_PART_RE.match(part):
             continue
         root = _xml_root(data)
         if root is None:
-            continue
-        for name in REVISION_TAGS:
-            counts[name] += sum(1 for _el in root.iter(q(name)))
+            raise RedlineError(
+                "a story part could not be parsed; the source was not edited"
+            )
+        for el in root.iter():
+            if not is_revision_element(el.tag):
+                continue
+            name = _w_local(el.tag)
+            counts[name] = counts.get(name, 0) + 1
     return counts
 
 
@@ -368,12 +423,21 @@ def admit_clean_source(files):
             "del": "deletion",
             "moveFrom": "move-from",
             "moveTo": "move-to",
+            "rPrChange": "run-property change",
+            "pPrChange": "paragraph-property change",
+            "sectPrChange": "section-property change",
+            "tblPrChange": "table-property change",
+            "trPrChange": "row-property change",
+            "tcPrChange": "cell-property change",
+            "tblGridChange": "table-grid change",
+            "numberingChange": "numbering change",
+            "cellIns": "cell insertion",
+            "cellDel": "cell deletion",
+            "cellMerge": "cell merge",
         }
-        for name in REVISION_TAGS:
+        for name in sorted(counts):
             n = counts[name]
-            if not n:
-                continue
-            label = labels[name]
+            label = labels.get(name, "revision")
             parts.append(f"{n} {label}{'' if n == 1 else 's'}")
         detail = ", ".join(parts)
         raise RedlineError(
@@ -1109,10 +1173,10 @@ def store_package(files, infos):
 
 def _redline(data, author, date, edits):
     files, infos = load_package(data)
-    admit_clean_source(files)
     xml = files["word/document.xml"]
     if len(xml) > MAX_XML:
         raise RedlineError("document body exceeds 8 MiB")
+    admit_clean_source(files)
     if xml.startswith(b"\xef\xbb\xbf"):
         xml = xml[3:]
     declared = {}

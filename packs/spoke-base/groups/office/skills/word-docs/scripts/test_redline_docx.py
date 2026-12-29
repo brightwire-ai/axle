@@ -23,7 +23,7 @@ def q(local):
     return f"{{{W}}}{local}"
 
 
-def package(document_xml, settings_xml=None, header_xml=None):
+def package(document_xml, settings_xml=None, header_xml=None, extra_parts=None):
     settings_xml = settings_xml or (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         f'<w:settings xmlns:w="{W}"><w:zoom w:percent="100"/></w:settings>'
@@ -69,6 +69,8 @@ def package(document_xml, settings_xml=None, header_xml=None):
         zout.writestr("word/styles.xml", "<styles>untouched</styles>")
         if header_xml:
             zout.writestr("word/header1.xml", header_xml)
+        for name, data in (extra_parts or {}).items():
+            zout.writestr(name, data)
     return buf.getvalue()
 
 
@@ -308,6 +310,115 @@ class RedlineAccuracyTest(unittest.TestCase):
             )
         self.assertIn("revision", str(refused.exception).lower())
         self.assertIn("1", str(refused.exception))
+
+    def test_formatting_and_table_revisions_are_refused(self):
+        samples = {
+            "rPrChange": (
+                para(
+                    "<w:r><w:rPr><w:b/>"
+                    '<w:rPrChange w:id="1" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+                    "<w:rPr/></w:rPrChange></w:rPr><w:t>thirty days</w:t></w:r>"
+                )
+            ),
+            "pPrChange": (
+                '<w:p><w:pPr><w:jc w:val="center"/>'
+                '<w:pPrChange w:id="2" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+                "<w:pPr/></w:pPrChange></w:pPr>" + run("thirty days") + "</w:p>"
+            ),
+            "sectPrChange": (
+                para(run("thirty days")) + "<w:sectPr>"
+                '<w:sectPrChange w:id="3" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+                "<w:sectPr/></w:sectPrChange></w:sectPr>"
+            ),
+            "cellIns": (
+                "<w:tbl><w:tr><w:trPr>"
+                '<w:cellIns w:id="4" w:author="Prior" w:date="2020-01-01T00:00:00Z"/>'
+                "</w:trPr><w:tc>" + para(run("thirty days")) + "</w:tc></w:tr></w:tbl>"
+            ),
+            "tblPrChange": (
+                "<w:tbl><w:tblPr>"
+                '<w:tblPrChange w:id="5" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+                "<w:tblPr/></w:tblPrChange></w:tblPr><w:tr><w:tc>"
+                + para(run("thirty days"))
+                + "</w:tc></w:tr></w:tbl>"
+            ),
+            "moveFromRangeStart": (
+                para(
+                    '<w:moveFromRangeStart w:id="6" w:name="m1" w:author="Prior" '
+                    'w:date="2020-01-01T00:00:00Z"/>' + run("thirty days")
+                )
+            ),
+        }
+        for name, inner in samples.items():
+            with self.subTest(name=name):
+                with self.assertRaises(redline.RedlineError) as refused:
+                    apply(
+                        package(document(inner)),
+                        [
+                            {
+                                "op": "replace",
+                                "find": "thirty days",
+                                "text": "fifteen days",
+                            }
+                        ],
+                    )
+                self.assertIn("revision", str(refused.exception).lower())
+
+    def test_glossary_and_other_story_revisions_are_refused(self):
+        body = document(para(run("Body only.")))
+        glossary = (
+            f'<w:glossaryDocument xmlns:w="{W}"><w:docParts><w:docPart>'
+            "<w:docPartBody><w:p>"
+            '<w:ins w:id="8" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:t>Boilerplate</w:t></w:r></w:ins>"
+            "</w:p></w:docPartBody></w:docPart></w:docParts></w:glossaryDocument>"
+        )
+        footer = (
+            f'<w:ftr xmlns:w="{W}"><w:p>'
+            '<w:rPrChange w:id="9" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:rPr/></w:rPrChange>"
+            "<w:r><w:t>Footer</w:t></w:r></w:p></w:ftr>"
+        )
+        comments = (
+            f'<w:comments xmlns:w="{W}"><w:comment w:id="0" w:author="Prior">'
+            "<w:p>"
+            '<w:del w:id="10" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:delText>note</w:delText></w:r></w:del>"
+            "</w:p></w:comment></w:comments>"
+        )
+        cases = {
+            "word/glossary/document.xml": glossary,
+            "word/footer1.xml": footer,
+            "word/comments.xml": comments,
+            "word/footnotes.xml": (
+                f'<w:footnotes xmlns:w="{W}"><w:footnote w:id="1"><w:p>'
+                '<w:pPrChange w:id="11" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+                "<w:pPr/></w:pPrChange>"
+                + run("fn")
+                + "</w:p></w:footnote></w:footnotes>"
+            ),
+            "word/endnotes.xml": (
+                f'<w:endnotes xmlns:w="{W}"><w:endnote w:id="1"><w:p>'
+                '<w:cellDel w:id="12" w:author="Prior" w:date="2020-01-01T00:00:00Z"/>'
+                + run("en")
+                + "</w:p></w:endnote></w:endnotes>"
+            ),
+        }
+        for part, xml in cases.items():
+            with self.subTest(part=part):
+                original = package(body, extra_parts={part: xml})
+                with self.assertRaises(redline.RedlineError) as refused:
+                    apply(
+                        original,
+                        [
+                            {
+                                "op": "replace",
+                                "find": "Body only",
+                                "text": "Body revised",
+                            }
+                        ],
+                    )
+                self.assertIn("revision", str(refused.exception).lower())
 
     def test_replace_noop_is_refused(self):
         original = package(document(para(run("Payment is due within thirty days."))))

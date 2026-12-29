@@ -368,7 +368,9 @@ name: spoke-base
 #   website-module 1.7.3.
 # 0.4.119 (2026-12-29): office-documents skill 1.3.1. Clean-source redline refuses
 #   protected documents, unresolved revision markup, and no-op replacements.
-version: 0.4.119
+# 0.4.120 (2026-12-29): office-documents skill 1.3.2. Clean-source redline also
+#   refuses formatting, table, and glossary revision markup.
+version: 0.4.120
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -985,9 +987,9 @@ files:
   - path: groups/office/skills/word-docs/references/style-config.json
     sha256: 9526d91e95ab4a9b37f46444035adc541e16b52c99da1fc01723454ccae48111
   - path: groups/office/skills/word-docs/scripts/redline_docx.py
-    sha256: db0c838bce5fd535347f2f223e5b4bb1ae3f9b1b968b932ce93120fbfde63bd8
+    sha256: 48b6de4acd8ea354151d6c7aec4cdc65e3d6daf3688209d9b7b3ce8b5b6bd84e
   - path: groups/office/skills/word-docs/scripts/test_redline_docx.py
-    sha256: 276b3e4afcb509514bf34ac3d384507865da6ac13ac5fcbcba2ebd31eda480b2
+    sha256: 4512bd8b58bc4121a261cdb9f252b1af2cbca194e06d9b83c208001d5b97dfc3
   - path: groups/office/skills/word-docs/scripts/test_write_docx.py
     sha256: bb796ba14425018ab10bba50a56e84378af5fc7ecf70e18ce6ef20d3c015d1b5
   - path: groups/office/skills/word-docs/scripts/write_docx.py
@@ -1107,7 +1109,7 @@ files:
   - path: skills/msteams-comms/references/format.md
     sha256: a7aa87c1d1b2e97990b599381e5973fc3ae8c71c1113a5acae5be85210556a84
   - path: skills/office-documents/SKILL.md
-    sha256: 453151b2e70d6acf0e9444d16531a5f3334d4da6dfe9f3fa81d7a90b96a7f9fb
+    sha256: 9e45a206cf61aec5679d9bb1f7f39e837c166a1ea49f7f0f0efd8f37184c9d1f
   - path: skills/prd-draft/SKILL.md
     sha256: bebe16b84bd171b05699df52a63174faaba82ea9fddba19036ac46137bdb365e
   - path: skills/project-close/SKILL.md
