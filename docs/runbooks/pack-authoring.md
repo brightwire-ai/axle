@@ -31,6 +31,7 @@ packs/spoke-base/                the base every spoke runs
 packs/hub/                       hub agent team; extends spoke-base
 packs/hub-customer/              customer hub pack
 packs/departments/<name>/        department teams; extend spoke-base
+                                 (packs/departments/_template to start one)
 packs/schemas/pack.schema.json   the manifest contract (format v1)
 packs/tools/                     build-pack.sh, validate-pack.py, lint-skill.sh, eval-skill.sh,
                                  compose-pack.sh, Dockerfile.pack, sign-pack.sh, verify-sig.js
@@ -148,17 +149,19 @@ what they take (`skills`, `groups`, `plugins`, `personas`, `overlayDefaults`: `a
 list). `packs/tools/compose-pack.sh` materializes the union into a flat pack (child wins on name
 clashes; `requiredMcpServers` and channels are unions) before signing, so `verify-pack` never
 sees `extends`. One level only for `extends`. A tenant that needs several departments on one
-spoke ships a **tenant pack** (`tenants/<slug>/`): `extends: spoke-base` plus
-`composes: [marketing, sales, ...]`; `compose-pack.sh` merges the listed packs' own skills,
+spoke ships a **tenant pack**. This public repository does not contain tenant packs: the
+pack guard rejects a `packs/tenants/` tree. An installation keeps each tenant pack in its
+own pack checkout as `tenants/<slug>/`, with `extends: spoke-base` plus
+`composes: [marketing, sales, ...]`; `packs/tools/compose-pack.sh` merges the listed packs' own skills,
 plugins, personas and overlay defaults after the base (later wins), then the tenant's own entries;
 a tenant persona with a department persona's id is merged key by key (templates per key), so the
 tenant supplies SOUL/IDENTITY/AGENTS while the department's tool policy stays. Tenant packs are
 tenant-owned and may name the tenant's own Axle hostnames (CI layering job, tenant variant); legacy
 hostnames, realm names, project ids and secret paths stay forbidden. Release with
-`_PACK=tenants/<slug>,_IMAGE=packs/tenants/<slug>`.
+`_PACK=tenants/<slug>,_IMAGE=packs/tenants/<slug>` from that installation checkout.
 
 **Compose, never copy.** A tenant that needs a department adds it to `composes`; it never copies the department's
-skills, fixtures or persona files into `tenants/<slug>/` (GT18: three runner passes did, and eval-skill failed).
+skills, fixtures or persona files into that tenant pack (GT18: three runner passes did, and eval-skill failed).
 `composes` brings every department persona's files; only the seats listed in the tenant's
 `defaults/agents.local.json5` run, so a subset activation lists just those seats (a per-persona filter for composed
 packs is not built). Tenant packs extend spoke-base unpinned: the next tenant build picks up the current spoke-base.
@@ -202,8 +205,8 @@ is in a release, the step is pack release needed.
 
 The canary is the roster's canary spoke: the spoke ADR-017 names. Tenant A is the feature testbed, not the
 roster canary (ADR-017). The roster canary composes a tenant pack,
-so a spoke-base change soaks as a recomposed build of the roster canary's tenant pack (agent-packs, the
-roster canary's `tenants/` directory, Cloud Build, signed), pinned in `spokes/<roster-canary>/values.yaml`;
+so a spoke-base change soaks as a recomposed build of the roster canary's tenant pack (the
+installation pack checkout, Cloud Build, signed), pinned in `spokes/<roster-canary>/values.yaml`;
 `spokes/canary/` is historical wording for that directory.
 
 1. Fleet PR: `spokes/<roster-canary>/values.yaml` `pack.version` and `pack.image` (the `PACK_DIGEST`, an
