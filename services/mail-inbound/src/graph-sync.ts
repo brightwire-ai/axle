@@ -12,7 +12,7 @@ export interface GraphSyncOptions {
 }
 const root = 'https://graph.microsoft.com/v1.0/';
 const subscriptionRow = z.object({
-  id: z.uuid(),
+  id: z.guid(),
   expirationDateTime: z.iso.datetime({ offset: true }),
   notificationUrl: z.string(),
   resource: z.string(),

@@ -22,13 +22,13 @@ const endpoint = z.url().refine((value) => {
 const configSchema = z
   .object({
     slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
-    tenantId: z.uuid(),
-    mailboxId: z.uuid(),
+    tenantId: z.guid(),
+    mailboxId: z.guid(),
     mailbox: z.email(),
     orgDomains: z.array(z.string().min(1)).min(1),
     database: file,
-    mailClientId: z.uuid(),
-    directoryClientId: z.uuid(),
+    mailClientId: z.guid(),
+    directoryClientId: z.guid(),
     mailFederatedFile: file,
     directoryFederatedFile: file,
     recordsOrigin: endpoint,

@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createGraphApp } from '../graph-inbound.js';
+import { createGraphApp, graphBinding } from '../graph-inbound.js';
 import { type GraphInboxEvent, GraphInboxQueue, inboxEventId } from '../graph-queue.js';
 
 const binding = {
@@ -170,4 +170,17 @@ test('expired lease recovery uses the same downstream id; stale failure cannot r
   } finally {
     queue.close();
   }
+});
+
+test('graph bindings accept a Microsoft GUID that is not an RFC 4122 UUID', () => {
+  const guid = '11111111-1111-1111-1111-111111111111';
+  assert.equal(
+    graphBinding.safeParse({
+      tenantId: guid,
+      mailboxId: guid,
+      subscriptionId: guid,
+      clientState: 'synthetic-fixture-state'.repeat(2),
+    }).success,
+    true,
+  );
 });
