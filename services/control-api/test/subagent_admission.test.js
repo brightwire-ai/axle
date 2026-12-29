@@ -436,6 +436,73 @@ test('a tenant dispatch with no trusted session stamp fails closed on all three 
   assert.equal(r.kube.jobs.length, 0);
 });
 
+function childKeys() {
+  const mints = [];
+  return {
+    mints,
+    enabled: true,
+    async mint(body) {
+      mints.push(body);
+      return {
+        alias: `runner-${String(body.runnerId).slice(0, 8)}`,
+        key: 'sk-child',
+        budgetUsd: body.budgetUsd,
+        expiresAt: '2099-01-01T00:00:00Z',
+      };
+    },
+    async spend() {
+      return 0;
+    },
+    async revoke() {
+      return { revoked: true };
+    },
+  };
+}
+
+test('a stamped child turn cannot exceed the parent remaining budget', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 8 }),
+    17: description({ runner: 'coding', budget: 8 }),
+    18: description({ runner: 'coding', budget: 2 }),
+  };
+  const keys = childKeys();
+  const r = rig({ texts, childScope: true, llmKeys: keys, config: { maxBudgetUsd: 25 } });
+  r.pool.tables.runners.push({
+    id: 'parent-runner',
+    slug: 'hub',
+    requester: 'hub-agent:main',
+    status: 'running',
+    card_id: '10',
+    budget_usd: 8,
+    result: { spendUsd: 0 },
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+  const admitted = await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  assert.equal(admitted.parent.runnerId, 'parent-runner');
+  assert.equal(admitted.parent.remainingUsd, 8);
+
+  const parent = r.pool.tables.runners.find((row) => row.id === 'parent-runner');
+  parent.result = { spendUsd: 6 };
+
+  const stamped = { kind: 'tenant', slug: 'hub', persona: '', admittedAgent: 'engineering' };
+  await assert.rejects(
+    r.runners.dispatchCard({ cardId: '17' }, stamped, { admittedPersona: 'engineering' }),
+    (e) => e.status === 403 && /remaining 2/.test(e.message),
+  );
+  assert.equal(
+    r.pool.tables.runners.filter((row) => row.id !== 'parent-runner').length,
+    0,
+    'no coding row above the live parent remainder',
+  );
+
+  const coding = await r.runners.dispatchCard({ cardId: '18' }, stamped, {
+    admittedPersona: 'engineering',
+  });
+  assert.equal(coding.task.kind, 'llm');
+  assert.equal(coding.budgetUsd, 2);
+});
+
 test('a child coding job cannot exceed the child or parent budget cap', async () => {
   const texts = {
     15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),

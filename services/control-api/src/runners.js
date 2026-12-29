@@ -3022,7 +3022,7 @@ export class Runners {
       }
       const child =
         this.cfg.childScope === true
-          ? await this.childBudget({ spec: runSpec, principal, slug })
+          ? await this.childBudget({ spec: runSpec, principal, slug, admittedPersona })
           : null;
       return this.startSubagent({ spec: runSpec, ref, slug, principal, previous, child });
     }
@@ -3285,6 +3285,7 @@ export class Runners {
       acceptedAt,
       expectedOwner: retryExpectedOwner,
       notificationOrigin,
+      admittedPersona,
     });
     if (this.runnerNotifications && created?.id && ref.cardId) {
       await this.runnerNotifications
@@ -3856,9 +3857,13 @@ export class Runners {
     const caps = [];
     const childBudget = Number(child.params?.budgetUsd);
     if (Number.isFinite(childBudget)) caps.push(childBudget);
-    const parentRemaining = Number(child.params?.parent?.remainingUsd);
-    if (Number.isFinite(parentRemaining)) caps.push(parentRemaining);
-    const parent = await this.callerParent({ principal, slug });
+    const parent = await this.parentRunnerForChild(child, slug);
+    if (child.params?.parent?.runnerId && !parent) {
+      throw new HttpError(
+        403,
+        'child parent runner is missing; refused before a job or a directive',
+      );
+    }
     if (parent) caps.push(remainingUsd(parent.budgetUsd, parentSpend(parent.result)));
     if (!caps.length) return;
     const cap = Math.min(...caps);
@@ -3884,8 +3889,8 @@ export class Runners {
    * seat can launch a governed coding job; recursive subagent dispatch is
    * refused separately.
    */
-  async childBudget({ spec, principal, slug }) {
-    const parent = await this.callerParent({ principal, slug });
+  async childBudget({ spec, principal, slug, admittedPersona = '' }) {
+    const parent = await this.callerParent({ principal, slug, admittedPersona });
     if (!parent) return { parent: null };
     const remaining = remainingUsd(parent.budgetUsd, parentSpend(parent.result));
     if (budgetExceeds(spec.budgetUsd, remaining)) {
@@ -3913,8 +3918,8 @@ export class Runners {
   }
 
   /** The card this caller is working: their newest queued or running runner. */
-  async callerParent({ principal, slug }) {
-    const requester = actorOf(principal);
+  async callerParent({ principal, slug, admittedPersona = '' }) {
+    const requester = this.trustedRequester(principal, slug, admittedPersona);
     const { rows } = await this.pool.query(
       `SELECT id, card_id AS "cardId", budget_usd AS "budgetUsd", result FROM runners WHERE requester = $1 AND slug = $2 AND status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1`,
       [requester, slug],
@@ -3922,6 +3927,24 @@ export class Runners {
     const row = rows[0];
     if (!row?.cardId) return null;
     return row;
+  }
+
+  /** Requester string from the token or gateway stamp, never from a caller persona header. */
+  trustedRequester(principal, slug, admittedPersona = '') {
+    if (principal?.kind !== 'tenant') return actorOf(principal);
+    const persona = this.childCallerPersona(principal, admittedPersona);
+    return persona ? `tenant:${principal.slug || slug}/${persona}` : actorOf(principal);
+  }
+
+  /** Live parent runner recorded on the child directive. */
+  async parentRunnerForChild(child, slug) {
+    const runnerId = String(child?.params?.parent?.runnerId || '');
+    if (!runnerId) return null;
+    const { rows } = await this.pool.query(
+      `SELECT id, card_id AS "cardId", budget_usd AS "budgetUsd", result, status FROM runners WHERE id = $1 AND slug = $2`,
+      [runnerId, slug],
+    );
+    return rows[0] || null;
   }
 
   async noteChildScopeRefusal({
@@ -4149,9 +4172,20 @@ export class Runners {
       acceptedAt = null,
       expectedOwner = '',
       notificationOrigin = null,
+      admittedPersona = '',
     } = {},
   ) {
     this.requireEnabled();
+    if (input.task?.kind === 'llm') {
+      const slugForChild =
+        slugOverride || (principal.kind === 'hub' ? this.cfg.hubSlug : principal.slug);
+      await this.enforceChildCodingBudget({
+        spec: { budgetUsd: input.budgetUsd },
+        principal,
+        slug: slugForChild,
+        admittedPersona,
+      });
+    }
     if (input.pull) {
       if (principal.kind !== 'hub-agent')
         throw new HttpError(403, 'repairing a pull request is a hub-agent action');
