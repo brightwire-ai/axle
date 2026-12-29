@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { principalScopes } from '../src/allowed-tools.js';
 import { allowedToolNames, callTool, toolCatalog } from '../src/edge.js';
 import { createTokenExchange } from '../src/exchange.js';
 
@@ -22,7 +23,7 @@ const AUDITOR = {
   branchPrefix: '',
   binding: 'hub',
   client: 'axle-auditor-grok',
-  scopes: ['agent-profile:read', 'repos:read', 'docs:read', 'diagnostics:read', 'tenants:read'],
+  scopes: ['agent-profile:read', 'repos:read', 'docs:read'],
 };
 
 const HUB_ADMIN = { kind: 'human', role: 'hub-admin', binding: 'hub', email: 'admin@example.com' };
@@ -70,12 +71,25 @@ test('createTokenExchange maps listed coding-agent and auditor service accounts 
   assert.equal(coder.principal.role, 'coding-agent');
   assert.equal(coder.principal.agentTool, 'claude-code');
   assert.equal(coder.principal.branchPrefix, 'agent/claude-code/');
+  assert.deepEqual(coder.principal.scopes, [
+    'agent-profile:read',
+    'agent-git:push',
+    'repos:read',
+    'docs:read',
+  ]);
 
   const auditor = await exchange('tok-auditor');
   assert.equal(auditor.principal.kind, 'auditor');
   assert.equal(auditor.principal.role, 'independent-auditor');
   assert.equal(auditor.principal.agentTool, 'grok-bot');
   assert.equal(auditor.principal.branchPrefix, '');
+  assert.deepEqual(auditor.principal.scopes, ['agent-profile:read', 'repos:read', 'docs:read']);
+  for (const denied of ['diagnostics:read', 'tenants:read', 'fleet:read']) {
+    assert.ok(
+      !auditor.principal.scopes.includes(denied),
+      `auditor must not receive scope ${denied}`,
+    );
+  }
 });
 
 test('agent_profile and agent_git_token stay withheld by default and enforce lane allowlists when enabled', () => {
@@ -108,13 +122,58 @@ test('agent_profile and agent_git_token stay withheld by default and enforce lan
   const coderWithPush = allowedToolNames(pushOnEnv, CODING_AGENT);
   assert.ok(coderWithPush.includes('agent_git_token'));
 
-  // Auditor never sees agent_git_token or repos_pull_open, even when push is on.
+  // Auditor gets zero hub/tenant/fleet/diagnostics/testbed/handoff tools, and never sees agent_git_token or repos_pull_open.
+  assert.deepEqual(principalScopes({ kind: 'auditor', binding: 'hub' }), [
+    'agent-profile:read',
+    'repos:read',
+    'docs:read',
+  ]);
   const auditorTools = allowedToolNames(pushOnEnv, AUDITOR);
-  assert.ok(auditorTools.includes('agent_profile'));
-  assert.ok(auditorTools.includes('repos_issue_comment'));
-  assert.ok(!auditorTools.includes('agent_git_token'));
-  assert.ok(!auditorTools.includes('repos_pull_open'));
-  assert.ok(!auditorTools.includes('repos_pull_merge'));
+  for (const kept of [
+    'agent_profile',
+    'docs_list',
+    'docs_read',
+    'repos_list',
+    'repos_pulls_overview',
+    'repos_issue_comment',
+  ]) {
+    assert.ok(auditorTools.includes(kept), `auditor should keep ${kept}`);
+  }
+  const deniedAuditorTools = [
+    'tenants_list',
+    'tenants_get',
+    'fleet_status',
+    'diagnostics_argocd',
+    'diagnostics_pods',
+    'diagnostics_events',
+    'diagnostics_logs',
+    'tenants_podLogs',
+    'partner_telemetry_tenants',
+    'testbed_lease_status',
+    'agent_git_token',
+    'repos_pull_open',
+    'repos_pull_merge',
+  ];
+  for (const denied of deniedAuditorTools) {
+    assert.ok(!auditorTools.includes(denied), `auditor must not get ${denied}`);
+  }
+
+  const testbedAuditorTools = allowedToolNames(
+    {
+      ...pushOnEnv,
+      HUB_DEPLOYMENT_TIER: 'testbed',
+      MCP_AXLE_OBSERVER_TESTBED_LEASE: 'true',
+      MCP_AXLE_OBSERVER_HANDOFF_ENABLED: 'true',
+    },
+    AUDITOR,
+  );
+  for (const denied of [
+    ...deniedAuditorTools,
+    'maintainer_handoff_list',
+    'maintainer_handoff_get',
+  ]) {
+    assert.ok(!testbedAuditorTools.includes(denied), `auditor on testbed must not get ${denied}`);
+  }
 
   // Hub admin sees agent_profile when enabled, never agent_git_token.
   assert.equal(
