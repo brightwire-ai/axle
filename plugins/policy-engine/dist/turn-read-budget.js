@@ -312,6 +312,27 @@ function createTurnReadBudget(config) {
   }
 
   /**
+   * Release repeat-detection keys (pageKey / discoveryKey) for a failed attempt
+   * without refunding consumed budget slots or clearing a turn hold.
+   * @param {string} turnId
+   * @param {{ pageKey?: string, discoveryKey?: string }} keys
+   * @returns {void}
+   */
+  function releaseRepeatKey(turnId, keys) {
+    if (!isNonBlankString(turnId) || !keys || typeof keys !== "object" || Array.isArray(keys)) {
+      return;
+    }
+    const state = turns.get(turnId);
+    if (!state) return;
+    if (isNonBlankString(keys.pageKey)) {
+      state.pageKeys.delete(keys.pageKey);
+    }
+    if (isNonBlankString(keys.discoveryKey)) {
+      state.discoveryKeys.delete(keys.discoveryKey);
+    }
+  }
+
+  /**
    * Drop all state for the turn, including its hold.
    * @param {string} turnId
    * @returns {void}
@@ -320,7 +341,7 @@ function createTurnReadBudget(config) {
     turns.delete(turnId);
   }
 
-  return { admit, snapshot, endTurn };
+  return { admit, snapshot, releaseRepeatKey, endTurn };
 }
 
 module.exports = { createTurnReadBudget, VERDICT, KIND, REASON };

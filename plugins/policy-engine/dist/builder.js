@@ -156,11 +156,17 @@ function buildPolicyList(tiers) {
 
   // Collapse types with numeric min-merge to a single policy so stacked
   // identical counters (tool_cap) do not multi-increment per evaluate.
-  // Also collapse turn_read_budget entries by min-merging limitsByRole and
-  // defaultLimits across tiers so a child cannot loosen a parent budget.
-  const turnBudgetEntries = flat.filter(
-    (p) => p && typeof p === "object" && p.type === "turn_read_budget"
-  );
+  // Also collapse turn_read_budget entries in parent-to-child order
+  // (admin -> agent -> session) so a child cannot loosen a parent budget.
+  const collectTurnBudgets = (tier) =>
+    Array.isArray(tier)
+      ? tier.filter((p) => p && typeof p === "object" && p.type === "turn_read_budget")
+      : [];
+  const turnBudgetEntries = [
+    ...collectTurnBudgets(admin),
+    ...collectTurnBudgets(agent),
+    ...collectTurnBudgets(session),
+  ];
   const mergedTurnBudget = turnBudgetEntries.length
     ? { type: "turn_read_budget", ...mergeTurnReadBudgetConfigs(turnBudgetEntries) }
     : null;

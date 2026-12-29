@@ -1,39 +1,61 @@
 #!/usr/bin/env bash
-# policy.turnReadBudget defaults off (omitted from axle-policy policy.json) and renders
-# configurable per-role limits when enabled.
+# policy.turnReadBudget defaults off (omitted from axle-policy policy.json and no hooks grant),
+# requires defaultLimits when enabled, and grants policy-engine allowConversationAccess when enabled.
 source "$(dirname "$0")/lib.sh"
 skip_without_helm
 out=$(mktemp)
-trap 'rm -f "$out"' EXIT
+cfg=$(mktemp)
+trap 'rm -f "$out" "$cfg"' EXIT
 
-# Default render omits turnReadBudget from policy.json.
+# 1. Default render omits turnReadBudget from policy.json and leaves policy-engine without hooks.
 render > "$out"
-python3 - "$out" <<'PY'
+extract_base_config "$out" "$cfg"
+python3 - "$out" "$cfg" <<'PY'
 import json, sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "axle-policy")
 pol = json.loads(cm["data"]["policy.json"])
 assert "turnReadBudget" not in pol, pol
+base = json.load(open(sys.argv[2]))
+pe = base["plugins"]["entries"]["policy-engine"]
+assert "hooks" not in pe, pe
 print("policy turnReadBudget default off")
 PY
 
-# Enabled render includes configured role limits.
+# 2. Enabled render WITHOUT defaultLimits must fail.
+if render \
+  --set policy.turnReadBudget.enabled=true \
+  --set policy.turnReadBudget.limitsByRole.main.maxReads=25 \
+  --set policy.turnReadBudget.limitsByRole.main.maxDiscovery=10 \
+  > "$out" 2>/dev/null; then
+  fail "expected render to fail when policy.turnReadBudget.enabled=true without defaultLimits"
+fi
+echo "policy turnReadBudget requires defaultLimits"
+
+# 3. Enabled render WITH defaultLimits includes limits and grants hooks.allowConversationAccess.
 render \
   --set policy.turnReadBudget.enabled=true \
-  --set policy.turnReadBudget.limitsByRole.maintenance-inventory.maxReads=25 \
-  --set policy.turnReadBudget.limitsByRole.maintenance-inventory.maxDiscovery=10 \
-  --set policy.turnReadBudget.limitsByRole.authorized-review.maxReads=120 \
-  --set policy.turnReadBudget.limitsByRole.authorized-review.maxDiscovery=30 \
+  --set policy.turnReadBudget.defaultLimits.maxReads=40 \
+  --set policy.turnReadBudget.defaultLimits.maxDiscovery=15 \
+  --set policy.turnReadBudget.limitsByRole.main.maxReads=40 \
+  --set policy.turnReadBudget.limitsByRole.main.maxDiscovery=15 \
+  --set 'policy.turnReadBudget.limitsByRole.cron\:maintenance-inventory.maxReads=25' \
+  --set 'policy.turnReadBudget.limitsByRole.cron\:maintenance-inventory.maxDiscovery=10' \
   > "$out"
-python3 - "$out" <<'PY'
+extract_base_config "$out" "$cfg"
+python3 - "$out" "$cfg" <<'PY'
 import json, sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "axle-policy")
 pol = json.loads(cm["data"]["policy.json"])
 budget = pol["turnReadBudget"]
 assert budget["enabled"] is True, budget
-assert budget["limitsByRole"]["maintenance-inventory"] == {"maxReads": 25, "maxDiscovery": 10}, budget
-assert budget["limitsByRole"]["authorized-review"] == {"maxReads": 120, "maxDiscovery": 30}, budget
+assert budget["defaultLimits"] == {"maxReads": 40, "maxDiscovery": 15}, budget
+assert budget["limitsByRole"]["main"] == {"maxReads": 40, "maxDiscovery": 15}, budget
+assert budget["limitsByRole"]["cron:maintenance-inventory"] == {"maxReads": 25, "maxDiscovery": 10}, budget
+base = json.load(open(sys.argv[2]))
+pe = base["plugins"]["entries"]["policy-engine"]
+assert pe["hooks"]["allowConversationAccess"] is True, pe
 print("policy turnReadBudget enabled")
 PY
 pass

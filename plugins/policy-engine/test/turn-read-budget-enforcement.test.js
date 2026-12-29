@@ -507,7 +507,8 @@ describe('turn read budget enforcement: guaranteed endTurn cleanup', () => {
     const gatewayStop = mock.hook('gateway_stop');
     const pe = mock.runtime.policyEngine;
 
-    // 1. Success via agent_end
+    // 1. Held turn stays carried across agent_end until a genuine new user turn;
+    //    a clean non-held turn frees immediately on agent_end.
     beforeRun({}, { sessionId: 'sess-h', agentId: 'maintenance-inventory', runId: 'run-1' });
     assert.equal(
       beforeTool(
@@ -526,10 +527,35 @@ describe('turn read budget enforcement: guaranteed endTurn cleanup', () => {
     assert.match(blocked.blockReason, /hold=true/);
 
     agentEnd({}, { sessionId: 'sess-h', runId: 'run-1' });
-    assert.equal(pe.getTurnReadBudgetSnapshot('run-1').counts.remoteReads, 0);
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-1').counts.remoteReads, 1);
 
-    // 2. Error via agent_end
-    beforeRun({}, { sessionId: 'sess-h', agentId: 'maintenance-inventory', runId: 'run-2' });
+    // Clean non-held turn after a new user message frees immediately on agent_end.
+    mock.hook('message_received')({ messageId: 'msg-clean' }, { sessionId: 'sess-h' });
+    beforeRun(
+      { prompt: 'clean task' },
+      {
+        sessionId: 'sess-h',
+        agentId: 'maintenance-inventory',
+        runId: 'run-clean',
+        trigger: 'user',
+      },
+    );
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-1').counts.remoteReads, 0);
+    assert.equal(
+      beforeTool(
+        { toolName: 'axle__fleet_status', params: {}, runId: 'run-clean' },
+        { sessionId: 'sess-h', agentId: 'maintenance-inventory' },
+      ),
+      undefined,
+    );
+    agentEnd({}, { sessionId: 'sess-h', runId: 'run-clean' });
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-clean').counts.remoteReads, 0);
+
+    // 2. Error via agent_end carries turn state across retries until a genuine new user turn
+    beforeRun(
+      { prompt: 'first task' },
+      { sessionId: 'sess-h', agentId: 'maintenance-inventory', runId: 'run-2', trigger: 'user' },
+    );
     assert.equal(
       beforeTool(
         { toolName: 'axle__fleet_status', params: {}, runId: 'run-2' },
@@ -538,10 +564,15 @@ describe('turn read budget enforcement: guaranteed endTurn cleanup', () => {
       undefined,
     );
     agentEnd({ error: 'boom' }, { sessionId: 'sess-h', runId: 'run-2' });
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-2').counts.remoteReads, 1);
+    mock.hook('message_received')({ messageId: 'msg-after-err' }, { sessionId: 'sess-h' });
+    beforeRun(
+      { prompt: 'next task' },
+      { sessionId: 'sess-h', agentId: 'maintenance-inventory', runId: 'run-3', trigger: 'user' },
+    );
     assert.equal(pe.getTurnReadBudgetSnapshot('run-2').counts.remoteReads, 0);
 
-    // 3. Aborted via agent_end
-    beforeRun({}, { sessionId: 'sess-h', agentId: 'maintenance-inventory', runId: 'run-3' });
+    // 3. Aborted via agent_end also carries state until a genuine new user turn
     assert.equal(
       beforeTool(
         { toolName: 'axle__fleet_status', params: {}, runId: 'run-3' },
@@ -550,10 +581,20 @@ describe('turn read budget enforcement: guaranteed endTurn cleanup', () => {
       undefined,
     );
     agentEnd({ aborted: true }, { sessionId: 'sess-h', runId: 'run-3' });
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-3').counts.remoteReads, 1);
+    mock.hook('message_received')({ messageId: 'msg-after-abort' }, { sessionId: 'sess-h' });
+    beforeRun(
+      { prompt: 'fresh task' },
+      {
+        sessionId: 'sess-h',
+        agentId: 'maintenance-inventory',
+        runId: 'run-stale',
+        trigger: 'user',
+      },
+    );
     assert.equal(pe.getTurnReadBudgetSnapshot('run-3').counts.remoteReads, 0);
 
-    // 4. Stale unclosed turn replaced by next before_agent_run on same session
-    beforeRun({}, { sessionId: 'sess-h', agentId: 'maintenance-inventory', runId: 'run-stale' });
+    // 4. Unclosed turn: retry carries state; genuine new user turn replaces it
     assert.equal(
       beforeTool(
         { toolName: 'axle__fleet_status', params: {}, runId: 'run-stale' },
@@ -561,7 +602,25 @@ describe('turn read budget enforcement: guaranteed endTurn cleanup', () => {
       ),
       undefined,
     );
-    beforeRun({}, { sessionId: 'sess-h', agentId: 'maintenance-inventory', runId: 'run-next' });
+    // Retry with new runId carries the count (budget is 1, so next read exhausts).
+    beforeRun(
+      { trigger: 'retry' },
+      { sessionId: 'sess-h', agentId: 'maintenance-inventory', runId: 'run-stale-retry' },
+    );
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-stale-retry').counts.remoteReads, 1);
+    const retryExhausted = beforeTool(
+      { toolName: 'axle__fleet_status', params: {}, runId: 'run-stale-retry' },
+      { sessionId: 'sess-h', agentId: 'maintenance-inventory' },
+    );
+    assert.equal(retryExhausted.block, true);
+    assert.match(retryExhausted.blockReason, /read_budget_exhausted/);
+
+    // Genuine new user message starts a fresh turn.
+    mock.hook('message_received')({ messageId: 'msg-new-turn' }, { sessionId: 'sess-h' });
+    beforeRun(
+      { prompt: 'brand new request' },
+      { sessionId: 'sess-h', agentId: 'maintenance-inventory', runId: 'run-next', trigger: 'user' },
+    );
     assert.equal(pe.getTurnReadBudgetSnapshot('run-stale').counts.remoteReads, 0);
     assert.equal(
       beforeTool(
@@ -816,5 +875,601 @@ describe('turn read budget enforcement: config, stacking, purity, side-effect lo
     assert.equal(snap.counts.remoteReads, 1);
     assert.equal(snap.counts.nestedReads, 1);
     assert.equal(snap.counts.invocations, 1);
+  });
+});
+
+// Pinned OpenClaw Gateway hook fixture matching plugins/litellm-end-user/test/specialist-passthrough.test.js:
+// - before_agent_run carries runId, agentId, sessionKey, sessionId, trigger, channelId on context.
+// - before_tool_call carries sessionKey, sessionId, toolCallId, channelId on context and NO runId
+//   (and may omit agentId).
+function createGatewayHookDriver(mock) {
+  const beforeRun = mock.hook('before_agent_run');
+  const beforeTool = mock.hook('before_tool_call');
+  const afterTool = mock.hook('after_tool_call');
+  const messageReceived = mock.hook('message_received');
+  const agentEnd = mock.hook('agent_end');
+  const gatewayStop = mock.hook('gateway_stop');
+  return {
+    messageReceived(sessionKey, extra = {}) {
+      return messageReceived(
+        { messageId: extra.messageId, senderId: extra.senderId || 'user-1' },
+        { sessionKey, sessionId: extra.sessionId, channelId: extra.channelId || 'chan-1' },
+      );
+    },
+    startRun(sessionKey, runId, eventExtra = {}, ctxExtra = {}) {
+      return beforeRun(
+        { prompt: 'check status', messages: [], ...eventExtra },
+        {
+          runId,
+          agentId: 'main',
+          sessionKey,
+          sessionId: 'opaque-sess-1',
+          trigger: 'user',
+          channelId: 'chan-1',
+          ...ctxExtra,
+        },
+      );
+    },
+    toolCall(sessionKey, toolCallId, toolName, params = {}, ctxExtra = {}) {
+      return beforeTool(
+        { toolName, params, toolCallId },
+        {
+          toolName,
+          sessionKey,
+          sessionId: 'opaque-sess-1',
+          toolCallId,
+          channelId: 'chan-1',
+          ...ctxExtra,
+        },
+      );
+    },
+    toolResult(sessionKey, toolCallId, toolName, eventExtra = {}) {
+      return afterTool(
+        { toolName, toolCallId, ...eventExtra },
+        { toolName, sessionKey, sessionId: 'opaque-sess-1', toolCallId },
+      );
+    },
+    endRun(sessionKey, runId, eventExtra = {}, ctxExtra = {}) {
+      return agentEnd(
+        { ...eventExtra },
+        { sessionKey, sessionId: 'opaque-sess-1', runId, ...ctxExtra },
+      );
+    },
+    stop() {
+      return gatewayStop({}, {});
+    },
+  };
+}
+
+describe('turn read budget enforcement: cross-review regressions', () => {
+  beforeEach(() => {
+    toolCap.resetAll();
+    mod._setStateForTests({ enabled: true, adminPolicies: [] });
+  });
+
+  afterEach(() => {
+    toolCap.resetAll();
+    mod._setStateForTests({ enabled: true, adminPolicies: [] });
+  });
+
+  it('B1: keys by sessionKey when before_tool_call omits runId and agentId and cleans up cleanly', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 2, maxDiscovery: 1 },
+        limitsByRole: { main: { maxReads: 2, maxDiscovery: 1 } },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const pe = mock.runtime.policyEngine;
+    const sk = 'agent:main:msteams:direct:user-1';
+
+    gw.startRun(sk, 'run-b1-1');
+    // No runId and no agentId on before_tool_call.
+    assert.equal(gw.toolCall(sk, 'tc-local', 'read', { path: 'README.md' }), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-r1', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-r2', 'axle__diagnostics_pods', {}), undefined);
+
+    const third = gw.toolCall(sk, 'tc-r3', 'axle__releases_list', {});
+    assert.equal(third.block, true);
+    assert.match(third.blockReason, /read_budget_exhausted/);
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-b1-1').counts.remoteReads, 2);
+    assert.equal(pe.getTurnReadBudgetSnapshot('session:opaque-sess-1').counts.remoteReads, 0);
+
+    // Even if agentId IS present on tool context, sessionKey still binds to run-b1-1 (not session:<sessionId>).
+    const stillHeld = gw.toolCall(sk, 'tc-r4', 'axle__releases_list', {}, { agentId: 'main' });
+    assert.equal(stillHeld.block, true);
+    assert.match(stillHeld.blockReason, /turn_on_hold/);
+    assert.equal(pe.getTurnReadBudgetSnapshot('session:opaque-sess-1').counts.remoteReads, 0);
+
+    // Genuine new turn after agent_end clears the hold cleanly without leaking session:<sessionId>.
+    gw.endRun(sk, 'run-b1-1');
+    gw.messageReceived(sk, { messageId: 'm-b1-2' });
+    gw.startRun(sk, 'run-b1-2', { prompt: 'new question' });
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-b1-1').counts.remoteReads, 0);
+    assert.equal(gw.toolCall(sk, 'tc-r5', 'axle__fleet_status', {}), undefined);
+
+    // Clean non-held turn is freed immediately on agent_end.
+    gw.endRun(sk, 'run-b1-2');
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-b1-2').counts.remoteReads, 0);
+  });
+
+  it('B2: charges approve_gate ASK verdicts fail-closed and releases repeatKey only on deny', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [{ type: 'approve_gate', tools: ['web_fetch'], mode: 'ask' }],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 1, maxDiscovery: 0 },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const pe = mock.runtime.policyEngine;
+    const sk = 'agent:main:msteams:direct:user-1';
+
+    gw.startRun(sk, 'run-b2-1');
+    const first = gw.toolCall(sk, 'tc-ask-1', 'web_fetch', { url: 'https://example.com', page: 1 });
+    assert.ok(first?.requireApproval, 'first ASK returns requireApproval');
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-b2-1').counts.remoteReads, 1);
+
+    const second = gw.toolCall(sk, 'tc-ask-2', 'web_fetch', {
+      url: 'https://example.com',
+      page: 2,
+    });
+    assert.equal(second.block, true);
+    assert.match(second.blockReason, /read_budget_exhausted/);
+
+    const third = gw.toolCall(sk, 'tc-ask-3', 'web_fetch', { url: 'https://example.com', page: 3 });
+    assert.equal(third.block, true);
+    assert.match(third.blockReason, /turn_on_hold/);
+
+    // Verify onResolution('deny') releases repeatKey while keeping the consumed budget slot.
+    const mock2 = mockPluginApi({
+      enabled: true,
+      adminPolicies: [{ type: 'approve_gate', tools: ['web_fetch'], mode: 'ask' }],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 2, maxDiscovery: 0 },
+      },
+    });
+    mod.register(mock2.api);
+    const gw2 = createGatewayHookDriver(mock2);
+    const pe2 = mock2.runtime.policyEngine;
+
+    gw2.startRun(sk, 'run-b2-2');
+    const ask1 = gw2.toolCall(sk, 'tc-deny-1', 'web_fetch', {
+      url: 'https://example.com',
+      page: 1,
+    });
+    assert.ok(ask1?.requireApproval);
+    assert.equal(pe2.getTurnReadBudgetSnapshot('run-b2-2').counts.remoteReads, 1);
+    ask1.requireApproval.onResolution('deny');
+    assert.equal(pe2.getTurnReadBudgetSnapshot('run-b2-2').counts.remoteReads, 1);
+
+    // Retry of the same page is charged as slot 2 (not repeated_page).
+    const ask2 = gw2.toolCall(sk, 'tc-deny-2', 'web_fetch', {
+      url: 'https://example.com',
+      page: 1,
+    });
+    assert.ok(ask2?.requireApproval);
+    assert.equal(pe2.getTurnReadBudgetSnapshot('run-b2-2').counts.remoteReads, 2);
+  });
+
+  it('B3: carries budget and hold across retries/failovers while resetting on genuine new turns', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 1, maxDiscovery: 0 },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const pe = mock.runtime.policyEngine;
+    const sk = 'agent:main:msteams:direct:user-1';
+
+    // Exhaust run-a and hold it.
+    gw.startRun(sk, 'run-a', { prompt: 'audit fleet' });
+    assert.equal(gw.toolCall(sk, 'tc-1', 'axle__fleet_status', {}), undefined);
+    const held = gw.toolCall(sk, 'tc-2', 'axle__diagnostics_pods', {});
+    assert.equal(held.block, true);
+    assert.match(held.blockReason, /read_budget_exhausted/);
+
+    // Retry with a new runId and no agent_end must carry hold and block reads, message, and handoff.
+    gw.startRun(sk, 'run-a-retry', { prompt: 'audit fleet' });
+    assert.equal(gw.toolCall(sk, 'tc-3', 'axle__fleet_status', {}).block, true);
+    assert.equal(gw.toolCall(sk, 'tc-4', 'message', { text: 'done' }).block, true);
+    assert.equal(gw.toolCall(sk, 'tc-5', 'axle__maintainer_handoff_create', {}).block, true);
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-a-retry').counts.remoteReads, 1);
+
+    // Retry after agent_end({ error }) with empty event or explicit trigger: 'retry' still carries hold.
+    gw.endRun(sk, 'run-a-retry', { error: 'upstream 503' });
+    gw.startRun(sk, 'run-a-failover', { prompt: '' }, { trigger: 'retry' });
+    assert.equal(gw.toolCall(sk, 'tc-6', 'axle__fleet_status', {}).block, true);
+    assert.equal(gw.toolCall(sk, 'tc-7', 'message', { text: 'done' }).block, true);
+
+    // Retry after plain agent_end({}) with same prompt still carries hold.
+    gw.endRun(sk, 'run-a-failover');
+    gw.startRun(sk, 'run-a-same', { prompt: 'audit fleet' });
+    assert.equal(gw.toolCall(sk, 'tc-8', 'axle__fleet_status', {}).block, true);
+
+    // Genuine new user turn via message_received + before_agent_run resets cleanly.
+    gw.messageReceived(sk, { messageId: 'msg-u2' });
+    gw.startRun(sk, 'run-user-2', { prompt: 'audit fleet' });
+    assert.equal(gw.toolCall(sk, 'tc-9', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-10', 'axle__diagnostics_pods', {}).block, true);
+
+    // Genuine new user turn after agent_end with trigger: 'user' and distinct prompt resets cleanly.
+    gw.endRun(sk, 'run-user-2');
+    gw.startRun(sk, 'run-user-3', { prompt: 'different request' }, { trigger: 'user' });
+    assert.equal(gw.toolCall(sk, 'tc-11', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-12', 'axle__diagnostics_pods', {}).block, true);
+
+    // Distinct inter_session sessions_send delivery resets cleanly.
+    gw.startRun(
+      sk,
+      'run-delegated-1',
+      { prompt: 'delegated brief' },
+      {
+        inputProvenance: {
+          kind: 'inter_session',
+          sourceTool: 'sessions_send',
+          sourceSessionKey: 'agent:main:main',
+          runId: 'caller-run-99',
+        },
+      },
+    );
+    assert.equal(gw.toolCall(sk, 'tc-13', 'axle__fleet_status', {}), undefined);
+  });
+
+  it('I1: meters exec, bash, process, sessions_spawn, delegate_to_specialist, and sessions_send before hold', () => {
+    const tools = [
+      ['exec', 'write'],
+      ['bash', 'write'],
+      ['process', 'write'],
+      ['sessions_spawn', 'handoff'],
+      ['delegate_to_specialist', 'handoff'],
+      ['sessions_send', 'handoff'],
+    ];
+    for (const [toolName, expectedAction] of tools) {
+      const mock = mockPluginApi({
+        enabled: true,
+        adminPolicies: [],
+        turnReadBudget: {
+          enabled: true,
+          defaultLimits: { maxReads: 1, maxDiscovery: 0 },
+        },
+      });
+      mod.register(mock.api);
+      const pe = mock.runtime.policyEngine;
+      const turnId = `metered-${toolName}`;
+      const first = pe.admitTurnRead(
+        { toolName, params: {}, turnId },
+        { sessionKey: 'agent:main:main', agentId: 'main' },
+      );
+      assert.equal(first.allow, true, `${toolName} 1st call allowed`);
+      assert.equal(first.counts.remoteReads, 1, `${toolName} must consume a read slot`);
+
+      const second = pe.admitTurnRead(
+        { toolName, params: {}, turnId },
+        { sessionKey: 'agent:main:main', agentId: 'main' },
+      );
+      assert.equal(second.allow, false, `${toolName} 2nd call blocked`);
+      assert.equal(second.reason, 'read_budget_exhausted');
+      assert.equal(second.blockedAction, expectedAction);
+      assert.equal(second.hold, true);
+
+      const third = pe.admitTurnRead(
+        { toolName, params: {}, turnId },
+        { sessionKey: 'agent:main:main', agentId: 'main' },
+      );
+      assert.equal(third.allow, false);
+      assert.equal(third.reason, 'turn_on_hold');
+      assert.equal(third.blockedAction, expectedAction);
+    }
+  });
+
+  it('I2: fails closed on reads AND writes/messages/handoffs when limits are missing, and honors defaultLimits', () => {
+    const mockNoDefault = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        limitsByRole: { main: { maxReads: 2, maxDiscovery: 0 } },
+      },
+    });
+    mod.register(mockNoDefault.api);
+    const beforeTool = mockNoDefault.hook('before_tool_call');
+
+    for (const toolName of ['read', 'write', 'message', 'axle__maintainer_handoff_create']) {
+      const res = beforeTool(
+        { toolName, params: {}, toolCallId: `tc-${toolName}` },
+        { sessionKey: 'agent:unlisted:main', agentId: 'unlisted' },
+      );
+      assert.equal(res.block, true, `${toolName} must fail closed for unlisted role`);
+      assert.match(res.blockReason, /invalid_limits/);
+    }
+
+    const mockWithDefault = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 2, maxDiscovery: 0 },
+        limitsByRole: { main: { maxReads: 5, maxDiscovery: 0 } },
+      },
+    });
+    mod.register(mockWithDefault.api);
+    const beforeTool2 = mockWithDefault.hook('before_tool_call');
+    assert.equal(
+      beforeTool2(
+        { toolName: 'read', params: {}, toolCallId: 'tc-def-read' },
+        { sessionKey: 'agent:unlisted:main', agentId: 'unlisted' },
+      ),
+      undefined,
+    );
+    assert.equal(
+      beforeTool2(
+        { toolName: 'write', params: {}, toolCallId: 'tc-def-write' },
+        { sessionKey: 'agent:unlisted:main', agentId: 'unlisted' },
+      ),
+      undefined,
+    );
+  });
+
+  it('I3: enforces nested Tool Search / Code Mode calls over hooks with real tool_call:<parent> IDs', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 10, maxDiscovery: 2 },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const pe = mock.runtime.policyEngine;
+    const sk = 'agent:main:msteams:direct:user-1';
+
+    gw.startRun(sk, 'run-nested-hooks');
+    // Outer dispatch_action boundary consumes nothing.
+    assert.equal(gw.toolCall(sk, 'outer-1', 'dispatch_action', {}), undefined);
+    // 6 nested calls under outer-1 (including scoped format).
+    for (let i = 1; i <= 5; i++) {
+      assert.equal(
+        gw.toolCall(sk, `tool_call:outer-1:axle__fleet_status:${i}`, 'axle__fleet_status', {}),
+        undefined,
+      );
+    }
+    assert.equal(
+      gw.toolCall(
+        sk,
+        'tool_call:outer-1:scopeA:axle__diagnostics_pods:6',
+        'axle__diagnostics_pods',
+        {},
+      ),
+      undefined,
+    );
+
+    // Second outer invocation using code_execution and bounded parent-sha256 ID format.
+    assert.equal(gw.toolCall(sk, 'parent-sha256_abc123', 'code_execution', {}), undefined);
+    for (let i = 1; i <= 4; i++) {
+      assert.equal(
+        gw.toolCall(
+          sk,
+          `tool_call:parent-sha256_abc123:axle__releases_list:${i}`,
+          'axle__releases_list',
+          {},
+        ),
+        undefined,
+      );
+    }
+
+    // 11th nested read hits maxReads=10 and holds the turn.
+    const eleventh = gw.toolCall(
+      sk,
+      'tool_call:parent-sha256_abc123:axle__releases_list:5',
+      'axle__releases_list',
+      {},
+    );
+    assert.equal(eleventh.block, true);
+    assert.match(eleventh.blockReason, /read_budget_exhausted/);
+    assert.match(eleventh.blockReason, /10\/10/);
+
+    // Subsequent dispatch_action / code_execution boundary is blocked while held.
+    const nextOuter = gw.toolCall(sk, 'outer-3', 'dispatch_action', {});
+    assert.equal(nextOuter.block, true);
+    assert.match(nextOuter.blockReason, /turn_on_hold/);
+
+    const snap = pe.getTurnReadBudgetSnapshot('run-nested-hooks');
+    assert.equal(snap.counts.remoteReads, 10);
+    assert.equal(snap.counts.nestedReads, 10);
+    assert.equal(snap.counts.invocations, 2);
+  });
+
+  it('I4: prevents child tier from raising limits above parent default or adding permissive tools', () => {
+    const merged = builder.buildPolicyList({
+      admin: [
+        {
+          type: 'turn_read_budget',
+          defaultLimits: { maxReads: 10, maxDiscovery: 5 },
+          localTools: ['read'],
+        },
+      ],
+      session: [
+        {
+          type: 'turn_read_budget',
+          limitsByRole: { inv: { maxReads: 1000, maxDiscovery: 1000 } },
+          localTools: ['read', 'web_fetch'],
+          codeModeTools: ['web_fetch'],
+        },
+      ],
+    });
+    const budget = merged.find((p) => p && p.type === 'turn_read_budget');
+    assert.deepEqual(budget.limitsByRole.inv, { maxReads: 10, maxDiscovery: 5 });
+    assert.deepEqual(budget.localTools, ['read']);
+    assert.equal(budget.codeModeTools, undefined);
+
+    // Parent without defaultLimits denies child introducing defaultLimits or a new role.
+    const closedMerged = builder.buildPolicyList({
+      admin: [
+        {
+          type: 'turn_read_budget',
+          limitsByRole: { main: { maxReads: 5, maxDiscovery: 2 } },
+        },
+      ],
+      session: [
+        {
+          type: 'turn_read_budget',
+          defaultLimits: { maxReads: 50, maxDiscovery: 50 },
+          limitsByRole: { inv: { maxReads: 50, maxDiscovery: 50 } },
+        },
+      ],
+    });
+    const closed = closedMerged.find((p) => p && p.type === 'turn_read_budget');
+    assert.equal(closed.defaultLimits, undefined);
+    assert.equal(closed.limitsByRole.inv, null);
+    assert.deepEqual(closed.limitsByRole.main, { maxReads: 5, maxDiscovery: 2 });
+  });
+
+  it('I5: pins role at beginTurn and maps real OpenClaw cron/subagent/heartbeat session kinds', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 10, maxDiscovery: 5 },
+        limitsByRole: {
+          main: { maxReads: 1, maxDiscovery: 0 },
+          admin: { maxReads: 50, maxDiscovery: 10 },
+          'cron:maintenance-inventory': { maxReads: 2, maxDiscovery: 1 },
+        },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const pe = mock.runtime.policyEngine;
+
+    // Nested call presenting agentId: 'admin' cannot widen a turn pinned to 'main'.
+    const dmKey = 'agent:main:msteams:direct:user-1';
+    gw.startRun(dmKey, 'run-pin', {}, { agentId: 'main' });
+    assert.equal(
+      gw.toolCall(dmKey, 'tc-1', 'axle__fleet_status', {}, { agentId: 'admin' }),
+      undefined,
+    );
+    const widenedAttempt = gw.toolCall(
+      dmKey,
+      'tc-2',
+      'axle__diagnostics_pods',
+      {},
+      { agentId: 'admin' },
+    );
+    assert.equal(widenedAttempt.block, true);
+    assert.match(widenedAttempt.blockReason, /1\/1/);
+
+    // Cron session key resolves to cron:maintenance-inventory limits.
+    const cronKey = 'agent:main:cron:maintenance-inventory:run:1';
+    gw.startRun(cronKey, 'run-cron-1', {}, { agentId: 'main', sessionKey: cronKey });
+    assert.equal(gw.toolCall(cronKey, 'tc-c1', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(cronKey, 'tc-c2', 'axle__diagnostics_pods', {}), undefined);
+    const cronThird = gw.toolCall(cronKey, 'tc-c3', 'axle__releases_list', {});
+    assert.equal(cronThird.block, true);
+    assert.match(cronThird.blockReason, /2\/2/);
+    assert.deepEqual(pe.getTurnReadBudgetSnapshot('run-cron-1').limits, {
+      maxReads: 2,
+      maxDiscovery: 1,
+    });
+  });
+
+  it('Minor: allows charged retry after failed paginated read via after_tool_call and guardCall', async () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 3, maxDiscovery: 0 },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const pe = mock.runtime.policyEngine;
+    const sk = 'agent:main:msteams:direct:user-1';
+
+    gw.startRun(sk, 'run-page-retry');
+    assert.equal(
+      gw.toolCall(sk, 'tc-p1', 'axle__repos_issues', { repo: 'org/alpha', page: 1 }),
+      undefined,
+    );
+    // Remote failure releases repeat key while keeping slot 1 charged.
+    gw.toolResult(sk, 'tc-p1', 'axle__repos_issues', { error: 'upstream timeout' });
+    assert.equal(
+      gw.toolCall(sk, 'tc-p2', 'axle__repos_issues', { repo: 'org/alpha', page: 1 }),
+      undefined,
+    );
+    // Success keeps repeat key locked.
+    gw.toolResult(sk, 'tc-p2', 'axle__repos_issues', {});
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-page-retry').counts.remoteReads, 2);
+
+    const repeated = gw.toolCall(sk, 'tc-p3', 'axle__repos_issues', { repo: 'org/alpha', page: 1 });
+    assert.equal(repeated.block, true);
+    assert.match(repeated.blockReason, /repeated_page/);
+
+    // Same behavior through guardCall when remoteFn throws.
+    let attempts = 0;
+    await pe.runTurn(
+      { turnId: 'run-guard-page', sessionKey: 'agent:main:main', role: 'main' },
+      async (turn) => {
+        await assert.rejects(
+          () =>
+            turn.invoke(
+              { toolName: 'axle__repos_issues', params: { repo: 'org/alpha', page: 1 } },
+              async () => {
+                attempts += 1;
+                throw new Error('502 bad gateway');
+              },
+            ),
+          /502 bad gateway/,
+        );
+        const ok = await turn.invoke(
+          { toolName: 'axle__repos_issues', params: { repo: 'org/alpha', page: 1 } },
+          async () => {
+            attempts += 1;
+            return { items: [] };
+          },
+        );
+        assert.equal(ok.ok, true);
+        assert.equal(ok.decision.counts.remoteReads, 2);
+      },
+    );
+    assert.equal(attempts, 2);
+  });
+
+  it('Minor: prunes expired and overflow turns cleanly', () => {
+    const enforcer = mod.createTurnReadBudgetEnforcer(
+      { defaultLimits: { maxReads: 2, maxDiscovery: 0 } },
+      { turnTtlMs: 1000, maxTrackedTurns: 2 },
+    );
+    enforcer.beginTurn({ turnId: 't1', sessionKey: 'agent:main:s1', now: 1000 });
+    enforcer.admitToolCall(
+      { toolName: 'axle__fleet_status', params: {}, turnId: 't1', now: 1000 },
+      { sessionKey: 'agent:main:s1' },
+    );
+    // Expired by TTL
+    enforcer.beginTurn({ turnId: 't2', sessionKey: 'agent:main:s2', now: 3000 });
+    assert.equal(enforcer.snapshot('t1').counts.remoteReads, 0);
+
+    // Overflow beyond maxTrackedTurns=2 evicts oldest (t2).
+    enforcer.beginTurn({ turnId: 't3', sessionKey: 'agent:main:s3', now: 3100 });
+    enforcer.admitToolCall(
+      { toolName: 'axle__fleet_status', params: {}, turnId: 't2', now: 3050 },
+      { sessionKey: 'agent:main:s2' },
+    );
+    enforcer.beginTurn({ turnId: 't4', sessionKey: 'agent:main:s4', now: 3200 });
+    assert.equal(enforcer.snapshot('t2').counts.remoteReads, 0);
   });
 });

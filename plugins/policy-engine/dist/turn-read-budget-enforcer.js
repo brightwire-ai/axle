@@ -2,18 +2,26 @@
 /**
  * turn-read-budget-enforcer — runtime enforcement wrapper over turn-read-budget.js.
  *
- * Maps tool calls and OpenClaw lifecycle events onto the pure per-turn ledger:
- *   - Classifies calls into local, discovery, remote_read, code_mode, or side-effect
- *     actions (handoff, message, write). Unknown tools fail closed as remote_read.
+ * Maps tool calls and OpenClaw Gateway lifecycle events onto the pure per-turn ledger:
+ *   - Classifies calls into local, discovery, remote_read, code_mode, metered_side_effect
+ *     (shell and spawn/delegation tools metered before hold), or side_effect actions
+ *     (handoff, message, write). Unknown tools fail closed as remote_read.
  *   - Derives payload-free SHA-256 repeat keys for paginated remote reads and
- *     discovery queries, while leaving non-paginated retries unkeyed so retries
- *     consume another budget slot.
+ *     discovery queries; failed attempts release only their repeat key so a charged
+ *     retry is allowed while non-paginated retries always consume another slot.
+ *   - Keys sessions primarily by sessionKey (matching OpenClaw's hook contract where
+ *     before_tool_call omits runId), pins the resolved role at turn start, and derives
+ *     session-kind roles (cron:<jobId>, <agentId>:cron, <agentId>:subagent,
+ *     <agentId>:heartbeat) before falling back to agentId.
+ *   - Carries budget counts and holds across retries, failovers, and continuations;
+ *     only genuine new user turns or distinct inter_session deliveries reset the ledger.
  *   - Locks held/exhausted turns against handoffs, messages, writes, and further
- *     Code Mode invocations until endTurn(turnId).
- *   - Wraps turn execution via runTurn() with guaranteed endTurn() cleanup across
- *     success, sync/async errors, cancellation (AbortSignal), and retries.
+ *     Code Mode / Tool Search invocations until the turn ends cleanly or is replaced
+ *     by a genuine new turn. Unlisted/invalid-limit roles fail closed on all tool
+ *     categories including writes, messages, and handoffs.
+ *   - Bounds in-memory tracking maps by TTL and maximum entry count.
  *
- * Never stores request arguments, results, or payload text in counters,
+ * Never stores raw prompts, request arguments, results, or payload text in counters,
  * snapshots, decisions, or formatted block reasons.
  */
 
@@ -30,20 +38,34 @@ const HOLD_REASONS = new Set([
   REASON.TURN_ON_HOLD,
 ]);
 
+const DEFAULT_TURN_TTL_MS = 30 * 60 * 1000;
+const DEFAULT_MAX_TRACKED_TURNS = 512;
+
+// Real OpenClaw dispatch / code execution tools plus internal runTurn().codeMode() sentinel.
 const DEFAULT_CODE_MODE_TOOLS = new Set([
   "code_mode",
-  "execute_code",
-  "run_code",
+  "code_execution",
   "dispatch_action",
+]);
+
+// Shell and spawn/delegation tools consume a remote_read slot even before any hold,
+// and block with their respective blockedAction once exhausted or held.
+const DEFAULT_METERED_HANDOFF_TOOLS = new Set([
+  "sessions_spawn",
+  "delegate_to_specialist",
+  "sessions_send",
+]);
+
+const DEFAULT_METERED_WRITE_TOOLS = new Set([
+  "exec",
+  "bash",
+  "process",
 ]);
 
 const DEFAULT_HANDOFF_TOOLS = new Set([
   "maintainer_handoff_create",
   "maintainer_handoff_followup",
   "maintainer_handoff_reply",
-  "delegate_to_specialist",
-  "sessions_spawn",
-  "sessions_send",
   "handoff",
   "create_handoff",
 ]);
@@ -62,9 +84,6 @@ const DEFAULT_WRITE_TOOLS = new Set([
   "delete",
   "remove",
   "mkdir",
-  "exec",
-  "bash",
-  "process",
   "write_file",
   "edit_file",
   "delete_file",
@@ -136,8 +155,22 @@ const DISCOVERY_KEY_FIELDS = new Set([
   "continuationToken",
 ]);
 
+const NON_USER_TRIGGERS = new Set([
+  "retry",
+  "fallback",
+  "failover",
+  "continuation",
+  "followup",
+  "follow_up",
+  "compaction",
+  "resume",
+  "internal",
+  "recovery",
+]);
+
 const SAFE_HTTP_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const AGENT_SESSION_RE = /^agent:([a-z][a-z0-9_-]{0,60})(?::|$)/i;
+const CRON_JOB_RE = /:cron:([^:]+?)(?::run:|:|$)/;
 const NESTED_TOOL_CALL_RE = /^tool_call:([^:]+):/;
 
 /**
@@ -162,6 +195,15 @@ function isValidLimitValue(value) {
  */
 function isPlainObject(raw) {
   return Boolean(raw && typeof raw === "object" && !Array.isArray(raw));
+}
+
+/**
+ * @param {object} obj
+ * @param {string} key
+ * @returns {boolean}
+ */
+function hasOwn(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
 /**
@@ -256,13 +298,31 @@ function createAbortError(message) {
 }
 
 /**
- * @param {unknown} sessionId
+ * @param {unknown} sessionKey
  * @returns {string | undefined}
  */
-function agentIdFromSessionKey(sessionId) {
-  if (!isNonBlankString(sessionId)) return undefined;
-  const match = AGENT_SESSION_RE.exec(sessionId.trim());
+function agentIdFromSessionKey(sessionKey) {
+  if (!isNonBlankString(sessionKey)) return undefined;
+  const match = AGENT_SESSION_RE.exec(sessionKey.trim());
   return match ? match[1] : undefined;
+}
+
+/**
+ * Parse a cron job reference from an OpenClaw session key
+ * (e.g. `agent:main:cron:<jobId>:run:<runId>`). Matches litellm-end-user conventions.
+ * @param {unknown} sessionKey
+ * @returns {string | undefined}
+ */
+function extractCronJobRef(sessionKey) {
+  if (!isNonBlankString(sessionKey)) return undefined;
+  const match = CRON_JOB_RE.exec(sessionKey.trim());
+  if (!match || !match[1]) return undefined;
+  const cleaned = match[1]
+    .replace(/[^a-zA-Z0-9._-]/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return cleaned || undefined;
 }
 
 /**
@@ -277,11 +337,56 @@ function parentFromToolCallId(toolCallId) {
 }
 
 /**
+ * Hash a prompt or message text without storing raw payload content.
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+function hashPromptText(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return hashKey("prompt", trimmed);
+}
+
+/**
+ * Hash host-set inter_session provenance when carrying a caller runId.
+ * @param {unknown} provenance
+ * @returns {string | null}
+ */
+function hashInterSessionProvenance(provenance) {
+  if (!isPlainObject(provenance)) return null;
+  const p = /** @type {Record<string, unknown>} */ (provenance);
+  if (p.kind !== "inter_session" || !isNonBlankString(p.runId)) return null;
+  return hashKey("prov", {
+    kind: p.kind,
+    sourceTool: isNonBlankString(p.sourceTool) ? p.sourceTool.trim() : "",
+    sourceSessionKey: isNonBlankString(p.sourceSessionKey) ? p.sourceSessionKey.trim() : "",
+    runId: p.runId.trim(),
+  });
+}
+
+/**
+ * @param {any} event
+ * @param {any} ctxIn
+ * @returns {boolean}
+ */
+function isToolResultError(event, ctxIn) {
+  const ev = isPlainObject(event) ? event : {};
+  const ctx = isPlainObject(ctxIn) ? ctxIn : {};
+  if (ev.error !== undefined && ev.error !== null && ev.error !== false && ev.error !== "") {
+    return true;
+  }
+  if (ev.isError === true || ctx.isError === true) return true;
+  if (isPlainObject(ev.result) && ev.result.isError === true) return true;
+  return false;
+}
+
+/**
  * Classify a tool call for budget admission and post-exhaustion side-effect locking.
  * @param {unknown} toolName
  * @param {unknown} params
  * @param {object} [config]
- * @returns {{ category: "local" | "discovery" | "remote_read" | "code_mode" | "side_effect", ledgerKind: string, blockedAction?: "handoff" | "message" | "write" }}
+ * @returns {{ category: "local" | "discovery" | "remote_read" | "code_mode" | "metered_side_effect" | "side_effect", ledgerKind: string, blockedAction?: "handoff" | "message" | "write" }}
  */
 function classifyToolCall(toolName, params, config) {
   const cfg = isPlainObject(config) ? /** @type {Record<string, unknown>} */ (config) : {};
@@ -293,9 +398,20 @@ function classifyToolCall(toolName, params, config) {
   const customDiscovery = toToolSet(cfg.discoveryTools);
   const customRemoteRead = toToolSet(cfg.remoteReadTools);
 
-  if (setMatches(customCodeMode, full, base)) {
-    return { category: "code_mode", ledgerKind: KIND.LOCAL };
+  // Tightening: explicit remoteReadTools wins over permissive lists.
+  if (setMatches(customRemoteRead, full, base)) {
+    return { category: "remote_read", ledgerKind: KIND.REMOTE_READ };
   }
+
+  // Shell and spawn/delegation tools are always metered against maxReads before hold
+  // and cannot be downgraded to unmetered side_effect via customSideEffects.
+  if (DEFAULT_METERED_HANDOFF_TOOLS.has(full) || DEFAULT_METERED_HANDOFF_TOOLS.has(base)) {
+    return { category: "metered_side_effect", ledgerKind: KIND.REMOTE_READ, blockedAction: "handoff" };
+  }
+  if (DEFAULT_METERED_WRITE_TOOLS.has(full) || DEFAULT_METERED_WRITE_TOOLS.has(base)) {
+    return { category: "metered_side_effect", ledgerKind: KIND.REMOTE_READ, blockedAction: "write" };
+  }
+
   if (setMatches(customSideEffects, full, base)) {
     const blockedAction = DEFAULT_HANDOFF_TOOLS.has(base)
       ? "handoff"
@@ -304,14 +420,14 @@ function classifyToolCall(toolName, params, config) {
         : "write";
     return { category: "side_effect", ledgerKind: KIND.REMOTE_READ, blockedAction };
   }
+  if (setMatches(customCodeMode, full, base)) {
+    return { category: "code_mode", ledgerKind: KIND.LOCAL };
+  }
   if (setMatches(customLocal, full, base)) {
     return { category: "local", ledgerKind: KIND.LOCAL };
   }
   if (setMatches(customDiscovery, full, base)) {
     return { category: "discovery", ledgerKind: KIND.DISCOVERY };
-  }
-  if (setMatches(customRemoteRead, full, base)) {
-    return { category: "remote_read", ledgerKind: KIND.REMOTE_READ };
   }
 
   if (DEFAULT_CODE_MODE_TOOLS.has(full) || DEFAULT_CODE_MODE_TOOLS.has(base)) {
@@ -441,29 +557,72 @@ function mergeLimitsPair(a, b, hasA, hasB) {
   return na || nb || null;
 }
 
+const TIGHTENING_TOOL_LIST_KEYS = ["remoteReadTools", "sideEffectTools"];
+const PERMISSIVE_TOOL_LIST_KEYS = ["localTools", "codeModeTools", "discoveryTools"];
+const ALL_TOOL_LIST_KEYS = [...TIGHTENING_TOOL_LIST_KEYS, ...PERMISSIVE_TOOL_LIST_KEYS];
+
 /**
- * Union optional tool override arrays across merged configs.
- * @param {Array<Record<string, unknown>>} configs
- * @param {string} key
+ * Normalize a single tool list array to sorted unique non-blank strings.
+ * @param {unknown} raw
  * @returns {string[] | undefined}
  */
-function mergeToolList(configs, key) {
+function normalizeToolList(raw) {
+  if (!Array.isArray(raw)) return undefined;
   const out = new Set();
-  let seen = false;
-  for (const cfg of configs) {
-    if (Array.isArray(cfg[key])) {
-      seen = true;
-      for (const item of cfg[key]) {
-        if (isNonBlankString(item)) out.add(item.trim());
-      }
-    }
+  for (const item of raw) {
+    if (isNonBlankString(item)) out.add(item.trim());
   }
-  return seen ? Array.from(out).sort() : undefined;
+  return Array.from(out).sort();
 }
 
 /**
- * Min-merge multiple turnReadBudget configuration objects so a narrower tier
- * always wins and a child tier can never loosen a parent budget.
+ * Normalize a single turnReadBudget config entry before parent-to-child folding.
+ * @param {Record<string, any>} raw
+ * @returns {Record<string, any>}
+ */
+function normalizeConfigEntry(raw) {
+  /** @type {Record<string, any>} */
+  const out = {};
+  if (hasOwn(raw, "limitsByRole")) {
+    /** @type {Record<string, any>} */
+    const map = {};
+    if (isPlainObject(raw.limitsByRole)) {
+      for (const role of Object.keys(raw.limitsByRole)) {
+        map[role] = normalizeLimitsEntry(raw.limitsByRole[role]);
+      }
+    }
+    out.limitsByRole = map;
+  }
+  if (hasOwn(raw, "defaultLimits")) {
+    out.defaultLimits = normalizeLimitsEntry(raw.defaultLimits);
+  }
+  for (const key of ALL_TOOL_LIST_KEYS) {
+    const list = normalizeToolList(raw[key]);
+    if (list !== undefined) out[key] = list;
+  }
+  return out;
+}
+
+/**
+ * Remove any tool explicitly classified in remoteReadTools from permissive lists.
+ * @param {Record<string, any>} cfg
+ */
+function stripRemoteReadsFromPermissive(cfg) {
+  if (!Array.isArray(cfg.remoteReadTools) || cfg.remoteReadTools.length === 0) return;
+  const remoteSet = new Set(cfg.remoteReadTools);
+  for (const key of PERMISSIVE_TOOL_LIST_KEYS) {
+    if (Array.isArray(cfg[key])) {
+      cfg[key] = cfg[key].filter((tool) => !remoteSet.has(tool));
+    }
+  }
+}
+
+/**
+ * Fold turnReadBudget configs in parent-to-child order (`configs[0]` is highest
+ * authority parent, e.g. admin -> agent -> session) so a child can tighten limits
+ * or restrict permissive tool lists, but can never raise a limit above the parent
+ * (including via a role absent from the parent), introduce defaultLimits when the
+ * parent omits it, or add tools to localTools / codeModeTools / discoveryTools.
  * @param {Array<any>} configs
  * @returns {Record<string, any> | null}
  */
@@ -471,58 +630,140 @@ function mergeTurnReadBudgetConfigs(configs) {
   const valid = (Array.isArray(configs) ? configs : []).filter((c) => isPlainObject(c));
   if (!valid.length) return null;
 
-  /** @type {Record<string, any>} */
-  const limitsByRole = {};
-  let hasLimitsByRole = false;
-  let defaultLimits;
-  let hasDefaultLimits = false;
+  const acc = normalizeConfigEntry(valid[0]);
 
-  for (const cfg of valid) {
-    if (Object.prototype.hasOwnProperty.call(cfg, "limitsByRole")) {
-      hasLimitsByRole = true;
-      const rawMap = cfg.limitsByRole;
-      if (isPlainObject(rawMap)) {
-        for (const role of Object.keys(rawMap)) {
-          const had = Object.prototype.hasOwnProperty.call(limitsByRole, role);
-          limitsByRole[role] = mergeLimitsPair(limitsByRole[role], rawMap[role], had, true);
+  for (let i = 1; i < valid.length; i += 1) {
+    const child = normalizeConfigEntry(valid[i]);
+    const accHasDefault = hasOwn(acc, "defaultLimits");
+    const childHasDefault = hasOwn(child, "defaultLimits");
+    const accDefault = accHasDefault ? acc.defaultLimits : undefined;
+    const childDefault = childHasDefault ? child.defaultLimits : undefined;
+
+    if (accHasDefault && childHasDefault) {
+      acc.defaultLimits = mergeLimitsPair(accDefault, childDefault, true, true);
+    }
+
+    const accRoles = isPlainObject(acc.limitsByRole) ? acc.limitsByRole : {};
+    const childRoles = isPlainObject(child.limitsByRole) ? child.limitsByRole : {};
+    const accRoleKeys = Object.keys(accRoles);
+    const childRoleKeys = Object.keys(childRoles);
+
+    if (hasOwn(acc, "limitsByRole") || childRoleKeys.length > 0) {
+      /** @type {Record<string, any>} */
+      const nextRoles = {};
+      for (const role of accRoleKeys) {
+        if (hasOwn(childRoles, role)) {
+          nextRoles[role] = mergeLimitsPair(accRoles[role], childRoles[role], true, true);
+        } else if (childHasDefault) {
+          nextRoles[role] = mergeLimitsPair(accRoles[role], childDefault, true, true);
+        } else {
+          nextRoles[role] = accRoles[role];
         }
       }
+      for (const role of childRoleKeys) {
+        if (hasOwn(nextRoles, role)) continue;
+        if (accHasDefault) {
+          // Cap new child role against parent's defaultLimits.
+          nextRoles[role] = mergeLimitsPair(accDefault, childRoles[role], true, true);
+        } else {
+          // Parent fails closed for unlisted roles; child cannot grant a new role.
+          nextRoles[role] = null;
+        }
+      }
+      acc.limitsByRole = nextRoles;
     }
-    if (Object.prototype.hasOwnProperty.call(cfg, "defaultLimits")) {
-      const nextDefault = mergeLimitsPair(
-        defaultLimits,
-        cfg.defaultLimits,
-        hasDefaultLimits,
-        true,
-      );
-      defaultLimits = nextDefault;
-      hasDefaultLimits = true;
+
+    // Tightening lists: union parent and child.
+    for (const key of TIGHTENING_TOOL_LIST_KEYS) {
+      const hasAcc = Array.isArray(acc[key]);
+      const hasChild = Array.isArray(child[key]);
+      if (hasAcc || hasChild) {
+        const union = new Set([
+          ...(hasAcc ? acc[key] : []),
+          ...(hasChild ? child[key] : []),
+        ]);
+        acc[key] = Array.from(union).sort();
+      }
+    }
+
+    // Permissive lists: child may only intersect (narrow), never add tools.
+    for (const key of PERMISSIVE_TOOL_LIST_KEYS) {
+      if (!Array.isArray(child[key])) continue;
+      if (!Array.isArray(acc[key])) {
+        delete acc[key];
+      } else {
+        const childSet = new Set(child[key]);
+        acc[key] = acc[key].filter((tool) => childSet.has(tool));
+      }
     }
   }
 
-  /** @type {Record<string, any>} */
-  const out = {};
-  if (hasLimitsByRole) out.limitsByRole = limitsByRole;
-  if (hasDefaultLimits) out.defaultLimits = defaultLimits;
-  for (const key of [
-    "localTools",
-    "discoveryTools",
-    "remoteReadTools",
-    "sideEffectTools",
-    "codeModeTools",
-  ]) {
-    const merged = mergeToolList(valid, key);
-    if (merged !== undefined) out[key] = merged;
-  }
-  return out;
+  stripRemoteReadsFromPermissive(acc);
+  return acc;
+}
+
+/**
+ * Evaluate whether a new runId on the same session represents a genuine new
+ * requesting turn (resetting the ledger) or a retry/failover/continuation
+ * (carrying counters, repeat keys, pinned role, and holds).
+ * @param {any} prevMeta
+ * @param {{ trigger: string, promptDigest: string | null, messageId: string | null, provenanceKind: string, provenanceKey: string | null }} nextInfo
+ * @param {{ seq: number, messageId: string | null, at: number } | undefined} sessionMsg
+ * @param {boolean} prevHeld
+ * @returns {boolean}
+ */
+function isGenuineNewTurn(prevMeta, nextInfo, sessionMsg, prevHeld) {
+  const trigger = nextInfo.trigger;
+  if (trigger && NON_USER_TRIGGERS.has(trigger)) return false;
+
+  const hasNewInboundMessage = Boolean(sessionMsg && sessionMsg.seq > prevMeta.userMessageSeq);
+  if (hasNewInboundMessage) return true;
+
+  const hasDistinctProvenance = Boolean(
+    nextInfo.provenanceKey && nextInfo.provenanceKey !== prevMeta.provenanceKey
+  );
+  if (hasDistinctProvenance) return true;
+
+  // An active, unclosed held turn cannot reset without a new inbound message
+  // or a distinct host-set inter_session delivery.
+  if (prevHeld && !prevMeta.ended) return false;
+
+  const hasDistinctMessageId = Boolean(
+    nextInfo.messageId && nextInfo.messageId !== prevMeta.messageId
+  );
+  if (hasDistinctMessageId) return true;
+
+  const isUserTrigger = trigger === "user" || nextInfo.provenanceKind === "external_user";
+  const hasDistinctUserPrompt = Boolean(
+    isUserTrigger &&
+      nextInfo.promptDigest &&
+      prevMeta.promptDigest &&
+      nextInfo.promptDigest !== prevMeta.promptDigest
+  );
+  if (hasDistinctUserPrompt) return true;
+
+  return false;
 }
 
 /**
  * Build a stateful enforcer bound to a turn-read-budget ledger.
  * @param {any} rawConfig
+ * @param {{ turnTtlMs?: number, maxTrackedTurns?: number }} [options]
  */
-function createTurnReadBudgetEnforcer(rawConfig) {
+function createTurnReadBudgetEnforcer(rawConfig, options) {
   const cfg = isPlainObject(rawConfig) ? /** @type {Record<string, any>} */ (rawConfig) : {};
+  const opts = isPlainObject(options) ? /** @type {Record<string, any>} */ (options) : {};
+  const turnTtlMs =
+    typeof opts.turnTtlMs === "number" && Number.isFinite(opts.turnTtlMs) && opts.turnTtlMs > 0
+      ? opts.turnTtlMs
+      : DEFAULT_TURN_TTL_MS;
+  const maxTrackedTurns =
+    typeof opts.maxTrackedTurns === "number" &&
+    Number.isSafeInteger(opts.maxTrackedTurns) &&
+    opts.maxTrackedTurns > 0
+      ? opts.maxTrackedTurns
+      : DEFAULT_MAX_TRACKED_TURNS;
+
   const ledger = createTurnReadBudget({
     limitsByRole: cfg.limitsByRole,
     defaultLimits: cfg.defaultLimits,
@@ -531,10 +772,13 @@ function createTurnReadBudgetEnforcer(rawConfig) {
   const configuredRoles = isPlainObject(cfg.limitsByRole)
     ? Object.keys(cfg.limitsByRole).sort()
     : [];
+  const configuredRolesSet = new Set(configuredRoles);
   const hasDefaultLimits = normalizeLimitsEntry(cfg.defaultLimits) !== null;
 
   /** @type {Map<string, string>} */
   const activeTurnBySession = new Map();
+  /** @type {Map<string, string>} */
+  const carriedTurnBySession = new Map();
   /** @type {Map<string, string>} */
   const sessionByTurn = new Map();
   /** @type {Map<string, string>} */
@@ -545,82 +789,259 @@ function createTurnReadBudgetEnforcer(rawConfig) {
   const heldTurns = new Map();
   /** @type {Set<string>} */
   const cancelledTurns = new Set();
+  /** @type {Map<string, string>} */
+  const turnIdByRunId = new Map();
+  /** @type {Map<string, { turnId: string, sessionKey: string | undefined, runIds: Set<string>, ended: boolean, endedWithError: boolean, promptDigest: string | null, messageId: string | null, userMessageSeq: number, provenanceKey: string | null, lastActivityAt: number }>} */
+  const turnMetaByTurn = new Map();
+  /** @type {Map<string, string>} */
+  const sessionKeyBySessionId = new Map();
+  /** @type {Map<string, { seq: number, messageId: string | null, at: number }>} */
+  const userMessageBySession = new Map();
+  /** @type {Map<string, { turnId: string, pageKey: string | undefined, discoveryKey: string | undefined, at: number }>} */
+  const inFlightRepeatKeys = new Map();
+
+  let messageSeqCounter = 0;
 
   /**
    * @param {any} ev
    * @param {any} ctxIn
    */
-  function resolveSessionId(ev, ctxIn) {
-    const raw =
-      (ctxIn && (ctxIn.sessionId || ctxIn.sessionKey)) ||
-      (ev && (ev.sessionId || ev.sessionKey));
-    return isNonBlankString(raw) ? raw.trim() : undefined;
+  function nowFrom(ev, ctxIn) {
+    const candidate = (ev && ev.now) ?? (ctxIn && ctxIn.now);
+    return typeof candidate === "number" && Number.isFinite(candidate) ? candidate : Date.now();
+  }
+
+  /**
+   * Record a sessionId -> sessionKey alias with bounded retention.
+   * @param {string | undefined} sessionId
+   * @param {string | undefined} sessionKey
+   */
+  function rememberSessionAlias(sessionId, sessionKey) {
+    if (!sessionId || !sessionKey || sessionId === sessionKey) return;
+    sessionKeyBySessionId.delete(sessionId);
+    sessionKeyBySessionId.set(sessionId, sessionKey);
+    while (sessionKeyBySessionId.size > maxTrackedTurns) {
+      sessionKeyBySessionId.delete(sessionKeyBySessionId.keys().next().value);
+    }
+  }
+
+  /**
+   * Resolve canonical session key, preferring sessionKey over opaque sessionId.
+   * Falls back to recorded sessionId -> sessionKey alias when sessionKey is absent.
+   * @param {any} ev
+   * @param {any} ctxIn
+   * @returns {string | undefined}
+   */
+  function resolveSessionKey(ev, ctxIn) {
+    const explicitKey =
+      (ctxIn && ctxIn.sessionKey) || (ev && ev.sessionKey);
+    const explicitId =
+      (ctxIn && ctxIn.sessionId) || (ev && ev.sessionId);
+    const keyStr = isNonBlankString(explicitKey) ? explicitKey.trim() : undefined;
+    const idStr = isNonBlankString(explicitId) ? explicitId.trim() : undefined;
+    if (keyStr) {
+      if (idStr) rememberSessionAlias(idStr, keyStr);
+      return keyStr;
+    }
+    if (idStr) {
+      return sessionKeyBySessionId.get(idStr) || idStr;
+    }
+    return undefined;
+  }
+
+  /**
+   * Map a raw run/turn identifier onto its canonical turnId (following retry aliases).
+   * @param {string | undefined} rawId
+   * @returns {string | undefined}
+   */
+  function canonicalizeTurnId(rawId) {
+    if (!isNonBlankString(rawId)) return undefined;
+    const id = rawId.trim();
+    return turnIdByRunId.get(id) || id;
   }
 
   /**
    * @param {any} ev
    * @param {any} ctxIn
-   * @param {string | undefined} sessionId
+   * @param {string | undefined} sessionKey
+   * @returns {string | undefined}
    */
-  function resolveTurnId(ev, ctxIn, sessionId) {
+  function resolveTurnId(ev, ctxIn, sessionKey) {
     const explicit =
       (ev && ev.turnId) ||
       (ctxIn && ctxIn.turnId) ||
       (ev && ev.runId) ||
       (ctxIn && ctxIn.runId);
-    if (isNonBlankString(explicit)) return explicit.trim();
-    if (sessionId && activeTurnBySession.has(sessionId)) {
-      return activeTurnBySession.get(sessionId);
+    if (isNonBlankString(explicit)) {
+      return canonicalizeTurnId(explicit);
     }
-    if (sessionId) return `session:${sessionId}`;
+    if (sessionKey && activeTurnBySession.has(sessionKey)) {
+      return activeTurnBySession.get(sessionKey);
+    }
+    if (sessionKey && carriedTurnBySession.has(sessionKey)) {
+      return carriedTurnBySession.get(sessionKey);
+    }
+    if (sessionKey) return `session:${sessionKey}`;
     return undefined;
   }
 
   /**
+   * Resolve role for a new turn using explicit role, session-kind keys derived from
+   * OpenClaw's sessionKey (cron, heartbeat, subagent), and agentId fallback.
    * @param {any} ev
    * @param {any} ctxIn
-   * @param {string | undefined} sessionId
-   * @param {string | undefined} turnId
+   * @param {string | undefined} sessionKey
+   * @returns {string | undefined}
    */
-  function resolveRole(ev, ctxIn, sessionId, turnId) {
-    const explicit =
-      (ev && ev.role) ||
-      (ctxIn && ctxIn.role) ||
-      (ctxIn && ctxIn.agentId) ||
-      (ev && ev.agentId);
-    if (isNonBlankString(explicit)) return explicit.trim();
-    const fromSession = agentIdFromSessionKey(sessionId);
-    if (fromSession) return fromSession;
-    if (turnId && roleByTurn.has(turnId)) return roleByTurn.get(turnId);
-    return undefined;
+  function resolveRoleForNewTurn(ev, ctxIn, sessionKey) {
+    const explicitRole = (ev && ev.role) || (ctxIn && ctxIn.role);
+    if (isNonBlankString(explicitRole)) return explicitRole.trim();
+
+    const rawSessionKey =
+      (ctxIn && isNonBlankString(ctxIn.sessionKey) && ctxIn.sessionKey.trim()) ||
+      (ev && isNonBlankString(ev.sessionKey) && ev.sessionKey.trim()) ||
+      sessionKey ||
+      "";
+    const explicitAgent = (ctxIn && ctxIn.agentId) || (ev && ev.agentId);
+    const agentId = isNonBlankString(explicitAgent)
+      ? explicitAgent.trim()
+      : agentIdFromSessionKey(rawSessionKey);
+
+    const jobRef = extractCronJobRef(rawSessionKey);
+    if (jobRef) {
+      const candidates = [`cron:${jobRef}`];
+      if (agentId) {
+        candidates.push(`${agentId}:cron:${jobRef}`);
+        candidates.push(`${agentId}:cron`);
+      }
+      candidates.push("cron");
+      for (const candidate of candidates) {
+        if (configuredRolesSet.has(candidate)) return candidate;
+      }
+    }
+
+    const trigger =
+      (ev && isNonBlankString(ev.trigger) && ev.trigger.trim().toLowerCase()) ||
+      (ctxIn && isNonBlankString(ctxIn.trigger) && ctxIn.trigger.trim().toLowerCase()) ||
+      "";
+    if (rawSessionKey.includes("heartbeat") || trigger === "heartbeat") {
+      const candidates = [];
+      if (agentId) candidates.push(`${agentId}:heartbeat`);
+      candidates.push("heartbeat");
+      for (const candidate of candidates) {
+        if (configuredRolesSet.has(candidate)) return candidate;
+      }
+    }
+
+    if (rawSessionKey.includes("subagent:")) {
+      const candidates = [];
+      if (agentId) candidates.push(`${agentId}:subagent`);
+      candidates.push("subagent");
+      for (const candidate of candidates) {
+        if (configuredRolesSet.has(candidate)) return candidate;
+      }
+    }
+
+    return agentId;
   }
 
   /**
-   * Drop all state for a single turn, including holds and session bindings.
+   * Return the pinned role for an existing turn, or resolve it for a new turn.
+   * A nested call or retry presenting a different agentId can never switch roles.
+   * @param {any} ev
+   * @param {any} ctxIn
+   * @param {string | undefined} sessionKey
+   * @param {string | undefined} turnId
+   * @returns {string | undefined}
+   */
+  function resolveRole(ev, ctxIn, sessionKey, turnId) {
+    if (turnId && roleByTurn.has(turnId)) return roleByTurn.get(turnId);
+    return resolveRoleForNewTurn(ev, ctxIn, sessionKey);
+  }
+
+  /**
+   * Ensure metadata exists for a turnId (e.g. direct admitToolCall without beginTurn).
+   * @param {string} turnId
+   * @param {string | undefined} sessionKey
+   * @param {number} now
+   */
+  function ensureTurnMeta(turnId, sessionKey, now) {
+    let meta = turnMetaByTurn.get(turnId);
+    if (!meta) {
+      pruneTurns(now, maxTrackedTurns - 1);
+      const sessionMsg = sessionKey ? userMessageBySession.get(sessionKey) : undefined;
+      meta = {
+        turnId,
+        sessionKey,
+        runIds: new Set([turnId]),
+        ended: false,
+        endedWithError: false,
+        promptDigest: null,
+        messageId: null,
+        userMessageSeq: sessionMsg ? sessionMsg.seq : 0,
+        provenanceKey: null,
+        lastActivityAt: now,
+      };
+      turnMetaByTurn.set(turnId, meta);
+      turnIdByRunId.set(turnId, turnId);
+    } else {
+      meta.lastActivityAt = now;
+      if (sessionKey && !meta.sessionKey) meta.sessionKey = sessionKey;
+    }
+    return meta;
+  }
+
+  /**
+   * Drop all state for a single turn, including holds, retry aliases, and in-flight keys.
    * @param {string | undefined} turnId
    */
   function endTurn(turnId) {
     if (!isNonBlankString(turnId)) return;
-    const id = turnId.trim();
+    const id = canonicalizeTurnId(turnId);
+    if (!id) return;
     ledger.endTurn(id);
     heldTurns.delete(id);
     cancelledTurns.delete(id);
     activeInvocationByTurn.delete(id);
     roleByTurn.delete(id);
-    const sid = sessionByTurn.get(id);
+
+    const meta = turnMetaByTurn.get(id);
+    if (meta) {
+      for (const alias of meta.runIds) {
+        if (turnIdByRunId.get(alias) === id) {
+          turnIdByRunId.delete(alias);
+        }
+      }
+      turnMetaByTurn.delete(id);
+    }
+    if (turnIdByRunId.get(id) === id) {
+      turnIdByRunId.delete(id);
+    }
+
+    const sid = sessionByTurn.get(id) || (meta && meta.sessionKey);
+    sessionByTurn.delete(id);
     if (sid) {
-      sessionByTurn.delete(id);
       if (activeTurnBySession.get(sid) === id) {
         activeTurnBySession.delete(sid);
+      }
+      if (carriedTurnBySession.get(sid) === id) {
+        carriedTurnBySession.delete(sid);
+      }
+    }
+
+    for (const [callId, entry] of inFlightRepeatKeys) {
+      if (entry.turnId === id) {
+        inFlightRepeatKeys.delete(callId);
       }
     }
   }
 
   /**
-   * Clear all tracked turns (e.g. on gateway_stop or test reset).
+   * Clear all tracked turns and auxiliary maps (e.g. on gateway_stop or test reset).
    */
   function endAllTurns() {
     const ids = new Set([
+      ...turnMetaByTurn.keys(),
       ...sessionByTurn.keys(),
       ...roleByTurn.keys(),
       ...heldTurns.keys(),
@@ -631,41 +1052,259 @@ function createTurnReadBudgetEnforcer(rawConfig) {
       endTurn(id);
     }
     activeTurnBySession.clear();
+    carriedTurnBySession.clear();
+    turnIdByRunId.clear();
+    turnMetaByTurn.clear();
+    inFlightRepeatKeys.clear();
+    sessionKeyBySessionId.clear();
+    userMessageBySession.clear();
   }
 
   /**
-   * Begin tracking a turn, cleaning up any stale unclosed turn on the same session.
-   * @param {{ turnId?: string, sessionId?: string, role?: string }} info
+   * Prune expired and overflow entries so long-lived gateways never leak turn state.
+   * @param {number} now
+   * @param {number} [maxAllowed]
+   */
+  function pruneTurns(now, maxAllowed) {
+    const cap = typeof maxAllowed === "number" ? Math.max(0, maxAllowed) : maxTrackedTurns;
+    const cutoff = now - turnTtlMs;
+    for (const [id, meta] of [...turnMetaByTurn.entries()]) {
+      if (meta.lastActivityAt < cutoff) {
+        endTurn(id);
+      }
+    }
+    if (turnMetaByTurn.size > cap) {
+      const sorted = Array.from(turnMetaByTurn.entries()).sort(
+        (a, b) => a[1].lastActivityAt - b[1].lastActivityAt
+      );
+      for (const [id] of sorted) {
+        if (turnMetaByTurn.size <= cap) break;
+        endTurn(id);
+      }
+    }
+    const maxInFlight = maxTrackedTurns * 4;
+    for (const [callId, entry] of [...inFlightRepeatKeys.entries()]) {
+      if (entry.at < cutoff) inFlightRepeatKeys.delete(callId);
+    }
+    while (inFlightRepeatKeys.size > maxInFlight) {
+      inFlightRepeatKeys.delete(inFlightRepeatKeys.keys().next().value);
+    }
+    while (userMessageBySession.size > maxTrackedTurns) {
+      userMessageBySession.delete(userMessageBySession.keys().next().value);
+    }
+    while (sessionKeyBySessionId.size > maxTrackedTurns) {
+      sessionKeyBySessionId.delete(sessionKeyBySessionId.keys().next().value);
+    }
+  }
+
+  /**
+   * Record an inbound user message on a session so the next before_agent_run knows
+   * a genuine new requesting turn arrived (does not clear an active hold immediately).
+   * @param {any} event
+   * @param {any} context
+   */
+  function noteMessageReceived(event, context) {
+    const ev = isPlainObject(event) ? event : {};
+    const ctxIn = isPlainObject(context) ? context : {};
+    const sessionKey = resolveSessionKey(ev, ctxIn);
+    if (!sessionKey) return;
+    const now = nowFrom(ev, ctxIn);
+    pruneTurns(now);
+    const messageIdRaw = ev.messageId || ctxIn.messageId;
+    const messageId = isNonBlankString(messageIdRaw) ? messageIdRaw.trim() : null;
+    messageSeqCounter += 1;
+    userMessageBySession.delete(sessionKey);
+    userMessageBySession.set(sessionKey, { seq: messageSeqCounter, messageId, at: now });
+  }
+
+  /**
+   * Begin or continue tracking a turn. Retries, failovers, and continuations carry
+   * the existing ledger and any hold; genuine new user turns or distinct inter_session
+   * deliveries reset cleanly.
+   * @param {{ turnId?: string, runId?: string, sessionKey?: string, sessionId?: string, role?: string, agentId?: string, prompt?: string, messageId?: string, trigger?: string, inputProvenance?: any, now?: number }} info
    */
   function beginTurn(info) {
     const i = isPlainObject(info) ? info : {};
-    const sessionId = isNonBlankString(i.sessionId) ? i.sessionId.trim() : undefined;
-    const turnId = isNonBlankString(i.turnId)
-      ? i.turnId.trim()
-      : sessionId
-        ? `session:${sessionId}`
-        : undefined;
-    if (!turnId) return undefined;
+    const now = typeof i.now === "number" && Number.isFinite(i.now) ? i.now : Date.now();
+    pruneTurns(now);
 
-    if (sessionId) {
-      const prev = activeTurnBySession.get(sessionId);
-      if (prev && prev !== turnId) {
-        endTurn(prev);
+    const sessionKey = resolveSessionKey(i, i);
+    const incomingRunRaw = i.turnId || i.runId;
+    const incomingRunId = isNonBlankString(incomingRunRaw) ? incomingRunRaw.trim() : undefined;
+    if (!incomingRunId && !sessionKey) return undefined;
+
+    const trigger = isNonBlankString(i.trigger) ? i.trigger.trim().toLowerCase() : "";
+    const promptDigest = hashPromptText(i.prompt !== undefined ? i.prompt : i.content);
+    const messageId = isNonBlankString(i.messageId) ? i.messageId.trim() : null;
+    const provenance = i.inputProvenance;
+    const provenanceKind =
+      isPlainObject(provenance) && isNonBlankString(provenance.kind)
+        ? String(provenance.kind).trim()
+        : "";
+    const provenanceKey = hashInterSessionProvenance(provenance);
+    const sessionMsg = sessionKey ? userMessageBySession.get(sessionKey) : undefined;
+
+    const prevId =
+      (sessionKey && (activeTurnBySession.get(sessionKey) || carriedTurnBySession.get(sessionKey))) ||
+      (incomingRunId && turnIdByRunId.get(incomingRunId));
+
+    if (prevId) {
+      const prevMeta = ensureTurnMeta(prevId, sessionKey, now);
+      if (incomingRunId && (prevId === incomingRunId || prevMeta.runIds.has(incomingRunId))) {
+        prevMeta.ended = false;
+        prevMeta.lastActivityAt = now;
+        if (sessionKey) {
+          carriedTurnBySession.delete(sessionKey);
+          activeTurnBySession.set(sessionKey, prevId);
+          sessionByTurn.set(prevId, sessionKey);
+        }
+        if (!roleByTurn.has(prevId)) {
+          const role = resolveRoleForNewTurn(i, i, sessionKey);
+          if (role) roleByTurn.set(prevId, role);
+        }
+        return prevId;
       }
-      activeTurnBySession.set(sessionId, turnId);
-      sessionByTurn.set(turnId, sessionId);
+
+      const newTurn = isGenuineNewTurn(
+        prevMeta,
+        { trigger, promptDigest, messageId, provenanceKind, provenanceKey },
+        sessionMsg,
+        heldTurns.has(prevId)
+      );
+
+      if (!newTurn) {
+        // Carry ledger, counters, pinned role, and any hold across the retry/failover.
+        if (incomingRunId) {
+          prevMeta.runIds.add(incomingRunId);
+          turnIdByRunId.set(incomingRunId, prevId);
+        }
+        prevMeta.ended = false;
+        prevMeta.lastActivityAt = now;
+        if (sessionKey) {
+          carriedTurnBySession.delete(sessionKey);
+          activeTurnBySession.set(sessionKey, prevId);
+          sessionByTurn.set(prevId, sessionKey);
+        }
+        return prevId;
+      }
+
+      endTurn(prevId);
     }
-    if (isNonBlankString(i.role)) {
-      roleByTurn.set(turnId, i.role.trim());
+
+    const turnId = incomingRunId || `session:${sessionKey}`;
+    pruneTurns(now, maxTrackedTurns - 1);
+    const meta = {
+      turnId,
+      sessionKey,
+      runIds: new Set([turnId]),
+      ended: false,
+      endedWithError: false,
+      promptDigest,
+      messageId,
+      userMessageSeq: sessionMsg ? sessionMsg.seq : 0,
+      provenanceKey,
+      lastActivityAt: now,
+    };
+    turnMetaByTurn.set(turnId, meta);
+    turnIdByRunId.set(turnId, turnId);
+    if (sessionKey) {
+      activeTurnBySession.set(sessionKey, turnId);
+      sessionByTurn.set(turnId, sessionKey);
+      carriedTurnBySession.delete(sessionKey);
     }
+    const role = resolveRoleForNewTurn(i, i, sessionKey);
+    if (role) roleByTurn.set(turnId, role);
     return turnId;
+  }
+
+  /**
+   * Handle agent_end: clean turns without a hold or error are freed immediately;
+   * held or errored/aborted runs remain carried on the session so retries cannot
+   * reset the budget or clear the hold.
+   * @param {any} event
+   * @param {any} context
+   */
+  function endAgentRun(event, context) {
+    const ev = isPlainObject(event) ? event : {};
+    const ctxIn = isPlainObject(context) ? context : {};
+    const now = nowFrom(ev, ctxIn);
+    const sessionKey = resolveSessionKey(ev, ctxIn);
+    const explicitRun = (ev.turnId || ctxIn.turnId || ev.runId || ctxIn.runId);
+    const turnId = isNonBlankString(explicitRun)
+      ? canonicalizeTurnId(explicitRun)
+      : sessionKey
+        ? activeTurnBySession.get(sessionKey) || carriedTurnBySession.get(sessionKey)
+        : undefined;
+    if (!turnId) return;
+
+    const isErrorOrAbort =
+      Boolean(ev.error) || ev.aborted === true || ev.success === false;
+    const isHeld = heldTurns.has(turnId);
+
+    if (!isErrorOrAbort && !isHeld) {
+      endTurn(turnId);
+      return;
+    }
+
+    const meta = ensureTurnMeta(turnId, sessionKey, now);
+    meta.ended = true;
+    meta.endedWithError = isErrorOrAbort;
+    meta.lastActivityAt = now;
+    const sid = sessionKey || sessionByTurn.get(turnId) || meta.sessionKey;
+    if (sid) {
+      if (activeTurnBySession.get(sid) === turnId) {
+        activeTurnBySession.delete(sid);
+      }
+      carriedTurnBySession.set(sid, turnId);
+    }
+  }
+
+  /**
+   * Handle after_tool_call: release only the repeat key when a paginated read or
+   * discovery call fails, leaving its consumed budget slot charged.
+   * @param {any} event
+   * @param {any} context
+   */
+  function noteToolCallResult(event, context) {
+    const ev = isPlainObject(event) ? event : {};
+    const ctxIn = isPlainObject(context) ? context : {};
+    const toolCallIdRaw = ev.toolCallId || ctxIn.toolCallId;
+    if (!isNonBlankString(toolCallIdRaw)) return;
+    const toolCallId = toolCallIdRaw.trim();
+    const entry = inFlightRepeatKeys.get(toolCallId);
+    if (!entry) return;
+    inFlightRepeatKeys.delete(toolCallId);
+    if (isToolResultError(ev, ctxIn)) {
+      ledger.releaseRepeatKey(entry.turnId, {
+        pageKey: entry.pageKey,
+        discoveryKey: entry.discoveryKey,
+      });
+    }
+  }
+
+  /**
+   * Release repeat keys for a specific toolCallId (e.g. human denied an ASK call)
+   * without refunding its charged budget slot or clearing a hold.
+   * @param {string | undefined} toolCallIdRaw
+   */
+  function releaseCallRepeatKey(toolCallIdRaw) {
+    if (!isNonBlankString(toolCallIdRaw)) return;
+    const toolCallId = toolCallIdRaw.trim();
+    const entry = inFlightRepeatKeys.get(toolCallId);
+    if (!entry) return;
+    inFlightRepeatKeys.delete(toolCallId);
+    ledger.releaseRepeatKey(entry.turnId, {
+      pageKey: entry.pageKey,
+      discoveryKey: entry.discoveryKey,
+    });
   }
 
   /**
    * @param {string | undefined} turnId
    */
   function isTurnHeld(turnId) {
-    return Boolean(isNonBlankString(turnId) && heldTurns.has(turnId.trim()));
+    const id = canonicalizeTurnId(turnId);
+    return Boolean(id && heldTurns.has(id));
   }
 
   /**
@@ -675,8 +1314,8 @@ function createTurnReadBudgetEnforcer(rawConfig) {
   function isTurnHeldForEvent(event, context) {
     const ev = isPlainObject(event) ? event : {};
     const ctxIn = isPlainObject(context) ? context : {};
-    const sessionId = resolveSessionId(ev, ctxIn);
-    const turnId = resolveTurnId(ev, ctxIn, sessionId);
+    const sessionKey = resolveSessionKey(ev, ctxIn);
+    const turnId = resolveTurnId(ev, ctxIn, sessionKey);
     return isTurnHeld(turnId);
   }
 
@@ -684,7 +1323,8 @@ function createTurnReadBudgetEnforcer(rawConfig) {
    * @param {string | undefined} turnId
    */
   function snapshot(turnId) {
-    return ledger.snapshot(isNonBlankString(turnId) ? turnId.trim() : "");
+    const id = canonicalizeTurnId(turnId);
+    return ledger.snapshot(id || "");
   }
 
   /**
@@ -704,19 +1344,23 @@ function createTurnReadBudgetEnforcer(rawConfig) {
   }
 
   /**
-   * Admit a single tool call against the turn's read budget ledger.
+   * Admit a single tool call and return both the decision and any repeat keys used.
    * @param {any} event
    * @param {any} context
    */
-  function admitToolCall(event, context) {
+  function admitToolCallInternal(event, context) {
     const ev = isPlainObject(event) ? event : {};
     const ctxIn = isPlainObject(context) ? context : {};
-    const sessionId = resolveSessionId(ev, ctxIn);
-    const turnId = resolveTurnId(ev, ctxIn, sessionId);
-    const role = resolveRole(ev, ctxIn, sessionId, turnId);
+    const now = nowFrom(ev, ctxIn);
+    pruneTurns(now);
+
+    const sessionKey = resolveSessionKey(ev, ctxIn);
+    const turnId = resolveTurnId(ev, ctxIn, sessionKey);
+    const role = resolveRole(ev, ctxIn, sessionKey, turnId);
     const toolName = ev.toolName != null ? ev.toolName : ctxIn.toolName;
     const params = ev.params !== undefined ? ev.params : ctxIn.params;
-    const toolCallId = ev.toolCallId || ctxIn.toolCallId;
+    const toolCallIdRaw = ev.toolCallId || ctxIn.toolCallId;
+    const toolCallId = isNonBlankString(toolCallIdRaw) ? toolCallIdRaw.trim() : undefined;
     const parentToolCallId =
       ev.parentToolCallId ||
       ctxIn.parentToolCallId ||
@@ -730,16 +1374,48 @@ function createTurnReadBudgetEnforcer(rawConfig) {
       parentToolCallId ||
       (turnId ? activeInvocationByTurn.get(turnId) : undefined);
 
-    if (sessionId && turnId && !activeTurnBySession.has(sessionId)) {
-      activeTurnBySession.set(sessionId, turnId);
-      sessionByTurn.set(turnId, sessionId);
-    }
-    if (turnId && role && !roleByTurn.has(turnId)) {
-      roleByTurn.set(turnId, role);
+    if (turnId) {
+      ensureTurnMeta(turnId, sessionKey, now);
+      if (sessionKey && !activeTurnBySession.has(sessionKey) && !carriedTurnBySession.has(sessionKey)) {
+        activeTurnBySession.set(sessionKey, turnId);
+        sessionByTurn.set(turnId, sessionKey);
+      }
+      if (role && !roleByTurn.has(turnId)) {
+        roleByTurn.set(turnId, role);
+      }
     }
 
     const classification = classifyToolCall(toolName, params, cfg);
     const held = turnId ? heldTurns.get(turnId) : undefined;
+
+    if (classification.category === "metered_side_effect") {
+      if (held) {
+        const effectiveRole = role || held.role || "unknown";
+        const denied = ledger.admit({
+          turnId,
+          role: effectiveRole,
+          kind: KIND.REMOTE_READ,
+        });
+        return {
+          decision: { ...denied, blockedAction: classification.blockedAction },
+          turnId,
+        };
+      }
+      const decision = ledger.admit({
+        turnId,
+        role,
+        kind: KIND.REMOTE_READ,
+        nested,
+        invocationId,
+      });
+      recordDecision(turnId, role, decision);
+      return {
+        decision: decision.allow
+          ? decision
+          : { ...decision, blockedAction: classification.blockedAction },
+        turnId,
+      };
+    }
 
     if (classification.category === "side_effect") {
       if (held) {
@@ -750,20 +1426,19 @@ function createTurnReadBudgetEnforcer(rawConfig) {
           kind: KIND.REMOTE_READ,
         });
         return {
-          ...denied,
-          blockedAction: classification.blockedAction,
+          decision: { ...denied, blockedAction: classification.blockedAction },
+          turnId,
         };
       }
-      const snap = ledger.snapshot(turnId || "");
+      // Fail closed on missing/invalid limits for writes, messages, and handoffs too.
+      const check = ledger.admit({
+        turnId,
+        role,
+        kind: KIND.LOCAL,
+      });
       return {
-        allow: true,
-        verdict: VERDICT.ALLOW,
-        reason: REASON.LOCAL,
-        hold: false,
-        partialCoverage: false,
-        counts: snap.counts,
-        limits: snap.limits,
-        actions: { ...NO_ACTIONS },
+        decision: check.allow ? check : { ...check, blockedAction: classification.blockedAction },
+        turnId,
       };
     }
 
@@ -775,7 +1450,10 @@ function createTurnReadBudgetEnforcer(rawConfig) {
           role: effectiveRole,
           kind: KIND.REMOTE_READ,
         });
-        return recordDecision(turnId, effectiveRole, denied);
+        return {
+          decision: recordDecision(turnId, effectiveRole, denied),
+          turnId,
+        };
       }
       const check = ledger.admit({
         turnId,
@@ -786,21 +1464,24 @@ function createTurnReadBudgetEnforcer(rawConfig) {
         const nextInvId =
           (isNonBlankString(ev.invocationId) && ev.invocationId.trim()) ||
           (isNonBlankString(ctxIn.invocationId) && ctxIn.invocationId.trim()) ||
-          (isNonBlankString(toolCallId) && toolCallId.trim()) ||
+          toolCallId ||
           undefined;
         if (nextInvId) activeInvocationByTurn.set(turnId, nextInvId);
       }
-      return check;
+      return { decision: check, turnId };
     }
 
     if (classification.category === "local") {
-      return ledger.admit({
+      return {
+        decision: ledger.admit({
+          turnId,
+          role,
+          kind: KIND.LOCAL,
+          pageKey: ev.pageKey !== undefined ? ev.pageKey : ctxIn.pageKey,
+          discoveryKey: ev.discoveryKey !== undefined ? ev.discoveryKey : ctxIn.discoveryKey,
+        }),
         turnId,
-        role,
-        kind: KIND.LOCAL,
-        pageKey: ev.pageKey !== undefined ? ev.pageKey : ctxIn.pageKey,
-        discoveryKey: ev.discoveryKey !== undefined ? ev.discoveryKey : ctxIn.discoveryKey,
-      });
+      };
     }
 
     if (classification.category === "discovery") {
@@ -814,7 +1495,14 @@ function createTurnReadBudgetEnforcer(rawConfig) {
         nested,
         invocationId,
       });
-      return recordDecision(turnId, role, decision);
+      if (decision.allow && turnId && toolCallId && isNonBlankString(discoveryKey)) {
+        inFlightRepeatKeys.set(toolCallId, { turnId, pageKey: undefined, discoveryKey, at: now });
+      }
+      return {
+        decision: recordDecision(turnId, role, decision),
+        turnId,
+        discoveryKey: isNonBlankString(discoveryKey) ? discoveryKey : undefined,
+      };
     }
 
     const explicitPageKey = ev.pageKey !== undefined ? ev.pageKey : ctxIn.pageKey;
@@ -827,11 +1515,28 @@ function createTurnReadBudgetEnforcer(rawConfig) {
       nested,
       invocationId,
     });
-    return recordDecision(turnId, role, decision);
+    if (decision.allow && turnId && toolCallId && isNonBlankString(pageKey)) {
+      inFlightRepeatKeys.set(toolCallId, { turnId, pageKey, discoveryKey: undefined, at: now });
+    }
+    return {
+      decision: recordDecision(turnId, role, decision),
+      turnId,
+      pageKey: isNonBlankString(pageKey) ? pageKey : undefined,
+    };
+  }
+
+  /**
+   * Admit a single tool call against the turn's read budget ledger.
+   * @param {any} event
+   * @param {any} context
+   */
+  function admitToolCall(event, context) {
+    return admitToolCallInternal(event, context).decision;
   }
 
   /**
    * Admit before sending, and only invoke remoteFn when allowed and not aborted.
+   * On failure, releases only the repeat key while keeping the budget slot charged.
    * @param {any} callSpec
    * @param {any} context
    * @param {() => any} remoteFn
@@ -840,14 +1545,15 @@ function createTurnReadBudgetEnforcer(rawConfig) {
     const spec = isPlainObject(callSpec) ? callSpec : {};
     const ctx = isPlainObject(context) ? context : {};
     const signal = ctx.signal || spec.signal;
-    const sessionId = resolveSessionId(spec, ctx);
-    const turnId = resolveTurnId(spec, ctx, sessionId);
+    const sessionKey = resolveSessionKey(spec, ctx);
+    const turnId = resolveTurnId(spec, ctx, sessionKey);
 
     if ((signal && signal.aborted) || (turnId && cancelledTurns.has(turnId))) {
       throw createAbortError("turn cancelled before remote request");
     }
 
-    const decision = admitToolCall(spec, ctx);
+    const admitted = admitToolCallInternal(spec, ctx);
+    const { decision } = admitted;
     if (!decision.allow) {
       return {
         ok: false,
@@ -857,19 +1563,29 @@ function createTurnReadBudgetEnforcer(rawConfig) {
       };
     }
 
-    const value = await remoteFn();
-    return {
-      ok: true,
-      blocked: false,
-      decision,
-      value,
-    };
+    try {
+      const value = await remoteFn();
+      return {
+        ok: true,
+        blocked: false,
+        decision,
+        value,
+      };
+    } catch (err) {
+      if (admitted.turnId && (admitted.pageKey || admitted.discoveryKey)) {
+        ledger.releaseRepeatKey(admitted.turnId, {
+          pageKey: admitted.pageKey,
+          discoveryKey: admitted.discoveryKey,
+        });
+      }
+      throw err;
+    }
   }
 
   /**
    * Run a turn with guaranteed endTurn() cleanup across success, error,
    * cancellation (AbortSignal), and retries.
-   * @param {{ turnId: string, sessionId?: string, role?: string, signal?: AbortSignal }} turnCtx
+   * @param {{ turnId: string, sessionKey?: string, sessionId?: string, role?: string, signal?: AbortSignal }} turnCtx
    * @param {(handle: object) => any} fn
    */
   async function runTurn(turnCtx, fn) {
@@ -879,6 +1595,7 @@ function createTurnReadBudgetEnforcer(rawConfig) {
       throw new TypeError("runTurn requires a non-blank turnId");
     }
     const role = isNonBlankString(ctx.role) ? ctx.role.trim() : undefined;
+    const sessionKey = isNonBlankString(ctx.sessionKey) ? ctx.sessionKey.trim() : undefined;
     const sessionId = isNonBlankString(ctx.sessionId) ? ctx.sessionId.trim() : undefined;
     const signal = ctx.signal;
 
@@ -886,7 +1603,7 @@ function createTurnReadBudgetEnforcer(rawConfig) {
       cancelledTurns.add(turnId);
     };
 
-    beginTurn({ turnId, sessionId, role });
+    beginTurn({ turnId, sessionKey, sessionId, role });
     if (signal && typeof signal.addEventListener === "function") {
       if (signal.aborted) {
         cancelledTurns.add(turnId);
@@ -896,7 +1613,7 @@ function createTurnReadBudgetEnforcer(rawConfig) {
       signal.addEventListener("abort", onAbort, { once: true });
     }
 
-    const baseCtx = { turnId, sessionId, role, signal };
+    const baseCtx = { turnId, sessionKey, sessionId, role, signal };
 
     const handle = {
       turnId,
@@ -914,7 +1631,7 @@ function createTurnReadBudgetEnforcer(rawConfig) {
         const invId = isNonBlankString(invocationId) ? invocationId.trim() : undefined;
         const boundary = admitToolCall(
           { toolName: "code_mode", turnId, role, invocationId: invId },
-          baseCtx,
+          baseCtx
         );
         if (!boundary.allow) {
           return {
@@ -938,7 +1655,7 @@ function createTurnReadBudgetEnforcer(rawConfig) {
                 nested: true,
                 invocationId: invId,
               },
-              nestedCtx,
+              nestedCtx
             );
           },
           invoke(callSpec, remoteFn) {
@@ -951,7 +1668,7 @@ function createTurnReadBudgetEnforcer(rawConfig) {
                 invocationId: invId,
               },
               nestedCtx,
-              remoteFn,
+              remoteFn
             );
           },
           snapshot() {
@@ -991,12 +1708,16 @@ function createTurnReadBudgetEnforcer(rawConfig) {
 
   return {
     beginTurn,
+    noteMessageReceived,
+    noteToolCallResult,
+    releaseCallRepeatKey,
     admitToolCall,
     guardCall,
     runTurn,
     snapshot,
     isTurnHeld,
     isTurnHeldForEvent,
+    endAgentRun,
     endTurn,
     endAllTurns,
     statusSummary,

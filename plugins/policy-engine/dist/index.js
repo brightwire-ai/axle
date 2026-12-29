@@ -68,7 +68,15 @@ const EMPTY_COUNTS = Object.freeze({
  * @param {any[]} adminPolicies
  */
 function buildTurnBudgetState(rawBudgetConfig, adminPolicies) {
+  // Parent-to-child order: adminPolicies first (highest authority), then plugin config.
   const configs = [];
+  if (Array.isArray(adminPolicies)) {
+    for (const policy of adminPolicies) {
+      if (policy && typeof policy === "object" && policy.type === "turn_read_budget") {
+        configs.push(policy);
+      }
+    }
+  }
   if (
     rawBudgetConfig &&
     typeof rawBudgetConfig === "object" &&
@@ -76,13 +84,6 @@ function buildTurnBudgetState(rawBudgetConfig, adminPolicies) {
     /** @type {Record<string, unknown>} */ (rawBudgetConfig).enabled === true
   ) {
     configs.push(rawBudgetConfig);
-  }
-  if (Array.isArray(adminPolicies)) {
-    for (const policy of adminPolicies) {
-      if (policy && typeof policy === "object" && policy.type === "turn_read_budget") {
-        configs.push(policy);
-      }
-    }
   }
   if (!configs.length) {
     return { turnReadBudget: null, turnBudgetEnforcer: null };
@@ -285,7 +286,7 @@ async function runTurn(turnCtx, fn) {
       err.name = "AbortError";
       throw err;
     }
-    const baseCtx = { turnId, sessionId: ctx.sessionId, role: ctx.role, signal };
+    const baseCtx = { turnId, sessionKey: ctx.sessionKey, sessionId: ctx.sessionId, role: ctx.role, signal };
     const handle = {
       turnId,
       role: ctx.role,
@@ -343,27 +344,56 @@ function endTurn(turnId) {
 }
 
 /**
- * Extract turn identifiers from lifecycle hook event/context objects.
+ * Extract turn identifiers and lifecycle metadata from Gateway hook event/context objects.
+ * Prefers sessionKey over opaque sessionId, matching OpenClaw's hook contract.
  * @param {any} event
  * @param {any} context
  */
 function hookTurnInfo(event, context) {
   const ev = event && typeof event === "object" ? event : {};
   const ctxIn = context && typeof context === "object" ? context : {};
-  const sessionIdRaw =
-    ctxIn.sessionId || ctxIn.sessionKey || ev.sessionId || ev.sessionKey;
+  const sessionKeyRaw = ctxIn.sessionKey || ev.sessionKey;
+  const sessionKey =
+    typeof sessionKeyRaw === "string" && sessionKeyRaw.trim() ? sessionKeyRaw.trim() : undefined;
+  const sessionIdRaw = ctxIn.sessionId || ev.sessionId;
   const sessionId =
     typeof sessionIdRaw === "string" && sessionIdRaw.trim() ? sessionIdRaw.trim() : undefined;
+  const effectiveSession = sessionKey || sessionId;
   const turnIdRaw = ev.turnId || ctxIn.turnId || ev.runId || ctxIn.runId;
-  const turnId =
-    typeof turnIdRaw === "string" && turnIdRaw.trim()
-      ? turnIdRaw.trim()
-      : sessionId
-        ? `session:${sessionId}`
-        : undefined;
-  const roleRaw = ev.role || ctxIn.role || ctxIn.agentId || ev.agentId;
+  const runId =
+    typeof turnIdRaw === "string" && turnIdRaw.trim() ? turnIdRaw.trim() : undefined;
+  const turnId = runId || (effectiveSession ? `session:${effectiveSession}` : undefined);
+  const roleRaw = ev.role || ctxIn.role;
   const role = typeof roleRaw === "string" && roleRaw.trim() ? roleRaw.trim() : undefined;
-  return { turnId, sessionId, role };
+  const agentIdRaw = ctxIn.agentId || ev.agentId;
+  const agentId =
+    typeof agentIdRaw === "string" && agentIdRaw.trim() ? agentIdRaw.trim() : undefined;
+  const prompt = ev.prompt !== undefined ? ev.prompt : ev.content;
+  const messageIdRaw = ev.messageId || ctxIn.messageId;
+  const messageId =
+    typeof messageIdRaw === "string" && messageIdRaw.trim() ? messageIdRaw.trim() : undefined;
+  const triggerRaw = ev.trigger || ctxIn.trigger;
+  const trigger =
+    typeof triggerRaw === "string" && triggerRaw.trim() ? triggerRaw.trim() : undefined;
+  const inputProvenance =
+    (ctxIn.inputProvenance && typeof ctxIn.inputProvenance === "object"
+      ? ctxIn.inputProvenance
+      : undefined) ||
+    (ev.inputProvenance && typeof ev.inputProvenance === "object"
+      ? ev.inputProvenance
+      : undefined);
+  return {
+    turnId,
+    runId,
+    sessionKey,
+    sessionId,
+    role,
+    agentId,
+    prompt,
+    messageId,
+    trigger,
+    inputProvenance,
+  };
 }
 
 /**
@@ -408,9 +438,11 @@ function noteToolAllowed(sessionId) {
  * @param {object} result
  * @param {object} evalCtx
  * @param {unknown} originalParams
+ * @param {{ onApprovalDenied?: () => void }} [opts]
  */
-function mapVerdictToHookResult(result, evalCtx, originalParams) {
+function mapVerdictToHookResult(result, evalCtx, originalParams, opts) {
   const verdict = result && result.verdict;
+  const onApprovalDenied = opts && typeof opts.onApprovalDenied === "function" ? opts.onApprovalDenied : undefined;
 
   if (verdict === types.VERDICT.DENY) {
     const reason = truncateStr(result.reason || "denied by policy", 300);
@@ -438,6 +470,12 @@ function mapVerdictToHookResult(result, evalCtx, originalParams) {
           if (decision === "allow-once" || decision === "allow-always") {
             try {
               noteToolAllowed(sessionId);
+            } catch (_) {
+              /* non-fatal */
+            }
+          } else if (onApprovalDenied) {
+            try {
+              onApprovalDenied();
             } catch (_) {
               /* non-fatal */
             }
@@ -477,16 +515,17 @@ function createBeforeToolCallHandler() {
       const ctxIn = context && typeof context === "object" ? context : {};
 
       const sessionIdRaw =
-        ctxIn.sessionId ||
         ctxIn.sessionKey ||
-        ev.sessionId ||
         ev.sessionKey ||
+        ctxIn.sessionId ||
+        ev.sessionId ||
         "default";
       const sessionId = String(sessionIdRaw);
       const agentId = ctxIn.agentId || ev.agentId;
       const runId = ev.runId != null ? ev.runId : ctxIn.runId;
       const toolName = ev.toolName;
       const params = ev.params;
+      const toolCallId = ev.toolCallId || ctxIn.toolCallId;
 
       const spawn = decideSubagentSpawn(toolName, params);
       if (!spawn.allow) {
@@ -533,9 +572,11 @@ function createBeforeToolCallHandler() {
         ctx: evalCtx,
       });
 
+      // Charge both ALLOW and ASK verdicts fail-closed so approval-gated reads
+      // cannot bypass the turn budget or avoid triggering a hold.
       if (
         result &&
-        result.verdict === types.VERDICT.ALLOW &&
+        (result.verdict === types.VERDICT.ALLOW || result.verdict === types.VERDICT.ASK) &&
         STATE.enabled &&
         STATE.turnBudgetEnforcer
       ) {
@@ -546,7 +587,18 @@ function createBeforeToolCallHandler() {
         }
       }
 
-      return mapVerdictToHookResult(result, evalCtx, params);
+      const enforcerRef = STATE.turnBudgetEnforcer;
+      const onApprovalDenied =
+        result &&
+        result.verdict === types.VERDICT.ASK &&
+        enforcerRef &&
+        toolCallId
+          ? () => {
+              enforcerRef.releaseCallRepeatKey(toolCallId);
+            }
+          : undefined;
+
+      return mapVerdictToHookResult(result, evalCtx, params, { onApprovalDenied });
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
       console.warn(`${LOG_PREFIX} before_tool_call error (fail-closed): ${msg}`);
@@ -559,15 +611,47 @@ function createBeforeToolCallHandler() {
 }
 
 /**
- * Build before_agent_run handler: binds turn tracking and clears any stale
- * unclosed turn previously bound to the same session.
+ * Build message_received handler: records inbound user message arrival so the
+ * next before_agent_run distinguishes a genuine new user turn from a retry.
+ */
+function createMessageReceivedHandler() {
+  return function messageReceivedHandler(event, context) {
+    try {
+      if (!STATE.enabled || !STATE.turnBudgetEnforcer) return;
+      STATE.turnBudgetEnforcer.noteMessageReceived(event, context);
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      console.warn(`${LOG_PREFIX} message_received error: ${msg}`);
+    }
+  };
+}
+
+/**
+ * Build after_tool_call handler: releases repeat keys on failed paginated reads
+ * or discovery calls without refunding consumed budget slots.
+ */
+function createAfterToolCallHandler() {
+  return function afterToolCallHandler(event, context) {
+    try {
+      if (!STATE.enabled || !STATE.turnBudgetEnforcer) return;
+      STATE.turnBudgetEnforcer.noteToolCallResult(event, context);
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      console.warn(`${LOG_PREFIX} after_tool_call error: ${msg}`);
+    }
+  };
+}
+
+/**
+ * Build before_agent_run handler: binds turn tracking, carrying state across
+ * retries/failovers and resetting only on genuine new requesting turns.
  */
 function createBeforeAgentRunHandler() {
   return function beforeAgentRunHandler(event, context) {
     try {
       if (!STATE.enabled || !STATE.turnBudgetEnforcer) return;
       const info = hookTurnInfo(event, context);
-      if (info.turnId) {
+      if (info.runId || info.sessionKey || info.sessionId) {
         STATE.turnBudgetEnforcer.beginTurn(info);
       }
     } catch (err) {
@@ -578,15 +662,18 @@ function createBeforeAgentRunHandler() {
 }
 
 /**
- * Build agent_end handler: guarantees endTurn() cleanup across success,
- * error, and cancellation paths.
+ * Build agent_end handler: frees clean non-held turns immediately and carries
+ * held or errored/aborted runs so retries cannot reset the budget or hold.
  */
 function createAgentEndHandler() {
   return function agentEndHandler(event, context) {
     try {
+      if (STATE.turnBudgetEnforcer) {
+        STATE.turnBudgetEnforcer.endAgentRun(event, context);
+      }
       const info = hookTurnInfo(event, context);
       if (info.turnId) {
-        endTurn(info.turnId);
+        turnReadBudgetBuiltin.endTurn(info.turnId);
       }
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
@@ -686,6 +773,12 @@ function register(pluginApi) {
       pluginApi.on("before_tool_call", createBeforeToolCallHandler(), {
         priority: 80,
       });
+      pluginApi.on("after_tool_call", createAfterToolCallHandler(), {
+        priority: 80,
+      });
+      pluginApi.on("message_received", createMessageReceivedHandler(), {
+        priority: 80,
+      });
       pluginApi.on("before_agent_run", createBeforeAgentRunHandler(), {
         priority: 80,
       });
@@ -695,7 +788,9 @@ function register(pluginApi) {
       pluginApi.on("gateway_stop", createGatewayStopHandler(), {
         priority: 80,
       });
-      console.log(`${LOG_PREFIX} before_tool_call hook attached (priority 80)`);
+      console.log(
+        `${LOG_PREFIX} hooks attached: before_tool_call, after_tool_call, message_received, before_agent_run, agent_end, gateway_stop (priority 80)`
+      );
     } else {
       console.warn(
         `${LOG_PREFIX} api.on missing; before_tool_call hook not attached (non-fatal)`
@@ -724,6 +819,8 @@ module.exports.noteToolAllowed = noteToolAllowed;
 module.exports.decideSpecialistRedirect = decideSpecialistRedirect;
 module.exports.mapVerdictToHookResult = mapVerdictToHookResult;
 module.exports.createBeforeToolCallHandler = createBeforeToolCallHandler;
+module.exports.createAfterToolCallHandler = createAfterToolCallHandler;
+module.exports.createMessageReceivedHandler = createMessageReceivedHandler;
 module.exports.createBeforeAgentRunHandler = createBeforeAgentRunHandler;
 module.exports.createAgentEndHandler = createAgentEndHandler;
 module.exports.createGatewayStopHandler = createGatewayStopHandler;

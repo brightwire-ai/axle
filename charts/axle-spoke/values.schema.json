@@ -2556,7 +2556,22 @@
         "turnReadBudget": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Per-turn read and discovery budget enforced by policy-engine across nested Code Mode calls, retries, and invocations. Default off.",
+          "description": "Per-turn read and discovery budget enforced by policy-engine across nested Code Mode / Tool Search calls, retries, and invocations. Default off. Requires defaultLimits when enabled is true.",
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "then": {
+            "required": [
+              "defaultLimits"
+            ]
+          },
           "properties": {
             "enabled": {
               "type": "boolean"
