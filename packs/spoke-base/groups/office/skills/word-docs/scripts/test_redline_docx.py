@@ -783,6 +783,374 @@ class RedlineAccuracyTest(unittest.TestCase):
                 with self.assertRaises(redline.RedlineError):
                     apply(package(body, settings_xml=settings_xml), edit)
 
+    def test_related_and_case_variant_settings_protection_is_refused(self):
+        body = document(para(run("Payment is due within thirty days.")))
+        edit = [{"op": "replace", "find": "thirty days", "text": "fifteen days"}]
+        strict_w = redline.W_STRICT
+        protected_settings = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:settings xmlns:w="{W}">'
+            '<w:documentProtection w:edit="readOnly" w:enforcement="1"/>'
+            "</w:settings>"
+        )
+        strict_protected_settings = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:settings xmlns:w="{strict_w}">'
+            '<w:documentProtection w:edit="readOnly" w:enforcement="1"/>'
+            "</w:settings>"
+        )
+        unprotected_settings = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:settings xmlns:w="{W}"><w:zoom w:percent="100"/></w:settings>'
+        )
+
+        def build_docx(parts, doc_rels_xml, rels_name="word/_rels/document.xml.rels"):
+            types = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                '<Default Extension="xml" ContentType="application/xml"/>'
+                '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                "</Types>"
+            )
+            root_rels = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+                "</Relationships>"
+            )
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zout:
+                zout.writestr("[Content_Types].xml", types)
+                zout.writestr("_rels/.rels", root_rels)
+                zout.writestr("word/document.xml", body)
+                if doc_rels_xml is not None:
+                    zout.writestr(rels_name, doc_rels_xml)
+                for name, payload in parts.items():
+                    zout.writestr(name, payload)
+            return buf.getvalue()
+
+        def rels_doc(*items):
+            return (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                + "".join(items)
+                + "</Relationships>"
+            )
+
+        protected_cases = {
+            "transitional custom settings target": build_docx(
+                {"word/settings1.xml": protected_settings},
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" Target="settings1.xml"/>'
+                ),
+            ),
+            "strict settings rel to custom target": build_docx(
+                {"word/docSettings.xml": strict_protected_settings},
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.STRICT_REL_NS}/settings" Target="docSettings.xml"/>'
+                ),
+            ),
+            "case-variant Settings.xml via rel": build_docx(
+                {"word/Settings.xml": protected_settings},
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" Target="Settings.xml"/>'
+                ),
+            ),
+            "case-variant Settings.xml via lowercase rel": build_docx(
+                {"word/Settings.xml": protected_settings},
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" Target="settings.xml"/>'
+                ),
+            ),
+            "case-variant Settings.xml without rel": build_docx(
+                {"word/Settings.xml": protected_settings},
+                rels_doc(),
+            ),
+            "case-variant Document.xml.rels to protected settings1.xml": build_docx(
+                {"word/settings1.xml": protected_settings},
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" Target="settings1.xml"/>'
+                ),
+                rels_name="word/_rels/Document.xml.rels",
+            ),
+            "unprotected word/settings.xml alongside protected related settings1.xml": build_docx(
+                {
+                    "word/settings.xml": unprotected_settings,
+                    "word/settings1.xml": protected_settings,
+                },
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" Target="settings1.xml"/>'
+                ),
+            ),
+            "protected word/settings.xml alongside unprotected related settings1.xml": build_docx(
+                {
+                    "word/settings.xml": protected_settings,
+                    "word/settings1.xml": unprotected_settings,
+                },
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" Target="settings1.xml"/>'
+                ),
+            ),
+        }
+        for label, data in protected_cases.items():
+            with self.subTest(case=label):
+                with self.assertRaises(redline.RedlineError) as refused:
+                    apply(data, edit)
+                self.assertIn("protect", str(refused.exception).lower())
+
+        fail_closed_cases = {
+            "missing settings target": build_docx(
+                {},
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" Target="missing_settings.xml"/>'
+                ),
+            ),
+            "escaping settings target": build_docx(
+                {"word/settings.xml": unprotected_settings},
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" Target="../../settings.xml"/>'
+                ),
+            ),
+            "external settings target": build_docx(
+                {"word/settings.xml": unprotected_settings},
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" '
+                    'Target="https://example.com/settings.xml" TargetMode="External"/>'
+                ),
+            ),
+            "strict settings rel missing target": build_docx(
+                {},
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.STRICT_REL_NS}/settings" Target="missing.xml"/>'
+                ),
+            ),
+            "ambiguous case-variant word/settings.xml duplicates": build_docx(
+                {
+                    "word/settings.xml": unprotected_settings,
+                    "word/Settings.xml": unprotected_settings,
+                },
+                rels_doc(),
+            ),
+            "ambiguous case-variant related settings1.xml duplicates": build_docx(
+                {
+                    "word/settings1.xml": unprotected_settings,
+                    "word/Settings1.xml": protected_settings,
+                },
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" Target="settings1.xml"/>'
+                ),
+            ),
+            "non-internal settings target mode": build_docx(
+                {"word/settings1.xml": unprotected_settings},
+                rels_doc(
+                    f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" '
+                    'Target="settings1.xml" TargetMode="Invalid"/>'
+                ),
+            ),
+        }
+        # Exact duplicate ZIP entries shadowing word/settings.xml fail closed.
+        import warnings
+
+        dup_zip = io.BytesIO()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            with zipfile.ZipFile(dup_zip, "w") as zout:
+                zout.writestr(
+                    "[Content_Types].xml",
+                    '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+                )
+                zout.writestr("word/document.xml", body)
+                zout.writestr("word/settings.xml", protected_settings)
+                zout.writestr("word/settings.xml", unprotected_settings)
+        fail_closed_cases["exact duplicate word/settings.xml zip entries"] = (
+            dup_zip.getvalue()
+        )
+        for label, data in fail_closed_cases.items():
+            with self.subTest(case=label):
+                with self.assertRaises(redline.RedlineError):
+                    apply(data, edit)
+
+        # Unprotected custom-named and case-variant settings stay editable and update in place.
+        custom_clean = build_docx(
+            {"word/settings1.xml": unprotected_settings},
+            rels_doc(
+                f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" Target="settings1.xml"/>'
+            ),
+        )
+        out_custom, report_custom = apply(custom_clean, edit)
+        self.assertTrue(report_custom["verification"]["acceptMatchesEdits"])
+        with zipfile.ZipFile(io.BytesIO(out_custom)) as zin:
+            self.assertNotIn("word/settings.xml", zin.namelist())
+            self.assertIn(b"<w:trackRevisions/>", zin.read("word/settings1.xml"))
+
+        case_clean = build_docx(
+            {"word/Settings.xml": unprotected_settings},
+            rels_doc(
+                f'<Relationship Id="rIdS" Type="{redline.SETTINGS_REL}" Target="Settings.xml"/>'
+            ),
+        )
+        out_case, report_case = apply(case_clean, edit)
+        self.assertTrue(report_case["verification"]["acceptMatchesEdits"])
+        with zipfile.ZipFile(io.BytesIO(out_case)) as zin:
+            self.assertNotIn("word/settings.xml", zin.namelist())
+            self.assertIn(b"<w:trackRevisions/>", zin.read("word/Settings.xml"))
+
+    def test_case_variant_rels_and_targets_story_revisions_are_refused(self):
+        body = document(para(run("Body only.")))
+        edit = [{"op": "replace", "find": "Body only", "text": "Body revised"}]
+        revised_header = (
+            f'<w:hdr xmlns:w="{W}"><w:p>'
+            '<w:ins w:id="2" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:t>Confidential</w:t></w:r></w:ins>"
+            "</w:p></w:hdr>"
+        )
+        clean_header = (
+            f'<w:hdr xmlns:w="{W}"><w:p><w:r><w:t>Clean</w:t></w:r></w:p></w:hdr>'
+        )
+
+        def rewrite_names(data, rename=None, extra=None):
+            rename = rename or {}
+            buf = io.BytesIO()
+            with (
+                zipfile.ZipFile(io.BytesIO(data)) as zin,
+                zipfile.ZipFile(buf, "w") as zout,
+            ):
+                for info in zin.infolist():
+                    new_name = rename.get(info.filename, info.filename)
+                    zout.writestr(new_name, zin.read(info.filename))
+                for name, payload in (extra or {}).items():
+                    zout.writestr(name, payload)
+            return buf.getvalue()
+
+        base_custom = package(
+            body,
+            extra_parts={"word/hdr_custom.xml": revised_header},
+            extra_rels=(
+                '<Relationship Id="rIdHdrCustom" '
+                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+                'Target="hdr_custom.xml"/>'
+            ),
+        )
+        case_rels = rewrite_names(
+            base_custom,
+            rename={"word/_rels/document.xml.rels": "word/_rels/Document.xml.rels"},
+        )
+        with self.assertRaises(redline.RedlineError) as refused:
+            apply(case_rels, edit)
+        self.assertIn("revision", str(refused.exception).lower())
+
+        case_target = package(
+            body,
+            extra_parts={"word/hdr_custom.xml": revised_header},
+            extra_rels=(
+                '<Relationship Id="rIdHdrCustom" '
+                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+                'Target="Hdr_Custom.xml"/>'
+            ),
+        )
+        with self.assertRaises(redline.RedlineError) as target_refused:
+            apply(case_target, edit)
+        self.assertIn("revision", str(target_refused.exception).lower())
+
+        ambiguous_rels = package(
+            body,
+            extra_parts={
+                "word/hdr_custom.xml": revised_header,
+                "word/_rels/Document.xml.rels": (
+                    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                    '<Relationship Id="rIdHdrCustom" '
+                    'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+                    'Target="hdr_custom.xml"/>'
+                    "</Relationships>"
+                ),
+            },
+        )
+        with self.assertRaises(redline.RedlineError):
+            apply(ambiguous_rels, edit)
+
+        ambiguous_target = package(
+            body,
+            extra_parts={
+                "word/hdr_custom.xml": clean_header,
+                "word/Hdr_Custom.xml": revised_header,
+            },
+            extra_rels=(
+                '<Relationship Id="rIdHdrCustom" '
+                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+                'Target="hdr_custom.xml"/>'
+            ),
+        )
+        with self.assertRaises(redline.RedlineError):
+            apply(ambiguous_target, edit)
+
+        # Malformed case-variant Document.xml.rels fails closed.
+        broken_case_rels = rewrite_names(
+            package(body),
+            rename={"word/_rels/document.xml.rels": "word/_rels/Document.xml.rels"},
+        )
+        broken_buf = io.BytesIO()
+        with (
+            zipfile.ZipFile(io.BytesIO(broken_case_rels)) as zin,
+            zipfile.ZipFile(broken_buf, "w") as zout,
+        ):
+            for info in zin.infolist():
+                payload = (
+                    b"<Relationships"
+                    if info.filename == "word/_rels/Document.xml.rels"
+                    else zin.read(info.filename)
+                )
+                zout.writestr(info, payload)
+        with self.assertRaises(redline.RedlineError):
+            apply(broken_buf.getvalue(), edit)
+
+        # Clean package with case-variant Document.xml.rels remains editable.
+        clean_case_rels = rewrite_names(
+            package(
+                body,
+                extra_parts={"word/hdr_custom.xml": clean_header},
+                extra_rels=(
+                    '<Relationship Id="rIdHdrCustom" '
+                    'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+                    'Target="hdr_custom.xml"/>'
+                ),
+            ),
+            rename={"word/_rels/document.xml.rels": "word/_rels/Document.xml.rels"},
+        )
+        out_clean, report_clean = apply(clean_case_rels, edit)
+        self.assertTrue(report_clean["verification"]["acceptMatchesEdits"])
+        self.assertIn("Body revised", "".join(texts(xml_of(out_clean))))
+
+        # Clean package with case-variant Document.xml.rels and no settings part updates Document.xml.rels.
+        no_settings_buf = io.BytesIO()
+        with zipfile.ZipFile(no_settings_buf, "w") as zout:
+            zout.writestr(
+                "[Content_Types].xml",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                '<Default Extension="xml" ContentType="application/xml"/>'
+                '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                "</Types>",
+            )
+            zout.writestr("word/document.xml", body)
+            zout.writestr(
+                "word/_rels/Document.xml.rels",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                "</Relationships>",
+            )
+        out_no_settings, report_no_settings = apply(no_settings_buf.getvalue(), edit)
+        self.assertTrue(report_no_settings["verification"]["acceptMatchesEdits"])
+        with zipfile.ZipFile(io.BytesIO(out_no_settings)) as zin:
+            self.assertNotIn("word/_rels/document.xml.rels", zin.namelist())
+            self.assertIn(
+                redline.SETTINGS_REL.encode(),
+                zin.read("word/_rels/Document.xml.rels"),
+            )
+            self.assertIn(b"<w:trackRevisions/>", zin.read("word/settings.xml"))
+
     def test_replace_noop_is_refused(self):
         original = package(document(para(run("Payment is due within thirty days."))))
         with self.assertRaises(redline.RedlineError) as refused:

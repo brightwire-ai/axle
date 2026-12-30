@@ -1012,9 +1012,9 @@ files:
   - path: groups/office/skills/word-docs/references/style-config.json
     sha256: 9526d91e95ab4a9b37f46444035adc541e16b52c99da1fc01723454ccae48111
   - path: groups/office/skills/word-docs/scripts/redline_docx.py
-    sha256: 47325d99db45112cf5c7a38ab4ca86fd9f67963a9c02f8f25ff4a2ae0ab2bebd
+    sha256: 438744115393e12c5d520b399a1d878f86efee2dff7d0e4e18f2b7d7506c9c27
   - path: groups/office/skills/word-docs/scripts/test_redline_docx.py
-    sha256: b793c11c8ea0e591de14c05c083e4b858eeffa55aea642eaabe50e0e70d33e96
+    sha256: f2c745663ee98dae4639e26529d64f7495a7614f8cc718a19e30f0686e40c90d
   - path: groups/office/skills/word-docs/scripts/test_write_docx.py
     sha256: bb796ba14425018ab10bba50a56e84378af5fc7ecf70e18ce6ef20d3c015d1b5
   - path: groups/office/skills/word-docs/scripts/write_docx.py
