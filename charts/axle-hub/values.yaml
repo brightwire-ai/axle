@@ -1370,7 +1370,8 @@ runners:
   # injects RUNNER_VALIDATE_PR_METADATA=true onto those Jobs as defense in
   # depth. Non-PR jobs (pullRequest: false), edit tasks (e.g. site seed, PR
   # repairs, tenant edit-task runners), internal control-api dispatches, and
-  # review check-fix continuations (reviewId) are unchanged. Rollback is this
+  # server-verified review check-fix continuations are unchanged (a
+  # caller-supplied reviewId never bypasses validation). Rollback is this
   # value false.
   validatePrMetadata: false
   # Secure software factory phase 7 (F4). Off until a person turns it on.

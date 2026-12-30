@@ -8,6 +8,9 @@ export const PULL_REQUEST_CLASSES = Object.freeze(['green', 'a', 'b', 'core']);
 /** Playbook values a pull-request runner may name. Exact, lowercase. */
 export const PULL_REQUEST_PLAYBOOKS = Object.freeze(['bug-fix', 'feature', 'refactor', 'babysit']);
 
+/** Server-derived claim marker for verified review/check-fix continuations. */
+export const PR_METADATA_EXEMPT_REVIEW_CONTINUATION = 'review-continuation';
+
 const FAILING_COMMAND = new RegExp(
   '^(?:\\.[/]|node|npm|npx|pnpm|yarn|bun|deno|make|just|go|pytest|python3?|' +
     'cargo|mvn|gradle|bash|sh|git|helm|kubectl|ruby|perl|php|composer|rake|mix|dotnet|java)\\b',
@@ -306,6 +309,10 @@ function validatePlaybook(claim, lineSources, errors) {
 /**
  * Validate pull-request Class and Playbook metadata on a runner claim without throwing.
  * Returns `{ ok, skipped, skipReason?, errors, message }`.
+ *
+ * A claim's `reviewId` alone never skips validation; only the Control API's
+ * server-derived `prMetadataExempt: 'review-continuation'` marker paired with
+ * a non-empty `reviewId` exempts a verified review continuation.
  */
 export function validatePullRequestMetadata(claim) {
   if (!claim || claim.pullRequest === false) {
@@ -314,7 +321,11 @@ export function validatePullRequestMetadata(claim) {
   if (claim.task?.kind === 'edit') {
     return { ok: true, skipped: true, skipReason: 'edit-task', errors: [], message: '' };
   }
-  if (typeof claim.reviewId === 'string' && claim.reviewId.trim()) {
+  if (
+    claim.prMetadataExempt === PR_METADATA_EXEMPT_REVIEW_CONTINUATION &&
+    typeof claim.reviewId === 'string' &&
+    claim.reviewId.trim()
+  ) {
     return {
       ok: true,
       skipped: true,

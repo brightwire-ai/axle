@@ -1,13 +1,16 @@
 // Opt-in pull-request Class and Playbook metadata validation for Control API runner dispatch.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { CheckFixLoop } from '../src/checkfix.js';
 import { parseMergeClassesPolicy } from '../src/mergeclasses.js';
 import {
+  PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
   PULL_REQUEST_CLASSES,
   PULL_REQUEST_PLAYBOOKS,
   shouldValidatePrMetadata,
   validatePullRequestBrief,
 } from '../src/pr-brief-metadata.js';
+import { Reviews } from '../src/reviews.js';
 import {
   assertPullRequestBrief,
   parseRepoPolicies,
@@ -614,7 +617,7 @@ test('validatePrMetadata enforces Class and Playbook independently of SF_PLAYBOO
   assert.equal(envMap(good.kube.jobs[0].manifest).RUNNER_VALIDATE_PR_METADATA, 'true');
 });
 
-test('validatePrMetadata enforces on direct llm runners.create() and skips reviewId continuations', async () => {
+test('validatePrMetadata enforces on direct llm runners.create() and rejects caller-supplied reviewId', async () => {
   const { runners, pool, kube } = makeRig({
     jobTemplate: TEMPLATE_WITH_PR_METADATA,
     llmKeys: {
@@ -655,23 +658,83 @@ test('validatePrMetadata enforces on direct llm runners.create() and skips revie
   assert.equal(pool.tables.runners.length, 0);
   assert.equal(kube.jobs.length, 0);
 
-  // Check-fix continuations carry reviewId and diagnostic context rather than a card brief.
-  const checkfixInput = { ...missingInput, reviewId: 'review-123' };
-  const cf = await runners.create(checkfixInput, AGENT);
-  assert.equal(cf.status, 'queued');
-  assert.equal(kube.jobs.length, 1);
-  assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(kube.jobs[0].manifest), false);
+  // Forged caller-supplied reviewId and spoofed exemption markers in request body
+  // must NOT bypass strict validation.
+  const forgedInput = validateRunnerInput(
+    {
+      repo: REPO,
+      title: 'docs: add note',
+      body: 'No metadata here.',
+      reason: 'test validation',
+      reviewId: 'review-forged-123',
+      reviewContinuation: true,
+      prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
+      task: {
+        kind: 'llm',
+        brief: 'Update the operator runbook with no metadata headers.',
+        reviewContinuation: true,
+        prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
+        existingHead: { branch: 'card/120', prNumber: 50, headSha: 'a'.repeat(40) },
+      },
+    },
+    { allowedRepos: [REPO], llmEnabled: true },
+  );
+  assert.equal(forgedInput.reviewId, 'review-forged-123');
+  assert.equal(forgedInput.reviewContinuation, undefined);
+  assert.equal(forgedInput.prMetadataExempt, undefined);
+  assert.equal(forgedInput.task.reviewContinuation, undefined);
+  assert.equal(forgedInput.task.prMetadataExempt, undefined);
+  assert.equal(forgedInput.task.existingHead, undefined);
+  await assert.rejects(
+    () => runners.create(forgedInput, AGENT),
+    (err) => err.status === 400 && /Class line/.test(err.message) && /Playbook/.test(err.message),
+  );
+  assert.equal(pool.tables.runners.length, 0);
+  assert.equal(kube.jobs.length, 0);
 
-  const claimed = await runners.claim(cf.id, { kind: 'runner', runnerId: cf.id, slug: cf.slug });
-  assert.equal(claimed.reviewId, 'review-123');
+  // Tenant caller with a forged reviewId is also rejected.
+  const tenantRig = makeRig({
+    jobTemplate: TEMPLATE_WITH_PR_METADATA,
+    config: {
+      validatePrMetadata: true,
+      allowedRepos: [CONTENT_REPO],
+      tenantPolicies: { acme: [{ repo: CONTENT_REPO, paths: ['docs/**'], ops: ['write'] }] },
+      tenantRepos: { acme: CONTENT_REPO },
+    },
+  });
+  const forgedTenantInput = validateTenantRunnerInput(
+    {
+      title: 'docs: add note',
+      body: 'No metadata here.',
+      reason: 'tenant test validation',
+      reviewId: 'review-forged-tenant',
+      task: {
+        kind: 'llm',
+        brief: 'Update tenant docs without Class or Playbook.',
+      },
+    },
+    {
+      slug: 'acme',
+      tenantPolicies: { acme: [{ repo: CONTENT_REPO, paths: ['docs/**'], ops: ['write'] }] },
+      llmEnabled: true,
+    },
+  );
+  await assert.rejects(
+    () => tenantRig.runners.create(forgedTenantInput, TENANT_AGENT, { slug: 'acme' }),
+    (err) => err.status === 400 && /Class line/.test(err.message) && /Playbook/.test(err.message),
+  );
+  assert.equal(tenantRig.pool.tables.runners.length, 0);
+  assert.equal(tenantRig.kube.jobs.length, 0);
 
-  // Direct create with valid metadata passes and injects RUNNER_VALIDATE_PR_METADATA=true.
+  // Direct create with valid metadata passes and injects RUNNER_VALIDATE_PR_METADATA=true
+  // (even when an untrusted reviewId is carried for ledger correlation, it never gets prMetadataExempt).
   const validInput = validateRunnerInput(
     {
       repo: REPO,
       title: 'docs: add note',
       body: 'Class: b — human merges.\nPlaybook: feature. New flag.',
       reason: 'test validation',
+      reviewId: 'review-forged-123',
       task: {
         kind: 'llm',
         brief: 'Class: b — human merges.\nPlaybook: feature. New flag.\nUpdate runbook.',
@@ -681,8 +744,551 @@ test('validatePrMetadata enforces on direct llm runners.create() and skips revie
   );
   const ok = await runners.create(validInput, AGENT);
   assert.equal(ok.status, 'queued');
-  assert.equal(kube.jobs.length, 2);
-  assert.equal(envMap(kube.jobs[1].manifest).RUNNER_VALIDATE_PR_METADATA, 'true');
+  assert.equal(kube.jobs.length, 1);
+  assert.equal(envMap(kube.jobs[0].manifest).RUNNER_VALIDATE_PR_METADATA, 'true');
+  const claimedValid = await runners.claim(ok.id, {
+    kind: 'runner',
+    runnerId: ok.id,
+    slug: ok.slug,
+  });
+  assert.equal(claimedValid.reviewId, 'review-forged-123');
+  assert.equal(claimedValid.prMetadataExempt, undefined);
+  assert.equal(claimedValid.task.reviewContinuation, undefined);
+});
+
+test('validatePrMetadata only exempts server-verified review continuations bound to a real review row', async () => {
+  const SHA_1 = '1'.repeat(40);
+  const SHA_2 = '2'.repeat(40);
+  const llmKeys = {
+    enabled: true,
+    async mint() {
+      return {
+        alias: 'key-cf',
+        token: 'test-key',
+        budgetUsd: 2,
+        expiresAt: '2099-01-01T00:00:00Z',
+      };
+    },
+    async revoke() {},
+  };
+
+  // Seed an origin runner + real review row for hub PR #50 (card 101).
+  const github = new FakeGitHubApp();
+  github.pulls = {
+    [`${REPO}#50`]: {
+      number: 50,
+      title: 'docs: add note',
+      state: 'open',
+      merged: false,
+      draft: true,
+      headSha: SHA_1,
+      headRef: 'card/101',
+      baseRef: 'main',
+      url: `https://github.com/${REPO}/pull/50`,
+    },
+  };
+  github.commitChecks = async (_repo, sha) =>
+    sha === SHA_1
+      ? {
+          pending: 0,
+          failed: 1,
+          total: 1,
+          superseded: 0,
+          names: ['unit-tests'],
+          outcomes: [
+            {
+              name: 'unit-tests',
+              kind: 'check',
+              state: 'failure',
+              id: '101',
+              url: `https://github.com/${REPO}/runs/101`,
+              title: 'Test failed',
+              summary: 'assert failed',
+            },
+          ],
+        }
+      : {
+          pending: 0,
+          failed: 1,
+          total: 2,
+          superseded: 0,
+          names: ['unit-tests', 'lint'],
+          outcomes: [
+            { name: 'unit-tests', kind: 'check', state: 'success', id: '101' },
+            {
+              name: 'lint',
+              kind: 'check',
+              state: 'failure',
+              id: '102',
+              url: `https://github.com/${REPO}/runs/102`,
+              title: 'Lint failed',
+              summary: 'formatting',
+            },
+          ],
+        };
+  const rig = makeRig({
+    jobTemplate: TEMPLATE_WITH_PR_METADATA,
+    github,
+    llmKeys,
+    config: {
+      validatePrMetadata: true,
+      softwareFactory: { enabled: true, playbooks: true },
+      repoPolicies: parseRepoPolicies({
+        [REPO]: { paths: ['docs/**'], ops: ['write'], principals: ['hub-agent', 'hub'] },
+      }),
+    },
+  });
+  const originRunnerId = '00000000-0000-4000-8000-000000000101';
+  rig.pool.tables.runners.push({
+    id: originRunnerId,
+    slug: 'hub',
+    requester: 'hub-agent:engineering',
+    repo: REPO,
+    base: 'main',
+    branch: 'card/101',
+    title: 'docs: add note',
+    body: 'Class: a\nPlaybook: feature',
+    task: {
+      kind: 'llm',
+      brief: 'Class: a\nPlaybook: feature',
+      verify: ['npm test'],
+      paths: ['docs/**'],
+    },
+    reason: 'dispatched from card 101',
+    ticket: '',
+    review: true,
+    pull_request: true,
+    status: 'succeeded',
+    job_name: 'runner-00000000',
+    result: { report: 'opened PR' },
+    pr: { url: `https://github.com/${REPO}/pull/50`, number: 50, branch: 'card/101', sha: SHA_1 },
+    created_at: new Date(),
+    completed_at: new Date(),
+    card: 'https://boards.example.test/cards/101',
+    card_id: '101',
+    budget_usd: 5,
+    timeout_seconds: 1800,
+    tier: 'budget',
+    owns: ['docs/**'],
+    dispatch_generation: 1,
+    dispatch_owner: 'engineering',
+    supersedes_runner_id: null,
+    check_fix_rounds: 0,
+    continuations: 0,
+    question: null,
+    build_id: 'card:101',
+    parent_run_id: null,
+    review_id: null,
+    target: 'other',
+    track: 'quick',
+    coder_runs: 1,
+    change_rounds: 0,
+    elapsed_ms: 1000,
+    outcome: 'succeeded',
+  });
+  const reviews = new Reviews({
+    pool: rig.pool,
+    github,
+    audit: rig.audit,
+    config: { enabled: true, hubSlug: 'hub' },
+  });
+  const realReview = await reviews.requestForRunner({
+    id: originRunnerId,
+    slug: 'hub',
+    repo: REPO,
+    pr: { url: `https://github.com/${REPO}/pull/50`, number: 50, sha: SHA_1 },
+  });
+
+  const makeContinuationInput = (overrides = {}) => ({
+    repo: REPO,
+    base: 'main',
+    branch: 'card/101',
+    title: 'docs: add note (check-fix #1)',
+    body: 'Fix failing unit-tests on PR #50 (no Class or Playbook).',
+    reason: 'check-fix round 1',
+    ticket: '',
+    review: true,
+    pullRequest: true,
+    card: 'https://boards.example.test/cards/101',
+    cardId: '101',
+    owns: ['docs/**'],
+    parentRunId: originRunnerId,
+    reviewId: realReview.id,
+    task: {
+      kind: 'llm',
+      brief: 'Fix failing unit-tests on PR #50 (no Class or Playbook).',
+      verify: ['npm test'],
+      resume: true,
+      paths: ['docs/**'],
+      existingHead: { branch: 'card/101', prNumber: 50, headSha: SHA_1 },
+    },
+    ...overrides,
+  });
+
+  // 1. Even a REAL reviewId from the DB MUST NOT bypass when supplied by a caller
+  //    without the server-only reviewContinuation: true option.
+  const callerWithRealReviewId = validateRunnerInput(
+    {
+      repo: REPO,
+      title: 'docs: sneak without metadata',
+      body: 'No Class or Playbook.',
+      reason: 'caller supplied real review id',
+      reviewId: realReview.id,
+      cardId: '101',
+      branch: 'card/101',
+      task: { kind: 'llm', brief: 'Sneak change without Class or Playbook.' },
+    },
+    { allowedRepos: [REPO], llmEnabled: true },
+  );
+  await assert.rejects(
+    () => rig.runners.create(callerWithRealReviewId, AGENT),
+    (err) => err.status === 400 && /Class line/.test(err.message) && /Playbook/.test(err.message),
+  );
+  // Even calling runners.create directly with a full existingHead + real reviewId
+  // but without { reviewContinuation: true } is refused.
+  await assert.rejects(
+    () => rig.runners.create(makeContinuationInput(), AGENT),
+    (err) => err.status === 400 && /Class line/.test(err.message) && /Playbook/.test(err.message),
+  );
+
+  // 2. With { reviewContinuation: true }, missing, forged, or misbound reviewIds MUST STILL fail 400.
+  const unrelatedRunnerId = '00000000-0000-4000-8000-000000000999';
+  rig.pool.tables.runners.push({
+    ...rig.pool.tables.runners[0],
+    id: unrelatedRunnerId,
+    card_id: '101',
+    review_id: 'other-review-id',
+  });
+  const badContinuations = [
+    ['missing reviewId', makeContinuationInput({ reviewId: null }), {}],
+    ['empty reviewId', makeContinuationInput({ reviewId: '   ' }), {}],
+    ['forged reviewId', makeContinuationInput({ reviewId: 'nonexistent-review-id' }), {}],
+    ['wrong slug', makeContinuationInput(), { slug: 'acme' }],
+    ['wrong repo', makeContinuationInput({ repo: CONTENT_REPO }), {}],
+    [
+      'wrong prNumber',
+      makeContinuationInput({
+        task: {
+          ...makeContinuationInput().task,
+          existingHead: { branch: 'card/101', prNumber: 999, headSha: SHA_1 },
+        },
+      }),
+      {},
+    ],
+    [
+      'missing existingHead',
+      makeContinuationInput({
+        task: { kind: 'llm', brief: 'No existingHead', verify: [], paths: ['docs/**'] },
+      }),
+      {},
+    ],
+    [
+      'branch mismatch',
+      makeContinuationInput({
+        branch: 'card/101-other',
+        task: {
+          ...makeContinuationInput().task,
+          existingHead: { branch: 'card/101', prNumber: 50, headSha: SHA_1 },
+        },
+      }),
+      {},
+    ],
+    [
+      'missing headSha when review has headSha',
+      makeContinuationInput({
+        task: {
+          ...makeContinuationInput().task,
+          existingHead: { branch: 'card/101', prNumber: 50, headSha: '' },
+        },
+      }),
+      {},
+    ],
+    [
+      'malformed headSha',
+      makeContinuationInput({
+        task: {
+          ...makeContinuationInput().task,
+          existingHead: { branch: 'card/101', prNumber: 50, headSha: 'not-a-sha!' },
+        },
+      }),
+      {},
+    ],
+    ['wrong cardId', makeContinuationInput({ cardId: '999', card: null }), {}],
+    [
+      'missing cardId when origin has cardId',
+      makeContinuationInput({ cardId: null, card: null }),
+      {},
+    ],
+    ['unrelated parentRunId', makeContinuationInput({ parentRunId: unrelatedRunnerId }), {}],
+  ];
+  for (const [label, badInput, opts] of badContinuations) {
+    await assert.rejects(
+      () => rig.runners.create(badInput, AGENT, { ...opts, reviewContinuation: true }),
+      (err) => err.status === 400 && /Class line/.test(err.message) && /Playbook/.test(err.message),
+      `expected 400 for ${label}`,
+    );
+  }
+  assert.equal(rig.kube.jobs.length, 0);
+
+  // 3. Legitimate CheckFixLoop dispatch (Round 1 and Round 2 with advanced head SHA)
+  //    passes with validatePrMetadata: true, omits RUNNER_VALIDATE_PR_METADATA, and
+  //    emits server-derived prMetadataExempt: 'review-continuation' on claim().
+  const checkfix = new CheckFixLoop({
+    pool: rig.pool,
+    reviews,
+    runners: rig.runners,
+    github,
+    audit: rig.audit,
+    config: { enabled: true, hubSlug: 'hub', maxAutoReruns: 0, maxFixRounds: 2 },
+  });
+
+  const step1 = await checkfix.step(realReview, { principal: AGENT, input: {} });
+  assert.equal(step1.action, 'dispatch_fix');
+  assert.equal(step1.fixRound, 1);
+  assert.equal(rig.kube.jobs.length, 1);
+  assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(rig.kube.jobs[0].manifest), false);
+
+  const claim1 = await rig.runners.claim(step1.runner.id, {
+    kind: 'runner',
+    runnerId: step1.runner.id,
+    slug: 'hub',
+  });
+  assert.equal(claim1.reviewId, realReview.id);
+  assert.equal(claim1.prMetadataExempt, PR_METADATA_EXEMPT_REVIEW_CONTINUATION);
+
+  // Complete Round 1 and advance PR head to SHA_2 -> Round 2 also succeeds.
+  rig.pool.tables.runners.find((r) => r.id === step1.runner.id).status = 'succeeded';
+  github.pulls[`${REPO}#50`].headSha = SHA_2;
+  const step2 = await checkfix.step(realReview, { principal: AGENT, input: {} });
+  assert.equal(step2.action, 'dispatch_fix');
+  assert.equal(step2.fixRound, 2);
+  assert.equal(rig.kube.jobs.length, 2);
+  assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(rig.kube.jobs[1].manifest), false);
+
+  const claim2 = await rig.runners.claim(step2.runner.id, {
+    kind: 'runner',
+    runnerId: step2.runner.id,
+    slug: 'hub',
+  });
+  assert.equal(claim2.reviewId, realReview.id);
+  assert.equal(claim2.prMetadataExempt, PR_METADATA_EXEMPT_REVIEW_CONTINUATION);
+
+  // Manual (runner_id = null) review continuation also works when bound to matching PR/head,
+  // and refuses a spoofed cardId on a cardless manual review.
+  const manualReview = {
+    id: '00000000-0000-4000-8000-000000000555',
+    runner_id: null,
+    slug: 'hub',
+    repo: REPO,
+    pr_number: 55,
+    pr_url: `https://github.com/${REPO}/pull/55`,
+    routine: false,
+    status: 'pending',
+    reviewer: '',
+    model: '',
+    summary: '',
+    verdict: '',
+    posted_as: '',
+    github_review_id: null,
+    head_sha: SHA_1,
+    merge: null,
+    created_at: new Date(),
+    decided_at: null,
+  };
+  rig.pool.tables.reviews.push(manualReview);
+  await assert.rejects(
+    () =>
+      rig.runners.create(
+        makeContinuationInput({
+          reviewId: manualReview.id,
+          cardId: '101',
+          card: 'https://boards.example.test/cards/101',
+          parentRunId: null,
+          branch: 'fix/manual-55',
+          task: {
+            ...makeContinuationInput().task,
+            existingHead: { branch: 'fix/manual-55', prNumber: 55, headSha: SHA_1 },
+          },
+        }),
+        AGENT,
+        { reviewContinuation: true },
+      ),
+    (err) => err.status === 400 && /Class line/.test(err.message),
+  );
+  const manualRun = await rig.runners.create(
+    makeContinuationInput({
+      reviewId: manualReview.id,
+      cardId: null,
+      card: null,
+      parentRunId: null,
+      branch: 'fix/manual-55',
+      task: {
+        ...makeContinuationInput().task,
+        existingHead: { branch: 'fix/manual-55', prNumber: 55, headSha: SHA_1 },
+      },
+    }),
+    AGENT,
+    { reviewContinuation: true },
+  );
+  assert.equal(manualRun.status, 'queued');
+  assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(rig.kube.jobs[2].manifest), false);
+  const manualClaim = await rig.runners.claim(manualRun.id, {
+    kind: 'runner',
+    runnerId: manualRun.id,
+    slug: 'hub',
+  });
+  assert.equal(manualClaim.reviewId, manualReview.id);
+  assert.equal(manualClaim.prMetadataExempt, PR_METADATA_EXEMPT_REVIEW_CONTINUATION);
+
+  // Tenant check-fix continuation also works end-to-end with validatePrMetadata: true.
+  const tenantGh = new FakeGitHubApp();
+  tenantGh.pulls = {
+    [`${CONTENT_REPO}#12`]: {
+      number: 12,
+      title: 'docs: tenant update',
+      state: 'open',
+      merged: false,
+      draft: true,
+      headSha: SHA_1,
+      headRef: 'card/202',
+      baseRef: 'main',
+      url: `https://github.com/${CONTENT_REPO}/pull/12`,
+    },
+  };
+  tenantGh.commitChecks = async () => ({
+    pending: 0,
+    failed: 1,
+    total: 1,
+    superseded: 0,
+    names: ['validate-docs'],
+    outcomes: [
+      {
+        name: 'validate-docs',
+        kind: 'check',
+        state: 'failure',
+        id: '201',
+        url: `https://github.com/${CONTENT_REPO}/runs/201`,
+        title: 'Doc check failed',
+        summary: 'broken link',
+      },
+    ],
+  });
+  const tenantRig = makeRig({
+    jobTemplate: TEMPLATE_WITH_PR_METADATA,
+    github: tenantGh,
+    llmKeys,
+    config: {
+      validatePrMetadata: true,
+      allowedRepos: [CONTENT_REPO],
+      tenantPolicies: { acme: [{ repo: CONTENT_REPO, paths: ['docs/**'], ops: ['write'] }] },
+      tenantRepos: { acme: CONTENT_REPO },
+    },
+  });
+  const tenantOriginId = '00000000-0000-4000-8000-000000000202';
+  tenantRig.pool.tables.runners.push({
+    ...rig.pool.tables.runners[0],
+    id: tenantOriginId,
+    slug: 'acme',
+    requester: 'tenant:acme/engineering',
+    repo: CONTENT_REPO,
+    branch: 'card/202',
+    card: 'https://boards.example.test/cards/202',
+    card_id: '202',
+    build_id: 'card:202',
+    pr: {
+      url: `https://github.com/${CONTENT_REPO}/pull/12`,
+      number: 12,
+      branch: 'card/202',
+      sha: SHA_1,
+    },
+  });
+  const tenantReviews = new Reviews({
+    pool: tenantRig.pool,
+    github: tenantGh,
+    audit: tenantRig.audit,
+    config: { enabled: true, hubSlug: 'hub' },
+  });
+  const tenantReview = await tenantReviews.requestForRunner({
+    id: tenantOriginId,
+    slug: 'acme',
+    repo: CONTENT_REPO,
+    pr: { url: `https://github.com/${CONTENT_REPO}/pull/12`, number: 12, sha: SHA_1 },
+  });
+  const tenantCheckfix = new CheckFixLoop({
+    pool: tenantRig.pool,
+    reviews: tenantReviews,
+    runners: tenantRig.runners,
+    github: tenantGh,
+    audit: tenantRig.audit,
+    config: { enabled: true, hubSlug: 'hub', maxAutoReruns: 0, maxFixRounds: 2 },
+  });
+  const tenantStep = await tenantCheckfix.step(tenantReview, {
+    principal: TENANT_AGENT,
+    input: {},
+  });
+  assert.equal(tenantStep.action, 'dispatch_fix');
+  assert.equal(tenantRig.kube.jobs.length, 1);
+  assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(tenantRig.kube.jobs[0].manifest), false);
+  const tenantClaim = await tenantRig.runners.claim(tenantStep.runner.id, {
+    kind: 'runner',
+    runnerId: tenantStep.runner.id,
+    slug: 'acme',
+  });
+  assert.equal(tenantClaim.reviewId, tenantReview.id);
+  assert.equal(tenantClaim.prMetadataExempt, PR_METADATA_EXEMPT_REVIEW_CONTINUATION);
+});
+
+test('default-off runners.create strips spoofed continuation markers from task and never emits prMetadataExempt', async () => {
+  const { runners, kube } = makeRig({
+    llmKeys: {
+      enabled: true,
+      async mint() {
+        return {
+          alias: 'key-off',
+          token: 'test-key',
+          budgetUsd: 1,
+          expiresAt: '2099-01-01T00:00:00Z',
+        };
+      },
+      async revoke() {},
+    },
+    config: { validatePrMetadata: false },
+  });
+  const created = await runners.create(
+    {
+      repo: REPO,
+      base: 'main',
+      branch: null,
+      title: 'docs: default off run',
+      body: 'No Class or Playbook.',
+      reason: 'default off test',
+      ticket: '',
+      review: true,
+      pullRequest: true,
+      reviewId: 'forged-review-id',
+      owns: [],
+      task: {
+        kind: 'llm',
+        brief: 'No Class or Playbook.',
+        verify: [],
+        reviewContinuation: true,
+        prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
+      },
+    },
+    AGENT,
+  );
+  assert.equal(created.status, 'queued');
+  assert.equal(kube.jobs.length, 1);
+  assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(kube.jobs[0].manifest), false);
+  const claimed = await runners.claim(created.id, {
+    kind: 'runner',
+    runnerId: created.id,
+    slug: created.slug,
+  });
+  assert.equal(claimed.reviewId, 'forged-review-id');
+  assert.equal(claimed.prMetadataExempt, undefined);
+  assert.equal(claimed.task.reviewContinuation, undefined);
+  assert.equal(claimed.task.prMetadataExempt, undefined);
 });
 
 test('validatePrMetadata exempts platform-generated and edit PR jobs and strips template env', async () => {
@@ -834,9 +1440,34 @@ repos:
     shouldValidatePrMetadata({ pullRequest: true, task: { kind: 'edit', ops: [] } }, AGENT),
     false,
   );
+  // A caller-supplied reviewId alone does not exempt validation; only a trusted
+  // server-verified reviewContinuation option does.
   assert.equal(
     shouldValidatePrMetadata({ pullRequest: true, reviewId: 'review-123' }, AGENT),
+    true,
+  );
+  assert.equal(
+    shouldValidatePrMetadata({ pullRequest: true, reviewId: 'review-123' }, AGENT, {
+      reviewContinuation: true,
+    }),
     false,
+  );
+  assert.equal(
+    validatePullRequestBrief({ pullRequest: true, reviewId: 'review-123', body: 'No metadata' }).ok,
+    false,
+  );
+  assert.deepEqual(
+    validatePullRequestBrief(
+      { pullRequest: true, reviewId: 'review-123', body: 'No metadata' },
+      { reviewContinuation: true },
+    ),
+    {
+      ok: true,
+      skipped: true,
+      skipReason: 'review-continuation',
+      errors: [],
+      message: '',
+    },
   );
   assert.equal(
     shouldValidatePrMetadata({ pullRequest: true, pull: 41, task: { kind: 'llm' } }, AGENT),

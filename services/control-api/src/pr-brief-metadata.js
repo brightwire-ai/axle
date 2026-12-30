@@ -9,6 +9,9 @@ export const PULL_REQUEST_CLASSES = Object.freeze(['green', 'a', 'b', 'core']);
 /** Playbook values a pull-request runner may name. Exact, lowercase. */
 export const PULL_REQUEST_PLAYBOOKS = Object.freeze(['bug-fix', 'feature', 'refactor', 'babysit']);
 
+/** Server-derived claim marker for verified review/check-fix continuations. */
+export const PR_METADATA_EXEMPT_REVIEW_CONTINUATION = 'review-continuation';
+
 const FAILING_COMMAND = new RegExp(
   '^(?:\\.[/]|node|npm|npx|pnpm|yarn|bun|deno|make|just|go|pytest|python3?|' +
     'cargo|mvn|gradle|bash|sh|git|helm|kubectl|ruby|perl|php|composer|rake|mix|dotnet|java)\\b',
@@ -299,15 +302,19 @@ function validatePlaybook(input, lineSources, errors) {
 
 /**
  * True when strict opt-in PR metadata validation applies to this dispatch.
- * Relies solely on trusted server-side input fields and principal kind, never
- * on brief text.
+ * Relies solely on trusted server-side dispatch context and principal kind,
+ * never on brief text or a caller-supplied `reviewId`.
  */
-export function shouldValidatePrMetadata(input, principal = null) {
+export function shouldValidatePrMetadata(
+  input,
+  principal = null,
+  { reviewContinuation = false } = {},
+) {
   if (!input || input.pullRequest === false) return false;
   if (principal?.kind === 'control-api') return false;
   if (input.task?.kind === 'edit') return false;
   if (input.repair || input.pull) return false;
-  if (typeof input.reviewId === 'string' && input.reviewId.trim()) return false;
+  if (reviewContinuation === true) return false;
   return true;
 }
 
@@ -363,14 +370,14 @@ function assertLegacyPullRequestBrief(input) {
  * Validate pull-request Class and Playbook metadata without throwing.
  * Returns `{ ok, skipped, skipReason?, errors, message }`.
  */
-export function validatePullRequestBrief(input) {
+export function validatePullRequestBrief(input, { reviewContinuation = false } = {}) {
   if (!input || input.pullRequest === false) {
     return { ok: true, skipped: true, skipReason: 'non-pr', errors: [], message: '' };
   }
   if (input.task?.kind === 'edit') {
     return { ok: true, skipped: true, skipReason: 'edit-task', errors: [], message: '' };
   }
-  if (typeof input.reviewId === 'string' && input.reviewId.trim()) {
+  if (reviewContinuation === true) {
     return {
       ok: true,
       skipped: true,
@@ -423,9 +430,9 @@ export function validatePullRequestBrief(input) {
  * passed (used when `RUNNER_VALIDATE_PR_METADATA=true`).
  * Non-PR inputs (`pullRequest: false`) are unchanged.
  */
-export function assertPullRequestBrief(input, { strict = false } = {}) {
+export function assertPullRequestBrief(input, { strict = false, reviewContinuation = false } = {}) {
   if (!strict) return assertLegacyPullRequestBrief(input);
-  const result = validatePullRequestBrief(input);
+  const result = validatePullRequestBrief(input, { reviewContinuation });
   if (!result.ok) throw new HttpError(400, result.message);
   return input;
 }

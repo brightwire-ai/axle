@@ -85,6 +85,7 @@ import { guardOptIn, harnessClaim, MODEL_TIER_IDS } from './model-tiers.js';
 import { runtimeRoleModels } from './modelauth.js';
 import {
   assertPullRequestBrief,
+  PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
   PULL_REQUEST_CLASSES,
   PULL_REQUEST_PLAYBOOKS,
   shouldValidatePrMetadata,
@@ -2052,6 +2053,7 @@ export function validateRunnerInput(
 
 export {
   assertPullRequestBrief,
+  PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
   PULL_REQUEST_CLASSES,
   PULL_REQUEST_PLAYBOOKS,
   shouldValidatePrMetadata,
@@ -3870,6 +3872,86 @@ export class Runners {
     };
   }
 
+  /**
+   * Verify that a server-marked review continuation (`reviewContinuation: true`)
+   * names a real `reviews` row bound to the same tenant slug, repository, pull
+   * request, existing head branch/SHA, and (when present) originating runner card
+   * and parent run lineage. A caller-supplied `reviewId` without the server-side
+   * `reviewContinuation: true` option is never exempt.
+   */
+  async isVerifiedReviewContinuation(input, { slug, reviewContinuation = false } = {}) {
+    if (reviewContinuation !== true) return false;
+    if (!input || input.pullRequest === false || input.task?.kind !== 'llm') return false;
+    const reviewId = typeof input.reviewId === 'string' ? input.reviewId.trim() : '';
+    if (!reviewId || typeof this.pool?.query !== 'function') return false;
+    const existingHead = input.task?.existingHead;
+    if (!existingHead || typeof existingHead !== 'object') return false;
+    const existingPrNumber = Number(existingHead.prNumber ?? existingHead.number);
+    const existingBranch =
+      typeof existingHead.branch === 'string' ? existingHead.branch.trim() : '';
+    if (!Number.isInteger(existingPrNumber) || existingPrNumber <= 0 || !existingBranch) {
+      return false;
+    }
+    if (
+      typeof input.branch === 'string' &&
+      input.branch.trim() &&
+      input.branch.trim() !== existingBranch
+    ) {
+      return false;
+    }
+    const existingHeadSha =
+      typeof existingHead.headSha === 'string' ? existingHead.headSha.trim() : '';
+    if (existingHeadSha && !/^[0-9a-f]{7,40}$/i.test(existingHeadSha)) return false;
+
+    const reviewRes = await this.pool.query(
+      `SELECT id, runner_id AS "runnerId", slug, repo, pr_number AS "prNumber", head_sha AS "headSha"
+       FROM reviews WHERE id = $1`,
+      [reviewId],
+    );
+    const review = reviewRes.rows?.[0];
+    if (!review) return false;
+    if (review.slug !== slug || review.repo !== input.repo) return false;
+    if (Number(review.prNumber) !== existingPrNumber) return false;
+    if (review.headSha && !existingHeadSha) return false;
+
+    const expectedCardId = input.cardId || null;
+    if (!review.runnerId && expectedCardId) return false;
+    if (review.runnerId) {
+      const originRes = await this.pool.query(
+        `SELECT id, slug, repo, card_id AS "cardId", pr FROM runners WHERE id = $1`,
+        [review.runnerId],
+      );
+      const origin = originRes.rows?.[0];
+      if (!origin || origin.slug !== slug || origin.repo !== input.repo) return false;
+      if ((origin.cardId || null) !== expectedCardId) return false;
+      let originPr = origin.pr;
+      if (typeof originPr === 'string') {
+        try {
+          originPr = JSON.parse(originPr);
+        } catch {
+          originPr = null;
+        }
+      }
+      if (originPr?.number != null && Number(originPr.number) !== existingPrNumber) {
+        return false;
+      }
+    }
+
+    const parentRunId = typeof input.parentRunId === 'string' ? input.parentRunId.trim() : '';
+    if (parentRunId && parentRunId !== review.runnerId) {
+      const parentRes = await this.pool.query(
+        `SELECT id, slug, repo, card_id AS "cardId", review_id AS "reviewId" FROM runners WHERE id = $1`,
+        [parentRunId],
+      );
+      const parent = parentRes.rows?.[0];
+      if (!parent || parent.slug !== slug || parent.repo !== input.repo) return false;
+      if ((parent.cardId || null) !== expectedCardId) return false;
+      if (parent.reviewId !== review.id) return false;
+    }
+
+    return true;
+  }
+
   async create(
     input,
     principal,
@@ -3879,6 +3961,7 @@ export class Runners {
       acceptedAt = null,
       expectedOwner = '',
       notificationOrigin = null,
+      reviewContinuation = false,
     } = {},
   ) {
     this.requireEnabled();
@@ -3911,8 +3994,15 @@ export class Runners {
           'coding dispatch refused before a job was started',
       );
     }
+    const verifiedReviewContinuation = await this.isVerifiedReviewContinuation(input, {
+      slug,
+      reviewContinuation,
+    });
     const enforcePrMetadata =
-      this.cfg.validatePrMetadata === true && shouldValidatePrMetadata(input, principal);
+      this.cfg.validatePrMetadata === true &&
+      shouldValidatePrMetadata(input, principal, {
+        reviewContinuation: verifiedReviewContinuation,
+      });
     if (enforcePrMetadata) {
       assertPullRequestBrief(input, { strict: true });
     }
@@ -4034,7 +4124,15 @@ export class Runners {
           slug,
           hubAgentAudit: input.hubAgentAudit || '',
         });
-        let task = fetched.task;
+        // Strip any caller-supplied continuation/exemption markers; stamp only when verified server-side.
+        const {
+          reviewContinuation: _ignoredReviewContinuation,
+          prMetadataExempt: _ignoredPrMetadataExempt,
+          ...cleanTask
+        } = fetched.task || {};
+        let task = verifiedReviewContinuation
+          ? { ...cleanTask, reviewContinuation: true }
+          : cleanTask;
         if (this.cfg.auditRecord === true && task?.kind === 'llm') {
           task = { ...task, runId: randomUUID() };
         }
@@ -5716,6 +5814,10 @@ export class Runners {
       }),
     });
     this.reporter?.fire({ ...r, status: 'running' }, 'running');
+    const verifiedReviewContinuation =
+      r.task?.reviewContinuation === true &&
+      typeof r.reviewId === 'string' &&
+      r.reviewId.trim().length > 0;
     return {
       id,
       repo: r.repo,
@@ -5728,6 +5830,9 @@ export class Runners {
       // false only for a direct push to site-preview/<slug>. Absent or true opens a pull request, as before.
       pullRequest: r.pullRequest !== false,
       ...(r.reviewId ? { reviewId: r.reviewId } : {}),
+      ...(verifiedReviewContinuation
+        ? { prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION }
+        : {}),
       commitMessage: r.title,
       author: { ...runnerAuthorOf(this.cfg) },
       github: { token: gh.token, expiresAt: gh.expiresAt },

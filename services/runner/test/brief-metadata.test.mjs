@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   assertPullRequestMetadata,
+  PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
   PULL_REQUEST_CLASSES,
   PULL_REQUEST_PLAYBOOKS,
   prMetadataEnforcementEnabled,
@@ -126,9 +127,79 @@ test('edit-task PR claims and review continuations skip validation when enforcem
   assert.deepEqual(validatePullRequestMetadata(editClaim), editResult);
   assert.deepEqual(assertPullRequestMetadata(editClaim, { enabled: true }), editResult);
 
-  const reviewClaim = makeClaim({
+  // An arbitrary claim.reviewId without the Control API's server-derived
+  // prMetadataExempt marker must NOT skip validation.
+  const forgedReviewClaim = makeClaim({
     pullRequest: true,
     reviewId: 'review-123',
+    body: 'Fix failing lint check.',
+    task: { kind: 'llm', brief: 'Fix failing lint check.' },
+  });
+  assert.equal(validatePullRequestMetadata(forgedReviewClaim).ok, false);
+  assert.throws(
+    () => assertPullRequestMetadata(forgedReviewClaim, { enabled: true }),
+    (err) => err.code === 'invalid-pr-metadata',
+  );
+
+  // Missing reviewId, empty reviewId, or malformed/wrong-type prMetadataExempt must NOT skip.
+  const badExemptClaims = [
+    makeClaim({
+      pullRequest: true,
+      prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
+      body: 'No reviewId',
+      task: { kind: 'llm', brief: 'No reviewId' },
+    }),
+    makeClaim({
+      pullRequest: true,
+      reviewId: '   ',
+      prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
+      body: 'Blank reviewId',
+      task: { kind: 'llm', brief: 'Blank reviewId' },
+    }),
+    makeClaim({
+      pullRequest: true,
+      reviewId: 'review-123',
+      prMetadataExempt: true,
+      body: 'Boolean exemption',
+      task: { kind: 'llm', brief: 'Boolean exemption' },
+    }),
+    makeClaim({
+      pullRequest: true,
+      reviewId: 'review-123',
+      prMetadataExempt: 'arbitrary',
+      body: 'Unknown exemption token',
+      task: { kind: 'llm', brief: 'Unknown exemption token' },
+    }),
+  ];
+  for (const claim of badExemptClaims) {
+    assert.equal(validatePullRequestMetadata(claim).ok, false);
+    assert.throws(
+      () => assertPullRequestMetadata(claim, { enabled: true }),
+      (err) => err.code === 'invalid-pr-metadata',
+    );
+  }
+
+  // Arbitrary reviewId WITH valid Class/Playbook passes normally (not skipped).
+  const validWithReviewId = validatePullRequestMetadata(
+    makeClaim({
+      pullRequest: true,
+      reviewId: 'review-123',
+      body: 'Class: a\nPlaybook: feature',
+      task: { kind: 'llm', brief: 'Class: a\nPlaybook: feature' },
+    }),
+  );
+  assert.deepEqual(validWithReviewId, {
+    ok: true,
+    skipped: false,
+    errors: [],
+    message: '',
+  });
+
+  // Server-derived trusted exemption paired with reviewId skips validation.
+  const verifiedReviewClaim = makeClaim({
+    pullRequest: true,
+    reviewId: 'review-123',
+    prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
     body: 'Fix failing lint check.',
     task: { kind: 'llm', brief: 'Fix failing lint check.' },
   });
@@ -139,8 +210,8 @@ test('edit-task PR claims and review continuations skip validation when enforcem
     errors: [],
     message: '',
   };
-  assert.deepEqual(validatePullRequestMetadata(reviewClaim), reviewResult);
-  assert.deepEqual(assertPullRequestMetadata(reviewClaim, { enabled: true }), reviewResult);
+  assert.deepEqual(validatePullRequestMetadata(verifiedReviewClaim), reviewResult);
+  assert.deepEqual(assertPullRequestMetadata(verifiedReviewClaim, { enabled: true }), reviewResult);
 });
 
 test('valid Class and Playbook values pass including trailing prose', () => {
@@ -398,11 +469,53 @@ test('runtime: RUNNER_VALIDATE_PR_METADATA=true allows non-PR preview claim with
   );
 });
 
-test('runtime: RUNNER_VALIDATE_PR_METADATA=true allows reviewId check-fix continuation without Class/Playbook', async () => {
+test('runtime: RUNNER_VALIDATE_PR_METADATA=true refuses arbitrary reviewId claim without server exemption before cloning', async () => {
+  const res = await runRunnerAgainstMock({
+    claimPayload: makeClaim({
+      pullRequest: true,
+      reviewId: 'forged-review-123',
+      body: 'Fix failing lint check.',
+      task: { kind: 'llm', brief: 'Fix failing lint check.' },
+    }),
+    envOverrides: {
+      RUNNER_VALIDATE_PR_METADATA: 'true',
+      RUNNER_CODER_COMMAND: 'axle-missing-coder-for-test',
+    },
+  });
+  assert.equal(res.exitCode, 1);
+  assert.equal(res.repoExists, false, 'runner must not clone repo on untrusted reviewId claim');
+  assert.equal(res.results.length, 1);
+  assert.equal(res.results[0].status, 'failed');
+  assert.match(res.results[0].error, /Class line/);
+  assert.match(res.results[0].error, /Playbook/);
+});
+
+test('runtime: RUNNER_VALIDATE_PR_METADATA=true refuses prMetadataExempt without reviewId before cloning', async () => {
+  const res = await runRunnerAgainstMock({
+    claimPayload: makeClaim({
+      pullRequest: true,
+      prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
+      body: 'Missing reviewId.',
+      task: { kind: 'llm', brief: 'Missing reviewId.' },
+    }),
+    envOverrides: {
+      RUNNER_VALIDATE_PR_METADATA: 'true',
+      RUNNER_CODER_COMMAND: 'axle-missing-coder-for-test',
+    },
+  });
+  assert.equal(res.exitCode, 1);
+  assert.equal(res.repoExists, false, 'runner must not clone repo without a valid reviewId');
+  assert.equal(res.results.length, 1);
+  assert.equal(res.results[0].status, 'failed');
+  assert.match(res.results[0].error, /Class line/);
+});
+
+test('runtime: RUNNER_VALIDATE_PR_METADATA=true allows server-verified review continuation without Class/Playbook', async () => {
   const res = await runRunnerAgainstMock({
     claimPayload: makeClaim({
       pullRequest: true,
       reviewId: 'review-123',
+      prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
       body: 'Fix failing lint check.',
       task: { kind: 'llm', brief: 'Fix failing lint check.' },
     }),
