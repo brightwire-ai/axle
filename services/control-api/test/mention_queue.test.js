@@ -1593,6 +1593,11 @@ test('cursor validation refuses tampered, cross-filter, cross-caller, and waitSe
     encodeCursorPayload({ ...validPayload, v: 2 }),
     encodeCursorPayload({ ...validPayload, r: 2 }),
     encodeCursorPayload({ ...validPayload, t: 'not-a-timestamp' }),
+    encodeCursorPayload({ ...validPayload, t: '2026-02-30T00:00:00Z' }),
+    encodeCursorPayload({ ...validPayload, t: '2026-02-29T00:00:00Z' }),
+    encodeCursorPayload({ ...validPayload, t: '2026-12-20T24:00:00Z' }),
+    encodeCursorPayload({ ...validPayload, t: '2026-12-20T14:00:00+02:00' }),
+    encodeCursorPayload({ ...validPayload, t: '0050-01-01T00:00:00Z' }),
     encodeCursorPayload({ ...validPayload, i: '' }),
     encodeCursorPayload({ ...validPayload, extra: true }),
   ];
@@ -1605,6 +1610,14 @@ test('cursor validation refuses tampered, cross-filter, cross-caller, and waitSe
       (err) => err.status === 400 && err.message === 'invalid cursor',
     );
   }
+
+  // Valid leap-day microsecond UTC cursor is accepted.
+  const leapCursor = encodeCursorPayload({ ...validPayload, t: '2024-02-29T23:59:59.999999Z' });
+  const leapPage = await api.call(human(), {
+    name: 'mention_queue_list',
+    arguments: { rule: 'ISSUE_FOLLOW', kind: 'issue.watch', limit: 10, cursor: leapCursor },
+  });
+  assert.equal(leapPage.mentions.length, 3);
 
   // Cross-filter mismatches.
   for (const args of [
@@ -1807,7 +1820,8 @@ test('scoped responder enforces 5-page scan bound and restricted assistant only 
   );
   assert.equal(afterBound.nextCursor, null);
 
-  // Restricted row-scoped assistant sees only its bound row across pages.
+  // Non-cursor calls preserve origin/main behavior for restricted assistant callers
+  // (including callers without a bound rowId), while cursor calls enforce row binding.
   const restrictedA = {
     kind: 'assistant',
     tier: 'restricted',
@@ -1821,26 +1835,46 @@ test('scoped responder enforces 5-page scan bound and restricted assistant only 
     ...restrictedA,
     session: { rowId: 'mine-000' },
   };
+  const restrictedUnbound = { ...restrictedA, session: {} };
   const restrictedFirst = await api.call(restrictedA, {
     name: 'mention_queue_list',
     arguments: { limit: 10 },
   });
-  assert.deepEqual(restrictedFirst.mentions, []);
+  assert.equal(restrictedFirst.mentions.length, 10);
+  assert.equal(restrictedFirst.mentions[0].id, '000-anchor');
   assert.ok(restrictedFirst.nextCursor);
-  const restrictedSecond = await api.call(restrictedA, {
+
+  const unboundFirst = await api.call(restrictedUnbound, {
     name: 'mention_queue_list',
-    arguments: { limit: 10, cursor: restrictedFirst.nextCursor },
+    arguments: { limit: 10 },
   });
   assert.deepEqual(
-    restrictedSecond.mentions.map((m) => m.id),
-    ['mine-001'],
+    unboundFirst.mentions.map((m) => m.id),
+    restrictedFirst.mentions.map((m) => m.id),
   );
-  assert.equal(restrictedSecond.nextCursor, null);
+  assert.ok(unboundFirst.nextCursor);
 
-  // Missing rowId is 403; cursor from another rowId is 400 invalid cursor.
+  // Cursor walk for restrictedA never exposes any row other than its bound row.
+  const restrictedSeen = [];
+  let restrictedCursor = restrictedFirst.nextCursor;
+  for (let steps = 0; restrictedCursor && steps < 5; steps += 1) {
+    const page = await api.call(restrictedA, {
+      name: 'mention_queue_list',
+      arguments: { limit: 10, cursor: restrictedCursor },
+    });
+    restrictedSeen.push(...page.mentions.map((m) => m.id));
+    restrictedCursor = page.nextCursor;
+  }
+  assert.equal(restrictedCursor, null);
+  assert.deepEqual(restrictedSeen, ['mine-001']);
+
+  // Missing rowId on cursor path is 403; cursor from another rowId is 400 invalid cursor.
   await assert.rejects(
-    api.call({ ...restrictedA, session: {} }, { name: 'mention_queue_list', arguments: {} }),
-    (err) => err.status === 403,
+    api.call(restrictedUnbound, {
+      name: 'mention_queue_list',
+      arguments: { cursor: unboundFirst.nextCursor },
+    }),
+    (err) => err.status === 403 && err.message === 'assistant session has no bound row',
   );
   await assert.rejects(
     api.call(restrictedB, {
@@ -2095,4 +2129,327 @@ test('PostgreSQL MentionQueue.listPage uses plain keyset SELECT and preserves mi
   });
   assert.ok(paged.nextCursor);
   assert.equal(decodeCursorPayload(paged.nextCursor).t, '2026-12-20T19:00:00.123456Z');
+});
+
+test('cursor walk keeps Needs Admin auto rows untouched when Auto mode is off while non-cursor list holds in window', async () => {
+  let t = Date.parse('2026-12-20T20:00:00.000Z');
+  const store = new MemoryMentionQueue({ maxPending: 500, now: () => t });
+  const clock = { t: t + 10_000, now: () => clock.t };
+  const revoked = [];
+  const audit = new FakeAudit();
+  const api = new MentionQueueApi({
+    store,
+    config: { enabled: true, queue: { callers, maxWaitSeconds: 0, retentionHours: 168 } },
+    audit,
+    now: clock.now,
+    sleep: async () => {},
+    assistantSettings: {
+      isNeedsAdminAutoEnabled: async () => false,
+    },
+    assistantSessions: {
+      revokeForRow: async (id, reason) => {
+        revoked.push({ id, reason });
+      },
+    },
+  });
+
+  const mentionIds = [];
+  for (let i = 0; i < 105; i += 1) {
+    t += 1000;
+    const id = `na-m-${pad(i)}`;
+    mentionIds.push(id);
+    await store.enqueue({
+      id,
+      postId: `na-m:${pad(i)}`,
+      rule: 'hub-admin-assistant',
+      mention: 'hub-admin-assistant',
+      rootId: `na-m:${pad(i)}`,
+      channelId: 'c'.repeat(26),
+      channelName: 'hub-ops',
+      userId: 'u'.repeat(26),
+      userName: 'operator',
+      text: `normal ${i}`,
+      createdAt: t,
+    });
+  }
+  t += 1000;
+  await store.enqueue({
+    id: 'na-auto-row',
+    postId: 'na:auto-row',
+    rule: 'hub-admin-assistant',
+    mention: 'hub-admin-assistant',
+    rootId: 'na:auto-row',
+    channelId: 'c'.repeat(26),
+    channelName: 'hub-ops',
+    userId: 'u'.repeat(26),
+    userName: 'operator',
+    text: 'needs admin auto item',
+    caps: {
+      needsAdminAuto: true,
+      deploymentId: 'dep-test',
+      sourceKind: 'card',
+      cardId: 'card-1',
+    },
+    createdAt: t,
+  });
+  t += 1000;
+  await store.enqueue({
+    id: 'na-watch-row',
+    postId: 'watch:na-1',
+    rule: 'ISSUE_FOLLOW',
+    mention: 'hub-admin-assistant',
+    rootId: 'example-org/example-repo#99',
+    channelId: 'control-api',
+    channelName: 'issue-watch',
+    userId: 'control-api',
+    userName: 'issue-watch',
+    text: '',
+    kind: 'issue.watch',
+    caps: { watchId: 'w-na-1', repo: 'example-org/example-repo', issueNumber: 99 },
+    createdAt: t,
+  });
+
+  const before = JSON.stringify(rowSnapshot(store));
+  const seen = [];
+  let cursor;
+  for (;;) {
+    const args = cursor ? { limit: 50, cursor } : { limit: 50 };
+    const page = await api.call(human(), { name: 'mention_queue_list', arguments: args });
+    seen.push(...page.mentions.map((m) => m.id));
+    if (!page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+  assert.deepEqual(seen, [...mentionIds, 'na-watch-row']);
+  assert.equal(seen.includes('na-auto-row'), false);
+  assert.equal(JSON.stringify(rowSnapshot(store)), before);
+  const autoRow = store.rows.get('na:auto-row');
+  assert.equal(autoRow.status, 'pending');
+  assert.equal(autoRow.ackKind ?? null, null);
+  assert.equal(autoRow.ackedBy ?? null, null);
+  assert.equal(autoRow.ackedAt ?? null, null);
+  assert.equal(revoked.length, 0);
+  assert.equal(
+    audit.events.filter((e) => e.event === 'assistant.needs_admin.held_auto_off').length,
+    0,
+  );
+
+  // Non-cursor list preserves origin/main behavior: visible() checks the full 100-row window
+  // even when limit is 1.
+  const winStore = new MemoryMentionQueue({ maxPending: 100, now: () => t });
+  const winRevoked = [];
+  const winAudit = new FakeAudit();
+  const winApi = new MentionQueueApi({
+    store: winStore,
+    config: { enabled: true, queue: { callers, maxWaitSeconds: 0, retentionHours: 168 } },
+    audit: winAudit,
+    now: clock.now,
+    sleep: async () => {},
+    assistantSettings: {
+      isNeedsAdminAutoEnabled: async () => false,
+    },
+    assistantSessions: {
+      revokeForRow: async (id, reason) => {
+        winRevoked.push({ id, reason });
+      },
+    },
+  });
+  for (let i = 0; i < 10; i += 1) {
+    t += 1000;
+    const isAuto = i === 5;
+    await winStore.enqueue({
+      id: `win-${pad(i)}`,
+      postId: `win:${pad(i)}`,
+      rule: 'hub-admin-assistant',
+      mention: 'hub-admin-assistant',
+      rootId: `win:${pad(i)}`,
+      channelId: 'c'.repeat(26),
+      channelName: 'hub-ops',
+      userId: 'u'.repeat(26),
+      userName: 'operator',
+      text: `win ${i}`,
+      ...(isAuto
+        ? {
+            caps: {
+              needsAdminAuto: true,
+              deploymentId: 'dep-test',
+              sourceKind: 'card',
+              cardId: 'card-win',
+            },
+          }
+        : {}),
+      createdAt: t,
+    });
+  }
+  const winPage = await winApi.call(human(), {
+    name: 'mention_queue_list',
+    arguments: { limit: 1 },
+  });
+  assert.deepEqual(
+    winPage.mentions.map((m) => m.id),
+    ['win-000'],
+  );
+  const heldWinRow = winStore.rows.get('win:005');
+  assert.equal(heldWinRow.status, 'handled');
+  assert.equal(heldWinRow.ackKind, 'held_auto_off');
+  assert.equal(winRevoked.length, 1);
+  assert.equal(
+    winAudit.events.filter((e) => e.event === 'assistant.needs_admin.held_auto_off').length,
+    1,
+  );
+});
+
+test('restricted cursor walk applies per-conversation turn ordering before row binding', async () => {
+  let t = Date.parse('2026-12-20T21:00:00.000Z');
+  const store = new MemoryMentionQueue({ maxPending: 100, now: () => t });
+  const clock = { t: t + 10_000, now: () => clock.t };
+  const turnCallers = [
+    ...callers,
+    { kind: 'assistant', clientId: 'restricted-worker', scopes: ['mentions:read'] },
+  ];
+  const config = {
+    enabled: true,
+    queue: { callers: turnCallers, maxWaitSeconds: 0, retentionHours: 168 },
+  };
+  const { api } = apiWith(store, config, clock);
+
+  await store.enqueue({
+    id: 'turn-anchor',
+    postId: 'turn:anchor',
+    rule: 'hub-admin-assistant',
+    mention: 'hub-admin-assistant',
+    rootId: 'anchor-root',
+    channelId: 'c'.repeat(26),
+    channelName: 'hub-ops',
+    userId: 'u'.repeat(26),
+    userName: 'operator',
+    text: 'anchor',
+    createdAt: t,
+  });
+  const turn1PostId = `turn:${'1'.repeat(24)}`;
+  const turn2PostId = `turn:${'2'.repeat(24)}`;
+  t += 1000;
+  await store.enqueue({
+    id: 'turn-1',
+    postId: turn1PostId,
+    rule: 'hub-admin-assistant',
+    mention: 'hub-admin-assistant',
+    rootId: 'conv-root-1',
+    channelId: 'c'.repeat(26),
+    channelName: 'hub-ops',
+    userId: 'u-conv',
+    userName: 'operator',
+    text: '',
+    kind: 'turn',
+    createdAt: t,
+  });
+  t += 1000;
+  await store.enqueue({
+    id: 'turn-2',
+    postId: turn2PostId,
+    rule: 'hub-admin-assistant',
+    mention: 'hub-admin-assistant',
+    rootId: 'conv-root-1',
+    channelId: 'c'.repeat(26),
+    channelName: 'hub-ops',
+    userId: 'u-conv',
+    userName: 'operator',
+    text: '',
+    kind: 'turn',
+    createdAt: t,
+  });
+
+  const restrictedFor = (rowId) => ({
+    kind: 'assistant',
+    tier: 'restricted',
+    role: 'hub-admin-assistant',
+    binding: 'hub',
+    client: 'restricted-worker',
+    session: { rowId },
+    scopes: ['mentions:read'],
+  });
+
+  const start2 = await api.call(restrictedFor('turn-2'), {
+    name: 'mention_queue_list',
+    arguments: { limit: 1 },
+  });
+  assert.deepEqual(
+    start2.mentions.map((m) => m.id),
+    ['turn-anchor'],
+  );
+  assert.ok(start2.nextCursor);
+
+  // While turn-1 is open, turn-2 must stay hidden even from a caller bound to turn-2.
+  const blocked = await api.call(restrictedFor('turn-2'), {
+    name: 'mention_queue_list',
+    arguments: { limit: 10, cursor: start2.nextCursor },
+  });
+  assert.deepEqual(blocked.mentions, []);
+
+  const start1 = await api.call(restrictedFor('turn-1'), {
+    name: 'mention_queue_list',
+    arguments: { limit: 1 },
+  });
+  const allowed1 = await api.call(restrictedFor('turn-1'), {
+    name: 'mention_queue_list',
+    arguments: { limit: 10, cursor: start1.nextCursor },
+  });
+  assert.deepEqual(
+    allowed1.mentions.map((m) => m.id),
+    ['turn-1'],
+  );
+
+  const acked = await store.ack({ postId: turn1PostId, actor: 'assistant', action: 'handled' });
+  assert.equal(acked.ok, true);
+
+  const unblocked = await api.call(restrictedFor('turn-2'), {
+    name: 'mention_queue_list',
+    arguments: { limit: 10, cursor: start2.nextCursor },
+  });
+  assert.deepEqual(
+    unblocked.mentions.map((m) => m.id),
+    ['turn-2'],
+  );
+});
+
+test('MemoryMentionQueue orders and seeks mixed ISO timestamp formats identically', async () => {
+  const t = Date.parse('2026-12-20T10:00:00.000Z');
+  const store = new MemoryMentionQueue({ maxPending: 100, now: () => t });
+  const clock = { t: t + 10_000, now: () => clock.t };
+  const config = { enabled: true, queue: { callers, maxWaitSeconds: 0, retentionHours: 168 } };
+  const { api } = apiWith(store, config, clock);
+
+  const fixtures = [
+    { id: 'ts-500ms', receivedAt: '2026-12-20T10:00:00.500Z' },
+    { id: 'ts-000', receivedAt: '2026-12-20T10:00:00Z' },
+    { id: 'ts-123789', receivedAt: '2026-12-20T10:00:00.123789Z' },
+    { id: 'ts-123456', receivedAt: '2026-12-20T10:00:00.123456Z' },
+  ];
+  for (const item of fixtures) {
+    await store.enqueue({
+      id: item.id,
+      postId: `ts:${item.id}`,
+      rule: 'hub-admin-assistant',
+      mention: 'hub-admin-assistant',
+      rootId: `ts:${item.id}`,
+      channelId: 'c'.repeat(26),
+      channelName: 'hub-ops',
+      userId: 'u'.repeat(26),
+      userName: 'operator',
+      text: item.id,
+      createdAt: t,
+    });
+    store.rows.get(`ts:${item.id}`).receivedAt = item.receivedAt;
+  }
+
+  const seen = [];
+  let cursor;
+  for (;;) {
+    const args = cursor ? { limit: 1, cursor } : { limit: 1 };
+    const page = await api.call(human(), { name: 'mention_queue_list', arguments: args });
+    seen.push(...page.mentions.map((m) => m.id));
+    if (!page.nextCursor) break;
+    cursor = page.nextCursor;
+  }
+  assert.deepEqual(seen, ['ts-000', 'ts-123456', 'ts-123789', 'ts-500ms']);
+  assert.equal(new Set(seen).size, 4);
 });

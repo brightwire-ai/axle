@@ -59,7 +59,7 @@ const LIST_STORE_PAGE_SIZE = 100;
 const LIST_MAX_SCAN_PAGES = 5;
 const CURSOR_MAX_LEN = 512;
 const CURSOR_BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
-const CURSOR_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+const CURSOR_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?Z$/;
 const CURSOR_TIME = Symbol('cursorTime');
 const KIND_RANK_SQL =
   "CASE WHEN kind IN ('routine', 'event', 'issue.watch', 'plan.finished') THEN 1 ELSE 0 END";
@@ -102,18 +102,6 @@ export function webhookDeliveryRank(row) {
   return BACKGROUND_WORK_KINDS.has(row?.kind) ? 1 : 0;
 }
 
-export function orderWebhookDeliveries(rows) {
-  return [...(rows || [])].sort((a, b) => {
-    const rank = webhookDeliveryRank(a) - webhookDeliveryRank(b);
-    if (rank) return rank;
-    const received = String(a?.receivedAt || a?.received_at || '').localeCompare(
-      String(b?.receivedAt || b?.received_at || ''),
-    );
-    if (received) return received;
-    return String(a?.id || '').localeCompare(String(b?.id || ''));
-  });
-}
-
 function cursorTimeOf(row) {
   return row?.[CURSOR_TIME] || row?.receivedAt || row?.received_at || '';
 }
@@ -126,19 +114,70 @@ function cursorKeyOf(row) {
   };
 }
 
-function compareQueueKey(row, after) {
-  const rank = webhookDeliveryRank(row) - after.r;
+function subMillisecondMicros(iso) {
+  const match = /\.(\d{1,6})(?:Z|[+-]\d{2}:\d{2})$/.exec(iso);
+  if (!match) return 0;
+  return Number(match[1].padEnd(6, '0').slice(3, 6));
+}
+
+function compareQueueKeyValues(a, b) {
+  const rank = a.r - b.r;
   if (rank) return rank;
-  const rowTime = String(row?.receivedAt || row?.received_at || '');
-  const afterTime = String(after.t || '');
-  const rowMs = Date.parse(rowTime);
-  const afterMs = Date.parse(afterTime);
-  if (Number.isFinite(rowMs) && Number.isFinite(afterMs) && rowMs !== afterMs) {
-    return rowMs - afterMs;
+  const aMs = Date.parse(a.t);
+  const bMs = Date.parse(b.t);
+  if (Number.isFinite(aMs) && Number.isFinite(bMs)) {
+    if (aMs !== bMs) return aMs - bMs;
+    const aMicros = subMillisecondMicros(a.t);
+    const bMicros = subMillisecondMicros(b.t);
+    if (aMicros !== bMicros) return aMicros - bMicros;
+  } else {
+    const received = a.t.localeCompare(b.t);
+    if (received) return received;
   }
-  const received = rowTime.localeCompare(afterTime);
-  if (received) return received;
-  return String(row?.id || '').localeCompare(String(after.i || ''));
+  return a.i.localeCompare(b.i);
+}
+
+export function orderWebhookDeliveries(rows) {
+  return [...(rows || [])].sort((a, b) => compareQueueKeyValues(cursorKeyOf(a), cursorKeyOf(b)));
+}
+
+function compareQueueKey(row, after) {
+  return compareQueueKeyValues(cursorKeyOf(row), after);
+}
+
+function isValidCursorTimestamp(value) {
+  if (typeof value !== 'string') return false;
+  const match = CURSOR_ISO_RE.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const ms = match[7] ? Number(match[7].slice(0, 3).padEnd(3, '0')) : 0;
+  if (
+    year < 1000 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59
+  ) {
+    return false;
+  }
+  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second, ms));
+  if (!Number.isFinite(date.getTime())) return false;
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() + 1 === month &&
+    date.getUTCDate() === day &&
+    date.getUTCHours() === hour &&
+    date.getUTCMinutes() === minute &&
+    date.getUTCSeconds() === second
+  );
 }
 
 function cursorCallerId(principal) {
@@ -193,11 +232,7 @@ function decodeListCursor(raw, expectedFingerprint) {
   if (parsed.r !== 0 && parsed.r !== 1) {
     throw new HttpError(400, 'invalid cursor');
   }
-  if (
-    typeof parsed.t !== 'string' ||
-    !CURSOR_ISO_RE.test(parsed.t) ||
-    !Number.isFinite(Date.parse(parsed.t))
-  ) {
+  if (!isValidCursorTimestamp(parsed.t)) {
     throw new HttpError(400, 'invalid cursor');
   }
   if (typeof parsed.i !== 'string' || !parsed.i || parsed.i.length > 200) {
@@ -3206,7 +3241,7 @@ export class MentionQueueApi {
    * a queued Needs Admin assistant item (#2405). If Auto mode was turned OFF after enqueueing,
    * hold the row so the assistant never acts and write an audit event (`assistant.needs_admin.held_auto_off`).
    */
-  async checkNeedsAdminAutoRow(row, principal = null) {
+  async checkNeedsAdminAutoRow(row, principal = null, { readOnly = false } = {}) {
     if (!row || !isNeedsAdminAutoRow(row) || !this.assistantSettings) {
       return { allowed: true };
     }
@@ -3214,6 +3249,7 @@ export class MentionQueueApi {
     const depId = String(caps.deploymentId || this.deploymentId || this.hubSlug || 'hub');
     const enabled = await this.assistantSettings.isNeedsAdminAutoEnabled(depId);
     if (enabled) return { allowed: true };
+    if (readOnly) return { allowed: false, held: false, deploymentId: depId };
     const held = this.store.holdAutoOff
       ? await this.store.holdAutoOff(row.postId, {
           actor: 'control-api',
@@ -3247,11 +3283,19 @@ export class MentionQueueApi {
 
   async isRowVisible(
     row,
-    { responder = '', kinds = null, restrictedRowId = '', health = {}, seenTurnConversations },
+    {
+      responder = '',
+      kinds = null,
+      restrictedRowId = '',
+      health = {},
+      seenTurnConversations,
+      readOnlyNeedsAdmin = false,
+    },
   ) {
     if (kinds && !kinds.includes(row.kind || 'mention')) return false;
-    if (restrictedRowId && String(row.id) !== String(restrictedRowId)) return false;
-    const autoCheck = await this.checkNeedsAdminAutoRow(row);
+    const autoCheck = await this.checkNeedsAdminAutoRow(row, null, {
+      readOnly: readOnlyNeedsAdmin,
+    });
     if (!autoCheck.allowed) return false;
     // Preserve per-conversation turn ordering: only the oldest open turn for a
     // conversation is eligible to be claimed until it reaches `handled`.
@@ -3263,12 +3307,14 @@ export class MentionQueueApi {
     const rule = this.ruleByName(row.rule);
     if (!rule?.responders?.length || row.mode !== 'responders') {
       if (row.status !== 'pending') return false;
-      return !responder || !attemptTerminal(row.attempts, responder);
+      if (responder && attemptTerminal(row.attempts, responder)) return false;
+    } else if (!(row.status === 'waking' && (!responder || row.responder === responder))) {
+      const action = nextResponderAction(rule, responderRow(rule, row), health, this.now());
+      if (action.action !== 'queue') return false;
+      if (responder && action.responder?.name !== responder) return false;
     }
-    if (row.status === 'waking' && (!responder || row.responder === responder)) return true;
-    const action = nextResponderAction(rule, responderRow(rule, row), health, this.now());
-    if (action.action !== 'queue') return false;
-    return !responder || action.responder?.name === responder;
+    if (restrictedRowId && String(row.id) !== String(restrictedRowId)) return false;
+    return true;
   }
 
   async collectVisibleFromBatch(
@@ -3281,6 +3327,7 @@ export class MentionQueueApi {
       health = {},
       seenTurnConversations,
       mentions,
+      readOnlyNeedsAdmin = false,
     },
   ) {
     let lastScanned = null;
@@ -3297,6 +3344,7 @@ export class MentionQueueApi {
         restrictedRowId,
         health,
         seenTurnConversations,
+        readOnlyNeedsAdmin,
       });
       if (!ok) continue;
       mentions.push(row);
@@ -3309,12 +3357,16 @@ export class MentionQueueApi {
     return { lastScanned, scanned, hitLimit, hitIndex };
   }
 
-  async visible(ruleFilter, responder, kinds = null) {
+  async visible(ruleFilter, responder, kinds = null, windowMeta = null) {
     await this.reapClaims();
     const health = this.store.healthMap ? await this.store.healthMap() : {};
     const rows = this.store.listForSweep
       ? await this.store.listForSweep({ limit: LIST_STORE_PAGE_SIZE, rule: ruleFilter, kinds })
       : await this.store.listPending({ limit: LIST_STORE_PAGE_SIZE, rule: ruleFilter });
+    if (windowMeta) {
+      windowMeta.fetchedCount = rows.length;
+      windowMeta.lastFetched = rows.length ? rows[rows.length - 1] : null;
+    }
     const seenTurnConversations = new Set();
     const eligible = [];
     for (const row of rows) {
@@ -3337,9 +3389,6 @@ export class MentionQueueApi {
     const restrictedRowId = isRestrictedAssistantPrincipal(principal)
       ? String(principal.session?.rowId || '')
       : '';
-    if (isRestrictedAssistantPrincipal(principal) && !restrictedRowId) {
-      throw new HttpError(403, 'assistant session has no bound row');
-    }
     const cap = this.config.queue?.maxWaitSeconds ?? 25;
     const requested = args.waitSeconds == null ? 0 : args.waitSeconds;
     const waitSeconds = Math.min(Math.max(0, requested), cap);
@@ -3371,6 +3420,9 @@ export class MentionQueueApi {
       if (requested > 0) {
         throw new HttpError(400, 'waitSeconds cannot be combined with cursor');
       }
+      if (isRestrictedAssistantPrincipal(principal) && !restrictedRowId) {
+        throw new HttpError(403, 'assistant session has no bound row');
+      }
       const after = decodeListCursor(cursor, fingerprint);
       if (!this.store.listPage) {
         throw new HttpError(503, 'mention queue pagination is not configured');
@@ -3399,6 +3451,7 @@ export class MentionQueueApi {
           health,
           seenTurnConversations,
           mentions,
+          readOnlyNeedsAdmin: true,
         });
         scanned += batch.scanned;
         lastScanned = batch.lastScanned || lastScanned;
@@ -3420,27 +3473,22 @@ export class MentionQueueApi {
       const deadline = this.now() + waitSeconds * 1000;
       for (;;) {
         await this.store.retain(this.config.queue?.retentionHours);
-        await this.reapClaims();
-        const health = this.store.healthMap ? await this.store.healthMap() : {};
-        const rows = this.store.listForSweep
-          ? await this.store.listForSweep({ limit: LIST_STORE_PAGE_SIZE, rule, kinds })
-          : await this.store.listPending({ limit: LIST_STORE_PAGE_SIZE, rule });
-        const seenTurnConversations = new Set();
-        mentions = [];
-        const batch = await this.collectVisibleFromBatch(rows, {
-          limit,
-          responder,
-          kinds,
-          restrictedRowId,
-          health,
-          seenTurnConversations,
-          mentions,
-        });
-        lastScanned = batch.lastScanned;
-        scanned = batch.scanned;
-        hasMore = batch.hitLimit
-          ? batch.hitIndex < rows.length - 1 || rows.length >= LIST_STORE_PAGE_SIZE
-          : rows.length >= LIST_STORE_PAGE_SIZE;
+        const windowMeta = { fetchedCount: 0, lastFetched: null };
+        const visibleRows = await this.visible(rule, responder, kinds, windowMeta);
+        mentions = visibleRows.slice(0, limit);
+        if (visibleRows.length > limit) {
+          lastScanned = mentions[mentions.length - 1];
+          hasMore = true;
+        } else if (windowMeta.fetchedCount >= LIST_STORE_PAGE_SIZE) {
+          lastScanned =
+            visibleRows.length === limit && mentions.length
+              ? mentions[mentions.length - 1]
+              : windowMeta.lastFetched;
+          hasMore = true;
+        } else {
+          lastScanned = windowMeta.lastFetched;
+          hasMore = false;
+        }
         if (mentions.length || this.now() >= deadline) break;
         const pause = Math.min(250, deadline - this.now());
         if (!Number.isFinite(pause) || pause <= 0) break;
