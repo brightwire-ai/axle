@@ -365,14 +365,23 @@
 {{- with $g.agents.bootstrapTotalMaxChars }}{{ $_ := set $agentDefaults "bootstrapTotalMaxChars" (int .) }}{{ end }}
 {{- /* Owner of agent-less cron jobs, heartbeats and plugin-discovered jobs (gateway.agents.systemAgentId, default main). */}}
 {{- with $g.agents.systemAgentId }}{{ $_ := set $agentDefaults "systemAgent" (dict "agentId" .) }}{{ end }}
-{{- /* RL01 seam (docs/status/rl01-openclaw-2026.9.5-admission-anchors.md): rendered ONLY when a value is > 0.
-     OpenClaw 2026.9.5's strict schema rejects unknown agents keys, so default 0 / empty overrides renders
-     nothing and openclaw.json stays byte-identical. The runtime schema registration (AgentEntrySchema
-     L305 / AgentDefaultsSchema L89) is a separate slice; do not set non-zero values before it lands. */}}
+{{- /* Per-agent session concurrency admission queue (docs/runbooks/agent-session-concurrency.md).
+     Registered by the gateway-image agent-session-concurrency patch. Rendered ONLY when default > 0
+     or at least one override is > 0, so default 0 / empty overrides leaves openclaw.json byte-identical. */}}
 {{- $sc := $g.agents.sessionConcurrency | default dict }}
-{{- if gt (int ($sc.default | default 0)) 0 }}{{ $_ := set $agentDefaults "sessionConcurrency" (int $sc.default) }}{{ end }}
-{{- range $agentId, $cap := ($sc.overrides | default dict) }}
-{{- if gt (int $cap) 0 }}{{ $_ := set $agentDefaults (printf "sessionConcurrency_%s" $agentId) (int $cap) }}{{ end }}
+{{- $scDefault := int ($sc.default | default 0) }}
+{{- $scRawOverrides := $sc.overrides | default dict }}
+{{- $scHasPositiveOverride := false }}
+{{- $scOverrides := dict }}
+{{- range $agentId, $cap := $scRawOverrides }}
+{{- $capInt := int $cap }}
+{{- if gt $capInt 0 }}{{ $scHasPositiveOverride = true }}{{ end }}
+{{- $_ := set $scOverrides $agentId $capInt }}
+{{- end }}
+{{- if or (gt $scDefault 0) $scHasPositiveOverride }}
+{{- $scOut := dict "default" $scDefault "maxWaitMs" (int ($sc.maxWaitMs | default 60000)) "maxQueuePerAgent" (int ($sc.maxQueuePerAgent | default 100)) }}
+{{- if gt (len $scOverrides) 0 }}{{ $_ := set $scOut "overrides" $scOverrides }}{{ end }}
+{{- $_ := set $agentDefaults "sessionConcurrency" $scOut }}
 {{- end }}
 {{- /* Background work on the best-value default (Casey 2026-10-01): heartbeats run on gateway.agents.heartbeatModel instead
      of the main session's chat model (agents.defaults.heartbeat.model). Empty renders nothing (OpenClaw default). */}}

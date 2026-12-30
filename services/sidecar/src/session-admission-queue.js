@@ -1,15 +1,18 @@
 // Per-agent session admission queue model.
 //
-// The chart carries an inert seam, gateway.agents.sessionConcurrency, with a
-// default and per-agent overrides where 0 means unlimited. This module models
-// the semantics that seam would enforce: a cap per agent, isolation between
-// agents, FIFO queueing with a bounded wait and a bounded queue length, and
-// idempotent release on completion, error or cancellation.
+// The spoke chart carries gateway.agents.sessionConcurrency, with a default and
+// per-agent overrides where 0 means unlimited. This pure state machine models
+// the enforced semantics: a cap per agent, isolation between agents, FIFO
+// queueing with a bounded wait and a bounded queue length, and idempotent
+// release on completion, error or cancellation.
+//
+// The sidecar imports this module for config normalization and diagnostics.
+// The gateway image patch (services/gateway-image/patches/agent-session-concurrency/)
+// runs the identical pure state machine for runtime admission enforcement.
 //
 // The model is pure. State is a plain serializable object, every function
 // returns a new state and leaves its inputs untouched, and time is always
-// passed in as `nowMs`. There are no timers and no I/O, and nothing in the
-// runtime imports this module yet, so it has no effect on a running gateway.
+// passed in as `nowMs`. There are no timers and no I/O.
 
 const AGENT_KEY_RE = /^[a-z][a-z0-9-]{0,63}$/;
 

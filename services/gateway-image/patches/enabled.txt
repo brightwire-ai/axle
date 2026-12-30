@@ -148,3 +148,9 @@ parent-tool-call-id-cap
 # with a failover-classified provider error. Explicit overrides, bad requests
 # and context overflow stay strict. Hop logs carry callKind, reason and from.
 housekeeping-fallback-coverage
+#
+# Per-agent session concurrency admission queue. Registers
+# agents.defaults.sessionConcurrency and agents.entries.<id>.sessionConcurrency
+# in the strict schema, and queues excess turns per agent ahead of global lanes.
+# Inert at default 0 (unlimited); AXLE_SESSION_CONCURRENCY_DISABLED=1 bypasses.
+agent-session-concurrency
