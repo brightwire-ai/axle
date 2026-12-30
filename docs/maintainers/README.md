@@ -45,17 +45,18 @@ Read in this order:
 9. [Coordination protocol](coordination-protocol.md). Issue briefs, dispatch, coding-agent comments, testbed labels, and ball-in-court labels.
 10. [Issue-work coordination strategy](issue-work-coordination.md). End-to-end issue lifecycle, GitHub-vs-Planka canonical state, low WIP, and reconciliation.
 11. [Backlog analysis, clustering & planning](maintainer-planning.md). Pre-dispatch queue review, invariant clustering, dependency sequencing, and write-time ownership checks.
-12. [Watch recipes](watch-recipes.md). Polls, watchdog, and reporter reply checks.
-13. [Pipeline watcher routine](pipeline-watcher-routine.md). Read-only Actions poller and weekly sweep.
-14. [GitHub App setup](github-app-setup.md), [Create a maintainer app](create-maintainer-app.md), [github-app-manifest.json](github-app-manifest.json), and [fleet-readonly-app-manifest.json](fleet-readonly-app-manifest.json).
-15. [Onboarding a maintainer](onboarding-runbook.md) and [Getting started](getting-started.md).
-16. [Software Factory for platform maintenance](software-factory-maintenance.md). Verification gates and post-merge testbed promotion.
-17. [Engineering guardrails and service contracts](engineering-guardrails.md). Shared Control API, MCP scope gating, Hub Pulse UI/BFF verification, and layering rules.
-18. [Release, chart adoption, and Merge Queue playbook](release-and-adoption.md). Merge Queue, `build.yaml` `extraPaths`, and chart-first schema adoption.
-19. [Testbed MCP diagnostics](testbed-mcp-verification.md). Read-only diagnostics for general maintainers; write upgrades stay with the testbed Hub Admin Agent.
-20. [Testbed hub verification plan](testbed-hub-verification-plan.md). Phased cutover from multi-maintainer cluster verification to the testbed Hub Admin Agent lane.
-21. [GitHub governance setup](github-governance-setup.md). Org owner bootstrap for teams, sandbox protection, ruleset, Merge Queue, and catalog labels.
-22. [MAINTAINER.md](../../MAINTAINER.md) and [AGENTS.md](../../AGENTS.md).
+12. [Quota management](quota-management.md). Subscription quota pools, pacing rules, work modes (`full`, `conserve`, `light`), routing, and concurrency caps.
+13. [Watch recipes](watch-recipes.md). Polls, watchdog, and reporter reply checks.
+14. [Pipeline watcher routine](pipeline-watcher-routine.md). Read-only Actions poller and weekly sweep.
+15. [GitHub App setup](github-app-setup.md), [Create a maintainer app](create-maintainer-app.md), [github-app-manifest.json](github-app-manifest.json), and [fleet-readonly-app-manifest.json](fleet-readonly-app-manifest.json).
+16. [Onboarding a maintainer](onboarding-runbook.md) and [Getting started](getting-started.md).
+17. [Software Factory for platform maintenance](software-factory-maintenance.md). Verification gates and post-merge testbed promotion.
+18. [Engineering guardrails and service contracts](engineering-guardrails.md). Shared Control API, MCP scope gating, Hub Pulse UI/BFF verification, and layering rules.
+19. [Release, chart adoption, and Merge Queue playbook](release-and-adoption.md). Merge Queue, `build.yaml` `extraPaths`, and chart-first schema adoption.
+20. [Testbed MCP diagnostics](testbed-mcp-verification.md). Read-only diagnostics for general maintainers; write upgrades stay with the testbed Hub Admin Agent.
+21. [Testbed hub verification plan](testbed-hub-verification-plan.md). Phased cutover from multi-maintainer cluster verification to the testbed Hub Admin Agent lane.
+22. [GitHub governance setup](github-governance-setup.md). Org owner bootstrap for teams, sandbox protection, ruleset, Merge Queue, and catalog labels.
+23. [MAINTAINER.md](../../MAINTAINER.md) and [AGENTS.md](../../AGENTS.md).
 
 ## What a run relies on
 
