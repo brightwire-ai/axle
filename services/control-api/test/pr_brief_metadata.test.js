@@ -26,7 +26,8 @@ const TEMPLATE = {
         containers: [
           {
             name: 'runner',
-            image: 'registry.example.com/axle/runner@sha256:1111111111111111111111111111111111111111111111111111111111111111',
+            image:
+              'registry.example.com/axle/runner@sha256:1111111111111111111111111111111111111111111111111111111111111111',
             env: [{ name: 'GIT_TERMINAL_PROMPT', value: '0' }],
             securityContext: { allowPrivilegeEscalation: false },
           },
@@ -230,7 +231,11 @@ test('validatePullRequestBrief rejects missing, empty, unrecognized, and malform
     ['risk class', 'Class: R1\nPlaybook: feature', /invalid Class line value "R1"/],
     ['attached dot', 'Class: a.b\nPlaybook: feature', /invalid Class line value "a\.b"/],
     ['double dot', 'Class: a..\nPlaybook: feature', /invalid Class line value "a\.\."/],
-    ['attached suffix', 'Class: core-extra\nPlaybook: feature', /invalid Class line value "core-extra"/],
+    [
+      'attached suffix',
+      'Class: core-extra\nPlaybook: feature',
+      /invalid Class line value "core-extra"/,
+    ],
     ['attached underscore', 'Class: a_foo\nPlaybook: feature', /invalid Class line value "a_foo"/],
     ['slash', 'Class: a/b\nPlaybook: feature', /invalid Class line value "a\/b"/],
     ['pipe', 'Class: a|b\nPlaybook: feature', /invalid Class line value "a\|b"/],
@@ -266,13 +271,25 @@ test('validatePullRequestBrief rejects missing, empty, unrecognized, and malform
     ['empty', 'Class: a\nPlaybook:', /Playbook line is empty/],
     ['unknown', 'Class: a\nPlaybook: refactoring', /invalid Playbook value "refactoring"/],
     ['capitalized', 'Class: a\nPlaybook: Feature', /invalid Playbook value "Feature"/],
-    ['investigation', 'Class: a\nPlaybook: investigation', /invalid Playbook value "investigation"/],
-    ['attached suffix', 'Class: a\nPlaybook: bug-fix-extra', /invalid Playbook value "bug-fix-extra"/],
+    [
+      'investigation',
+      'Class: a\nPlaybook: investigation',
+      /invalid Playbook value "investigation"/,
+    ],
+    [
+      'attached suffix',
+      'Class: a\nPlaybook: bug-fix-extra',
+      /invalid Playbook value "bug-fix-extra"/,
+    ],
     ['attached dot', 'Class: a\nPlaybook: bug-fix.v2', /invalid Playbook value "bug-fix\.v2"/],
     ['slash', 'Class: a\nPlaybook: feature/v2', /invalid Playbook value "feature\/v2"/],
     ['placeholder', 'Class: a\nPlaybook: <bug-fix | feature>', /invalid Playbook value/],
     ['dangling em-dash', 'Class: a\nPlaybook: bug-fix —', /malformed Playbook line for "bug-fix"/],
-    ['dangling parens', 'Class: a\nPlaybook: refactor ()', /malformed Playbook line for "refactor"/],
+    [
+      'dangling parens',
+      'Class: a\nPlaybook: refactor ()',
+      /malformed Playbook line for "refactor"/,
+    ],
     ['fenced only', 'Class: a\n~~~\nPlaybook: feature\n~~~', /Playbook line/],
     [
       'malformed before valid',
@@ -301,7 +318,11 @@ test('validatePullRequestBrief validates structured task.playbook when provided'
       body: 'Class: a\nPlaybook: feature',
       task: { kind: 'llm', playbook: badPlaybook, brief: 'Class: a\nPlaybook: feature' },
     });
-    assert.equal(res.ok, false, `expected failure for task.playbook=${JSON.stringify(badPlaybook)}`);
+    assert.equal(
+      res.ok,
+      false,
+      `expected failure for task.playbook=${JSON.stringify(badPlaybook)}`,
+    );
     assert.match(res.message, /Playbook/);
   }
 });
@@ -561,7 +582,8 @@ test('renderJob omits RUNNER_VALIDATE_PR_METADATA by default and sets true when 
   };
   assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(renderJob(TEMPLATE, args)), false);
   assert.equal(
-    'RUNNER_VALIDATE_PR_METADATA' in envMap(renderJob(TEMPLATE, { ...args, validatePrMetadata: false })),
+    'RUNNER_VALIDATE_PR_METADATA' in
+      envMap(renderJob(TEMPLATE, { ...args, validatePrMetadata: false })),
     false,
   );
   assert.equal(

@@ -2368,7 +2368,9 @@ export function renderJob(
     // are both on, so jobs started with the flag off keep today's prompt unchanged.
     ...(playbooks === true ? [{ name: 'SF_PLAYBOOKS', value: 'true' }] : []),
     // Opt-in PR brief metadata validation. Absent unless RUNNER_VALIDATE_PR_METADATA=true.
-    ...(validatePrMetadata === true ? [{ name: 'RUNNER_VALIDATE_PR_METADATA', value: 'true' }] : []),
+    ...(validatePrMetadata === true
+      ? [{ name: 'RUNNER_VALIDATE_PR_METADATA', value: 'true' }]
+      : []),
   ];
   const names = new Set(env.map((e) => e.name));
   for (const c of job.spec.template.spec.containers) {

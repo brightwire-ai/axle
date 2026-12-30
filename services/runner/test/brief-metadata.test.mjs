@@ -105,7 +105,9 @@ test('non-PR claims skip validation even when enforcement is enabled', () => {
 test('valid Class and Playbook values pass including trailing prose', () => {
   const validClaims = [
     makeClaim({ body: 'Class: green\nPlaybook: feature' }),
-    makeClaim({ body: 'Class: a. Reviewer merges on green.\nPlaybook: refactor (no behavior change)' }),
+    makeClaim({
+      body: 'Class: a. Reviewer merges on green.\nPlaybook: refactor (no behavior change)',
+    }),
     makeClaim({ body: 'Class: b — human merges.\nPlaybook: babysit: fix CI on #12' }),
     makeClaim({ body: 'Class: core (owner merges)\nPlaybook: feature — add opt-in flag' }),
     makeClaim({ body: 'Class: b, human merges\nPlaybook: refactor, keep checks green' }),
@@ -192,7 +194,11 @@ test('missing, malformed, and fenced-only values fail with actionable refusal de
       'malformed structured task.playbook',
       makeClaim({
         body: 'Class: a\nPlaybook: feature',
-        task: { kind: 'llm', playbook: 'bug-fix\n## injected', brief: 'Class: a\nPlaybook: feature' },
+        task: {
+          kind: 'llm',
+          playbook: 'bug-fix\n## injected',
+          brief: 'Class: a\nPlaybook: feature',
+        },
       }),
       [/Playbook/],
     ],
