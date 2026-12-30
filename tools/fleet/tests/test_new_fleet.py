@@ -1896,11 +1896,20 @@ class SpokeTeamsTest(unittest.TestCase):
         ]
         self.assertEqual(v["secrets"]["extra"], keys)
         self.assertEqual(v["gateway"]["channels"], {"msteams": {"enabled": True}})
-        self.assertFalse(
-            v["gateway"]["baseConfigOverrides"]["channels"]["msteams"][
-                "graphMediaFallback"
-            ]
+        ms = v["gateway"]["baseConfigOverrides"]["channels"]["msteams"]
+        self.assertFalse(ms["graphMediaFallback"])
+        self.assertEqual(
+            (
+                ms["requireMention"],
+                ms["replyStyle"],
+                ms["dmPolicy"],
+                ms["allowFrom"],
+                ms["groupPolicy"],
+                ms["groupAllowFrom"],
+            ),
+            (True, "thread", "open", ["*"], "open", ["*"]),
         )
+        self.assertNotIn("bindings", v["gateway"]["baseConfigOverrides"])
         self.assertEqual(
             [
                 (e["name"], e["valueFrom"]["secretKeyRef"])
@@ -1971,6 +1980,28 @@ class SpokeTeamsTest(unittest.TestCase):
         self.assertNotIn("channels", v["gateway"])
         self.assertNotIn("baseConfigOverrides", v["gateway"])
         self.assertNotIn("extra", v["secrets"])
+
+    def test_every_spoke_enables_core_seat_agent_to_agent(self):
+        expected = {
+            "agentToAgent": {
+                "enabled": True,
+                "allow": ["main", "engineering", "reviewer"],
+            },
+            "sessionsVisibility": "all",
+        }
+        self.assertEqual(run(self.dir).returncode, 0)
+        v = yamlio.load_file(str(self.dir / "spokes/example-tenant/values.yaml"))
+        self.assertEqual(v["gateway"]["agents"], expected)
+        r = run(
+            self.dir,
+            answers_path=self.answers,
+            inputs_path=self.inputs_with(
+                {"example-tenant": {"botId": "b0", "validDomains": ["x"]}}
+            ),
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        v = yamlio.load_file(str(self.dir / "spokes/example-tenant/values.yaml"))
+        self.assertEqual(v["gateway"]["agents"], expected)
 
     def test_teams_without_a_bot_is_refused(self):
         r = run(self.dir, answers_path=self.answers)

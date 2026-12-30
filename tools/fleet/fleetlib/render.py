@@ -2696,6 +2696,9 @@ TEAMS_SECRET_KEYS = (
 # them the bot validates nothing and stays silent (legacy incident 2026-09-14). login.microsoftonline.com is in the
 # template's microsoft-graph class.
 TEAMS_EGRESS_HOSTS = [".botframework.com", "smba.trafficmanager.net"]
+# Spoke-base triad (packs/spoke-base/defaults/agents.local.json5). The chart unions this floor with
+# specialists main creates, so a new seat still needs no fleet pull request.
+SPOKE_CORE_SEATS = ("main", "engineering", "reviewer")
 
 
 def spoke_teams(c: Ctx, t: dict) -> bool:
@@ -2785,9 +2788,19 @@ def spoke_values(c: Ctx, t: dict) -> dict:
         ]
         # Channel images can arrive as SharePoint references with no bytes (#1234).
         # The fallback stays off unless both tenant-wide bot reads are on for this spoke.
+        # An @mention of the spoke bot in a channel wakes main in a thread; the Azure Bot is
+        # single tenant, so "*" means the customer's own tenant. Bindings stay in the overlay.
         values["gateway"]["baseConfigOverrides"] = {
             "channels": {
-                "msteams": {"graphMediaFallback": spoke_media_fallback(c, slug)}
+                "msteams": {
+                    "graphMediaFallback": spoke_media_fallback(c, slug),
+                    "requireMention": True,
+                    "replyStyle": "thread",
+                    "dmPolicy": "open",
+                    "allowFrom": ["*"],
+                    "groupPolicy": "open",
+                    "groupAllowFrom": ["*"],
+                }
             }
         }
     if slug in mcp_servers(c).get("planka", []):
@@ -2798,6 +2811,10 @@ def spoke_values(c: Ctx, t: dict) -> dict:
             "personas": ["main"],
         }
     _azure_models(c, values)
+    values["gateway"]["agents"] = {
+        "agentToAgent": {"enabled": True, "allow": list(SPOKE_CORE_SEATS)},
+        "sessionsVisibility": "all",
+    }
     if "rag-api" in (t.get("modules") or []):
         # The tenant's document search (docs/runbooks/agent-memory.md section 4): mcp.servers.rag through the rag-mcp
         # shim baked into the gateway image, RAG_URL http://rag-api.spoke-<slug>.svc:8100 and tenant--RAG-API-TOKEN
