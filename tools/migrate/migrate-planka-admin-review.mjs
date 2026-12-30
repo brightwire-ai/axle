@@ -14,6 +14,8 @@
 // - An existing manifest is never overwritten; a no-op apply writes no manifest.
 // - A partial failure still writes the renames that already succeeded.
 // - --rollback <manifest> restores previous names in place and is idempotent.
+// - --rollback is a dry-run unless --apply is also passed.
+// - --dry-run and --apply together are refused.
 // - A second --apply or --rollback writes nothing.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -375,18 +377,11 @@ export function chooseManifestPath(
   return path.endsWith('.json') ? `${path.slice(0, -5)}.${stamp}.json` : `${path}.${stamp}.json`;
 }
 
-export function writeApplyManifest(requestedPath, manifest, options = {}) {
-  const renames = Array.isArray(manifest?.renames) ? manifest.renames : [];
-  if (!renames.length) return null;
-  const path = chooseManifestPath(requestedPath, options);
-  writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
-  return path;
-}
-
 function persistManifest(path, manifest) {
-  if (!path) return;
-  if (!Array.isArray(manifest?.renames) || manifest.renames.length === 0) return;
+  if (!path) return false;
+  if (!Array.isArray(manifest?.renames) || manifest.renames.length === 0) return false;
   writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
+  return true;
 }
 
 function currentName(boardDoc, entry) {
@@ -428,12 +423,17 @@ export async function migratePlanka({
   const reportBoards = [];
   const manifestRenames = [];
   const chosenManifestPath = !dryRun && manifestPath ? chooseManifestPath(manifestPath) : '';
+  let writtenManifestPath = null;
   const manifestDoc = () => ({
     version: 1,
     appliedAt: dryRun ? null : new Date().toISOString(),
     renameLabels,
     renames: dryRun ? [] : manifestRenames,
   });
+  const persistChosenManifest = () => {
+    if (persistManifest(chosenManifestPath, manifestDoc()))
+      writtenManifestPath = chosenManifestPath;
+  };
   let totalWritesPlanned = 0;
   let totalWritesExecuted = 0;
   const counts = {
@@ -485,11 +485,11 @@ export async function migratePlanka({
                 toName: op.toName,
               });
             }
-            persistManifest(chosenManifestPath, manifestDoc());
+            persistChosenManifest();
           } catch (err) {
-            persistManifest(chosenManifestPath, manifestDoc());
+            persistChosenManifest();
             err.manifest = manifestDoc();
-            err.manifestPath = chosenManifestPath || null;
+            err.manifestPath = writtenManifestPath;
             throw err;
           }
         }
@@ -532,9 +532,9 @@ export async function migratePlanka({
       });
     }
   } catch (err) {
-    persistManifest(chosenManifestPath, manifestDoc());
+    persistChosenManifest();
     err.manifest = manifestDoc();
-    err.manifestPath = chosenManifestPath || null;
+    err.manifestPath = writtenManifestPath;
     throw err;
   }
 
@@ -549,11 +549,11 @@ export async function migratePlanka({
     summary: counts,
     boards: reportBoards,
     manifest: manifestDoc(),
-    manifestPath: chosenManifestPath || null,
+    manifestPath: writtenManifestPath,
   };
 }
 
-export async function rollbackPlanka({ client, manifest, dryRun = false } = {}) {
+export async function rollbackPlanka({ client, manifest, dryRun = true } = {}) {
   if (!client) throw new Error('client is required');
   const renames = Array.isArray(manifest?.renames) ? manifest.renames : [];
   const operations = [];
@@ -607,10 +607,15 @@ export function parseArgs(argv = process.argv.slice(2), env = process.env) {
     token: env.PLANKA_TOKEN || '',
     help: false,
   };
+  let sawDryRun = false;
+  let sawApply = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--dry-run') opts.dryRun = true;
-    else if (arg === '--apply') {
+    if (arg === '--dry-run') {
+      sawDryRun = true;
+      opts.dryRun = true;
+    } else if (arg === '--apply') {
+      sawApply = true;
       opts.apply = true;
       opts.dryRun = false;
     } else if (arg === '--include-hub-tickets') opts.includeHubTickets = true;
@@ -629,9 +634,8 @@ export function parseArgs(argv = process.argv.slice(2), env = process.env) {
     else if (arg === '-h' || arg === '--help') opts.help = true;
     else throw new Error(`Unknown argument: ${arg}`);
   }
-  if (opts.rollback && !argv.includes('--dry-run')) {
-    opts.dryRun = false;
-  }
+  if (sawDryRun && sawApply) throw new Error('Pass only one of --dry-run and --apply');
+  if (opts.rollback && !opts.apply) opts.dryRun = true;
   return opts;
 }
 
@@ -643,7 +647,7 @@ Deploy dual-name runtime first, then dry-run, then --apply.
 Options:
   --dry-run                  Plan only, zero writes (default)
   --apply                    Execute in-place PATCH renames and write a manifest
-  --rollback <manifest>      Restore previous names from a manifest (idempotent)
+  --rollback <manifest>      Plan a restore from a manifest; add --apply to write
   --manifest <path>          Manifest path (default: ${DEFAULT_MANIFEST} on --apply)
   --rename-labels            Also rename needs-human labels to needs-admin
   --include-hub-tickets      Also rename legacy Hub tickets decision list -> Needs Admin

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,7 +9,6 @@ import {
   parseArgs,
   planBoardMigration,
   rollbackPlanka,
-  writeApplyManifest,
 } from '../migrate-planka-admin-review.mjs';
 
 function makeFakePlanka(seedBoards) {
@@ -167,7 +166,11 @@ test('parseArgs defaults to dry-run and parses rollback flags', () => {
   assert.equal(apply.manifest, 'out.json');
   const rollback = parseArgs(['--rollback', 'out.json'], {});
   assert.equal(rollback.rollback, 'out.json');
-  assert.equal(rollback.dryRun, false);
+  assert.equal(rollback.dryRun, true);
+  const rollbackApply = parseArgs(['--rollback', 'out.json', '--apply'], {});
+  assert.equal(rollbackApply.dryRun, false);
+  assert.throws(() => parseArgs(['--dry-run', '--apply'], {}), /dry-run and --apply/);
+  assert.throws(() => parseArgs(['--apply', '--dry-run'], {}), /dry-run and --apply/);
 });
 
 test('dry-run performs zero writes across the entire board matrix', async () => {
@@ -228,7 +231,7 @@ test('--rename-labels opts in to the needs-human rename and rollback restores th
   assert.equal(legacy.included.labels.find((l) => l.id === 'lb-leg-nh').name, 'needs-admin');
   const mixedLabelsReport = first.boards.find((b) => b.boardId === 'b-mixed-labels');
   assert.equal(mixedLabelsReport.labelAction, 'hold-mixed-labels');
-  const rolled = await rollbackPlanka({ client, manifest: first.manifest });
+  const rolled = await rollbackPlanka({ client, manifest: first.manifest, dryRun: false });
   assert.equal(rolled.writesCount, 4);
   assert.equal(legacy.included.labels.find((l) => l.id === 'lb-leg-nh').name, 'needs-human');
 });
@@ -236,12 +239,15 @@ test('--rename-labels opts in to the needs-human rename and rollback restores th
 test('rollback restores names from the manifest and a second rollback writes nothing', async () => {
   const { client, state, writes } = makeFakePlanka(buildMatrixBoards());
   const applied = await migratePlanka({ client, dryRun: false });
-  const first = await rollbackPlanka({ client, manifest: applied.manifest });
+  const planned = await rollbackPlanka({ client, manifest: applied.manifest });
+  assert.equal(planned.dryRun, true);
+  assert.equal(planned.writesCount, 0);
+  const first = await rollbackPlanka({ client, manifest: applied.manifest, dryRun: false });
   assert.equal(first.writesCount, 1);
   const legacy = state.find((b) => b.item.id === 'b-legacy');
   assert.equal(legacy.included.lists.find((l) => l.id === 'l-leg-hr').name, 'Human Review');
   assert.equal(legacy.included.labels.find((l) => l.id === 'lb-leg-nh').name, 'needs-human');
-  const second = await rollbackPlanka({ client, manifest: applied.manifest });
+  const second = await rollbackPlanka({ client, manifest: applied.manifest, dryRun: false });
   assert.equal(second.writesCount, 0);
   assert.equal(writes.length, 2);
 });
@@ -277,21 +283,41 @@ test('planBoardMigration holds mixed Hub tickets decision lists without merging'
   assert.equal(plan.writes.length, 0);
 });
 
-test('writeApplyManifest never overwrites an existing file and skips an empty rename set', () => {
+test('migratePlanka never overwrites an existing manifest and reports a path only after a write', async () => {
+  const { client } = makeFakePlanka(buildMatrixBoards());
   const dir = mkdtempSync(join(tmpdir(), 'admin-review-manifest-'));
   const path = join(dir, 'planka-admin-review-manifest.json');
   writeFileSync(path, `${JSON.stringify({ version: 1, renames: [{ id: 'keep-me' }] }, null, 2)}\n`);
-  const skipped = writeApplyManifest(path, { version: 1, appliedAt: null, renames: [] });
-  assert.equal(skipped, null);
+  const first = await migratePlanka({ client, dryRun: false, manifestPath: path });
   assert.equal(JSON.parse(readFileSync(path, 'utf8')).renames[0].id, 'keep-me');
-  const written = writeApplyManifest(path, {
-    version: 1,
-    appliedAt: '2026-12-30T00:00:00.000Z',
-    renames: [{ kind: 'list', id: 'l-1', fromName: 'Human Review', toName: 'Admin Review' }],
-  });
-  assert.notEqual(written, path);
+  assert.ok(first.manifestPath);
+  assert.notEqual(first.manifestPath, path);
+  assert.equal(existsSync(first.manifestPath), true);
+  assert.equal(JSON.parse(readFileSync(first.manifestPath, 'utf8')).renames[0].id, 'l-leg-hr');
+  const second = await migratePlanka({ client, dryRun: false, manifestPath: path });
+  assert.equal(second.writesCount, 0);
+  assert.equal(second.manifestPath, null);
   assert.equal(JSON.parse(readFileSync(path, 'utf8')).renames[0].id, 'keep-me');
-  assert.equal(JSON.parse(readFileSync(written, 'utf8')).renames[0].id, 'l-1');
+  const siblings = readdirSync(dir).filter((name) => name !== 'planka-admin-review-manifest.json');
+  assert.equal(siblings.length, 1);
+});
+
+test('a failed first rename reports no manifest path', async () => {
+  const { client } = makeFakePlanka(buildMatrixBoards());
+  client.renameList = async () => {
+    throw new Error('Planka PATCH failed (502)');
+  };
+  const dir = mkdtempSync(join(tmpdir(), 'admin-review-first-fail-'));
+  const manifestPath = join(dir, 'partial.json');
+  await assert.rejects(
+    () => migratePlanka({ client, dryRun: false, manifestPath }),
+    (err) => {
+      assert.match(String(err.message), /502/);
+      assert.equal(err.manifestPath, null);
+      return true;
+    },
+  );
+  assert.equal(existsSync(manifestPath), false);
 });
 
 test('a mid-run PATCH failure still records completed renames on the manifest', async () => {
@@ -315,7 +341,14 @@ test('a mid-run PATCH failure still records completed renames on the manifest', 
   state.push(extra);
   const dir = mkdtempSync(join(tmpdir(), 'admin-review-partial-'));
   const manifestPath = join(dir, 'partial.json');
-  await assert.rejects(() => migratePlanka({ client, dryRun: false, manifestPath }), /502/);
+  await assert.rejects(
+    () => migratePlanka({ client, dryRun: false, manifestPath }),
+    (err) => {
+      assert.match(String(err.message), /502/);
+      assert.equal(err.manifestPath, manifestPath);
+      return true;
+    },
+  );
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   assert.equal(manifest.renames.length, 1);
   assert.equal(manifest.renames[0].fromName, 'Human Review');
