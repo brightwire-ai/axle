@@ -344,23 +344,49 @@ test('missing, malformed, and fenced-only values fail with actionable refusal de
   }
 });
 
-test('runner.mjs calls assertPullRequestMetadata after claim and before clone/work', () => {
-  const src = fs.readFileSync(RUNNER_ENTRY, 'utf8');
-  const claimAt = src.indexOf('c = await claim();');
-  const checkAt = src.indexOf('assertPullRequestMetadata(c, { env: process.env });');
-  const cloneAt = src.indexOf('branchState = cloneAndBranch(c);');
-  const llmAt = src.indexOf('await runLlmTask(c, branchState)');
-  const opsAt = src.indexOf('applyOps(REPO_DIR');
-  assert.ok(claimAt > 0, 'claim() present');
-  assert.ok(checkAt > claimAt, 'assertPullRequestMetadata runs after claim()');
-  assert.ok(cloneAt > checkAt, 'assertPullRequestMetadata runs before cloneAndBranch()');
-  assert.ok(llmAt > checkAt, 'assertPullRequestMetadata runs before runLlmTask()');
-  assert.ok(opsAt > checkAt, 'assertPullRequestMetadata runs before applyOps()');
-});
-
-async function runRunnerAgainstMock({ claimPayload, envOverrides = {} }) {
+async function runRunnerAgainstMock({ claimPayload, envOverrides = {}, spyBin = false }) {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'axle-meta-run-'));
+  let claimCalls = 0;
   const results = [];
+  const gitLogPath = path.join(workDir, 'spy-git.log');
+  const coderLogPath = path.join(workDir, 'spy-coder.log');
+  let spyEnv = {};
+  if (spyBin) {
+    const binDir = path.join(workDir, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const gitSpy = path.join(binDir, 'git');
+    fs.writeFileSync(
+      gitSpy,
+      [
+        '#!/bin/sh',
+        'line=""',
+        'skip_next=0',
+        'for arg in "$@"; do',
+        '  if [ "$skip_next" = "1" ]; then skip_next=0; continue; fi',
+        '  if [ "$arg" = "-c" ]; then skip_next=1; continue; fi',
+        '  if [ -n "$line" ]; then line="$line $arg"; else line="$arg"; fi',
+        'done',
+        'printf \'%s\\n\' "$line" >> "$SPY_GIT_LOG"',
+        'echo "spy-git-stopped-clone" >&2',
+        'exit 1',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    fs.chmodSync(gitSpy, 0o755);
+    const coderSpy = path.join(binDir, 'fake-coder');
+    fs.writeFileSync(
+      coderSpy,
+      ['#!/bin/sh', 'printf \'coder-invoked\\n\' >> "$SPY_CODER_LOG"', 'exit 0', ''].join('\n'),
+      { mode: 0o755 },
+    );
+    fs.chmodSync(coderSpy, 0o755);
+    spyEnv = {
+      PATH: `${binDir}:/usr/local/bin:/usr/bin:/bin`,
+      SPY_GIT_LOG: gitLogPath,
+      SPY_CODER_LOG: coderLogPath,
+    };
+  }
   const server = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk) => {
@@ -368,6 +394,7 @@ async function runRunnerAgainstMock({ claimPayload, envOverrides = {} }) {
     });
     req.on('end', () => {
       if (req.method === 'POST' && req.url === `/api/runners/${JOB_ID}/claim`) {
+        claimCalls += 1;
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify(claimPayload));
         return;
@@ -398,6 +425,7 @@ async function runRunnerAgainstMock({ claimPayload, envOverrides = {} }) {
       RUNNER_JOB_ID: JOB_ID,
       AXLE_CONTROL_API_URL: `http://127.0.0.1:${port}`,
       RUNNER_BOOTSTRAP_TOKEN: 'axr_test_bootstrap',
+      ...spyEnv,
       ...envOverrides,
     };
     const exitCode = await new Promise((resolve, reject) => {
@@ -408,10 +436,15 @@ async function runRunnerAgainstMock({ claimPayload, envOverrides = {} }) {
       child.on('error', reject);
       child.on('close', resolve);
     });
+    const readLines = (p) =>
+      fs.existsSync(p) ? fs.readFileSync(p, 'utf8').trim().split('\n').filter(Boolean) : [];
     return {
       exitCode,
+      claimCalls,
       results,
       repoExists: fs.existsSync(path.join(workDir, 'repo')),
+      gitCalls: readLines(gitLogPath),
+      coderCalls: readLines(coderLogPath),
     };
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -419,16 +452,59 @@ async function runRunnerAgainstMock({ claimPayload, envOverrides = {} }) {
   }
 }
 
-test('runtime: RUNNER_VALIDATE_PR_METADATA=true refuses invalid PR claim before cloning', async () => {
+test('runtime: RUNNER_VALIDATE_PR_METADATA=true refuses invalid PR claim after claim and before clone/work', async () => {
   const res = await runRunnerAgainstMock({
     claimPayload: makeClaim({ body: 'Class: bogus\nPlaybook: feature' }),
-    envOverrides: { RUNNER_VALIDATE_PR_METADATA: 'true' },
+    spyBin: true,
+    envOverrides: {
+      RUNNER_VALIDATE_PR_METADATA: 'true',
+      RUNNER_CODER_COMMAND: 'axle-missing-coder-for-test',
+    },
   });
+  assert.equal(res.claimCalls, 1, 'runner must claim before validating metadata');
   assert.equal(res.exitCode, 1);
   assert.equal(res.repoExists, false, 'runner must not clone repo on invalid metadata');
+  assert.deepEqual(res.gitCalls, [], 'runner must not invoke git on invalid metadata');
+  assert.deepEqual(res.coderCalls, [], 'runner must not invoke coder on invalid metadata');
   assert.equal(res.results.length, 1);
   assert.equal(res.results[0].status, 'failed');
   assert.match(res.results[0].error, /invalid Class line value "bogus"/);
+  assert.doesNotMatch(res.results[0].error, /axle-missing-coder-for-test/);
+});
+
+test('runtime: RUNNER_VALIDATE_PR_METADATA=true allows valid PR claim to proceed past claim and into clone', async () => {
+  const res = await runRunnerAgainstMock({
+    claimPayload: makeClaim({
+      body: 'Class: a. Reviewer merges on green checks.\nPlaybook: feature — opt-in flag',
+      task: {
+        kind: 'llm',
+        brief: [
+          'Class: a. Reviewer merges on green checks.',
+          'Playbook: feature — opt-in flag',
+          'Update the operator runbook.',
+        ].join('\n'),
+      },
+    }),
+    spyBin: true,
+    envOverrides: {
+      RUNNER_VALIDATE_PR_METADATA: 'true',
+      RUNNER_CODER_COMMAND: 'fake-coder',
+    },
+  });
+  assert.equal(res.claimCalls, 1);
+  assert.equal(res.exitCode, 1);
+  assert.equal(res.gitCalls.length, 1, 'valid metadata must proceed to git clone');
+  assert.match(
+    res.gitCalls[0],
+    /^clone --depth 50 --no-tags --branch main https:\/\/github\.com\/example-org\/axle\.git /,
+  );
+  assert.equal(res.results.length, 1);
+  assert.equal(res.results[0].status, 'failed');
+  assert.match(res.results[0].error, /spy-git-stopped-clone/);
+  assert.doesNotMatch(
+    res.results[0].error,
+    /Class line|Playbook|pull request brief metadata invalid/,
+  );
 });
 
 test('runtime: default-off runner does not refuse PR claim missing Class/Playbook', async () => {
@@ -477,13 +553,16 @@ test('runtime: RUNNER_VALIDATE_PR_METADATA=true refuses arbitrary reviewId claim
       body: 'Fix failing lint check.',
       task: { kind: 'llm', brief: 'Fix failing lint check.' },
     }),
+    spyBin: true,
     envOverrides: {
       RUNNER_VALIDATE_PR_METADATA: 'true',
       RUNNER_CODER_COMMAND: 'axle-missing-coder-for-test',
     },
   });
+  assert.equal(res.claimCalls, 1);
   assert.equal(res.exitCode, 1);
   assert.equal(res.repoExists, false, 'runner must not clone repo on untrusted reviewId claim');
+  assert.deepEqual(res.gitCalls, [], 'runner must not invoke git on untrusted reviewId claim');
   assert.equal(res.results.length, 1);
   assert.equal(res.results[0].status, 'failed');
   assert.match(res.results[0].error, /Class line/);
@@ -543,10 +622,14 @@ test('runtime: RUNNER_VALIDATE_PR_METADATA=true allows edit-task PR claim withou
         ops: [{ op: 'append-line', path: 'docs/runbook.md', line: '- note' }],
       },
     }),
+    spyBin: true,
     envOverrides: { RUNNER_VALIDATE_PR_METADATA: 'true' },
   });
+  assert.equal(res.claimCalls, 1);
+  assert.equal(res.gitCalls.length, 1, 'edit-task PR claim must proceed to git clone');
   assert.equal(res.results.length, 1);
   assert.equal(res.results[0].status, 'failed');
+  assert.match(res.results[0].error, /spy-git-stopped-clone/);
   assert.doesNotMatch(
     res.results[0].error,
     /Class line|Playbook|pull request brief metadata invalid/,

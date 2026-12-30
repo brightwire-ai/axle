@@ -3994,12 +3994,15 @@ export class Runners {
           'coding dispatch refused before a job was started',
       );
     }
-    const verifiedReviewContinuation = await this.isVerifiedReviewContinuation(input, {
-      slug,
-      reviewContinuation,
-    });
+    const validatePrMetadata = this.cfg.validatePrMetadata === true;
+    const verifiedReviewContinuation =
+      validatePrMetadata &&
+      (await this.isVerifiedReviewContinuation(input, {
+        slug,
+        reviewContinuation,
+      }));
     const enforcePrMetadata =
-      this.cfg.validatePrMetadata === true &&
+      validatePrMetadata &&
       shouldValidatePrMetadata(input, principal, {
         reviewContinuation: verifiedReviewContinuation,
       });
@@ -4124,15 +4127,25 @@ export class Runners {
           slug,
           hubAgentAudit: input.hubAgentAudit || '',
         });
-        // Strip any caller-supplied continuation/exemption markers; stamp only when verified server-side.
-        const {
-          reviewContinuation: _ignoredReviewContinuation,
-          prMetadataExempt: _ignoredPrMetadataExempt,
-          ...cleanTask
-        } = fetched.task || {};
-        let task = verifiedReviewContinuation
-          ? { ...cleanTask, reviewContinuation: true }
-          : cleanTask;
+        // Strip any caller-supplied continuation/exemption markers even when the flag is off so
+        // untrusted rows cannot gain an exemption if RUNNER_VALIDATE_PR_METADATA is enabled later;
+        // stamp reviewContinuation only when verified server-side under validatePrMetadata.
+        let task = fetched.task;
+        if (
+          task &&
+          typeof task === 'object' &&
+          ('reviewContinuation' in task || 'prMetadataExempt' in task)
+        ) {
+          const {
+            reviewContinuation: _ignoredReviewContinuation,
+            prMetadataExempt: _ignoredPrMetadataExempt,
+            ...cleanTask
+          } = task;
+          task = cleanTask;
+        }
+        if (verifiedReviewContinuation && task && typeof task === 'object') {
+          task = { ...task, reviewContinuation: true };
+        }
         if (this.cfg.auditRecord === true && task?.kind === 'llm') {
           task = { ...task, runId: randomUUID() };
         }
@@ -5814,10 +5827,16 @@ export class Runners {
       }),
     });
     this.reporter?.fire({ ...r, status: 'running' }, 'running');
+    const validatePrMetadata = this.cfg.validatePrMetadata === true;
     const verifiedReviewContinuation =
+      validatePrMetadata &&
       r.task?.reviewContinuation === true &&
       typeof r.reviewId === 'string' &&
       r.reviewId.trim().length > 0;
+    const claimTask =
+      !validatePrMetadata && r.task && typeof r.task === 'object' && 'reviewContinuation' in r.task
+        ? (({ reviewContinuation: _ignored, ...rest }) => rest)(r.task)
+        : r.task;
     return {
       id,
       repo: r.repo,
@@ -5825,13 +5844,15 @@ export class Runners {
       branch: r.branch,
       title: r.title,
       body: r.body,
-      task: r.task,
+      task: claimTask,
       draft: Boolean(r.task?.draft),
       // false only for a direct push to site-preview/<slug>. Absent or true opens a pull request, as before.
       pullRequest: r.pullRequest !== false,
-      ...(r.reviewId ? { reviewId: r.reviewId } : {}),
       ...(verifiedReviewContinuation
-        ? { prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION }
+        ? {
+            reviewId: r.reviewId,
+            prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
+          }
         : {}),
       commitMessage: r.title,
       author: { ...runnerAuthorOf(this.cfg) },

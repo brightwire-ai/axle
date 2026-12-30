@@ -727,7 +727,7 @@ test('validatePrMetadata enforces on direct llm runners.create() and rejects cal
   assert.equal(tenantRig.kube.jobs.length, 0);
 
   // Direct create with valid metadata passes and injects RUNNER_VALIDATE_PR_METADATA=true
-  // (even when an untrusted reviewId is carried for ledger correlation, it never gets prMetadataExempt).
+  // (an untrusted reviewId is stored in the ledger for correlation, never emitted on claim or exempt).
   const validInput = validateRunnerInput(
     {
       repo: REPO,
@@ -744,6 +744,7 @@ test('validatePrMetadata enforces on direct llm runners.create() and rejects cal
   );
   const ok = await runners.create(validInput, AGENT);
   assert.equal(ok.status, 'queued');
+  assert.equal(ok.reviewId, 'review-forged-123');
   assert.equal(kube.jobs.length, 1);
   assert.equal(envMap(kube.jobs[0].manifest).RUNNER_VALIDATE_PR_METADATA, 'true');
   const claimedValid = await runners.claim(ok.id, {
@@ -751,8 +752,8 @@ test('validatePrMetadata enforces on direct llm runners.create() and rejects cal
     runnerId: ok.id,
     slug: ok.slug,
   });
-  assert.equal(claimedValid.reviewId, 'review-forged-123');
-  assert.equal(claimedValid.prMetadataExempt, undefined);
+  assert.equal('reviewId' in claimedValid, false);
+  assert.equal('prMetadataExempt' in claimedValid, false);
   assert.equal(claimedValid.task.reviewContinuation, undefined);
 });
 
@@ -1238,8 +1239,8 @@ test('validatePrMetadata only exempts server-verified review continuations bound
   assert.equal(tenantClaim.prMetadataExempt, PR_METADATA_EXEMPT_REVIEW_CONTINUATION);
 });
 
-test('default-off runners.create strips spoofed continuation markers from task and never emits prMetadataExempt', async () => {
-  const { runners, kube } = makeRig({
+test('default-off runners.create strips spoofed continuation markers and matches main on claim', async () => {
+  const { runners, kube, pool } = makeRig({
     llmKeys: {
       enabled: true,
       async mint() {
@@ -1278,17 +1279,384 @@ test('default-off runners.create strips spoofed continuation markers from task a
     AGENT,
   );
   assert.equal(created.status, 'queued');
+  assert.equal(created.reviewId, 'forged-review-id');
   assert.equal(kube.jobs.length, 1);
   assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(kube.jobs[0].manifest), false);
+  const stored = pool.tables.runners.find((row) => row.id === created.id);
+  assert.equal('reviewContinuation' in stored.task, false);
+  assert.equal('prMetadataExempt' in stored.task, false);
   const claimed = await runners.claim(created.id, {
     kind: 'runner',
     runnerId: created.id,
     slug: created.slug,
   });
-  assert.equal(claimed.reviewId, 'forged-review-id');
-  assert.equal(claimed.prMetadataExempt, undefined);
-  assert.equal(claimed.task.reviewContinuation, undefined);
-  assert.equal(claimed.task.prMetadataExempt, undefined);
+  assert.equal('reviewId' in claimed, false);
+  assert.equal('prMetadataExempt' in claimed, false);
+  assert.equal('reviewContinuation' in claimed.task, false);
+  assert.equal('prMetadataExempt' in claimed.task, false);
+});
+
+test('flag-off CheckFixLoop dispatch skips continuation verification queries and matches main storage/claim', async () => {
+  const SHA_1 = 'a'.repeat(40);
+  const llmKeys = {
+    enabled: true,
+    async mint() {
+      return {
+        alias: 'key-cf-off',
+        token: 'test-key',
+        budgetUsd: 2,
+        expiresAt: '2099-01-01T00:00:00Z',
+      };
+    },
+    async revoke() {},
+  };
+  const github = new FakeGitHubApp();
+  github.pulls = {
+    [`${REPO}#61`]: {
+      number: 61,
+      title: 'docs: add note',
+      state: 'open',
+      merged: false,
+      draft: true,
+      headSha: SHA_1,
+      headRef: 'card/610',
+      baseRef: 'main',
+      url: `https://github.com/${REPO}/pull/61`,
+    },
+  };
+  github.commitChecks = async () => ({
+    pending: 0,
+    failed: 1,
+    total: 1,
+    superseded: 0,
+    names: ['unit-tests'],
+    outcomes: [
+      {
+        name: 'unit-tests',
+        kind: 'check',
+        state: 'failure',
+        id: '611',
+        url: `https://github.com/${REPO}/runs/611`,
+        title: 'Test failed',
+        summary: 'assert failed',
+      },
+    ],
+  });
+
+  const rig = makeRig({
+    github,
+    llmKeys,
+    config: {
+      validatePrMetadata: false,
+      repoPolicies: parseRepoPolicies({
+        [REPO]: { paths: ['docs/**'], ops: ['write'], principals: ['hub-agent', 'hub'] },
+      }),
+    },
+  });
+  const originRunnerId = '00000000-0000-4000-8000-000000000610';
+  rig.pool.tables.runners.push({
+    id: originRunnerId,
+    slug: 'hub',
+    requester: 'hub-agent:engineering',
+    repo: REPO,
+    base: 'main',
+    branch: 'card/610',
+    title: 'docs: add note',
+    body: 'Update docs.',
+    task: {
+      kind: 'llm',
+      brief: 'Update docs.',
+      verify: ['npm test'],
+      paths: ['docs/**'],
+    },
+    reason: 'dispatched from card 610',
+    ticket: '',
+    review: true,
+    pull_request: true,
+    status: 'succeeded',
+    job_name: 'runner-00000610',
+    result: { report: 'opened PR' },
+    pr: { url: `https://github.com/${REPO}/pull/61`, number: 61, branch: 'card/610', sha: SHA_1 },
+    created_at: new Date(),
+    completed_at: new Date(),
+    card: 'https://boards.example.test/cards/610',
+    card_id: '610',
+    budget_usd: 5,
+    timeout_seconds: 1800,
+    tier: 'budget',
+    owns: ['docs/**'],
+    dispatch_generation: 1,
+    dispatch_owner: 'engineering',
+    supersedes_runner_id: null,
+    check_fix_rounds: 0,
+    continuations: 0,
+    question: null,
+    build_id: 'card:610',
+    parent_run_id: null,
+    review_id: null,
+    target: 'other',
+    track: 'quick',
+    coder_runs: 1,
+    change_rounds: 0,
+    elapsed_ms: 1000,
+    outcome: 'succeeded',
+  });
+  const reviews = new Reviews({
+    pool: rig.pool,
+    github,
+    audit: rig.audit,
+    config: { enabled: true, hubSlug: 'hub' },
+  });
+  const realReview = await reviews.requestForRunner({
+    id: originRunnerId,
+    slug: 'hub',
+    repo: REPO,
+    pr: { url: `https://github.com/${REPO}/pull/61`, number: 61, sha: SHA_1 },
+  });
+
+  // Fail any continuation verification query during runners.create() so a regression
+  // that still queries reviews or origin/parent runners immediately breaks this test.
+  const origCreate = rig.runners.create.bind(rig.runners);
+  let inCreate = false;
+  const createQueries = [];
+  const origQuery = rig.pool.query.bind(rig.pool);
+  rig.pool.query = async (sql, params) => {
+    const text = String(sql || '');
+    if (inCreate) {
+      createQueries.push(text);
+      if (
+        /FROM\s+reviews\b/i.test(text) ||
+        /SELECT\s+id,\s*slug,\s*repo,\s*card_id\s+AS\s+"cardId",\s*(?:pr|review_id)/i.test(text)
+      ) {
+        throw new Error('transient db outage on verification query');
+      }
+    }
+    return origQuery(sql, params);
+  };
+  rig.runners.create = async (...args) => {
+    inCreate = true;
+    try {
+      return await origCreate(...args);
+    } finally {
+      inCreate = false;
+    }
+  };
+
+  const checkfix = new CheckFixLoop({
+    pool: rig.pool,
+    reviews,
+    runners: rig.runners,
+    github,
+    audit: rig.audit,
+    config: { enabled: true, hubSlug: 'hub', maxAutoReruns: 0, maxFixRounds: 2 },
+  });
+
+  const step = await checkfix.step(realReview, { principal: AGENT, input: {} });
+  assert.equal(step.action, 'dispatch_fix');
+  assert.equal(step.fixRound, 1);
+  assert.equal(rig.kube.jobs.length, 1);
+  assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(rig.kube.jobs[0].manifest), false);
+
+  // Zero review/origin/parent verification queries ran during runners.create().
+  assert.equal(
+    createQueries.some((q) => /FROM\s+reviews\b/i.test(q)),
+    false,
+    `unexpected reviews verification query: ${createQueries.join(' | ')}`,
+  );
+  assert.equal(
+    createQueries.some((q) =>
+      /SELECT\s+id,\s*slug,\s*repo,\s*card_id\s+AS\s+"cardId",\s*(?:pr|review_id)/i.test(q),
+    ),
+    false,
+    `unexpected runner lineage verification query: ${createQueries.join(' | ')}`,
+  );
+
+  // Stored task and claim payload match origin/main (no reviewContinuation, reviewId, or prMetadataExempt).
+  const stored = rig.pool.tables.runners.find((row) => row.id === step.runner.id);
+  assert.equal(stored.review_id, realReview.id);
+  assert.equal('reviewContinuation' in stored.task, false);
+  assert.equal('prMetadataExempt' in stored.task, false);
+
+  const claim = await rig.runners.claim(step.runner.id, {
+    kind: 'runner',
+    runnerId: step.runner.id,
+    slug: 'hub',
+  });
+  assert.equal('reviewId' in claim, false);
+  assert.equal('prMetadataExempt' in claim, false);
+  assert.equal('reviewContinuation' in claim.task, false);
+  assert.equal('prMetadataExempt' in claim.task, false);
+});
+
+test('flag transitions between create and claim preserve main behavior when off and block reviewId bypass when on', async () => {
+  const SHA_1 = 'b'.repeat(40);
+  const llmKeys = {
+    enabled: true,
+    async mint() {
+      return {
+        alias: 'key-transition',
+        token: 'test-key',
+        budgetUsd: 2,
+        expiresAt: '2099-01-01T00:00:00Z',
+      };
+    },
+    async revoke() {},
+  };
+  const github = new FakeGitHubApp();
+  const pool = new MemPool();
+  const kube = new FakeKube();
+  const audit = new FakeAudit();
+
+  const makeRunners = (validatePrMetadata) =>
+    new Runners({
+      pool,
+      kube,
+      audit,
+      github,
+      llmKeys,
+      jobTemplate: TEMPLATE,
+      config: {
+        ...CFG,
+        llm: { enabled: true },
+        validatePrMetadata,
+        repoPolicies: parseRepoPolicies({
+          [REPO]: { paths: ['docs/**'], ops: ['write'], principals: ['hub-agent', 'hub'] },
+        }),
+      },
+    });
+
+  const runnersOff = makeRunners(false);
+  const runnersOn = makeRunners(true);
+
+  // 1. Created while flag is OFF with caller-supplied reviewId + spoofed task markers,
+  //    then claimed after flag is turned ON: must NEVER emit reviewId or prMetadataExempt.
+  const spoofedOff = await runnersOff.create(
+    {
+      repo: REPO,
+      base: 'main',
+      branch: 'card/701',
+      title: 'docs: queued before toggle on',
+      body: 'No Class or Playbook.',
+      reason: 'flag transition test',
+      ticket: '',
+      review: true,
+      pullRequest: true,
+      reviewId: 'caller-review-701',
+      owns: [],
+      task: {
+        kind: 'llm',
+        brief: 'No Class or Playbook.',
+        verify: [],
+        reviewContinuation: true,
+        prMetadataExempt: PR_METADATA_EXEMPT_REVIEW_CONTINUATION,
+      },
+    },
+    AGENT,
+  );
+  const claimAfterEnable = await runnersOn.claim(spoofedOff.id, {
+    kind: 'runner',
+    runnerId: spoofedOff.id,
+    slug: 'hub',
+  });
+  assert.equal('reviewId' in claimAfterEnable, false);
+  assert.equal('prMetadataExempt' in claimAfterEnable, false);
+  assert.equal('reviewContinuation' in claimAfterEnable.task, false);
+  assert.equal('prMetadataExempt' in claimAfterEnable.task, false);
+
+  // 2. Verified review continuation created while flag is ON, then claimed after rollback
+  //    to flag OFF: claim response matches origin/main (no reviewId, prMetadataExempt, or marker).
+  const manualReview = {
+    id: '00000000-0000-4000-8000-000000000702',
+    runner_id: null,
+    slug: 'hub',
+    repo: REPO,
+    pr_number: 72,
+    pr_url: `https://github.com/${REPO}/pull/72`,
+    routine: false,
+    status: 'pending',
+    reviewer: '',
+    model: '',
+    summary: '',
+    verdict: '',
+    posted_as: '',
+    github_review_id: null,
+    head_sha: SHA_1,
+    merge: null,
+    created_at: new Date(),
+    decided_at: null,
+  };
+  pool.tables.reviews.push(manualReview);
+  const verifiedOn = await runnersOn.create(
+    {
+      repo: REPO,
+      base: 'main',
+      branch: 'fix/manual-72',
+      title: 'docs: check-fix before rollback',
+      body: 'Fix CI check.',
+      reason: 'check-fix round 1',
+      ticket: '',
+      review: true,
+      pullRequest: true,
+      cardId: null,
+      reviewId: manualReview.id,
+      owns: ['docs/**'],
+      task: {
+        kind: 'llm',
+        brief: 'Fix CI check.',
+        verify: [],
+        paths: ['docs/**'],
+        existingHead: { branch: 'fix/manual-72', prNumber: 72, headSha: SHA_1 },
+      },
+    },
+    AGENT,
+    { reviewContinuation: true },
+  );
+  assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(kube.jobs.at(-1).manifest), false);
+  const claimAfterRollback = await runnersOff.claim(verifiedOn.id, {
+    kind: 'runner',
+    runnerId: verifiedOn.id,
+    slug: 'hub',
+  });
+  assert.equal('reviewId' in claimAfterRollback, false);
+  assert.equal('prMetadataExempt' in claimAfterRollback, false);
+  assert.equal('reviewContinuation' in claimAfterRollback.task, false);
+
+  // 3. CheckFixLoop continuation created while flag is OFF, then claimed after flag is
+  //    turned ON: Job had no RUNNER_VALIDATE_PR_METADATA env and claim does not fabricate an exemption.
+  const unverifiedOffContinuation = await runnersOff.create(
+    {
+      repo: REPO,
+      base: 'main',
+      branch: 'fix/manual-73',
+      title: 'docs: check-fix queued before toggle on',
+      body: 'Fix CI check.',
+      reason: 'check-fix round 1',
+      ticket: '',
+      review: true,
+      pullRequest: true,
+      cardId: null,
+      reviewId: manualReview.id,
+      owns: ['docs/**'],
+      task: {
+        kind: 'llm',
+        brief: 'Fix CI check.',
+        verify: [],
+        paths: ['docs/**'],
+        existingHead: { branch: 'fix/manual-73', prNumber: 72, headSha: SHA_1 },
+      },
+    },
+    AGENT,
+    { reviewContinuation: true },
+  );
+  assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(kube.jobs.at(-1).manifest), false);
+  const claimOffContinuationUnderOn = await runnersOn.claim(unverifiedOffContinuation.id, {
+    kind: 'runner',
+    runnerId: unverifiedOffContinuation.id,
+    slug: 'hub',
+  });
+  assert.equal('reviewId' in claimOffContinuationUnderOn, false);
+  assert.equal('prMetadataExempt' in claimOffContinuationUnderOn, false);
+  assert.equal('reviewContinuation' in claimOffContinuationUnderOn.task, false);
 });
 
 test('validatePrMetadata exempts platform-generated and edit PR jobs and strips template env', async () => {
