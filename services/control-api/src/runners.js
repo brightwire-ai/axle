@@ -50,6 +50,7 @@ import {
   runnerBodyFromCard,
   subagentTaskFromCard,
 } from './card-dispatch.js';
+import { childBudgetLockStore, childBudgetQueryTarget } from './child-budget-lock.js';
 import { budgetExceeds, parentSpend, remainingUsd, trustedChildPersona } from './child-scope.js';
 import {
   codingBillingRoute,
@@ -2843,7 +2844,7 @@ export class Runners {
 
   /** Authenticator hook: bootstrap token hash -> { runnerId, slug } while live. */
   async lookupBootstrap(hash) {
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT id, slug FROM runners WHERE bootstrap_hash = $1 AND status IN ('queued', 'running') AND bootstrap_expires_at > now()`,
       [hash],
     );
@@ -3033,20 +3034,17 @@ export class Runners {
         admittedPersona,
       });
       if (replay) return replay;
-      let releaseChildBudget = null;
-      try {
-        if (this.cfg.childScope === true) {
-          const parent = await this.callerParent({ principal, slug, admittedPersona });
-          if (parent) releaseChildBudget = await this.acquireChildBudgetLock(parent.id);
-        }
+      const parent =
+        this.cfg.childScope === true
+          ? await this.callerParent({ principal, slug, admittedPersona })
+          : null;
+      return this.withChildBudgetLock(parent?.id, async () => {
         const child =
           this.cfg.childScope === true
             ? await this.childBudget({ spec: runSpec, principal, slug, admittedPersona })
             : null;
-        return await this.startSubagent({ spec: runSpec, ref, slug, principal, previous, child });
-      } finally {
-        if (releaseChildBudget) await releaseChildBudget();
-      }
+        return this.startSubagent({ spec: runSpec, ref, slug, principal, previous, child });
+      });
     }
     this.requireEnabled();
     await this.assertBoardSeatsCodingAgent({
@@ -3444,7 +3442,7 @@ export class Runners {
   }
 
   async recoveryRow(slug, cardId, hash) {
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT attempts, handed_off AS "handedOff" FROM runner_recovery WHERE slug = $1 AND card_id = $2 AND card_hash = $3`,
       [slug, cardId, hash],
     );
@@ -3457,13 +3455,13 @@ export class Runners {
     const errorClass = previous?.errorClass || null;
     const runnerId = previous?.id || null;
     if (existing) {
-      await this.pool.query(
+      await this.db().query(
         `UPDATE runner_recovery SET attempts = $4, error_class = $5, runner_id = $6, updated_at = now() WHERE slug = $1 AND card_id = $2 AND card_hash = $3`,
         [slug, cardId, hash, 1, errorClass, runnerId],
       );
       return;
     }
-    await this.pool.query(
+    await this.db().query(
       `INSERT INTO runner_recovery (slug, card_id, card_hash, attempts, error_class, runner_id, handed_off, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now())`,
       [slug, cardId, hash, 1, errorClass, runnerId, false],
     );
@@ -3494,7 +3492,7 @@ export class Runners {
       if (!isInternalActor(fromPrev)) return fromPrev;
       if (previous?.id && typeof this.pool?.query === 'function') {
         try {
-          const { rows } = await this.pool.query(
+          const { rows } = await this.db().query(
             `SELECT requester FROM runners WHERE id = $1 AND slug = $2 LIMIT 1`,
             [previous.id, slug],
           );
@@ -3954,7 +3952,7 @@ export class Runners {
   /** The card this caller is working: their newest queued or running runner. */
   async callerParent({ principal, slug, admittedPersona = '' }) {
     const requester = this.trustedRequester(principal, slug, admittedPersona);
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT id, card_id AS "cardId", budget_usd AS "budgetUsd", result FROM runners WHERE requester = $1 AND slug = $2 AND status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1`,
       [requester, slug],
     );
@@ -3981,7 +3979,7 @@ export class Runners {
   /** Budget already reserved by this child's queued or running coding jobs. */
   async reservedChildCodingUsd({ slug, requester }) {
     if (!requester) return 0;
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT budget_usd AS "budgetUsd", task FROM runners WHERE slug = $1 AND requester = $2 AND status IN ('queued', 'running')`,
       [slug, requester],
     );
@@ -3995,9 +3993,13 @@ export class Runners {
    * Serialize child coding admission for one parent runner. Postgres uses a
    * session advisory lock; the in-memory pool uses a process mutex.
    */
+  db() {
+    return childBudgetQueryTarget(this.pool);
+  }
+
   async acquireChildBudgetLock(key) {
     const lockKey = String(key || '');
-    if (!lockKey) return async () => {};
+    if (!lockKey) return { client: null, release: async () => {} };
     if (typeof this.pool.connect === 'function') {
       const client = await this.pool.connect();
       try {
@@ -4006,14 +4008,17 @@ export class Runners {
         if (typeof client.release === 'function') client.release();
         throw err;
       }
-      return async () => {
-        try {
-          await client.query('SELECT pg_advisory_unlock(hashtext($1))', [
-            `child-budget:${lockKey}`,
-          ]);
-        } finally {
-          if (typeof client.release === 'function') client.release();
-        }
+      return {
+        client,
+        release: async () => {
+          try {
+            await client.query('SELECT pg_advisory_unlock(hashtext($1))', [
+              `child-budget:${lockKey}`,
+            ]);
+          } finally {
+            if (typeof client.release === 'function') client.release();
+          }
+        },
       };
     }
     const previous = this.childBudgetLocks.get(lockKey) || Promise.resolve();
@@ -4021,13 +4026,15 @@ export class Runners {
     const held = new Promise((resolve) => {
       release = resolve;
     });
-    this.childBudgetLocks.set(
-      lockKey,
-      previous.then(() => held),
-    );
+    const tail = previous.then(() => held);
+    this.childBudgetLocks.set(lockKey, tail);
     await previous;
-    return async () => {
-      release();
+    return {
+      client: null,
+      release: async () => {
+        release();
+        if (this.childBudgetLocks.get(lockKey) === tail) this.childBudgetLocks.delete(lockKey);
+      },
     };
   }
 
@@ -4038,11 +4045,14 @@ export class Runners {
    */
   async withChildBudgetLock(runnerId, work) {
     if (this.cfg.childScope !== true || !runnerId) return work();
-    const release = await this.acquireChildBudgetLock(runnerId);
+    const held = await this.acquireChildBudgetLock(runnerId);
     try {
+      if (held.client) {
+        return await childBudgetLockStore.run({ client: held.client, pool: this.pool }, work);
+      }
       return await work();
     } finally {
-      await release();
+      await held.release();
     }
   }
 
@@ -4050,7 +4060,7 @@ export class Runners {
   async parentRunnerForChild(child, slug) {
     const runnerId = String(child?.params?.parent?.runnerId || '');
     if (!runnerId) return null;
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT id, card_id AS "cardId", budget_usd AS "budgetUsd", result, status FROM runners WHERE id = $1 AND slug = $2 AND status IN ('queued', 'running')`,
       [runnerId, slug],
     );
@@ -4314,7 +4324,7 @@ export class Runners {
       input.task?.kind === 'llm' &&
       input.pullRequest !== false &&
       !input.pull;
-    let releaseChildBudget = null;
+    let heldChildBudget = null;
     try {
       if (this.cfg.childScope === true && internalCreate !== true) {
         this.childCallerPersona(principal, admittedPersona);
@@ -4333,9 +4343,12 @@ export class Runners {
             admittedPersona,
           });
           if (child) {
-            releaseChildBudget = await this.acquireChildBudgetLock(
+            heldChildBudget = await this.acquireChildBudgetLock(
               child.params?.parent?.runnerId || child.id,
             );
+            if (heldChildBudget.client) {
+              childBudgetLockStore.enterWith({ client: heldChildBudget.client, pool: this.pool });
+            }
           }
           await this.enforceChildCodingBudget({
             spec: { budgetUsd: input.budgetUsd },
@@ -4381,7 +4394,7 @@ export class Runners {
       // Job runs in the one runners namespace, so llm rows of every slug count.
       const codingCap = this.cfg.maxActiveCoding;
       if (typeof codingCap === 'number' && input.task?.kind === 'llm') {
-        const active = await this.pool.query(
+        const active = await this.db().query(
           `SELECT id, task FROM runners WHERE status IN ('queued', 'running')`,
         );
         const running = active.rows.filter((r) => r.task?.kind === 'llm').length;
@@ -4482,7 +4495,7 @@ export class Runners {
             }
           : null;
       const admitted = await admitExecution(
-        this.pool,
+        this.db(),
         {
           slug,
           cardId,
@@ -4492,7 +4505,7 @@ export class Runners {
           ownershipGeneration: resolvedOwnershipGen,
           ownershipCheck,
         },
-        async ({ generation, supersedesRunnerId, client = this.pool }) => {
+        async ({ generation, supersedesRunnerId, client = this.db() }) => {
           const fetched = await this.materializeFetches(input.repo, input.task, {
             slug,
             hubAgentAudit: input.hubAgentAudit || '',
@@ -4518,7 +4531,7 @@ export class Runners {
           let parentMeta = null;
           if (parentRunId) {
             try {
-              const parentRes = await this.pool.query(
+              const parentRes = await this.db().query(
                 `SELECT build_id AS "buildId", target, track FROM runners WHERE id = $1`,
                 [parentRunId],
               );
@@ -4610,7 +4623,8 @@ export class Runners {
               typeof this.pool.connect === 'function'
             ) {
               // Short DB-only transaction: zero network I/O and zero nested pool queries.
-              const txClient = await this.pool.connect();
+              const heldClient = childBudgetLockStore.getStore()?.client || null;
+              const txClient = heldClient || (await this.pool.connect());
               try {
                 await txClient.query('BEGIN');
                 await txClient.query(insertSql, insertArgs);
@@ -4627,7 +4641,7 @@ export class Runners {
                 await txClient.query('ROLLBACK').catch(() => {});
                 throw txErr;
               } finally {
-                if (typeof txClient.release === 'function') txClient.release();
+                if (!heldClient && typeof txClient.release === 'function') txClient.release();
               }
             } else {
               await client.query(insertSql, insertArgs);
@@ -4650,7 +4664,7 @@ export class Runners {
                 err?.constraint !== 'runners_active_issue_idx')
             )
               throw err;
-            const winnerId = await resolveUniqueViolation(this.pool, err, {
+            const winnerId = await resolveUniqueViolation(this.db(), err, {
               slug,
               cardId,
               branch,
@@ -4751,7 +4765,7 @@ export class Runners {
         log.error('runner job creation failed', { id, error: err.message, status: err.status });
         const http = runnerK8sError(err);
         await this.withChildBudgetLock(id, () =>
-          this.pool.query(
+          this.db().query(
             `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1`,
             [id, JSON.stringify({ error: 'job creation failed', detail: http.message })],
           ),
@@ -4859,7 +4873,9 @@ export class Runners {
       this.reporter?.fire(created, 'queued');
       return created;
     } finally {
-      if (releaseChildBudget) await releaseChildBudget();
+      if (heldChildBudget?.client)
+        childBudgetLockStore.enterWith({ client: null, pool: this.pool });
+      if (heldChildBudget) await heldChildBudget.release();
     }
   }
 
@@ -4953,7 +4969,7 @@ export class Runners {
   }) {
     let out = branch || null;
     if (!out && cardId && resume !== false) {
-      const prior = await this.pool.query(
+      const prior = await this.db().query(
         `SELECT branch FROM runners WHERE slug = $1 AND repo = $2 AND card_id = $3 ORDER BY created_at DESC LIMIT 1`,
         [slug, repo, cardId],
       );
@@ -4969,7 +4985,7 @@ export class Runners {
     if (!out) return null;
     // site-preview/<slug> is the spoke's shared dev branch, not a card-private branch. Follow-ups commit on top.
     if (out === previewBranch(slug)) return out;
-    const bound = await this.pool.query(
+    const bound = await this.db().query(
       `SELECT card_id AS "cardId" FROM runners WHERE slug = $1 AND repo = $2 AND branch = $3 AND card_id IS NOT NULL`,
       [slug, repo, out],
     );
@@ -4979,7 +4995,7 @@ export class Runners {
   }
 
   async get(id) {
-    const { rows } = await this.pool.query(`SELECT ${RUNNER_COLUMNS} FROM runners WHERE id = $1`, [
+    const { rows } = await this.db().query(`SELECT ${RUNNER_COLUMNS} FROM runners WHERE id = $1`, [
       id,
     ]);
     return rows[0] || null;
@@ -5019,7 +5035,7 @@ export class Runners {
       args.push(range.to);
       where.push(`created_at <= $${args.length}`);
     }
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT ${RUNNER_COLUMNS} FROM runners ${
         // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
         where.length ? 'WHERE ' + where.join(' AND ') : ''
@@ -5061,7 +5077,7 @@ export class Runners {
         args.push(slug);
         where = `WHERE slug = $${args.length}`;
       }
-      const { rows } = await this.pool.query(
+      const { rows } = await this.db().query(
         `SELECT id, runner_id AS "runnerId", slug, status, verdict, created_at AS "createdAt", decided_at AS "decidedAt"
          FROM reviews ${where} ORDER BY created_at DESC LIMIT $1`,
         args,
@@ -5571,7 +5587,7 @@ export class Runners {
       note || sha || body.pr || touched.length || outside.length || body.spendUsd != null,
     );
     if (body.heartbeat === true && !hasProgress) {
-      const { rowCount, rows } = await this.pool.query(
+      const { rowCount, rows } = await this.db().query(
         `UPDATE runners SET last_heartbeat_at = now() WHERE id = $1 AND status = 'running' RETURNING last_heartbeat_at AS "lastHeartbeatAt"`,
         [id],
       );
@@ -5599,7 +5615,7 @@ export class Runners {
     };
     const pr = body.pr || (r.pr && typeof r.pr === 'object' ? r.pr : null);
     const { rowCount } = await this.withChildBudgetLock(id, () =>
-      this.pool.query(
+      this.db().query(
         `UPDATE runners SET pr = $2, result = $3, last_heartbeat_at = now() WHERE id = $1 AND status = 'running'`,
         [id, pr ? JSON.stringify(pr) : null, JSON.stringify(result)],
       ),
@@ -5656,7 +5672,7 @@ export class Runners {
       let generation = runner.issueOwnershipGeneration ?? null;
       let cardId = runner.cardId ?? null;
       if (canonicalIssue == null && generation == null) {
-        const { rows } = await this.pool.query(
+        const { rows } = await this.db().query(
           `SELECT canonical_issue AS "canonicalIssue", issue_ownership_generation AS "issueOwnershipGeneration", card_id AS "cardId" FROM runners WHERE id = $1`,
           [runner.id],
         );
@@ -5767,7 +5783,7 @@ export class Runners {
    */
   async failQueuedRunner(id, { slug, requester, repo, jobName, error }) {
     const { rowCount } = await this.withChildBudgetLock(id, () =>
-      this.pool.query(
+      this.db().query(
         `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1 AND status = 'queued'`,
         [id, JSON.stringify({ error, reportedAt: new Date(this.now()).toISOString() })],
       ),
@@ -6141,7 +6157,7 @@ export class Runners {
           },
         }
       : null;
-    const { rowCount } = await this.pool.query(
+    const { rowCount } = await this.db().query(
       claimedTask
         ? `UPDATE runners SET status = 'running', claimed_at = now(), last_heartbeat_at = now(), bootstrap_expires_at = now() + ($2 || ' seconds')::interval, llm_key_alias = $3, task = $4 WHERE id = $1 AND status = 'queued'`
         : `UPDATE runners SET status = 'running', claimed_at = now(), last_heartbeat_at = now(), bootstrap_expires_at = now() + ($2 || ' seconds')::interval, llm_key_alias = $3 WHERE id = $1 AND status = 'queued'`,
@@ -6282,7 +6298,7 @@ export class Runners {
       const revoked = await this.llmKeys.revoke(r.llmKeyAlias);
       if (spendUsd != null) {
         await this.withChildBudgetLock(r.id, async () => {
-          await this.pool.query(`UPDATE runners SET result = $2 WHERE id = $1`, [
+          await this.db().query(`UPDATE runners SET result = $2 WHERE id = $1`, [
             r.id,
             JSON.stringify({ ...((await this.get(r.id))?.result || {}), keySpendUsd: spendUsd }),
           ]);
@@ -6522,7 +6538,7 @@ export class Runners {
       ...(input.models ? { reportedModels: input.models } : {}),
     };
     const { rowCount } = await this.withChildBudgetLock(id, () =>
-      this.pool.query(
+      this.db().query(
         `UPDATE runners SET status = $2, result = $3, pr = $4, completed_at = now(), bootstrap_hash = NULL, elapsed_ms = $5, outcome = $6, change_rounds = $7 WHERE id = $1 AND status IN ('queued', 'running')`,
         [
           id,
@@ -6846,7 +6862,7 @@ export class Runners {
       ? Math.max(0, Math.round(this.silenceClock() - createdMs))
       : null;
     const { rows } = await this.withChildBudgetLock(id, () =>
-      this.pool.query(
+      this.db().query(
         `UPDATE runners SET status = 'cancelled', outcome = 'cancelled', elapsed_ms = $4, completed_at = now(), bootstrap_hash = NULL,
               result = jsonb_build_object('error', 'cancelled by hub', 'cancelledBy', $2, 'reason', $3)
        WHERE id = $1 AND status IN ('queued', 'running')
@@ -6882,7 +6898,7 @@ export class Runners {
       const fresh = await this.get(r.id);
       usage = await this.codingTurnUsage(fresh);
       if (usage) {
-        await this.pool.query(`UPDATE runners SET result = $2 WHERE id = $1`, [
+        await this.db().query(`UPDATE runners SET result = $2 WHERE id = $1`, [
           r.id,
           JSON.stringify({ ...(fresh?.result || {}), usage }),
         ]);
@@ -6999,7 +7015,7 @@ export class Runners {
 
   /** Periodic: queued|running past the timeout (the run's own, else RUNNER_TIMEOUT_SECONDS) -> timed-out; Job deleted best-effort. */
   async sweep() {
-    const live = await this.pool.query(
+    const live = await this.db().query(
       `SELECT id, timeout_seconds AS "timeoutSeconds", created_at AS "createdAt" FROM runners WHERE status IN ('queued', 'running')`,
     );
     const stale = { rows: [] };
@@ -7009,7 +7025,7 @@ export class Runners {
         ? Math.max(0, Math.round(this.silenceClock() - createdMs))
         : null;
       const { rows } = await this.withChildBudgetLock(cand.id, () =>
-        this.pool.query(
+        this.db().query(
           `UPDATE runners SET status = 'timed-out', outcome = 'timed-out', elapsed_ms = $3, completed_at = now(), bootstrap_hash = NULL,
                 result = jsonb_build_object('error', 'no result within timeout')
          WHERE id = $1 AND status IN ('queued', 'running') AND created_at < now() - ($2 || ' seconds')::interval
@@ -7041,7 +7057,7 @@ export class Runners {
         const fresh = await this.get(r.id);
         usage = await this.codingTurnUsage(fresh);
         if (usage) {
-          await this.pool.query(`UPDATE runners SET result = $2 WHERE id = $1`, [
+          await this.db().query(`UPDATE runners SET result = $2 WHERE id = $1`, [
             r.id,
             JSON.stringify({ ...(fresh?.result || {}), usage }),
           ]);
@@ -7119,7 +7135,7 @@ export class Runners {
     if (!(sf.enabled && sf.readyQueue)) return 0;
     const leaseSeconds =
       Number(this.cfg.heartbeatLeaseSeconds) > 0 ? Number(this.cfg.heartbeatLeaseSeconds) : 300;
-    const live = await this.pool.query(
+    const live = await this.db().query(
       `SELECT id FROM runners WHERE status = 'running'
          AND (
            (last_heartbeat_at IS NOT NULL AND last_heartbeat_at < now() - ($1 || ' seconds')::interval)
@@ -7131,7 +7147,7 @@ export class Runners {
     const rows = [];
     for (const cand of live.rows) {
       const updated = await this.withChildBudgetLock(cand.id, () =>
-        this.pool.query(
+        this.db().query(
           `UPDATE runners SET status = 'timed-out', completed_at = now(), bootstrap_hash = NULL,
               result = jsonb_build_object('error', 'runner heartbeat expired; lease reclaimed')
        WHERE id = $1 AND status = 'running'
@@ -7208,7 +7224,7 @@ export class Runners {
    * a pull request is left alone. The note is posted once.
    */
   async sweepSilence() {
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT id, slug, requester, repo, title, branch, status, pr, card, card_id AS "cardId", created_at AS "createdAt", silence_noted_at AS "silenceNotedAt" FROM runners WHERE status IN ('queued', 'running')`,
     );
     const now = this.silenceClock();
@@ -7236,7 +7252,7 @@ export class Runners {
       const giveUp =
         outcome.posted || outcome.reason === 'no card' || outcome.reason === 'reporting disabled';
       if (!giveUp) continue;
-      await this.pool.query(
+      await this.db().query(
         `UPDATE runners SET silence_noted_at = now() WHERE id = $1 AND silence_noted_at IS NULL AND status IN ('queued', 'running')`,
         [r.id],
       );
@@ -7249,7 +7265,7 @@ export class Runners {
    * parsing so one malformed `pr` row never breaks merges or reviews in the repo.
    */
   async dispatchersForPull(repo, prNumber, headRef = null) {
-    if (!this.pool || typeof this.pool.query !== 'function' || !repo) return [];
+    if (!this.pool || typeof this.db().query !== 'function' || !repo) return [];
     const out = new Set();
     const collect = (rows) => {
       for (const row of rows) {
@@ -7264,13 +7280,13 @@ export class Runners {
       }
     };
     if (headRef) {
-      const { rows } = await this.pool.query(
+      const { rows } = await this.db().query(
         `SELECT requester, branch, pr FROM runners WHERE repo = $1 AND branch = $2 ORDER BY created_at DESC LIMIT $3`,
         [repo, headRef, RUNNER_BRANCH_LOOKUP_LIMIT],
       );
       collect(rows);
     }
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT requester, branch, pr FROM runners WHERE repo = $1 ORDER BY created_at DESC LIMIT $2`,
       [repo, RUNNER_REPO_LOOKUP_LIMIT],
     );

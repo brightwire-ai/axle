@@ -888,6 +888,98 @@ test('concurrent subagent admissions cannot exceed the parent remaining budget',
   assert.equal(r.directivePool.directives.length, 1, 'the second seat does not create a directive');
 });
 
+function oneConnectionPool() {
+  const inner = new MemPool();
+  let held = false;
+  const waiters = [];
+  const acquire = async () => {
+    if (held) await new Promise((resolve) => waiters.push(resolve));
+    held = true;
+  };
+  const release = () => {
+    held = false;
+    const next = waiters.shift();
+    if (next) next();
+  };
+  return {
+    tables: inner.tables,
+    async query(sql, args) {
+      await acquire();
+      try {
+        return await inner.query(sql, args);
+      } finally {
+        release();
+      }
+    },
+    async connect() {
+      await acquire();
+      return {
+        query: (sql, args) => {
+          if (/pg_advisory_(lock|unlock)/.test(String(sql))) return Promise.resolve({ rows: [] });
+          return inner.query(sql, args);
+        },
+        release,
+      };
+    },
+  };
+}
+
+test('child coding admission finishes when the pool has one connection', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+    18: description({ runner: 'coding', budget: 2 }),
+  };
+  const keys = childKeys();
+  const r = rig({ texts, childScope: true, llmKeys: keys, config: { maxBudgetUsd: 25 } });
+  const pool = oneConnectionPool();
+  r.runners.pool = pool;
+  pool.tables.runners.push({
+    id: 'parent-runner',
+    slug: 'hub',
+    requester: 'hub-agent:main',
+    status: 'running',
+    card_id: '10',
+    budget_usd: 2,
+    result: { spendUsd: 0 },
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+  const coding = await Promise.race([
+    (async () => {
+      await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+      return r.runners.dispatchCard({ cardId: '18' }, ENGINEERING);
+    })(),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('child coding admission waited on the pool')), 1000),
+    ),
+  ]);
+  assert.equal(coding.task.kind, 'llm');
+});
+
+test('repeated child budget admissions leave no retained lock entries', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+    18: description({ runner: 'coding', budget: 2 }),
+  };
+  const keys = childKeys();
+  const r = rig({ texts, childScope: true, llmKeys: keys, config: { maxBudgetUsd: 25 } });
+  r.pool.tables.runners.push({
+    id: 'parent-runner',
+    slug: 'hub',
+    requester: 'hub-agent:main',
+    status: 'running',
+    card_id: '10',
+    budget_usd: 8,
+    result: { spendUsd: 0 },
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+  const coding = await r.runners.dispatchCard({ cardId: '18' }, ENGINEERING);
+  assert.equal(coding.task.kind, 'llm');
+  assert.equal(r.runners.childBudgetLocks.size, 0);
+});
+
 test('a child coding job cannot exceed the child or parent budget cap', async () => {
   const texts = {
     15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
