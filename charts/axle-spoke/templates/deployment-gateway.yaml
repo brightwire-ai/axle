@@ -308,7 +308,7 @@ spec:
               print("archive:", record.get("error") or f"{sum(m['status'] == 'moved' for m in record['moved'])} trees moved to {root}")
               ARCHIVE
               python3 - <<'PY'
-              import json, os, shutil, stat, sys
+              import json, os, re, shutil, stat, sys
               base = "/axle/base/openclaw.json"
               state = {{ $state | quote }}
               overlay = {{ $overlay | quote }}
@@ -488,6 +488,84 @@ spec:
               # END roster-workspaces
               roster_ws = roster_workspaces(overlay, state{{ if .Values.pack.refreshPersonaPolicy }}, os.path.join(defaults, "agents.local.json5"){{ end }})
               {{- end }}
+              def _advance_fence(fence, line):
+                  m_open = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+                  m_close = re.match(r"^ {0,3}(`{3,}|~{3,})\s*$", line)
+                  if fence is None and m_open:
+                      return (m_open.group(1)[0], len(m_open.group(1)))
+                  if fence is not None and m_close and m_close.group(1)[0] == fence[0] and len(m_close.group(1)) >= fence[1]:
+                      return None
+                  return fence
+              def _is_well_formed_managed_dir_body(body_lines):
+                  idx = 0
+                  while idx < len(body_lines) and body_lines[idx].strip() == "":
+                      idx += 1
+                  if idx >= len(body_lines) or not re.match(r"^##\s+Specialists\s*$", body_lines[idx]):
+                      return False
+                  idx += 1
+                  while idx < len(body_lines) and body_lines[idx].strip() == "":
+                      idx += 1
+                  if (idx < len(body_lines)
+                          and body_lines[idx] != "| Seat | Owns | Do not send |"
+                          and re.match(r"^Never say you lack a tool\b", body_lines[idx], re.I)):
+                      idx += 1
+                      while idx < len(body_lines) and body_lines[idx].strip() == "":
+                          idx += 1
+                  if idx + 1 >= len(body_lines):
+                      return False
+                  if body_lines[idx] != "| Seat | Owns | Do not send |":
+                      return False
+                  if not re.match(r"^\|(?:\s*-+\s*\|){3}$", body_lines[idx + 1]):
+                      return False
+                  idx += 2
+                  row_re = re.compile(r"^\| `[^`|\n]+` \| .+ \| .+ \|$")
+                  more_re = re.compile(r"^\(\+\d+ more; see specialists/\)$")
+                  row_count = 0
+                  while idx < len(body_lines) and row_re.match(body_lines[idx]):
+                      row_count += 1
+                      idx += 1
+                  if row_count == 0:
+                      return False
+                  if idx < len(body_lines) and more_re.match(body_lines[idx]):
+                      idx += 1
+                  elif idx + 1 < len(body_lines) and body_lines[idx].strip() == "" and more_re.match(body_lines[idx + 1]):
+                      idx += 2
+                  while idx < len(body_lines) and body_lines[idx].strip() == "":
+                      idx += 1
+                  return idx == len(body_lines)
+              def _extract_managed_directory(cur_dst):
+                  s_mark = "<!-- axle:specialist-directory:start -->"
+                  e_mark = "<!-- axle:specialist-directory:end -->"
+                  lines = cur_dst.splitlines()
+                  fence = None
+                  i = 0
+                  while i < len(lines):
+                      line = lines[i]
+                      if fence is not None:
+                          fence = _advance_fence(fence, line)
+                          i += 1
+                          continue
+                      next_fence = _advance_fence(fence, line)
+                      if next_fence is not None:
+                          fence = next_fence
+                          i += 1
+                          continue
+                      if line.strip() == s_mark:
+                          k = i + 1
+                          while k < len(lines):
+                              sl = lines[k]
+                              if _advance_fence(None, sl) is not None:
+                                  break
+                              st = sl.strip()
+                              if st == s_mark:
+                                  break
+                              if st == e_mark:
+                                  if _is_well_formed_managed_dir_body(lines[i + 1:k]):
+                                      return "\n".join(lines[i:k + 1])
+                                  break
+                              k += 1
+                      i += 1
+                  return None
               for pid in (sorted(os.listdir(personas)) if os.path.isdir(personas) else []):
                   src_dir = os.path.join(personas, pid)
                   if not os.path.isdir(src_dir):
@@ -504,6 +582,14 @@ spec:
                       txt = open(os.path.join(src_dir, f), encoding="utf-8").read()
                       for k, v in placeholders.items():
                           txt = txt.replace("{" + k + "}", str(v))
+                      # Preserve a well-formed sidecar-managed live Specialist Directory block
+                      # outside code fences in main/AGENTS.md across pack.refreshPersonaFiles
+                      # refreshes (sidecar still reconciles before gateway starts).
+                      if pid == "main" and f == "AGENTS.md" and existed and os.path.isfile(dst):
+                          cur_dst = open(dst, encoding="utf-8").read()
+                          dir_block = _extract_managed_directory(cur_dst)
+                          if dir_block:
+                              txt = txt.rstrip() + "\n\n" + dir_block + "\n"
                       if existed and os.path.isfile(dst) and open(dst, encoding="utf-8").read() == txt:
                           print("keep", dst); continue
                       open(dst, "w", encoding="utf-8").write(txt)

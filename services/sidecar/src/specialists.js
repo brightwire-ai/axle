@@ -2,15 +2,17 @@
 //
 // The database is the source of truth. This module writes the pieces boot would
 // otherwise undo: the seat entry (including subagents.model), main's allowAgents,
-// the peer-send allow file, a per-seat document MCP client, and AGENTS.md.
+// the peer-send allow file, a per-seat document MCP client, and AGENTS.md (per-seat files
+// plus the live Specialist Directory section in main/AGENTS.md and AGENTS.md).
 // compose-config still refreshes pack seats and the coding-model standard still
 // strips every other spawn model. Active ids are listed in specialists.local.json5
 // so that standard and the model-chain reconciler leave these seats alone.
 //
 // The projection matches services/control-api/src/specialists.js toolsFor / projectEntry.
 
+import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { parseJson5 } from './json5.js';
 import { log } from './log.js';
 import { MAX_TIER_MODEL } from './model-tiers.js';
@@ -21,8 +23,20 @@ export const SPECIALISTS_FILE = 'specialists.local.json5';
 export const AGENT_TO_AGENT_FILE = 'agent-to-agent.local.json5';
 export const SPECIALIST_CRONS_FILE = 'specialist-crons.json';
 export const SPECIALISTS_MD_MAX = 1500;
-export const TOOLS_MD_MAX = 1500;
-export const TOOLS_MD_ROW_MAX = 95;
+export const SPECIALIST_DIRECTORY_MAX = 1500;
+export const SPECIALIST_DIRECTORY_ROW_MAX = 95;
+export const SPECIALIST_DIRECTORY_START = '<!-- axle:specialist-directory:start -->';
+export const SPECIALIST_DIRECTORY_END = '<!-- axle:specialist-directory:end -->';
+const LEGACY_MIGRATED_SUBSECTION_HEADING = '### Local notes (migrated from TOOLS.md)';
+const LEGACY_TOOLS_MD_EMPTY = '# Specialists\n\nNo runtime specialists are active.';
+const LEGACY_TOOLS_MD_HEADER =
+  '# Specialists\n\nNever say you lack a tool for a domain below; delegate to the owning seat. Details: specialists/<id>.md.\n\n| Seat | Owns | Do not send |\n|---|---|---|';
+const LEGACY_TOOLS_MD_TABLE_RE = new RegExp(
+  `^${LEGACY_TOOLS_MD_HEADER.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n(?:\\| \`[^\`|\\n]+\` \\| [^\\n]+ \\| [^\\n]+ \\|)(?:\\n\\| \`[^\`|\\n]+\` \\| [^\\n]+ \\| [^\\n]+ \\|)*(?:\\n{1,2}\\(\\+\\d+ more; see specialists\\/\\))?$`,
+);
+const SPECIALIST_TABLE_ROW_RE = /^\| `[^`|\n]+` \| .+ \| .+ \|$/;
+const SPECIALIST_MORE_LINE_RE = /^\(\+\d+ more; see specialists\/\)$/;
+const SPECIALIST_TABLE_SEP_RE = /^\|(?:\s*-+\s*\|){3}$/;
 export const BINDINGS_FILE = 'bindings.local.json5';
 /** A specialist channel is always under the spoke's one bot: the same account as main. */
 export const CHANNEL_ACCOUNT = 'default';
@@ -624,13 +638,23 @@ function ownsAndDoNot(spec) {
 }
 
 /**
- * Auto-injected, compaction-proof Specialist Directory for workspace/main/TOOLS.md (Cohort PRD F6).
- * Single 3-column table + 1-line anti-refusal rule, <= 95 chars/row and <= 1,500 chars total for 12 seats.
+ * Auto-injected, compaction-proof Specialist Directory rendered inside main's AGENTS.md.
+ * OpenClaw 2026.10.35 retired TOOLS.md from WORKSPACE_BOOTSTRAP_FILENAMES and merges it into
+ * AGENTS.md during `doctor --fix`, so AGENTS.md is the per-turn bootstrap surface across all
+ * session types. Returns '' when no runtime specialists are active so no frozen empty-roster
+ * block is emitted.
+ * Single 3-column table + 1-line anti-refusal rule, <= 95 chars/row and <= 1,500 chars total
+ * (including marker lines) for 12 seats.
  */
-export function renderToolsMd(rows) {
-  if (!rows.length) return '# Specialists\n\nNo runtime specialists are active.\n';
+export function renderSpecialistDirectory(rows) {
+  if (!rows.length) return '';
   const header =
-    '# Specialists\n\nNever say you lack a tool for a domain below; delegate to the owning seat. Details: specialists/<id>.md.\n\n| Seat | Owns | Do not send |\n|---|---|---|\n';
+    '## Specialists\n\nNever say you lack a tool for a domain below; delegate to the owning seat. Details: specialists/<id>.md.\n\n| Seat | Owns | Do not send |\n|---|---|---|\n';
+  const maxBody =
+    SPECIALIST_DIRECTORY_MAX -
+    SPECIALIST_DIRECTORY_START.length -
+    SPECIALIST_DIRECTORY_END.length -
+    2;
   const lines = [];
   for (const row of rows) {
     const spec = row.spec;
@@ -638,7 +662,10 @@ export function renderToolsMd(rows) {
     const prefix = `| \`${spec.id}\` | `;
     const sep = ' | ';
     const suffix = ' |';
-    const avail = Math.max(4, TOOLS_MD_ROW_MAX - prefix.length - sep.length - suffix.length);
+    const avail = Math.max(
+      4,
+      SPECIALIST_DIRECTORY_ROW_MAX - prefix.length - sep.length - suffix.length,
+    );
     const ownsMax = Math.max(2, Math.ceil(avail * 0.55));
     const doNotMax = Math.max(2, avail - ownsMax);
     lines.push(
@@ -646,18 +673,497 @@ export function renderToolsMd(rows) {
     );
   }
   const full = `${header}${lines.join('\n')}\n`;
-  if (full.length <= TOOLS_MD_MAX) return full;
+  if (full.length <= maxBody) return full;
   const kept = [];
   for (let i = 0; i < lines.length; i++) {
     const remaining = lines.length - (i + 1);
     const footer = remaining > 0 ? `\n(+${remaining} more; see specialists/)\n` : '\n';
     const candidate = `${header}${[...kept, lines[i]].join('\n')}${footer}`;
-    if (candidate.length > TOOLS_MD_MAX) break;
+    if (candidate.length > maxBody) break;
     kept.push(lines[i]);
   }
   const omitted = lines.length - kept.length;
   const tail = omitted > 0 ? `\n(+${omitted} more; see specialists/)\n` : '\n';
   return `${header}${kept.join('\n')}${tail}`;
+}
+
+export function renderSpecialistDirectoryBlock(rows) {
+  const body = renderSpecialistDirectory(rows);
+  if (!body) return '';
+  return `${SPECIALIST_DIRECTORY_START}\n${body}${SPECIALIST_DIRECTORY_END}\n`;
+}
+
+/** True only for legacy sidecar-rendered TOOLS.md content; never matches user-authored notes. */
+export function isSidecarToolsMd(content) {
+  if (typeof content !== 'string') return false;
+  const normalized = content.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return false;
+  return normalized === LEGACY_TOOLS_MD_EMPTY || LEGACY_TOOLS_MD_TABLE_RE.test(normalized);
+}
+
+function splitLinesPreserveEol(text) {
+  if (!text) return [];
+  const tokens = [];
+  let pos = 0;
+  while (pos < text.length) {
+    let nlIdx = -1;
+    let eolLen = 0;
+    for (let i = pos; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === '\r') {
+        nlIdx = i;
+        eolLen = text[i + 1] === '\n' ? 2 : 1;
+        break;
+      }
+      if (ch === '\n') {
+        nlIdx = i;
+        eolLen = 1;
+        break;
+      }
+    }
+    if (nlIdx < 0) {
+      tokens.push({ raw: text.slice(pos), text: text.slice(pos), eol: '' });
+      break;
+    }
+    const lineText = text.slice(pos, nlIdx);
+    const eol = text.slice(nlIdx, nlIdx + eolLen);
+    tokens.push({ raw: lineText + eol, text: lineText, eol });
+    pos = nlIdx + eolLen;
+  }
+  return tokens;
+}
+
+function applySurgicalRemovals(tokens, removed) {
+  const n = tokens.length;
+  const drop = removed.slice();
+  const isBlank = (idx) => tokens[idx].text.trim() === '';
+
+  // Step A: drop blank lines bounded on both sides by removed tokens.
+  let i = 0;
+  while (i < n) {
+    if (!drop[i] && isBlank(i)) {
+      let j = i;
+      while (j < n && !drop[j] && isBlank(j)) j++;
+      if (i > 0 && drop[i - 1] && j < n && drop[j]) {
+        for (let k = i; k < j; k++) drop[k] = true;
+      }
+      i = j;
+    } else {
+      i++;
+    }
+  }
+
+  // Step B: collapse excess blank lines strictly adjacent to removed runs.
+  i = 0;
+  while (i < n) {
+    if (!drop[i]) {
+      i++;
+      continue;
+    }
+    const rStart = i;
+    while (i < n && drop[i]) i++;
+    const rEnd = i;
+
+    let leftBlankStart = rStart;
+    while (leftBlankStart > 0 && !drop[leftBlankStart - 1] && isBlank(leftBlankStart - 1)) {
+      leftBlankStart--;
+    }
+    let rightBlankEnd = rEnd;
+    while (rightBlankEnd < n && !drop[rightBlankEnd] && isBlank(rightBlankEnd)) {
+      rightBlankEnd++;
+    }
+
+    if (leftBlankStart === 0 || rightBlankEnd === n) {
+      for (let k = leftBlankStart; k < rightBlankEnd; k++) drop[k] = true;
+    } else {
+      const adjBlanks = [];
+      for (let k = leftBlankStart; k < rStart; k++) adjBlanks.push(k);
+      for (let k = rEnd; k < rightBlankEnd; k++) adjBlanks.push(k);
+      for (let b = 1; b < adjBlanks.length; b++) drop[adjBlanks[b]] = true;
+    }
+  }
+
+  let out = '';
+  for (let idx = 0; idx < n; idx++) {
+    if (!drop[idx]) out += tokens[idx].raw;
+  }
+  return out;
+}
+
+function advanceFence(fence, line) {
+  const openMatch = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+  const closeMatch = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
+  if (!fence && openMatch) return { marker: openMatch[1][0], length: openMatch[1].length };
+  if (
+    fence &&
+    closeMatch &&
+    closeMatch[1][0] === fence.marker &&
+    closeMatch[1].length >= fence.length
+  ) {
+    return null;
+  }
+  return fence;
+}
+
+function isWellFormedManagedDirectoryBody(bodyLines) {
+  let idx = 0;
+  while (idx < bodyLines.length && bodyLines[idx].trim() === '') idx++;
+  if (idx >= bodyLines.length || !/^##\s+Specialists\s*$/.test(bodyLines[idx])) return false;
+  idx++;
+  while (idx < bodyLines.length && bodyLines[idx].trim() === '') idx++;
+  if (
+    idx < bodyLines.length &&
+    bodyLines[idx] !== '| Seat | Owns | Do not send |' &&
+    /^Never say you lack a tool\b/i.test(bodyLines[idx])
+  ) {
+    idx++;
+    while (idx < bodyLines.length && bodyLines[idx].trim() === '') idx++;
+  }
+  if (idx + 1 >= bodyLines.length) return false;
+  if (bodyLines[idx] !== '| Seat | Owns | Do not send |') return false;
+  if (!SPECIALIST_TABLE_SEP_RE.test(bodyLines[idx + 1])) return false;
+  idx += 2;
+  let rowCount = 0;
+  while (idx < bodyLines.length && SPECIALIST_TABLE_ROW_RE.test(bodyLines[idx])) {
+    rowCount++;
+    idx++;
+  }
+  if (rowCount === 0) return false;
+  if (idx < bodyLines.length && SPECIALIST_MORE_LINE_RE.test(bodyLines[idx])) {
+    idx++;
+  } else if (
+    idx + 1 < bodyLines.length &&
+    bodyLines[idx].trim() === '' &&
+    SPECIALIST_MORE_LINE_RE.test(bodyLines[idx + 1])
+  ) {
+    idx += 2;
+  }
+  while (idx < bodyLines.length && bodyLines[idx].trim() === '') idx++;
+  return idx === bodyLines.length;
+}
+
+/**
+ * Strip legacy sidecar-authored Specialist Directory blocks merged into AGENTS.md by OpenClaw
+ * `doctor --fix` under `### Local notes (migrated from TOOLS.md)`. Preserves user-authored notes,
+ * fenced code examples, CRLF line endings on untouched lines, blank lines inside fences, and any
+ * unrelated `## Tools` section.
+ */
+export function stripLegacyMigratedSpecialistBlock(content) {
+  if (typeof content !== 'string' || !content.includes(LEGACY_MIGRATED_SUBSECTION_HEADING)) {
+    return content;
+  }
+  const tokens = splitLinesPreserveEol(content);
+  const removed = new Array(tokens.length).fill(false);
+  const headerLines = LEGACY_TOOLS_MD_HEADER.split('\n');
+  const emptyLines = LEGACY_TOOLS_MD_EMPTY.split('\n');
+  const strippedToolsHeadings = new Set();
+  let currentToolsHeadingIdx = -1;
+  let fence = null;
+  let changed = false;
+  let i = 0;
+
+  while (i < tokens.length) {
+    const line = tokens[i].text;
+    if (fence) {
+      fence = advanceFence(fence, line);
+      i++;
+      continue;
+    }
+    const nextFence = advanceFence(fence, line);
+    if (nextFence) {
+      fence = nextFence;
+      i++;
+      continue;
+    }
+    if (/^##\s+Tools\s*#*\s*$/i.test(line)) {
+      currentToolsHeadingIdx = i;
+      i++;
+      continue;
+    }
+    if (/^#{1,2}\s+/.test(line) || line.trim() === SPECIALIST_DIRECTORY_START) {
+      currentToolsHeadingIdx = -1;
+      i++;
+      continue;
+    }
+    if (line.trim() === LEGACY_MIGRATED_SUBSECTION_HEADING) {
+      // Subsection may contain `# Specialists` (H1) pasted by doctor --fix, so only stop at
+      // H2/H3 headings, a managed directory marker, or EOF outside code fences.
+      let j = i + 1;
+      let subFence = null;
+      while (j < tokens.length) {
+        const sl = tokens[j].text;
+        if (!subFence && (/^#{2,3}\s+/.test(sl) || sl.trim() === SPECIALIST_DIRECTORY_START)) {
+          break;
+        }
+        subFence = advanceFence(subFence, sl);
+        j++;
+      }
+      let subStripped = false;
+      let k = i + 1;
+      let scanFence = null;
+      while (k < j) {
+        const sl = tokens[k].text;
+        if (scanFence) {
+          scanFence = advanceFence(scanFence, sl);
+          k++;
+          continue;
+        }
+        const nextScanFence = advanceFence(scanFence, sl);
+        if (nextScanFence) {
+          scanFence = nextScanFence;
+          k++;
+          continue;
+        }
+        if (
+          k + emptyLines.length <= j &&
+          emptyLines.every((expected, off) => tokens[k + off].text === expected)
+        ) {
+          for (let off = 0; off < emptyLines.length; off++) removed[k + off] = true;
+          subStripped = true;
+          k += emptyLines.length;
+          continue;
+        }
+        if (
+          k + headerLines.length <= j &&
+          headerLines.every((expected, off) => tokens[k + off].text === expected)
+        ) {
+          let m = k + headerLines.length;
+          let rowCount = 0;
+          while (m < j && SPECIALIST_TABLE_ROW_RE.test(tokens[m].text)) {
+            rowCount++;
+            m++;
+          }
+          if (rowCount > 0) {
+            if (m < j && SPECIALIST_MORE_LINE_RE.test(tokens[m].text)) {
+              m += 1;
+            } else if (
+              m + 1 < j &&
+              tokens[m].text === '' &&
+              SPECIALIST_MORE_LINE_RE.test(tokens[m + 1].text)
+            ) {
+              m += 2;
+            }
+            for (let idx = k; idx < m; idx++) removed[idx] = true;
+            subStripped = true;
+            k = m;
+            continue;
+          }
+        }
+        k++;
+      }
+      if (subStripped) {
+        changed = true;
+        if (currentToolsHeadingIdx >= 0) strippedToolsHeadings.add(currentToolsHeadingIdx);
+        let hasRemainingBody = false;
+        for (let idx = i + 1; idx < j; idx++) {
+          if (!removed[idx] && tokens[idx].text.trim() !== '') {
+            hasRemainingBody = true;
+            break;
+          }
+        }
+        if (!hasRemainingBody) {
+          removed[i] = true;
+          for (let idx = i + 1; idx < j; idx++) removed[idx] = true;
+        }
+      }
+      i = j;
+      continue;
+    }
+    i++;
+  }
+
+  if (!changed) return content;
+
+  // Drop an enclosing `## Tools` heading only if stripping inside that specific section left
+  // its entire body empty. Never touch unrelated empty `## Tools` headings.
+  for (const toolsIdx of strippedToolsHeadings) {
+    let m = toolsIdx + 1;
+    let sectionFence = null;
+    let hasBody = false;
+    while (m < tokens.length) {
+      const sl = tokens[m].text;
+      if (
+        !removed[m] &&
+        !sectionFence &&
+        (/^#{1,2}\s+/.test(sl) || sl.trim() === SPECIALIST_DIRECTORY_START)
+      ) {
+        break;
+      }
+      if (!removed[m] && sl.trim() !== '') {
+        hasBody = true;
+        break;
+      }
+      if (!removed[m]) sectionFence = advanceFence(sectionFence, sl);
+      m++;
+    }
+    if (!hasBody) {
+      removed[toolsIdx] = true;
+      for (let idx = toolsIdx + 1; idx < m; idx++) removed[idx] = true;
+    }
+  }
+
+  return applySurgicalRemovals(tokens, removed);
+}
+
+/**
+ * Update the sidecar-managed Specialist Directory block inside AGENTS.md, removing any legacy
+ * `doctor --fix` migrated sidecar blocks. Only well-formed marker blocks outside code fences are
+ * replaced; stray/orphan marker lines are dropped individually without deleting user content.
+ * Idempotent and safe with empty rosters.
+ */
+export function syncSpecialistDirectoryInAgentsMd(existingContent, rows) {
+  const raw = typeof existingContent === 'string' ? existingContent : '';
+  const tokens = splitLinesPreserveEol(raw);
+  const managedBlocks = [];
+  const strayLines = new Set();
+  let fence = null;
+  let i = 0;
+
+  while (i < tokens.length) {
+    const line = tokens[i].text;
+    if (fence) {
+      fence = advanceFence(fence, line);
+      i++;
+      continue;
+    }
+    const nextFence = advanceFence(fence, line);
+    if (nextFence) {
+      fence = nextFence;
+      i++;
+      continue;
+    }
+    const trimmed = line.trim();
+    if (trimmed === SPECIALIST_DIRECTORY_START) {
+      let matchedEnd = -1;
+      let k = i + 1;
+      while (k < tokens.length) {
+        const sl = tokens[k].text;
+        if (advanceFence(null, sl)) break;
+        const sTrim = sl.trim();
+        if (sTrim === SPECIALIST_DIRECTORY_START) break;
+        if (sTrim === SPECIALIST_DIRECTORY_END) {
+          const bodyLines = tokens.slice(i + 1, k).map((t) => t.text);
+          if (isWellFormedManagedDirectoryBody(bodyLines)) {
+            matchedEnd = k + 1;
+          }
+          break;
+        }
+        k++;
+      }
+      if (matchedEnd > i) {
+        managedBlocks.push({ start: i, end: matchedEnd });
+        i = matchedEnd;
+        continue;
+      }
+      strayLines.add(i);
+      i++;
+      continue;
+    }
+    if (trimmed === SPECIALIST_DIRECTORY_END) {
+      strayLines.add(i);
+      i++;
+      continue;
+    }
+    i++;
+  }
+
+  const block = renderSpecialistDirectoryBlock(rows);
+  if (managedBlocks.length === 0 && strayLines.size === 0) {
+    const cleaned = stripLegacyMigratedSpecialistBlock(raw);
+    if (cleaned === raw && !block) return raw;
+    const parts = [cleaned.trimEnd(), block.trimEnd()].filter(Boolean);
+    return parts.length ? `${parts.join('\n\n')}\n` : '';
+  }
+
+  if (managedBlocks.length === 0) {
+    const removed = new Array(tokens.length).fill(false);
+    for (const idx of strayLines) removed[idx] = true;
+    const withoutStrays = applySurgicalRemovals(tokens, removed);
+    const cleaned = stripLegacyMigratedSpecialistBlock(withoutStrays);
+    const parts = [cleaned.trimEnd(), block.trimEnd()].filter(Boolean);
+    return parts.length ? `${parts.join('\n\n')}\n` : '';
+  }
+
+  const primary = managedBlocks[0];
+  const beforeTokens = tokens.slice(0, primary.start);
+  const beforeRemoved = new Array(beforeTokens.length).fill(false);
+  for (const idx of strayLines) {
+    if (idx < primary.start) beforeRemoved[idx] = true;
+  }
+  const rawBefore = applySurgicalRemovals(beforeTokens, beforeRemoved);
+
+  const afterTokens = tokens.slice(primary.end);
+  const afterRemoved = new Array(afterTokens.length).fill(false);
+  for (const idx of strayLines) {
+    if (idx >= primary.end) afterRemoved[idx - primary.end] = true;
+  }
+  for (const extra of managedBlocks.slice(1)) {
+    for (let idx = extra.start; idx < extra.end; idx++) {
+      afterRemoved[idx - primary.end] = true;
+    }
+  }
+  const rawAfter = applySurgicalRemovals(afterTokens, afterRemoved);
+
+  const before = stripLegacyMigratedSpecialistBlock(rawBefore);
+  const after = stripLegacyMigratedSpecialistBlock(rawAfter);
+  const trimmedAfter = after.replace(/^(?:[^\S\r\n]*(?:\r\n|\n|\r))+/, '').trimEnd();
+  const parts = [before.trimEnd(), block.trimEnd(), trimmedAfter].filter(Boolean);
+  return parts.length ? `${parts.join('\n\n')}\n` : '';
+}
+
+/**
+ * Atomically sync the Specialist Directory block in an AGENTS.md file using a temp file in the
+ * same directory + rename, preserving file mode and retrying if content changes concurrently.
+ */
+export async function syncAgentsMdFile(filePath, rows, { maxRetries = 3, beforeRename } = {}) {
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    let existing = null;
+    let mode;
+    try {
+      const st = await fs.stat(filePath);
+      mode = st.mode & 0o777;
+      existing = await fs.readFile(filePath, 'utf8');
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+      existing = null;
+      mode = 0o640;
+    }
+    if (existing === null && !rows.length) return { changed: false };
+    const next = syncSpecialistDirectoryInAgentsMd(existing ?? '', rows);
+    if (existing !== null && existing === next) return { changed: false };
+    const dir = dirname(filePath);
+    await fs.mkdir(dir, { recursive: true, mode: 0o750 });
+    const tmp = join(
+      dir,
+      `.${basename(filePath)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`,
+    );
+    try {
+      await fs.writeFile(tmp, next, { mode });
+      await fs.chmod(tmp, mode);
+      if (typeof beforeRename === 'function') {
+        await beforeRename({ tmp, filePath, attempt });
+      }
+      let latest = null;
+      try {
+        latest = await fs.readFile(filePath, 'utf8');
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+      }
+      if (latest !== existing) {
+        await fs.unlink(tmp).catch(() => {});
+        continue;
+      }
+      await fs.rename(tmp, filePath);
+      return { changed: true, attempts: attempt + 1 };
+    } catch (err) {
+      await fs.unlink(tmp).catch(() => {});
+      throw err;
+    }
+  }
+  log.warn('specialists: AGENTS.md changed concurrently during sync; skipping write', {
+    path: filePath,
+  });
+  return { changed: false, skippedConcurrent: true };
 }
 
 /** Detailed per-seat playbook written to workspace/main/specialists/<id>.md (read on demand). */
@@ -1339,9 +1845,25 @@ export async function applySpecialistRegistry({
     for (const rel of ['SPECIALISTS.md', join('main', 'SPECIALISTS.md')]) {
       await writeIfChanged(rel, md);
     }
-    const toolsMd = renderToolsMd(projected);
     for (const rel of ['TOOLS.md', join('main', 'TOOLS.md')]) {
-      await writeIfChanged(rel, toolsMd);
+      const toolsPath = join(workspaceDir, rel);
+      let st = null;
+      try {
+        st = await fs.lstat(toolsPath);
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+      }
+      if (st?.isFile()) {
+        const existingTools = await fs.readFile(toolsPath, 'utf8');
+        if (isSidecarToolsMd(existingTools)) {
+          await fs.unlink(toolsPath).catch(() => {});
+        }
+      }
+    }
+    for (const rel of ['AGENTS.md', join('main', 'AGENTS.md')]) {
+      const agentsFilePath = join(workspaceDir, rel);
+      const res = await syncAgentsMdFile(agentsFilePath, projected);
+      if (res.changed) files.push(agentsFilePath);
     }
     for (const row of projected) {
       const detail = renderSpecialistDetailMd(row);

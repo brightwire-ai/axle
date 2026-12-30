@@ -421,11 +421,15 @@ gateway:
     # agents.defaults.heartbeat.model: heartbeats (main-session, every 30 m by default) run on this model, not the chat
     # model (Casey 2026-10-01: background work on `litellm/default`, the best-value open-source model). Empty = OpenClaw default.
     heartbeatModel: litellm/default
-    # OpenClaw injects each workspace bootstrap file (AGENTS.md, SOUL.md, IDENTITY.md, USER.md, TOOLS.md,
-    # HEARTBEAT.md, MEMORY.md) into the system prompt up to agents.defaults.bootstrapMaxChars characters
-    # (OpenClaw default 20000; the file is truncated beyond it, logged as "workspace bootstrap file X is N
-    # chars (limit 20000); truncating") and all of them together up to bootstrapTotalMaxChars (default
-    # 60000). Pack-authored identity files stay under the defaults; a migrated tenant whose legacy AGENTS.md
+    # OpenClaw 2026.10.35 injects each workspace bootstrap file in WORKSPACE_BOOTSTRAP_FILENAMES
+    # (AGENTS.md, SOUL.md, IDENTITY.md, USER.md, BOOTSTRAP.md, MEMORY.md) into the system prompt up to
+    # agents.defaults.bootstrapMaxChars characters (default 20000; truncated beyond it, logged as
+    # "workspace bootstrap file X is N chars (limit 20000); truncating") and all of them together up to
+    # bootstrapTotalMaxChars (default 60000). TOOLS.md and HEARTBEAT.md are retired from bootstrap
+    # (doctor --fix merges TOOLS.md into AGENTS.md). USER.md has a fixed 4000-char cap, and MEMORY.md
+    # is omitted in group/channel/cron/subagent sessions. The sidecar maintains the live Specialist
+    # Directory inside a marker-delimited section of main's AGENTS.md (refreshed per turn).
+    # Pack-authored identity files stay under the defaults; a migrated tenant whose legacy AGENTS.md
     # is longer raises the per-file limit here (lossless) rather than losing its tail. Empty = OpenClaw default.
     bootstrapMaxChars: null
     bootstrapTotalMaxChars: null

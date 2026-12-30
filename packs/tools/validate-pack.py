@@ -81,7 +81,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCHEMA = os.path.join(ROOT, "schemas", "pack.schema.json")
 PLACEHOLDER_RE = re.compile(r"\{([A-Z][A-Z0-9_]*)\}")
 # Bootstrap budgets (gateway templates PRD F6, cohort PRD F6): characters per persona, per file,
-# runtime TOOLS.md specialist-directory reserve on main (1500 chars matching sidecar TOOLS_MD_MAX),
+# runtime Specialist Directory reserve in main's AGENTS.md (1500 chars matching sidecar
+# SPECIALIST_DIRECTORY_MAX; formerly TOOLS.md, retired in OpenClaw 2026.10.35),
 # and the rendered length a placeholder is counted at (tenant names, hostnames and emails fit in 64).
 BOOTSTRAP_MAIN_MAX = 8000
 BOOTSTRAP_MAIN_TOOLS_RESERVE = 1500
@@ -723,7 +724,7 @@ def bootstrap_sizes(texts):
 
 
 def main_reserves_tools_md(manifest, persona):
-    """True when main runs runtime-specialists so sidecar renders a <=1500-char TOOLS.md directory."""
+    """True when main runs runtime-specialists so sidecar injects a <=1500-char Specialist Directory into AGENTS.md (formerly TOOLS.md)."""
     if persona.get("id") != "main":
         return False
     shared = manifest.get("sharedSkills") or []
@@ -757,7 +758,8 @@ def pack_bootstrap_errors(pack_dir, manifest):
 
     A source SOUL's human-reply marker is measured as the fragment compose-pack splices in.
     When main loads runtime-specialists, 1500 chars are reserved inside main's 8000-char budget
-    for sidecar-owned TOOLS.md (unless bootstrapBudget.toolsReserveExempt is set, in which case
+    for the sidecar-managed Specialist Directory section in AGENTS.md (formerly TOOLS.md, retired in
+    OpenClaw 2026.10.35; unless bootstrapBudget.toolsReserveExempt is set, in which case
     the pack still enforces the 8000-char ceiling and prints the reserve delta).
     """
     errs = []

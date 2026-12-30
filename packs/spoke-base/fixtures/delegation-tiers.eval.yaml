@@ -104,7 +104,8 @@ cases:
   expect:
     skillMarkers:
     - Never falsely refuse
-    - TOOLS.md
+    - '## Specialists'
+    - AGENTS.md
     - delegate_to_specialist
     - specialist` enum
     forbidden:
