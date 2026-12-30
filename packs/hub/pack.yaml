@@ -127,9 +127,10 @@ name: hub
 #   async ## REPORT comment); harness-review 1.1.0 reads gateways sequentially in-seat. Bakes spoke-base 0.4.118.
 # 0.3.106 (2026-12-29): hub runner examples dispatch with {"cardId": "<id>"}; SCOPE, BUDGET, VERIFY and
 #   BRIEF live on the card. wiki-upkeep 2.1.0 puts source excerpts on the card and checks the docs
-#   validate result on the pull request head; lesson-distiller 1.1.0 and plan-document 1.4.1 check
-#   task.draft === true, and plan-document 1.4.2 confirms draft: true before the POST and leaves
-#   draft readiness to a human. seat-activation 1.0.2 owns pack.yaml and defaults/agents.local.json5.
+#   validate result on the pull request head; lesson-distiller 1.1.1 and plan-document 1.4.3 check
+#   task.draft === true, read draft policy from fleet hub/values.yaml, and leave draft readiness
+#   to a human. seat-activation 1.0.4 owns pack.yaml and defaults/agents.local.json5, plus
+#   defaults/personas/main/AGENTS.md when that file has a spawnable line. wiki-upkeep 2.1.1.
 version: 0.3.106
 description: >-
   The Axle hub agent team, built from the gateway template (ADR-009): Carlos (chief of staff, the only
@@ -905,7 +906,7 @@ files:
   - path: defaults/personas/engineering/MEMORY.md
     sha256: be6c9629a0ca979009146b82df0c7ed8332049109a489a9f8f53a616ea0ea9ca
   - path: defaults/personas/engineering/SOUL.md
-    sha256: cefea7fb53aa1d7c255bd2764fb31942b93a747be3c57add582f4f013e6fd166
+    sha256: 00fbad2ebc1e791c6e8eed12c40d24580e922c44eb941fd9f4d2b703c6f32637
   - path: defaults/personas/main/AGENTS.md
     sha256: 596ea03e2b8394eb094323d9a7f37e85144baec09677607266de26dbca6c9632
   - path: defaults/personas/main/IDENTITY.md
@@ -1005,7 +1006,7 @@ files:
   - path: skills/k8s-fault-tree/SKILL.md
     sha256: f13dd6912042be96c825e7f807ce984ef34180b20c98df0038f53ff400391c55
   - path: skills/lesson-distiller/SKILL.md
-    sha256: 54e899a2b217cdad900ab3aaac6964941d057b92d4b76f31b8b76e33723b2db4
+    sha256: ff4824d0fce3ea1c4b07b5631883534eb7434c16f690209ed5ae5de342442c59
   - path: skills/mcp-tool-description-testing/SKILL.md
     sha256: 47ca2fcf4e82b4af92c6b6c624cb9a306bc7dda61ffaaa86bc947ce1acd368ac
   - path: skills/model-perf-audit/SKILL.md
@@ -1019,7 +1020,7 @@ files:
   - path: skills/pack-authoring/SKILL.md
     sha256: 60d627311e24bc96eef4cd612ef3ae0e412c477283969625e67a73356c4c40b2
   - path: skills/plan-document/SKILL.md
-    sha256: 28626e769629f300a291f7c33586f389f47119422cf840e27e3f64e5db20f7e7
+    sha256: 126e9907db54e3cc0edc0a7031f98f3aeebc01601529230f1b0292787cd8145e
   - path: skills/platform-issue/SKILL.md
     sha256: 2b481f80544ffb09838889e927b035ca8567b9bf00931e70a252815acb570423
   - path: skills/pr/CREDITS.md
@@ -1031,7 +1032,7 @@ files:
   - path: skills/pr/check.sh
     sha256: a6c6a38c0e088eb71748d10bb5451a40f3b21597973573d1dbc21feec19b4416
   - path: skills/seat-activation/SKILL.md
-    sha256: a79a7a742713989941ef6538dd53dea6432630c55dcf8a7710fd1f7fe291781a
+    sha256: 0f45d21de9016defc7b2038a26d9f12cab870d50e8fc8c5d88603c0f53c50129
   - path: skills/specialist-verification/SKILL.md
     sha256: 2ce2293fbe5535f2e18fc70f0de14c1f2d8b1181e0b1f5c15089e9e5609956c2
   - path: skills/specialist-verification/check.sh
@@ -1085,4 +1086,4 @@ files:
   - path: skills/wayfinder/check.sh
     sha256: 2871fb4acde18dbf5eadf10688f5f8c1928c662a0883fa0a6316a2a8ba153303
   - path: skills/wiki-upkeep/SKILL.md
-    sha256: 1ad43514f234573ee6c9544dd04cdf2ecf2c0e998eab805e1aa9c8d303c49055
+    sha256: 31a7110c20ebc6a1d486e09b78ffb5c397796a16a7abb86fff0122039e0207d0

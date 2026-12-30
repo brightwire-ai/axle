@@ -188,6 +188,13 @@ test('card templates extracted from the hub packs parse with no dispatch gaps', 
     );
     const body = runnerBodyFromCard(spec, { card: null, cardId: CARD_ID });
     assert.equal(body.task.kind, 'llm', item.file);
+    assert.match(spec.brief, /^\s*Source: /m, `${item.file} BRIEF must carry a Source line`);
+    assert.match(spec.brief, /^\s*Class: /m, `${item.file} BRIEF must carry a Class line`);
+    assert.match(
+      spec.brief,
+      /^\s*Playbook: (bug-fix|feature|refactor|babysit)\s*$/m,
+      `${item.file} BRIEF must carry a Playbook line`,
+    );
   }
 });
 
@@ -288,6 +295,15 @@ test('plan-document checks draft policy before dispatch', () => {
       `${pack} plan-document must leave draft readiness to a human`,
     );
     assert.match(text, /human marks it ready/);
+    assert.match(text, /timeout_seconds: 1200/);
+    assert.match(text, /reads several sources/);
+    const templates = extractCardTemplates(text);
+    const spec = parseCardBrief(materializeTemplate(templates[0]), { cardId: CARD_ID });
+    assert.equal(
+      spec.timeoutSeconds,
+      1200,
+      `${pack} plan-document timeout is the multi-source budget`,
+    );
   }
 });
 

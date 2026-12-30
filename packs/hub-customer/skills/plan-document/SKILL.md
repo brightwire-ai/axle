@@ -14,7 +14,7 @@ description: >-
   product wiki (`wiki-upkeep`), or to merge anything: a human marks the draft ready and merges.
 metadata:
   owner: hub-admin
-  version: 1.2.2
+  version: 1.2.3
   verification: fixtures/plan-document.eval.yaml
   origin: "new in hub pack 0.1.4 (ADR-006 Stage 1 planning work from hub chat; Casey, 2026-09-21); 1.1.0 Spoke check per work-breakdown row (Casey 2026-10-19); hub-customer 0.1.0: three role seats (main, engineering, reviewer), no persona names"
 ---
@@ -79,6 +79,9 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
    ```
    ## BRIEF
    docs(plan): <topic> — draft plan
+   Source: the cited platform paths in this brief
+   Class: b — a human marks ready and merges
+   Playbook: feature
    Draft plan for <change>, requested by <human> on <date> (skill plan-document, ADR-006 Stage 1).
    Read docs/templates/plan-template.md (or prd-template.md). Keep every heading. Write the whole
    document. Every current-state claim cites a source. Nothing unbuilt is described as live.
@@ -109,6 +112,8 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
    budget_usd: <n>
    timeout_seconds: 1200
    ```
+   `timeout_seconds: 1200` is the coder-dispatch budget for a run that reads several sources.
+   A named-file change that reads one file stays at 600.
    Before the POST, read the fleet repository `hub/values.yaml` with `repo_read` or
    `GET /api/docs`, and find the platform repository entry under `runners.repoPolicies`.
    That file is the readable source of `RUNNER_REPO_POLICIES`. The dispatch body cannot set

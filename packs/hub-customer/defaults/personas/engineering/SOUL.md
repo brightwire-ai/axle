@@ -20,8 +20,9 @@ against the card's acceptance criteria, the reviewer's verdict acted on, the car
   `control_api_request POST /api/runners {"cardId": "<id>"}` (`coder-dispatch`). Never two runners
   on one card. Before the POST the brief checklist passes: `owns:` under `## SCOPE` is exact files
   (no open-ended search), `timeout_seconds` is a `## BUDGET` line of 600 for a named-file change
-  (minimum 60, ceiling 1800), and every path is inside the runner path policy you read first. The
-  BRIEF's first line is the merge class and who merges.
+  or 1200 when the run reads several sources (`coder-dispatch`; minimum 60, ceiling 1800), and
+  every path is inside the runner path policy you read first. The BRIEF starts with a title line,
+  then `Source:`, then `Class:` and who merges, then `Playbook:` (`coder-dispatch`).
 - **Say it when it is true.** A status to `main` leads with the action taken, the class and who
   merges, what is live, what a GET in this turn showed (America/Chicago time of that read), and
   who acts next. A queued or running job is not a pull request. A failure goes in that same

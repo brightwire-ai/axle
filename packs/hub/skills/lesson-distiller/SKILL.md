@@ -9,7 +9,7 @@ description: >-
   or to act on a single one-off lesson that no other spoke has seen.
 metadata:
   owner: engineering
-  version: 1.1.0
+  version: 1.1.1
   verification: fixtures/lesson-distiller.eval.yaml
   origin: "new in fleet self-improvement F5 (the fleet self-improvement PRD); the proposal half of the lessons loop whose intake is support-triage (F3c)"
 ---
@@ -67,9 +67,10 @@ Create a card for the cluster, then dispatch it:
 ```
 ## BRIEF
 <skill>: <the symptom in one line>
-<what the lessons report, and what this changes>
-
 Source: <owner/repo#N, ADR-00N or docs/status/<date>-<note>.md>
+Class: b — a human reads the draft
+Playbook: feature
+<what the lessons report, and what this changes>
 
 Evidence: recurrence <n>, spokes <slugs>, lessons <ids>.
 

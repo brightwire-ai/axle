@@ -8,7 +8,7 @@ description: >-
   runtime, edit a gateway by hand, or apply a request that is not approved.
 metadata:
   owner: main
-  version: 1.0.4
+  version: 1.0.5
   verification: fixtures/seat-activation.eval.yaml
   origin: "new in hub 0.3.6 (gateway templates GT17, ADR-009 3: activation is a ticket, not a runtime act); hub-customer 0.1.0: three role seats (main, engineering, reviewer), no persona names"
 ---
@@ -38,6 +38,9 @@ Default card:
 ```
 ## BRIEF
 seat activation: compose the department pack
+Source: the approved seat-activation request
+Class: b — a human merges
+Playbook: feature
 compose, never copy: add the department to composes in pack.yaml.
 defaults/agents.local.json5: one entry per new seat.
 edit in place: keep every existing comment, history line and entry.
@@ -59,6 +62,9 @@ Spawnable card, only when `tenants/<slug>/defaults/personas/main/AGENTS.md` has 
 ```
 ## BRIEF
 seat activation: compose the department pack
+Source: the approved seat-activation request
+Class: b — a human merges
+Playbook: feature
 compose, never copy: add the department to composes in pack.yaml.
 defaults/agents.local.json5: one entry per new seat.
 edit in place: keep every existing comment, history line and entry.

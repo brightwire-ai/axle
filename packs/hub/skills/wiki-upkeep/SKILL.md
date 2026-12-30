@@ -13,7 +13,7 @@ description: >-
   Fleet Operations Guide or runbooks (hub-docs-authoring), or to change anything but wiki pages.
 metadata:
   owner: hub-admin
-  version: 2.1.0
+  version: 2.1.1
   verification: fixtures/wiki-upkeep.eval.yaml
   origin: "replaces daily-digest (hub pack 0.1.2): the wiki, not a chat post, is the daily output (Casey, 2026-09-21)"
 ---
@@ -119,6 +119,9 @@ with **your** token (`hub-agent:mateo-reliability` on the cron since hub pack 0.
    ```
    ## BRIEF
    wiki: <YYYY-MM-DD> — <n> pages from <m> merged changes
+   Source: the cited pull requests in this brief
+   Class: a — Control API merges after CI
+   Playbook: feature
    Product wiki upkeep for <since>..<until> (skill wiki-upkeep, Fleet Operations Guide section 13).
    Read the existing pages and wiki/README.md. Follow that style guide. Preserve every still-true
    fact and every existing Changed on line. Mark planned work as planned. Keep each capability
@@ -159,6 +162,9 @@ with **your** token (`hub-agent:mateo-reliability` on the cron since hub pack 0.
    ```
    ## BRIEF
    wiki: <YYYY-MM-DD> — <n> pages from <m> merged changes
+   Source: the cited pull requests in this brief
+   Class: a — Control API merges after CI
+   Playbook: feature
    Product wiki upkeep for <since>..<until> (skill wiki-upkeep, Fleet Operations Guide section 13).
    Read the existing pages and wiki/README.md. Follow that style guide. Preserve every still-true
    fact and every existing Changed on line. Mark planned work as planned. Keep each capability
