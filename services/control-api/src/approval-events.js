@@ -88,7 +88,7 @@ export function buildApprovalAuditData({
       subject: appObj.subject ?? null,
       email: appObj.email ?? null,
       client: appObj.client ?? null,
-      mfaVerified: Boolean(appObj.mfaVerified),
+      mfaVerified: appObj.mfaVerified === true ? true : appObj.mfaVerified === false ? false : null,
       authTime: isoOf(appObj.authTime) || null,
     },
     scope: {
@@ -126,7 +126,12 @@ function approverFromPrincipal(principal) {
       subject: principal.subject || principal.email || null,
       email: principal.email ? String(principal.email).toLowerCase() : null,
       client: principal.authorizedParty || principal.client || null,
-      mfaVerified: principal.mfa !== false && principal.mfaVerified !== false,
+      mfaVerified:
+        principal.mfa === true || principal.mfaVerified === true
+          ? true
+          : principal.mfa === false || principal.mfaVerified === false
+            ? false
+            : null,
       authTime: isoOf(principal.authTime || principal.auth_time) || null,
     };
   }
@@ -154,7 +159,7 @@ function mapDecisionRow(entry, nowIso) {
     approverSubject: entry.approverSubject || null,
     approverEmail: entry.approverEmail || null,
     approverClient: entry.approverClient || null,
-    mfaVerified: Boolean(entry.mfaVerified),
+    mfaVerified: entry.mfaVerified === true ? true : entry.mfaVerified === false ? false : null,
     idempotencyKey: entry.idempotencyKey ? String(entry.idempotencyKey) : null,
     note: String(entry.note || ''),
     auditId: entry.auditId || null,
@@ -176,6 +181,7 @@ export class MemoryApprovalDecisionsStore {
     this.rows = new Map();
     this.byIdempotencyKey = new Map();
     this.pending = new Map();
+    this.decidedTargets = new Set();
   }
 
   pendingKey(targetKind, targetId) {
@@ -219,7 +225,15 @@ export class MemoryApprovalDecisionsStore {
 
   async recordDecision(entry) {
     const key = entry.idempotencyKey ? String(entry.idempotencyKey) : null;
+    const decided = entry.state === 'approved' || entry.state === 'rejected';
+    const tkey = `${entry.targetKind}:${entry.targetId}`;
+    if (decided && this.decidedTargets.has(tkey)) {
+      const latest = await this.findLatestByTarget(entry.targetKind, entry.targetId);
+      return { ok: false, reason: 'already_decided', existing: latest };
+    }
+    if (decided) this.decidedTargets.add(tkey);
     if (key && this.byIdempotencyKey.has(key)) {
+      if (decided) this.decidedTargets.delete(tkey);
       const existing = this.rows.get(this.byIdempotencyKey.get(key));
       return {
         ok: false,
@@ -294,7 +308,7 @@ function mapPgDecisionRow(r) {
     approverSubject: r.approver_subject || null,
     approverEmail: r.approver_email || null,
     approverClient: r.approver_client || null,
-    mfaVerified: Boolean(r.mfa_verified),
+    mfaVerified: r.mfa_verified === true ? true : r.mfa_verified === false ? false : null,
     idempotencyKey: r.idempotency_key || null,
     note: String(r.note || ''),
     auditId: r.audit_id || null,
@@ -375,10 +389,6 @@ export class PgApprovalDecisionsStore {
     const id = entry.id || randomUUID();
     const key = entry.idempotencyKey ? String(entry.idempotencyKey) : null;
     const nowIso = isoOf(entry.now) || new Date().toISOString();
-    const latest = await this.findLatestByTarget(entry.targetKind, entry.targetId);
-    if (latest && (latest.state === 'approved' || latest.state === 'rejected')) {
-      return { ok: false, reason: 'already_decided', existing: latest };
-    }
     try {
       const { rows } = await this.pool.query(
         `INSERT INTO approval_decisions (
@@ -405,7 +415,7 @@ export class PgApprovalDecisionsStore {
           entry.approverSubject || null,
           entry.approverEmail || null,
           entry.approverClient || null,
-          Boolean(entry.mfaVerified),
+          entry.mfaVerified === true ? true : entry.mfaVerified === false ? false : null,
           key,
           String(entry.note || ''),
           entry.auditId || null,
@@ -423,8 +433,10 @@ export class PgApprovalDecisionsStore {
       return { ok: true, decision: mapPgDecisionRow(rows[0]) };
     } catch (err) {
       if (err?.code === '23505') {
-        const existing = key ? await this.findByIdempotencyKey(key) : latest;
-        return { ok: false, reason: 'duplicate_idempotency_key', existing };
+        const existing =
+          (await this.findLatestByTarget(entry.targetKind, entry.targetId)) ||
+          (key ? await this.findByIdempotencyKey(key) : null);
+        return { ok: false, reason: 'already_decided', existing };
       }
       throw err;
     }
@@ -620,6 +632,8 @@ export class ApprovalCoordinator {
     store = null,
     hubSlug = 'hub',
     wakeOutbox = null,
+    listReviewCards = null,
+    planka = null,
     now = Date.now,
   } = {}) {
     this.plans = plans;
@@ -632,6 +646,8 @@ export class ApprovalCoordinator {
     this.store = store || new MemoryApprovalDecisionsStore();
     this.hubSlug = String(hubSlug || 'hub');
     this.wakeOutbox = wakeOutbox;
+    this.listReviewCards = listReviewCards;
+    this.planka = planka;
     this.now = now;
     this._inFlightTargets = new Set();
   }
@@ -640,8 +656,11 @@ export class ApprovalCoordinator {
     return this.store.putPending({ ...entry, now: this.now() });
   }
 
-  async _auditEvent(event, actor, subject, data, slug = this.hubSlug) {
-    if (!this.audit?.append) return null;
+  async _auditEvent(event, actor, subject, data, slug = this.hubSlug, { required = false } = {}) {
+    if (!this.audit?.append) {
+      if (required) throw new HttpError(503, 'approval audit is not configured');
+      return null;
+    }
     try {
       const rec = await this.audit.append({
         slug: slug || this.hubSlug,
@@ -650,10 +669,101 @@ export class ApprovalCoordinator {
         subject: String(subject || ''),
         data,
       });
-      return rec?.id || rec?.auditId || null;
+      const id = rec?.id || rec?.auditId || null;
+      if (required && !id) throw new HttpError(503, 'approval audit write failed');
+      return id;
     } catch (err) {
+      if (err instanceof HttpError) throw err;
       log.warn('approval audit append failed', { event, subject, error: err.message });
+      if (required) throw new HttpError(503, 'approval audit write failed');
       return null;
+    }
+  }
+
+  _deriveSurface(explicit) {
+    const surface = String(explicit || 'pulse-assistant')
+      .trim()
+      .toLowerCase();
+    if (!APPROVAL_SURFACES.includes(surface) && !HTTP_APPROVAL_SURFACES.includes(surface)) {
+      return 'pulse-assistant';
+    }
+    return surface;
+  }
+
+  async _requireConfirmation({
+    principal,
+    confirmationId,
+    action,
+    payloadHash,
+    resource,
+    approvalId,
+    surface,
+    cls,
+    scope,
+    slug,
+  }) {
+    if (!this.confirmations?.create || !this.confirmations?.consume) {
+      throw new HttpError(503, 'confirmation store is not configured');
+    }
+    if (!confirmationId) {
+      const created = this.confirmations.create({
+        subject: principal.subject,
+        action,
+        payloadHash,
+        resource,
+      });
+      await this._auditEvent(
+        'approval.denied',
+        actorOf(principal),
+        approvalId,
+        buildApprovalAuditData({
+          riskTier: cls.tier,
+          surface,
+          timestamp: this.now(),
+          approver: approverFromPrincipal(principal),
+          scope,
+          outcome: 'refused',
+          reason: 'confirmation_required',
+        }),
+        slug,
+        { required: true },
+      );
+      throw new HttpError(403, 'confirmation required', {
+        confirmationId: created.id,
+        confirmationUrl: created.confirmationUrl,
+        code: 'confirmation_required',
+      });
+    }
+    try {
+      this.confirmations.consume({
+        id: confirmationId,
+        subject: principal.subject,
+        action,
+        payloadHash,
+        resource,
+      });
+    } catch (err) {
+      const expired = /expired/i.test(String(err?.message || ''));
+      await this._auditEvent(
+        expired ? 'approval.expired_refused' : 'approval.denied',
+        actorOf(principal),
+        approvalId,
+        buildApprovalAuditData({
+          riskTier: cls.tier,
+          surface,
+          timestamp: this.now(),
+          approver: approverFromPrincipal(principal),
+          scope,
+          outcome: 'refused',
+          reason: expired ? 'confirmation_expired' : 'confirmation_invalid',
+        }),
+        slug,
+        { required: true },
+      );
+      if (expired) {
+        throw new HttpError(410, 'approval confirmation expired', { code: 'approval_expired' });
+      }
+      throw new HttpError(err.status || 403, err.message);
     }
   }
 
@@ -747,7 +857,7 @@ export class ApprovalCoordinator {
       action: req.kind,
       riskTier: cls.riskTier,
       tierCode: cls.tier,
-      requiresConfirmationStep: cls.requiresConfirmationStep,
+      requiresConfirmationStep: true,
       scope: {
         tenant: req.slug,
         resource: `request:${req.id}`,
@@ -846,6 +956,25 @@ export class ApprovalCoordinator {
         if (filter === 'all' || formatted.status === filter) out.push(formatted);
       }
     }
+    if (typeof this.listReviewCards === 'function') {
+      try {
+        const cards = await this.listReviewCards();
+        for (const card of Array.isArray(cards) ? cards : []) {
+          const cardId = String(card?.cardId || card?.id || '').trim();
+          if (!cardId) continue;
+          await this.registerPending({
+            targetKind: 'card',
+            targetId: cardId,
+            actionId: String(card.actionId || 'card.approve'),
+            summary: String(card.summary || card.name || `Card ${cardId}`).slice(0, 240),
+            cardId,
+            slug: this.hubSlug,
+          });
+        }
+      } catch (err) {
+        log.warn('approval review-card registration failed', { error: err.message });
+      }
+    }
     if (typeof this.store.listPending === 'function') {
       const pendingCards = await this.store.listPending({ limit: cap });
       for (const pending of pendingCards) {
@@ -860,7 +989,31 @@ export class ApprovalCoordinator {
 
   async getApproval(principal, rawId) {
     const auth = this._assertHumanHubAdmin(principal, 'pulse-assistant', 'T1');
-    if (!auth.ok) throw new HttpError(auth.status, auth.reason, { code: auth.code });
+    if (!auth.ok) {
+      await this._auditEvent(
+        'approval.denied',
+        principal ? actorOf(principal) : 'anonymous',
+        String(rawId || 'approvals:get'),
+        buildApprovalAuditData({
+          riskTier: 'T1',
+          surface: 'pulse-assistant',
+          timestamp: this.now(),
+          approver: approverFromPrincipal(principal),
+          scope: {
+            deploymentId: this.hubSlug,
+            slug: this.hubSlug,
+            targetKind: 'request',
+            targetId: String(rawId || ''),
+            actionId: 'approvals:get',
+          },
+          outcome: 'refused',
+          reason: auth.code,
+        }),
+        this.hubSlug,
+        { required: true },
+      );
+      throw new HttpError(auth.status, auth.reason, { code: auth.code });
+    }
     const { targetKind, targetId } = parseCompositeApprovalId(rawId);
     const decision = await this.store.findLatestByTarget(targetKind, targetId);
     if (targetKind === 'plan') {
@@ -888,7 +1041,7 @@ export class ApprovalCoordinator {
     return this._formatRequest(req, decision);
   }
 
-  async decide(principal, rawId, decision, body = {}) {
+  async decide(principal, rawId, decision, body = {}, { surface: explicitSurface = '' } = {}) {
     if (decision !== 'approve' && decision !== 'reject') {
       throw new HttpError(400, 'decision must be approve or reject');
     }
@@ -896,13 +1049,8 @@ export class ApprovalCoordinator {
       throw new HttpError(400, 'request body must be a JSON object');
     }
     const b = body || {};
-    const surface =
-      b.surface !== undefined && b.surface !== null && String(b.surface).trim() !== ''
-        ? String(b.surface).trim().toLowerCase()
-        : 'pulse-assistant';
-    if (!APPROVAL_SURFACES.includes(surface) && !HTTP_APPROVAL_SURFACES.includes(surface)) {
-      throw new HttpError(400, `surface must be one of ${APPROVAL_SURFACES.join(', ')}`);
-    }
+    // Surface is derived from the code path. Client body.surface is ignored.
+    const surface = this._deriveSurface(explicitSurface || 'pulse-assistant');
 
     const { targetKind, targetId, approvalId } = parseCompositeApprovalId(rawId);
     const idempotencyKey =
@@ -1020,6 +1168,7 @@ export class ApprovalCoordinator {
           reason: 'approval_expired',
         }),
         loaded.slug,
+        { required: true },
       );
       throw new HttpError(410, 'approval expired', { code: 'approval_expired' });
     }
@@ -1042,6 +1191,7 @@ export class ApprovalCoordinator {
           reason: 'already_decided',
         }),
         loaded.slug,
+        { required: true },
       );
       throw new HttpError(409, 'approval already decided', {
         code: 'duplicate_approval',
@@ -1050,50 +1200,54 @@ export class ApprovalCoordinator {
     }
 
     if (payloadHash && loaded.payloadHash && payloadHash !== loaded.payloadHash) {
+      await this._auditEvent(
+        'approval.denied',
+        actorOf(principal),
+        approvalId,
+        buildApprovalAuditData({
+          decisionId,
+          riskTier: cls.tier,
+          surface,
+          timestamp: this.now(),
+          approver: approverFromPrincipal(principal),
+          scope,
+          outcome: 'refused',
+          reason: 'payload_hash_mismatch',
+        }),
+        loaded.slug,
+        { required: true },
+      );
       throw new HttpError(409, 'payloadHash does not match current revision', {
         code: 'payload_hash_mismatch',
       });
     }
 
-    if (cls.requiresConfirmationStep && decision === 'approve') {
-      if (!confirmationId) {
-        throw new HttpError(409, 'confirmationId is required for this approval', {
-          code: 'confirmation_required',
-        });
-      }
-      if (this.confirmations?.consume) {
-        try {
-          this.confirmations.consume({
-            id: confirmationId,
-            subject: principal.subject,
-            action: targetKind === 'plan' ? 'plan.approve' : 'request.approve',
-            payloadHash: loaded.payloadHash,
-            resource: loaded.resource,
-          });
-        } catch (err) {
-          const expired = /expired/i.test(String(err?.message || ''));
-          if (expired) {
-            await this._auditEvent(
-              'approval.expired_refused',
-              actorOf(principal),
-              approvalId,
-              buildApprovalAuditData({
-                decisionId,
-                riskTier: cls.tier,
-                surface,
-                timestamp: this.now(),
-                approver: approverFromPrincipal(principal),
-                scope,
-                outcome: 'refused',
-                reason: 'confirmation_expired',
-              }),
-              loaded.slug,
-            );
-            throw new HttpError(410, 'approval confirmation expired', { code: 'approval_expired' });
-          }
-          throw new HttpError(err.status || 403, err.message);
-        }
-      }
+    if (targetKind === 'request') {
+      await this._requireConfirmation({
+        principal,
+        confirmationId,
+        action: decision === 'approve' ? 'request.approve' : 'request.reject',
+        payloadHash: loaded.payloadHash,
+        resource: loaded.resource,
+        approvalId,
+        surface,
+        cls,
+        scope,
+        slug: loaded.slug,
+      });
+    } else if (cls.requiresConfirmationStep && decision === 'approve') {
+      await this._requireConfirmation({
+        principal,
+        confirmationId,
+        action: targetKind === 'plan' ? 'plan.approve' : 'card.approve',
+        payloadHash: loaded.payloadHash,
+        resource: loaded.resource,
+        approvalId,
+        surface,
+        cls,
+        scope,
+        slug: loaded.slug,
+      });
     }
 
     const lockKey = `${targetKind}:${targetId}`;
@@ -1113,46 +1267,31 @@ export class ApprovalCoordinator {
           reason: 'in_flight',
         }),
         loaded.slug,
+        { required: true },
       );
       throw new HttpError(409, 'approval already decided', { code: 'duplicate_approval' });
     }
     this._inFlightTargets.add(lockKey);
     try {
-      if (targetKind === 'plan' && this.plans) {
-        if (decision === 'approve' && typeof this.plans.approveByHumanSession === 'function') {
-          await this.plans.approveByHumanSession(principal, {
-            planId: targetId,
-            planHash: payloadHash || loaded.payloadHash,
+      if (this._expired(loaded.expiresAt)) {
+        await this._auditEvent(
+          'approval.expired_refused',
+          actorOf(principal),
+          approvalId,
+          buildApprovalAuditData({
+            decisionId,
+            riskTier: cls.tier,
             surface,
-            idempotencyKey,
-            note,
-            confirmationId,
-          });
-        } else if (decision === 'reject' && typeof this.plans.rejectByHumanSession === 'function') {
-          await this.plans.rejectByHumanSession(principal, {
-            planId: targetId,
-            planHash: payloadHash || loaded.payloadHash,
-            surface,
-            idempotencyKey,
-            note,
-          });
-        } else if (decision === 'approve' && typeof this.plans.handleApproval === 'function') {
-          // Plans disabled path is handled below for cards/requests. When plans exist
-          // but human-session helpers are absent, refuse rather than invent a second path.
-          throw new HttpError(503, 'plan human-session approval is not configured');
-        }
-      }
-      if (targetKind === 'request' && this.requests) {
-        if (decision === 'approve') {
-          await this.requests.approve(targetId, principal, {
-            note,
-            payloadHash: payloadHash || loaded.payloadHash,
-            surface,
-            channel: surface === 'pulse-assistant' ? 'pulse' : surface,
-          });
-        } else if (typeof this.requests.reject === 'function') {
-          await this.requests.reject(targetId, principal, { note });
-        }
+            timestamp: this.now(),
+            approver: approverFromPrincipal(principal),
+            scope,
+            outcome: 'refused',
+            reason: 'expired_before_resume',
+          }),
+          loaded.slug,
+          { required: true },
+        );
+        throw new HttpError(410, 'approval expired', { code: 'approval_expired' });
       }
 
       const recorded = await this.store.recordDecision({
@@ -1196,15 +1335,52 @@ export class ApprovalCoordinator {
             reason: recorded.reason,
           }),
           loaded.slug,
+          { required: true },
         );
         throw new HttpError(409, 'approval already decided', { code: 'duplicate_approval' });
       }
 
-      let resume = { triggered: false, eventId: null };
-      if (decision === 'approve') {
-        if (this._expired(loaded.expiresAt)) {
+      try {
+        if (targetKind === 'plan' && this.plans) {
+          if (decision === 'approve' && typeof this.plans.approveByHumanSession === 'function') {
+            await this.plans.approveByHumanSession(principal, {
+              planId: targetId,
+              planHash: payloadHash || loaded.payloadHash,
+              surface,
+              idempotencyKey,
+              note,
+              confirmationId: confirmationId || 'session',
+            });
+          } else if (
+            decision === 'reject' &&
+            typeof this.plans.rejectByHumanSession === 'function'
+          ) {
+            await this.plans.rejectByHumanSession(principal, {
+              planId: targetId,
+              planHash: payloadHash || loaded.payloadHash,
+              surface,
+              note,
+            });
+          } else if (decision === 'approve' && typeof this.plans.handleApproval === 'function') {
+            throw new HttpError(503, 'plan human-session approval is not configured');
+          }
+        }
+        if (targetKind === 'request' && this.requests) {
+          if (decision === 'approve') {
+            await this.requests.approve(targetId, principal, {
+              note,
+              payloadHash: payloadHash || loaded.payloadHash,
+              surface,
+              channel: surface === 'pulse-assistant' ? 'pulse' : surface,
+            });
+          } else if (typeof this.requests.reject === 'function') {
+            await this.requests.reject(targetId, principal, { note });
+          }
+        }
+      } catch (err) {
+        if (err?.status === 409) {
           await this._auditEvent(
-            'approval.resume_refused_expired',
+            'approval.duplicate_refused',
             actorOf(principal),
             approvalId,
             buildApprovalAuditData({
@@ -1215,12 +1391,17 @@ export class ApprovalCoordinator {
               approver: approverFromPrincipal(principal),
               scope,
               outcome: 'refused',
-              reason: 'expired_before_resume',
+              reason: 'already_decided',
             }),
             loaded.slug,
+            { required: true },
           );
-          throw new HttpError(410, 'approval expired', { code: 'approval_expired' });
         }
+        throw err;
+      }
+
+      let resume = { triggered: false, eventId: null };
+      if (decision === 'approve') {
         resume = await enqueueApprovalResumed(this.mentionQueue, {
           decisionId,
           targetKind,
@@ -1260,6 +1441,7 @@ export class ApprovalCoordinator {
           outcome: decision === 'approve' ? 'approved' : 'rejected',
         }),
         loaded.slug,
+        { required: true },
       );
       if (auditId) await this.store.updateResume(decisionId, { auditId, now: this.now() });
       if (typeof this.store.clearPending === 'function') {
@@ -1348,8 +1530,83 @@ export class ApprovalCoordinator {
     };
   }
 
-  async handlePlankaComment({ cardId, text, authorProviderUserId, messageId, tenantId = '' } = {}) {
-    const planCmd = typeof text === 'string' && /##\s+APPROVE PLAN/i.test(text);
+  async _readPlankaComment({ cardId, messageId }) {
+    const client = this.planka;
+    const call =
+      typeof client?.call === 'function'
+        ? (tool, args) => client.call(this.hubSlug, tool, args)
+        : typeof client?.gateway === 'function'
+          ? (tool, args) => client.gateway(tool, args)
+          : null;
+    if (!call) return { ok: false, reason: 'planka_unconfigured' };
+    if (!messageId) return { ok: false, reason: 'comment_unverified' };
+    const doc = await call('planka_list_comments', { cardId, limit: 50 });
+    const comments = Array.isArray(doc?.comments)
+      ? doc.comments
+      : Array.isArray(doc?.items)
+        ? doc.items
+        : [];
+    const hit = comments.find((row) => String(row?.id || '') === String(messageId));
+    if (!hit) return { ok: false, reason: 'comment_not_found' };
+    const userId = String(hit.userId || hit.user?.id || '').trim();
+    if (!userId) return { ok: false, reason: 'comment_author_missing' };
+    return { ok: true, userId, text: String(hit.text || hit.content || '') };
+  }
+
+  async _plankaAdminPrincipal(providerUserId, tenantId = '') {
+    if (!this.chatIdentities?.resolveHubAdminAuthor) {
+      return { ok: false, reason: 'identity_directory_unconfigured' };
+    }
+    const authz = await this.chatIdentities.resolveHubAdminAuthor({
+      provider: 'planka',
+      providerUserId,
+      tenantId,
+    });
+    if (!authz?.ok) return { ok: false, reason: authz?.reason || 'not_hub_admin' };
+    let email = '';
+    if (this.chatIdentities.directory?.isHubAdminSubject && authz.keycloakSubject) {
+      const live = await this.chatIdentities.directory.isHubAdminSubject(authz.keycloakSubject);
+      if (!live?.ok) return { ok: false, reason: live?.reason || 'not_hub_admin' };
+      email = String(live.user?.email || '')
+        .trim()
+        .toLowerCase();
+    }
+    if (!email) return { ok: false, reason: 'missing_verified_email' };
+    return {
+      ok: true,
+      principal: {
+        kind: 'human',
+        role: 'hub-admin',
+        binding: 'hub',
+        email,
+        subject: authz.keycloakSubject,
+        mfaVerified: null,
+      },
+    };
+  }
+
+  async handlePlankaComment({ cardId, text, messageId, tenantId = '' } = {}) {
+    const verified = await this._readPlankaComment({ cardId, messageId });
+    if (!verified.ok) {
+      await this._auditEvent(
+        'approval.denied',
+        'planka:unverified',
+        `card:${cardId}`,
+        buildApprovalAuditData({
+          surface: 'planka',
+          timestamp: this.now(),
+          scope: { targetKind: 'card', targetId: cardId, actionId: 'card.approve' },
+          outcome: 'refused',
+          reason: verified.reason,
+        }),
+        this.hubSlug,
+        { required: true },
+      );
+      return { handled: true, ok: false, reason: verified.reason };
+    }
+    const commentText = verified.text || text;
+    const authorProviderUserId = verified.userId;
+    const planCmd = typeof commentText === 'string' && /##\s+APPROVE PLAN/i.test(commentText);
     if (planCmd && this.plans?.handleApproval) {
       const approval = await this.plans.handleApproval({
         provider: 'planka',
@@ -1357,7 +1614,7 @@ export class ApprovalCoordinator {
         cardId,
         authorProviderUserId,
         tenantId,
-        text,
+        text: commentText,
         postedAt: new Date(this.now()).toISOString(),
       });
       if (approval?.handled) {
@@ -1375,16 +1632,26 @@ export class ApprovalCoordinator {
         return approval;
       }
     }
-    const cardCmd = parseCardDecisionCommand(text);
+    const cardCmd = parseCardDecisionCommand(commentText);
     if (!cardCmd) return { handled: false, reason: 'not_an_approval_command' };
-    if (!this.chatIdentities?.resolveHubAdminAuthor) {
-      return { handled: true, ok: false, reason: 'identity_directory_unconfigured' };
+    if (cardCmd.cardId && String(cardCmd.cardId) !== String(cardId)) {
+      await this._auditEvent(
+        'approval.denied',
+        `planka:${authorProviderUserId}`,
+        `card:${cardId}`,
+        buildApprovalAuditData({
+          surface: 'planka',
+          timestamp: this.now(),
+          scope: { targetKind: 'card', targetId: cardId, actionId: 'card.approve' },
+          outcome: 'refused',
+          reason: 'card_id_mismatch',
+        }),
+        this.hubSlug,
+        { required: true },
+      );
+      return { handled: true, ok: false, reason: 'card_id_mismatch' };
     }
-    const authz = await this.chatIdentities.resolveHubAdminAuthor({
-      provider: 'planka',
-      providerUserId: authorProviderUserId,
-      tenantId,
-    });
+    const authz = await this._plankaAdminPrincipal(authorProviderUserId, tenantId);
     if (!authz?.ok) {
       await this._auditEvent(
         'approval.denied',
@@ -1397,23 +1664,30 @@ export class ApprovalCoordinator {
           outcome: 'refused',
           reason: authz?.reason || 'not_hub_admin',
         }),
+        this.hubSlug,
+        { required: true },
       );
       return { handled: true, ok: false, reason: authz?.reason || 'not_hub_admin' };
     }
-    const principal = {
-      kind: 'human',
-      role: 'hub-admin',
-      binding: 'hub',
-      email: authz.email || `${authz.keycloakSubject}@example.com`,
-      subject: authz.keycloakSubject,
-      mfa: true,
-    };
-    const targetCard = cardCmd.cardId || cardId;
-    try {
-      const result = await this.decide(principal, `card:${targetCard}`, cardCmd.verb, {
-        surface: 'planka',
-        idempotencyKey: messageId || `${cardId}:${cardCmd.verb}`,
+    const pending = await this.store.getPending('card', cardId);
+    if (!pending) {
+      await this.registerPending({
+        targetKind: 'card',
+        targetId: cardId,
+        actionId: 'card.approve',
+        summary: `Card ${cardId}`,
+        cardId,
+        slug: this.hubSlug,
       });
+    }
+    try {
+      const result = await this.decide(
+        authz.principal,
+        `card:${cardId}`,
+        cardCmd.verb,
+        { idempotencyKey: messageId || `${cardId}:${cardCmd.verb}` },
+        { surface: 'planka' },
+      );
       return { handled: true, ok: true, ...result };
     } catch (err) {
       return { handled: true, ok: false, reason: err.message, status: err.status };
@@ -1448,20 +1722,67 @@ export class ApprovalCoordinator {
     const existing = await this.store.findLatestByTarget(targetKind, targetId);
     if (existing?.resumeEventId) return { triggered: false, reason: 'already_resumed' };
     const decisionId = existing?.id || randomUUID();
+    if (!existing) {
+      const recorded = await this.store.recordDecision({
+        id: decisionId,
+        targetKind,
+        targetId,
+        actionId: actionId || targetKind,
+        tierCode: 'T2',
+        riskTier: 'medium',
+        payloadHash: '',
+        state: 'approved',
+        surface: this._deriveSurface(surface),
+        approverSubject: approverSubject || null,
+        approverEmail: null,
+        mfaVerified: null,
+        idempotencyKey: `${surface}:${targetKind}:${targetId}:approve`,
+        cardId,
+        slug: this.hubSlug,
+        decidedAt: new Date(this.now()).toISOString(),
+        now: this.now(),
+      });
+      if (!recorded.ok) {
+        const latest =
+          recorded.existing || (await this.store.findLatestByTarget(targetKind, targetId));
+        if (latest?.resumeEventId) return { triggered: false, reason: 'already_resumed' };
+      }
+    }
     const resume = await enqueueApprovalResumed(this.mentionQueue, {
-      decisionId,
+      decisionId: existing?.id || decisionId,
       targetKind,
       targetId,
       planId: targetKind === 'plan' ? targetId : null,
       requestId: targetKind === 'request' ? targetId : null,
       cardId,
       actionId,
-      surface,
+      surface: this._deriveSurface(surface),
       approverSubject,
       now: this.now,
     });
+    const savedId = existing?.id || decisionId;
+    if (resume.eventId && typeof this.store.updateResume === 'function') {
+      await this.store.updateResume(savedId, {
+        resumeEventId: resume.eventId,
+        resumedAt: new Date(this.now()).toISOString(),
+        now: this.now(),
+      });
+    }
     await this._wake();
     return resume;
+  }
+
+  async resumeVerifiedPlan({ plan, surface, approverSubject = '', cardId = null } = {}) {
+    if (!plan?.id) return { triggered: false };
+    return this._resumeExisting({
+      targetKind: 'plan',
+      targetId: plan.id,
+      actionId: plan.actionId,
+      surface,
+      cardId: cardId || plan.cardId || null,
+      expiresAt: plan.expiresAt,
+      approverSubject,
+    });
   }
 
   async resumeApprovedRequest(request, { surface = 'pulse-assistant', principal = null } = {}) {

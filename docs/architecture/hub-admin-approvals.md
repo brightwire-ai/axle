@@ -9,7 +9,7 @@ The tier table lives in `services/control-api/src/approval-tiers.js`. Unknown or
 | Tier | Meaning | Instruction or Auto mode | Approval |
 |---|---|---|---|
 | `T0` | Read and propose | Allowed | Standard read or triage scope |
-| `T1` | Routine, reversible work, including `runner.dispatch.draft_pr` | Instruction dispatch may skip the review-list hop when `ASSISTANT_INSTRUCTION_DISPATCH_ENABLED` is true. Auto mode, when enabled elsewhere, unlocks only this tier | Verified hub-admin session when Auto mode is off |
+| `T1` | Routine, reversible work, including `runner.dispatch.draft_pr` | A non-human dispatch of a hub card sitting on the review list is refused. A verified hub-admin instruction may skip that hop when `ASSISTANT_INSTRUCTION_DISPATCH_ENABLED` is true. Auto mode, when enabled elsewhere, unlocks only this tier | Verified hub-admin session when Auto mode is off |
 | `T2` | Medium scoped writes | Never proceeds on an instruction or on Auto mode | One-click verified hub-admin approval |
 | `T3_VERIFIED` | High-risk, governance, security, or any unknown action | Never proceeds on an instruction or on Auto mode | Verified hub-admin session plus confirmation |
 | `T3_ATTENDED` | Out-of-band destructive or root operations | Never proceeds in-hub | Attended operator terminal only |
@@ -18,11 +18,15 @@ The tier table lives in `services/control-api/src/approval-tiers.js`. Unknown or
 
 ## Instruction dispatch
 
-When a verified human hub-admin session (`kind: human`, `role: hub-admin`, `binding: hub`, not an assistant account) instructs a `T1` draft-PR dispatch and `ASSISTANT_INSTRUCTION_DISPATCH_ENABLED=true`, `Runners.dispatchCard` may proceed without a prior review-list hop. The Control API records `approval.instructed` with approver, surface, scope (card, repo, paths), and tier. The flag defaults to `false`. Assistant principals, service tokens, unverified chat text, and any action above `T1` keep today's gates.
+The review-list hop is the board wait: a hub-agent, assistant, or other non-human principal cannot dispatch a non-topology hub card that is sitting on Human Review or Admin Review. Topology owns still require the review card.
+
+When a verified human hub-admin session (`kind: human`, `role: hub-admin`, `binding: hub`, not an assistant account) instructs a `T1` draft-PR dispatch and `ASSISTANT_INSTRUCTION_DISPATCH_ENABLED=true`, `POST /api/runners` and hub MCP `runners_create` pass `instruction` and `Runners.dispatchCard` may skip that hop. The Control API records `approval.instructed` with approver, surface, scope (card, repo, paths), and tier. The flag defaults to `false`. With the flag off, those callers do not pass `instruction`. Assistant principals, service tokens, unverified chat text, and any action above `T1` keep the hop.
 
 ## Verified approval
 
-Approvals are bound to a verified human hub-admin identity. Chat text alone never approves. The chat-turn `approve` signal may remain a hint; gated actions require the verified approval record.
+Approvals are bound to a verified human hub-admin identity. Chat text alone never approves. Mattermost `approve plan N` text is routed as a mention and does not approve. Teams plan commands remain the enrolled-admin plan path and enqueue a resume row after a verified approval. The chat-turn `approve` signal may remain a hint; gated actions require the verified approval record.
+
+HTTP decisions derive `surface` as `pulse-assistant`. Request approve and reject on `/api/hub/approvals*` require a one-use confirmation bound to the request payload hash, for every tier. The first call without a confirmation id returns `403` with a confirmation id; an unknown id is refused.
 
 Human hub-admin routes:
 
@@ -39,7 +43,7 @@ A duplicate approval returns `409`. An expired approval returns `410`. Both are 
 
 ## Auto-resume
 
-A verified approval of a plan, request, or gated card step enqueues exactly one textless `approval.resumed` work row keyed by approval id and wakes the outbox immediately. Planka `## APPROVE PLAN N` comments and enrolled hub-admin card decisions use the same verified path. Card and ticket approvals resume even when plans are disabled.
+A verified approval of a plan, request, or gated card step enqueues exactly one textless `approval.resumed` work row keyed by approval id and wakes the outbox immediately. Default mention wait and webhook delivery include `approval.resumed`. Listing pending approvals registers hub review-list cards. Planka approval comments are accepted only on the hub slug, and the comment author is re-read from Planka before deciding. Card and ticket approvals resume even when plans are disabled.
 
 ## High-risk authorization
 

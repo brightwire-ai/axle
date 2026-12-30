@@ -6495,7 +6495,7 @@ paths:
       summary: approve a pending item as a verified human hub admin
       responses:
         '200': { description: approval recorded and resume queued }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403': { description: confirmation required or caller refused }
         '409': { description: duplicate approval }
         '410': { description: approval expired }
   /api/hub/approvals/{id}/reject:
@@ -6505,7 +6505,7 @@ paths:
       summary: reject a pending item as a verified human hub admin
       responses:
         '200': { description: rejection recorded }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '403': { description: confirmation required or caller refused }
         '409': { description: duplicate approval }
         '410': { description: approval expired }
   /api/hub/plans/{id}/envelope:

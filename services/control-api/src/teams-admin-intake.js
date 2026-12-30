@@ -236,6 +236,7 @@ export class TeamsAdminIntake {
     rateLimiter = null,
     rateLimit = null,
     plans = null,
+    approvals = null,
     audit = null,
     hubSlug = 'hub',
     now = Date.now,
@@ -263,6 +264,7 @@ export class TeamsAdminIntake {
     this.rateLimiter = rateLimiter;
     this.rateLimit = rateLimit;
     this.plans = plans;
+    this.approvals = approvals;
     this.audit = audit;
     this.hubSlug = hubSlug;
     this.now = now;
@@ -469,6 +471,17 @@ export class TeamsAdminIntake {
         postedAt: body.timestamp || new Date(this.now()).toISOString(),
       });
       if (approval?.handled) {
+        if (approval.ok && this.approvals?.resumeVerifiedPlan) {
+          try {
+            await this.approvals.resumeVerifiedPlan({
+              plan: approval.plan,
+              surface: 'teams',
+              approverSubject: authorOid,
+            });
+          } catch (err) {
+            log.warn('teams plan approval resume failed', { error: err.message });
+          }
+        }
         return {
           status: 200,
           body: {

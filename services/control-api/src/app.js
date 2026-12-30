@@ -1475,6 +1475,7 @@ export function buildRouter(svc) {
       confirmations,
       chatIdentities,
       hubSlug,
+      planka: hubPlanka,
     });
   // Work-topology unit 1 inert seams. Each stays null and its route answers 503
   // until the owning unit's module is wired.
@@ -2045,10 +2046,14 @@ export function buildRouter(svc) {
     return approvalCoordinator.getApproval(principal, params.id);
   });
   r.add('POST', '/api/hub/approvals/:id/approve', async ({ principal, params, body }) => {
-    return approvalCoordinator.decide(principal, params.id, 'approve', body || {});
+    return approvalCoordinator.decide(principal, params.id, 'approve', body || {}, {
+      surface: 'pulse-assistant',
+    });
   });
   r.add('POST', '/api/hub/approvals/:id/reject', async ({ principal, params, body }) => {
-    return approvalCoordinator.decide(principal, params.id, 'reject', body || {});
+    return approvalCoordinator.decide(principal, params.id, 'reject', body || {}, {
+      surface: 'pulse-assistant',
+    });
   });
   // Hub admin policy (PRD hub-admin-kit F7): policies/hub-admin.yaml from the fleet repo, read-only. The handler
   // admits the hub token, a hub-realm hub-admin, and the chart-listed assistant callers; hub agents are refused.
@@ -3949,10 +3954,17 @@ export function buildRouter(svc) {
     await consumeHumanConfirmation(principal, params.id, 'request.approve', body);
     const approved = await requests.approve(params.id, principal, body);
     if (approvalCoordinator?.resumeApprovedRequest) {
-      await approvalCoordinator.resumeApprovedRequest(approved, {
-        surface: typeof body?.surface === 'string' ? body.surface : 'pulse-assistant',
-        principal,
-      });
+      try {
+        await approvalCoordinator.resumeApprovedRequest(approved, {
+          surface: 'pulse-assistant',
+          principal,
+        });
+      } catch (err) {
+        log.warn('approval resume after request approve failed', {
+          requestId: params.id,
+          error: err.message,
+        });
+      }
     }
     return approved;
   });
@@ -5556,7 +5568,15 @@ export function buildRouter(svc) {
     // Card reference only. An inline brief, including a pull repair, is 400 and creates nothing.
     return {
       status: 201,
-      body: await svcRunners.dispatchCard(body, principal, { route: 'operator' }),
+      body: await svcRunners.dispatchCard(body, principal, {
+        route: 'operator',
+        instruction:
+          principal.kind === 'human' &&
+          principal.role === 'hub-admin' &&
+          principal.binding === 'hub' &&
+          svcRunners.cfg?.instructionDispatchEnabled === true,
+        surface: 'pulse-assistant',
+      }),
     };
   });
   r.add('GET', '/api/runners', async ({ principal, query }) => {

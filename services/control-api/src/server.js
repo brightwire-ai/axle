@@ -41,6 +41,7 @@ import { createCloudPowerRunner } from './cloud/power-runner.js';
 import { SpokeCodingTurn } from './coding-route.js';
 import { GatewayCodingTurn } from './coding-turn.js';
 import { assistantWorkQueueConfig, ConfigError, loadConfig } from './config.js';
+import { ConfirmationStore } from './confirmations.js';
 import {
   Conversations,
   chatSpokeLoader,
@@ -1805,15 +1806,27 @@ async function main() {
     }, 5000).unref();
     return svc;
   })();
+  const confirmations = new ConfirmationStore();
   const approvals = new ApprovalCoordinator({
     plans,
     requests,
     mentionQueue,
     audit,
+    confirmations,
     chatIdentities,
     assistantAccounts: cfg.assistantQueue?.assistantAccounts || [],
     store: new PgApprovalDecisionsStore(pool),
     hubSlug,
+    planka: hubPlankaClient,
+    listReviewCards: async () => {
+      if (typeof hubPlanka?.humanReview !== 'function') return [];
+      const listed = await hubPlanka.humanReview({ limit: 50 });
+      return Array.isArray(listed?.cards) ? listed.cards : [];
+    },
+    wakeOutbox: async () => {
+      if (typeof plans?.drainOutbox === 'function') await plans.drainOutbox();
+      if (typeof mentionQueue?.sweepPending === 'function') await mentionQueue.sweepPending();
+    },
   });
   const spokeHandoffs = new SpokeHandoffs({
     pool,
@@ -1899,6 +1912,7 @@ async function main() {
     directives,
     telemetry,
     requests,
+    confirmations,
     tokens,
     observerTokensEnabled: cfg.observerTokens.enabled,
     partnerTelemetryEnabled: cfg.partnerTelemetry.enabled,
@@ -2285,6 +2299,7 @@ async function main() {
               chatIdentities,
               rateLimiter: assistantRateLimiter,
               plans,
+              approvals,
               audit,
               hubSlug,
             })
@@ -2297,6 +2312,8 @@ async function main() {
         fastpath,
         plans,
         approvals,
+        hubSlug,
+        planka: hubPlankaClient,
         replayWindowSeconds: cfg.plankaWebhook.replayWindowSeconds,
       }),
       ...githubHooks,

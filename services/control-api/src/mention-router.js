@@ -49,7 +49,6 @@ import {
   workFields,
 } from './mention-queue.js';
 import { nextResponderAction, parseAfterSeconds } from './mention-responders.js';
-import { parsePlanCommand } from './plans-contract.js';
 
 function configError(message) {
   const err = new Error(message);
@@ -993,6 +992,8 @@ export function createMentionHook({
   deploymentId = '',
   now = Date.now,
 }) {
+  // Callers still pass plans. Chat text never approves; verified routes own that decision.
+  void plans;
   const seen = new Map();
   const authorHits = new Map();
   const channelHits = new Map();
@@ -1425,23 +1426,9 @@ export function createMentionHook({
                 } else {
                   authors.push(now());
                   channels.push(now());
-                  if (plans?.handleApproval && parsePlanCommand(event.text)) {
-                    const approval = await plans.handleApproval({
-                      provider: 'mattermost',
-                      messageId: event.postId,
-                      threadRef: `mattermost:${event.rootId || event.postId}`,
-                      authorProviderUserId: event.userId,
-                      text: event.text,
-                      postedAt: event.createdAt || new Date(now()).toISOString(),
-                    });
-                    if (approval?.handled) {
-                      outcome = approval.ok ? 'plan_approved' : 'plan_refused';
-                    } else {
-                      outcome = 'routed';
-                    }
-                  } else {
-                    outcome = 'routed';
-                  }
+                  // Chat text alone never approves. Mattermost plan commands stay a hint
+                  // and the mention is routed; a verified Pulse or Planka decision is required.
+                  outcome = 'routed';
                 }
               }
             }

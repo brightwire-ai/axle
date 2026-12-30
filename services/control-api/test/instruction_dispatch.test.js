@@ -95,8 +95,18 @@ function setup({ flag = false, owns = 'docs/**', listName = 'In Progress' } = {}
   return { runners, audit };
 }
 
-test('verified admin T1 draft dispatch is allowed with the instruction flag on', async () => {
-  const { runners, audit } = setup({ flag: true });
+const AGENT = { kind: 'hub-agent', slug: 'hub', persona: 'engineering' };
+
+test('hub-agent cannot dispatch a non-topology card waiting on the review list', async () => {
+  const { runners } = setup({ flag: true, listName: 'Human Review' });
+  await assert.rejects(
+    () => runners.dispatchCard({ card: CARD }, AGENT, { slug: 'hub' }),
+    (err) => err.status === 403 && /review list/.test(err.message),
+  );
+});
+
+test('verified admin T1 instruction skips the review-list hop when the flag is on', async () => {
+  const { runners, audit } = setup({ flag: true, listName: 'Human Review' });
   const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
     slug: 'hub',
     instruction: true,
@@ -131,15 +141,19 @@ test('assistant principal cannot use instruction dispatch', async () => {
   );
 });
 
-test('protected path instruction dispatch is refused', async () => {
-  const { runners } = setup({ flag: true, owns: 'services/control-api/src/auth.js' });
+test('protected path instruction dispatch does not skip a gate', async () => {
+  const { runners, audit } = setup({
+    flag: true,
+    owns: 'services/control-api/src/auth.js',
+    listName: 'Human Review',
+  });
   await assert.rejects(
-    () =>
-      runners.dispatchCard({ card: CARD }, ADMIN, {
-        slug: 'hub',
-        instruction: true,
-      }),
-    (err) => err.status === 403,
+    () => runners.dispatchCard({ card: CARD }, AGENT, { slug: 'hub' }),
+    (err) => err.status === 403 && /review list/.test(err.message),
+  );
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
   );
 });
 
@@ -163,4 +177,17 @@ test('T2 merge and T2 rollout never proceed on instruction or Auto mode', async 
     const auto = evaluateEscalationPolicy({ classification: cls, autoModeEnabled: true });
     assert.equal(auto.allowAuto, false, actionId);
   }
+  const { runners, audit } = setup({
+    flag: true,
+    owns: 'services/control-api/src/auth.js',
+    listName: 'Human Review',
+  });
+  await assert.rejects(
+    () => runners.dispatchCard({ card: CARD }, AGENT, { slug: 'hub' }),
+    (err) => err.status === 403,
+  );
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
 });

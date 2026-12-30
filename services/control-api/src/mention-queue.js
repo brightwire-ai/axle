@@ -88,7 +88,7 @@ const BACKGROUND_WORK_KINDS = new Set([
   'plan.finished',
   'approval.resumed',
 ]);
-const OPT_IN_WEBHOOK_KINDS = new Set(['turn', 'issue.watch', 'plan.finished', 'approval.resumed']);
+const OPT_IN_WEBHOOK_KINDS = new Set(['turn', 'issue.watch', 'plan.finished']);
 
 /**
  * Background `axle.work.v1` rows sort after interactive mentions. Within a rank,

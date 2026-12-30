@@ -20,7 +20,6 @@ export function PendingApprovals({ initial }: { initial: ApprovalItem[] }) {
           body: JSON.stringify({
             decision,
             payloadHash: item.payloadHash,
-            surface: 'pulse-assistant',
           }),
         },
       );

@@ -186,7 +186,12 @@ export const WORK_KINDS = Object.freeze([
 const WORK_KIND_SET = new Set(WORK_KINDS);
 
 /** Default kinds returned by GET /api/hub/mentions/wait when the caller omits `kinds` (legacy poller contract). */
-export const DEFAULT_WAIT_KINDS = Object.freeze(['mention', 'routine', 'event']);
+export const DEFAULT_WAIT_KINDS = Object.freeze([
+  'mention',
+  'routine',
+  'event',
+  'approval.resumed',
+]);
 
 export const ISSUE_WATCH_WAKE_REASONS = Object.freeze([
   'external-comment',
@@ -445,6 +450,8 @@ export const APPROVAL_RESUMED_TARGET_KINDS = Object.freeze(['plan', 'request', '
 export const APPROVAL_RESUMED_SURFACES = Object.freeze([
   'pulse-support',
   'pulse-assistant',
+  'pulse-admin',
+  'pulse-queue',
   'planka',
   'mattermost',
   'teams',

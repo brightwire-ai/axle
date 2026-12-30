@@ -221,6 +221,7 @@ export const ACTION_TIER_CATALOG = Object.freeze({
   'knowledge-pack': entry('T2', { category: 'tenant-config' }),
   'agent-create': entry('T2', { category: 'tenant-config' }),
   'tool-grant': entry('T2', { category: 'tenant-config' }),
+  'card.approve': entry('T2', { category: 'review-board' }),
 
   // T3_VERIFIED — High-risk / governance / security / human-only (verified session + confirmation)
   'cloud-power-pause': entry('T3_VERIFIED', { category: 'cloud-power' }),
@@ -718,6 +719,7 @@ export function assertApproverAllowed({
       reason: 'verified human email claim is required for approval',
     };
   }
+  const mfaChecked = principal.mfa === true || principal.mfaVerified === true;
   if (mfaRequired && (principal.mfa === false || principal.mfaVerified === false)) {
     return {
       ok: false,
@@ -748,7 +750,7 @@ export function assertApproverAllowed({
     email,
     subject: String(principal.subject || email),
     client: String(principal.authorizedParty || principal.client || ''),
-    mfaVerified: principal.mfa !== false && principal.mfaVerified !== false,
+    mfaVerified: mfaChecked ? true : null,
     authTime: principal.authTime || principal.auth_time || null,
   };
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ApprovalCoordinator, MemoryApprovalDecisionsStore } from '../src/approval-events.js';
+import { ConfirmationStore, requestPayloadHash } from '../src/confirmations.js';
 import { MemoryMentionQueue } from '../src/mention-queue.js';
 import { FakeAudit } from './fakes.js';
 
@@ -32,9 +33,23 @@ function requestStore(row) {
   };
 }
 
+async function decideConfirmed(approvals, confirmations, principal, id, decision, body = {}) {
+  try {
+    return await approvals.decide(principal, id, decision, body);
+  } catch (err) {
+    if (err.status !== 403 || !err.details?.confirmationId) throw err;
+    confirmations.accept({ id: err.details.confirmationId, subject: principal.subject });
+    return approvals.decide(principal, id, decision, {
+      ...body,
+      confirmationId: err.details.confirmationId,
+    });
+  }
+}
+
 test('verified request approval queues exactly one approval.resumed row when plans are disabled', async () => {
   const queue = new MemoryMentionQueue();
   const audit = new FakeAudit();
+  const confirmations = new ConfirmationStore();
   const req = {
     id: 'req-1',
     slug: 'hub',
@@ -48,10 +63,10 @@ test('verified request approval queues exactly one approval.resumed row when pla
     requests: requestStore(req),
     mentionQueue: queue,
     audit,
+    confirmations,
     store: new MemoryApprovalDecisionsStore(),
   });
-  const first = await approvals.decide(ADMIN, 'req:req-1', 'approve', {
-    surface: 'pulse-assistant',
+  const first = await decideConfirmed(approvals, confirmations, ADMIN, 'req:req-1', 'approve', {
     payloadHash: '',
   });
   assert.equal(first.ok, true);
@@ -60,7 +75,7 @@ test('verified request approval queues exactly one approval.resumed row when pla
   assert.equal(rows.length, 1);
   assert.equal(rows[0].text, '');
   await assert.rejects(
-    () => approvals.decide(ADMIN, 'req:req-1', 'approve', { surface: 'pulse-assistant' }),
+    () => decideConfirmed(approvals, confirmations, ADMIN, 'req:req-1', 'approve'),
     (err) => err.status === 409,
   );
   assert.equal([...queue.rows.values()].filter((r) => r.kind === 'approval.resumed').length, 1);
@@ -85,7 +100,7 @@ test('expired approval returns 410, is audited, and does not resume', async () =
     now: () => Date.parse('2026-12-30T00:00:00.000Z'),
   });
   await assert.rejects(
-    () => approvals.decide(ADMIN, 'card:15', 'approve', { surface: 'planka' }),
+    () => approvals.decide(ADMIN, 'card:15', 'approve', {}, { surface: 'planka' }),
     (err) => err.status === 410,
   );
   assert.equal([...queue.rows.values()].filter((r) => r.kind === 'approval.resumed').length, 0);
@@ -107,9 +122,7 @@ test('card approval resumes when plans are disabled', async () => {
     audit: new FakeAudit(),
     store,
   });
-  const result = await approvals.decide(ADMIN, 'card:22', 'approve', {
-    surface: 'pulse-assistant',
-  });
+  const result = await approvals.decide(ADMIN, 'card:22', 'approve');
   assert.equal(result.resume.triggered, true);
   assert.equal([...queue.rows.values()].filter((r) => r.kind === 'approval.resumed').length, 1);
 });
@@ -126,8 +139,39 @@ test('chat-unverified assistant principal cannot approve', async () => {
         { kind: 'assistant', role: 'hub-admin', binding: 'hub', email: 'bot@example.com' },
         'card:1',
         'approve',
-        { surface: 'pulse-assistant' },
       ),
     (err) => err.status === 403,
   );
+});
+
+test('request confirmation is bound to the payload hash and an unknown id is refused', async () => {
+  const confirmations = new ConfirmationStore();
+  const req = {
+    id: 'req-t3',
+    slug: 'hub',
+    kind: 'image-pin',
+    status: 'needs-human',
+    payload: { image: 'example' },
+    updatedAt: new Date().toISOString(),
+  };
+  const approvals = new ApprovalCoordinator({
+    requests: requestStore(req),
+    mentionQueue: new MemoryMentionQueue(),
+    audit: new FakeAudit(),
+    confirmations,
+    store: new MemoryApprovalDecisionsStore(),
+  });
+  await assert.rejects(
+    () => approvals.decide(ADMIN, 'req:req-t3', 'approve', { confirmationId: 'anything' }),
+    (err) => err.status === 403,
+  );
+  const first = await approvals.decide(ADMIN, 'req:req-t3', 'approve', {}).catch((err) => err);
+  assert.equal(first.status, 403);
+  assert.ok(first.details?.confirmationId);
+  confirmations.accept({ id: first.details.confirmationId, subject: ADMIN.subject });
+  const ok = await approvals.decide(ADMIN, 'req:req-t3', 'approve', {
+    confirmationId: first.details.confirmationId,
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(requestPayloadHash(req).length, 64);
 });

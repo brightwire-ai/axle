@@ -2917,15 +2917,16 @@ export class Runners {
     instruction,
     surface,
     pullRequest,
+    draft,
   }) {
-    if (!instruction) return;
+    if (!instruction) return { skippedHop: false };
     const flagOn = this.cfg.instructionDispatchEnabled === true;
     const owns = Array.isArray(spec?.owns) ? spec.owns : [];
     const topology = ownsTouchingHubTopology(owns).length > 0;
     const protectedHit = owns.some((p) => matchesFloorProtectedPath(p));
     const cls = classifyDraftPrDispatch({
-      pullRequest,
-      draft: true,
+      pullRequest: pullRequest === true,
+      draft: draft === true,
       owns,
       files: owns,
       merge: spec?.merge === true,
@@ -2957,23 +2958,58 @@ export class Runners {
       });
       throw new HttpError(403, 'instruction dispatch is disabled');
     }
-    if (topology || protectedHit || cls.tier !== 'T1') {
+    if (topology) {
       await this.audit?.append?.({
         ...auditBase,
         event: 'approval.denied',
-        data: {
-          ...auditBase.data,
-          reason: topology ? 'topology' : protectedHit ? 'protected_path' : 'tier',
-        },
+        data: { ...auditBase.data, reason: 'topology' },
       });
-      throw new HttpError(
-        403,
-        topology
-          ? 'topology change still requires the review card'
-          : 'instruction dispatch is limited to T1 draft pull requests',
-      );
+      throw new HttpError(403, 'topology change still requires the review card');
+    }
+    // Non-T1 and protected-path runs keep today's gates. Instruction does not skip them.
+    if (protectedHit || cls.tier !== 'T1') {
+      return { skippedHop: false };
     }
     await this.audit?.append?.({ ...auditBase, event: 'approval.instructed' });
+    return { skippedHop: true };
+  }
+
+  /**
+   * Board review-list hop: a non-human dispatch of a hub card sitting on the
+   * review list is refused. A verified human instruction of a T1 draft PR may
+   * skip that hop when ASSISTANT_INSTRUCTION_DISPATCH_ENABLED is true.
+   * Topology owns still require the review card (C72).
+   */
+  async assertReviewListHop({ spec, ref, principal, slug, skipHop = false }) {
+    const hubSlug = this.cfg.hubSlug || 'hub';
+    if (slug !== hubSlug) return;
+    const owns = Array.isArray(spec?.owns) ? spec.owns : [];
+    if (ownsTouchingHubTopology(owns).length) return;
+    const cardList = await this.readCardListName(slug, ref.cardId);
+    if (!reviewListKind(cardList)) return;
+    if (skipHop) return;
+    if (isVerifiedHumanHubAdmin(principal, this.cfg.assistantAccounts || [])) return;
+    throw new HttpError(
+      403,
+      `card ${ref.cardId} is waiting on the review list; a verified hub-admin instruction is required`,
+    );
+  }
+
+  async readCardListName(slug, cardId) {
+    const client = this.cardClient();
+    if (typeof client?.call !== 'function' || !cardId) return null;
+    try {
+      const cardDoc = await client.call(slug, 'planka_get_card', { cardId });
+      let cardList = cardListName(cardDoc);
+      const boardId = cardDoc?.item?.boardId;
+      if (!cardList && boardId != null && boardId !== '') {
+        const listsDoc = await client.call(slug, 'planka_list_lists', { boardId: String(boardId) });
+        cardList = cardListName(cardDoc, listsDoc);
+      }
+      return cardList;
+    } catch {
+      return null;
+    }
   }
 
   /** Planka client the C72 check uses: an explicit cards client, else the reporter. */
@@ -3046,7 +3082,7 @@ export class Runners {
       throw err;
     }
     await this.assertRecoveryOpen(slug, ref.cardId, spec.hash);
-    await this.applyInstructionDispatch({
+    const instructed = await this.applyInstructionDispatch({
       spec,
       ref,
       principal,
@@ -3054,6 +3090,14 @@ export class Runners {
       instruction: instruction === true,
       surface: surface || (route === 'hub' ? 'pulse-assistant' : 'mattermost'),
       pullRequest: pullRequest !== false,
+      draft: pullRequest !== false,
+    });
+    await this.assertReviewListHop({
+      spec,
+      ref,
+      principal,
+      slug,
+      skipHop: instructed?.skippedHop === true,
     });
     let runSpec = spec;
     if (previous) {

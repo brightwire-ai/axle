@@ -1635,7 +1635,7 @@ CREATE TABLE IF NOT EXISTS approval_decisions (
   approver_subject  text,
   approver_email    text,
   approver_client   text,
-  mfa_verified      boolean NOT NULL DEFAULT false,
+  mfa_verified      boolean,
   idempotency_key   text UNIQUE,
   note              text NOT NULL DEFAULT '',
   audit_id          text,
@@ -1654,6 +1654,17 @@ CREATE INDEX IF NOT EXISTS approval_decisions_target_idx
   ON approval_decisions (target_kind, target_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS approval_decisions_state_idx
   ON approval_decisions (state, created_at DESC);
+-- Keep columns distinct from earlier draft tables that created approval_decisions
+-- without card_id, thread_ref, summary, or slug.
+ALTER TABLE approval_decisions ADD COLUMN IF NOT EXISTS card_id text;
+ALTER TABLE approval_decisions ADD COLUMN IF NOT EXISTS thread_ref text;
+ALTER TABLE approval_decisions ADD COLUMN IF NOT EXISTS summary text NOT NULL DEFAULT '';
+ALTER TABLE approval_decisions ADD COLUMN IF NOT EXISTS slug text NOT NULL DEFAULT 'hub';
+ALTER TABLE approval_decisions ALTER COLUMN mfa_verified DROP NOT NULL;
+ALTER TABLE approval_decisions ALTER COLUMN mfa_verified DROP DEFAULT;
+CREATE UNIQUE INDEX IF NOT EXISTS approval_decisions_decided_uidx
+  ON approval_decisions (target_kind, target_id)
+  WHERE state IN ('approved', 'rejected');
 
 CREATE TABLE IF NOT EXISTS approval_pending (
   target_kind   text NOT NULL CHECK (target_kind IN ('plan', 'request', 'card')),

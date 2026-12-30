@@ -92,6 +92,8 @@ export function createPlankaHook({
   fastpath = null,
   plans = null,
   approvals = null,
+  hubSlug = 'hub',
+  planka = null,
   now = Date.now,
   replayWindowSeconds = 600,
 }) {
@@ -142,13 +144,14 @@ export function createPlankaHook({
       !stale &&
       target?.kind === 'comment' &&
       commentText &&
-      approvals?.handlePlankaComment
+      approvals?.handlePlankaComment &&
+      slug === hubSlug
     ) {
       try {
+        if (planka && !approvals.planka) approvals.planka = planka;
         await approvals.handlePlankaComment({
           cardId: target.cardId,
           text: commentText,
-          authorProviderUserId: body?.user?.id || body?.data?.item?.userId || '',
           messageId: body?.data?.item?.id || '',
         });
       } catch (err) {
@@ -159,7 +162,8 @@ export function createPlankaHook({
       !stale &&
       target?.kind === 'comment' &&
       commentText &&
-      plans?.handleApproval
+      plans?.handleApproval &&
+      slug === hubSlug
     ) {
       try {
         await plans.handleApproval({
