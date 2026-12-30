@@ -270,16 +270,38 @@ Image, command, securityContext, serviceAccount and resources are never influenc
 
 **Flow.**
 
-1. `POST /api/runners` (hub or `hub-agent` with `runners:create`), `POST /api/hub/runners` (human hub-admin via
-   Axle MCP), and `POST /api/tenants/<slug>/runners` (tenant token or hub) accept a card-only body (`{card}` or
-   `{cardId}`; any extra key is 400). The sole cardless body is spoke `site_preview_push` on
-   `POST /api/tenants/<slug>/runners` (`pullRequest: false`, `branch: "site-preview/<slug>"`, `task.kind: "edit"`
-   with ops strictly under `site/`). A `runner: subagent` card (`SCOPE` `agent: <seat>`) queues a `run-subagent`
+1. `POST /api/runners` (hub or `hub-agent` with `runners:create`) and `POST /api/tenants/<slug>/runners`
+   (tenant token or hub) accept a card-only body enforced by `assertCardOnlyDispatch`:
+   `{"cardId": "123456"}` (1–32 ASCII decimal digits as a JSON string; JSON numbers are 400 so snowflake ids
+   are not rounded) and/or `{"card": "https://boards.example.com/cards/123456"}` (canonical/loose HTTPS Planka
+   card URL or bare 1–32 decimal-digit string; both must match when both are provided; any extra key is 400).
+   `POST /api/hub/runners` (human hub-admin via Axle MCP) receives the Axle MCP tool-call envelope (fields `name` and `arguments` for `runners_create`, `runners_get`, and `runners_list`): `runners_create` requires a strict HTTPS `card` URL (`https://<host>/cards/<id>`, max 300 chars; no bare `cardId` and no inline brief fields) and optionally takes `pullRequest: false` with `branch: "site-preview/<slug>"` for a card-backed direct preview push.
+   The sole cardless dispatch body is spoke `site_preview_push` on `POST /api/tenants/<slug>/runners`
+   (`pullRequest: false`, `branch: "site-preview/<slug>"`, `base: "main"` if set, `repo` omitted or the
+   tenant's primary content repo, `title` 3–120 chars, `reason` 3–500 chars, optional `body` <= 8 KiB,
+   `review: false` if set, no `card`/`cardId`/`pull`/`task.draft: true`, optional `owns` 1–20 normalized globs
+   under `site/`, and `task.kind: "edit"` with 1–20 ops strictly under `site/`, pre-checked against site-builder
+   copy/import rules by `site-push-check.js`; opens no PR and requests no review).
+   A `runner: subagent` card (`SCOPE` `agent: <seat>`) queues a `run-subagent`
    directive on the hub tenant with audit actor `hub-agent:<persona>` and creates no Kubernetes Job (so it works
    even when coding runner Jobs are disabled). Hub-agent tokens are always refused (`403`) on
    `POST /api/tenants/<slug>/runners` and directed to `POST /api/runners`. From a `runner: coding` card (`BRIEF`,
    `SCOPE`, optional `VERIFY`, `BUDGET`), the Control API records an `llm` task run (`branch` defaults to
-   `card/<cardId>-<slug>`, `review: true` always on).
+   `card/<cardId>-<slug>`, or `SCOPE` existing `branch:`/`pr:` head, or `site-preview/<slug>` for tenant card
+   preview delivery when `SCOPE.repo` is the primary content repo, `publish.yml` has `publish-preview:`, and
+   the card is an ordinary `site/` edit without `pr:` / `promote: true` / `pullRequest: true`; `review: true`
+   on pull-request runs and `review: false` on preview pushes).
+   Card section limits enforced before Job creation: `## BRIEF` >= 20 chars, <= **7,500 UTF-8 bytes**
+   (`RUNNER_BRIEF_MAX_BYTES`, refused with 400, never truncated — reserving room for `\n\nCard: <url>` up to
+   182 bytes inside the 8 KiB `MAX_BODY` runner PR body; first non-empty line is title 3–120 chars); `## SCOPE`
+   `repo` (`owner/repo`), `agent` (`^[a-z0-9][a-z0-9-]{0,40}$`), `base`/`branch` (1–100 chars), `owns` (1–20
+   normalized globs <= 200 chars, no `<`/`>`), `ticket` (<= 120 chars); `## VERIFY` <= 20 lines (<= 500 chars
+   each; commands restricted to optional `cd <dir> &&` plus `npm ci`, `npm test`, `python[3] <script.py>`,
+   `python[3] -m unittest [target]`, or `[python[3] -m] pytest [target]`; prose lines not run); `## BUDGET`
+   `budget_usd` (> 0 <= `RUNNER_MAX_BUDGET_USD` default 500; >= 8 for `model_tier: max`), `timeout_seconds`
+   (60..`RUNNER_TIMEOUT_SECONDS`, default `min(3600, ceiling)` for coding cards), `tier` (`budget`|`premium`),
+   `model_tier` (`plan`|`review`|`coding`|`max`), `runner` (`coding`|`subagent`), `resume` (boolean, default
+   `true`).
    `repo` must be in `RUNNER_ALLOWED_REPOS` (403 otherwise) and, when `RUNNER_REPO_POLICIES` names it, card `OWNS`
    (and every edit op on a preview push) must match its policy (`{"owner/docs-repo": {"paths": ["wiki/**"], "ops": ["write"]}}`: the product-wiki repo
    accepts `write` under `wiki/**` only; 403 otherwise). A policy may carry `principals` (the principal kinds it
@@ -291,7 +313,7 @@ Image, command, securityContext, serviceAccount and resources are never influenc
    `site_preview_push`, `task.ops` (1..20) are deterministic
    edits: `{op: "append-line", path, line}`, `{op: "write", path, content, allowShrink?}`,
    `{op: "replace", path, find, replace, all?}`, `{op: "delete", path}`; paths relative and normalised (no `..`), total
-   content <= 64 KiB. Binary media (plan WR15): `{op: "fetch", path: "site/media/<file>", url, sha256?}`, opt-in per
+   content <= 64 KiB (`MAX_TASK_CONTENT`; distinct from the 7,500-byte card `BRIEF` cap). Binary media (plan WR15): `{op: "fetch", path: "site/media/<file>", url, sha256?}`, opt-in per
    policy or tenant entry (`ops` must list `fetch`); the Control API downloads the https URL at brief time (public
    addresses on 443 only, image/*, application/pdf or font/*, magic bytes checked, 10 MiB per file, 30 MiB per brief,
    optional sha256), uploads it as a GitHub blob and stores `{blob, size, contentType, sha256, host}` (never the URL
@@ -556,9 +578,11 @@ new head's checks pass. Class `b` and `core` are not updated on that path. A hub
 and the hub token all use that rule for green and class `a`. Class `b` and `core` (Casey-reserved
 core paths included) are refused for hub agents. A hub-admin human may merge those. A hub token may
 merge them only when `REPOS_MERGE_HUMAN_LOGINS` names a login that has already approved, and that login
-is not the author. A hub agent repairs an open green or class `a` pull request with `pull` on
-`POST /api/runners` (`src/prrepair.js`); the audit event is `runner.repair`. Red paths, an `llm` repair,
-and any non-hub-agent caller are 403 before a Job exists.
+is not the author. On `POST /api/runners`, every dispatch is card-only (inline briefs, including inline
+`pull` repairs, are refused with 400 before a Job exists). To repair or update an open green or class `a`
+pull request, a hub agent sets `pr:` (or `branch:`) under the card's `## SCOPE` and dispatches the card on
+`POST /api/runners` (`{"cardId": "123456"}`); the runner checks out that existing head and pushes normally
+without marking the pull request draft.
 An empty list fails closed. This route does not read `REVIEW_AUTO_MERGE` and does not widen it. GitHub
 401 or 403 from the App is 502: the installation is missing a permission. A persona cites what it read as
 `owner/repo:path` (or `owner/repo@ref:path`); `extractSources` (`src/sources.js`) recognises the form.
@@ -714,7 +738,7 @@ stream with counts only.
 | `REPOS_MERGE_HUMAN_LOGINS`, `REPOS_MERGE_REVIEWER_LOGINS` | comma-separated GitHub logins. Human logins let a hub token merge class `b` and `core` after that login has approved. Reviewer logins count as the hub reviewer for green and class `a`, in addition to the reviewer App's `<slug>[bot]` login. Empty fails closed. Hub agents never merge class `b` or `core`. Neither list widens auto-merge. Pull repair is a Control API gate, not a values switch |
 | `DIAG_ENABLED`, `DIAG_PLATFORM_NAMESPACES`, `DIAG_ARGOCD_NAMESPACE`, `DIAG_LOG_MAX_BYTES`, `DIAG_LOG_MAX_TAIL_LINES` | diagnostics lane (`GET /api/diagnostics/*`): enable flag (`false` = 503; also 503 without K8s client), allowed non-tenant namespaces (`platform,argocd,runners`), Argo CD namespace (`argocd`), and pod log caps (`65536` bytes, 4 KiB..1 MiB; `1000` tail lines, 10..5000) |
 | `FOUNDRY_RESOURCE_GROUP`, `FOUNDRY_ACCOUNT`, `FOUNDRY_LOCATION`, `FOUNDRY_PROJECT` | Azure AI Foundry read-only catalog/quota routes (`GET /api/foundry/*`): resource group, account, location (required with `AXLE_CLOUD_PROVIDER=azure` and `AZURE_SUBSCRIPTION_ID`; unset = 503), and optional project name |
-| `RUNNER_TENANT_REPOS` | JSON `{"<slug>": "owner/repo"}` or a list of `{repo, paths, ops, fetchSources?, sourcePaths?}`. The first entry is the content repository a tenant token may brief (`POST /api/tenants/<slug>/runners`) and read (`GET /api/tenants/<slug>/source`). `sourcePaths` is optional, first entry only; absent means `site/**` and `.github/CODEOWNERS`. Unset or absent slug -> 403 |
+| `RUNNER_TENANT_REPOS` | JSON map from `<slug>` to `"owner/repo"` or a list of policy entries (`repo`, `paths`, `ops`, optional `fetchSources`, `sourcePaths`, `readyWhenGreen`, `autoMerge`). The first entry is the content repository a tenant token may target via `POST /api/tenants/<slug>/runners` and read via `GET /api/tenants/<slug>/source`. `sourcePaths` is optional, first entry only; absent means `site/**` and `.github/CODEOWNERS`. Unset or absent slug -> 403 |
 | `RUNNER_TENANT_PATHS`, `RUNNER_TENANT_OPS` | globs and ops a tenant brief may carry (default `wiki/**`, `write`); enforced before a Job exists |
 | `REVIEW_ROUTINE_PATHS`, `REVIEW_AUTO_MERGE`, `REVIEW_CORE_REQUIRES_HUMAN`, `REVIEW_REQUIRE_VERIFIED`, `REVIEW_ALL_PR_SOURCES`, `REVIEWS_SELF_DISMISS_SUPERSEDED`, `REVIEW_TENANT_ROUTINE_PATHS`, `REVIEW_TENANT_AUTO_MERGE` | PR review and auto-merge policy: routine globs (`docs/**,spokes/*/values.yaml,spokes/*/modules.yaml,versions.yaml`), hub auto-merge JSON (empty = never), core-requires-human / independent-verification / all-PR-sources gates (all default `false`), self-dismiss of this reviewer's superseded `CHANGES_REQUESTED` reviews (default on; omitted or `true` enables it; `false` and any other value leave them in force), tenant routine globs (`wiki/**,datasets/**,dashboards/**,content/**`), and tenant auto-merge JSON (default `{"paths":["wiki/**"],"method":"squash","waitSeconds":600}`, `off` disables) |
 | `STALE_DRAFT_ENABLED`, `STALE_DRAFT_DRY_RUN`, `STALE_DRAFT_REPOS`, `STALE_DRAFT_EXEMPT_LABELS`, `STALE_DRAFT_WARN_DAYS`, `STALE_DRAFT_CLOSE_DAYS`, `STALE_DRAFT_INTERVAL_SECONDS` | stale-draft PR sweeper: explicit opt-in (`STALE_DRAFT_ENABLED`, default `false`), dry-run mode (`STALE_DRAFT_DRY_RUN`, chart default `true` so candidates are confirmed before writes), explicit comma-separated `owner/repo` scope (`STALE_DRAFT_REPOS`, never falls back to digest/runner/fleet repos; intersected with `policy.pr_cleanup.repos` and `REPOS_ALLOWLIST` when configured), additional exempt labels (`STALE_DRAFT_EXEMPT_LABELS`, always preserves mandatory holds `human-review`, `needs-human`, `human-gated`, `needs-casey`, `hold`, `on-hold`, `keep-open`, `do-not-close`), inactivity warn/close thresholds (`7` / `14` days, `closeDays > warnDays`), and sweep interval (`86400` s, min `3600`) |

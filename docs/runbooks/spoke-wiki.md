@@ -52,13 +52,16 @@ No Threads or Chat posts; the PR, the review and the audit trail are the record.
 ## 3. Review, merge and publish, per tenant
 
 1. Scribe (`wiki.scribe`, the spoke's `main` seat) runs the spoke-base `wiki-upkeep` skill: gathers,
-   decides which pages changed, rewrites them whole, and makes one card. BRIEF starts with the pull
-   request title, then `Source:` lines and one line per page naming what changes and its sources.
-   SCOPE names the content repo and owns the exact wiki pages; VERIFY has prose checks; BUDGET sets
-   the run budget. The scribe dispatches
-   `control_api_request POST /api/tenants/<slug>/runners {"cardId": "<id>"}`. The plugin sends the
-   call to the sidecar's loopback proxy with an `x-axle-persona` header; the sidecar adds the tenant
-   token and forwards only `/api/tenants/<slug>/{runners,reviews,requests}`.
+   decides which pages changed, rewrites them whole, and makes one card. BRIEF (at most 7,500 UTF-8
+   bytes, `RUNNER_BRIEF_MAX_BYTES`; refused with 400 if longer) starts with the pull request title
+   (3–120 chars), then `Source:` lines and one line per page naming what changes and its sources.
+   SCOPE names the content repo and owns the exact wiki pages (1–20 normalized globs); VERIFY has
+   prose checks (at most 20 lines, <= 500 chars each); BUDGET sets the run budget (`budget_usd` > 0).
+   The scribe dispatches `control_api_request POST /api/tenants/<slug>/runners {"cardId": "123456"}`
+   (where `cardId` is the Planka card's 1–32 decimal-digit string, or
+   `{"card": "https://boards.example.com/cards/123456"}`). The plugin sends the call to the sidecar's
+   loopback proxy with an `x-axle-persona` header; the sidecar adds the tenant token and forwards
+   only `/api/tenants/<slug>/{runners,reviews,requests}`.
 2. Control API (tenant token): the repo must be the tenant's own content repo
    (`RUNNER_TENANT_REPOS`, fleet `runners.tenantContentRepos`), and the card's OWNS must sit inside
    the entry's `paths` (`wiki/**`); otherwise 403 before a Job exists. The runner is recorded on

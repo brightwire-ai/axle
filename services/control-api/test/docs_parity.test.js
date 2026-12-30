@@ -5,8 +5,16 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 import { buildRouter } from '../src/app.js';
+import { assertCardOnlyDispatch } from '../src/card-dispatch.js';
 import { addGithubHookRoutes } from '../src/github-hook.js';
 import { addGithubSpokeRoutingRoutes } from '../src/github-spoke-routing.js';
+import { auditDispatchDocs } from '../src/runner-dispatch-example-audit.js';
+import {
+  assertSitePreviewPushBody,
+  isSitePreviewPushBody,
+  RUNNER_BRIEF_MAX_BYTES,
+} from '../src/runners.js';
+import { assertSitePushBuilds } from '../src/site-push-check.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const serviceRoot = resolve(here, '..');
@@ -332,4 +340,122 @@ test('README.md Configuration table documents all #2287 env vars and every deplo
     [],
     `deployment.yaml env vars missing from README.md Configuration (${missingDeploy.length}):\n${missingDeploy.join('\n')}`,
   );
+});
+
+const ACTIVE_DISPATCH_DOCS = [
+  'README.md',
+  'docs/operations/fleet-operations-guide.md',
+  'docs/runbooks/axle-mcp-hub-runners.md',
+  'docs/runbooks/hub-agents.md',
+  'docs/runbooks/site-module.md',
+  'docs/runbooks/spoke-wiki.md',
+  'docs/runbooks/spoke-documents.md',
+  'docs/architecture/control-api.md',
+  'docs/architecture/models-and-litellm.md',
+  'docs/architecture/secure-software-factory.md',
+  'docs/architecture/axle-mcp.md',
+  'docs/skills/hub-admin/delegating-coding-work/SKILL.md',
+  'docs/skills/hub-admin/repo-edits/SKILL.md',
+  'docs/skills/hub-admin/premium-model-use/SKILL.md',
+  'services/control-api/README.md',
+  'services/control-api/openapi.yaml',
+];
+
+const DISALLOWED_DOC_VERDICTS = new Set([
+  'obsolete-inline',
+  'card-with-extras',
+  'preview-on-wrong-route',
+  'invalid-card-ref',
+  'unparseable',
+  'body-limit-stated-as-brief',
+]);
+
+test('guide, runbooks, README, OpenAPI, and active operator docs match the live card-only dispatch parser', () => {
+  const files = ACTIVE_DISPATCH_DOCS.map((rel) => ({
+    path: rel,
+    text: readFileSync(resolve(repoRoot, rel), 'utf8'),
+  }));
+  const { findings } = auditDispatchDocs(files);
+  const bad = findings.filter((f) => DISALLOWED_DOC_VERDICTS.has(f.verdict));
+  assert.deepEqual(
+    bad.map((f) => `${f.path}:${f.line} [${f.verdict}] ${f.reason} (${f.excerpt})`),
+    [],
+    `runner dispatch documentation drift found:\n${bad
+      .map((f) => `  ${f.path}:${f.line} [${f.verdict}] ${f.reason} | ${f.excerpt}`)
+      .join('\n')}`,
+  );
+  // Confirm every active doc set still exercises real card-only and preview examples.
+  assert.ok(
+    findings.some(
+      (f) => f.path === 'docs/operations/fleet-operations-guide.md' && f.verdict === 'card-only',
+    ),
+    'fleet-operations-guide.md must include parser-verified card-only dispatch examples',
+  );
+  assert.ok(
+    findings.some(
+      (f) =>
+        f.path === 'docs/operations/fleet-operations-guide.md' && f.verdict === 'site-preview-push',
+    ),
+    'fleet-operations-guide.md must include a parser-verified site_preview_push example on the tenant route',
+  );
+  assert.ok(
+    findings.some(
+      (f) =>
+        f.path === 'docs/operations/fleet-operations-guide.md' &&
+        f.verdict === 'matches-brief-limit',
+    ),
+    `fleet-operations-guide.md must document the ${RUNNER_BRIEF_MAX_BYTES}-byte BRIEF limit`,
+  );
+});
+
+test('openapi.yaml runner dispatch examples pass the live parsers', () => {
+  const spec = YAML.parse(openapiRaw);
+
+  const operatorExamples =
+    spec.paths['/api/runners']?.post?.requestBody?.content?.['application/json']?.examples;
+  assert.ok(
+    operatorExamples && Object.keys(operatorExamples).length > 0,
+    'POST /api/runners must define requestBody examples',
+  );
+  for (const [name, entry] of Object.entries(operatorExamples)) {
+    assert.doesNotThrow(
+      () => assertCardOnlyDispatch(entry.value),
+      `POST /api/runners example ${name} must pass assertCardOnlyDispatch`,
+    );
+  }
+
+  const tenantExamples =
+    spec.paths['/api/tenants/{slug}/runners']?.post?.requestBody?.content?.['application/json']
+      ?.examples;
+  assert.ok(
+    tenantExamples && Object.keys(tenantExamples).length > 0,
+    'POST /api/tenants/{slug}/runners must define requestBody examples',
+  );
+  let sawCard = false;
+  let sawPreview = false;
+  for (const [name, entry] of Object.entries(tenantExamples)) {
+    if (isSitePreviewPushBody(entry.value)) {
+      sawPreview = true;
+      assert.doesNotThrow(() => {
+        assertSitePreviewPushBody(entry.value, { slug: 'example' });
+        assertSitePushBuilds(entry.value.task.ops);
+      }, `POST /api/tenants/{slug}/runners preview example ${name} must pass assertSitePreviewPushBody and assertSitePushBuilds`);
+    } else {
+      sawCard = true;
+      assert.doesNotThrow(
+        () => assertCardOnlyDispatch(entry.value),
+        `POST /api/tenants/{slug}/runners card example ${name} must pass assertCardOnlyDispatch`,
+      );
+    }
+  }
+  assert.ok(sawCard, 'POST /api/tenants/{slug}/runners must include a card-only example');
+  assert.ok(
+    sawPreview,
+    'POST /api/tenants/{slug}/runners must include a site_preview_push example',
+  );
+
+  // CardDispatch schema documents the 7500-byte BRIEF limit and 1-32 decimal digit cardId.
+  const cardSchema = spec.components?.schemas?.CardDispatch;
+  assert.equal(cardSchema?.properties?.cardId?.pattern, '^[0-9]{1,32}$');
+  assert.match(String(cardSchema?.description || ''), /7,?500/);
 });

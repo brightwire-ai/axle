@@ -86,7 +86,7 @@ executes CLIs only when `--run --dest <dir>` is passed.
 
 ### Hub runner
 
-`hub` writes the card and prints the `runners_create` body, `{"card": "<id>"}`.
+`hub` writes the card and prints the card-only dispatch body (`{"card": "https://boards.example.com/cards/123456"}` when `--card-id` is set to the card's canonical HTTPS Planka URL, as required by `runners_create`; on `POST /api/runners`, a 1–32 decimal-digit string `cardId` or bare `card` id is also accepted).
 Put the markdown on a Planka card first. The Control API reads BRIEF, SCOPE,
 VERIFY, and BUDGET from that card and opens a draft pull request. This tool
 does not merge.
