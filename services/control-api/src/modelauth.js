@@ -46,6 +46,10 @@ import {
   providersFromStatus,
   codingTransportReady as transportReadyFor,
 } from './coding-route.js';
+import {
+  DEFAULT_MODEL_BRANCH_RECOVERY,
+  planDefaultModelBranchReuse,
+} from './default-model-branch-reuse.js';
 import { setPathScalar } from './fleet.js';
 import { HttpError } from './http.js';
 import { INDEPENDENT_REVIEW_CONTEXT } from './independent-review.js';
@@ -1855,8 +1859,46 @@ export function assertDefaultModelDiff(
 }
 
 const sameSha = (a, b) => Boolean(a && b) && String(a).toLowerCase() === String(b).toLowerCase();
+const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
+const commitShaOf = (value) => {
+  if (typeof value !== 'string') return null;
+  const sha = value.trim().toLowerCase();
+  return COMMIT_SHA_RE.test(sha) ? sha : null;
+};
+const ALLOWED_SAVE_FILE_STATUSES = new Set(['added', 'modified']);
+const CONTROL_API_SAVE_AUTHOR = 'axle-control-api';
+const CONTROL_API_SAVE_EMAIL = 'control-api@axle.invalid';
 // Bounded backoff when GitHub's PR head metadata briefly lags behind a branch ref update.
 const DEFAULT_HEAD_SYNC_DELAYS_MS = Object.freeze([250, 500, 1000, 1500, 2000]);
+
+function saveFilesWithinComposed(files, composedPaths) {
+  if (!Array.isArray(files)) return false;
+  const allowedPaths = new Set(composedPaths);
+  const seen = new Set();
+  for (const file of files) {
+    if (!file || typeof file !== 'object' || Array.isArray(file)) return false;
+    const { filename, status } = file;
+    if (typeof filename !== 'string' || !filename) return false;
+    if (seen.has(filename) || !allowedPaths.has(filename)) return false;
+    seen.add(filename);
+    if (typeof status !== 'string' || !ALLOWED_SAVE_FILE_STATUSES.has(status)) return false;
+    for (const prev of [file.previousFilename, file.previous_filename]) {
+      if (prev !== undefined && prev !== null) {
+        if (typeof prev !== 'string' || !prev || !allowedPaths.has(prev)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function verifiedCommitShasOf(compare) {
+  const shas = new Set();
+  for (const commit of Array.isArray(compare?.commits) ? compare.commits : []) {
+    const sha = commitShaOf(commit?.sha);
+    if (sha) shas.add(sha);
+  }
+  return [...shas];
+}
 
 /** Picker state for one hub-assistant provider from the stored report + persisted defaultModel. */
 export function assistantPickerFor(agents, provider, savedDefault = null) {
@@ -2769,6 +2811,449 @@ export class ModelAuthStatus {
     return out;
   }
 
+  async recordSaveBranchCommit(slug, branch, pr, { previousSha = null, commits = [] } = {}) {
+    if (!slug || typeof this.audit?.append !== 'function') return;
+    const sha = commitShaOf(pr?.sha);
+    if (!sha) return;
+    if (previousSha && sameSha(sha, previousSha)) return;
+    const verified = [...new Set(commits.map(commitShaOf).filter(Boolean))];
+    await this.audit.append({
+      slug,
+      event: 'model-auth.default-model.branch-pushed',
+      actor: 'control-api',
+      subject: branch,
+      data: {
+        branch,
+        sha,
+        ...(verified.length ? { commits: verified } : {}),
+        pr: {
+          number: pr?.number ?? null,
+          url: pr?.url ?? null,
+          branch,
+          sha,
+        },
+      },
+    });
+  }
+
+  async openDefaultModelSavePullRequest({
+    slug = null,
+    repo,
+    branch,
+    composed,
+    copy,
+    previousSha = null,
+    verifiedCommits = [],
+  }) {
+    const pending = await this.pendingBranchPr(repo, branch, composed.files, {
+      title: copy.title,
+      body: copy.body,
+      draft: false,
+    });
+    if (pending) return pending;
+    const pr = await this.github.openPullRequest({
+      repo,
+      base: this.fleetCfg.base,
+      branch,
+      files: composed.files,
+      title: copy.title,
+      body: copy.body,
+      author: { name: CONTROL_API_SAVE_AUTHOR, email: CONTROL_API_SAVE_EMAIL },
+      draft: false,
+    });
+    await this.recordSaveBranchCommit(slug, branch, pr, {
+      previousSha,
+      commits: verifiedCommits,
+    });
+    return pr;
+  }
+
+  recoverDefaultModelSave(existing, reason) {
+    const url = existing?.url ? ` ${existing.url}` : '';
+    throw new HttpError(
+      409,
+      `refusing to save: ${reason}.${url} ${DEFAULT_MODEL_BRANCH_RECOVERY}`.replace(/\s+/g, ' '),
+      {
+        pr: existing
+          ? { number: existing.number ?? null, url: existing.url ?? null, branch: existing.headRef }
+          : null,
+        recovery: DEFAULT_MODEL_BRANCH_RECOVERY,
+      },
+    );
+  }
+
+  saveCommitsOwnedByControlApi(compare) {
+    const commits = Array.isArray(compare?.commits) ? compare.commits : [];
+    const aheadBy = Number(compare?.aheadBy) || 0;
+    if (aheadBy >= 250 || commits.length !== aheadBy) return false;
+    if (!commits.length) return aheadBy === 0;
+    return commits.every(
+      (commit) =>
+        Boolean(commitShaOf(commit?.sha)) &&
+        commit?.author === CONTROL_API_SAVE_AUTHOR &&
+        commit?.email === CONTROL_API_SAVE_EMAIL &&
+        commit?.committer === CONTROL_API_SAVE_AUTHOR &&
+        commit?.committerEmail === CONTROL_API_SAVE_EMAIL,
+    );
+  }
+
+  async recordedSaveCommitShas(slug, branch) {
+    if (!slug || typeof this.audit?.list !== 'function') return new Set();
+    try {
+      const rows = await this.audit.list(slug, {
+        eventPrefix: 'model-auth.default-model.',
+        limit: 200,
+      });
+      const shas = new Set();
+      const addSha = (value) => {
+        const sha = commitShaOf(value);
+        if (sha) shas.add(sha);
+      };
+      for (const row of rows || []) {
+        const data = row?.data || {};
+        const eventBranch = data.branch || data.pr?.branch || null;
+        if (!eventBranch || eventBranch !== branch) continue;
+        if (row?.event === 'model-auth.default-model.branch-rebuilt') {
+          addSha(data.from);
+          addSha(data.to);
+          addSha(data.pr?.sha);
+          if (Array.isArray(data.commits)) {
+            for (const sha of data.commits) addSha(sha);
+          }
+        } else if (row?.event === 'model-auth.default-model.branch-pushed') {
+          addSha(data.sha);
+          addSha(data.pr?.sha);
+          if (Array.isArray(data.commits)) {
+            for (const sha of data.commits) addSha(sha);
+          }
+        } else if (row?.event === 'model-auth.default-model.saved') {
+          addSha(data.pr?.sha);
+        }
+      }
+      return shas;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveCommitsAreVerified(slug, branch, compare) {
+    if (!this.saveCommitsOwnedByControlApi(compare)) return false;
+    const recorded = await this.recordedSaveCommitShas(slug, branch);
+    if (recorded === null) return false;
+    if (!recorded.size) return true;
+    const commits = Array.isArray(compare?.commits) ? compare.commits : [];
+    return commits.every((commit) => {
+      const sha = commitShaOf(commit?.sha);
+      return Boolean(sha) && recorded.has(sha);
+    });
+  }
+
+  async savePullRequestFiles(repo, number) {
+    const files = [];
+    for (let page = 1; page <= 30; page += 1) {
+      const batch = await this.github.pullRequestFilesPage(repo, number, {
+        perPage: 100,
+        page,
+      });
+      if (!Array.isArray(batch?.files)) {
+        throw new HttpError(502, `save pull request ${number} files could not be read`);
+      }
+      files.push(...batch.files);
+      if (batch.files.length < 100) return files;
+    }
+    throw new HttpError(502, `save pull request ${number} file list is incomplete`);
+  }
+
+  async findOpenSavePullRequest(repo, branch) {
+    if (typeof this.github.listPullRequests !== 'function') return null;
+    const open = await this.github.listPullRequests(repo, {
+      state: 'open',
+      head: `${repo.split('/')[0]}:${branch}`,
+      perPage: 5,
+    });
+    return (
+      (open || []).find(
+        (p) => p.headRef === branch && p.headSha && (!p.headRepo || p.headRepo === repo),
+      ) || null
+    );
+  }
+
+  async saveBranchTipFiles(repo, headSha, paths) {
+    const headFiles = {};
+    for (const path of paths) {
+      const head = await this.github.getFile(repo, path, headSha);
+      headFiles[path] = head?.text ?? null;
+    }
+    return headFiles;
+  }
+
+  async rebuildDefaultModelSaveBranch({
+    slug = null,
+    repo,
+    branch,
+    composed,
+    copy,
+    existing,
+    expectedSha,
+    baseSha,
+    verifiedCommits = [],
+  }) {
+    if (typeof this.github.rebuildBranchFromBase !== 'function') {
+      this.recoverDefaultModelSave(existing, 'the save branch cannot be rebuilt safely');
+    }
+    let rebuilt;
+    try {
+      rebuilt = await this.github.rebuildBranchFromBase({
+        repo,
+        base: this.fleetCfg.base,
+        baseSha,
+        branch,
+        files: composed.files,
+        message: copy.title,
+        author: { name: CONTROL_API_SAVE_AUTHOR, email: CONTROL_API_SAVE_EMAIL },
+        expectedSha,
+      });
+    } catch (err) {
+      this.recoverDefaultModelSave(
+        existing || { url: null, headRef: branch },
+        err?.status === 409 || err?.status === 422
+          ? 'the save branch moved while Save was rebuilding it'
+          : 'the save branch could not be rebuilt safely',
+      );
+    }
+    try {
+      const commits = [...new Set(verifiedCommits.map(commitShaOf).filter(Boolean))];
+      await this.audit.append({
+        slug,
+        event: 'model-auth.default-model.branch-rebuilt',
+        actor: 'control-api',
+        subject: branch,
+        data: {
+          branch,
+          from: rebuilt.previousSha ?? expectedSha ?? null,
+          to: rebuilt.sha,
+          baseSha: rebuilt.baseSha,
+          commits,
+          pr: existing ? { number: existing.number, url: existing.url } : null,
+        },
+      });
+      const open = existing || (await this.findOpenSavePullRequest(repo, branch));
+      if (open) {
+        await this.syncPullRequestMetadata(repo, open, { title: copy.title, body: copy.body });
+        return {
+          number: open.number,
+          url: open.url,
+          branch,
+          sha: rebuilt.sha,
+          reused: true,
+        };
+      }
+      const opened = await this.github.openPullRequest({
+        repo,
+        base: this.fleetCfg.base,
+        branch,
+        files: composed.files,
+        title: copy.title,
+        body: copy.body,
+        author: { name: CONTROL_API_SAVE_AUTHOR, email: CONTROL_API_SAVE_EMAIL },
+        draft: false,
+      });
+      await this.recordSaveBranchCommit(slug, branch, opened, { previousSha: rebuilt.sha });
+      return opened;
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      this.recoverDefaultModelSave(
+        existing || { url: null, headRef: branch },
+        'the save branch was rebuilt but the pull request could not be updated',
+      );
+    }
+  }
+
+  /**
+   * Open, reuse, or rebuild the Save pull request. The planner classifies the open pull request.
+   * A recover result is rewritten only when the branch is stale relative to current base, every
+   * changed file stays within the composed paths with an allowed status, every unique commit is
+   * from the control-api author and committer, the commit list is complete, recorded save SHAs
+   * match when any exist, and the branch ref still equals the inspected SHA. Otherwise Save
+   * returns 409 with the existing pull request link and the recovery step. The existing pull
+   * request is never closed here.
+   */
+  async prepareDefaultModelSavePr({ slug = null, repo, branch, composed, copy }) {
+    // Fakes and older clients without compare keep the previous open-or-reuse path.
+    if (typeof this.github.compareCommits !== 'function') {
+      return this.openDefaultModelSavePullRequest({ slug, repo, branch, composed, copy });
+    }
+    let existing;
+    try {
+      existing = await this.findOpenSavePullRequest(repo, branch);
+    } catch (err) {
+      throw new HttpError(
+        502,
+        `fleet save pull requests could not be listed (${String(err.message || err).slice(0, 200)})`,
+      );
+    }
+    let currentBaseSha = null;
+    try {
+      currentBaseSha = await this.github.headSha(repo, this.fleetCfg.base);
+    } catch (err) {
+      throw new HttpError(
+        502,
+        `fleet base ${this.fleetCfg.base} could not be read (${String(err.message || err).slice(0, 200)})`,
+      );
+    }
+    let branchRefSha = null;
+    try {
+      branchRefSha = await this.github.headSha(repo, branch);
+    } catch (err) {
+      if (err.status !== 404) {
+        throw new HttpError(
+          502,
+          `save branch ${branch} could not be read (${String(err.message || err).slice(0, 200)})`,
+        );
+      }
+    }
+    const tipSha = branchRefSha || existing?.headSha || null;
+    let compare = null;
+    if (tipSha) {
+      try {
+        compare = await this.github.compareCommits(repo, this.fleetCfg.base, tipSha);
+      } catch (err) {
+        throw new HttpError(
+          502,
+          `save branch ${branch} could not be compared with ${this.fleetCfg.base} (${String(err.message || err).slice(0, 200)})`,
+        );
+      }
+      if (!compare) {
+        throw new HttpError(
+          502,
+          `save branch ${branch} could not be compared with ${this.fleetCfg.base}`,
+        );
+      }
+    }
+
+    const composedPaths = Object.keys(composed.files || {});
+    if (!existing) {
+      if (!tipSha) {
+        return this.openDefaultModelSavePullRequest({ slug, repo, branch, composed, copy });
+      }
+      const owned = await this.saveCommitsAreVerified(slug, branch, compare);
+      const filesSafe = saveFilesWithinComposed(compare.files, composedPaths);
+      const mergeBaseSha = commitShaOf(compare.mergeBaseSha);
+      const baseSha = commitShaOf(currentBaseSha);
+      const tipShaValid = Boolean(commitShaOf(tipSha));
+      const baseKnown = Boolean(mergeBaseSha && baseSha);
+      const stale =
+        baseKnown &&
+        (mergeBaseSha !== baseSha ||
+          compare.status === 'behind' ||
+          compare.status === 'diverged' ||
+          Number(compare.behindBy) > 0);
+      if (!owned || !filesSafe || !baseKnown || !tipShaValid) {
+        this.recoverDefaultModelSave(
+          { url: null, headRef: branch },
+          'the leftover save branch cannot be reused safely',
+        );
+      }
+      if (stale) {
+        return this.rebuildDefaultModelSaveBranch({
+          slug,
+          repo,
+          branch,
+          composed,
+          copy,
+          existing: null,
+          expectedSha: tipSha,
+          baseSha: currentBaseSha,
+          verifiedCommits: verifiedCommitShasOf(compare),
+        });
+      }
+      return this.openDefaultModelSavePullRequest({
+        slug,
+        repo,
+        branch,
+        composed,
+        copy,
+        previousSha: tipSha,
+        verifiedCommits: verifiedCommitShasOf(compare),
+      });
+    }
+
+    let files = [];
+    try {
+      files = await this.savePullRequestFiles(repo, existing.number);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(
+        502,
+        `save pull request ${existing.number} files could not be read (${String(err.message || err).slice(0, 200)})`,
+      );
+    }
+    const tipFiles = tipSha ? await this.saveBranchTipFiles(repo, tipSha, composedPaths) : {};
+    const plan = planDefaultModelBranchReuse({
+      path: composed.path,
+      composedFiles: composed.files,
+      existing: {
+        number: existing.number,
+        url: existing.url,
+        branch,
+        headSha: existing.headSha,
+        branchRefSha,
+        draft: existing.draft === true,
+        baseSha: compare.mergeBaseSha,
+        currentBaseSha,
+        headFiles: tipFiles,
+        files,
+      },
+    });
+    const filesSafe = saveFilesWithinComposed(files, composedPaths);
+    if (plan.action === 'reuse' && filesSafe) {
+      return this.openDefaultModelSavePullRequest({
+        slug,
+        repo,
+        branch,
+        composed,
+        copy,
+        previousSha: existing.headSha,
+      });
+    }
+    if (plan.action === 'create') {
+      return this.openDefaultModelSavePullRequest({ slug, repo, branch, composed, copy });
+    }
+
+    const mergeBaseSha = commitShaOf(compare.mergeBaseSha);
+    const baseSha = commitShaOf(currentBaseSha);
+    const stale = Boolean(mergeBaseSha && baseSha) && mergeBaseSha !== baseSha;
+    const moved = !sameSha(existing.headSha, branchRefSha);
+    const owned = await this.saveCommitsAreVerified(slug, branch, compare);
+    const canRebuild =
+      existing.draft !== true &&
+      !moved &&
+      stale &&
+      owned &&
+      filesSafe &&
+      Boolean(commitShaOf(tipSha)) &&
+      Boolean(baseSha);
+    if (!canRebuild) {
+      this.recoverDefaultModelSave(
+        existing,
+        plan.action === 'recover' && plan.reason
+          ? plan.reason
+          : 'the existing save pull request cannot be reused safely',
+      );
+    }
+    return this.rebuildDefaultModelSaveBranch({
+      slug,
+      repo,
+      branch,
+      composed,
+      copy,
+      existing,
+      expectedSha: tipSha,
+      baseSha: currentBaseSha,
+      verifiedCommits: verifiedCommitShasOf(compare),
+    });
+  }
+
   /**
    * `POST /api/tenants/:slug/model-auth/default-model/save` `{family, model, target?}` (Casey 2026-11-19): the hub
    * admin's Save on Model sign-ins. The same C90.1 checks as proposeDefaultModel. `target` is `hub` or `spoke`
@@ -2811,23 +3296,13 @@ export class ModelAuthStatus {
     });
     // A branch of its own: the spoke Propose change branch holds a DRAFT pull request, and a draft cannot merge.
     const branch = `model-auth/${slug}/${family}-model-save`;
-    // Repeated identical saves while checks run must not push a duplicate commit.
-    const pr =
-      (await this.pendingBranchPr(repo, branch, composed.files, {
-        title: copy.title,
-        body: copy.body,
-        draft: false,
-      })) ??
-      (await this.github.openPullRequest({
-        repo,
-        base: this.fleetCfg.base,
-        branch,
-        files: composed.files,
-        title: copy.title,
-        body: copy.body,
-        author: { name: 'axle-control-api', email: 'control-api@axle.invalid' },
-        draft: false,
-      }));
+    const pr = await this.prepareDefaultModelSavePr({
+      slug,
+      repo,
+      branch,
+      composed,
+      copy,
+    });
     const out = await this.mergeDefaultModelPr(slug, {
       family,
       model,
@@ -2860,6 +3335,7 @@ export class ModelAuthStatus {
           number: out.pr.number,
           url: out.pr.url,
           branch: out.pr.branch,
+          sha: out.pr.sha,
           merged: out.merged,
           mergeSha: out.mergeSha ?? null,
         },
@@ -2913,8 +3389,17 @@ export class ModelAuthStatus {
           'refusing to merge: the egress allowlist is not the subscription-host change that was composed',
         );
     }
-    const page = await this.github.pullRequestFilesPage(repo, pr.number, { perPage: 5, page: 1 });
-    assertDefaultModelDiff(page?.files, {
+    let mergeFiles;
+    try {
+      mergeFiles = await this.savePullRequestFiles(repo, pr.number);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(
+        502,
+        `refusing to merge: the pull request files could not be read (${String(err.message || err).slice(0, 200)})`,
+      );
+    }
+    assertDefaultModelDiff(mergeFiles, {
       path,
       family,
       model,

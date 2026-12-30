@@ -938,6 +938,98 @@ export class GitHubClient {
   }
 
   /**
+   * Rebuild a dedicated default-model Save branch from `baseSha` (or current `base`) through the Git
+   * Data API. The new commit's tree is current base plus `files`. When `expectedSha` is set, that
+   * commit is the first parent so the ref update is a fast-forward (`force: false`). A concurrent
+   * writer then fails the update instead of being overwritten. Only `model-auth/…-model-save`
+   * branches are accepted.
+   */
+  async rebuildBranchFromBase({
+    repo,
+    base,
+    baseSha: pinnedBaseSha = null,
+    branch,
+    files,
+    message,
+    author,
+    expectedSha = null,
+  }) {
+    if (!/^model-auth\/[^/]+\/[^/]+-model-save$/.test(String(branch || ''))) {
+      throw Object.assign(new Error(`refusing to rebuild non-save branch ${branch}`), {
+        status: 409,
+      });
+    }
+    const baseSha = pinnedBaseSha || (await this.headSha(repo, base));
+    const baseCommit = await this.api('GET', `/repos/${repo}/git/commits/${baseSha}`);
+    const tree = [];
+    for (const [path, content] of Object.entries(files || {})) {
+      const blob = await this.api('POST', `/repos/${repo}/git/blobs`, {
+        content: Buffer.from(content, 'utf8').toString('base64'),
+        encoding: 'base64',
+      });
+      tree.push({ path, mode: '100644', type: 'blob', sha: blob.sha });
+    }
+    const newTree = await this.api('POST', `/repos/${repo}/git/trees`, {
+      base_tree: baseCommit.tree.sha,
+      tree,
+    });
+    let currentSha = null;
+    try {
+      currentSha = await this.headSha(repo, branch);
+    } catch (err) {
+      if (err.status !== 404) throw err;
+    }
+    if (expectedSha && !currentSha) {
+      throw Object.assign(
+        new Error(
+          `save branch ${branch} was deleted after it was inspected; refusing to recreate it`,
+        ),
+        { status: 409 },
+      );
+    }
+    if (
+      expectedSha &&
+      currentSha &&
+      String(currentSha).toLowerCase() !== String(expectedSha).toLowerCase()
+    ) {
+      throw Object.assign(
+        new Error(`save branch ${branch} moved from the inspected head; refusing to rewrite it`),
+        { status: 409 },
+      );
+    }
+    const parents = currentSha ? [currentSha, baseSha] : [baseSha];
+    const newCommit = await this.api('POST', `/repos/${repo}/git/commits`, {
+      message: message || `rebuild ${branch} from ${base}`,
+      tree: newTree.sha,
+      parents,
+      ...(author
+        ? {
+            author: { ...author, date: new Date(this.now()).toISOString() },
+            committer: { ...author, date: new Date(this.now()).toISOString() },
+          }
+        : {}),
+    });
+    if (!currentSha) {
+      await this.api('POST', `/repos/${repo}/git/refs`, {
+        ref: `refs/heads/${branch}`,
+        sha: newCommit.sha,
+      });
+    } else {
+      await this.api('PATCH', `/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
+        sha: newCommit.sha,
+        force: false,
+      });
+    }
+    const headSha = await this.headSha(repo, branch);
+    if (String(headSha).toLowerCase() !== String(newCommit.sha).toLowerCase()) {
+      throw Object.assign(new Error(`rebuilt branch ${branch} did not move to the new commit`), {
+        status: 409,
+      });
+    }
+    return { branch, sha: headSha, baseSha, previousSha: currentSha };
+  }
+
+  /**
    * Create a label when the repo does not have it. 422 or 409 means it already exists (or GitHub
    * rejected a duplicate); the caller then applies it. Issues write is enough. This does not
    * change the App's permissions.
@@ -1446,7 +1538,8 @@ export class GitHubClient {
 
   /**
    * Compare base...head with its files and commits (GitHub caps files at 300 and commits at 250):
-   * { status, aheadBy, behindBy, files: [{filename, status, previousFilename}], commits: [{sha, message, date}] };
+   * { status, aheadBy, behindBy, mergeBaseSha, files: [{filename, status, previousFilename, patch}],
+   *   commits: [{sha, message, date, author, email}] };
    * null when either ref is unknown (404).
    */
   async compareCommits(repo, base, head) {
@@ -1464,20 +1557,26 @@ export class GitHubClient {
       status: typeof j.status === 'string' ? j.status : null,
       aheadBy: Number(j.ahead_by) || 0,
       behindBy: Number(j.behind_by) || 0,
+      mergeBaseSha: typeof j.merge_base_commit?.sha === 'string' ? j.merge_base_commit.sha : null,
       files: (Array.isArray(j.files) ? j.files : []).map((f) => ({
         filename: f.filename,
         status: String(f.status || 'modified'),
         previousFilename: f.previous_filename || null,
+        patch: f.patch == null ? null : String(f.patch),
       })),
       commits: (Array.isArray(j.commits) ? j.commits : []).map((c) => ({
         sha: c.sha,
         message: String(c.commit?.message || ''),
         date: c.commit?.committer?.date || c.commit?.author?.date || null,
+        author: c.commit?.author?.name || c.author?.login || null,
+        email: c.commit?.author?.email || null,
+        committer: c.commit?.committer?.name || c.committer?.login || null,
+        committerEmail: c.commit?.committer?.email || null,
       })),
     };
   }
 
-  /** Every blob at a ref (git trees API, recursive): { truncated, files: [{path, sha, size}] }. */
+  /** Every blob at a ref (git trees API, recursive): { truncated, files: [{path, sha, size, mode}] }. */
   async treeFiles(repo, ref) {
     const j = await this.api(
       'GET',
@@ -1487,7 +1586,12 @@ export class GitHubClient {
       truncated: Boolean(j.truncated),
       files: (Array.isArray(j.tree) ? j.tree : [])
         .filter((e) => e && e.type === 'blob')
-        .map((e) => ({ path: e.path, sha: e.sha, size: Number(e.size) || 0 })),
+        .map((e) => ({
+          path: e.path,
+          sha: e.sha,
+          size: Number(e.size) || 0,
+          mode: typeof e.mode === 'string' ? e.mode : null,
+        })),
     };
   }
 
@@ -2067,7 +2171,7 @@ export class GitHubClient {
     );
   }
 
-  /** One page of files changed by a PR (filename, status, counts, patch). */
+  /** One page of files changed by a PR (filename, status, previousFilename, counts, patch). */
   async pullRequestFilesPage(repo, number, { perPage = 30, page = 1 } = {}) {
     const per = clampPerPage(perPage, 30, 100);
     const pg = clampPage(page, 30);
@@ -2078,6 +2182,7 @@ export class GitHubClient {
     const files = (Array.isArray(batch) ? batch : []).map((f) => ({
       filename: f.filename,
       status: String(f.status || 'modified'),
+      previousFilename: f.previous_filename ?? null,
       additions: Number(f.additions) || 0,
       deletions: Number(f.deletions) || 0,
       sha: f.sha || null,
