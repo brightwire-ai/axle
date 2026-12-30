@@ -366,6 +366,85 @@
               }
             ]
           }
+        },
+        "roster": {
+          "type": "array",
+          "description": "Core agent roster declared from spoke registration `agents`. When non-empty, compose-config provisions each entry into overlay/agents.local.json5 and creates workspace/<id>/ without overwriting patched name/description fields or bypassing pack.seatModelOverrides / the coding-model standard. Empty (default) leaves existing spokes unchanged.",
+          "default": [],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "role"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,40}$"
+              },
+              "role": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "tools": {
+                "oneOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "allow": {
+                        "type": "array",
+                        "items": { "type": "string", "minLength": 1 }
+                      },
+                      "deny": {
+                        "type": "array",
+                        "items": { "type": "string", "minLength": 1 }
+                      }
+                    }
+                  }
+                ]
+              },
+              "model": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["primary"],
+                    "properties": {
+                      "primary": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$"
+                      },
+                      "fallbacks": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "pattern": "^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "skills": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
         }
       }
     },

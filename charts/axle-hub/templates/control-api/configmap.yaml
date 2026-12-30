@@ -72,6 +72,10 @@ data:
           - {{ . | quote }}
         {{- end }}
         {{- end }}
+        {{- with .agents }}
+        agents:
+        {{- toYaml . | nindent 10 }}
+        {{- end }}
     {{- end }}
 {{- end }}
 {{- if and .Values.controlApi.enabled .Values.controlApi.db.sslCa }}

@@ -8,11 +8,13 @@ skip_without_helm
 command -v node >/dev/null || { echo "SKIP: node not installed"; exit 0; }
 out=$(mktemp)
 out_override=$(mktemp)
+out_a2a=$(mktemp)
 work=$(mktemp -d)
-trap 'rm -rf "$out" "$out_override" "$work"' EXIT
+trap 'rm -rf "$out" "$out_override" "$out_a2a" "$work"' EXIT
 
 render > "$out"
 assert_not_grep 'BEGIN roster-provision' "$out" "off by default"
+assert_not_grep 'roster_ids' "$out" "agent-to-agent roster snippet off by default"
 
 roster_json='[{"id":"main","role":"Assistant","tools":["read","write"],"model":"litellm/default","skills":["docs"]},{"id":"reviewer","role":"Reviewer","tools":{"allow":["read"],"deny":["exec"]},"model":{"primary":"litellm/gemini-2.5-pro","fallbacks":["litellm/default"]}},{"id":"engineering","role":"Engineering","tools":["read","write"],"model":"litellm/claude-opus-5-high"}]'
 render --set-json "pack.roster=$roster_json" > "$out"
@@ -99,8 +101,11 @@ assert entries["reviewer"]["tools"]["deny"] == ["exec"], entries["reviewer"]["to
 assert entries["reviewer"]["model"] == {"primary": "litellm/gemini-2.5-pro", "fallbacks": ["litellm/default"]}, entries["reviewer"]["model"]
 assert "model" not in entries["engineering"], entries["engineering"]
 assert os.path.isdir(os.path.join(state1, "workspace", "main")), "workspace/main created"
+assert os.path.isdir(os.path.join(state1, "workspace", "main", "memory")), "workspace/main/memory created"
 assert os.path.isdir(os.path.join(state1, "workspace", "reviewer")), "workspace/reviewer created"
+assert os.path.isdir(os.path.join(state1, "workspace", "reviewer", "memory")), "workspace/reviewer/memory created"
 assert os.path.isdir(os.path.join(state1, "workspace", "engineering")), "workspace/engineering created"
+assert os.path.isdir(os.path.join(state1, "workspace", "engineering", "memory")), "workspace/engineering/memory created"
 
 # 2. Running the coding-model standard right after pins engineering to gateway.models.coding.
 run_js(standard_js, overlay1, state1)
@@ -144,6 +149,48 @@ assert over["entries"]["reviewer"]["name"] == "Lead Reviewer", over["entries"]["
 assert over["entries"]["reviewer"]["description"] == "Keeps override model", over["entries"]["reviewer"]
 
 print("roster provision ok")
+PY
+
+# 6. pack.roster ids are unioned into agent-to-agent.local.json5 when enabled with a non-empty allow list.
+render \
+  --set gateway.agents.agentToAgent.enabled=true \
+  --set 'gateway.agents.agentToAgent.allow[0]=main' \
+  --set-json "pack.roster=$roster_json" > "$out_a2a"
+assert_grep 'roster_ids =' "$out_a2a" "agent-to-agent includes pack.roster ids"
+python3 - "$out_a2a" "$work" <<'PY'
+import json, os, subprocess, sys, yaml
+
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+base_cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "openclaw-base")
+dep = next(d for d in docs if d["kind"] == "Deployment")
+init = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "compose-config")
+script = init["args"][-1]
+start = script.index("floor_path =")
+lines = script[start:].splitlines()
+keep = []
+for line in lines:
+    keep.append(line)
+    if line.startswith('print("agent-to-agent"'):
+        break
+py_code = "import json, os\noverlay = os.environ['OVERLAY']\n" + "\n".join(keep) + "\n"
+
+work = sys.argv[2]
+overlay = os.path.join(work, "a2a-overlay")
+base_dir = os.path.join(work, "a2a-base")
+os.makedirs(overlay, exist_ok=True)
+os.makedirs(base_dir, exist_ok=True)
+floor_file = os.path.join(base_dir, "agent-to-agent.floor.json")
+open(floor_file, "w").write(base_cm["data"]["agent-to-agent.floor.json"])
+py_code = py_code.replace("/axle/base/agent-to-agent.floor.json", floor_file)
+
+env = os.environ.copy()
+env["OVERLAY"] = overlay
+res = subprocess.run(["python3", "-c", py_code], env=env, capture_output=True, text=True)
+assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
+doc = json.load(open(os.path.join(overlay, "agent-to-agent.local.json5")))
+assert doc["enabled"] is True, doc
+assert doc["allow"] == ["engineering", "main", "reviewer"], doc
+print("agent-to-agent roster union ok")
 PY
 
 echo "PASS: test_roster_provision.sh"

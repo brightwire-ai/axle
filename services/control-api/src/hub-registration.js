@@ -214,6 +214,23 @@ export function rosterFromRegistration(doc) {
   });
 }
 
+/**
+ * Copy a spoke values document with `pack.roster` populated from a registration's `agents`.
+ * Leaves `spokeValues` unchanged when the registration omits `agents`.
+ */
+export function applyRegistrationToSpokeValues(spokeValues, doc) {
+  const out = structuredClone(spokeValues || {});
+  const roster = rosterFromRegistration(doc);
+  if (roster.length > 0) {
+    if (out.pack != null && (typeof out.pack !== 'object' || Array.isArray(out.pack))) {
+      throw fail('spoke values pack must be a mapping');
+    }
+    out.pack = out.pack || {};
+    out.pack.roster = roster;
+  }
+  return out;
+}
+
 function rosterSlugs(doc) {
   const list = doc?.controlApi?.tenants;
   if (!Array.isArray(list)) return [];

@@ -7,19 +7,23 @@
 #
 #   KUBECONFIG=~/.kube/axle-config tools/hub-agent/provision-spoke-hub-agent.sh \
 #     --slug example-tenant --team example-team --personas main-admin [--rotate] [--dry-run]
+#   KUBECONFIG=~/.kube/axle-config tools/hub-agent/provision-spoke-hub-agent.sh \
+#     --registration spokes/example-tenant/hub-registration.yaml [--rotate] [--dry-run]
 #
 # Platform debt (HA09): this runs from the coordinator seat; it becomes a platform job.
 set -euo pipefail
 # PROJECT: the GCP project that holds the hub secrets (required).
 
-slug="" team="" team_display="" personas="" rotate=0 dry=0 project="${PROJECT:-}" channel="hub"
+slug="" team="" team_display="" personas="" registration="" rotate=0 dry=0 project="${PROJECT:-}" channel="hub"
 standard_channels="town-square,off-topic"
+membership_failures=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --slug) slug="$2"; shift 2;;
     --team) team="$2"; shift 2;;
     --team-display) team_display="$2"; shift 2;;
     --personas) personas="$2"; shift 2;;
+    --registration) registration="$2"; shift 2;;
     --channel) channel="$2"; shift 2;;
     --standard-channels) standard_channels="$2"; shift 2;;
     --rotate) rotate=1; shift;;
@@ -28,8 +32,40 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$project" ] || { echo "set PROJECT to the GCP project that holds the hub secrets" >&2; exit 2; }
-[ -n "$slug" ] && [ -n "$team" ] || { echo "--slug and --team are required" >&2; exit 2; }
-[ -n "$project" ] || { echo "PROJECT environment variable is required" >&2; exit 2; }
+if [ -n "$registration" ]; then
+  [ -f "$registration" ] || { echo "registration file not found: $registration" >&2; exit 2; }
+  reg_info=$(python3 - "$registration" <<'PY'
+import sys, yaml
+
+doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+if not isinstance(doc, dict):
+    raise SystemExit("registration must be a mapping")
+slug = doc.get("slug") or ""
+if not isinstance(slug, str) or not slug:
+    raise SystemExit("registration.slug is required")
+display = doc.get("displayName") or ""
+if not isinstance(display, str):
+    display = ""
+agents = doc.get("agents") or []
+ids = []
+if isinstance(agents, list):
+    for item in agents:
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]:
+            ids.append(item["id"])
+print(f"{slug}\t{display}\t{','.join(ids)}")
+PY
+  ) || exit 2
+  IFS=$'\t' read -r reg_slug reg_display reg_personas <<<"$reg_info"
+  if [ -n "$slug" ] && [ "$slug" != "$reg_slug" ]; then
+    echo "--slug ($slug) does not match registration slug ($reg_slug)" >&2
+    exit 2
+  fi
+  [ -n "$slug" ] || slug="$reg_slug"
+  [ -n "$team" ] || team="$slug"
+  [ -n "$team_display" ] || [ -z "$reg_display" ] || team_display="$reg_display"
+  [ -n "$personas" ] || personas="$reg_personas"
+fi
+[ -n "$slug" ] && [ -n "$team" ] || { echo "--slug and --team are required (or pass --registration)" >&2; exit 2; }
 [ -n "$team_display" ] || team_display="$team"
 
 ns="spoke-$slug"
@@ -101,6 +137,27 @@ channel_exists() {
   printf '%s\n' "$out" | mm_json_has_name "$want"
 }
 
+add_membership() {
+  local kind="$1" target="$2"
+  shift 2
+  local member out rc
+  for member in "$@"; do
+    if [ "$dry" = 1 ]; then
+      echo "[dry-run] mm $kind users add $target $member" >&2
+      continue
+    fi
+    rc=0
+    out=$(mm "$kind" users add "$target" "$member" 2>&1) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      if printf '%s' "$out" | grep -qiE 'already (a member|in the (team|channel)|exists)'; then
+        continue
+      fi
+      echo "ERROR: failed to add $member to $kind $target (exit $rc): ${out:-no output}" >&2
+      membership_failures=$((membership_failures + 1))
+    fi
+  done
+}
+
 # 2. Team, standard channels, and bot memberships.
 if ! team_exists "$team"; then
   run mm team create --name "$team" --display-name "$team_display" >/dev/null
@@ -110,7 +167,7 @@ fi
 member_list=("hub-agent")
 IFS=',' read -r -a list <<<"$personas"
 for p in "${list[@]}"; do [ -n "$p" ] && member_list+=("$p"); done
-run mm team users add "$team" "${member_list[@]}" >/dev/null 2>&1 || true
+add_membership team "$team" "${member_list[@]}"
 
 channel_display_name() {
   case "$1" in
@@ -127,7 +184,7 @@ for ch in "${std_list[@]}"; do
     run mm channel create --team "$team" --name "$ch" --display-name "$(channel_display_name "$ch")" >/dev/null
     [ "$dry" = 1 ] || echo "created $team:$ch"
   fi
-  run mm channel users add "$team:$ch" "${member_list[@]}" >/dev/null 2>&1 || true
+  add_membership channel "$team:$ch" "${member_list[@]}"
 done
 
 if ! channel_exists "$team" "$channel"; then
@@ -135,7 +192,12 @@ if ! channel_exists "$team" "$channel"; then
     --header "Conversations between the hub (Axle platform) and this spoke's agents. Posts by Hub Agent come from the hub." >/dev/null
   [ "$dry" = 1 ] || echo "created $team:$channel"
 fi
-run mm channel users add "$team:$channel" "${member_list[@]}" >/dev/null 2>&1 || true
+add_membership channel "$team:$channel" "${member_list[@]}"
+
+if [ "$membership_failures" -gt 0 ]; then
+  echo "ERROR: $membership_failures chat membership failure(s) for $team; aborting before token storage" >&2
+  exit 1
+fi
 echo "members of $team (standard channels + $channel): ${member_list[*]}"
 
 # 3. Token into Secret Manager.

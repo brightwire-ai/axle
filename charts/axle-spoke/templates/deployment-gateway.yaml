@@ -420,10 +420,13 @@ spec:
                   except Exception as e:
                       print("WARNING: specialists index unreadable:", e)
               ids = sorted(i for i, s in specs.items() if isinstance(s, dict) and s.get("status") == "active")
+              {{- if .Values.pack.roster }}
+              roster_ids = [e["id"] for e in json.loads({{ .Values.pack.roster | toJson | quote }})]
+              {{- end }}
               allow = list(floor.get("allow") or [])
               doc = {"enabled": bool(floor.get("enabled"))}
               if doc["enabled"]:
-                  doc["allow"] = sorted(set(allow) | set(ids)) if allow else allow
+                  doc["allow"] = sorted(set(allow) | set(ids){{- if .Values.pack.roster }} | set(roster_ids){{- end }}) if allow else allow
               open(a2a_path, "w", encoding="utf-8").write(json.dumps(doc, indent=2) + "\n")
               os.chmod(a2a_path, 0o640)
               print("agent-to-agent", doc.get("allow", "(disabled)"))
@@ -543,9 +546,15 @@ spec:
                   targets = [wsroot]
                   targets += [os.path.join(wsroot, pid) for pid in (sorted(os.listdir(personas)) if os.path.isdir(personas) else [])
                               if os.path.isdir(os.path.join(personas, pid))]
+                  {{- if .Values.pack.roster }}
+                  targets += [os.path.join(wsroot, rid) for rid in roster_ids]
+                  {{- end }}
                   pdir = os.path.join(wsroot, "personas")
                   targets += [os.path.join(pdir, d) for d in (sorted(os.listdir(pdir)) if os.path.isdir(pdir) else [])
                               if os.path.isdir(os.path.join(pdir, d))]
+                  {{- if .Values.pack.roster }}
+                  targets = list(dict.fromkeys(targets))
+                  {{- end }}
                   for ws in targets:
                       os.makedirs(ws, mode=0o750, exist_ok=True)
                       dst = os.path.join(ws, "ENVIRONMENT.md")
@@ -567,9 +576,15 @@ spec:
               mci_targets = [wsroot]
               mci_targets += [os.path.join(wsroot, pid) for pid in (sorted(os.listdir(personas)) if os.path.isdir(personas) else [])
                               if os.path.isdir(os.path.join(personas, pid))]
+              {{- if .Values.pack.roster }}
+              mci_targets += [os.path.join(wsroot, rid) for rid in roster_ids]
+              {{- end }}
               pdir = os.path.join(wsroot, "personas")
               mci_targets += [os.path.join(pdir, d) for d in (sorted(os.listdir(pdir)) if os.path.isdir(pdir) else [])
                               if os.path.isdir(os.path.join(pdir, d))]
+              {{- if .Values.pack.roster }}
+              mci_targets = list(dict.fromkeys(mci_targets))
+              {{- end }}
               mci_seed = bool(mci.get("enabled") or mci.get("settingsOnly"))
               if mci_seed:
                   ign = mci.get("ignore") or {}
@@ -764,6 +779,8 @@ spec:
                 const id = spec.id;
                 const ws = `${stateDir}/workspace/${id}`;
                 if (!existsSync(ws)) { mkdirSync(ws, { recursive: true, mode: 0o750 }); }
+                const memDir = `${ws}/memory`;
+                if (!existsSync(memDir)) { mkdirSync(memDir, { recursive: true, mode: 0o750 }); }
                 const isNew = !live.entries[id] || typeof live.entries[id] !== "object";
                 const cur = isNew ? {} : live.entries[id];
                 const next = { ...cur };

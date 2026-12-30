@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { personasFromHubValues, spokePersonaLoader } from '../src/conversations.js';
+import {
+  personasFromHubValues,
+  spokePersonaLoader,
+  spokeRosterLoader,
+} from '../src/conversations.js';
 import {
   applyRegistrations,
+  applyRegistrationToSpokeValues,
   HUB_REGISTRATION_SERVERS,
   rosterFromRegistration,
 } from '../src/hub-registration.js';
@@ -305,4 +310,78 @@ test('a registration with a core agent roster is accepted, wired, and validated'
       re,
     );
   }
+});
+
+test('applyRegistrationToSpokeValues and spokeRosterLoader wire declared core roster into pack.roster', async () => {
+  const agents = [
+    {
+      id: 'main',
+      role: 'Assistant',
+      tools: ['read', 'write'],
+      model: 'litellm/default',
+      skills: ['docs'],
+    },
+    {
+      id: 'reviewer',
+      role: 'Reviewer',
+      tools: { allow: ['read'], deny: ['exec'] },
+      model: { primary: 'litellm/gemini-2.5-pro', fallbacks: ['litellm/default'] },
+    },
+  ];
+  const original = { profile: 'standard', pack: { name: 'spoke-base' } };
+  const updated = applyRegistrationToSpokeValues(original, { slug: 'example', agents });
+  assert.deepEqual(updated.pack.roster, agents);
+  assert.equal(updated.pack.name, 'spoke-base');
+  assert.equal(original.pack.roster, undefined);
+  assert.deepEqual(applyRegistrationToSpokeValues(original, { slug: 'example' }), original);
+
+  const hubEnabled = 'hubRegistration:\n  enabled: true\n';
+  const hubDisabled = 'hubRegistration:\n  enabled: false\n';
+  const regYaml = [
+    'slug: example',
+    'agents:',
+    '  - id: main',
+    '    role: Assistant',
+    '    tools: [read, write]',
+    '    model: litellm/default',
+    '  - id: reviewer',
+    '    role: Reviewer',
+    '',
+  ].join('\n');
+  const spokeYaml = [
+    'pack:',
+    '  name: spoke-base',
+    '  roster:',
+    '    - id: main',
+    '      role: Fallback Assistant',
+    '',
+  ].join('\n');
+  const loaderOn = spokeRosterLoader({
+    repo: 'example-org/fleet',
+    github: {
+      async getFile(_repo, path) {
+        if (path === 'hub/values.yaml') return { text: hubEnabled };
+        if (path === 'spokes/example/hub-registration.yaml') return { text: regYaml };
+        if (path === 'spokes/example/values.yaml') return { text: spokeYaml };
+        return null;
+      },
+    },
+  });
+  assert.deepEqual(await loaderOn('example'), [
+    { id: 'main', role: 'Assistant', tools: ['read', 'write'], model: 'litellm/default' },
+    { id: 'reviewer', role: 'Reviewer' },
+  ]);
+  assert.deepEqual(await loaderOn('missing'), []);
+
+  const loaderFallback = spokeRosterLoader({
+    repo: 'example-org/fleet',
+    github: {
+      async getFile(_repo, path) {
+        if (path === 'hub/values.yaml') return { text: hubDisabled };
+        if (path === 'spokes/example/values.yaml') return { text: spokeYaml };
+        return null;
+      },
+    },
+  });
+  assert.deepEqual(await loaderFallback('example'), [{ id: 'main', role: 'Fallback Assistant' }]);
 });

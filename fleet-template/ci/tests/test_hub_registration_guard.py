@@ -62,6 +62,40 @@ class GuardTests(unittest.TestCase):
         )
         self.assertTrue(errors)
 
+    def test_spoke_values_pack_roster_must_match_registration_agents(self):
+        agents = [
+            {"id": "main", "role": "Primary Assistant"},
+            {"id": "reviewer", "role": "Reviewer"},
+        ]
+        doc = {
+            "slug": "example",
+            "gateway": {"policySet": "default", "servers": ["planka"]},
+            "agents": agents,
+        }
+        matching = {
+            "spokes/example/hub-registration.yaml": doc,
+            "spokes/example/values.yaml": {"pack": {"roster": agents}},
+        }
+        self.assertEqual(guard.consistency(matching), [])
+
+        missing = {
+            "spokes/example/hub-registration.yaml": doc,
+            "spokes/example/values.yaml": {"pack": {"name": "spoke-base"}},
+        }
+        self.assertTrue(
+            any("pack.roster" in item for item in guard.consistency(missing))
+        )
+
+        mismatched = {
+            "spokes/example/hub-registration.yaml": doc,
+            "spokes/example/values.yaml": {
+                "pack": {"roster": [{"id": "main", "role": "Different"}]}
+            },
+        }
+        self.assertTrue(
+            any("pack.roster" in item for item in guard.consistency(mismatched))
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

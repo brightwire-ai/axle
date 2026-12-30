@@ -39,6 +39,16 @@ pack:
   name: spoke-base
   version: 1.2.3
   image: registry.example.com/axle/packs/spoke-base@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  roster:
+    - id: main
+      role: Primary Assistant
+      tools: [read, write]
+      model: litellm/default
+      skills: [docs]
+    - id: reviewer
+      role: Code Reviewer
+      tools: { allow: [read], deny: [exec] }
+      model: { primary: litellm/gemini-2.5-pro, fallbacks: [litellm/default] }
 budgets: { monthlyUsd: 250, softAlertPercent: 80, hardStop: true }
 egress: { allowlistRef: default }
 modules: { planka: { enabled: true, version: 1.0.0 } }
@@ -49,6 +59,13 @@ jsonschema.validate(sample, fleet)
 # The ApplicationSet injects tenant.slug/tenant.profile before the chart sees the file.
 merged = json.loads(json.dumps(sample)); merged["tenant"]["slug"] = "canary"; merged["tenant"]["profile"] = sample["profile"]
 jsonschema.validate(merged, chart)
+bad_roster = json.loads(json.dumps(sample))
+bad_roster["pack"]["roster"] = [{"id": "Invalid!", "role": "Assistant"}]
+try:
+    jsonschema.validate(bad_roster, fleet)
+    raise SystemExit("fleet schema accepted invalid pack.roster entry")
+except jsonschema.ValidationError:
+    pass
 for bad in ({"profile": "gold"}, {"tenant": {"hostname": "x", "slug": "Bad"}}, {"images": {"gateway": "x@sha256:0"}}, {"blockerLoop": {"enabled": "true"}}, {"blockerLoop": {"unknown": True}}):
     s = dict(sample); s.update(bad)
     try:

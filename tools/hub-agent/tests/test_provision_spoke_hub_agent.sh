@@ -8,6 +8,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT="$ROOT/provision-spoke-hub-agent.sh"
+export PROJECT="${PROJECT:-example-project}"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -110,6 +111,28 @@ if [ "$1" = "-n" ] && [ "$3" = "exec" ]; then
       ;;
     "token generate")
       echo '[{"token":"stub-bot-token"}]'
+      exit 0
+      ;;
+    "team users")
+      if [ "${MOCK_TEAM_ADD_MODE:-ok}" = "fail" ]; then
+        echo "Error: cannot add user to team" >&2
+        exit 1
+      elif [ "${MOCK_TEAM_ADD_MODE:-ok}" = "already" ]; then
+        echo "Error: user is already a member of the team" >&2
+        exit 1
+      fi
+      exit 0
+      ;;
+    "channel users")
+      ch_target="${4:-}"
+      member="${5:-}"
+      if [ "${MOCK_CHANNEL_ADD_MODE:-ok}" = "fail" ] && [ "${MOCK_FAIL_CHANNEL:-$ch_target}" = "$ch_target" ] && [ "${MOCK_FAIL_MEMBER:-$member}" = "$member" ]; then
+        echo "Error: cannot add user to channel" >&2
+        exit 1
+      elif [ "${MOCK_CHANNEL_ADD_MODE:-ok}" = "already" ]; then
+        echo "Error: user is already in the channel" >&2
+        exit 1
+      fi
       exit 0
       ;;
     *)
@@ -252,5 +275,107 @@ for ch in town-square off-topic hub; do
     exit 1
   }
 done
+
+# Failed team users add must exit non-zero, name the member and team, and stop before token storage.
+fail_team_log="$TMP/calls-fail-team.log"
+fail_team_out="$TMP/fail-team.out"
+fail_team_err="$TMP/fail-team.err"
+: > "$fail_team_log"
+if MOCK_LOG="$fail_team_log" MOCK_SEARCH_MODE="exit0-exact" MOCK_TEAM_ADD_MODE="fail" \
+  bash "$SCRIPT" --slug tenant-a --team tenant-a --personas "main" >"$fail_team_out" 2>"$fail_team_err"; then
+  echo "FAIL [team-add-fail]: expected non-zero exit" >&2
+  exit 1
+fi
+grep -q "ERROR: failed to add hub-agent to team tenant-a" "$fail_team_err" || {
+  echo "FAIL [team-add-fail]: missing error on stderr: $(cat "$fail_team_err")" >&2
+  exit 1
+}
+! grep -q "^done\." "$fail_team_out" || {
+  echo "FAIL [team-add-fail]: printed done. despite membership failure" >&2
+  exit 1
+}
+! grep -q "^gcloud secrets versions add " "$fail_team_log" || {
+  echo "FAIL [team-add-fail]: stored token despite membership failure" >&2
+  exit 1
+}
+
+# Failed channel users add must exit non-zero, name the failing bot and channel, and stop before token storage.
+fail_ch_log="$TMP/calls-fail-ch.log"
+fail_ch_out="$TMP/fail-ch.out"
+fail_ch_err="$TMP/fail-ch.err"
+: > "$fail_ch_log"
+if MOCK_LOG="$fail_ch_log" MOCK_SEARCH_MODE="exit0-exact" MOCK_CHANNEL_ADD_MODE="fail" \
+  MOCK_FAIL_CHANNEL="tenant-a:hub" MOCK_FAIL_MEMBER="main" \
+  bash "$SCRIPT" --slug tenant-a --team tenant-a --personas "main" >"$fail_ch_out" 2>"$fail_ch_err"; then
+  echo "FAIL [channel-add-fail]: expected non-zero exit" >&2
+  exit 1
+fi
+grep -q "ERROR: failed to add main to channel tenant-a:hub" "$fail_ch_err" || {
+  echo "FAIL [channel-add-fail]: missing error on stderr: $(cat "$fail_ch_err")" >&2
+  exit 1
+}
+! grep -q "^done\." "$fail_ch_out" || {
+  echo "FAIL [channel-add-fail]: printed done. despite membership failure" >&2
+  exit 1
+}
+! grep -q "^gcloud secrets versions add " "$fail_ch_log" || {
+  echo "FAIL [channel-add-fail]: stored token despite membership failure" >&2
+  exit 1
+}
+
+# Idempotent already-member responses are treated as success.
+already_log="$TMP/calls-already.log"
+already_out="$TMP/already.out"
+: > "$already_log"
+MOCK_LOG="$already_log" MOCK_SEARCH_MODE="exit0-exact" MOCK_TEAM_ADD_MODE="already" MOCK_CHANNEL_ADD_MODE="already" \
+  bash "$SCRIPT" --slug tenant-a --team tenant-a --personas "main" >"$already_out"
+grep -q "^done\." "$already_out" || {
+  echo "FAIL [already-member]: expected done. on idempotent already-member responses" >&2
+  exit 1
+}
+
+# --registration derives slug, displayName, and agents[].id as personas.
+reg_file="$TMP/hub-registration.yaml"
+cat > "$reg_file" <<'YAML'
+slug: tenant-b
+displayName: Tenant B
+agents:
+  - id: main
+    role: Primary Assistant
+  - id: reviewer
+    role: Code Reviewer
+YAML
+reg_log="$TMP/calls-reg.log"
+: > "$reg_log"
+MOCK_LOG="$reg_log" MOCK_SEARCH_MODE="exit0-empty" \
+  bash "$SCRIPT" --registration "$reg_file" >/dev/null
+grep -q "^mmctl team create --name tenant-b --display-name Tenant B$" "$reg_log" || {
+  echo "FAIL [registration]: expected team create from registration; log was:" >&2
+  cat "$reg_log" >&2
+  exit 1
+}
+for bot in hub-agent main reviewer; do
+  grep -q "^mmctl team users add tenant-b $bot$" "$reg_log" || {
+    echo "FAIL [registration]: expected team users add for $bot; log was:" >&2
+    cat "$reg_log" >&2
+    exit 1
+  }
+  for ch in town-square off-topic hub; do
+    grep -q "^mmctl channel users add tenant-b:$ch $bot$" "$reg_log" || {
+      echo "FAIL [registration]: expected channel users add for $bot in $ch; log was:" >&2
+      cat "$reg_log" >&2
+      exit 1
+    }
+  done
+done
+
+# Mismatched --slug and --registration must exit 2.
+mismatch_rc=0
+MOCK_LOG="$reg_log" MOCK_SEARCH_MODE="exit0-empty" \
+  bash "$SCRIPT" --slug other-tenant --registration "$reg_file" >/dev/null 2>&1 || mismatch_rc=$?
+[ "$mismatch_rc" -eq 2 ] || {
+  echo "FAIL [registration-mismatch]: expected exit 2, got $mismatch_rc" >&2
+  exit 1
+}
 
 echo "PASS: test_provision_spoke_hub_agent.sh"

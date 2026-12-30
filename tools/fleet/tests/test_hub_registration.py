@@ -15,6 +15,8 @@ import hub_registration_guard as guard  # noqa: E402
 from fleetlib.hub_registration import (  # noqa: E402
     RegistrationError,
     apply_documents,
+    apply_spoke_roster,
+    roster_from_registration,
     split_spoke,
 )
 
@@ -313,6 +315,61 @@ class RoundTripTests(unittest.TestCase):
                 },
             )
             self.assertTrue(any(needle in item for item in errs), (bad_agents, errs))
+
+    def test_roster_from_registration_and_apply_spoke_roster(self):
+        agents = [
+            {
+                "id": "main",
+                "role": "Assistant",
+                "tools": ["read", "write"],
+                "model": "litellm/default",
+                "skills": ["docs"],
+            },
+            {
+                "id": "reviewer",
+                "role": "Reviewer",
+                "tools": {"allow": ["read"], "deny": ["exec"]},
+                "model": {
+                    "primary": "litellm/gemini-2.5-pro",
+                    "fallbacks": ["litellm/default"],
+                },
+            },
+        ]
+        self.assertEqual(roster_from_registration({"slug": "example"}), [])
+        self.assertEqual(
+            roster_from_registration({"slug": "example", "agents": agents}), agents
+        )
+        with self.assertRaises(RegistrationError):
+            roster_from_registration({"slug": "example", "agents": []})
+
+        original = {"profile": "standard", "pack": {"name": "spoke-base"}}
+        updated = apply_spoke_roster(original, {"slug": "example", "agents": agents})
+        self.assertEqual(updated["pack"]["roster"], agents)
+        self.assertEqual(updated["pack"]["name"], "spoke-base")
+        self.assertNotIn("roster", original["pack"])
+
+        unchanged = apply_spoke_roster(original, {"slug": "example"})
+        self.assertEqual(unchanged, original)
+
+    def test_agents_round_trip_and_derive_personas(self):
+        agents = [
+            {"id": "main", "role": "Assistant"},
+            {"id": "reviewer", "role": "Reviewer"},
+        ]
+        values = spoke_values()
+        values["controlApi"]["tenants"][1]["agents"] = agents
+        stripped, doc = split_spoke(values, "example")
+        self.assertEqual(doc["agents"], agents)
+        self.assertEqual(apply_documents(stripped, [doc]), values)
+
+        no_personas_doc = dict(
+            doc, gateway={"policySet": "default", "servers": ["planka", "serpapi"]}
+        )
+        merged = apply_documents(stripped, [no_personas_doc])
+        self.assertEqual(
+            merged["governedGateway"]["tenants"]["example"]["personas"],
+            ["main", "reviewer"],
+        )
 
 
 if __name__ == "__main__":

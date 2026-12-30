@@ -198,6 +198,75 @@ test('Tenants.personasFor seeds from roster.yaml, reloads on size/mtime/inode ch
   }
 });
 
+test('parseRoster parses nested agents and Tenants.rosterFor reloads on roster changes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'roster-agents-'));
+  try {
+    const file = join(dir, 'roster.yaml');
+    const v1 = [
+      'tenants:',
+      '  - slug: "alpha"',
+      '    profile: "standard"',
+      '    agents:',
+      '      - id: main',
+      '        role: Primary Assistant',
+      '        tools: [read, write]',
+      '        model: litellm/default',
+      '        skills: [docs]',
+      '      - id: reviewer',
+      '        role: Reviewer',
+      '        tools:',
+      '          allow: [read]',
+      '          deny: [exec]',
+      '        model:',
+      '          primary: litellm/gemini-2.5-pro',
+      '          fallbacks: [litellm/default]',
+      '  - slug: "beta"',
+      '    profile: "lite"',
+      '',
+    ].join('\n');
+    const parsed = parseRoster(v1);
+    assert.deepEqual(parsed[0].agents, [
+      {
+        id: 'main',
+        role: 'Primary Assistant',
+        tools: ['read', 'write'],
+        model: 'litellm/default',
+        skills: ['docs'],
+      },
+      {
+        id: 'reviewer',
+        role: 'Reviewer',
+        tools: { allow: ['read'], deny: ['exec'] },
+        model: { primary: 'litellm/gemini-2.5-pro', fallbacks: ['litellm/default'] },
+      },
+    ]);
+    assert.equal(Object.hasOwn(parsed[1], 'agents'), false);
+
+    writeFileSync(file, v1);
+    const fixedTime = new Date('2026-12-17T12:00:00Z');
+    utimesSync(file, fixedTime, fixedTime);
+    const tenants = new Tenants(new MinimalTenantPool());
+    await tenants.seedFromRoster(file);
+    assert.equal(tenants.rosterFor('alpha').length, 2);
+    assert.deepEqual(tenants.rosterFor('beta'), []);
+
+    const v2 = [
+      'tenants:',
+      '  - slug: "alpha"',
+      '    profile: "standard"',
+      '    agents:',
+      '      - id: main',
+      '        role: Updated Assistant',
+      '',
+    ].join('\n');
+    writeFileSync(file, v2);
+    utimesSync(file, fixedTime, fixedTime);
+    assert.deepEqual(tenants.rosterFor('alpha'), [{ id: 'main', role: 'Updated Assistant' }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('TenantJwtSigner.mintPersona emits EdDSA persona JWT with dedicated audience, sub, TTL cap <= min(1800, ttlSeconds), and validates PERSONA_RE', () => {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });

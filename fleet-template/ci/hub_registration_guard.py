@@ -24,6 +24,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 ALLOW_PATH = Path(__file__).resolve().parent / "hub-registration.v1.json"
 REG_RE = re.compile(r"^spokes/([a-z][a-z0-9-]{1,30}[a-z0-9])/hub-registration\.yaml$")
+SPOKE_VALUES_RE = re.compile(r"^spokes/([a-z][a-z0-9-]{1,30}[a-z0-9])/values\.yaml$")
 AGGREGATE = "hub/spoke-registrations.yaml"
 
 
@@ -411,34 +412,49 @@ def file_at(rev: str, path: str) -> object:
 
 
 def consistency(files: dict[str, object]) -> list[str]:
-    """Per-slug files must match hub/spoke-registrations.yaml when that file exists.
+    """Per-slug files must match hub/spoke-registrations.yaml and spoke pack.roster.
 
     The hub Application lists that one class-b file. A pull request that edits a
-    spoke file and forgets the aggregate would render the old spoke.
+    spoke file and forgets the aggregate would render the old spoke. When a
+    registration declares `agents` and `spokes/<slug>/values.yaml` is present,
+    its `pack.roster` must match `agents` so the spoke chart provisions the same
+    declared core roster.
     """
-    if AGGREGATE not in files:
-        return []
-    raw = files[AGGREGATE]
-    if not isinstance(raw, dict):
-        return [f"{AGGREGATE} must be a mapping"]
-    docs = ((raw.get("hubRegistration") or {}).get("documents")) or {}
-    if not isinstance(docs, dict):
-        return [f"{AGGREGATE} hubRegistration.documents must be a mapping"]
     errors: list[str] = []
-    seen: set[str] = set()
+    if AGGREGATE in files:
+        raw = files[AGGREGATE]
+        if not isinstance(raw, dict):
+            return [f"{AGGREGATE} must be a mapping"]
+        docs = ((raw.get("hubRegistration") or {}).get("documents")) or {}
+        if not isinstance(docs, dict):
+            return [f"{AGGREGATE} hubRegistration.documents must be a mapping"]
+        seen: set[str] = set()
+        for path, doc in files.items():
+            match = REG_RE.fullmatch(path)
+            if match is None:
+                continue
+            slug = match.group(1)
+            seen.add(slug)
+            if docs.get(slug) != doc:
+                errors.append(f"{path} does not match {AGGREGATE} documents.{slug}")
+        for slug in docs:
+            if slug not in seen:
+                errors.append(
+                    f"{AGGREGATE} documents.{slug} has no spokes/{slug}/hub-registration.yaml"
+                )
     for path, doc in files.items():
         match = REG_RE.fullmatch(path)
-        if match is None:
+        if match is None or not isinstance(doc, dict) or not doc.get("agents"):
             continue
         slug = match.group(1)
-        seen.add(slug)
-        if docs.get(slug) != doc:
-            errors.append(f"{path} does not match {AGGREGATE} documents.{slug}")
-    for slug in docs:
-        if slug not in seen:
-            errors.append(
-                f"{AGGREGATE} documents.{slug} has no spokes/{slug}/hub-registration.yaml"
-            )
+        values_path = f"spokes/{slug}/values.yaml"
+        if values_path not in files:
+            continue
+        spoke_values = files[values_path]
+        pack = spoke_values.get("pack") if isinstance(spoke_values, dict) else None
+        roster = pack.get("roster") if isinstance(pack, dict) else None
+        if roster != doc["agents"]:
+            errors.append(f"{values_path} pack.roster does not match {path} agents")
     return errors
 
 
@@ -461,9 +477,23 @@ def registration_tree(rev: str) -> dict[str, object]:
         ["git", "ls-tree", "-r", "--name-only", rev], text=True
     ).splitlines()
     files: dict[str, object] = {}
+    reg_slugs: set[str] = set()
+    values_paths: dict[str, str] = {}
     for path in names:
-        if path == AGGREGATE or REG_RE.fullmatch(path):
+        if path == AGGREGATE:
             files[path] = file_at(rev, path)
+            continue
+        reg_match = REG_RE.fullmatch(path)
+        if reg_match is not None:
+            files[path] = file_at(rev, path)
+            reg_slugs.add(reg_match.group(1))
+            continue
+        val_match = SPOKE_VALUES_RE.fullmatch(path)
+        if val_match is not None:
+            values_paths[val_match.group(1)] = path
+    for slug in sorted(reg_slugs):
+        if slug in values_paths:
+            files[values_paths[slug]] = file_at(rev, values_paths[slug])
     return files
 
 

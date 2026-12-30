@@ -12,7 +12,7 @@
   "idpKeys": ["alias", "dedicatedApp", "enabled", "hostedDomain", "providerId", "trustEmail"],
   "contentKeys": ["ops", "paths", "repo", "wikiReviewer"],
   "contentOps": ["append-line", "fetch", "replace", "write"],
-  "rosterKeys": ["displayName", "packName", "packVersion", "profile", "slug"],
+  "rosterKeys": ["agents", "displayName", "packName", "packVersion", "profile", "slug"],
   "gatewayTenantKeys": ["personas", "policySet", "rateLimitPerMinute", "servers"],
   "forbiddenKeys": [
     "actorPassthrough",
