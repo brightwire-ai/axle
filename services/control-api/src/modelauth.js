@@ -2854,6 +2854,22 @@ export class ModelAuthStatus {
     return commits.every((commit) => recorded.has(String(commit?.sha || '').toLowerCase()));
   }
 
+  async savePullRequestFiles(repo, number) {
+    const files = [];
+    for (let page = 1; page <= 30; page += 1) {
+      const batch = await this.github.pullRequestFilesPage(repo, number, {
+        perPage: 100,
+        page,
+      });
+      if (!Array.isArray(batch?.files)) {
+        throw new HttpError(502, `save pull request ${number} files could not be read`);
+      }
+      files.push(...batch.files);
+      if (batch.files.length < 100) return files;
+    }
+    throw new HttpError(502, `save pull request ${number} file list is incomplete`);
+  }
+
   async findOpenSavePullRequest(repo, branch) {
     if (typeof this.github.listPullRequests !== 'function') return null;
     const open = await this.github.listPullRequests(repo, {
@@ -3044,12 +3060,9 @@ export class ModelAuthStatus {
 
     let files = [];
     try {
-      const page = await this.github.pullRequestFilesPage(repo, existing.number, {
-        perPage: 100,
-        page: 1,
-      });
-      files = page?.files || [];
+      files = await this.savePullRequestFiles(repo, existing.number);
     } catch (err) {
+      if (err instanceof HttpError) throw err;
       throw new HttpError(
         502,
         `save pull request ${existing.number} files could not be read (${String(err.message || err).slice(0, 200)})`,
@@ -3243,8 +3256,17 @@ export class ModelAuthStatus {
           'refusing to merge: the egress allowlist is not the subscription-host change that was composed',
         );
     }
-    const page = await this.github.pullRequestFilesPage(repo, pr.number, { perPage: 5, page: 1 });
-    assertDefaultModelDiff(page?.files, {
+    let mergeFiles;
+    try {
+      mergeFiles = await this.savePullRequestFiles(repo, pr.number);
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(
+        502,
+        `refusing to merge: the pull request files could not be read (${String(err.message || err).slice(0, 200)})`,
+      );
+    }
+    assertDefaultModelDiff(mergeFiles, {
       path,
       family,
       model,

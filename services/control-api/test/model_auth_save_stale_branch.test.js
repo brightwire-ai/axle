@@ -815,6 +815,74 @@ test('saveDefaultModel: a refused lease does not close the pull request or open 
   clearMergeClassesCache();
 });
 
+test('saveDefaultModel: an extra file after the first files page is recovered, not rewritten', async () => {
+  clearMergeClassesCache();
+  const github = makeSaveGitHub({ tipValues: COMPOSED_VALUES });
+  const valuesFile = {
+    filename: VALUES_PATH,
+    status: 'modified',
+    patch: patchOf(MAIN_VALUES, COMPOSED_VALUES),
+  };
+  const fillers = Array.from({ length: 99 }, (_, i) => ({
+    filename: `charts/filler-${String(i).padStart(2, '0')}.yaml`,
+    status: 'modified',
+    patch: '@@ -1 +1 @@\n-old\n+new\n',
+  }));
+  const hidden = {
+    filename: 'charts/hidden.yaml',
+    status: 'modified',
+    patch: '@@ -1 +1 @@\n-old\n+new\n',
+  };
+  const pages = [];
+  github.pullRequestFilesPage = async (_repo, _number, { perPage = 100, page = 1 } = {}) => {
+    pages.push(Number(page));
+    const all = [valuesFile, ...fillers, hidden];
+    const start = (Number(page) - 1) * Number(perPage);
+    return { page, perPage, files: all.slice(start, start + Number(perPage)) };
+  };
+  const before = github.heads[SAVE_BRANCH];
+  const { status } = makeStatus(github);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
+    (e) =>
+      e.status === 409 &&
+      /pull\/17/.test(e.message) &&
+      String(e.message).includes(DEFAULT_MODEL_BRANCH_RECOVERY),
+  );
+  assert.equal(github.heads[SAVE_BRANCH], before);
+  assert.equal(github.rebuildCalls.length, 0);
+  assert.ok(pages.includes(2), 'Save reads past the first files page');
+  clearMergeClassesCache();
+});
+
+test('saveDefaultModel: a full files page whose next page cannot be read fails closed', async () => {
+  clearMergeClassesCache();
+  const github = makeSaveGitHub({ tipValues: COMPOSED_VALUES });
+  github.pullRequestFilesPage = async (_repo, _number, { page = 1 } = {}) => {
+    if (Number(page) === 1) {
+      return {
+        page: 1,
+        perPage: 100,
+        files: Array.from({ length: 100 }, (_, i) => ({
+          filename: i === 0 ? VALUES_PATH : `charts/filler-${i}.yaml`,
+          status: 'modified',
+          patch: '@@ -1 +1 @@\n-old\n+new\n',
+        })),
+      };
+    }
+    throw new Error('files page 2 unavailable');
+  };
+  const { status } = makeStatus(github);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
+    (e) => e.status === 502 && /files could not be read/.test(e.message),
+  );
+  assert.equal(github.rebuildCalls.length, 0);
+  clearMergeClassesCache();
+});
+
 test('saveDefaultModel: a compare error fails closed and does not rebuild', async () => {
   clearMergeClassesCache();
   const github = makeSaveGitHub({ tipValues: COMPOSED_VALUES });
