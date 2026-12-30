@@ -97,6 +97,8 @@ export class FakeGoogle {
   permissionPostCorrupt = false;
   /** Number of permissions.delete calls to fail with HTTP 500 before succeeding. */
   permissionDeleteFailures = 0;
+  /** When > 0, permissions.list returns at most this many items per page with nextPageToken. */
+  permissionListPageSize = 0;
 
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   constructor(fixture: any = FIXTURE) {
@@ -693,8 +695,30 @@ export class FakeGoogle {
           permissionDetails: [{ inherited: true }],
         },
       ]);
-      // biome-ignore lint/correctness/noVoidTypeReturn: existing void return is part of the signature
-      if (permList && method === 'GET') return this.json(res, 200, { permissions: perms });
+      if (permList && method === 'GET') {
+        if (this.permissionListPageSize > 0) {
+          const rawStart = Number.parseInt(url.searchParams.get('pageToken') ?? '0', 10);
+          const start = Number.isFinite(rawStart) && rawStart >= 0 ? rawStart : 0;
+          const rawSize = Number.parseInt(
+            url.searchParams.get('pageSize') ?? String(this.permissionListPageSize),
+            10,
+          );
+          const size = Math.min(
+            this.permissionListPageSize,
+            Number.isFinite(rawSize) && rawSize > 0 ? rawSize : this.permissionListPageSize,
+          );
+          const page = perms.slice(start, start + size);
+          const nextPageToken =
+            start + page.length < perms.length ? String(start + page.length) : undefined;
+          // biome-ignore lint/correctness/noVoidTypeReturn: existing void return is part of the signature
+          return this.json(res, 200, {
+            permissions: page,
+            ...(nextPageToken ? { nextPageToken } : {}),
+          });
+        }
+        // biome-ignore lint/correctness/noVoidTypeReturn: existing void return is part of the signature
+        return this.json(res, 200, { permissions: perms });
+      }
       if (permList && method === 'POST') {
         if (this.permissionStatus !== 200) {
           // biome-ignore lint/correctness/noVoidTypeReturn: existing void return is part of the signature

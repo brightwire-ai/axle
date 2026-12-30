@@ -218,6 +218,7 @@ describe('gdrive_slides_insert_image', () => {
     fake.allowAnyoneGrant = true;
     fake.permissionPostCorrupt = false;
     fake.permissionDeleteFailures = 0;
+    fake.permissionListPageSize = 0;
     slidesSeen.length = 0;
     slidesMode = 'ok';
     deckRevision = 'rev-s1';
@@ -394,5 +395,48 @@ describe('gdrive_slides_insert_image', () => {
     });
     assert.equal(r.isError, true);
     assert.match(r.text, /cleanup failed/i);
+  });
+
+  it('paginates permissions.list and deletes a page-2 anyone grant when create response is corrupt', async () => {
+    const deckId = await seedDeck(port);
+    fake.seen.length = 0;
+    fake.permissionPostCorrupt = true;
+    fake.permissionListPageSize = 2;
+
+    const r = await call(port, 'alpha', 'gdrive_slides_insert_image', {
+      presentationId: deckId,
+      slideId: 'p',
+      imageBase64: PNG.toString('base64'),
+    });
+    assert.equal(r.isError, true);
+    const listCalls = fake.seen.filter(
+      (s) => s.method === 'GET' && /\/drive\/v3\/files\/[^/]+\/permissions\?/.test(s.path),
+    );
+    assert.ok(
+      listCalls.length >= 2,
+      `expected paginated permissions.list calls, got ${listCalls.length}`,
+    );
+    const firstListCall = listCalls[0];
+    assert.ok(firstListCall, 'expected first permissions.list call');
+    const page1Params = new URL(firstListCall.path, 'http://127.0.0.1').searchParams;
+    assert.equal(page1Params.get('fields'), 'nextPageToken,permissions(id,type,role)');
+    assert.equal(page1Params.get('pageSize'), '100');
+    assert.ok(
+      listCalls.some(
+        (s) => new URL(s.path, 'http://127.0.0.1').searchParams.get('pageToken') === '2',
+      ),
+      'expected follow-up permissions.list call with pageToken=2',
+    );
+    const deleteCalls = fake.seen.filter(
+      (s) => s.method === 'DELETE' && /\/drive\/v3\/files\/[^/]+\/permissions\//.test(s.path),
+    );
+    assert.equal(deleteCalls.length, 1, 'expected page-2 anyone grant to be deleted');
+    const uploadedFileId = deleteCalls[0]?.path.match(
+      /^\/drive\/v3\/files\/([^/]+)\/permissions\//,
+    )?.[1];
+    assert.ok(uploadedFileId, 'expected uploaded image fileId from DELETE call');
+    const perms = fake.fixture.permissions?.[decodeURIComponent(uploadedFileId)] ?? [];
+    // biome-ignore lint/suspicious/noExplicitAny: fixture object
+    assert.equal(perms.filter((p: any) => p.type === 'anyone').length, 0);
   });
 });
