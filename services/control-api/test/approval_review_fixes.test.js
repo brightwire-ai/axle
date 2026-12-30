@@ -12,6 +12,7 @@ import { ConfirmationStore } from '../src/confirmations.js';
 import { createPlankaHook } from '../src/hooks/planka.js';
 import { MemoryMentionQueue } from '../src/mention-queue.js';
 import { OidcVerifier } from '../src/oidc.js';
+import { TeamsAdminIntake } from '../src/teams-admin-intake.js';
 import { FakeAudit } from './fakes.js';
 import { claims, HUB_JWKS, jwksFetch, makeKey, mint, oidcConfig } from './oidc_helpers.js';
 
@@ -955,6 +956,181 @@ test('an approval does not report success when resume delivery fails', async () 
     (err) => err.status === 503,
   );
   const latest = await store.findLatestByTarget('card', '9');
-  assert.equal(latest.state, 'failed');
+  assert.equal(latest.state, 'approved');
   assert.equal(latest.resumeEventId, null);
+});
+
+test('buildRouter accepts mentionQueue without an injected approvals coordinator', () => {
+  assert.doesNotThrow(() => buildRouter({ mentionQueue: new MemoryMentionQueue() }));
+});
+
+test('a resume failure after apply retries resume without applying the request twice', async () => {
+  const confirmations = new ConfirmationStore();
+  const store = new MemoryApprovalDecisionsStore();
+  const req = {
+    id: 'req-resume',
+    slug: 'hub',
+    kind: 'support',
+    status: 'needs-human',
+    payload: { cardId: '15' },
+    updatedAt: new Date().toISOString(),
+  };
+  let approveCalls = 0;
+  let failResume = true;
+  const queued = [];
+  const approvals = new ApprovalCoordinator({
+    requests: {
+      async get() {
+        return { ...req };
+      },
+      async approve() {
+        approveCalls += 1;
+        req.status = 'approved';
+        return { ...req };
+      },
+    },
+    mentionQueue: {
+      async enqueue(row) {
+        if (failResume) throw new Error('queue down');
+        queued.push(row);
+        return { inserted: true, id: row.id, postId: row.postId };
+      },
+    },
+    audit: new FakeAudit(),
+    confirmations,
+    store,
+  });
+  await assert.rejects(
+    () => confirmRequest(approvals, confirmations, 'req:req-resume'),
+    (err) => err.status === 503,
+  );
+  assert.equal(req.status, 'approved');
+  assert.equal(approveCalls, 1);
+  const pendingResume = await store.findLatestByTarget('request', 'req-resume');
+  assert.equal(pendingResume.state, 'approved');
+  assert.equal(pendingResume.resumeEventId, null);
+  failResume = false;
+  const retry = await approvals.decide(ADMIN, 'req:req-resume', 'approve', {});
+  assert.equal(retry.ok, true);
+  assert.equal(approveCalls, 1);
+  assert.equal(queued.filter((row) => row.kind === 'approval.resumed').length, 1);
+});
+
+test('a Planka plan approval does not report success when resume is not queued', async () => {
+  const approvals = new ApprovalCoordinator({
+    plans: {
+      async handleApproval() {
+        return {
+          handled: true,
+          ok: true,
+          plan: {
+            id: 'plan-1',
+            actionId: 'cloud-power-pause',
+            expiresAt: '2099-01-01T00:00:00.000Z',
+          },
+        };
+      },
+    },
+    mentionQueue: {
+      async enqueue() {
+        return { inserted: false, status: 'full' };
+      },
+    },
+    audit: new FakeAudit(),
+    store: new MemoryApprovalDecisionsStore(),
+    planka: {
+      async call() {
+        return {
+          comments: [{ id: 'c-plan', userId: 'planka-admin', text: '## APPROVE PLAN 1' }],
+        };
+      },
+    },
+  });
+  await assert.rejects(
+    () =>
+      approvals.handlePlankaComment({
+        cardId: '15',
+        text: '## APPROVE PLAN 1',
+        messageId: 'c-plan',
+      }),
+    (err) => err.status === 503,
+  );
+});
+
+test('a Teams plan approval does not report success when resume is not queued', async () => {
+  const intake = new TeamsAdminIntake({
+    enabled: true,
+    appId: '22222222-3333-4444-5555-666666666666',
+    tenantId: '11111111-2222-3333-4444-555555555555',
+    allow: [
+      {
+        teamId: 'aaaa1111-bbbb-2222-cccc-333333333333',
+        channelId: '19:adminchan0123456789@thread.tacv2',
+      },
+    ],
+    verifier: {
+      async verify() {
+        return { serviceurl: 'https://smba.trafficmanager.net/amer/' };
+      },
+    },
+    store: new MemoryMentionQueue(),
+    chatIdentities: {
+      async resolveHubAdminAuthor() {
+        return { ok: true, keycloakSubject: 'admin-sub' };
+      },
+    },
+    plans: {
+      async handleApproval() {
+        return {
+          handled: true,
+          ok: true,
+          plan: { id: 'plan-teams', actionId: 'cloud-power-pause' },
+        };
+      },
+    },
+    approvals: {
+      async requirePlanResume() {
+        const err = new Error('approval resume was not queued');
+        err.status = 503;
+        throw err;
+      },
+    },
+    audit: new FakeAudit(),
+  });
+  await assert.rejects(
+    () =>
+      intake.handleActivity({
+        authorization: 'Bearer test-token',
+        body: {
+          type: 'message',
+          id: '1733800000999',
+          timestamp: '2026-12-10T18:00:00.000Z',
+          serviceUrl: 'https://smba.trafficmanager.net/amer/',
+          from: {
+            id: '29:user-handle-1',
+            aadObjectId: '77777777-8888-9999-aaaa-bbbbbbbbbbbb',
+            role: 'user',
+          },
+          conversation: {
+            id: '19:adminchan0123456789@thread.tacv2;messageid=1733800000001',
+            conversationType: 'channel',
+            tenantId: '11111111-2222-3333-4444-555555555555',
+          },
+          recipient: { id: '28:22222222-3333-4444-5555-666666666666' },
+          text: '<at>Axle Admin Assistant</at> approve plan 1',
+          entities: [
+            {
+              type: 'mention',
+              mentioned: { id: '28:22222222-3333-4444-5555-666666666666' },
+            },
+          ],
+          channelData: {
+            tenant: { id: '11111111-2222-3333-4444-555555555555' },
+            teamsTeamId: 'aaaa1111-bbbb-2222-cccc-333333333333',
+            teamsChannelId: '19:adminchan0123456789@thread.tacv2',
+          },
+        },
+      }),
+    (err) => err.status === 503,
+  );
 });

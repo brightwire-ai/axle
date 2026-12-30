@@ -154,7 +154,10 @@ export function createPlankaHook({
           messageId: body?.data?.item?.id || '',
         });
       } catch (err) {
+        seen.delete(delivery);
         log.warn('planka hook: approval routing failed', { slug, error: err.message });
+        if (err instanceof HttpError) throw err;
+        throw new HttpError(503, 'approval routing failed');
       }
     }
     const editor =

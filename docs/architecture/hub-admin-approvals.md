@@ -43,7 +43,7 @@ A duplicate approval returns `409`. An expired approval returns `410`. Both are 
 
 ## Auto-resume
 
-A verified approval of a plan, request, or gated card step enqueues exactly one textless `approval.resumed` work row keyed by approval id and wakes the outbox immediately. Default mention wait and webhook delivery include `approval.resumed`. Listing pending approvals registers hub review-list cards. Planka approval comments are accepted only on the hub slug, and the comment author is re-read from Planka before deciding. Card and ticket approvals resume even when plans are disabled.
+A verified approval of a plan, request, or gated card step enqueues exactly one textless `approval.resumed` work row keyed by approval id and wakes the outbox immediately. Default mention wait and webhook delivery include `approval.resumed`. An approval does not report success unless that resume row is queued. If the plan, request, or card step is already applied and the resume row is missing, a later decision retries only the resume and does not apply the change again. Teams and Planka plan approvals use the same rule. Listing pending approvals registers hub review-list cards. Planka approval comments are accepted only on the hub slug, and the comment author is re-read from Planka before deciding. Card and ticket approvals resume even when plans are disabled.
 
 ## High-risk authorization
 

@@ -1296,10 +1296,18 @@ export class ApprovalCoordinator {
     }
 
     const existing = await this.store.findLatestByTarget(targetKind, targetId);
+    const sameCycle =
+      targetKind !== 'card' || String(existing?.cycleKey || '') === String(loaded.cycleKey || '');
+    const resumeRetry =
+      decision === 'approve' &&
+      existing?.state === 'approved' &&
+      !existing.resumeEventId &&
+      sameCycle;
     if (
       existing &&
       (existing.state === 'approved' || existing.state === 'rejected') &&
-      (targetKind !== 'card' || String(existing.cycleKey || '') === String(loaded.cycleKey || ''))
+      sameCycle &&
+      !resumeRetry
     ) {
       await this._auditEvent(
         'approval.duplicate_refused',
@@ -1325,7 +1333,7 @@ export class ApprovalCoordinator {
       });
     }
 
-    if (payloadHash && loaded.payloadHash && payloadHash !== loaded.payloadHash) {
+    if (!resumeRetry && payloadHash && loaded.payloadHash && payloadHash !== loaded.payloadHash) {
       await this._auditRefusal(
         'approval.denied',
         actorOf(principal),
@@ -1347,7 +1355,7 @@ export class ApprovalCoordinator {
       });
     }
 
-    if (targetKind === 'request') {
+    if (!resumeRetry && targetKind === 'request') {
       await this._requireConfirmation({
         principal,
         confirmationId,
@@ -1360,7 +1368,7 @@ export class ApprovalCoordinator {
         scope,
         slug: loaded.slug,
       });
-    } else if (cls.requiresConfirmationStep && decision === 'approve') {
+    } else if (!resumeRetry && cls.requiresConfirmationStep && decision === 'approve') {
       await this._requireConfirmation({
         principal,
         confirmationId,
@@ -1398,6 +1406,40 @@ export class ApprovalCoordinator {
     }
     this._inFlightTargets.add(lockKey);
     try {
+      if (resumeRetry) {
+        if (this._expired(loaded.expiresAt) || this._expired(existing.expiresAt)) {
+          throw new HttpError(410, 'approval expired', { code: 'approval_expired' });
+        }
+        const resume = await this._queueResume({
+          decisionId: existing.id,
+          targetKind,
+          targetId,
+          loaded,
+          cls,
+          surface,
+          approverSubject: auth.subject,
+        });
+        if (targetKind !== 'card' && typeof this.store.clearPending === 'function') {
+          await this.store.clearPending(targetKind, targetId);
+        }
+        return {
+          ok: true,
+          approvalId,
+          decisionId: existing.id,
+          status: 'approved',
+          decidedBy: auth.actor,
+          decidedAt: existing.decidedAt || new Date(this.now()).toISOString(),
+          surface,
+          action: loaded.actionId,
+          riskTier: cls.riskTier,
+          tierCode: cls.tier,
+          auditId: existing.auditId || null,
+          resume: {
+            triggered: Boolean(resume.triggered),
+            eventId: resume.eventId || null,
+          },
+        };
+      }
       if (this._expired(loaded.expiresAt)) {
         await this._auditEvent(
           'approval.expired_refused',
@@ -1556,41 +1598,15 @@ export class ApprovalCoordinator {
 
       let resume = { triggered: false, eventId: null };
       if (decision === 'approve') {
-        try {
-          resume = await enqueueApprovalResumed(this.mentionQueue, {
-            decisionId,
-            targetKind,
-            targetId,
-            planId: targetKind === 'plan' ? targetId : null,
-            requestId: targetKind === 'request' ? targetId : null,
-            cardId: loaded.cardId || (targetKind === 'card' ? targetId : null),
-            threadRef: loaded.threadRef,
-            actionId: loaded.actionId,
-            tierCode: cls.tier,
-            surface,
-            outcome: 'approved',
-            approverSubject: auth.subject,
-            approvedAt: new Date(this.now()).toISOString(),
-            now: this.now,
-          });
-        } catch (err) {
-          if (typeof this.store.updateResume === 'function') {
-            await this.store.updateResume(decisionId, { state: 'failed', now: this.now() });
-          }
-          throw err;
-        }
-        if (!resume.triggered || !resume.eventId) {
-          if (typeof this.store.updateResume === 'function') {
-            await this.store.updateResume(decisionId, { state: 'failed', now: this.now() });
-          }
-          throw new HttpError(503, 'approval resume was not queued');
-        }
-        await this.store.updateResume(decisionId, {
-          resumeEventId: resume.eventId,
-          resumedAt: new Date(this.now()).toISOString(),
-          now: this.now(),
+        resume = await this._queueResume({
+          decisionId,
+          targetKind,
+          targetId,
+          loaded,
+          cls,
+          surface,
+          approverSubject: auth.subject,
         });
-        await this._wake();
       }
 
       // Cards stay registered for the open review cycle so a later listing
@@ -1776,16 +1792,18 @@ export class ApprovalCoordinator {
         postedAt: new Date(this.now()).toISOString(),
       });
       if (approval?.handled) {
-        if (approval.ok) {
-          await this._resumeExisting({
-            targetKind: 'plan',
-            targetId: approval.plan?.id,
-            actionId: approval.plan?.actionId,
+        const plan = approval.plan;
+        const retryApproved =
+          approval.ok !== true &&
+          String(approval.reason || '') === 'invalid_state:approved' &&
+          plan?.id;
+        if (approval.ok || retryApproved) {
+          await this.requirePlanResume(plan, {
             surface: 'planka',
             cardId,
-            expiresAt: approval.plan?.expiresAt,
             approverSubject: authorProviderUserId,
           });
+          return { ...approval, ok: true, plan };
         }
         return approval;
       }
@@ -1850,6 +1868,40 @@ export class ApprovalCoordinator {
     } catch (err) {
       return { handled: true, ok: false, reason: err.message, status: err.status };
     }
+  }
+
+  async _queueResume({ decisionId, targetKind, targetId, loaded, cls, surface, approverSubject }) {
+    let resume;
+    try {
+      resume = await enqueueApprovalResumed(this.mentionQueue, {
+        decisionId,
+        targetKind,
+        targetId,
+        planId: targetKind === 'plan' ? targetId : null,
+        requestId: targetKind === 'request' ? targetId : null,
+        cardId: loaded.cardId || (targetKind === 'card' ? targetId : null),
+        threadRef: loaded.threadRef,
+        actionId: loaded.actionId,
+        tierCode: cls.tier,
+        surface,
+        outcome: 'approved',
+        approverSubject,
+        approvedAt: new Date(this.now()).toISOString(),
+        now: this.now,
+      });
+    } catch {
+      throw new HttpError(503, 'approval resume was not queued');
+    }
+    if (!resume.triggered || !resume.eventId) {
+      throw new HttpError(503, 'approval resume was not queued');
+    }
+    await this.store.updateResume(decisionId, {
+      resumeEventId: resume.eventId,
+      resumedAt: new Date(this.now()).toISOString(),
+      now: this.now(),
+    });
+    await this._wake();
+    return resume;
   }
 
   async _resumeExisting({
@@ -1941,6 +1993,16 @@ export class ApprovalCoordinator {
       expiresAt: plan.expiresAt,
       approverSubject,
     });
+  }
+
+  async requirePlanResume(plan, opts = {}) {
+    const resume = await this.resumeVerifiedPlan({ plan, ...opts });
+    if (resume?.reason === 'already_resumed') return resume;
+    if (resume?.reason === 'expired') throw new HttpError(410, 'approval expired');
+    if (!resume?.triggered || !resume?.eventId) {
+      throw new HttpError(503, 'approval resume was not queued');
+    }
+    return resume;
   }
 
   async resumeApprovedRequest(request, { surface = 'pulse-assistant', principal = null } = {}) {

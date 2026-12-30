@@ -471,24 +471,27 @@ export class TeamsAdminIntake {
         postedAt: body.timestamp || new Date(this.now()).toISOString(),
       });
       if (approval?.handled) {
-        if (approval.ok && this.approvals?.resumeVerifiedPlan) {
-          try {
-            await this.approvals.resumeVerifiedPlan({
-              plan: approval.plan,
-              surface: 'teams',
-              approverSubject: authorOid,
-            });
-          } catch (err) {
-            log.warn('teams plan approval resume failed', { error: err.message });
+        const plan = approval.plan;
+        const retryApproved =
+          approval.ok !== true &&
+          String(approval.reason || '') === 'invalid_state:approved' &&
+          plan?.id;
+        if (approval.ok || retryApproved) {
+          if (typeof this.approvals?.requirePlanResume !== 'function') {
+            throw new HttpError(503, 'approval coordinator is not configured');
           }
+          await this.approvals.requirePlanResume(plan, {
+            surface: 'teams',
+            approverSubject: authorOid,
+          });
         }
         return {
           status: 200,
           body: {
             accepted: true,
             handledBy: 'plans',
-            ok: approval.ok,
-            reason: approval.reason || null,
+            ok: approval.ok || Boolean(retryApproved),
+            reason: retryApproved ? null : approval.reason || null,
           },
         };
       }

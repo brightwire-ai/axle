@@ -2594,7 +2594,7 @@ export class PlansService {
           text: `Plan ${cmd.verb} refused (${reason})${detail ? `: ${detail}` : ''}.`,
         });
       }
-      return { handled: true, ok: false, reason, detail };
+      return { handled: true, ok: false, reason, detail, plan: target || null };
     };
 
     // 1. Live, uncached Keycloak hub-admins verification (PRD 7.3, 9.4, A5).
