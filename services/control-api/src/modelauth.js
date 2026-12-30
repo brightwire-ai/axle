@@ -46,6 +46,7 @@ import {
   providersFromStatus,
   codingTransportReady as transportReadyFor,
 } from './coding-route.js';
+import { planDefaultModelBranchReuse } from './default-model-branch-reuse.js';
 import { setPathScalar } from './fleet.js';
 import { HttpError } from './http.js';
 import { INDEPENDENT_REVIEW_CONTEXT } from './independent-review.js';
@@ -1855,6 +1856,24 @@ export function assertDefaultModelDiff(
 }
 
 const sameSha = (a, b) => Boolean(a && b) && String(a).toLowerCase() === String(b).toLowerCase();
+
+/** Unified-ish patch of two file texts. Only the +/- lines are consumed by the one-key guard. */
+function tipPatchOf(before, after) {
+  const a = String(before ?? '').split('\n');
+  const b = String(after ?? '').split('\n');
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA -= 1;
+    endB -= 1;
+  }
+  const out = [`@@ -${start + 1},${endA - start} +${start + 1},${endB - start} @@`];
+  for (let i = start; i < endA; i++) out.push(`-${a[i]}`);
+  for (let i = start; i < endB; i++) out.push(`+${b[i]}`);
+  return out.length > 1 ? out.join('\n') : null;
+}
 // Bounded backoff when GitHub's PR head metadata briefly lags behind a branch ref update.
 const DEFAULT_HEAD_SYNC_DELAYS_MS = Object.freeze([250, 500, 1000, 1500, 2000]);
 
@@ -2770,6 +2789,292 @@ export class ModelAuthStatus {
   }
 
   /**
+   * Files that differ between current fleet base and the save branch tip. Uses the compare API
+   * (`base...tip`) and then re-reads each path at both refs so a stale merge-base PR file list cannot
+   * invent unrelated keys. Falls back to the pull request file list when compare is unavailable.
+   */
+  async defaultModelTipDiff(repo, headSha, prNumber) {
+    const base = this.fleetCfg.base;
+    if (typeof this.github.compareCommits !== 'function' || !headSha) {
+      const page = await this.github.pullRequestFilesPage(repo, prNumber, { perPage: 5, page: 1 });
+      return page?.files;
+    }
+    let cmp;
+    try {
+      cmp = await this.github.compareCommits(repo, base, headSha);
+    } catch {
+      const page = await this.github.pullRequestFilesPage(repo, prNumber, { perPage: 5, page: 1 });
+      return page?.files;
+    }
+    const names = new Set(
+      (Array.isArray(cmp?.files) ? cmp.files : []).map((file) => file?.filename).filter(Boolean),
+    );
+    if (typeof this.github.treeFiles === 'function') {
+      const [baseTree, headTree] = await Promise.all([
+        this.github.treeFiles(repo, base),
+        this.github.treeFiles(repo, headSha),
+      ]);
+      if (baseTree?.truncated || headTree?.truncated) {
+        throw new HttpError(409, 'refusing to merge: the pull request shows no readable diff');
+      }
+      const baseBlobs = new Map((baseTree?.files || []).map((file) => [file.path, file.sha]));
+      const headBlobs = new Map((headTree?.files || []).map((file) => [file.path, file.sha]));
+      for (const path of new Set([...baseBlobs.keys(), ...headBlobs.keys()])) {
+        if (baseBlobs.get(path) !== headBlobs.get(path)) names.add(path);
+      }
+    }
+    if (!names.size) {
+      const page = await this.github.pullRequestFilesPage(repo, prNumber, { perPage: 5, page: 1 });
+      return page?.files;
+    }
+    const files = [];
+    for (const filename of names) {
+      const before = await this.github.getFile(repo, filename, base);
+      const after = await this.github.getFile(repo, filename, headSha);
+      if ((before?.text ?? null) === (after?.text ?? null)) continue;
+      const compared = (cmp?.files || []).find((file) => file?.filename === filename);
+      files.push({
+        filename,
+        status: !before ? 'added' : !after ? 'removed' : compared?.status || 'modified',
+        patch: tipPatchOf(before?.text, after?.text) || compared?.patch || null,
+      });
+    }
+    return files;
+  }
+
+  async openDefaultModelSavePullRequest({ repo, branch, composed, copy }) {
+    return (
+      (await this.pendingBranchPr(repo, branch, composed.files, {
+        title: copy.title,
+        body: copy.body,
+        draft: false,
+      })) ??
+      (await this.github.openPullRequest({
+        repo,
+        base: this.fleetCfg.base,
+        branch,
+        files: composed.files,
+        title: copy.title,
+        body: copy.body,
+        author: { name: 'axle-control-api', email: 'control-api@axle.invalid' },
+        draft: false,
+      }))
+    );
+  }
+
+  async findOpenSavePullRequest(repo, branch) {
+    if (typeof this.github.listPullRequests !== 'function') return null;
+    try {
+      const open = await this.github.listPullRequests(repo, {
+        state: 'open',
+        head: `${repo.split('/')[0]}:${branch}`,
+        perPage: 5,
+      });
+      return (
+        (open || []).find(
+          (p) => p.headRef === branch && p.headSha && (!p.headRepo || p.headRepo === repo),
+        ) || null
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  async saveBranchTipFiles(repo, headSha, paths) {
+    const headFiles = {};
+    for (const path of paths) {
+      const head = await this.github.getFile(repo, path, headSha);
+      headFiles[path] = head?.text ?? null;
+    }
+    return headFiles;
+  }
+
+  saveBranchIsStale(compare) {
+    if (!compare) return false;
+    const status = String(compare.status || '');
+    return status === 'behind' || status === 'diverged' || Number(compare.behindBy) > 0;
+  }
+
+  saveBranchHasExtraTipChanges(tipFiles, composedFiles, tipDiff) {
+    for (const [path, text] of Object.entries(composedFiles || {})) {
+      if (tipFiles[path] !== text) return true;
+    }
+    const allowed = new Set(Object.keys(composedFiles || {}));
+    return (tipDiff || []).some((file) => file?.filename && !allowed.has(file.filename));
+  }
+
+  datedSaveBranch(branch) {
+    const stamp = new Date(this.now()).toISOString().slice(0, 10).replace(/-/g, '');
+    return `${branch}-${stamp}`;
+  }
+
+  async closeStaleSavePullRequest(repo, pr) {
+    if (!pr?.number || typeof this.github.updatePullRequest !== 'function') return false;
+    try {
+      await this.github.updatePullRequest(repo, pr.number, { state: 'closed' });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async rebuildDefaultModelSaveBranch({ repo, branch, composed, copy, existing }) {
+    const author = { name: 'axle-control-api', email: 'control-api@axle.invalid' };
+    if (typeof this.github.rebuildBranchFromBase === 'function') {
+      try {
+        const rebuilt = await this.github.rebuildBranchFromBase({
+          repo,
+          base: this.fleetCfg.base,
+          branch,
+          files: composed.files,
+          message: copy.title,
+          author,
+        });
+        const open = existing || (await this.findOpenSavePullRequest(repo, branch));
+        if (open) {
+          await this.syncPullRequestMetadata(repo, open, { title: copy.title, body: copy.body });
+          return {
+            number: open.number,
+            url: open.url,
+            branch,
+            sha: rebuilt.sha,
+            reused: true,
+          };
+        }
+        return this.github.openPullRequest({
+          repo,
+          base: this.fleetCfg.base,
+          branch,
+          files: composed.files,
+          title: copy.title,
+          body: copy.body,
+          author,
+          draft: false,
+        });
+      } catch {
+        // Fall through: close the stale pull request and open a dated branch from current base.
+      }
+    }
+    if (existing) await this.closeStaleSavePullRequest(repo, existing);
+    let dated = this.datedSaveBranch(branch);
+    if (typeof this.github.headSha === 'function') {
+      try {
+        const taken = await this.github.headSha(repo, dated);
+        if (taken) {
+          const time = new Date(this.now()).toISOString().slice(11, 19).replace(/:/g, '');
+          dated = `${dated}-${time}`;
+        }
+      } catch {
+        // A missing dated branch is the common case.
+      }
+    }
+    return this.github.openPullRequest({
+      repo,
+      base: this.fleetCfg.base,
+      branch: dated,
+      files: composed.files,
+      title: copy.title,
+      body: copy.body,
+      author,
+      draft: false,
+    });
+  }
+
+  /**
+   * Open, reuse, or rebuild the Save pull request. A branch that has diverged from current base, or
+   * whose tip carries anything beyond the composed one-key change, is rebuilt from current base.
+   */
+  async prepareDefaultModelSavePr({ repo, branch, composed, copy }) {
+    // Fakes and older clients without compare keep the previous open-or-reuse path.
+    if (typeof this.github.compareCommits !== 'function') {
+      return this.openDefaultModelSavePullRequest({ repo, branch, composed, copy });
+    }
+    const existing = await this.findOpenSavePullRequest(repo, branch);
+    const composedPaths = Object.keys(composed.files || {});
+    let currentBaseSha = null;
+    if (typeof this.github.headSha === 'function') {
+      try {
+        currentBaseSha = await this.github.headSha(repo, this.fleetCfg.base);
+      } catch {
+        currentBaseSha = null;
+      }
+    }
+    let branchRefSha = existing?.headSha || null;
+    if (typeof this.github.headSha === 'function') {
+      try {
+        branchRefSha = (await this.github.headSha(repo, branch)) || branchRefSha;
+      } catch {
+        // Keep the pull request head when the branch ref cannot be read.
+      }
+    }
+    const tipSha = branchRefSha || existing?.headSha || null;
+    let compare = null;
+    if (tipSha && typeof this.github.compareCommits === 'function') {
+      try {
+        compare = await this.github.compareCommits(repo, this.fleetCfg.base, tipSha);
+      } catch {
+        compare = null;
+      }
+    }
+    const tipDiff =
+      tipSha && typeof this.github.compareCommits === 'function'
+        ? await this.defaultModelTipDiff(repo, tipSha, existing?.number)
+        : [];
+    const tipFiles = tipSha ? await this.saveBranchTipFiles(repo, tipSha, composedPaths) : {};
+    const stale = this.saveBranchIsStale(compare);
+    const extra = tipSha
+      ? this.saveBranchHasExtraTipChanges(tipFiles, composed.files, tipDiff)
+      : false;
+
+    if (existing && typeof this.github.pullRequestFilesPage === 'function') {
+      let files = [];
+      try {
+        const page = await this.github.pullRequestFilesPage(repo, existing.number, {
+          perPage: 5,
+          page: 1,
+        });
+        files = page?.files || [];
+      } catch {
+        files = [];
+      }
+      const plan = planDefaultModelBranchReuse({
+        path: composed.path,
+        composedFiles: composed.files,
+        existing: {
+          number: existing.number,
+          url: existing.url,
+          branch,
+          headSha: existing.headSha,
+          branchRefSha,
+          draft: existing.draft === true,
+          baseSha: stale ? existing.headSha : currentBaseSha,
+          currentBaseSha,
+          headFiles: tipFiles,
+          files: Array.isArray(tipDiff) && tipDiff.length ? tipDiff : files,
+        },
+      });
+      if (plan.action === 'reuse' && !stale && !extra) {
+        return this.openDefaultModelSavePullRequest({ repo, branch, composed, copy });
+      }
+      if (plan.action === 'recover' || stale || extra) {
+        return this.rebuildDefaultModelSaveBranch({ repo, branch, composed, copy, existing });
+      }
+    } else if (existing && (stale || extra)) {
+      return this.rebuildDefaultModelSaveBranch({ repo, branch, composed, copy, existing });
+    } else if (!existing && stale) {
+      return this.rebuildDefaultModelSaveBranch({
+        repo,
+        branch,
+        composed,
+        copy,
+        existing: null,
+      });
+    }
+
+    return this.openDefaultModelSavePullRequest({ repo, branch, composed, copy });
+  }
+
+  /**
    * `POST /api/tenants/:slug/model-auth/default-model/save` `{family, model, target?}` (Casey 2026-11-19): the hub
    * admin's Save on Model sign-ins. The same C90.1 checks as proposeDefaultModel. `target` is `hub` or `spoke`
    * and must match the slug: a spoke is never written to the hub gateway file. The edit sets
@@ -2811,23 +3116,12 @@ export class ModelAuthStatus {
     });
     // A branch of its own: the spoke Propose change branch holds a DRAFT pull request, and a draft cannot merge.
     const branch = `model-auth/${slug}/${family}-model-save`;
-    // Repeated identical saves while checks run must not push a duplicate commit.
-    const pr =
-      (await this.pendingBranchPr(repo, branch, composed.files, {
-        title: copy.title,
-        body: copy.body,
-        draft: false,
-      })) ??
-      (await this.github.openPullRequest({
-        repo,
-        base: this.fleetCfg.base,
-        branch,
-        files: composed.files,
-        title: copy.title,
-        body: copy.body,
-        author: { name: 'axle-control-api', email: 'control-api@axle.invalid' },
-        draft: false,
-      }));
+    const pr = await this.prepareDefaultModelSavePr({
+      repo,
+      branch,
+      composed,
+      copy,
+    });
     const out = await this.mergeDefaultModelPr(slug, {
       family,
       model,
@@ -2913,8 +3207,8 @@ export class ModelAuthStatus {
           'refusing to merge: the egress allowlist is not the subscription-host change that was composed',
         );
     }
-    const page = await this.github.pullRequestFilesPage(repo, pr.number, { perPage: 5, page: 1 });
-    assertDefaultModelDiff(page?.files, {
+    const files = await this.defaultModelTipDiff(repo, fresh.headSha, pr.number);
+    assertDefaultModelDiff(files, {
       path,
       family,
       model,

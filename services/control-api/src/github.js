@@ -938,6 +938,66 @@ export class GitHubClient {
   }
 
   /**
+   * Rebuild `branch` as one commit of `files` on current `base` through the Git Data API.
+   * The open pull request head moves with the branch ref. This does not clone or force-push from a
+   * local checkout. A missing branch is created. A refused ref update throws so the caller can close
+   * the stale pull request and open a dated branch.
+   */
+  async rebuildBranchFromBase({ repo, base, branch, files, message, author }) {
+    const baseSha = await this.headSha(repo, base);
+    const baseCommit = await this.api('GET', `/repos/${repo}/git/commits/${baseSha}`);
+    const tree = [];
+    for (const [path, content] of Object.entries(files || {})) {
+      const blob = await this.api('POST', `/repos/${repo}/git/blobs`, {
+        content: Buffer.from(content, 'utf8').toString('base64'),
+        encoding: 'base64',
+      });
+      tree.push({ path, mode: '100644', type: 'blob', sha: blob.sha });
+    }
+    const newTree = await this.api('POST', `/repos/${repo}/git/trees`, {
+      base_tree: baseCommit.tree.sha,
+      tree,
+    });
+    const newCommit = await this.api('POST', `/repos/${repo}/git/commits`, {
+      message: message || `rebuild ${branch} from ${base}`,
+      tree: newTree.sha,
+      parents: [baseSha],
+      ...(author
+        ? {
+            author: { ...author, date: new Date(this.now()).toISOString() },
+            committer: { ...author, date: new Date(this.now()).toISOString() },
+          }
+        : {}),
+    });
+    let existed = true;
+    try {
+      await this.headSha(repo, branch);
+    } catch (err) {
+      if (err.status !== 404) throw err;
+      existed = false;
+    }
+    if (!existed) {
+      await this.api('POST', `/repos/${repo}/git/refs`, {
+        ref: `refs/heads/${branch}`,
+        sha: newCommit.sha,
+      });
+    } else {
+      // Diverged save branches cannot fast-forward onto a commit whose parent is current base.
+      await this.api('PATCH', `/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
+        sha: newCommit.sha,
+        force: true,
+      });
+    }
+    const headSha = await this.headSha(repo, branch);
+    if (String(headSha).toLowerCase() !== String(newCommit.sha).toLowerCase()) {
+      throw Object.assign(new Error(`rebuilt branch ${branch} did not move to the new commit`), {
+        status: 409,
+      });
+    }
+    return { branch, sha: headSha, baseSha };
+  }
+
+  /**
    * Create a label when the repo does not have it. 422 or 409 means it already exists (or GitHub
    * rejected a duplicate); the caller then applies it. Issues write is enough. This does not
    * change the App's permissions.
@@ -1446,7 +1506,7 @@ export class GitHubClient {
 
   /**
    * Compare base...head with its files and commits (GitHub caps files at 300 and commits at 250):
-   * { status, aheadBy, behindBy, files: [{filename, status, previousFilename}], commits: [{sha, message, date}] };
+   * { status, aheadBy, behindBy, files: [{filename, status, previousFilename, patch}], commits: [{sha, message, date}] };
    * null when either ref is unknown (404).
    */
   async compareCommits(repo, base, head) {
@@ -1468,6 +1528,7 @@ export class GitHubClient {
         filename: f.filename,
         status: String(f.status || 'modified'),
         previousFilename: f.previous_filename || null,
+        patch: f.patch == null ? null : String(f.patch),
       })),
       commits: (Array.isArray(j.commits) ? j.commits : []).map((c) => ({
         sha: c.sha,
