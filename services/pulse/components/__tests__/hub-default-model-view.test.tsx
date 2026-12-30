@@ -158,6 +158,97 @@ describe('DefaultModelControl (the hub Save)', () => {
     expect(html).not.toContain('<select');
     expect(html).not.toContain('<button');
   });
+
+  it('renders pending independent review with current vs requested model, PR link, and outstanding check (never Saved or Applied)', () => {
+    const html = mk({
+      ...PICKER,
+      pendingSave: {
+        family: 'openai',
+        state: 'pending-review',
+        applied: false,
+        reconciled: false,
+        merged: false,
+        currentModel: 'openai/gpt-5.6-sol',
+        requestedModel: 'openai/gpt-5.5',
+        outstanding: ['axle/independent-review'],
+        reason: 'checks are still pending on the head commit (axle/independent-review)',
+        pr: { number: 41, url: 'https://github.example/org/fleet/pull/41' },
+      },
+    });
+    expect(html).toContain('data-default-model-pending="acme/openai"');
+    expect(html).toContain('Pending independent review');
+    expect(html).toContain('Current: gpt-5.6-sol → Requested: gpt-5.5.');
+    expect(html).toContain('href="https://github.example/org/fleet/pull/41"');
+    expect(html).toContain('fleet pull request #41');
+    expect(html).toContain('Outstanding: axle/independent-review.');
+    expect(html).not.toContain('Saved');
+    expect(html).not.toContain('Applied');
+  });
+
+  it('renders merged-awaiting-reconcile without claiming the model is already applied', () => {
+    const html = mk({
+      ...PICKER,
+      pendingSave: {
+        family: 'openai',
+        state: 'merged',
+        applied: false,
+        reconciled: false,
+        merged: true,
+        currentModel: 'openai/gpt-5.6-sol',
+        requestedModel: 'openai/gpt-5.5',
+        outstanding: [],
+        reason: 'pull request merged; waiting for the gateway to reconcile',
+        pr: { number: 41, url: 'https://github.example/org/fleet/pull/41' },
+      },
+    });
+    expect(html).toContain('Pull request merged (awaiting reconcile)');
+    expect(html).toContain('Current: gpt-5.6-sol → Requested: gpt-5.5.');
+    expect(html).toContain('not yet applied');
+    expect(html).not.toContain('is now this spoke');
+  });
+
+  it('renders expired pending save visibly without claiming Saved, Applied, or continuing', () => {
+    const html = mk({
+      ...PICKER,
+      pendingSave: {
+        family: 'openai',
+        state: 'expired',
+        applied: false,
+        reconciled: false,
+        merged: false,
+        currentModel: 'openai/gpt-5.6-sol',
+        requestedModel: 'openai/gpt-5.5',
+        outstanding: ['axle/independent-review'],
+        reason: 'pending save expired while waiting for checks or review',
+        pr: { number: 41, url: 'https://github.example/org/fleet/pull/41' },
+      },
+    });
+    expect(html).toContain('Pending save expired');
+    expect(html).toContain('Current: gpt-5.6-sol → Requested: gpt-5.5.');
+    expect(html).not.toContain('Saved');
+    expect(html).not.toContain('Applied');
+    expect(html).not.toContain('Merge continues automatically');
+  });
+
+  it('omits non-https PR links in PendingSaveStatus', () => {
+    const html = mk({
+      ...PICKER,
+      pendingSave: {
+        family: 'openai',
+        state: 'pending-review',
+        applied: false,
+        reconciled: false,
+        merged: false,
+        currentModel: 'openai/gpt-5.6-sol',
+        requestedModel: 'openai/gpt-5.5',
+        outstanding: ['axle/independent-review'],
+        reason: 'waiting for review',
+        pr: { number: 41, url: 'http://github.example/org/fleet/pull/41' },
+      },
+    });
+    expect(html).toContain('fleet pull request #41.');
+    expect(html).not.toContain('<a href=');
+  });
 });
 
 describe("ModelAuthView rows (the Save's place in the table)", () => {

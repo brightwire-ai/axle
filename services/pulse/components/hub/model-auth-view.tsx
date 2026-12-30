@@ -38,11 +38,14 @@ import {
   normalizeAssistantProvider,
   normalizeGatewayFailoverOrder,
   normalizeGatewayProvider,
+  type PendingDefaultModelSave,
+  type PendingDefaultModelSaveState,
   providerLabel,
   type SeatSummary,
   SPOKE_PROVIDER_NAMES,
   STATE_LABELS,
   type SubscriptionModelPicker,
+  safePendingPrUrl,
   stateTone,
 } from '@/lib/model-auth';
 import { cell, HubNotice, HubTable, rowCls, StateBadge } from './hub-ui';
@@ -1384,8 +1387,99 @@ type SaveOutcome =
       path: string | null;
       seats: string[];
       unchanged: string[];
+      state?: string;
+      applied?: boolean;
+      reconciled?: boolean;
+      outstanding?: string[];
+      currentModel?: string | null;
+      requestedModel?: string | null;
+      continueOutsideRequest?: boolean;
     }
   | { kind: 'error'; message: string; signIn?: string };
+
+const PENDING_STATE_LABELS: Record<PendingDefaultModelSaveState, string> = {
+  'pending-review': 'Pending independent review',
+  'pending-checks': 'Pending checks',
+  'checks-not-started': 'Waiting for checks to start',
+  'checks-unavailable': 'Checks unavailable',
+  queued: 'Queued to merge',
+  merged: 'Pull request merged (awaiting reconcile)',
+  'failed-checks': 'Checks failed',
+  'behind-base': 'Branch behind base',
+  'head-moved': 'Pull request head moved',
+  draft: 'Pull request is a draft',
+  'not-merged': 'Not merged',
+  expired: 'Pending save expired',
+  closed: 'Pull request closed',
+};
+
+const CONTINUING_PENDING_STATES = new Set<PendingDefaultModelSaveState>([
+  'pending-review',
+  'pending-checks',
+  'checks-not-started',
+  'checks-unavailable',
+  'queued',
+]);
+
+function pendingSaveFingerprint(pending: PendingDefaultModelSave | null | undefined): string {
+  if (!pending) return '';
+  return JSON.stringify([
+    pending.state,
+    pending.pr.number,
+    pending.requestedModel,
+    pending.currentModel,
+    pending.merged,
+    pending.outstanding,
+    pending.reason,
+    pending.updatedAt ?? null,
+  ]);
+}
+
+function PendingSaveStatus({
+  slug,
+  family,
+  pending,
+}: {
+  slug: string;
+  family: ModelAuthProviderKind;
+  pending: PendingDefaultModelSave;
+}) {
+  const label = PENDING_STATE_LABELS[pending.state] ?? 'Pending';
+  const safeUrl = safePendingPrUrl(pending.pr.url);
+  const continuing = CONTINUING_PENDING_STATES.has(pending.state);
+  return (
+    <span role="status" data-default-model-pending={`${slug}/${family}`} className="block text-xs">
+      <span className="font-medium">{label}:</span>{' '}
+      {pending.currentModel && pending.requestedModel ? (
+        <>
+          Current: {nameOf(pending.currentModel)} → Requested: {nameOf(pending.requestedModel)}.{' '}
+        </>
+      ) : pending.requestedModel ? (
+        <>Requested: {nameOf(pending.requestedModel)}. </>
+      ) : null}
+      {safeUrl ? (
+        <>
+          <a href={safeUrl} target="_blank" rel="noopener noreferrer" className="underline">
+            fleet pull request #{pending.pr.number}
+          </a>
+          .
+        </>
+      ) : (
+        <>fleet pull request #{pending.pr.number}.</>
+      )}
+      {pending.outstanding.length > 0 ? (
+        <> Outstanding: {pending.outstanding.join(', ')}.</>
+      ) : pending.reason ? (
+        <> {pending.reason}.</>
+      ) : null}
+      {pending.merged ? (
+        <> The gateway will apply it on its next reconcile; it is not yet applied.</>
+      ) : continuing ? (
+        <> Merge continues automatically once required checks and approval pass.</>
+      ) : null}
+    </span>
+  );
+}
 
 async function postDefaultModel(
   slug: string,
@@ -1409,6 +1503,7 @@ async function postDefaultModel(
       error?: string;
       signInPath?: string;
       model?: string;
+      from?: string | null;
       merged?: boolean;
       persisted?: boolean;
       reason?: string | null;
@@ -1416,6 +1511,13 @@ async function postDefaultModel(
       target?: string | null;
       seats?: string[];
       unchanged?: string[];
+      state?: string;
+      applied?: boolean;
+      reconciled?: boolean;
+      outstanding?: string[];
+      currentModel?: string | null;
+      requestedModel?: string | null;
+      continueOutsideRequest?: boolean;
       pr?: { number?: number; url?: string } | null;
     } | null;
     const isPersisted =
@@ -1438,6 +1540,19 @@ async function postDefaultModel(
       path: json?.path ?? null,
       seats: Array.isArray(json?.seats) ? json.seats : [],
       unchanged: Array.isArray(json?.unchanged) ? json.unchanged : [],
+      ...(typeof json?.state === 'string' ? { state: json.state } : {}),
+      ...(typeof json?.applied === 'boolean' ? { applied: json.applied } : {}),
+      ...(typeof json?.reconciled === 'boolean' ? { reconciled: json.reconciled } : {}),
+      ...(Array.isArray(json?.outstanding) ? { outstanding: json.outstanding } : {}),
+      ...(json?.currentModel !== undefined
+        ? { currentModel: json.currentModel }
+        : json?.from !== undefined
+          ? { currentModel: json.from }
+          : {}),
+      ...(json?.requestedModel !== undefined ? { requestedModel: json.requestedModel } : {}),
+      ...(typeof json?.continueOutsideRequest === 'boolean'
+        ? { continueOutsideRequest: json.continueOutsideRequest }
+        : {}),
     };
   } catch {
     return { kind: 'error', message: 'Pulse did not answer. Reload the page before trying again.' };
@@ -1495,12 +1610,15 @@ export function DefaultModelControl({
   family,
   picker: given,
   scope: scopeProp,
+  pendingSave: pendingSaveProp,
 }: {
   slug: string;
   family: ModelAuthProviderKind;
   picker?: SubscriptionModelPicker | null;
   /** Hub gateway, a spoke gateway, or the hub admin assistant. Omitted follows the slug. */
   scope?: DefaultModelScope;
+  /** Active default-model save PR awaiting checks/review or gateway reconciliation. */
+  pendingSave?: PendingDefaultModelSave | null;
 }) {
   const router = useRouter();
   const scope = defaultModelScope(slug, scopeProp);
@@ -1511,12 +1629,31 @@ export function DefaultModelControl({
   const [selected, setSelected] = useState(given?.current ?? given?.options[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<SaveOutcome | null>(null);
+  const [livePending, setLivePending] = useState<{
+    pending: PendingDefaultModelSave;
+    basePropKey: string;
+  } | null>(null);
+  const serverPropKey = pendingSaveFingerprint(pendingSaveProp);
+  const prevPropKeyRef = useRef(serverPropKey);
   const picker = state.kind === 'picker' ? state.picker : null;
+  const liveIsCurrent = Boolean(
+    livePending &&
+      livePending.basePropKey === serverPropKey &&
+      (!livePending.pending.merged || picker?.current !== livePending.pending.requestedModel),
+  );
+  const effectiveLivePending = liveIsCurrent && livePending ? livePending.pending : null;
+  const activePending = effectiveLivePending ?? pendingSaveProp ?? picker?.pendingSave ?? null;
   const option = picker?.options.find((o) => o.id === selected) ?? null;
   const canSave = Boolean(
     // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
     picker?.enabled && option && option.submittable && !option.current && !busy,
   );
+
+  useEffect(() => {
+    if (given === undefined) return;
+    setState({ kind: 'picker', picker: given });
+    setSelected(given?.current ?? given?.options[0]?.id ?? '');
+  }, [given]);
 
   useEffect(() => {
     if (given !== undefined) return;
@@ -1534,6 +1671,31 @@ export function DefaultModelControl({
     };
   }, [given, slug, family]);
 
+  useEffect(() => {
+    if (prevPropKeyRef.current === serverPropKey) return;
+    prevPropKeyRef.current = serverPropKey;
+    setLivePending(null);
+    setOutcome(null);
+    if (given !== undefined) return;
+    setState((prev) =>
+      prev.kind === 'picker' && prev.picker
+        ? { kind: 'picker', picker: { ...prev.picker, pendingSave: null } }
+        : prev,
+    );
+    let stopped = false;
+    void readDefaultModelPicker(slug, family).then((r) => {
+      if (stopped) return;
+      if ('error' in r) setState({ kind: 'error', message: r.error, signIn: r.signIn });
+      else {
+        setState({ kind: 'picker', picker: r.picker });
+        setSelected(r.picker?.current ?? r.picker?.options[0]?.id ?? '');
+      }
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [serverPropKey, given, slug, family]);
+
   const save = async () => {
     if (!option) return;
     setBusy(true);
@@ -1542,6 +1704,7 @@ export function DefaultModelControl({
     setBusy(false);
     setOutcome(r);
     if (r.kind === 'ok' && r.persisted && picker) {
+      setLivePending(null);
       setState({
         kind: 'picker',
         picker: {
@@ -1551,13 +1714,44 @@ export function DefaultModelControl({
         },
       });
       router.refresh();
+    } else if (r.kind === 'ok' && !r.persisted && r.url && (!r.merged || r.reconciled === false)) {
+      const pendingState = (
+        r.state && r.state in PENDING_STATE_LABELS
+          ? r.state
+          : r.merged
+            ? 'merged'
+            : 'pending-checks'
+      ) as PendingDefaultModelSaveState;
+      setLivePending({
+        basePropKey: serverPropKey,
+        pending: {
+          family,
+          state: pendingState,
+          applied: false,
+          reconciled: false,
+          merged: r.merged,
+          currentModel: r.currentModel ?? picker?.current ?? null,
+          requestedModel: r.requestedModel ?? r.model,
+          outstanding: Array.isArray(r.outstanding) ? r.outstanding : [],
+          reason: r.reason,
+          pr: {
+            number: r.number,
+            url: r.url,
+          },
+        },
+      });
     }
   };
 
   if (state.kind === 'loading')
     return (
-      <span role="status" className="block text-xs text-brand-ink-soft">
-        Loading the {name} model list…
+      <span className="block space-y-1">
+        <span role="status" className="block text-xs text-brand-ink-soft">
+          Loading the {name} model list…
+        </span>
+        {activePending ? (
+          <PendingSaveStatus slug={slug} family={family} pending={activePending} />
+        ) : null}
       </span>
     );
   if (state.kind === 'error')
@@ -1592,6 +1786,9 @@ export function DefaultModelControl({
         <span id={reasonId} role="status" className="block text-xs text-brand-ink-soft">
           {picker.reason}
         </span>
+        {activePending ? (
+          <PendingSaveStatus slug={slug} family={family} pending={activePending} />
+        ) : null}
       </span>
     );
   }
@@ -1634,55 +1831,79 @@ export function DefaultModelControl({
         </span>
       ) : null}
       {outcome?.kind === 'ok' ? (
-        <span role="status" className="block text-xs">
-          {outcome.persisted ? (
-            <>
-              Saved: {nameOf(outcome.model)} is now the Hub Admin Assistant default for {name}.
-              Applied on the next turn.
-            </>
-          ) : outcome.merged && outcome.url ? (
-            outcome.target === 'hub' ? (
+        outcome.persisted ? (
+          <span role="status" className="block text-xs">
+            Saved: {nameOf(outcome.model)} is now the Hub Admin Assistant default for {name}.
+            Applied on the next turn.
+          </span>
+        ) : outcome.url && (!outcome.merged || outcome.reconciled === false) ? (
+          liveIsCurrent ? (
+            <PendingSaveStatus
+              slug={slug}
+              family={family}
+              pending={
+                activePending ?? {
+                  family,
+                  state: (outcome.state && outcome.state in PENDING_STATE_LABELS
+                    ? outcome.state
+                    : outcome.merged
+                      ? 'merged'
+                      : 'pending-checks') as PendingDefaultModelSaveState,
+                  applied: false,
+                  reconciled: false,
+                  merged: outcome.merged,
+                  currentModel: outcome.currentModel ?? picker.current,
+                  requestedModel: outcome.requestedModel ?? outcome.model,
+                  outstanding: Array.isArray(outcome.outstanding) ? outcome.outstanding : [],
+                  reason: outcome.reason,
+                  pr: { number: outcome.number, url: outcome.url },
+                }
+              }
+            />
+          ) : activePending ? (
+            <PendingSaveStatus slug={slug} family={family} pending={activePending} />
+          ) : null
+        ) : outcome.merged && outcome.url ? (
+          <span role="status" className="block text-xs">
+            {outcome.target === 'hub' ? (
               <>
                 Saved: {hubDefaultSavedText(outcome)} (
-                <a
-                  href={outcome.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline"
-                >
-                  fleet pull request #{outcome.number}
-                </a>{' '}
+                {safePendingPrUrl(outcome.url) ? (
+                  <a
+                    href={safePendingPrUrl(outcome.url) ?? undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline"
+                  >
+                    fleet pull request #{outcome.number}
+                  </a>
+                ) : (
+                  <>fleet pull request #{outcome.number}</>
+                )}{' '}
                 merged). The hub gateway picks it up on its normal sync.
               </>
             ) : (
               <>
                 Saved: {nameOf(outcome.model)} is now this spoke’s {name} default (
-                <a
-                  href={outcome.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline"
-                >
-                  fleet pull request #{outcome.number}
-                </a>{' '}
+                {safePendingPrUrl(outcome.url) ? (
+                  <a
+                    href={safePendingPrUrl(outcome.url) ?? undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline"
+                  >
+                    fleet pull request #{outcome.number}
+                  </a>
+                ) : (
+                  <>fleet pull request #{outcome.number}</>
+                )}{' '}
                 merged). The spoke gateway picks it up on its normal sync.
               </>
-            )
-          ) : outcome.url ? (
-            <>
-              Saved as{' '}
-              <a href={outcome.url} target="_blank" rel="noopener noreferrer" className="underline">
-                fleet pull request #{outcome.number}
-              </a>
-              : {outcome.reason ?? 'its checks have not finished'}.
-              {outcome.target === 'hub' && outcome.path ? ` File ${outcome.path}.` : ''}
-              {outcome.target === 'hub' && outcome.seats.length
-                ? ` Seats: ${outcome.seats.join(', ')}.`
-                : ''}{' '}
-              It is not a draft; press Save again once the checks are done.
-            </>
-          ) : null}
-        </span>
+            )}
+          </span>
+        ) : null
+      ) : activePending ? (
+        <PendingSaveStatus slug={slug} family={family} pending={activePending} />
       ) : null}
       {outcome?.kind === 'error' ? (
         <span role="alert" className="block text-xs">
@@ -2127,6 +2348,7 @@ export function ModelAuthView({
                           family={r.kind}
                           scope={gatewayScope}
                           picker={pickers ? pickers[`${r.slug}/${r.kind}`] : undefined}
+                          pendingSave={r.pendingSave ?? null}
                         />
                       </span>
                     ) : r.notConnected ? (

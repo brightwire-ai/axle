@@ -89,6 +89,13 @@ export interface DefaultModelSave {
   };
   merged: boolean;
   persisted?: boolean;
+  state?: string;
+  applied?: boolean;
+  reconciled?: boolean;
+  outstanding?: string[];
+  currentModel?: string | null;
+  requestedModel?: string | null;
+  continueOutsideRequest?: boolean;
   mergeSha?: string | null;
   reason?: string | null;
   mergeClass?: string;
@@ -326,9 +333,8 @@ export class ControlApiClient {
    * The hub subscription default Save (Casey 2026-11-19): set this spoke's one `sidecar.modelAuthChain.<family>Model`
    * fleet key. Unlike proposeDefaultModel this is called with the signed-in hub admin's own token (the Control API
    * admits only a hub-realm hub-admin human on the save route; the tenant token keeps the draft Propose change): the
-   * Control API re-runs the C90.1 checks and merges the one-key pull request itself once its checks are green, so no
-   * draft is left for the same admin to approve. The wait for those checks is long: this call waits far past the
-   * default timeout.
+   * Control API re-runs the C90.1 checks and returns promptly with a pending status when review or checks are
+   * outstanding while gated merge processing continues outside the HTTP request.
    */
   saveDefaultModel(input: {
     family: ModelAuthProviderKind | AssistantProviderId;
@@ -343,7 +349,7 @@ export class ControlApiClient {
         model: input.model,
         ...(input.target ? { target: input.target } : {}),
       },
-      { timeoutMs: Math.max(this.timeoutMs, 330_000) },
+      { timeoutMs: Math.max(this.timeoutMs, 45_000) },
     );
   }
 

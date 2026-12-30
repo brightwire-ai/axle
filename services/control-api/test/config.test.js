@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ConfigError, loadConfig } from '../src/config.js';
+import { ConfigError, loadConfig, parseModelSaveRequiredChecks } from '../src/config.js';
 
 const base = {
   HUB_TOKEN: 'x'.repeat(40),
@@ -622,4 +622,30 @@ test('softwareFactory flags default false and require exact string "true" plus S
       `${envKey}=true without SF_ENABLED=true stays false`,
     );
   }
+});
+
+test('MODEL_SAVE_REQUIRED_CHECKS trims whitespace, ignores empty entries, deduplicates, and treats empty as unset', () => {
+  assert.deepEqual(loadConfig(base).directives.modelSaveRequiredChecks, []);
+  for (const empty of [undefined, null, '', '   ', ',,,', ' ,  , \t , ']) {
+    assert.deepEqual(parseModelSaveRequiredChecks(empty), []);
+    if (typeof empty === 'string') {
+      assert.deepEqual(
+        loadConfig({ ...base, MODEL_SAVE_REQUIRED_CHECKS: empty }).directives
+          .modelSaveRequiredChecks,
+        [],
+      );
+    }
+  }
+  assert.deepEqual(
+    loadConfig({
+      ...base,
+      MODEL_SAVE_REQUIRED_CHECKS:
+        '  fleet-ci , , deploy/status , secrets (gitleaks) , fleet-ci ,  ',
+    }).directives.modelSaveRequiredChecks,
+    ['fleet-ci', 'deploy/status', 'secrets (gitleaks)'],
+  );
+  assert.deepEqual(parseModelSaveRequiredChecks(['  ci  ', '', '  ', 'lint', 'ci']), [
+    'ci',
+    'lint',
+  ]);
 });

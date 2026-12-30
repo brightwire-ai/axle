@@ -6924,7 +6924,11 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
       responses:
         '200': { description: fleet PR merged immediately }
-        '202': { description: fleet PR opened and awaiting green checks }
+        '202':
+          description: >-
+            fleet PR opened or reused and awaiting review or required checks; returned promptly with pending state,
+            PR link, current vs requested model, and outstanding checks while gated merge processing continues outside
+            the HTTP request (never applied before gateway reconciliation)
         '400': { description: invalid family or model selection }
         '403': { description: hub-admin human required }
         '503': { description: model sign-in status not configured }

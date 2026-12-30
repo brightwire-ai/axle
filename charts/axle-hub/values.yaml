@@ -834,6 +834,11 @@ controlApi:
   # Pulse shows connection health and the effective model read-only. Set false only after a hub admin has taken one
   # spoke through Connect, sign-in and Save end to end on this deployment.
   modelAuthSpokeWrites: true
+  # Explicit fallback required status checks for model-auth Saves (MODEL_SAVE_REQUIRED_CHECKS) when classic
+  # branch protection returns 403 due to missing `administration` permission while branch rulesets are readable
+  # with no required checks. Empty (default) fails closed and leaves Saves pending until either the fleet
+  # GitHub App is granted Administration: Read-only or this list names the required checks.
+  modelSaveRequiredChecks: []
   reviewer:
     enabled: false
     secretName: control-api-reviewer-llm

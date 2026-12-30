@@ -2091,6 +2091,8 @@ test('saveDefaultModel: the same C90.1 checks, then one non-draft PR merged when
       family: 'openai',
       model: 'openai/gpt-5.5',
       from: 'openai/gpt-5.6-sol',
+      currentModel: 'openai/gpt-5.6-sol',
+      requestedModel: 'openai/gpt-5.5',
       path: 'spokes/acme/values.yaml',
       key: 'sidecar.modelAuthChain.openaiModel',
       target: 'spoke',
@@ -2108,6 +2110,11 @@ test('saveDefaultModel: the same C90.1 checks, then one non-draft PR merged when
       mergeSha: 'merge-41',
       mergeClass: 'b',
       approval: 'hub-agent-policy',
+      state: 'merged',
+      applied: false,
+      reconciled: false,
+      outstanding: [],
+      continueOutsideRequest: false,
     },
   );
   assert.deepEqual(

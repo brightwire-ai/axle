@@ -163,6 +163,8 @@ export interface ModelAuthTenant {
   roleModels?: Record<string, string>;
   /** Roles whose saved pin is not currently offered. Safe for a viewer: role ids only. */
   unavailableRoleModels?: string[];
+  /** Active default-model save PRs awaiting checks/review or gateway reconciliation, keyed by family. */
+  pendingSaves?: Partial<Record<ModelAuthProviderKind, PendingDefaultModelSave>> | null;
 }
 
 export const ROLE_MODEL_IDS = ['main', 'reviewer', 'engineering', 'coding'] as const;
@@ -675,6 +677,8 @@ export interface ModelAuthRow {
   notConnected?: boolean;
   /** Explicit availability and plain-language blocker reason from the shared provider registry. */
   availability?: ProviderAvailability;
+  /** Active default-model save PR awaiting checks/review or reconciliation for this provider family. */
+  pendingSave?: PendingDefaultModelSave | null;
 }
 
 /** Format a flat assistant quota record (`{ plan, remaining, ... }`) into a compact summary string. */
@@ -766,12 +770,16 @@ export function modelAuthRows(
         notConnected: true,
       });
     for (const [provider, g] of [...byProvider.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      const kind = providerKind(provider);
+      const pendingSave = kind
+        ? pendingDefaultModelSaveView(t.pendingSaves?.[kind], kind, reportedDefaultModel(t, kind))
+        : null;
       rows.push({
         key: `${t.slug}/${provider}`,
         slug: t.slug,
         provider,
         providerLabel: providerLabel(provider),
-        kind: providerKind(provider),
+        kind,
         agents: [...g.agents].sort((x, y) =>
           x === 'main' ? -1 : y === 'main' ? 1 : x.localeCompare(y),
         ),
@@ -786,6 +794,7 @@ export function modelAuthRows(
             ? null
             : Math.max(0, Math.round((now - (toMs(t.reportedAt) as number)) / 60_000)),
         stale: Boolean(t.stale),
+        ...(pendingSave ? { pendingSave } : {}),
       });
     }
   }
@@ -1319,6 +1328,142 @@ export interface SubscriptionModelOption {
   reason: string | null;
 }
 
+export type PendingDefaultModelSaveState =
+  | 'pending-review'
+  | 'pending-checks'
+  | 'checks-not-started'
+  | 'checks-unavailable'
+  | 'queued'
+  | 'merged'
+  | 'failed-checks'
+  | 'behind-base'
+  | 'head-moved'
+  | 'draft'
+  | 'not-merged'
+  | 'expired'
+  | 'closed';
+
+export interface PendingDefaultModelSave {
+  family: ModelAuthProviderKind;
+  state: PendingDefaultModelSaveState;
+  applied: false;
+  reconciled: false;
+  merged: boolean;
+  mergeSha?: string | null;
+  currentModel: string | null;
+  requestedModel: string;
+  outstanding: string[];
+  reason: string | null;
+  pr: {
+    number: number;
+    url: string;
+    branch?: string;
+    sha?: string;
+  };
+  updatedAt?: string | null;
+}
+
+const PENDING_SAVE_STATES = new Set<PendingDefaultModelSaveState>([
+  'pending-review',
+  'pending-checks',
+  'checks-not-started',
+  'checks-unavailable',
+  'queued',
+  'merged',
+  'failed-checks',
+  'behind-base',
+  'head-moved',
+  'draft',
+  'not-merged',
+  'expired',
+  'closed',
+]);
+
+export function safePendingPrUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw || raw.length > 2048) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password
+      ? parsed.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validate and narrow a Control API pending default-model save record for one family.
+ * Returns null once the pull request is merged and the gateway reports `requestedModel` as current,
+ * or when malformed. Keeps an open unmerged pull request visible even if `currentModel` already
+ * matches `requestedModel`. Always keeps `applied: false` and `reconciled: false`.
+ */
+export function pendingDefaultModelSaveView(
+  raw: unknown,
+  family: ModelAuthProviderKind,
+  currentModel?: string | null,
+): PendingDefaultModelSave | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (o.reconciled === true || o.state === 'closed') return null;
+  const state =
+    typeof o.state === 'string' && PENDING_SAVE_STATES.has(o.state as PendingDefaultModelSaveState)
+      ? (o.state as PendingDefaultModelSaveState)
+      : null;
+  const requestedModel = typeof o.requestedModel === 'string' ? o.requestedModel.trim() : '';
+  if (!state || !requestedModel || !MODEL_REF_RE.test(requestedModel)) return null;
+  const merged = o.merged === true || state === 'merged';
+  if (merged && currentModel && currentModel === requestedModel) return null;
+  const prObj =
+    o.pr && typeof o.pr === 'object' && !Array.isArray(o.pr)
+      ? (o.pr as Record<string, unknown>)
+      : null;
+  const prNumber =
+    prObj &&
+    typeof prObj.number === 'number' &&
+    Number.isSafeInteger(prObj.number) &&
+    prObj.number > 0
+      ? prObj.number
+      : null;
+  const prUrl = prObj ? safePendingPrUrl(prObj.url) : null;
+  if (!prNumber || !prUrl) return null;
+  const reportedCurrent =
+    typeof currentModel === 'string' && MODEL_REF_RE.test(currentModel)
+      ? currentModel
+      : typeof o.currentModel === 'string' && MODEL_REF_RE.test(o.currentModel)
+        ? o.currentModel
+        : null;
+  const outstanding = Array.isArray(o.outstanding)
+    ? [
+        ...new Set(
+          o.outstanding.filter(
+            (name): name is string => typeof name === 'string' && name.length > 0,
+          ),
+        ),
+      ]
+    : [];
+  const reason =
+    typeof o.reason === 'string' && o.reason.trim() ? o.reason.trim().slice(0, 400) : null;
+  return {
+    family,
+    state,
+    applied: false,
+    reconciled: false,
+    merged,
+    ...(typeof o.mergeSha === 'string' && o.mergeSha ? { mergeSha: o.mergeSha } : {}),
+    currentModel: reportedCurrent,
+    requestedModel,
+    outstanding,
+    reason,
+    pr: {
+      number: prNumber,
+      url: prUrl,
+      ...(typeof prObj?.branch === 'string' && prObj.branch ? { branch: prObj.branch } : {}),
+      ...(typeof prObj?.sha === 'string' && prObj.sha ? { sha: prObj.sha } : {}),
+    },
+    ...(typeof o.updatedAt === 'string' && o.updatedAt ? { updatedAt: o.updatedAt } : {}),
+  };
+}
+
 export interface SubscriptionModelPicker {
   kind: ModelAuthProviderKind;
   /** False when the subscription's model list could not be read: the control is disabled and `reason` says why. */
@@ -1326,6 +1471,8 @@ export interface SubscriptionModelPicker {
   reason: string | null;
   current: string | null;
   options: SubscriptionModelOption[];
+  /** Active default-model save PR awaiting checks/review or gateway reconciliation. */
+  pendingSave?: PendingDefaultModelSave | null;
 }
 
 /** Why a disabled selector cannot change the default. The parenthetical is the reported error, not a guess. */
@@ -1424,6 +1571,9 @@ export function subscriptionModelPicker(
   const rawCurrent = savedDefault ?? p.defaultModel;
   const current = typeof rawCurrent === 'string' && idRe.test(rawCurrent) ? rawCurrent : null;
   const ids = refList(p.models, idRe);
+  const pendingSave = isAssistant
+    ? null
+    : pendingDefaultModelSaveView(t?.pendingSaves?.[kind], kind, current);
   if (!ids)
     return {
       kind,
@@ -1431,6 +1581,7 @@ export function subscriptionModelPicker(
       reason: unreadableCatalogueReason(p.models?.error),
       current,
       options: [],
+      ...(pendingSave ? { pendingSave } : {}),
     };
   const all = current && !ids.includes(current) ? [...ids, current] : [...ids];
   if (isAssistant) {
@@ -1457,7 +1608,14 @@ export function subscriptionModelPicker(
       reason: submittable ? null : known ? PICKER_NOT_ON_GATEWAY : PICKER_UNCONFIRMED,
     };
   });
-  return { kind, enabled: true, reason: null, current, options };
+  return {
+    kind,
+    enabled: true,
+    reason: null,
+    current,
+    options,
+    ...(pendingSave ? { pendingSave } : {}),
+  };
 }
 
 export interface SpokeSubscriptionTile {

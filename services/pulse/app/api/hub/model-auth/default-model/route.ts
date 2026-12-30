@@ -184,6 +184,15 @@ export async function POST(req: Request) {
         seats: Array.isArray(out.seats) ? out.seats : [],
         unchanged: Array.isArray(out.unchanged) ? out.unchanged : [],
         pr: out.pr ? { number: out.pr.number, url: out.pr.url } : null,
+        ...(typeof out.state === 'string' ? { state: out.state } : {}),
+        ...(typeof out.applied === 'boolean' ? { applied: out.applied } : {}),
+        ...(typeof out.reconciled === 'boolean' ? { reconciled: out.reconciled } : {}),
+        ...(Array.isArray(out.outstanding) ? { outstanding: out.outstanding } : {}),
+        ...(out.currentModel !== undefined ? { currentModel: out.currentModel } : {}),
+        ...(out.requestedModel !== undefined ? { requestedModel: out.requestedModel } : {}),
+        ...(typeof out.continueOutsideRequest === 'boolean'
+          ? { continueOutsideRequest: out.continueOutsideRequest }
+          : {}),
       },
       { status: out.merged ? 200 : 202, headers: NO_STORE },
     );

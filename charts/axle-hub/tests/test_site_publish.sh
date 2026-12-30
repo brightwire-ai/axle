@@ -65,6 +65,16 @@ render "${base[@]}" --set controlApi.modelAuthSpokeWrites=false > "$out"
 grep -A1 'name: MODEL_AUTH_SPOKE_WRITES' "$out" | grep -q 'value: "off"' || fail "MODEL_AUTH_SPOKE_WRITES=off not rendered"
 if render "${base[@]}" --set controlApi.modelAuthSpokeWrites=sometimes >/dev/null 2>&1; then fail "schema accepted a non-boolean modelAuthSpokeWrites"; fi
 
+# MODEL_SAVE_REQUIRED_CHECKS is absent by default; non-empty list renders comma-joined env; bad values fail schema.
+render "${base[@]}" > "$out"
+! grep -q 'name: MODEL_SAVE_REQUIRED_CHECKS' "$out" || fail "MODEL_SAVE_REQUIRED_CHECKS rendered by default"
+render "${base[@]}" --set 'controlApi.modelSaveRequiredChecks={fleet-ci,deploy/status}' > "$out"
+grep -A1 'name: MODEL_SAVE_REQUIRED_CHECKS' "$out" | grep -q 'value: "fleet-ci,deploy/status"' || fail "MODEL_SAVE_REQUIRED_CHECKS not rendered"
+if render "${base[@]}" --set controlApi.modelSaveRequiredChecks=fleet-ci >/dev/null 2>&1; then fail "schema accepted non-array modelSaveRequiredChecks"; fi
+if render "${base[@]}" --set-json 'controlApi.modelSaveRequiredChecks=[""]' >/dev/null 2>&1; then fail "schema accepted empty item in modelSaveRequiredChecks"; fi
+if render "${base[@]}" --set-json 'controlApi.modelSaveRequiredChecks=["   "]' >/dev/null 2>&1; then fail "schema accepted whitespace-only item in modelSaveRequiredChecks"; fi
+if render "${base[@]}" --set-json 'controlApi.modelSaveRequiredChecks=["a,b"]' >/dev/null 2>&1; then fail "schema accepted comma in modelSaveRequiredChecks item"; fi
+
 # Read-only observer MCP tokens: off by default (no env); true renders OBSERVER_TOKENS_ENABLED=true.
 # observerTokens.handoffEnabled also defaults off and requires observerTokens.enabled=true.
 render "${base[@]}" > "$out"
