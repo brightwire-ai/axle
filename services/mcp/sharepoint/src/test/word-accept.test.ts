@@ -1732,29 +1732,27 @@ describe('sharepoint_word_accept_tracked_changes MCP tool', () => {
   });
 });
 
-describe('unscanned preview and embedded content',
-  () => {
-    it('refuses a package that carries a thumbnail preview', async () => {
-      const buf = makeRichDocx({
-        bodyInner: '<w:p><w:r><w:t>Hello</w:t></w:r></w:p>',
-        extraMembers: [{ name: 'docProps/thumbnail.jpeg', data: TINY_PNG }],
-      });
-      await assert.rejects(() => acceptWordTrackedChanges(buf), /thumbnail preview/);
+describe('unscanned preview and embedded content', () => {
+  it('refuses a package that carries a thumbnail preview', async () => {
+    const buf = makeRichDocx({
+      bodyInner: '<w:p><w:r><w:t>Hello</w:t></w:r></w:p>',
+      extraMembers: [{ name: 'docProps/thumbnail.jpeg', data: TINY_PNG }],
     });
+    await assert.rejects(() => acceptWordTrackedChanges(buf), /thumbnail preview/);
+  });
 
-    it('refuses a package that carries an embedded package', async () => {
-      const buf = makeRichDocx({
-        bodyInner: '<w:p><w:r><w:t>Hello</w:t></w:r></w:p>',
-        extraMembers: [{ name: 'word/embeddings/oleObject1.bin', data: Buffer.from('embedded') }],
-      });
-      await assert.rejects(() => acceptWordTrackedChanges(buf), /embedded package/);
+  it('refuses a package that carries an embedded package', async () => {
+    const buf = makeRichDocx({
+      bodyInner: '<w:p><w:r><w:t>Hello</w:t></w:r></w:p>',
+      extraMembers: [{ name: 'word/embeddings/oleObject1.bin', data: Buffer.from('embedded') }],
     });
+    await assert.rejects(() => acceptWordTrackedChanges(buf), /embedded package/);
+  });
 
-    it('refuses a package that contains altChunk', async () => {
-      const buf = makeRichDocx({
-        bodyInner: '<w:altChunk r:id="rId9"/><w:p><w:r><w:t>Hello</w:t></w:r></w:p>',
-      });
-      await assert.rejects(() => acceptWordTrackedChanges(buf), /altChunk/);
+  it('refuses a package that contains altChunk', async () => {
+    const buf = makeRichDocx({
+      bodyInner: '<w:altChunk r:id="rId9"/><w:p><w:r><w:t>Hello</w:t></w:r></w:p>',
     });
-  },
-);
+    await assert.rejects(() => acceptWordTrackedChanges(buf), /altChunk/);
+  });
+});

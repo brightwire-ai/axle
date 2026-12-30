@@ -3094,6 +3094,11 @@ if (process.argv[1] && /server\.js$/.test(process.argv[1])) {
 }
 
 function sanitizeToolError(message: unknown): string {
-  const text = String(message ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ');
+  const raw = String(message ?? '');
+  let text = '';
+  for (const ch of raw) {
+    const code = ch.charCodeAt(0);
+    text += code < 32 || code === 127 ? ' ' : ch;
+  }
   return text.length > 300 ? `${text.slice(0, 300)}...` : text;
 }

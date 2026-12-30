@@ -983,7 +983,11 @@ function refuseUnscannedPreviewOrEmbeddedContent(members: PackageMember[]): void
           'Word package contains a thumbnail preview that cannot be checked for tracked changes',
         );
       }
-      if (relType.endsWith('/altchunk') || relType.endsWith('/afchunk') || relType.includes('altchunk')) {
+      if (
+        relType.endsWith('/altchunk') ||
+        relType.endsWith('/afchunk') ||
+        relType.includes('altchunk')
+      ) {
         throw new SafetyError(
           'Word package contains an altChunk part that cannot be checked for tracked changes',
         );
