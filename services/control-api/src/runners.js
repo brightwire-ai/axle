@@ -1821,7 +1821,7 @@ export function assertHubTopologyOwns(
 }
 
 /** Label names from a planka_get_card document, resolving ids through included labels. */
-export function resolveCardLabelNames(item, doc = null) {
+export function resolveCardLabelNames(item, doc = null, extraLabels = []) {
   const names = [];
   const seen = new Set();
   let unresolved = false;
@@ -1834,6 +1834,7 @@ export function resolveCardLabelNames(item, doc = null) {
   const included = [
     ...(Array.isArray(doc?.included?.labels) ? doc.included.labels : []),
     ...(Array.isArray(item?.included?.labels) ? item.included.labels : []),
+    ...(Array.isArray(extraLabels) ? extraLabels : []),
   ];
   const byId = new Map();
   for (const label of included) {
@@ -2963,6 +2964,31 @@ export class Runners {
    * Instruction dispatch (#70): a verified human hub admin may skip the review-list hop
    * for a T1 draft PR when ASSISTANT_INSTRUCTION_DISPATCH_ENABLED is true.
    */
+  /** Resolve card label links for instruction dispatch. A failed or incomplete lookup stays unresolved. */
+  async resolveInstructionLabels(spec, slug) {
+    const labels = Array.isArray(spec?.labels) ? spec.labels : [];
+    if (spec?.labelsUnresolved !== true) return { labels, unresolved: false };
+    const boardId = spec?.boardId || spec?.ownershipBoardId || spec?.cardItem?.boardId;
+    const client = this.cardClient();
+    if (!boardId || typeof client?.call !== 'function') return { labels, unresolved: true };
+    try {
+      const listed = await client.call(slug, 'planka_list_labels', { boardId: String(boardId) });
+      const boardLabels = Array.isArray(listed?.labels)
+        ? listed.labels
+        : Array.isArray(listed?.included?.labels)
+          ? listed.included.labels
+          : [];
+      const resolved = resolveCardLabelNames(
+        spec.cardItem || {},
+        { included: { cardLabels: spec.cardLabelLinks || [], labels: boardLabels } },
+        boardLabels,
+      );
+      return { labels: resolved.names, unresolved: resolved.unresolved };
+    } catch {
+      return { labels, unresolved: true };
+    }
+  }
+
   async applyInstructionDispatch({
     spec,
     ref,
@@ -2977,6 +3003,8 @@ export class Runners {
     const flagOn = this.cfg.instructionDispatchEnabled === true;
     const owns = Array.isArray(spec?.owns) ? spec.owns : [];
     const topology = ownsTouchingHubTopology(owns).length > 0;
+    const resolved = await this.resolveInstructionLabels(spec, slug);
+    if (resolved.unresolved) return { skippedHop: false };
     const decommission = isDecommissionDispatch({
       decommission: spec?.decommission,
       owns,
@@ -2984,7 +3012,7 @@ export class Runners {
       title: [spec?.title, spec?.cardTitle].filter(Boolean).join(' '),
       brief: spec?.brief,
       description: spec?.description,
-      labels: spec?.labels,
+      labels: resolved.labels,
     });
     const protectedHit = owns.some((p) => matchesFloorProtectedPath(p));
     const cls = classifyDraftPrDispatch({
@@ -2999,7 +3027,7 @@ export class Runners {
       title: [spec?.title, spec?.cardTitle].filter(Boolean).join(' '),
       brief: spec?.brief,
       description: spec?.description,
-      labels: spec?.labels,
+      labels: resolved.labels,
     });
     const verified = isVerifiedHumanHubAdmin(principal, this.cfg.assistantAccounts || []);
     const auditBase = {
@@ -3846,7 +3874,9 @@ export class Runners {
       ...spec,
       ...(cardTitle ? { cardTitle } : {}),
       labels: resolvedLabels.names,
-      ...(resolvedLabels.unresolved ? { decommission: true } : {}),
+      ...(resolvedLabels.unresolved ? { labelsUnresolved: true } : {}),
+      cardLabelLinks: Array.isArray(doc?.included?.cardLabels) ? doc.included.cardLabels : [],
+      cardItem: item,
       hash: cardContentHash(description),
       ...(canonicalIssue ? { canonicalIssue: canonicalIssue.key } : {}),
       ...(numericBoardId ? { boardId: numericBoardId } : {}),

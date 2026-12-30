@@ -66,6 +66,8 @@ function setup({
   labels = [],
   includedLabels = null,
   cardLabels = null,
+  boardLabels = null,
+  labelLookupFails = false,
 } = {}) {
   const pool = new MemPool();
   const audit = new FakeAudit();
@@ -74,10 +76,15 @@ function setup({
       if (tool === 'planka_list_lists') {
         return { lists: [{ id: 'l1', name: listName }] };
       }
+      if (tool === 'planka_list_labels') {
+        if (labelLookupFails) throw new Error('labels unavailable');
+        return { boardId: args.boardId, labels: boardLabels || [] };
+      }
       if (tool !== 'planka_get_card') throw new Error('unexpected');
       return {
         item: {
           id: args.cardId,
+          boardId: 'b1',
           listId: 'l1',
           description: description(owns),
           ...(cardName ? { name: cardName } : {}),
@@ -251,13 +258,50 @@ test('decommission instruction dispatch does not skip the review-list hop', asyn
   );
 });
 
+test('a recorded card label link named coder still gets the instruction skip', async () => {
+  const { runners, audit } = setup({
+    flag: true,
+    listName: 'Human Review',
+    cardLabels: [{ id: 'cl1', cardId: '15', labelId: 'lb1' }],
+    boardLabels: [{ id: 'lb1', name: 'coder', color: 'berry-red' }],
+  });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    true,
+  );
+});
+
 test('a decommission-labeled card does not get an instruction skip', async () => {
   const { runners, audit } = setup({
     flag: true,
     listName: 'Human Review',
-    labels: [{ id: 'lb1' }],
-    includedLabels: [{ id: 'lb1', name: 'decommission' }],
-    cardLabels: [{ cardId: '15', labelId: 'lb1' }],
+    cardLabels: [{ id: 'cl1', cardId: '15', labelId: 'lb1' }],
+    boardLabels: [{ id: 'lb1', name: 'decommission', color: 'berry-red' }],
+  });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
+});
+
+test('a failed board label lookup does not get an instruction skip', async () => {
+  const { runners, audit } = setup({
+    flag: true,
+    listName: 'Human Review',
+    cardLabels: [{ id: 'cl1', cardId: '15', labelId: 'lb1' }],
+    labelLookupFails: true,
   });
   const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
     slug: 'hub',
