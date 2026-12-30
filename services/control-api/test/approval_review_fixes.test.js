@@ -1071,6 +1071,23 @@ test('an approval does not report success when the resume row cannot be recorded
   );
 });
 
+test('two resume callers sharing one store write one resume row', async () => {
+  const store = new MemoryApprovalDecisionsStore();
+  const queue = new MemoryMentionQueue();
+  const a = new ApprovalCoordinator({ mentionQueue: queue, audit: new FakeAudit(), store });
+  const b = new ApprovalCoordinator({ mentionQueue: queue, audit: new FakeAudit(), store });
+  const plan = {
+    id: 'plan-race',
+    actionId: 'cloud-power-pause',
+    expiresAt: '2099-01-01T00:00:00.000Z',
+  };
+  await Promise.all([
+    a.resumeVerifiedPlan({ plan, surface: 'teams', approverSubject: 'admin-a' }),
+    b.resumeVerifiedPlan({ plan, surface: 'planka', approverSubject: 'admin-b' }),
+  ]);
+  assert.equal([...queue.rows.values()].filter((row) => row.kind === 'approval.resumed').length, 1);
+});
+
 test('an approval does not report success when resume delivery fails', async () => {
   const store = new MemoryApprovalDecisionsStore();
   await store.putPending({

@@ -225,7 +225,7 @@ export class HubRunners {
             slug: this.slug,
             route: 'hub',
             ...(args.pullRequest === false ? { pullRequest: false, branch: args.branch } : {}),
-            instruction: this.runners?.cfg?.instructionDispatchEnabled === true,
+            instruction: args.instruction === true,
             surface: 'pulse-assistant',
           },
         );

@@ -195,6 +195,10 @@ test('the contract has three tools and the Planka client list', () => {
 
 test('argument validation', () => {
   assert.deepEqual(assertRunnersArguments('runners_create', ARGS), ARGS);
+  assert.deepEqual(assertRunnersArguments('runners_create', { ...ARGS, instruction: true }), {
+    ...ARGS,
+    instruction: true,
+  });
   assert.throws(() => assertRunnersArguments('runners_create', {}), /card is required/);
   assert.throws(
     () =>

@@ -1932,7 +1932,7 @@ export class ApprovalCoordinator {
       );
       return { triggered: false, reason: 'expired' };
     }
-    const existing = await this.store.findLatestByTarget(targetKind, targetId);
+    let existing = await this.store.findLatestByTarget(targetKind, targetId);
     if (existing?.resumeEventId) return { triggered: false, reason: 'already_resumed' };
     const decisionId = existing?.id || randomUUID();
     if (!existing) {
@@ -1959,6 +1959,7 @@ export class ApprovalCoordinator {
         const latest =
           recorded.existing || (await this.store.findLatestByTarget(targetKind, targetId));
         if (latest?.resumeEventId) return { triggered: false, reason: 'already_resumed' };
+        if (latest?.id) existing = latest;
       }
     }
     const resume = await enqueueApprovalResumed(this.mentionQueue, {

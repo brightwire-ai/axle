@@ -62,6 +62,11 @@ export const HUB_RUNNERS_TOOLS = Object.freeze([
         description:
           'Required when pullRequest is false. Must be exactly site-preview/<slug>. Not accepted otherwise.',
       }),
+      instruction: {
+        type: 'boolean',
+        description:
+          'true asks a verified human hub admin to skip the review-list hop for a T1 draft pull request when instruction dispatch is enabled. Omit or false for an ordinary dispatch.',
+      },
     },
   },
   {

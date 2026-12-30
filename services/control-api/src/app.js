@@ -5577,15 +5577,17 @@ export function buildRouter(svc) {
     // Card reference only. An inline brief, including a pull repair, is 400 and creates nothing.
     return {
       status: 201,
-      body: await svcRunners.dispatchCard(body, principal, {
-        route: 'operator',
-        instruction:
-          principal.kind === 'human' &&
-          principal.role === 'hub-admin' &&
-          principal.binding === 'hub' &&
-          svcRunners.cfg?.instructionDispatchEnabled === true,
-        surface: 'pulse-assistant',
-      }),
+      body: await svcRunners.dispatchCard(
+        body && typeof body === 'object' && !Array.isArray(body)
+          ? Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'instruction'))
+          : body,
+        principal,
+        {
+          route: 'operator',
+          instruction: body?.instruction === true,
+          surface: 'pulse-assistant',
+        },
+      ),
     };
   });
   r.add('GET', '/api/runners', async ({ principal, query }) => {
