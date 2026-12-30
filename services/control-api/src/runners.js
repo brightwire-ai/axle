@@ -2958,16 +2958,8 @@ export class Runners {
       });
       throw new HttpError(403, 'instruction dispatch is disabled');
     }
-    if (topology) {
-      await this.audit?.append?.({
-        ...auditBase,
-        event: 'approval.denied',
-        data: { ...auditBase.data, reason: 'topology' },
-      });
-      throw new HttpError(403, 'topology change still requires the review card');
-    }
-    // Non-T1 and protected-path runs keep today's gates. Instruction does not skip them.
-    if (protectedHit || cls.tier !== 'T1') {
+    // Topology keeps the C72 review-card gate. Instruction does not skip it.
+    if (topology || protectedHit || cls.tier !== 'T1') {
       return { skippedHop: false };
     }
     await this.audit?.append?.({ ...auditBase, event: 'approval.instructed' });
@@ -2981,11 +2973,15 @@ export class Runners {
    * Topology owns still require the review card (C72).
    */
   async assertReviewListHop({ spec, ref, principal, slug, skipHop = false }) {
+    if (this.cfg.instructionDispatchEnabled !== true) return;
     const hubSlug = this.cfg.hubSlug || 'hub';
     if (slug !== hubSlug) return;
     const owns = Array.isArray(spec?.owns) ? spec.owns : [];
     if (ownsTouchingHubTopology(owns).length) return;
     const cardList = await this.readCardListName(slug, ref.cardId);
+    if (cardList == null) {
+      throw new HttpError(403, `card ${ref.cardId} list could not be read`);
+    }
     if (!reviewListKind(cardList)) return;
     if (skipHop) return;
     if (isVerifiedHumanHubAdmin(principal, this.cfg.assistantAccounts || [])) return;

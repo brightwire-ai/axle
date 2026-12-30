@@ -90,7 +90,6 @@ export function createPlankaHook({
   audit,
   tenants = null,
   fastpath = null,
-  plans = null,
   approvals = null,
   hubSlug = 'hub',
   planka = null,
@@ -156,26 +155,6 @@ export function createPlankaHook({
         });
       } catch (err) {
         log.warn('planka hook: approval routing failed', { slug, error: err.message });
-      }
-    } else if (
-      !duplicate &&
-      !stale &&
-      target?.kind === 'comment' &&
-      commentText &&
-      plans?.handleApproval &&
-      slug === hubSlug
-    ) {
-      try {
-        await plans.handleApproval({
-          provider: 'planka',
-          messageId: body?.data?.item?.id || '',
-          cardId: target.cardId,
-          authorProviderUserId: body?.user?.id || '',
-          text: commentText,
-          postedAt: target.at || new Date(now()).toISOString(),
-        });
-      } catch (err) {
-        log.warn('planka hook: plan approval failed', { slug, error: err.message });
       }
     }
     const editor =

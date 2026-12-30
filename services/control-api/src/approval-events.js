@@ -173,6 +173,7 @@ function mapDecisionRow(entry, nowIso) {
     threadRef: entry.threadRef || null,
     summary: entry.summary || '',
     slug: entry.slug || 'hub',
+    cycleKey: String(entry.cycleKey || ''),
   };
 }
 
@@ -190,6 +191,7 @@ export class MemoryApprovalDecisionsStore {
 
   async putPending(entry) {
     const nowIso = isoOf(entry.now) || new Date().toISOString();
+    const existing = this.pending.get(this.pendingKey(entry.targetKind, entry.targetId));
     const row = {
       targetKind: entry.targetKind,
       targetId: String(entry.targetId),
@@ -200,7 +202,7 @@ export class MemoryApprovalDecisionsStore {
       threadRef: entry.threadRef || null,
       summary: String(entry.summary || ''),
       slug: String(entry.slug || 'hub'),
-      createdAt: nowIso,
+      createdAt: existing?.createdAt || nowIso,
     };
     this.pending.set(this.pendingKey(row.targetKind, row.targetId), row);
     return { ...row };
@@ -226,7 +228,7 @@ export class MemoryApprovalDecisionsStore {
   async recordDecision(entry) {
     const key = entry.idempotencyKey ? String(entry.idempotencyKey) : null;
     const decided = entry.state === 'approved' || entry.state === 'rejected';
-    const tkey = `${entry.targetKind}:${entry.targetId}`;
+    const tkey = `${entry.targetKind}:${entry.targetId}:${entry.cycleKey || ''}`;
     if (decided && this.decidedTargets.has(tkey)) {
       const latest = await this.findLatestByTarget(entry.targetKind, entry.targetId);
       return { ok: false, reason: 'already_decided', existing: latest };
@@ -242,7 +244,12 @@ export class MemoryApprovalDecisionsStore {
       };
     }
     const latest = await this.findLatestByTarget(entry.targetKind, entry.targetId);
-    if (latest && (latest.state === 'approved' || latest.state === 'rejected')) {
+    if (
+      latest &&
+      (latest.state === 'approved' || latest.state === 'rejected') &&
+      (entry.targetKind !== 'card' ||
+        String(latest.cycleKey || '') === String(entry.cycleKey || ''))
+    ) {
       return { ok: false, reason: 'already_decided', existing: latest };
     }
     const nowIso = isoOf(entry.now) || new Date().toISOString();
@@ -275,6 +282,11 @@ export class MemoryApprovalDecisionsStore {
   ) {
     const row = this.rows.get(id);
     if (!row) return null;
+    if (state === 'failed') {
+      this.decidedTargets.delete(`${row.targetKind}:${row.targetId}:${row.cycleKey || ''}`);
+      if (row.idempotencyKey) this.byIdempotencyKey.delete(row.idempotencyKey);
+      row.idempotencyKey = null;
+    }
     if (resumeEventId !== null) row.resumeEventId = resumeEventId;
     if (auditId !== null) row.auditId = auditId;
     if (state !== null) row.state = state;
@@ -322,6 +334,7 @@ function mapPgDecisionRow(r) {
     threadRef: r.thread_ref || null,
     summary: String(r.summary || ''),
     slug: String(r.slug || 'hub'),
+    cycleKey: String(r.cycle_key || ''),
   };
 }
 
@@ -395,12 +408,12 @@ export class PgApprovalDecisionsStore {
            id, target_kind, target_id, action_id, tier_code, risk_tier, payload_hash,
            state, surface, approver_subject, approver_email, approver_client, mfa_verified,
            idempotency_key, note, audit_id, resume_event_id, expires_at, decided_at, resumed_at,
-           card_id, thread_ref, summary, slug, created_at, updated_at
+           card_id, thread_ref, summary, slug, cycle_key, created_at, updated_at
          ) VALUES (
            $1,$2,$3,$4,$5,$6,$7,
            $8,$9,$10,$11,$12,$13,
            $14,$15,$16,$17,$18,$19,$20,
-           $21,$22,$23,$24,$25,$25
+           $21,$22,$23,$24,$25,$26,$26
          ) RETURNING *`,
         [
           id,
@@ -427,6 +440,7 @@ export class PgApprovalDecisionsStore {
           entry.threadRef || null,
           String(entry.summary || ''),
           String(entry.slug || 'hub'),
+          String(entry.cycleKey || ''),
           nowIso,
         ],
       );
@@ -471,6 +485,7 @@ export class PgApprovalDecisionsStore {
               audit_id = COALESCE($3, audit_id),
               state = COALESCE($4, state),
               resumed_at = COALESCE($5, resumed_at),
+              idempotency_key = CASE WHEN $4 = 'failed' THEN NULL ELSE idempotency_key END,
               updated_at = $6
         WHERE id = $1
        RETURNING *`,
@@ -980,7 +995,11 @@ export class ApprovalCoordinator {
       for (const pending of pendingCards) {
         if (pending.targetKind !== 'card') continue;
         const decision = await this.store.findLatestByTarget('card', pending.targetId);
-        const formatted = this._formatCard(pending, decision);
+        const current =
+          decision && String(decision.cycleKey || '') === String(pending.createdAt || '')
+            ? decision
+            : null;
+        const formatted = this._formatCard(pending, current);
         if (filter === 'all' || formatted.status === filter) out.push(formatted);
       }
     }
@@ -1053,7 +1072,7 @@ export class ApprovalCoordinator {
     const surface = this._deriveSurface(explicitSurface || 'pulse-assistant');
 
     const { targetKind, targetId, approvalId } = parseCompositeApprovalId(rawId);
-    const idempotencyKey =
+    let idempotencyKey =
       typeof b.idempotencyKey === 'string' && b.idempotencyKey.trim()
         ? `${surface}:${b.idempotencyKey.trim().slice(0, 120)}`
         : `${surface}:${approvalId}:${decision}`;
@@ -1088,6 +1107,9 @@ export class ApprovalCoordinator {
     }
 
     const loaded = await this._loadTarget(targetKind, targetId);
+    if (!(typeof b.idempotencyKey === 'string' && b.idempotencyKey.trim())) {
+      idempotencyKey = `${surface}:${approvalId}:${decision}:${loaded.cycleKey || ''}`;
+    }
     const cls = classifyActionTier({
       actionId: loaded.actionId,
       kind: loaded.actionId,
@@ -1174,7 +1196,11 @@ export class ApprovalCoordinator {
     }
 
     const existing = await this.store.findLatestByTarget(targetKind, targetId);
-    if (existing && (existing.state === 'approved' || existing.state === 'rejected')) {
+    if (
+      existing &&
+      (existing.state === 'approved' || existing.state === 'rejected') &&
+      (targetKind !== 'card' || String(existing.cycleKey || '') === String(loaded.cycleKey || ''))
+    ) {
       await this._auditEvent(
         'approval.duplicate_refused',
         actorOf(principal),
@@ -1316,6 +1342,7 @@ export class ApprovalCoordinator {
         threadRef: loaded.threadRef,
         summary: loaded.summary,
         slug: loaded.slug,
+        cycleKey: loaded.cycleKey || '',
         now: this.now(),
       });
       if (!recorded.ok) {
@@ -1340,6 +1367,33 @@ export class ApprovalCoordinator {
         throw new HttpError(409, 'approval already decided', { code: 'duplicate_approval' });
       }
 
+      let auditId = null;
+      try {
+        auditId = await this._auditEvent(
+          decision === 'approve' ? 'approval.approved' : 'approval.rejected',
+          actorOf(principal),
+          approvalId,
+          buildApprovalAuditData({
+            decisionId,
+            idempotencyKey,
+            riskTier: cls.tier,
+            surface,
+            timestamp: this.now(),
+            approver: approverFromPrincipal(principal),
+            scope,
+            outcome: decision === 'approve' ? 'approved' : 'rejected',
+          }),
+          loaded.slug,
+          { required: true },
+        );
+      } catch (err) {
+        if (typeof this.store.updateResume === 'function') {
+          await this.store.updateResume(decisionId, { state: 'failed', now: this.now() });
+        }
+        throw err;
+      }
+      if (auditId) await this.store.updateResume(decisionId, { auditId, now: this.now() });
+
       try {
         if (targetKind === 'plan' && this.plans) {
           if (decision === 'approve' && typeof this.plans.approveByHumanSession === 'function') {
@@ -1349,7 +1403,7 @@ export class ApprovalCoordinator {
               surface,
               idempotencyKey,
               note,
-              confirmationId: confirmationId || 'session',
+              confirmationId,
             });
           } else if (
             decision === 'reject' &&
@@ -1378,25 +1432,26 @@ export class ApprovalCoordinator {
           }
         }
       } catch (err) {
-        if (err?.status === 409) {
-          await this._auditEvent(
-            'approval.duplicate_refused',
-            actorOf(principal),
-            approvalId,
-            buildApprovalAuditData({
-              decisionId,
-              riskTier: cls.tier,
-              surface,
-              timestamp: this.now(),
-              approver: approverFromPrincipal(principal),
-              scope,
-              outcome: 'refused',
-              reason: 'already_decided',
-            }),
-            loaded.slug,
-            { required: true },
-          );
+        if (typeof this.store.updateResume === 'function') {
+          await this.store.updateResume(decisionId, { state: 'failed', now: this.now() });
         }
+        await this._auditEvent(
+          err?.status === 409 ? 'approval.duplicate_refused' : 'approval.denied',
+          actorOf(principal),
+          approvalId,
+          buildApprovalAuditData({
+            decisionId,
+            riskTier: cls.tier,
+            surface,
+            timestamp: this.now(),
+            approver: approverFromPrincipal(principal),
+            scope,
+            outcome: 'refused',
+            reason: err?.status === 409 ? 'already_decided' : 'side_effect_failed',
+          }),
+          loaded.slug,
+          { required: true },
+        );
         throw err;
       }
 
@@ -1426,24 +1481,6 @@ export class ApprovalCoordinator {
         await this._wake();
       }
 
-      const auditId = await this._auditEvent(
-        decision === 'approve' ? 'approval.approved' : 'approval.rejected',
-        actorOf(principal),
-        approvalId,
-        buildApprovalAuditData({
-          decisionId,
-          idempotencyKey,
-          riskTier: cls.tier,
-          surface,
-          timestamp: this.now(),
-          approver: approverFromPrincipal(principal),
-          scope,
-          outcome: decision === 'approve' ? 'approved' : 'rejected',
-        }),
-        loaded.slug,
-        { required: true },
-      );
-      if (auditId) await this.store.updateResume(decisionId, { auditId, now: this.now() });
       if (typeof this.store.clearPending === 'function') {
         await this.store.clearPending(targetKind, targetId);
       }
@@ -1484,6 +1521,7 @@ export class ApprovalCoordinator {
           threadRef: pending.threadRef,
           summary: pending.summary,
           resource: `plan:${targetId}`,
+          cycleKey: '',
         };
       }
       const plan = await this.plans.store.getPlan(targetId);
@@ -1497,6 +1535,7 @@ export class ApprovalCoordinator {
         threadRef: plan.threadRef || null,
         summary: plan.envelope?.display?.why || '',
         resource: `plan:${plan.id}`,
+        cycleKey: '',
         plan,
       };
     }
@@ -1512,6 +1551,7 @@ export class ApprovalCoordinator {
         threadRef: pending.threadRef,
         summary: pending.summary,
         resource: `card:${targetId}`,
+        cycleKey: pending.createdAt || pending.payloadHash || '',
       };
     }
     if (!this.requests?.get) throw new HttpError(503, 'requests service is not configured');
@@ -1526,6 +1566,7 @@ export class ApprovalCoordinator {
       threadRef: null,
       summary: `${req.kind} request`,
       resource: `request:${req.id}`,
+      cycleKey: '',
       request: req,
     };
   }
@@ -1586,6 +1627,9 @@ export class ApprovalCoordinator {
   }
 
   async handlePlankaComment({ cardId, text, messageId, tenantId = '' } = {}) {
+    const planHint = typeof text === 'string' && /##\s+APPROVE PLAN/i.test(text);
+    const cardHint = parseCardDecisionCommand(text);
+    if (!planHint && !cardHint) return { handled: false, reason: 'not_an_approval_command' };
     const verified = await this._readPlankaComment({ cardId, messageId });
     if (!verified.ok) {
       await this._auditEvent(
@@ -1728,8 +1772,8 @@ export class ApprovalCoordinator {
         targetKind,
         targetId,
         actionId: actionId || targetKind,
-        tierCode: 'T2',
-        riskTier: 'medium',
+        tierCode: classifyActionTier({ actionId: actionId || targetKind }).tier,
+        riskTier: classifyActionTier({ actionId: actionId || targetKind }).riskTier,
         payloadHash: '',
         state: 'approved',
         surface: this._deriveSurface(surface),

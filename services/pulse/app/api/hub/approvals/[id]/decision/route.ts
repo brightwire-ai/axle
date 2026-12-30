@@ -50,7 +50,25 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   );
   if (!result.ok) {
     const status = [400, 401, 403, 404, 409, 410].includes(result.status) ? result.status : 502;
-    return NextResponse.json({ error: result.notice }, { status, headers: NO_STORE });
+    const confirmationId =
+      result.details && typeof result.details.confirmationId === 'string'
+        ? result.details.confirmationId
+        : '';
+    return NextResponse.json(
+      {
+        error: result.notice,
+        ...(confirmationId
+          ? {
+              confirmationId,
+              confirmationUrl:
+                typeof result.details?.confirmationUrl === 'string'
+                  ? result.details.confirmationUrl
+                  : '',
+            }
+          : {}),
+      },
+      { status, headers: NO_STORE },
+    );
   }
   return NextResponse.json(result.data, { headers: NO_STORE });
 }

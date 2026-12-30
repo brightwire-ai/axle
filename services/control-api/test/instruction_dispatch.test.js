@@ -97,11 +97,33 @@ function setup({ flag = false, owns = 'docs/**', listName = 'In Progress' } = {}
 
 const AGENT = { kind: 'hub-agent', slug: 'hub', persona: 'engineering' };
 
-test('hub-agent cannot dispatch a non-topology card waiting on the review list', async () => {
+test('flag off keeps main behaviour: hub-agent can dispatch a review-list card', async () => {
+  const { runners } = setup({ flag: false, listName: 'Human Review' });
+  const created = await runners.dispatchCard({ card: CARD }, AGENT, { slug: 'hub' });
+  assert.ok(created?.id);
+});
+
+test('flag on refuses hub-agent dispatch of a non-topology review-list card', async () => {
   const { runners } = setup({ flag: true, listName: 'Human Review' });
   await assert.rejects(
     () => runners.dispatchCard({ card: CARD }, AGENT, { slug: 'hub' }),
     (err) => err.status === 403 && /review list/.test(err.message),
+  );
+});
+
+test('flag on fails closed when the card list cannot be read', async () => {
+  const { runners } = setup({ flag: true, listName: 'Human Review' });
+  runners.cards = {
+    async call(_slug, tool, args) {
+      if (tool === 'planka_get_card') {
+        return { item: { id: args.cardId, description: description() } };
+      }
+      throw new Error('planka unavailable');
+    },
+  };
+  await assert.rejects(
+    () => runners.dispatchCard({ card: CARD }, AGENT, { slug: 'hub' }),
+    (err) => err.status === 403 && /could not be read/.test(err.message),
   );
 });
 
@@ -167,6 +189,15 @@ test('topology change still requires the review card', async () => {
       }),
     (err) => err.status === 403 && /review card|Human Review/.test(err.message),
   );
+});
+
+test('flag on allows topology dispatch when the card is on Human Review', async () => {
+  const { runners } = setup({ flag: true, owns: 'roster.yaml', listName: 'Human Review' });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+  });
+  assert.ok(created?.id);
 });
 
 test('T2 merge and T2 rollout never proceed on instruction or Auto mode', async () => {

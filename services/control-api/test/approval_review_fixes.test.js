@@ -296,3 +296,119 @@ test('approval routes refuse hub tokens, hub-agents, and assistants', async () =
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+async function confirmRequest(approvals, confirmations, id, decision = 'approve') {
+  try {
+    return await approvals.decide(ADMIN, id, decision, {});
+  } catch (err) {
+    if (err.status !== 403 || !err.details?.confirmationId) throw err;
+    confirmations.accept({ id: err.details.confirmationId, subject: ADMIN.subject });
+    return approvals.decide(ADMIN, id, decision, { confirmationId: err.details.confirmationId });
+  }
+}
+
+test('approval.approved audit failure does not apply the request', async () => {
+  const confirmations = new ConfirmationStore();
+  const req = {
+    id: 'req-audit',
+    slug: 'hub',
+    kind: 'image-pin',
+    status: 'needs-human',
+    payload: { image: 'example' },
+    updatedAt: new Date().toISOString(),
+  };
+  const audit = {
+    async append(event) {
+      if (event.event === 'approval.approved') throw new Error('audit down');
+      return { id: 'aud-1' };
+    },
+  };
+  const approvals = new ApprovalCoordinator({
+    requests: {
+      async get() {
+        return { ...req };
+      },
+      async approve() {
+        req.status = 'approved';
+        return { ...req };
+      },
+    },
+    mentionQueue: new MemoryMentionQueue(),
+    audit,
+    confirmations,
+    store: new MemoryApprovalDecisionsStore(),
+  });
+  await assert.rejects(
+    () => confirmRequest(approvals, confirmations, 'req:req-audit'),
+    (err) => err.status === 503,
+  );
+  assert.equal(req.status, 'needs-human');
+});
+
+test('a failed request apply does not leave a permanent approved decision', async () => {
+  const confirmations = new ConfirmationStore();
+  const store = new MemoryApprovalDecisionsStore();
+  const req = {
+    id: 'req-fail',
+    slug: 'hub',
+    kind: 'persona',
+    status: 'needs-human',
+    payload: { id: 'p1' },
+    updatedAt: new Date().toISOString(),
+  };
+  let fail = true;
+  const approvals = new ApprovalCoordinator({
+    requests: {
+      async get() {
+        return { ...req };
+      },
+      async approve() {
+        if (fail) throw Object.assign(new Error('persona schema'), { status: 400 });
+        req.status = 'approved';
+        return { ...req };
+      },
+    },
+    mentionQueue: new MemoryMentionQueue(),
+    audit: new FakeAudit(),
+    confirmations,
+    store,
+  });
+  await assert.rejects(
+    () => confirmRequest(approvals, confirmations, 'req:req-fail'),
+    (err) => err.status === 400,
+  );
+  const failed = await store.findLatestByTarget('request', 'req-fail');
+  assert.equal(failed.state, 'failed');
+  fail = false;
+  const retry = await confirmRequest(approvals, confirmations, 'req:req-fail');
+  assert.equal(retry.ok, true);
+  assert.equal(req.status, 'approved');
+});
+
+test('a card can be approved again in a later review cycle', async () => {
+  const store = new MemoryApprovalDecisionsStore();
+  await store.putPending({
+    targetKind: 'card',
+    targetId: '9',
+    actionId: 'support',
+    summary: 'Card 9',
+    now: Date.parse('2026-12-30T00:00:00.000Z'),
+  });
+  const approvals = new ApprovalCoordinator({
+    mentionQueue: new MemoryMentionQueue(),
+    audit: new FakeAudit(),
+    store,
+    now: () => Date.parse('2026-12-30T00:00:00.000Z'),
+  });
+  const first = await approvals.decide(ADMIN, 'card:9', 'approve');
+  assert.equal(first.ok, true);
+  await store.putPending({
+    targetKind: 'card',
+    targetId: '9',
+    actionId: 'support',
+    summary: 'Card 9 again',
+    now: Date.parse('2026-12-30T01:00:00.000Z'),
+  });
+  const second = await approvals.decide(ADMIN, 'card:9', 'approve');
+  assert.equal(second.ok, true);
+});

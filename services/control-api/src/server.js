@@ -2310,7 +2310,6 @@ async function main() {
         audit,
         tenants,
         fastpath,
-        plans,
         approvals,
         hubSlug,
         planka: hubPlankaClient,

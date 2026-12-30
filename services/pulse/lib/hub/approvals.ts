@@ -34,13 +34,12 @@ export async function decideApproval(
 ) {
   const writeOpts = { humanToken: opts.humanToken };
   const path = `/api/hub/approvals/${encodeURIComponent(id)}/${decision}`;
-  const first = await hubWrite(writeOpts, path, body);
-  const confirmationId =
-    !first.ok && first.details && typeof first.details.confirmationId === 'string'
-      ? first.details.confirmationId
-      : '';
-  if (first.ok || first.status !== 403 || !confirmationId) return first;
-  const accepted = await hubWrite(writeOpts, `/api/confirmations/${confirmationId}/accept`, {});
-  if (!accepted.ok) return accepted;
-  return hubWrite(writeOpts, path, { ...body, confirmationId });
+  const confirmationId = typeof body.confirmationId === 'string' ? body.confirmationId.trim() : '';
+  // A confirmation is accepted only on the explicit confirm step. The first
+  // Approve click never mints or accepts a confirmation.
+  if (confirmationId) {
+    const accepted = await hubWrite(writeOpts, `/api/confirmations/${confirmationId}/accept`, {});
+    if (!accepted.ok) return accepted;
+  }
+  return hubWrite(writeOpts, path, body);
 }

@@ -1630,7 +1630,7 @@ CREATE TABLE IF NOT EXISTS approval_decisions (
   tier_code         text NOT NULL CHECK (tier_code IN ('T0', 'T1', 'T2', 'T3_VERIFIED', 'T3_ATTENDED')),
   risk_tier         text NOT NULL CHECK (risk_tier IN ('low', 'medium', 'high', 'human-only')),
   payload_hash      text NOT NULL DEFAULT '',
-  state             text NOT NULL CHECK (state IN ('open', 'approved', 'rejected', 'expired', 'consumed')),
+  state             text NOT NULL CHECK (state IN ('open', 'approved', 'rejected', 'expired', 'consumed', 'failed')),
   surface           text NOT NULL,
   approver_subject  text,
   approver_email    text,
@@ -1647,6 +1647,7 @@ CREATE TABLE IF NOT EXISTS approval_decisions (
   thread_ref        text,
   summary           text NOT NULL DEFAULT '',
   slug              text NOT NULL DEFAULT 'hub',
+  cycle_key         text NOT NULL DEFAULT '',
   created_at        timestamptz NOT NULL DEFAULT now(),
   updated_at        timestamptz NOT NULL DEFAULT now()
 );
@@ -1660,10 +1661,15 @@ ALTER TABLE approval_decisions ADD COLUMN IF NOT EXISTS card_id text;
 ALTER TABLE approval_decisions ADD COLUMN IF NOT EXISTS thread_ref text;
 ALTER TABLE approval_decisions ADD COLUMN IF NOT EXISTS summary text NOT NULL DEFAULT '';
 ALTER TABLE approval_decisions ADD COLUMN IF NOT EXISTS slug text NOT NULL DEFAULT 'hub';
+ALTER TABLE approval_decisions ADD COLUMN IF NOT EXISTS cycle_key text NOT NULL DEFAULT '';
 ALTER TABLE approval_decisions ALTER COLUMN mfa_verified DROP NOT NULL;
 ALTER TABLE approval_decisions ALTER COLUMN mfa_verified DROP DEFAULT;
+ALTER TABLE approval_decisions DROP CONSTRAINT IF EXISTS approval_decisions_state_check;
+ALTER TABLE approval_decisions ADD CONSTRAINT approval_decisions_state_check
+  CHECK (state IN ('open', 'approved', 'rejected', 'expired', 'consumed', 'failed'));
+DROP INDEX IF EXISTS approval_decisions_decided_uidx;
 CREATE UNIQUE INDEX IF NOT EXISTS approval_decisions_decided_uidx
-  ON approval_decisions (target_kind, target_id)
+  ON approval_decisions (target_kind, target_id, cycle_key)
   WHERE state IN ('approved', 'rejected');
 
 CREATE TABLE IF NOT EXISTS approval_pending (
