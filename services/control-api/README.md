@@ -381,12 +381,18 @@ without making `wiki/**` routine elsewhere). A `pending` review is recorded (aud
 `response_format: json_object` with a plain-text fallback) as the governance reviewer persona; the
 answer `{"verdict": "approve"|"comment"|"request_changes", "summary", "findings": [], "no_blockers": boolean}` is posted as a
 GitHub PR review (`APPROVE | COMMENT | REQUEST_CHANGES`). `no_blockers` is taken only from that boolean
-field, never inferred from the summary or findings text. Outside routine paths an `approve` is
+field, never inferred from the summary or findings text. A finding prefixed with an explicitly
+delimited blocking-severity label (`blocking`, `blocker`, `important`, `critical`, `high`, `major`,
+`P0`, or `P1` — bracketed, parenthesized, bold, colon-prefixed, or `Severity: <level>`) upgrades an
+`approve` or `comment` verdict to `request_changes`. Unlabeled prose and findings with a leading
+non-blocking label (`nit`, `minor`, `informational`, `non-blocking`, etc.) do not upgrade the
+verdict or block dismissal. Outside routine paths an `approve` is
 downgraded to `comment`. When `REVIEWS_SELF_DISMISS_SUPERSEDED` is omitted or `true` (chart
 `controlApi.reviewer.selfDismissSuperseded`, default true; any other value disables it), a real posted
 review (`postedAs: review`) dismisses this posting App's own earlier `CHANGES_REQUESTED` reviews only
-when the model answer is well-formed, `no_blockers` is true, no finding is labeled blocking or
-important (the same severity threshold that produces `CHANGES_REQUESTED`), the review
+when the model answer is well-formed, `no_blockers` is true, no finding has an explicitly delimited
+blocking-severity label (`blocking`, `blocker`, `important`, `critical`, `high`, `major`, `P0`, or
+`P1` — the same severity threshold that produces `CHANGES_REQUESTED`), the review
 was not downgraded except for `non_routine_paths`, the reviewed input was complete, and the pull
 request head still equals the pinned sha. Nit, minor, informational, and other non-blocking findings
 do not prevent dismissal. Only reviews strictly older than the new review and submitted
@@ -394,7 +400,10 @@ against a different commit are dismissed. A change request on the same commit is
 automatically. Manual decisions do not dismiss earlier change requests. The head is re-read before
 each dismissal. Another reviewer's review is left in place. The review sweep also catches up an
 already-decided no-blocker head that still has leftover change requests; that catch-up is idempotent
-and rate-limited. Dismissal is audited `review.dismissed`; a failed dismissal is
+and rate-limited, and requires a `review.posted` audit event (honoring `dismissEligible` when
+recorded, and for older automatic hub reviews refusing manual decisions, missing audit events,
+downgrades other than `non_routine_paths`, `sameModelFamily`, or failed independence checks).
+Dismissal is audited `review.dismissed`; a failed dismissal is
 audited `review.dismiss-failed`, logged, and does not fail the review. Non-routine paths are still not approved. The review body starts with
 `**Reviewer:** ${REVIEWER_DISPLAY} (hub reviewer persona \`${REVIEWER_PERSONA}\`) · model \`<model>\` via LiteLLM · runner \`<id8>\` · review \`<id8>\``,
 then summary and findings, then `Routine paths: yes|no — approval counts only for routine paths.` followed by

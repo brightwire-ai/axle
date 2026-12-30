@@ -199,6 +199,21 @@ test('a non-blocking-only review on the current head dismisses superseded change
 test('a blocking or important finding does not dismiss earlier change requests', async () => {
   for (const findings of [
     ['[blocking] missing caller update'],
+    ['(blocker) race condition'],
+    ['**important** missing validation'],
+    ['**critical:** nil dereference'],
+    ['high: unchecked error'],
+    ['major: breaks contract'],
+    ['- [blocking] missing caller update'],
+    ['1. **important** broken caller'],
+    ['`[blocking]` missing test'],
+    ['`blocking:` missing test'],
+    ['*important:* missing test'],
+    ['Severity: high — missing auth check'],
+    ['**Severity:** critical — secret leak'],
+    ['P0: auth bypass'],
+    ['P1: data loss'],
+    ['[P0] crash on startup'],
     ['important: leaked credential in the diff'],
     ['nit: rename the helper', '[blocking] broken caller'],
   ]) {
@@ -213,6 +228,59 @@ test('a blocking or important finding does not dismiss earlier change requests',
     await reviews.requestForRunner(RUNNER);
     assert.equal(reviewerGithub.reviews[0].event, 'REQUEST_CHANGES', JSON.stringify(findings));
     assert.equal(reviewerGithub.dismissals.length, 0, JSON.stringify(findings));
+  }
+});
+
+test(
+  'prose findings containing severity words do not upgrade verdict or block dismissal',
+  async () => {
+  for (const finding of [
+    'Blocker from the last round is fixed.',
+    'High-level structure looks good.',
+    'Critical path now has a test.',
+    'Major version bump of the client is fine.',
+    'Important context: docs already updated.',
+    '- High-level structure looks good.',
+    '1. Important context: docs already updated.',
+    '**Important context:** docs already updated.',
+    'P0 bug was already resolved.',
+    'Severity: high-level structure looks good.',
+    '`high` constant is fine.',
+  ]) {
+    const { reviewerGithub, reviews } = build({
+      answer: {
+        verdict: 'comment',
+        summary: 'No remaining blockers.',
+        findings: [finding],
+        no_blockers: true,
+      },
+    });
+    await reviews.requestForRunner(RUNNER);
+    assert.equal(reviewerGithub.reviews[0].event, 'COMMENT', finding);
+    assert.equal(reviewerGithub.dismissals.length, 1, finding);
+    assert.equal(reviewerGithub.dismissals[0].id, 42);
+  }
+});
+
+test('leading non-blocking labels stay non-blocking even if prose mentions blocking', async () => {
+  for (const finding of [
+    'non-blocking: [blocking] check is tracked separately',
+    '[nit] blocker from earlier is resolved',
+    'Severity: low — minor cleanup',
+    'P2: optional refactor',
+  ]) {
+    const { reviewerGithub, reviews } = build({
+      answer: {
+        verdict: 'comment',
+        summary: 'No remaining blockers.',
+        findings: [finding],
+        no_blockers: true,
+      },
+    });
+    await reviews.requestForRunner(RUNNER);
+    assert.equal(reviewerGithub.reviews[0].event, 'COMMENT', finding);
+    assert.equal(reviewerGithub.dismissals.length, 1, finding);
+    assert.equal(reviewerGithub.dismissals[0].id, 42);
   }
 });
 
@@ -433,12 +501,23 @@ test('reviews from a complete multi-item listing are all considered', async () =
 
 function seedDecidedHead({
   pool,
+  audit,
   reviewerGithub,
+  reviewId = 'rev-decided-head',
   findings = ['nit: rename the helper'],
   githubReviewId = 88,
+  reviewer = 'hub-agent:governance',
+  model = 'reviewer',
+  verdict = 'comment',
+  postedAs = 'review',
+  state = 'COMMENTED',
+  auditActor = reviewer,
+  auditData = {},
+  omitAudit = false,
+  priorReviews,
 } = {}) {
   const body = [
-    '**Reviewer:** Reviewer (hub reviewer persona `governance`) · model `reviewer` via LiteLLM · runner `runner-u` · review `rev-deci`',
+    `**Reviewer:** Reviewer (hub reviewer persona \`governance\`) · model \`${model}\` via LiteLLM · runner \`runner-u\` · review \`rev-deci\``,
     '',
     'Blockers are fixed.',
     '',
@@ -447,30 +526,53 @@ function seedDecidedHead({
     'Routine paths: no — approval counts only for routine paths. This review never merges.',
   ].join('\n');
   pool.tables.reviews.push({
-    id: 'rev-decided-head',
+    id: reviewId,
     runner_id: RUNNER.id,
     slug: 'hub',
     repo: RUNNER.repo,
     pr_number: 7,
     pr_url: RUNNER.pr.url,
     routine: false,
-    status: 'commented',
-    reviewer: 'hub-agent:governance',
-    model: 'reviewer',
+    status: verdict === 'approve' ? 'approved' : 'commented',
+    reviewer,
+    model,
     summary: 'Blockers are fixed.',
     github_review_id: githubReviewId,
     head_sha: HEAD,
-    verdict: 'comment',
-    posted_as: 'review',
+    verdict,
+    posted_as: postedAs,
     created_at: new Date('2026-06-01T00:00:00Z'),
     decided_at: new Date('2026-06-01T00:00:00Z'),
   });
+  if (audit && !omitAudit) {
+    audit.events.push({
+      id: `audit-${reviewId}`,
+      ts: '2026-06-01T00:00:00Z',
+      slug: 'hub',
+      event: 'review.posted',
+      actor: auditActor,
+      subject: reviewId,
+      data: {
+        runnerId: RUNNER.id,
+        pr: { url: RUNNER.pr.url, number: 7 },
+        verdict,
+        postedAs,
+        prAuthor: 'pr-author',
+        model,
+        routine: false,
+        githubReviewId,
+        downgraded: false,
+        sha: HEAD,
+        ...auditData,
+      },
+    });
+  }
   reviewerGithub.priorReviews = [
-    priorChangeRequest({ id: 42, author: OWN, commitId: OLD }),
+    ...(priorReviews ?? [priorChangeRequest({ id: 42, author: OWN, commitId: OLD })]),
     {
       id: githubReviewId,
       author: OWN,
-      state: 'COMMENTED',
+      state,
       body,
       submittedAt: '2026-06-01T00:00:00Z',
       commitId: HEAD,
@@ -490,7 +592,7 @@ function buildSweep(opts = {}) {
 
 test('the sweep catches up an already-decided no-blocker head with leftover change requests', async () => {
   const { pool, audit, reviewerGithub, reviews } = buildSweep();
-  seedDecidedHead({ pool, reviewerGithub });
+  seedDecidedHead({ pool, audit, reviewerGithub, auditData: { dismissEligible: true } });
   const first = await reviews.sweepOpenPulls();
   assert.equal(first.errors, 0);
   assert.equal(reviewerGithub.dismissals.length, 1);
@@ -502,10 +604,247 @@ test('the sweep catches up an already-decided no-blocker head with leftover chan
   assert.equal(dismissed[0].data.sha, HEAD);
 });
 
-test('the catch-up sweep does not dismiss when the decided head still has a blocking finding', async () => {
-  const { pool, reviewerGithub, reviews } = buildSweep();
+test(
+  'the catch-up sweep honors dismissEligible false even with non-blocking findings',
+  async () => {
+  const { pool, audit, reviewerGithub, reviews } = buildSweep();
   seedDecidedHead({
     pool,
+    audit,
+    reviewerGithub,
+    findings: ['nit: rename the helper'],
+    auditData: { dismissEligible: false },
+  });
+  await reviews.sweepOpenPulls();
+  assert.equal(reviewerGithub.dismissals.length, 0);
+});
+
+test('the catch-up sweep refuses when the review.posted audit event is missing', async () => {
+  const { pool, audit, reviewerGithub, reviews } = buildSweep();
+  seedDecidedHead({ pool, audit, reviewerGithub, omitAudit: true });
+  await reviews.sweepOpenPulls();
+  assert.equal(reviewerGithub.dismissals.length, 0);
+});
+
+test(
+  'the catch-up sweep refuses legacy audit downgraded for independent verification',
+  async () => {
+  for (const downgradedReason of [
+    'same_model_family',
+    'unknown_model_family',
+    'untrusted_model_source',
+  ]) {
+    const { pool, audit, reviewerGithub, reviews } = buildSweep();
+    seedDecidedHead({
+      pool,
+      audit,
+      reviewerGithub,
+      auditData: { downgraded: true, downgradedReason },
+    });
+    await reviews.sweepOpenPulls();
+    assert.equal(reviewerGithub.dismissals.length, 0, downgradedReason);
+  }
+});
+
+test(
+  'the catch-up sweep refuses legacy audit with sameModelFamily or non-ok independence',
+  async () => {
+  const cases = [
+    { name: 'sameModelFamily flag', auditData: { sameModelFamily: true } },
+    { name: 'independence ok false', auditData: { independence: { ok: false } } },
+    {
+      name: 'unknown reviewer family',
+      auditData: {
+        independence: {
+          reviewerFamily: null,
+          coderFamilies: ['openai'],
+          bestEffort: false,
+          sameModelFamily: false,
+          modelSource: 'litellm-response',
+        },
+      },
+    },
+    {
+      name: 'empty coder families',
+      auditData: {
+        independence: {
+          reviewerFamily: 'anthropic',
+          coderFamilies: [],
+          bestEffort: false,
+          sameModelFamily: false,
+          modelSource: 'litellm-response',
+        },
+      },
+    },
+    {
+      name: 'bestEffort independence',
+      auditData: {
+        independence: {
+          reviewerFamily: 'anthropic',
+          coderFamilies: ['openai'],
+          bestEffort: true,
+          sameModelFamily: false,
+          modelSource: 'litellm-response',
+        },
+      },
+    },
+    {
+      name: 'manual gateway-config independence',
+      auditData: {
+        independence: {
+          reviewerFamily: 'anthropic',
+          coderFamilies: ['openai'],
+          bestEffort: false,
+          sameModelFamily: false,
+          modelSource: 'gateway-config',
+        },
+      },
+    },
+  ];
+  for (const c of cases) {
+    const { pool, audit, reviewerGithub, reviews } = buildSweep();
+    seedDecidedHead({ pool, audit, reviewerGithub, auditData: c.auditData });
+    await reviews.sweepOpenPulls();
+    assert.equal(reviewerGithub.dismissals.length, 0, c.name);
+  }
+});
+
+test('the catch-up sweep refuses legacy manual decisions regardless of model string', async () => {
+  const cases = [
+    {
+      name: 'hub actor with concrete model',
+      reviewer: 'hub',
+      auditActor: 'hub',
+      model: 'anthropic/claude-x',
+    },
+    {
+      name: 'other persona with concrete model',
+      reviewer: 'hub-agent:reviewer',
+      auditActor: 'hub-agent:reviewer',
+      model: 'anthropic/claude-x',
+    },
+    {
+      name: 'governance persona with n/a model',
+      reviewer: 'hub-agent:governance',
+      auditActor: 'hub-agent:governance',
+      model: 'n/a',
+    },
+  ];
+  for (const c of cases) {
+    const { pool, audit, reviewerGithub, reviews } = buildSweep();
+    seedDecidedHead({
+      pool,
+      audit,
+      reviewerGithub,
+      reviewer: c.reviewer,
+      auditActor: c.auditActor,
+      model: c.model,
+    });
+    await reviews.sweepOpenPulls();
+    assert.equal(reviewerGithub.dismissals.length, 0, c.name);
+  }
+});
+
+test(
+  'manual decide records manual true, does not dismiss on post, and is refused by catch-up',
+  async () => {
+  const { pool, audit, reviewerGithub, reviews } = buildSweep();
+  pool.tables.reviews.push({
+    id: 'rev-manual',
+    runner_id: RUNNER.id,
+    slug: 'hub',
+    repo: RUNNER.repo,
+    pr_number: 7,
+    pr_url: RUNNER.pr.url,
+    routine: false,
+    status: 'pending',
+    reviewer: '',
+    model: '',
+    summary: '',
+    github_review_id: null,
+    head_sha: HEAD,
+    verdict: '',
+    posted_as: '',
+    created_at: new Date('2026-06-01T00:00:00Z'),
+    decided_at: null,
+  });
+  await reviews.decide(
+    'rev-manual',
+    { event: 'comment', body: 'Manual note.', model: 'anthropic/claude-x', headSha: HEAD },
+    { kind: 'hub-agent', persona: 'governance', scopes: ['reviews:post'] },
+  );
+  const posted = audit.events.find(
+    (e) => e.event === 'review.posted' && e.subject === 'rev-manual',
+  );
+  assert.ok(posted);
+  assert.equal(posted.data.manual, true);
+  assert.equal(posted.data.dismissEligible, false);
+  assert.equal(reviewerGithub.dismissals.length, 0);
+  await reviews.sweepOpenPulls();
+  assert.equal(reviewerGithub.dismissals.length, 0);
+});
+
+test(
+  'legacy automatic non-routine downgrade with unlabeled non-blocking findings still dismisses',
+  async () => {
+  const { pool, audit, reviewerGithub, reviews } = buildSweep();
+  seedDecidedHead({
+    pool,
+    audit,
+    reviewerGithub,
+    findings: ['Consider extracting this helper.', 'Blocker from the last round is fixed.'],
+    auditData: {
+      downgraded: true,
+      downgradedReason: 'non_routine_paths',
+    },
+  });
+  const result = await reviews.sweepOpenPulls();
+  assert.equal(result.errors, 0);
+  assert.deepEqual(
+    reviewerGithub.dismissals.map((d) => d.id),
+    [42],
+  );
+});
+
+test('catch-up sweep never dismisses a human or other-bot CHANGES_REQUESTED', async () => {
+  const { pool, audit, reviewerGithub, reviews } = buildSweep();
+  seedDecidedHead({
+    pool,
+    audit,
+    reviewerGithub,
+    auditData: { dismissEligible: true },
+    priorReviews: [
+      priorChangeRequest({ id: 42, author: OWN, commitId: OLD }),
+      priorChangeRequest({ id: 77, author: 'other-bot[bot]', commitId: OLD }),
+      priorChangeRequest({ id: 88, author: 'human-reviewer', commitId: OLD }),
+    ],
+  });
+  await reviews.sweepOpenPulls();
+  assert.deepEqual(
+    reviewerGithub.dismissals.map((d) => d.id),
+    [42],
+  );
+
+  const onlyOthers = buildSweep();
+  seedDecidedHead({
+    pool: onlyOthers.pool,
+    audit: onlyOthers.audit,
+    reviewerGithub: onlyOthers.reviewerGithub,
+    auditData: { dismissEligible: true },
+    priorReviews: [
+      priorChangeRequest({ id: 77, author: 'other-bot[bot]', commitId: OLD }),
+      priorChangeRequest({ id: 88, author: 'human-reviewer', commitId: OLD }),
+    ],
+  });
+  await onlyOthers.reviews.sweepOpenPulls();
+  assert.equal(onlyOthers.reviewerGithub.dismissals.length, 0);
+});
+
+test('the catch-up sweep does not dismiss when the decided head still has a blocking finding', async () => {
+  const { pool, audit, reviewerGithub, reviews } = buildSweep();
+  seedDecidedHead({
+    pool,
+    audit,
     reviewerGithub,
     findings: ['[blocking] missing caller update'],
   });
@@ -515,9 +854,9 @@ test('the catch-up sweep does not dismiss when the decided head still has a bloc
 
 test('the catch-up sweep is idempotent and rate-limited', async () => {
   let nowMs = Date.parse('2026-06-01T00:10:00Z');
-  const { pool, reviewerGithub, reviews } = buildSweep();
+  const { pool, audit, reviewerGithub, reviews } = buildSweep();
   reviews.now = () => nowMs;
-  seedDecidedHead({ pool, reviewerGithub });
+  seedDecidedHead({ pool, audit, reviewerGithub, auditData: { dismissEligible: true } });
   await reviews.sweepOpenPulls();
   assert.equal(reviewerGithub.dismissals.length, 1);
   await reviews.sweepOpenPulls();

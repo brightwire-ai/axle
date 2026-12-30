@@ -425,6 +425,8 @@ const CHANGES_REQUESTED_FINDING_LABELS = Object.freeze([
   'critical',
   'high',
   'major',
+  'p0',
+  'p1',
 ]);
 const NON_BLOCKING_FINDING_LABELS = Object.freeze([
   'non-blocking',
@@ -437,35 +439,73 @@ const NON_BLOCKING_FINDING_LABELS = Object.freeze([
   'info',
   'note',
   'low',
+  'p2',
+  'p3',
 ]);
-const FINDING_LABEL_RE = new RegExp(
-  `^\\s*(?:\\[|\\(|\\*\\*)?\\s*(${[...NON_BLOCKING_FINDING_LABELS, ...CHANGES_REQUESTED_FINDING_LABELS].join('|')})\\b\\s*(?:\\]|\\)|\\*\\*)?\\s*(?::|-|–)?\\s*`,
-  'i',
-);
+const FINDING_LABELS_PATTERN = [
+  ...NON_BLOCKING_FINDING_LABELS,
+  ...CHANGES_REQUESTED_FINDING_LABELS,
+].join('|');
+// Require whitespace after `-`, `*`, `•`, or numbered markers so `*label:*` and
+// `**label**` keep their emphasis delimiters intact.
+const LEADING_LIST_MARKER_RE = /^\s*(?:(?:[-*•]|\d+[.)])\s+)*/;
+const DELIMITED_LABEL_PATTERNS = Object.freeze([
+  // Bracketed: [blocking], [blocking]:, **[blocking]**, `[blocking]`, [Severity: high]
+  {
+    re: new RegExp(
+      `^[*_\`]{0,4}\\s*\\[\\s*[*_\`]{0,4}\\s*(?:severity\\s*:\\s*)?(${FINDING_LABELS_PATTERN})\\s*[*_\`]{0,4}\\s*:?\\s*\\]`,
+      'i',
+    ),
+    group: 1,
+  },
+  // Parenthesized: (blocking), (blocking):, **(blocking)**, `(blocking)`, (Severity: high)
+  {
+    re: new RegExp(
+      `^[*_\`]{0,4}\\s*\\(\\s*[*_\`]{0,4}\\s*(?:severity\\s*:\\s*)?(${FINDING_LABELS_PATTERN})\\s*[*_\`]{0,4}\\s*:?\\s*\\)`,
+      'i',
+    ),
+    group: 1,
+  },
+  // Bold: **blocking**, __important__, **blocking:**, `**blocking**`
+  {
+    re: new RegExp(
+      `^\`?(\\*\\*|__)\\s*\`?\\s*(?:severity\\s*:\\s*)?(${FINDING_LABELS_PATTERN})\\s*\`?\\s*:?\\s*\\1(?![a-z0-9_-])`,
+      'i',
+    ),
+    group: 2,
+  },
+  // Colon-delimited: blocking:, P0:, P1:, `blocking:`, *important:*, **blocking**:
+  {
+    re: new RegExp(
+      `^[*_\`]{0,4}\\s*(${FINDING_LABELS_PATTERN})\\s*(?:[*_\`]{0,4}\\s*:|:\\s*[*_\`]{0,4})`,
+      'i',
+    ),
+    group: 1,
+  },
+  // Explicit Severity: prefix: Severity: high, **Severity:** critical, Severity: P0
+  {
+    re: new RegExp(
+      `^[*_\`]{0,4}\\s*severity\\s*(?:[*_\`]{0,4}\\s*:|:\\s*[*_\`]{0,4})\\s*[*_\`(\\[]{0,4}\\s*(${FINDING_LABELS_PATTERN})(?![a-z0-9_-])`,
+      'i',
+    ),
+    group: 1,
+  },
+]);
 const CHANGES_REQUESTED_FINDING_LABEL_SET = new Set(CHANGES_REQUESTED_FINDING_LABELS);
 
 /** Catch-up dismissal of leftover change requests on an already-decided head. */
 export const SELF_DISMISS_CATCHUP_MIN_INTERVAL_MS = 5 * 60 * 1000;
 
-function findingText(finding) {
-  if (typeof finding === 'string') return finding;
-  if (finding && typeof finding === 'object') {
-    return String(finding.message || finding.text || finding.finding || finding.kind || '');
-  }
-  return '';
-}
-
-/** Leading severity label on a finding, or null when the finding is unlabeled. */
+/** Leading explicitly delimited severity label on a finding, or null when unlabeled. */
 export function findingSeverityLabel(finding) {
-  if (finding && typeof finding === 'object') {
-    const raw = finding.severity || finding.label || finding.level || finding.kind;
-    if (typeof raw === 'string' && raw.trim()) {
-      const labeled = FINDING_LABEL_RE.exec(`${raw.trim()}:`);
-      if (labeled) return labeled[1].toLowerCase();
-    }
+  if (typeof finding !== 'string') return null;
+  const text = finding.replace(LEADING_LIST_MARKER_RE, '');
+  if (!text) return null;
+  for (const { re, group } of DELIMITED_LABEL_PATTERNS) {
+    const match = re.exec(text);
+    if (match) return match[group].toLowerCase();
   }
-  const match = FINDING_LABEL_RE.exec(findingText(finding));
-  return match ? match[1].toLowerCase() : null;
+  return null;
 }
 
 /**
@@ -502,6 +542,29 @@ export function verdictClearsBlockers(parsed) {
   if (parsed.noBlockers !== true) return false;
   if (parsed.verdict !== 'approve' && parsed.verdict !== 'comment') return false;
   return !reviewRequestsChanges(parsed);
+}
+
+function recordedIndependenceOk(independence) {
+  if (!independence || typeof independence !== 'object') return false;
+  if (independence.sameModelFamily === true) return false;
+  // `decide()` records `caller-reported` or `gateway-config`; automatic hub
+  // reviews use LiteLLM provenance sources (`litellm-*`).
+  if (
+    independence.modelSource === 'caller-reported' ||
+    independence.modelSource === 'gateway-config'
+  ) {
+    return false;
+  }
+  if (Object.hasOwn(independence, 'ok')) return independence.ok === true;
+  if (independence.bestEffort === true) return false;
+  if (!independence.reviewerFamily) return false;
+  if (!Array.isArray(independence.coderFamilies) || independence.coderFamilies.length === 0) {
+    return false;
+  }
+  const reviewerFamily = String(independence.reviewerFamily).toLowerCase();
+  return !independence.coderFamilies.some(
+    (family) => String(family || '').toLowerCase() === reviewerFamily,
+  );
 }
 
 function reviewIsOlder(candidate, posted) {
@@ -1922,40 +1985,79 @@ export class Reviews {
 
   /**
    * True when an already-decided review on the current head is a no-blocker
-   * verdict that may clear leftover change requests. Prefer the dismissEligible
-   * flag recorded at post time; older rows fall back to the posted body.
+   * verdict that may clear leftover change requests. Requires the review.posted
+   * audit event; honors dismissEligible when recorded, and for older automatic
+   * hub reviews refuses manual decisions, downgrades other than
+   * non_routine_paths, sameModelFamily, and failed independence checks.
    */
   async decidedReviewClearsBlockers(review, postedReview) {
     if (!review || !postedReview) return false;
-    const state = String(postedReview.state || '').toUpperCase();
-    if (state === 'CHANGES_REQUESTED' || state === 'DISMISSED') return false;
-    if (state && state !== 'COMMENTED' && state !== 'APPROVED') return false;
-    if (typeof this.audit?.list === 'function') {
-      try {
-        const events = await this.audit.list(review.slug, {
-          event: 'review.posted',
-          q: review.id,
-          limit: 20,
-        });
-        const posted = Array.isArray(events)
-          ? events.find((e) => e?.subject === review.id && e?.event === 'review.posted')
-          : null;
-        if (posted?.data && Object.hasOwn(posted.data, 'dismissEligible')) {
-          return posted.data.dismissEligible === true;
-        }
-      } catch (err) {
-        log.warn('superseded review catch-up: posted audit lookup failed', {
-          review: review.id,
-          error: err?.message || String(err),
-        });
-        return false;
-      }
-    }
-    // Older auto reviews have no dismissEligible audit field. Manual decisions
-    // record model `n/a` and must not clear leftover change requests.
-    if (!String(review.reviewer || '').startsWith('hub-agent:')) return false;
-    if (!review.model || review.model === 'n/a') return false;
+    if (this.isTenantReview(review)) return false;
+    if (review.postedAs !== 'review') return false;
     if (review.verdict !== 'comment' && review.verdict !== 'approve') return false;
+    const state = String(postedReview.state || '').toUpperCase();
+    if (state !== 'COMMENTED' && state !== 'APPROVED') return false;
+    if (typeof this.audit?.list !== 'function') return false;
+    let posted;
+    try {
+      const events = await this.audit.list(review.slug, {
+        event: 'review.posted',
+        q: review.id,
+        limit: 20,
+      });
+      posted = Array.isArray(events)
+        ? events.find((e) => e?.subject === review.id && e?.event === 'review.posted')
+        : null;
+    } catch (err) {
+      log.warn('superseded review catch-up: posted audit lookup failed', {
+        review: review.id,
+        error: err?.message || String(err),
+      });
+      return false;
+    }
+    if (!posted?.data || typeof posted.data !== 'object') return false;
+    const data = posted.data;
+    if (
+      data.githubReviewId != null &&
+      postedReview.id != null &&
+      Number(data.githubReviewId) !== Number(postedReview.id)
+    ) {
+      return false;
+    }
+    if (Object.hasOwn(data, 'dismissEligible')) {
+      return data.manual !== true && data.dismissEligible === true;
+    }
+    // Older automatic hub reviews predate dismissEligible. Refuse manual
+    // decisions, downgrades other than non_routine_paths, sameModelFamily, and
+    // failed independence checks.
+    if (data.manual === true) return false;
+    const expectedActor = `hub-agent:${this.cfg.persona}`;
+    if (posted.actor !== expectedActor || review.reviewer !== expectedActor) return false;
+    if (!review.model || review.model === 'n/a' || String(review.model).startsWith('rule:')) {
+      return false;
+    }
+    if (
+      Object.hasOwn(data, 'model') &&
+      (!data.model || data.model === 'n/a' || String(data.model).startsWith('rule:'))
+    ) {
+      return false;
+    }
+    if (data.model && data.model !== review.model) return false;
+    if (data.postedAs && data.postedAs !== 'review') return false;
+    if (data.verdict && data.verdict !== 'comment' && data.verdict !== 'approve') return false;
+    if (
+      Object.hasOwn(data, 'sha') &&
+      (!data.sha || (review.headSha && !sameSha(data.sha, review.headSha)))
+    ) {
+      return false;
+    }
+    if (data.downgraded === true && data.downgradedReason !== 'non_routine_paths') return false;
+    if (data.downgradedReason && data.downgradedReason !== 'non_routine_paths') return false;
+    if (data.sameModelFamily === true) return false;
+    if (data.independence != null && !recordedIndependenceOk(data.independence)) return false;
+    // Older rows predate noBlockers and do not persist incomplete-input flags
+    // (filesComplete, metaLookupFailed, diffTruncated, headMovedDuringRead)
+    // other than sha, so unlabeled non-blocking findings are still cleared.
     const findings = findingsFromReviewBody(postedReview.body);
     return !findings.some((finding) => findingRequestsChanges(finding));
   }
@@ -2035,6 +2137,7 @@ export class Reviews {
       reviewedSha = null,
       noBlockers = false,
       dismissEligible = false,
+      manual = false,
     },
   ) {
     if (!this.github) throw new HttpError(503, 'GitHub App not configured');
@@ -2136,8 +2239,9 @@ export class Reviews {
         ...(sameModelFamily ? { sameModelFamily: true } : {}),
         ...(independence ? { independence } : {}),
         sha: pinnedSha,
+        ...(manual ? { manual: true } : {}),
         noBlockers: noBlockers === true,
-        dismissEligible: dismissEligible === true && noBlockers === true,
+        dismissEligible: !manual && dismissEligible === true && noBlockers === true,
       },
     });
     const verdictSha = posted.commitId || pinnedSha || null;
@@ -2253,7 +2357,7 @@ export class Reviews {
       actor,
       poster,
       botLogin: identity.botLogin,
-      dismissEligible: dismissEligible === true && noBlockers === true,
+      dismissEligible: !manual && dismissEligible === true && noBlockers === true,
     });
     if (verdict === 'approve' && mergePolicy) {
       // Fire-and-forget: the merge waits for CI and must not delay the reviewer's answer.
@@ -4633,6 +4737,7 @@ export class Reviews {
       downgradedReason,
       sameModelFamily,
       independence,
+      manual: true,
     });
   }
 
