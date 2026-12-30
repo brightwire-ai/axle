@@ -721,6 +721,44 @@ export async function createLinkReaderPermission(
   return p.id;
 }
 
+export async function listPermissions(
+  creds: TenantCreds,
+  fileId: string,
+  opts: DriveOptions,
+): Promise<{ id: string; type?: string; role?: string }[]> {
+  const maxPages = 20;
+  const permissions: { id: string; type?: string; role?: string }[] = [];
+  const seenTokens = new Set<string>();
+  let pageToken: string | undefined;
+  for (let page = 0; page < maxPages; page++) {
+    const res = await driveJson<{
+      permissions?: { id: string; type?: string; role?: string }[];
+      nextPageToken?: string;
+    }>(
+      creds,
+      'GET',
+      `/files/${encodeURIComponent(fileId)}/permissions`,
+      {
+        fields: 'nextPageToken,permissions(id,type,role)',
+        pageSize: '100',
+        ...(pageToken ? { pageToken } : {}),
+      },
+      undefined,
+      opts,
+    );
+    permissions.push(...(res.permissions ?? []));
+    if (!res.nextPageToken) return permissions;
+    if (seenTokens.has(res.nextPageToken)) {
+      throw new Error(`permissions.list returned a repeated nextPageToken for file '${fileId}'`);
+    }
+    seenTokens.add(res.nextPageToken);
+    pageToken = res.nextPageToken;
+  }
+  throw new Error(
+    `permissions.list exceeded ${maxPages} pages while enumerating permissions for file '${fileId}'`,
+  );
+}
+
 export async function deletePermission(
   creds: TenantCreds,
   fileId: string,

@@ -64,6 +64,7 @@ test('tools.yaml lists every tool exactly once with a valid tier; no destructive
     'gdrive_doc_apply_brand',
     'gdrive_sheet_update',
     'gdrive_slides_update',
+    'gdrive_slides_insert_image',
   ])
     assert.equal(tier(n), 'write', n);
   assert.equal(

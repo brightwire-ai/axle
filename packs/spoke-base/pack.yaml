@@ -781,7 +781,7 @@ personas:
     # Doctrine summary; the OpenClaw policy (server__tool names, inherited tools for children) is
     # defaults/agents.local.json5, refreshed every boot under the chart value pack.refreshPersonaPolicy.
     tools:
-      allow: [delegate_to_specialist, sessions_send, sessions_spawn, sessions_yield, sessions_list, message, memory, web_fetch, web_scrape, web_map, web_crawl, web_extract, web_crawl_status, web_crawl_schedule, web_usage, cron, office_document_accept, sharepoint__sharepoint_word_accept_tracked_changes, sharepoint-main__sharepoint_word_accept_tracked_changes, control_api_request, diagram_render, gdrive_doc_insert_image, site_preview_push, mail/*, rag/*, mempalace/*, gdrive/*, github/*, planka/*, planka-main/*, sign-main/*]
+      allow: [delegate_to_specialist, sessions_send, sessions_spawn, sessions_yield, sessions_list, message, memory, web_fetch, web_scrape, web_map, web_crawl, web_extract, web_crawl_status, web_crawl_schedule, web_usage, cron, office_document_accept, sharepoint__sharepoint_word_accept_tracked_changes, sharepoint-main__sharepoint_word_accept_tracked_changes, control_api_request, diagram_render, gdrive_doc_insert_image, gdrive_slides_insert_image, site_preview_push, mail/*, rag/*, mempalace/*, gdrive/*, github/*, planka/*, planka-main/*, sign-main/*]
       deny: [exec, process, gateway]
       byTier: { read: allow, write: allow, destructive: ask, financial: deny, identity: ask, exec: deny }
     delegation:
@@ -923,7 +923,7 @@ files:
   - path: defaults/accounts.local.json5
     sha256: 725a6a1899f96f599e3c33c48296b932141ba84e33b12768385ac7697bc9173e
   - path: defaults/agents.local.json5
-    sha256: 75fd27d9c7753a23d820006b9afb138420a45d1a0da1d69f97385cf15c8fd0a8
+    sha256: 6cf89f06e0ac904720dd5d4bc1b3f8ae6268129e6966dfef1608683de219b3d8
   - path: defaults/bindings.local.json5
     sha256: 9902fadf18e90603fc43ab67fa45afb52b2dd84e69f670301725c25051f29bfe
   - path: defaults/mcp.local.json5
@@ -959,7 +959,7 @@ files:
   - path: groups/google-workspace/skills/google-sheets/SKILL.md
     sha256: 5d55026f1c9b611de1c59482303effa3f9a2b448e434643218b4666aef870c7f
   - path: groups/google-workspace/skills/google-slides/SKILL.md
-    sha256: b13cc1cbc9011b043072fc71c8e59df036f08d573d4b20ce71d9dae7e21c30d9
+    sha256: 4570dd5250c04795ddaa9fdf93f0f78c3655b90cc0d09555acc679d4916fd240
   - path: groups/office/skills/excel-docs/SKILL.md
     sha256: c49a974005f75f80c8a8b137cbd84be4b8a6a590ac63821b6cfa8c1abade2174
   - path: groups/office/skills/excel-docs/references/fixtures/sample-BRAND.md
@@ -999,7 +999,7 @@ files:
   - path: plugins/control-api/dist/render.js
     sha256: 580424295e6b7aee752a2de2ed4e0a21769e14c284766c2d3ca3305b51eceae2
   - path: plugins/control-api/openclaw.plugin.json
-    sha256: d78368afe5d5c2941f6b9869ebdb538fae37c16230fbab2b1912b4cbce2efab2
+    sha256: 8f6c6e86f71dce48bd2ed9a92f51bf029a3a3a22400abafe84687bdda30f1809
   - path: plugins/control-api/package.json
     sha256: cef4d582df2137b051e90f6adac02193a6293d757c7cfd9a4f731290d0191847
   - path: plugins/deployment-profile/dist/index.js
