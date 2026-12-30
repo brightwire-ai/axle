@@ -1644,10 +1644,14 @@ CREATE TABLE IF NOT EXISTS model_auth_pending_saves (
   actor            text NOT NULL DEFAULT '',
   seats            jsonb NOT NULL DEFAULT '[]'::jsonb,
   unchanged        jsonb NOT NULL DEFAULT '[]'::jsonb,
+  attempts         integer NOT NULL DEFAULT 0,
+  next_attempt_at  timestamptz,
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (slug, family)
 );
+ALTER TABLE model_auth_pending_saves ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
+ALTER TABLE model_auth_pending_saves ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz;
 CREATE INDEX IF NOT EXISTS model_auth_pending_saves_active_idx
   ON model_auth_pending_saves (updated_at)
   WHERE reconciled = false AND merged = false;

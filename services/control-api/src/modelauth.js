@@ -53,6 +53,7 @@ import {
 import { setPathScalar } from './fleet.js';
 import { HttpError } from './http.js';
 import { INDEPENDENT_REVIEW_CONTEXT } from './independent-review.js';
+import { log as defaultLog } from './log.js';
 import { landPullRequest } from './merge-queue.js';
 import { classOf, loadMergeClasses } from './mergeclasses.js';
 import {
@@ -1866,10 +1867,16 @@ const ACTIVE_PENDING_SAVE_STATES = new Set([
   'pending-review',
   'pending-checks',
   'checks-not-started',
-  'checks-unavailable',
   'queued',
-  'not-merged',
 ]);
+const RECOVERABLE_PENDING_SAVE_STATES = new Set([
+  'failed-checks',
+  'behind-base',
+  'draft',
+  'checks-unavailable',
+]);
+const TERMINAL_PENDING_SAVE_STATES = new Set(['not-merged', 'head-moved', 'expired', 'closed']);
+const TOLERATED_OPTIONAL_CHECK_STATES = new Set(['skipped', 'neutral']);
 
 function normalizeChecksForSaveDecision(checks, requiredContexts = []) {
   if (!checks || typeof checks !== 'object' || Array.isArray(checks)) return null;
@@ -1877,6 +1884,23 @@ function normalizeChecksForSaveDecision(checks, requiredContexts = []) {
     ? requiredContexts.filter((name) => typeof name === 'string' && name)
     : [];
   if (Array.isArray(checks.outcomes)) {
+    if (!required.length) {
+      const outcomes = checks.outcomes.map((o) => {
+        if (
+          o &&
+          typeof o === 'object' &&
+          !Array.isArray(o) &&
+          typeof o.name === 'string' &&
+          o.name &&
+          o.name !== INDEPENDENT_REVIEW_CONTEXT &&
+          TOLERATED_OPTIONAL_CHECK_STATES.has(o.state)
+        ) {
+          return { ...o, state: 'success' };
+        }
+        return o;
+      });
+      return { ...checks, required: [], outcomes };
+    }
     return { ...checks, required };
   }
   if (!required.length) {
@@ -1923,7 +1947,7 @@ function reportedDefaultModelForAgents(agents, family, nowMs = Date.now()) {
   return pickerFor(agents, family, nowMs).current ?? null;
 }
 
-const PENDING_SAVE_SELECT_COLS = `slug, family, target, requested_model AS "requestedModel", from_model AS "fromModel", path, key, egress_path AS "egressPath", egress_hosts AS "egressHosts", pr_number AS "prNumber", pr_url AS "prUrl", pr_branch AS "prBranch", pr_sha AS "prSha", state, outstanding, reason, merged, merge_sha AS "mergeSha", reconciled, actor, seats, unchanged, created_at AS "createdAt", updated_at AS "updatedAt"`;
+const PENDING_SAVE_SELECT_COLS = `slug, family, target, requested_model AS "requestedModel", from_model AS "fromModel", path, key, egress_path AS "egressPath", egress_hosts AS "egressHosts", pr_number AS "prNumber", pr_url AS "prUrl", pr_branch AS "prBranch", pr_sha AS "prSha", state, outstanding, reason, merged, merge_sha AS "mergeSha", reconciled, actor, seats, unchanged, attempts, next_attempt_at AS "nextAttemptAt", created_at AS "createdAt", updated_at AS "updatedAt"`;
 
 /** Picker state for one hub-assistant provider from the stored report + persisted defaultModel. */
 export function assistantPickerFor(agents, provider, savedDefault = null) {
@@ -1984,8 +2008,11 @@ export class ModelAuthStatus {
     mergePollSeconds = 5,
     saveResponseBudgetMs = SAVE_RESPONSE_BUDGET_MS,
     backgroundPollSeconds = 15,
+    pendingSaveTtlMs = 24 * 60 * 60 * 1000,
+    recoverableSaveTtlMs = 6 * 60 * 60 * 1000,
     headSyncDelaysMs = DEFAULT_HEAD_SYNC_DELAYS_MS,
     sleep = null,
+    log = defaultLog,
     spokeWrites = true,
     expectIndependentReview = false,
     codingHarness = '',
@@ -2019,6 +2046,9 @@ export class ModelAuthStatus {
     this.mergePollSeconds = Math.max(1, Number(mergePollSeconds) || 5);
     this.saveResponseBudgetMs = Math.max(0, Number(saveResponseBudgetMs) || 0);
     this.backgroundPollSeconds = Math.max(1, Number(backgroundPollSeconds) || 15);
+    this.pendingSaveTtlMs = Math.max(0, Number(pendingSaveTtlMs) || 0);
+    this.recoverableSaveTtlMs = Math.max(0, Number(recoverableSaveTtlMs) || 0);
+    this.log = log || defaultLog;
     this.headSyncDelaysMs = Array.isArray(headSyncDelaysMs)
       ? headSyncDelaysMs.map((d) => Math.max(0, Number(d) || 0))
       : [...DEFAULT_HEAD_SYNC_DELAYS_MS];
@@ -3225,19 +3255,31 @@ export class ModelAuthStatus {
     return rows || [];
   }
 
+  nextPendingSaveBackoffMs(state, attempts = 1) {
+    const idx = Math.max(0, (Number(attempts) || 1) - 1);
+    if (ACTIVE_PENDING_SAVE_STATES.has(state)) {
+      const base = this.backgroundPollSeconds * 1000;
+      const schedule = [base, base * 2, Math.max(60_000, base * 4)];
+      return schedule[Math.min(idx, schedule.length - 1)];
+    }
+    const schedule = [60_000, 120_000, 240_000, 300_000];
+    return schedule[Math.min(idx, schedule.length - 1)];
+  }
+
   async allUnreconciledSaves() {
     if (typeof this.pool?.query !== 'function') return [];
     const { rows } = await this.pool.query(
-      `SELECT ${PENDING_SAVE_SELECT_COLS} FROM model_auth_pending_saves WHERE reconciled = false`,
+      `SELECT ${PENDING_SAVE_SELECT_COLS} FROM model_auth_pending_saves WHERE reconciled = false ORDER BY updated_at ASC, slug ASC, family ASC`,
     );
     return rows || [];
   }
 
   async upsertPendingSave(rec) {
     if (typeof this.pool?.query !== 'function') return;
+    const nowDate = new Date(this.now());
     await this.pool.query(
-      `INSERT INTO model_auth_pending_saves (slug, family, target, requested_model, from_model, path, key, egress_path, egress_hosts, pr_number, pr_url, pr_branch, pr_sha, state, outstanding, reason, merged, merge_sha, reconciled, actor, seats, unchanged, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, now())
+      `INSERT INTO model_auth_pending_saves (slug, family, target, requested_model, from_model, path, key, egress_path, egress_hosts, pr_number, pr_url, pr_branch, pr_sha, state, outstanding, reason, merged, merge_sha, reconciled, actor, seats, unchanged, attempts, next_attempt_at, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, 0, NULL, $23, $23)
        ON CONFLICT (slug, family) DO UPDATE SET
          target = EXCLUDED.target,
          requested_model = EXCLUDED.requested_model,
@@ -3259,7 +3301,16 @@ export class ModelAuthStatus {
          actor = EXCLUDED.actor,
          seats = EXCLUDED.seats,
          unchanged = EXCLUDED.unchanged,
-         updated_at = now()`,
+         attempts = 0,
+         next_attempt_at = NULL,
+         created_at = CASE
+           WHEN model_auth_pending_saves.pr_sha <> EXCLUDED.pr_sha
+             OR model_auth_pending_saves.requested_model <> EXCLUDED.requested_model
+             OR model_auth_pending_saves.state IN ('expired', 'not-merged', 'head-moved', 'closed')
+           THEN EXCLUDED.created_at
+           ELSE model_auth_pending_saves.created_at
+         END,
+         updated_at = EXCLUDED.updated_at`,
       [
         rec.slug,
         rec.family,
@@ -3283,6 +3334,7 @@ export class ModelAuthStatus {
         rec.actor || '',
         JSON.stringify(rec.seats || []),
         JSON.stringify(rec.unchanged || []),
+        nowDate,
       ],
     );
   }
@@ -3290,29 +3342,75 @@ export class ModelAuthStatus {
   async updatePendingSaveState(
     slug,
     family,
-    { state, outstanding = [], reason = null, merged = false, mergeSha = null, reconciled = false },
+    {
+      state,
+      outstanding = [],
+      reason = null,
+      merged = false,
+      mergeSha = null,
+      reconciled = false,
+      expectedPrSha = null,
+      attempts = null,
+      nextAttemptAt = null,
+    },
   ) {
+    if (typeof this.pool?.query !== 'function') return false;
+    const nowDate = new Date(this.now());
+    const nextAt = nextAttemptAt
+      ? nextAttemptAt instanceof Date
+        ? nextAttemptAt
+        : new Date(nextAttemptAt)
+      : null;
+    const params = [
+      slug,
+      family,
+      state,
+      JSON.stringify(outstanding || []),
+      reason ?? null,
+      Boolean(merged),
+      mergeSha ?? null,
+      Boolean(reconciled),
+      attempts == null ? null : Number(attempts),
+      nextAt,
+      nowDate,
+    ];
+    let sql = `UPDATE model_auth_pending_saves SET state = $3, outstanding = $4, reason = $5, merged = $6, merge_sha = $7, reconciled = $8, attempts = COALESCE($9, attempts), next_attempt_at = $10, updated_at = $11 WHERE slug = $1 AND family = $2`;
+    if (expectedPrSha) {
+      params.push(expectedPrSha);
+      sql += ` AND pr_sha = $${params.length}`;
+    }
+    if (merged === true) {
+      sql += ` AND merged = false`;
+    }
+    const res = await this.pool.query(sql, params);
+    return Boolean(res && res.rowCount > 0);
+  }
+
+  async recordPendingSaveBackoff(slug, family, expectedPrSha, currentAttempts = 0) {
     if (typeof this.pool?.query !== 'function') return;
+    const attempts = (Number(currentAttempts) || 0) + 1;
+    const delayMs = this.nextPendingSaveBackoffMs('failed-checks', attempts);
+    const nowDate = new Date(this.now());
+    const nextAttemptAt = new Date(this.now() + delayMs);
     await this.pool.query(
-      `UPDATE model_auth_pending_saves SET state = $3, outstanding = $4, reason = $5, merged = $6, merge_sha = $7, reconciled = $8, updated_at = now() WHERE slug = $1 AND family = $2`,
-      [
-        slug,
-        family,
-        state,
-        JSON.stringify(outstanding || []),
-        reason ?? null,
-        Boolean(merged),
-        mergeSha ?? null,
-        Boolean(reconciled),
-      ],
+      `UPDATE model_auth_pending_saves SET attempts = $4, next_attempt_at = $5, updated_at = $6 WHERE slug = $1 AND family = $2 AND pr_sha = $3`,
+      [slug, family, expectedPrSha, attempts, nextAttemptAt, nowDate],
     );
   }
 
-  async markPendingSaveReconciled(slug, family) {
+  async markPendingSaveReconciled(slug, family, expectedRequestedModel = null) {
     if (typeof this.pool?.query !== 'function') return;
+    const nowDate = new Date(this.now());
+    if (expectedRequestedModel) {
+      await this.pool.query(
+        `UPDATE model_auth_pending_saves SET reconciled = true, next_attempt_at = NULL, updated_at = $3 WHERE slug = $1 AND family = $2 AND requested_model = $4`,
+        [slug, family, nowDate, expectedRequestedModel],
+      );
+      return;
+    }
     await this.pool.query(
-      `UPDATE model_auth_pending_saves SET reconciled = true, updated_at = now() WHERE slug = $1 AND family = $2`,
-      [slug, family],
+      `UPDATE model_auth_pending_saves SET reconciled = true, next_attempt_at = NULL, updated_at = $3 WHERE slug = $1 AND family = $2`,
+      [slug, family, nowDate],
     );
   }
 
@@ -3323,7 +3421,7 @@ export class ModelAuthStatus {
       if (!r || r.reconciled || r.state === 'closed') continue;
       const liveCurrent = reportedDefaultModelForAgents(agents, r.family, nowMs);
       if (liveCurrent && liveCurrent === r.requestedModel) {
-        await this.markPendingSaveReconciled(slug, r.family).catch(() => {});
+        await this.markPendingSaveReconciled(slug, r.family, r.requestedModel).catch(() => {});
         continue;
       }
       out[r.family] = {
@@ -3351,22 +3449,41 @@ export class ModelAuthStatus {
 
   async reconcilePendingSaves() {
     if (!this.github || !this.fleetCfg?.repo || typeof this.pool?.query !== 'function') {
-      return { checked: 0, merged: 0, pending: 0, reconciled: 0 };
+      return { checked: 0, merged: 0, pending: 0, reconciled: 0, deferred: 0, errors: 0 };
     }
     const rows = await this.allUnreconciledSaves();
-    const counts = { checked: 0, merged: 0, pending: 0, reconciled: 0 };
+    const counts = { checked: 0, merged: 0, pending: 0, reconciled: 0, deferred: 0, errors: 0 };
     for (const row of rows) {
       const key = `${row.slug}/${row.family}`;
       if (this._reconciling.has(key)) continue;
       this._reconciling.add(key);
       try {
-        counts.checked += 1;
         const result = await this._withSaveLock(row.slug, row.family, () =>
           this.reconcilePendingSave(row),
         );
+        if (result?.action === 'deferred') {
+          counts.deferred += 1;
+          continue;
+        }
+        if (result?.action === 'stale' || result?.action === 'skipped') {
+          continue;
+        }
+        counts.checked += 1;
         if (result?.action === 'merged') counts.merged += 1;
         else if (result?.action === 'reconciled') counts.reconciled += 1;
         else if (result?.action === 'pending' || result?.action === 'queued') counts.pending += 1;
+      } catch (err) {
+        counts.checked += 1;
+        counts.errors += 1;
+        this.log.warn('model-auth pending save reconcile row failed', {
+          slug: row.slug,
+          family: row.family,
+          prNumber: row.prNumber,
+          error: err?.message || String(err),
+        });
+        await this.recordPendingSaveBackoff(row.slug, row.family, row.prSha, row.attempts).catch(
+          () => {},
+        );
       } finally {
         this._reconciling.delete(key);
       }
@@ -3375,47 +3492,110 @@ export class ModelAuthStatus {
   }
 
   async reconcilePendingSave(saved) {
-    const repo = this.fleetCfg.repo;
-    const statusRow = await this.row(saved.slug);
-    const currentModel = reportedDefaultModelForAgents(statusRow?.agents, saved.family, this.now());
-    if (currentModel && currentModel === saved.requestedModel) {
-      await this.markPendingSaveReconciled(saved.slug, saved.family);
-      return { action: 'reconciled' };
-    }
-    if (saved.merged === true) {
-      return { action: 'awaiting-reconcile' };
-    }
-    if (!ACTIVE_PENDING_SAVE_STATES.has(saved.state)) {
+    const current = await this.getPendingSave(saved.slug, saved.family);
+    if (!current || current.reconciled === true) {
       return { action: 'skipped' };
     }
-    const fresh = await this.github.pullRequest(repo, saved.prNumber);
+    if (
+      !sameSha(current.prSha, saved.prSha) ||
+      current.requestedModel !== saved.requestedModel ||
+      Number(current.prNumber) !== Number(saved.prNumber)
+    ) {
+      return { action: 'stale' };
+    }
+    const repo = this.fleetCfg.repo;
+    const statusRow = await this.row(current.slug);
+    const currentModel = reportedDefaultModelForAgents(
+      statusRow?.agents,
+      current.family,
+      this.now(),
+    );
+    if (currentModel && currentModel === current.requestedModel) {
+      await this.markPendingSaveReconciled(current.slug, current.family, current.requestedModel);
+      return { action: 'reconciled' };
+    }
+    if (current.merged === true) {
+      return { action: 'awaiting-reconcile' };
+    }
+    if (
+      TERMINAL_PENDING_SAVE_STATES.has(current.state) ||
+      (!ACTIVE_PENDING_SAVE_STATES.has(current.state) &&
+        !RECOVERABLE_PENDING_SAVE_STATES.has(current.state))
+    ) {
+      return { action: 'skipped' };
+    }
+    const nowMs = this.now();
+    const nextAttemptMs = current.nextAttemptAt ? Date.parse(current.nextAttemptAt) : null;
+    if (nextAttemptMs != null && Number.isFinite(nextAttemptMs) && nowMs < nextAttemptMs) {
+      return { action: 'deferred' };
+    }
+    const createdMs = current.createdAt ? Date.parse(current.createdAt) : nowMs;
+    const ttlMs = RECOVERABLE_PENDING_SAVE_STATES.has(current.state)
+      ? this.recoverableSaveTtlMs
+      : this.pendingSaveTtlMs;
+    if (ttlMs > 0 && Number.isFinite(createdMs) && nowMs - createdMs >= ttlMs) {
+      await this.updatePendingSaveState(current.slug, current.family, {
+        state: 'expired',
+        outstanding: Array.isArray(current.outstanding) ? current.outstanding : [],
+        reason:
+          'pending save expired while waiting for checks or review; check the pull request or save again',
+        merged: false,
+        mergeSha: null,
+        reconciled: false,
+        expectedPrSha: current.prSha,
+        attempts: (Number(current.attempts) || 0) + 1,
+        nextAttemptAt: null,
+      });
+      return { action: 'expired' };
+    }
+    const nextBackoffFor = (nextState) => {
+      const recovering =
+        RECOVERABLE_PENDING_SAVE_STATES.has(current.state) &&
+        ACTIVE_PENDING_SAVE_STATES.has(nextState);
+      const attempts = recovering ? 1 : (Number(current.attempts) || 0) + 1;
+      const delayMs = this.nextPendingSaveBackoffMs(nextState, attempts);
+      return {
+        attempts,
+        nextAttemptAt: new Date(this.now() + delayMs),
+      };
+    };
+    const fresh = await this.github.pullRequest(repo, current.prNumber);
     if (!fresh) {
+      await this.recordPendingSaveBackoff(
+        current.slug,
+        current.family,
+        current.prSha,
+        current.attempts,
+      );
       return { action: 'pending' };
     }
     if (fresh.merged) {
-      const mergeSha = fresh.mergeCommitSha || saved.prSha;
+      const mergeSha = fresh.mergeCommitSha || current.prSha;
       const reason = 'pull request merged; waiting for the gateway to reconcile';
-      await this.updatePendingSaveState(saved.slug, saved.family, {
+      const updated = await this.updatePendingSaveState(current.slug, current.family, {
         state: 'merged',
         outstanding: [],
         reason,
         merged: true,
         mergeSha,
         reconciled: false,
+        expectedPrSha: current.prSha,
+        nextAttemptAt: null,
       });
+      if (!updated) return { action: 'stale' };
       await this.audit.append({
-        slug: saved.slug,
+        slug: current.slug,
         event: 'model-auth.default-model.merged',
-        actor: saved.actor || 'system:model-auth-reconciler',
-        subject: saved.family,
+        actor: current.actor || 'system:model-auth-reconciler',
+        subject: current.family,
         data: {
-          model: saved.requestedModel,
-          from: currentModel ?? saved.fromModel ?? null,
-          path: saved.path,
+          model: current.requestedModel,
+          from: currentModel ?? current.fromModel ?? null,
+          path: current.path,
           pr: {
-            number: saved.prNumber,
-            url: saved.prUrl,
-            branch: saved.prBranch,
+            number: current.prNumber,
+            url: current.prUrl,
+            branch: current.prBranch,
             merged: true,
             mergeSha,
           },
@@ -3424,29 +3604,33 @@ export class ModelAuthStatus {
       return { action: 'merged' };
     }
     if (fresh.state !== 'open') {
-      await this.updatePendingSaveState(saved.slug, saved.family, {
+      await this.updatePendingSaveState(current.slug, current.family, {
         state: 'closed',
         outstanding: [],
         reason: 'pull request was closed without merging',
         merged: false,
         mergeSha: null,
         reconciled: true,
+        expectedPrSha: current.prSha,
+        nextAttemptAt: null,
       });
       return { action: 'closed' };
     }
     if (fresh.draft) {
-      await this.updatePendingSaveState(saved.slug, saved.family, {
+      await this.updatePendingSaveState(current.slug, current.family, {
         state: 'draft',
         outstanding: [],
         reason: 'pull request is a draft',
         merged: false,
         mergeSha: null,
         reconciled: false,
+        expectedPrSha: current.prSha,
+        ...nextBackoffFor('draft'),
       });
       return { action: 'blocked' };
     }
-    if (!sameSha(fresh.headSha, saved.prSha)) {
-      await this.updatePendingSaveState(saved.slug, saved.family, {
+    if (!sameSha(fresh.headSha, current.prSha)) {
+      await this.updatePendingSaveState(current.slug, current.family, {
         state: 'head-moved',
         outstanding: [],
         reason:
@@ -3454,6 +3638,8 @@ export class ModelAuthStatus {
         merged: false,
         mergeSha: null,
         reconciled: false,
+        expectedPrSha: current.prSha,
+        nextAttemptAt: null,
       });
       return { action: 'blocked' };
     }
@@ -3475,17 +3661,17 @@ export class ModelAuthStatus {
       landed: null,
       checks: normalizeChecksForSaveDecision(checks, requiredContexts),
       pr: {
-        number: saved.prNumber,
-        url: saved.prUrl,
-        branch: saved.prBranch,
+        number: current.prNumber,
+        url: current.prUrl,
+        branch: current.prBranch,
         reused: true,
       },
-      currentModel: currentModel ?? saved.fromModel ?? null,
-      requestedModel: saved.requestedModel,
+      currentModel: currentModel ?? current.fromModel ?? null,
+      requestedModel: current.requestedModel,
       elapsedMs: this.saveResponseBudgetMs,
     });
     if (decision.state === 'failed-checks') {
-      await this.updatePendingSaveState(saved.slug, saved.family, {
+      await this.updatePendingSaveState(current.slug, current.family, {
         state: 'failed-checks',
         outstanding: decision.outstanding,
         reason:
@@ -3494,6 +3680,8 @@ export class ModelAuthStatus {
         merged: false,
         mergeSha: null,
         reconciled: false,
+        expectedPrSha: current.prSha,
+        ...nextBackoffFor('failed-checks'),
       });
       return { action: 'failed' };
     }
@@ -3503,33 +3691,35 @@ export class ModelAuthStatus {
       decision.state === 'checks-not-started' ||
       decision.state === 'checks-unavailable'
     ) {
-      await this.updatePendingSaveState(saved.slug, saved.family, {
+      await this.updatePendingSaveState(current.slug, current.family, {
         state: decision.state,
         outstanding: decision.outstanding,
         reason: pendingReasonFor(decision, checks, requiredContexts),
         merged: false,
         mergeSha: null,
         reconciled: false,
+        expectedPrSha: current.prSha,
+        ...nextBackoffFor(decision.state),
       });
       return { action: 'pending' };
     }
 
     try {
-      const egressHosts = Array.isArray(saved.egressHosts) ? saved.egressHosts : [];
-      const egressPath = saved.egressPath || null;
-      const page = await this.github.pullRequestFilesPage(repo, saved.prNumber, {
+      const egressHosts = Array.isArray(current.egressHosts) ? current.egressHosts : [];
+      const egressPath = current.egressPath || null;
+      const page = await this.github.pullRequestFilesPage(repo, current.prNumber, {
         perPage: 5,
         page: 1,
       });
       assertDefaultModelDiff(page?.files, {
-        path: saved.path,
-        family: saved.family,
-        model: saved.requestedModel,
+        path: current.path,
+        family: current.family,
+        model: current.requestedModel,
         egressPath: egressPath && egressHosts.length ? egressPath : null,
         hosts: egressHosts,
       });
       const policy = await loadMergeClasses({ github: this.github, fleet: this.fleetCfg });
-      const mergePaths = [saved.path, ...(egressPath && egressHosts.length ? [egressPath] : [])];
+      const mergePaths = [current.path, ...(egressPath && egressHosts.length ? [egressPath] : [])];
       const mergeClass = classOf(repo, mergePaths, policy);
       const gate = assertCanMerge({
         mergeClass,
@@ -3544,63 +3734,70 @@ export class ModelAuthStatus {
       let queueOn = false;
       if (typeof this.github.pullRequestQueue === 'function') {
         try {
-          queueOn = (await this.github.pullRequestQueue(repo, saved.prNumber)).enabled === true;
+          queueOn = (await this.github.pullRequestQueue(repo, current.prNumber)).enabled === true;
         } catch {
           queueOn = false;
         }
       }
       if (isBehindBase(fresh) && !queueOn) {
-        await this.updatePendingSaveState(saved.slug, saved.family, {
+        await this.updatePendingSaveState(current.slug, current.family, {
           state: 'behind-base',
           outstanding: [],
           reason: 'the fleet base branch moved; the pull request is behind and was not merged',
           merged: false,
           mergeSha: null,
           reconciled: false,
+          expectedPrSha: current.prSha,
+          ...nextBackoffFor('behind-base'),
         });
         return { action: 'blocked' };
       }
-      const result = await landPullRequest(this.github, repo, saved.prNumber, {
+      const result = await landPullRequest(this.github, repo, current.prNumber, {
         method: 'squash',
         sha: fresh.headSha,
-        title: `${fresh.title} (#${saved.prNumber})`,
+        title: `${fresh.title} (#${current.prNumber})`,
         base: fresh.baseRef,
       });
       if (result.queued && !result.merged) {
-        await this.updatePendingSaveState(saved.slug, saved.family, {
+        await this.updatePendingSaveState(current.slug, current.family, {
           state: 'queued',
           outstanding: [],
           reason: result.message || 'enqueued in the merge queue',
           merged: false,
           mergeSha: null,
           reconciled: false,
+          expectedPrSha: current.prSha,
+          ...nextBackoffFor('queued'),
         });
         return { action: 'queued' };
       }
       if (result.merged) {
         const mergeSha = result.sha || fresh.headSha;
         const reason = 'pull request merged; waiting for the gateway to reconcile';
-        await this.updatePendingSaveState(saved.slug, saved.family, {
+        const updated = await this.updatePendingSaveState(current.slug, current.family, {
           state: 'merged',
           outstanding: [],
           reason,
           merged: true,
           mergeSha,
           reconciled: false,
+          expectedPrSha: current.prSha,
+          nextAttemptAt: null,
         });
+        if (!updated) return { action: 'stale' };
         await this.audit.append({
-          slug: saved.slug,
+          slug: current.slug,
           event: 'model-auth.default-model.merged',
-          actor: saved.actor || 'system:model-auth-reconciler',
-          subject: saved.family,
+          actor: current.actor || 'system:model-auth-reconciler',
+          subject: current.family,
           data: {
-            model: saved.requestedModel,
-            from: currentModel ?? saved.fromModel ?? null,
-            path: saved.path,
+            model: current.requestedModel,
+            from: currentModel ?? current.fromModel ?? null,
+            path: current.path,
             pr: {
-              number: saved.prNumber,
-              url: saved.prUrl,
-              branch: saved.prBranch,
+              number: current.prNumber,
+              url: current.prUrl,
+              branch: current.prBranch,
               merged: true,
               mergeSha,
             },
@@ -3610,24 +3807,28 @@ export class ModelAuthStatus {
         });
         return { action: 'merged' };
       }
-      await this.updatePendingSaveState(saved.slug, saved.family, {
+      await this.updatePendingSaveState(current.slug, current.family, {
         state: 'not-merged',
         outstanding: [],
         reason: `GitHub refused the merge: ${result.message || 'unknown reason'}`,
         merged: false,
         mergeSha: null,
         reconciled: false,
+        expectedPrSha: current.prSha,
+        nextAttemptAt: null,
       });
       return { action: 'refused' };
     } catch (err) {
       if (err instanceof HttpError && (err.status === 403 || err.status === 409)) {
-        await this.updatePendingSaveState(saved.slug, saved.family, {
+        await this.updatePendingSaveState(current.slug, current.family, {
           state: 'not-merged',
           outstanding: [],
           reason: err.message,
           merged: false,
           mergeSha: null,
           reconciled: false,
+          expectedPrSha: current.prSha,
+          nextAttemptAt: null,
         });
         return { action: 'refused' };
       }
@@ -3994,7 +4195,9 @@ export class ModelAuthStatus {
     for (const pending of pendingRows) {
       const reported = reportedDefaultModelForAgents(input.agents, pending.family, nowMs);
       if (reported && reported === pending.requestedModel) {
-        await this.markPendingSaveReconciled(slug, pending.family).catch(() => {});
+        await this.markPendingSaveReconciled(slug, pending.family, pending.requestedModel).catch(
+          () => {},
+        );
       }
     }
     return {

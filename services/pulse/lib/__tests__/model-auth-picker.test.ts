@@ -281,4 +281,44 @@ describe('subscriptionModelPicker', () => {
     const reconciled = subscriptionModelPicker(reconciledTenant, 'openai', NOW);
     expect(reconciled?.pendingSave).toBeUndefined();
   });
+
+  it('accepts expired pendingSave with applied=false and reconciled=false', () => {
+    const expiredTenant: ModelAuthTenant = {
+      slug: 'acme',
+      reportedAt: '2026-12-30T00:00:00Z',
+      stale: false,
+      agents: [
+        {
+          agentId: 'main',
+          providers: [
+            {
+              provider: 'openai-codex',
+              status: 'ok',
+              defaultModel: 'openai/gpt-5.6-sol',
+              models: { ids: ['openai/gpt-5.6-sol', 'openai/gpt-5.5'] },
+              gatewayModels: { ids: ['openai/gpt-5.6-sol', 'openai/gpt-5.5'] },
+            },
+          ],
+        },
+      ],
+      pendingSaves: {
+        openai: {
+          family: 'openai',
+          state: 'expired',
+          applied: true as unknown as false,
+          reconciled: false,
+          merged: false,
+          currentModel: 'openai/gpt-5.6-sol',
+          requestedModel: 'openai/gpt-5.5',
+          outstanding: ['axle/independent-review'],
+          reason: 'pending save expired while waiting for checks or review',
+          pr: { number: 41, url: 'https://github.example/org/fleet/pull/41' },
+        },
+      },
+    };
+    const picker = subscriptionModelPicker(expiredTenant, 'openai', NOW);
+    expect(picker?.pendingSave?.state).toBe('expired');
+    expect(picker?.pendingSave?.applied).toBe(false);
+    expect(picker?.pendingSave?.reconciled).toBe(false);
+  });
 });

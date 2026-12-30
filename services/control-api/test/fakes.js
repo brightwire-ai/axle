@@ -829,13 +829,25 @@ export class FakePool {
     if (s.includes('FROM model_auth_pending_saves WHERE reconciled = false')) {
       const rows = [...this.modelAuthPendingSaves.values()]
         .filter((r) => !r.reconciled)
+        .sort(
+          (a, b) =>
+            new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime() ||
+            a.slug.localeCompare(b.slug) ||
+            a.family.localeCompare(b.family),
+        )
         .map((r) => structuredClone(r));
       return { rows };
     }
     if (s.startsWith('INSERT INTO model_auth_pending_saves')) {
       const key = `${args[0]}/${args[1]}`;
       const existing = this.modelAuthPendingSaves.get(key);
-      const now = new Date();
+      const now = args[22] ? new Date(args[22]) : new Date();
+      const terminalStates = new Set(['expired', 'not-merged', 'head-moved', 'closed']);
+      const resetCreatedAt =
+        !existing ||
+        existing.prSha !== args[12] ||
+        existing.requestedModel !== args[3] ||
+        terminalStates.has(existing.state);
       this.modelAuthPendingSaves.set(key, {
         slug: args[0],
         family: args[1],
@@ -859,37 +871,54 @@ export class FakePool {
         actor: args[19] || '',
         seats: JSON.parse(args[20] || '[]'),
         unchanged: JSON.parse(args[21] || '[]'),
-        createdAt: existing?.createdAt ?? now,
+        attempts: 0,
+        nextAttemptAt: null,
+        createdAt: resetCreatedAt ? now : existing.createdAt,
         updatedAt: now,
       });
       return { rows: [], rowCount: 1 };
     }
     if (
-      s.startsWith(
-        'UPDATE model_auth_pending_saves SET reconciled = true, updated_at = now() WHERE slug = $1 AND family = $2',
-      )
+      s.startsWith('UPDATE model_auth_pending_saves SET reconciled = true') &&
+      s.includes('WHERE slug = $1 AND family = $2')
     ) {
       const r = this.modelAuthPendingSaves.get(`${args[0]}/${args[1]}`);
-      if (r) {
-        r.reconciled = true;
-        r.updatedAt = new Date();
-        return { rows: [], rowCount: 1 };
+      if (!r) return { rows: [], rowCount: 0 };
+      if (s.includes('AND requested_model = $4') && r.requestedModel !== args[3]) {
+        return { rows: [], rowCount: 0 };
       }
-      return { rows: [], rowCount: 0 };
+      r.reconciled = true;
+      r.nextAttemptAt = null;
+      r.updatedAt = args[2] ? new Date(args[2]) : new Date();
+      return { rows: [], rowCount: 1 };
+    }
+    if (s.startsWith('UPDATE model_auth_pending_saves SET attempts = $4')) {
+      const r = this.modelAuthPendingSaves.get(`${args[0]}/${args[1]}`);
+      if (!r || r.prSha !== args[2]) return { rows: [], rowCount: 0 };
+      r.attempts = Number(args[3]);
+      r.nextAttemptAt = args[4] ? new Date(args[4]) : null;
+      r.updatedAt = args[5] ? new Date(args[5]) : new Date();
+      return { rows: [], rowCount: 1 };
     }
     if (s.startsWith('UPDATE model_auth_pending_saves SET state = $3')) {
       const r = this.modelAuthPendingSaves.get(`${args[0]}/${args[1]}`);
-      if (r) {
-        r.state = args[2];
-        r.outstanding = JSON.parse(args[3] || '[]');
-        r.reason = args[4] ?? null;
-        r.merged = Boolean(args[5]);
-        r.mergeSha = args[6] ?? null;
-        r.reconciled = Boolean(args[7]);
-        r.updatedAt = new Date();
-        return { rows: [], rowCount: 1 };
+      if (!r) return { rows: [], rowCount: 0 };
+      if (s.includes('AND pr_sha = $12') && r.prSha !== args[11]) {
+        return { rows: [], rowCount: 0 };
       }
-      return { rows: [], rowCount: 0 };
+      if (s.includes('AND merged = false') && r.merged === true) {
+        return { rows: [], rowCount: 0 };
+      }
+      r.state = args[2];
+      r.outstanding = JSON.parse(args[3] || '[]');
+      r.reason = args[4] ?? null;
+      r.merged = Boolean(args[5]);
+      r.mergeSha = args[6] ?? null;
+      r.reconciled = Boolean(args[7]);
+      if (args[8] != null) r.attempts = Number(args[8]);
+      r.nextAttemptAt = args[9] ? new Date(args[9]) : null;
+      r.updatedAt = args[10] ? new Date(args[10]) : new Date();
+      return { rows: [], rowCount: 1 };
     }
     throw new Error(`FakePool: unsupported query: ${s.slice(0, 80)}`);
   }

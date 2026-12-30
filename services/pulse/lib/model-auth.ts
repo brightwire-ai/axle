@@ -1340,6 +1340,7 @@ export type PendingDefaultModelSaveState =
   | 'head-moved'
   | 'draft'
   | 'not-merged'
+  | 'expired'
   | 'closed';
 
 export interface PendingDefaultModelSave {
@@ -1374,10 +1375,11 @@ const PENDING_SAVE_STATES = new Set<PendingDefaultModelSaveState>([
   'head-moved',
   'draft',
   'not-merged',
+  'expired',
   'closed',
 ]);
 
-function safePendingPrUrl(raw: unknown): string | null {
+export function safePendingPrUrl(raw: unknown): string | null {
   if (typeof raw !== 'string' || !raw || raw.length > 2048) return null;
   try {
     const parsed = new URL(raw);

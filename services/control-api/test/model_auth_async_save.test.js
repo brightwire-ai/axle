@@ -525,7 +525,8 @@ test('non-review pending checks stop at SAVE_RESPONSE_BUDGET_MS and merge later 
   assert.equal(stillPending.merged, 0);
   assert.equal(rig.github.mergeCalls.length, 0);
 
-  // Flips green: background tick merges.
+  // Flips green: advance past backoff and background tick merges.
+  rig.advanceMs(15_000);
   rig.github.checks = {
     pending: 0,
     failed: 0,
@@ -659,6 +660,541 @@ test('background reconciler preserves all approval and safety gates', async () =
     await rig.status.reconcilePendingSaves();
     assert.equal(rig.github.mergeCalls.length, 0);
     assert.equal((await rig.status.getPendingSave('acme', 'openai')).state, 'behind-base');
+  }
+
+  clearMergeClassesCache();
+});
+
+test('reconcilePendingSaves isolates per-row errors, backs off the failing row, and keeps processing later rows', async () => {
+  clearMergeClassesCache();
+  const rig = makeRig({
+    checks: {
+      pending: 1,
+      failed: 0,
+      total: 2,
+      names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+      outcomes: [
+        { name: 'fleet-ci', state: 'success' },
+        { name: INDEPENDENT_REVIEW_CONTEXT, state: 'pending' },
+      ],
+    },
+    expectIndependentReview: true,
+  });
+  rig.github.files['main:spokes/beta/values.yaml'] = VALUES;
+  rig.github.files['main:spokes/beta/egress-allowlist.yaml'] = ALLOWLIST;
+  await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+    kind: 'tenant',
+    slug: 'acme',
+  });
+  await rig.status.put('beta', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+    kind: 'tenant',
+    slug: 'beta',
+  });
+
+  const saveA = await rig.status.saveDefaultModel(
+    'acme',
+    { family: 'openai', model: 'openai/gpt-5.5' },
+    HUMAN_ADMIN,
+  );
+  rig.advanceMs(1_000);
+  const saveB = await rig.status.saveDefaultModel(
+    'beta',
+    { family: 'openai', model: 'openai/gpt-5.5' },
+    HUMAN_ADMIN,
+  );
+  assert.equal(saveA.pr.number, 41);
+  assert.equal(saveB.pr.number, 42);
+
+  // Row 1 (acme, older updated_at) throws a transient 502; row 2 (beta) is green.
+  let pullReads = 0;
+  const origPullRequest = rig.github.pullRequest.bind(rig.github);
+  rig.github.pullRequest = async (repo, number) => {
+    pullReads += 1;
+    if (Number(number) === 41) {
+      const err = new Error('GitHub 502 Bad Gateway');
+      err.status = 502;
+      throw err;
+    }
+    return origPullRequest(repo, number);
+  };
+  rig.github.checks = {
+    pending: 0,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'success' },
+    ],
+  };
+
+  const tick1 = await rig.status.reconcilePendingSaves();
+  assert.equal(tick1.errors, 1);
+  assert.equal(tick1.merged, 1);
+  assert.equal(rig.github.mergeCalls.length, 1);
+  assert.equal(rig.github.mergeCalls[0].number, 42);
+
+  const rowA = await rig.status.getPendingSave('acme', 'openai');
+  assert.equal(rowA.attempts, 1);
+  assert.ok(rowA.nextAttemptAt, 'failing row must be scheduled for backoff');
+
+  // Immediate second tick defers row 1 without calling GitHub.
+  const readsBefore = pullReads;
+  const tick2 = await rig.status.reconcilePendingSaves();
+  assert.equal(tick2.deferred, 1);
+  assert.equal(tick2.errors, 0);
+  assert.equal(pullReads, readsBefore);
+  clearMergeClassesCache();
+});
+
+test('reconcilePendingSaves re-reads row inside save lock and does not overwrite a newer Save with head-moved', async () => {
+  clearMergeClassesCache();
+  const rig = makeRig({
+    checks: {
+      pending: 1,
+      failed: 0,
+      total: 2,
+      names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+      outcomes: [
+        { name: 'fleet-ci', state: 'success' },
+        { name: INDEPENDENT_REVIEW_CONTEXT, state: 'pending' },
+      ],
+    },
+    expectIndependentReview: true,
+  });
+  await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+    kind: 'tenant',
+    slug: 'acme',
+  });
+
+  // Save A opens PR #41 at sha-1 for gpt-5.5.
+  const saveA = await rig.status.saveDefaultModel(
+    'acme',
+    { family: 'openai', model: 'openai/gpt-5.5' },
+    HUMAN_ADMIN,
+  );
+  assert.equal(saveA.pr.number, 41);
+  assert.equal(saveA.pr.sha, 'sha-1');
+
+  // Simulate Save B running while reconcilePendingSaves waited on the lock after reading Save A's snapshot.
+  const origWithSaveLock = rig.status._withSaveLock.bind(rig.status);
+  let injected = false;
+  rig.status._withSaveLock = async (slug, family, fn) => {
+    if (!injected) {
+      injected = true;
+      const saveB = await rig.status.saveDefaultModel(
+        slug,
+        { family, model: 'openai/gpt-5.7' },
+        HUMAN_ADMIN,
+      );
+      assert.equal(saveB.pr.number, 41);
+      assert.equal(saveB.pr.sha, 'sha-2');
+      assert.equal(saveB.state, 'pending-review');
+    }
+    return origWithSaveLock(slug, family, fn);
+  };
+
+  const raceTick = await rig.status.reconcilePendingSaves();
+  rig.status._withSaveLock = origWithSaveLock;
+  assert.equal(raceTick.checked, 0);
+  assert.equal(raceTick.merged, 0);
+  assert.equal(rig.github.mergeCalls.length, 0);
+
+  // DB row still reflects Save B (not clobbered with head-moved).
+  const afterRace = await rig.status.getPendingSave('acme', 'openai');
+  assert.equal(afterRace.requestedModel, 'openai/gpt-5.7');
+  assert.equal(afterRace.prSha, 'sha-2');
+  assert.equal(afterRace.state, 'pending-review');
+
+  // Guarded update with stale expectedPrSha returns false and leaves row untouched.
+  const guarded = await rig.status.updatePendingSaveState('acme', 'openai', {
+    state: 'head-moved',
+    reason: 'stale write',
+    expectedPrSha: 'sha-1',
+  });
+  assert.equal(guarded, false);
+  assert.equal((await rig.status.getPendingSave('acme', 'openai')).state, 'pending-review');
+
+  // Once checks go green, the next reconcile tick merges Save B (sha-2).
+  rig.github.checks = {
+    pending: 0,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'success' },
+    ],
+  };
+  const mergedTick = await rig.status.reconcilePendingSaves();
+  assert.equal(mergedTick.merged, 1);
+  assert.equal(rig.github.mergeCalls.length, 1);
+  assert.equal(rig.github.mergeCalls[0].sha, 'sha-2');
+  clearMergeClassesCache();
+});
+
+test('skipped and neutral checks pass when required list is empty, but never bypass independent review or unknown states', async () => {
+  // 1. In-request Save merges with skipped/neutral optional check when no required contexts exist.
+  for (const state of ['skipped', 'neutral']) {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      expectIndependentReview: false,
+      requiredContexts: [],
+      checks: {
+        pending: 0,
+        failed: 0,
+        total: 2,
+        names: ['fleet-ci', 'optional-job'],
+        outcomes: [
+          { name: 'fleet-ci', state: 'success' },
+          { name: 'optional-job', state },
+        ],
+      },
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    const out = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(out.merged, true, `expected in-request merge for ${state} optional check`);
+    assert.equal(out.state, 'merged');
+    assert.equal(rig.github.mergeCalls.length, 1);
+  }
+
+  // 2. Background reconciler also merges with skipped/neutral optional check when required list is empty.
+  for (const state of ['skipped', 'neutral']) {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      expectIndependentReview: false,
+      requiredContexts: [],
+      checks: {
+        pending: 1,
+        failed: 0,
+        total: 2,
+        names: ['fleet-ci', 'optional-job'],
+        outcomes: [
+          { name: 'fleet-ci', state: 'pending' },
+          { name: 'optional-job', state },
+        ],
+      },
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    const out = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(out.merged, false);
+    assert.equal(out.state, 'pending-checks');
+
+    rig.github.checks = {
+      pending: 0,
+      failed: 0,
+      total: 2,
+      names: ['fleet-ci', 'optional-job'],
+      outcomes: [
+        { name: 'fleet-ci', state: 'success' },
+        { name: 'optional-job', state },
+      ],
+    };
+    const tick = await rig.status.reconcilePendingSaves();
+    assert.equal(tick.merged, 1, `expected background merge for ${state} optional check`);
+    assert.equal(rig.github.mergeCalls.length, 1);
+  }
+
+  // 3. Even when required list is empty, axle/independent-review skipped/neutral is never treated as success.
+  for (const state of ['skipped', 'neutral']) {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      expectIndependentReview: false,
+      requiredContexts: [],
+      checks: {
+        pending: 0,
+        failed: 0,
+        total: 2,
+        names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+        outcomes: [
+          { name: 'fleet-ci', state: 'success' },
+          { name: INDEPENDENT_REVIEW_CONTEXT, state },
+        ],
+      },
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await assert.rejects(
+      () =>
+        rig.status.saveDefaultModel(
+          'acme',
+          { family: 'openai', model: 'openai/gpt-5.5' },
+          HUMAN_ADMIN,
+        ),
+      (err) => err.status === 409,
+    );
+    assert.equal(rig.github.mergeCalls.length, 0);
+  }
+
+  // 4. Unknown/bogus outcome state with empty required list still fails closed.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      expectIndependentReview: false,
+      requiredContexts: [],
+      checks: {
+        pending: 0,
+        failed: 0,
+        total: 2,
+        names: ['fleet-ci', 'optional-job'],
+        outcomes: [
+          { name: 'fleet-ci', state: 'success' },
+          { name: 'optional-job', state: 'bogus' },
+        ],
+      },
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await assert.rejects(
+      () =>
+        rig.status.saveDefaultModel(
+          'acme',
+          { family: 'openai', model: 'openai/gpt-5.5' },
+          HUMAN_ADMIN,
+        ),
+      (err) => err.status === 409,
+    );
+    assert.equal(rig.github.mergeCalls.length, 0);
+  }
+
+  // 5. With expectIndependentReview enabled, skipped/neutral independent review still refuses.
+  for (const state of ['skipped', 'neutral']) {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      expectIndependentReview: true,
+      requiredContexts: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+      checks: {
+        pending: 0,
+        failed: 0,
+        total: 2,
+        names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+        outcomes: [
+          { name: 'fleet-ci', state: 'success' },
+          { name: INDEPENDENT_REVIEW_CONTEXT, state },
+        ],
+      },
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await assert.rejects(
+      () =>
+        rig.status.saveDefaultModel(
+          'acme',
+          { family: 'openai', model: 'openai/gpt-5.5' },
+          HUMAN_ADMIN,
+        ),
+      (err) => err.status === 409,
+    );
+    assert.equal(rig.github.mergeCalls.length, 0);
+  }
+
+  clearMergeClassesCache();
+});
+
+test('reconciler backoff, terminal gate refusal, recovery from failed-checks and behind-base, and visible expiry', async () => {
+  const pendingReviewChecks = {
+    pending: 1,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'pending' },
+    ],
+  };
+  const greenChecks = {
+    pending: 0,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'success' },
+    ],
+  };
+
+  async function seedPending(opts = {}) {
+    clearMergeClassesCache();
+    const rig = makeRig({ checks: pendingReviewChecks, ...opts });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    const out = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(out.merged, false);
+    assert.equal(out.state, 'pending-review');
+    return rig;
+  }
+
+  // 1. Gate refusal (not-merged) is terminal: zero further GitHub calls across hours.
+  {
+    const rig = await seedPending({ policy: POLICY_NO_GRANT });
+    let pullCalls = 0;
+    const origPull = rig.github.pullRequest.bind(rig.github);
+    rig.github.pullRequest = async (repo, number) => {
+      pullCalls += 1;
+      return origPull(repo, number);
+    };
+    rig.github.checks = greenChecks;
+    await rig.status.reconcilePendingSaves();
+    assert.equal((await rig.status.getPendingSave('acme', 'openai')).state, 'not-merged');
+    assert.equal(rig.github.mergeCalls.length, 0);
+    const callsAfterRefusal = pullCalls;
+
+    for (const deltaMs of [15_000, 60_000, 3_600_000]) {
+      rig.advanceMs(deltaMs);
+      const tick = await rig.status.reconcilePendingSaves();
+      assert.equal(tick.checked, 0);
+    }
+    assert.equal(pullCalls, callsAfterRefusal, 'terminal not-merged must not retry GitHub');
+    const row = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(row.state, 'not-merged');
+    assert.equal(row.reconciled, false);
+    assert.equal(row.merged, false);
+  }
+
+  // 2. Active backoff defers immediate back-to-back ticks and merges after review approves past 5m.
+  {
+    const rig = await seedPending();
+    let pullCalls = 0;
+    const origPull = rig.github.pullRequest.bind(rig.github);
+    rig.github.pullRequest = async (repo, number) => {
+      pullCalls += 1;
+      return origPull(repo, number);
+    };
+    const t1 = await rig.status.reconcilePendingSaves();
+    assert.equal(t1.pending, 1);
+    assert.equal(pullCalls, 1);
+
+    // Back-to-back tick before 15s backoff elapses makes zero GitHub calls.
+    const t2 = await rig.status.reconcilePendingSaves();
+    assert.equal(t2.deferred, 1);
+    assert.equal(pullCalls, 1);
+
+    // Advance past 5m and flip review green: reconciler merges.
+    rig.advanceMs(6 * 60_000);
+    rig.github.checks = greenChecks;
+    const t3 = await rig.status.reconcilePendingSaves();
+    assert.equal(t3.merged, 1);
+    assert.equal(rig.github.mergeCalls.length, 1);
+  }
+
+  // 3. Recovery from failed-checks after backoff when CI re-run passes on the same SHA.
+  {
+    const rig = await seedPending();
+    let pullCalls = 0;
+    const origPull = rig.github.pullRequest.bind(rig.github);
+    rig.github.pullRequest = async (repo, number) => {
+      pullCalls += 1;
+      return origPull(repo, number);
+    };
+    rig.github.checks = {
+      pending: 0,
+      failed: 1,
+      total: 2,
+      names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+      outcomes: [
+        { name: 'fleet-ci', state: 'failure' },
+        { name: INDEPENDENT_REVIEW_CONTEXT, state: 'success' },
+      ],
+    };
+    await rig.status.reconcilePendingSaves();
+    assert.equal((await rig.status.getPendingSave('acme', 'openai')).state, 'failed-checks');
+    const callsAtFail = pullCalls;
+
+    // Deferred at +15s (60s backoff for recoverable states).
+    rig.advanceMs(15_000);
+    const deferred = await rig.status.reconcilePendingSaves();
+    assert.equal(deferred.deferred, 1);
+    assert.equal(pullCalls, callsAtFail);
+
+    // CI re-run turns green; at +60s reconciler re-verifies gates and merges.
+    rig.advanceMs(60_000);
+    rig.github.checks = greenChecks;
+    const recovered = await rig.status.reconcilePendingSaves();
+    assert.equal(recovered.merged, 1);
+    assert.equal(rig.github.mergeCalls.length, 1);
+  }
+
+  // 4. Recovery from behind-base after backoff when base catches up on the same SHA.
+  {
+    const rig = await seedPending();
+    let pullCalls = 0;
+    const origPull = rig.github.pullRequest.bind(rig.github);
+    rig.github.pullRequest = async (repo, number) => {
+      pullCalls += 1;
+      return origPull(repo, number);
+    };
+    rig.github.prs.get(41).mergeableState = 'behind';
+    rig.github.queueEnabled = false;
+    rig.github.checks = greenChecks;
+    await rig.status.reconcilePendingSaves();
+    assert.equal((await rig.status.getPendingSave('acme', 'openai')).state, 'behind-base');
+    const callsAtBehind = pullCalls;
+
+    rig.advanceMs(15_000);
+    const deferred = await rig.status.reconcilePendingSaves();
+    assert.equal(deferred.deferred, 1);
+    assert.equal(pullCalls, callsAtBehind);
+
+    rig.advanceMs(60_000);
+    rig.github.prs.get(41).mergeableState = 'clean';
+    const recovered = await rig.status.reconcilePendingSaves();
+    assert.equal(recovered.merged, 1);
+    assert.equal(rig.github.mergeCalls.length, 1);
+  }
+
+  // 5. Expiry transitions to visible terminal expired state (never applied/reconciled) and stops GitHub calls.
+  {
+    const rig = await seedPending();
+    await withSaveServer(rig, async ({ call }) => {
+      let pullCalls = 0;
+      const origPull = rig.github.pullRequest.bind(rig.github);
+      rig.github.pullRequest = async (repo, number) => {
+        pullCalls += 1;
+        return origPull(repo, number);
+      };
+      rig.advanceMs(24 * 60 * 60 * 1000 + 1_000);
+      await rig.status.reconcilePendingSaves();
+      assert.equal(pullCalls, 0, 'expiry should not call GitHub');
+
+      const statusView = await call('GET', '/api/tenants/acme/model-auth');
+      assert.equal(statusView.status, 200);
+      assert.equal(statusView.body.pendingSaves.openai.state, 'expired');
+      assert.equal(statusView.body.pendingSaves.openai.applied, false);
+      assert.equal(statusView.body.pendingSaves.openai.reconciled, false);
+      assert.equal(statusView.body.pendingSaves.openai.currentModel, 'openai/gpt-5.6-sol');
+      assert.equal(statusView.body.pendingSaves.openai.requestedModel, 'openai/gpt-5.5');
+
+      rig.advanceMs(3_600_000);
+      const afterExpiry = await rig.status.reconcilePendingSaves();
+      assert.equal(afterExpiry.checked, 0);
+      assert.equal(pullCalls, 0);
+    });
   }
 
   clearMergeClassesCache();
