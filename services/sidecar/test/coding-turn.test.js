@@ -53,6 +53,227 @@ test('the gateway request uses the claimed subscription chain and not a LiteLLM 
   assert.equal(calls[0].headers.authorization, 'Bearer gw-token');
 });
 
+function okGateway(calls) {
+  return async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) });
+    return {
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }],
+        }),
+    };
+  };
+}
+
+test('a spoke coding turn admits ordinary auth prose, quoted assignments, and schema keys', async () => {
+  const calls = [];
+  const out = await runSpokeCodingTurn({
+    gatewayUrl: 'http://127.0.0.1:3737',
+    gatewayToken: 'gw-token',
+    claimedChain: [grok],
+    body: {
+      messages: [
+        {
+          role: 'system',
+          content: 'Send a Bearer token in the Authorization header; Basic auth is not supported.',
+        },
+        {
+          role: 'user',
+          content: 'password: example-not-a-secret\nconst token = readHeader(req)',
+        },
+      ],
+      tools: [
+        {
+          type: 'function',
+          function: {
+            name: 'list_items',
+            parameters: {
+              type: 'object',
+              properties: {
+                page_token: { type: 'string' },
+                auth: { type: 'string' },
+              },
+            },
+          },
+        },
+      ],
+    },
+    fetchImpl: okGateway(calls),
+  });
+  assert.equal(out.status, 200);
+  assert.equal(calls.length, 1);
+});
+
+test('a spoke coding turn refuses an exact credential key and names the path', async () => {
+  const calls = [];
+  const secret = 'example-not-a-secret';
+  const out = await runSpokeCodingTurn({
+    gatewayUrl: 'http://127.0.0.1:3737',
+    gatewayToken: 'gw-token',
+    claimedChain: [grok],
+    body: {
+      messages: [{ role: 'user', content: 'edit', api_key: secret }],
+    },
+    fetchImpl: okGateway(calls),
+  });
+  assert.equal(out.status, 400);
+  assert.equal(out.body.error, 'coding turn does not accept or return a credential');
+  assert.equal(out.body.reason, 'request_key');
+  assert.equal(out.body.path, 'messages[0].api_key');
+  assert.equal(calls.length, 0);
+  assert.equal(JSON.stringify(out).includes(secret), false);
+});
+
+test('a spoke coding turn refuses the configured gateway token without echoing it', async () => {
+  const calls = [];
+  const gatewayToken = 'gw-token-fixture';
+  const out = await runSpokeCodingTurn({
+    gatewayUrl: 'http://127.0.0.1:3737',
+    gatewayToken,
+    claimedChain: [grok],
+    body: {
+      messages: [{ role: 'user', content: `use ${gatewayToken} for the gateway` }],
+    },
+    fetchImpl: okGateway(calls),
+  });
+  assert.equal(out.status, 400);
+  assert.equal(out.body.error, 'coding turn does not accept or return a credential');
+  assert.equal(out.body.reason, 'configured_token');
+  assert.equal('path' in out.body, false);
+  assert.equal(calls.length, 0);
+  assert.equal(JSON.stringify(out).includes(gatewayToken), false);
+});
+
+test('a credential refusal path never includes a sibling string value', async () => {
+  const calls = [];
+  const sibling = 'sibling-value-must-not-appear';
+  const secret = 'nested-secret-must-not-appear';
+  const out = await runSpokeCodingTurn({
+    gatewayUrl: 'http://127.0.0.1:3737',
+    gatewayToken: 'gw-token',
+    claimedChain: [grok],
+    body: {
+      messages: [
+        {
+          role: 'user',
+          content: sibling,
+          metadata: { api_key: secret },
+        },
+      ],
+    },
+    fetchImpl: okGateway(calls),
+  });
+  assert.equal(out.status, 400);
+  assert.equal(out.body.reason, 'request_key');
+  assert.equal(out.body.path, 'messages[0].metadata.api_key');
+  assert.equal(String(out.body.path).includes(sibling), false);
+  assert.equal(String(out.body.path).includes(secret), false);
+  assert.equal(JSON.stringify(out).includes(sibling), false);
+  assert.equal(JSON.stringify(out).includes(secret), false);
+  assert.equal(calls.length, 0);
+});
+
+test('a spoke coding turn refuses a request whose object key contains the gateway token', async () => {
+  const calls = [];
+  const gatewayToken = 'gw-token-fixture';
+  const out = await runSpokeCodingTurn({
+    gatewayUrl: 'http://127.0.0.1:3737',
+    gatewayToken,
+    claimedChain: [grok],
+    body: {
+      messages: [{ role: 'user', content: 'edit', [`meta-${gatewayToken}`]: 'ok' }],
+    },
+    fetchImpl: okGateway(calls),
+  });
+  assert.equal(out.status, 400);
+  assert.equal(out.body.error, 'coding turn does not accept or return a credential');
+  assert.equal(out.body.reason, 'configured_token');
+  assert.equal('path' in out.body, false);
+  assert.equal(calls.length, 0);
+  assert.equal(JSON.stringify(out).includes(gatewayToken), false);
+});
+
+test('a spoke coding turn refuses a property name equal to the configured gateway token', async () => {
+  const calls = [];
+  const gatewayToken = 'gw-token-fixture';
+  const out = await runSpokeCodingTurn({
+    gatewayUrl: 'http://127.0.0.1:3737',
+    gatewayToken,
+    claimedChain: [grok],
+    body: {
+      messages: [{ role: 'user', content: 'edit', [gatewayToken]: 'ok' }],
+    },
+    fetchImpl: okGateway(calls),
+  });
+  assert.equal(out.status, 400);
+  assert.equal(out.body.error, 'coding turn does not accept or return a credential');
+  assert.equal(out.body.reason, 'configured_token');
+  assert.equal('path' in out.body, false);
+  assert.equal(calls.length, 0);
+  assert.equal(JSON.stringify(out).includes(gatewayToken), false);
+});
+
+test('a credential refusal path redacts a key segment that contains the gateway token', async () => {
+  const calls = [];
+  const gatewayToken = 'gw-token-fixture';
+  const secret = 'nested-secret-must-not-appear';
+  const out = await runSpokeCodingTurn({
+    gatewayUrl: 'http://127.0.0.1:3737',
+    gatewayToken,
+    claimedChain: [grok],
+    body: {
+      messages: [
+        {
+          role: 'user',
+          content: 'edit',
+          metadata: { [`wrap-${gatewayToken}`]: { api_key: secret } },
+        },
+      ],
+    },
+    fetchImpl: okGateway(calls),
+  });
+  assert.equal(out.status, 400);
+  assert.equal(out.body.error, 'coding turn does not accept or return a credential');
+  assert.equal(out.body.reason, 'request_key');
+  assert.equal(out.body.path, 'messages[0].metadata.[redacted].api_key');
+  assert.equal(String(out.body.path).includes(gatewayToken), false);
+  assert.equal(calls.length, 0);
+  assert.equal(JSON.stringify(out).includes(gatewayToken), false);
+  assert.equal(JSON.stringify(out).includes(secret), false);
+});
+
+test('a credential refusal path never echoes a gateway token composed from path segments', async () => {
+  const secret = 'nested-secret-must-not-appear';
+  for (const [gatewayToken, body] of [
+    ['foo.api_key', { foo: { api_key: secret } }],
+    ['messages[0]', { messages: [{ role: 'user', content: 'edit', api_key: secret }] }],
+  ]) {
+    const calls = [];
+    const out = await runSpokeCodingTurn({
+      gatewayUrl: 'http://127.0.0.1:3737',
+      gatewayToken,
+      claimedChain: [grok],
+      body,
+      fetchImpl: okGateway(calls),
+    });
+    assert.equal(out.status, 400, gatewayToken);
+    assert.equal(
+      out.body.error,
+      'coding turn does not accept or return a credential',
+      gatewayToken,
+    );
+    assert.equal(out.body.reason, 'request_key', gatewayToken);
+    assert.equal(typeof out.body.path, 'string', gatewayToken);
+    assert.equal(String(out.body.path).includes(gatewayToken), false, gatewayToken);
+    assert.match(String(out.body.path), /\[redacted\]/, gatewayToken);
+    assert.equal(calls.length, 0, gatewayToken);
+    assert.equal(JSON.stringify(out).includes(gatewayToken), false, gatewayToken);
+    assert.equal(JSON.stringify(out).includes(secret), false, gatewayToken);
+  }
+});
+
 test('a spoke coding turn restores the coder tool name before returning', async () => {
   const patch = '*** Begin Patch\n*** End Patch';
   const out = await codingTurnRoute({
