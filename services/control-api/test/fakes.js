@@ -841,6 +841,16 @@ export class FakePool {
     if (s.startsWith('INSERT INTO model_auth_pending_saves')) {
       const key = `${args[0]}/${args[1]}`;
       const existing = this.modelAuthPendingSaves.get(key);
+      if (
+        existing &&
+        s.includes(
+          'WHERE model_auth_pending_saves.merged = false OR model_auth_pending_saves.pr_number <> EXCLUDED.pr_number',
+        ) &&
+        existing.merged === true &&
+        Number(existing.prNumber) === Number(args[9])
+      ) {
+        return { rows: [], rowCount: 0 };
+      }
       const now = args[22] ? new Date(args[22]) : new Date();
       const terminalStates = new Set(['expired', 'not-merged', 'head-moved', 'closed']);
       const resetCreatedAt =
@@ -902,6 +912,9 @@ export class FakePool {
     if (s.startsWith('UPDATE model_auth_pending_saves SET attempts = $4')) {
       const r = this.modelAuthPendingSaves.get(`${args[0]}/${args[1]}`);
       if (!r || r.prSha !== args[2]) return { rows: [], rowCount: 0 };
+      if (s.includes('AND merged = false') && r.merged === true) {
+        return { rows: [], rowCount: 0 };
+      }
       r.attempts = Number(args[3]);
       r.nextAttemptAt = args[4] ? new Date(args[4]) : null;
       r.updatedAt = args[5] ? new Date(args[5]) : new Date();

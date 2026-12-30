@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { buildRouter, createHandler } from '../src/app.js';
 import { SAVE_RESPONSE_BUDGET_MS } from '../src/default-model-save-response.js';
+import { HttpError } from '../src/http.js';
 import { INDEPENDENT_REVIEW_CONTEXT } from '../src/independent-review.js';
 import { clearMergeClassesCache } from '../src/mergeclasses.js';
 import { ModelAuthStatus, validateStatusInput } from '../src/modelauth.js';
@@ -1594,9 +1595,9 @@ test('approval-required policy: background and foreground paths load reviews/log
     // Checks go green, but PR has no approving review yet -> must NOT merge and stays pending-review (not terminal not-merged).
     rig.github.checks = greenChecks;
     rig.github.reviews = [
-      { author: 'axle-control-api', state: 'APPROVED' }, // self-approval by PR author
-      { author: 'random-user', state: 'APPROVED' }, // unconfigured approver
-      { author: 'hub-reviewer[bot]', state: 'COMMENTED' }, // not an approval
+      { author: 'axle-control-api', state: 'APPROVED', commitId: 'sha-1' }, // self-approval by PR author
+      { author: 'random-user', state: 'APPROVED', commitId: 'sha-1' }, // unconfigured approver
+      { author: 'hub-reviewer[bot]', state: 'COMMENTED', commitId: 'sha-1' }, // not an approval
     ];
     const unapprovedTick = await rig.status.reconcilePendingSaves();
     assert.equal(unapprovedTick.merged, 0);
@@ -1610,7 +1611,7 @@ test('approval-required policy: background and foreground paths load reviews/log
 
     // Reviewer bot submits APPROVED review -> after backoff, background reconciler merges!
     rig.advanceMs(60_000);
-    rig.github.reviews.push({ author: 'hub-reviewer[bot]', state: 'APPROVED' });
+    rig.github.reviews.push({ author: 'hub-reviewer[bot]', state: 'APPROVED', commitId: 'sha-1' });
     const approvedTick = await rig.status.reconcilePendingSaves();
     assert.equal(approvedTick.merged, 1);
     assert.equal(rig.github.mergeCalls.length, 1);
@@ -1643,7 +1644,7 @@ test('approval-required policy: background and foreground paths load reviews/log
       HUMAN_ADMIN,
     );
     rig.github.checks = greenChecks;
-    rig.github.reviews = [{ author: 'owner-human', state: 'APPROVED' }];
+    rig.github.reviews = [{ author: 'owner-human', state: 'APPROVED', commitId: 'sha-1' }];
     const tick = await rig.status.reconcilePendingSaves();
     assert.equal(tick.merged, 1);
     assert.equal(rig.github.mergeCalls.length, 1);
@@ -1677,7 +1678,7 @@ test('approval-required policy: background and foreground paths load reviews/log
     assert.equal(rig.github.mergeCalls.length, 0);
 
     // Repeat Save after reviewer approves merges immediately synchronously.
-    rig.github.reviews = [{ author: 'reviewer-bot[bot]', state: 'APPROVED' }];
+    rig.github.reviews = [{ author: 'reviewer-bot[bot]', state: 'APPROVED', commitId: 'sha-1' }];
     const approvedSave = await rig.status.saveDefaultModel(
       'acme',
       { family: 'openai', model: 'openai/gpt-5.5' },
@@ -1727,7 +1728,7 @@ test('approval-required policy: background and foreground paths load reviews/log
     // Incomplete paginated reviews (complete: false) also fail closed.
     rig.advanceMs(120_000);
     rig.github.listPullRequestReviewsAll = async () => ({
-      items: [{ author: 'reviewer-bot[bot]', state: 'APPROVED' }],
+      items: [{ author: 'reviewer-bot[bot]', state: 'APPROVED', commitId: 'sha-1' }],
       complete: false,
       pages: 50,
     });
@@ -1761,7 +1762,7 @@ test('approval-required policy: background and foreground paths load reviews/log
           throw new Error('GitHub App identity unavailable');
         },
       },
-      reviews: [{ author: 'hub-reviewer[bot]', state: 'APPROVED' }],
+      reviews: [{ author: 'hub-reviewer[bot]', state: 'APPROVED', commitId: 'sha-1' }],
     });
     await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
       kind: 'tenant',
@@ -1815,6 +1816,590 @@ test('approval-required policy: background and foreground paths load reviews/log
       (err) => err.status === 502 && /reviews/.test(err.message),
     );
     assert.equal(rig.github.mergeCalls.length, 0);
+  }
+
+  clearMergeClassesCache();
+});
+
+test('approval-required policy: approvals must match current head commitId in both foreground and background paths', async () => {
+  const pendingChecks = {
+    pending: 1,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'pending' },
+    ],
+  };
+  const greenChecks = {
+    pending: 0,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'success' },
+    ],
+  };
+
+  // 1. Background path (reconcilePendingSave): Save 1 (sha-1) is approved, then Save 2 reuses PR #41
+  //    with sha-2. Approval on sha-1 and missing/null commitId approvals must NOT merge sha-2;
+  //    only an approval matching sha-2 merges it.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      policy: POLICY_CLASS_A_APPROVAL,
+      checks: pendingChecks,
+      expectIndependentReview: true,
+      reviewerGithub: {
+        async botLogin() {
+          return 'hub-reviewer[bot]';
+        },
+      },
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+
+    const save1 = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(save1.pr.number, 41);
+    assert.equal(save1.pr.sha, 'sha-1');
+
+    // Save 2 pushes a new head commit (sha-2) on the reused PR branch.
+    const save2 = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.7' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(save2.pr.number, 41);
+    assert.equal(save2.pr.sha, 'sha-2');
+    assert.equal(save2.merged, false);
+
+    // Checks turn green on sha-2, but the only APPROVED review is for older sha-1 -> must NOT merge.
+    rig.github.checks = greenChecks;
+    rig.github.reviews = [{ author: 'hub-reviewer[bot]', state: 'APPROVED', commitId: 'sha-1' }];
+    const staleTick = await rig.status.reconcilePendingSaves();
+    assert.equal(staleTick.merged, 0, 'approval on older SHA must not merge newer head');
+    assert.equal(staleTick.pending, 1);
+    assert.equal(rig.github.mergeCalls.length, 0);
+    assert.equal((await rig.status.getPendingSave('acme', 'openai')).state, 'pending-review');
+
+    // Missing, null, or blank commitId approvals must NOT merge.
+    rig.advanceMs(60_000);
+    rig.github.reviews = [
+      { author: 'hub-reviewer[bot]', state: 'APPROVED' },
+      { author: 'hub-reviewer[bot]', state: 'APPROVED', commitId: null },
+      { author: 'hub-reviewer[bot]', state: 'APPROVED', commitId: '   ' },
+    ];
+    const missingCommitTick = await rig.status.reconcilePendingSaves();
+    assert.equal(missingCommitTick.merged, 0, 'missing/null commitId must not count as approval');
+    assert.equal(missingCommitTick.pending, 1);
+    assert.equal(rig.github.mergeCalls.length, 0);
+    assert.equal((await rig.status.getPendingSave('acme', 'openai')).state, 'pending-review');
+
+    // Approval matching current head sha-2 merges cleanly.
+    rig.advanceMs(60_000);
+    rig.github.reviews.push({ author: 'hub-reviewer[bot]', state: 'APPROVED', commitId: 'sha-2' });
+    const headApprovedTick = await rig.status.reconcilePendingSaves();
+    assert.equal(headApprovedTick.merged, 1);
+    assert.equal(rig.github.mergeCalls.length, 1);
+    assert.equal(rig.github.mergeCalls[0].sha, 'sha-2');
+    const mergedRow = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(mergedRow.state, 'merged');
+    assert.equal(mergedRow.merged, true);
+  }
+
+  // 2. Foreground path (landWhenGreen via saveDefaultModel): approval on sha-1 or missing/null commitId
+  //    must NOT merge sha-2; only an approval on sha-2 merges immediately.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      policy: POLICY_CLASS_A_APPROVAL,
+      checks: greenChecks,
+      expectIndependentReview: false,
+      requiredContexts: ['fleet-ci'],
+      mergeReviewerLogins: ['reviewer-bot[bot]'],
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+
+    const save1 = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(save1.pr.number, 41);
+    assert.equal(save1.pr.sha, 'sha-1');
+    assert.equal(save1.merged, false);
+    assert.equal(save1.state, 'pending-review');
+
+    // Reviewer approved earlier sha-1, then admin saves a different model (sha-2 on same PR).
+    rig.github.reviews = [{ author: 'reviewer-bot[bot]', state: 'APPROVED', commitId: 'sha-1' }];
+    const staleForeground = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.7' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(staleForeground.pr.number, 41);
+    assert.equal(staleForeground.pr.sha, 'sha-2');
+    assert.equal(
+      staleForeground.merged,
+      false,
+      'foreground Save must not merge using older SHA approval',
+    );
+    assert.equal(staleForeground.state, 'pending-review');
+    assert.equal(rig.github.mergeCalls.length, 0);
+
+    // Missing or null commitId must not merge in foreground path either.
+    rig.github.reviews = [
+      { author: 'reviewer-bot[bot]', state: 'APPROVED' },
+      { author: 'reviewer-bot[bot]', state: 'APPROVED', commitId: null },
+    ];
+    const missingCommitForeground = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.7' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(
+      missingCommitForeground.merged,
+      false,
+      'foreground Save must not merge with missing/null commitId',
+    );
+    assert.equal(missingCommitForeground.state, 'pending-review');
+    assert.equal(rig.github.mergeCalls.length, 0);
+
+    // Approval matching current head sha-2 merges immediately in foreground path.
+    rig.github.reviews = [
+      { author: 'reviewer-bot[bot]', state: 'APPROVED', commitId: 'sha-1' },
+      { author: 'reviewer-bot[bot]', state: 'APPROVED', commitId: 'sha-2' },
+    ];
+    const approvedForeground = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.7' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(approvedForeground.merged, true);
+    assert.equal(approvedForeground.state, 'merged');
+    assert.equal(approvedForeground.approval, 'reviewer');
+    assert.equal(rig.github.mergeCalls.length, 1);
+    assert.equal(rig.github.mergeCalls[0].sha, 'sha-2');
+  }
+
+  clearMergeClassesCache();
+});
+
+test('cross-instance race: second reconciler refusal or backoff cannot overwrite an already-merged row, and reconciling the merged row still works', async () => {
+  const pendingChecks = {
+    pending: 1,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'pending' },
+    ],
+  };
+  const greenChecks = {
+    pending: 0,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'success' },
+    ],
+  };
+
+  function makeInstancePair() {
+    clearMergeClassesCache();
+    let nowMs = Date.parse('2026-12-30T00:00:00Z');
+    const pool = new FakePool();
+    const audit = new FakeAudit();
+    const tenants = {
+      get: async (slug) => ({ slug, namespace: slug === 'hub' ? 'hub' : '' }),
+      list: async () => [{ slug: 'acme' }],
+      mustExist: async (slug) => ({ slug }),
+    };
+    const github = makeFakeGitHub({
+      policy: POLICY_GRANT,
+      checks: pendingChecks,
+      requiredContexts: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    });
+    const mkStatus = () =>
+      new ModelAuthStatus({
+        pool,
+        audit,
+        tenants,
+        github,
+        fleet: { repo: 'org/fleet', base: 'main' },
+        now: () => nowMs,
+        sleep: async (ms) => {
+          nowMs += ms;
+        },
+        expectIndependentReview: true,
+      });
+    return {
+      pool,
+      audit,
+      github,
+      instanceA: mkStatus(),
+      instanceB: mkStatus(),
+      now: () => nowMs,
+      advanceMs: (ms) => {
+        nowMs += ms;
+      },
+    };
+  }
+
+  // 1. Two reconcilers race on mergePullRequest: instanceA merges and persists merged=true;
+  //    instanceB receives a merge refusal ({ merged: false }) and attempts to write not-merged.
+  //    The merged row must remain intact, and reconciling it once the gateway updates must work.
+  {
+    const pair = makeInstancePair();
+    await pair.instanceA.put('acme', pickerReport('openai/gpt-5.6-sol', pair.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    const saved = await pair.instanceA.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(saved.pr.number, 41);
+    assert.equal(saved.merged, false);
+
+    pair.github.checks = greenChecks;
+    const origMerge = pair.github.mergePullRequest.bind(pair.github);
+    let mergeAttempt = 0;
+    let bothEnteredResolve;
+    const bothEntered = new Promise((resolve) => {
+      bothEnteredResolve = resolve;
+    });
+    let releaseB;
+    const waitB = new Promise((resolve) => {
+      releaseB = resolve;
+    });
+    const origAuditAppend = pair.audit.append.bind(pair.audit);
+    pair.audit.append = async (ev) => {
+      const out = await origAuditAppend(ev);
+      if (ev.event === 'model-auth.default-model.merged') {
+        releaseB();
+      }
+      return out;
+    };
+    pair.github.mergePullRequest = async (repo, number, opts) => {
+      mergeAttempt += 1;
+      const myAttempt = mergeAttempt;
+      if (mergeAttempt === 2) bothEnteredResolve();
+      await bothEntered;
+      if (myAttempt === 1) {
+        return origMerge(repo, number, opts);
+      }
+      // Instance B waits until instance A has merged and written merged=true to DB, then receives GitHub refusal.
+      await waitB;
+      return { sha: null, merged: false, message: 'Pull Request is not mergeable' };
+    };
+
+    const [resA, resB] = await Promise.all([
+      pair.instanceA.reconcilePendingSaves(),
+      pair.instanceB.reconcilePendingSaves(),
+    ]);
+    assert.equal(resA.merged, 1);
+    assert.equal(resB.merged, 0);
+
+    const row = await pair.instanceA.getPendingSave('acme', 'openai');
+    assert.equal(
+      row.state,
+      'merged',
+      'refusal from racing reconciler must not overwrite merged row',
+    );
+    assert.equal(row.merged, true);
+    assert.equal(row.mergeSha, 'merge-41');
+    assert.equal(row.reconciled, false);
+    assert.equal(
+      pair.audit.events.filter((e) => e.event === 'model-auth.default-model.merged').length,
+      1,
+    );
+
+    // Backoff write and unmerged upsert for the same merged PR also cannot overwrite it.
+    const backoffOk = await pair.instanceB.recordPendingSaveBackoff('acme', 'openai', 'sha-1', 0);
+    assert.equal(backoffOk, false);
+    const afterBackoff = await pair.instanceA.getPendingSave('acme', 'openai');
+    assert.equal(afterBackoff.merged, true);
+    assert.equal(afterBackoff.attempts, 0);
+    assert.equal(afterBackoff.nextAttemptAt, null);
+
+    const staleUpsert = await pair.instanceB.upsertPendingSave({
+      slug: 'acme',
+      family: 'openai',
+      target: 'spoke',
+      requestedModel: 'openai/gpt-5.5',
+      fromModel: 'openai/gpt-5.6-sol',
+      path: 'spokes/acme/values.yaml',
+      key: 'sidecar.modelAuthChain.openaiModel',
+      prNumber: 41,
+      prUrl: saved.pr.url,
+      prBranch: saved.pr.branch,
+      prSha: 'sha-1',
+      state: 'pending-review',
+      outstanding: [],
+      reason: 'stale foreground write',
+      merged: false,
+      mergeSha: null,
+      reconciled: false,
+      actor: 'human:admin@example.test',
+    });
+    assert.equal(staleUpsert, false);
+    const afterUpsert = await pair.instanceA.getPendingSave('acme', 'openai');
+    assert.equal(afterUpsert.state, 'merged');
+    assert.equal(afterUpsert.merged, true);
+    assert.equal(afterUpsert.mergeSha, 'merge-41');
+
+    // Legitimate transition: once gateway reports requestedModel, reconciling the merged row works.
+    await pair.pool.query(
+      `INSERT INTO model_auth_status (slug, reported_at, agents, failover_order, capabilities, seats) VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        'acme',
+        new Date(pair.now()).toISOString(),
+        JSON.stringify(pickerReport('openai/gpt-5.5', pair.now()).agents),
+        null,
+        null,
+        null,
+      ],
+    );
+    const reconciledTick = await pair.instanceB.reconcilePendingSaves();
+    assert.equal(reconciledTick.reconciled, 1);
+    const reconciledRow = await pair.instanceA.getPendingSave('acme', 'openai');
+    assert.equal(reconciledRow.merged, true);
+    assert.equal(reconciledRow.state, 'merged');
+    assert.equal(reconciledRow.reconciled, true);
+  }
+
+  // 2. Two reconcilers race where instanceB receives HttpError(409) or a 502 error (backoff path):
+  //    neither overwrites the merged row written by instanceA.
+  for (const mode of ['409', '502']) {
+    const pair = makeInstancePair();
+    await pair.instanceA.put('acme', pickerReport('openai/gpt-5.6-sol', pair.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await pair.instanceA.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    pair.github.checks = greenChecks;
+    const origMerge = pair.github.mergePullRequest.bind(pair.github);
+    let mergeAttempt = 0;
+    let bothEnteredResolve;
+    const bothEntered = new Promise((resolve) => {
+      bothEnteredResolve = resolve;
+    });
+    let releaseB;
+    const waitB = new Promise((resolve) => {
+      releaseB = resolve;
+    });
+    const origAuditAppend = pair.audit.append.bind(pair.audit);
+    pair.audit.append = async (ev) => {
+      const out = await origAuditAppend(ev);
+      if (ev.event === 'model-auth.default-model.merged') {
+        releaseB();
+      }
+      return out;
+    };
+    pair.github.mergePullRequest = async (repo, number, opts) => {
+      mergeAttempt += 1;
+      const myAttempt = mergeAttempt;
+      if (mergeAttempt === 2) bothEnteredResolve();
+      await bothEntered;
+      if (myAttempt === 1) {
+        return origMerge(repo, number, opts);
+      }
+      await waitB;
+      if (mode === '409') {
+        throw new HttpError(409, 'Pull Request is already merged');
+      }
+      const err = new Error('GitHub 502 Bad Gateway');
+      err.status = 502;
+      throw err;
+    };
+
+    const [resA] = await Promise.all([
+      pair.instanceA.reconcilePendingSaves(),
+      pair.instanceB.reconcilePendingSaves(),
+    ]);
+    assert.equal(resA.merged, 1);
+
+    const row = await pair.instanceA.getPendingSave('acme', 'openai');
+    assert.equal(row.state, 'merged', `${mode} race must not overwrite merged row`);
+    assert.equal(row.merged, true);
+    assert.equal(row.mergeSha, 'merge-41');
+    assert.equal(row.attempts, 0);
+    assert.equal(row.nextAttemptAt, null);
+  }
+
+  clearMergeClassesCache();
+});
+
+test('hubAgent.mergeWhenGreen grant skips reading PR reviews and reviewer botLogin even if those reads fail', async () => {
+  const pendingChecks = {
+    pending: 1,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'pending' },
+    ],
+  };
+  const greenChecks = {
+    pending: 0,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'success' },
+    ],
+  };
+
+  // 1. Foreground granted merge succeeds without calling listPullRequestReviews* or botLogin().
+  {
+    clearMergeClassesCache();
+    let reviewReads = 0;
+    let botLoginReads = 0;
+    const rig = makeRig({
+      policy: POLICY_GRANT,
+      checks: greenChecks,
+      expectIndependentReview: true,
+      reviews: () => {
+        reviewReads += 1;
+        throw new Error('reviews endpoint unavailable');
+      },
+      reviewerGithub: {
+        async botLogin() {
+          botLoginReads += 1;
+          throw new Error('reviewer GitHub App unavailable');
+        },
+      },
+    });
+    rig.github.listPullRequestReviewsAll = async () => {
+      reviewReads += 1;
+      throw new Error('reviewsAll endpoint unavailable');
+    };
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+
+    const out = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(out.merged, true);
+    assert.equal(out.state, 'merged');
+    assert.equal(out.approval, 'hub-agent-policy');
+    assert.equal(rig.github.mergeCalls.length, 1);
+    assert.equal(reviewReads, 0, 'granted foreground merge must not read PR reviews');
+    assert.equal(botLoginReads, 0, 'granted foreground merge must not resolve reviewer botLogin');
+  }
+
+  // 2. Background granted merge succeeds without calling listPullRequestReviews* or botLogin().
+  {
+    clearMergeClassesCache();
+    let reviewReads = 0;
+    let botLoginReads = 0;
+    const rig = makeRig({
+      policy: POLICY_GRANT,
+      checks: pendingChecks,
+      expectIndependentReview: true,
+      reviews: () => {
+        reviewReads += 1;
+        throw new Error('reviews endpoint unavailable');
+      },
+      reviewerGithub: {
+        async botLogin() {
+          botLoginReads += 1;
+          throw new Error('reviewer GitHub App unavailable');
+        },
+      },
+    });
+    rig.github.listPullRequestReviewsAll = async () => {
+      reviewReads += 1;
+      throw new Error('reviewsAll endpoint unavailable');
+    };
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    const saved = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(saved.merged, false);
+
+    rig.github.checks = greenChecks;
+    const tick = await rig.status.reconcilePendingSaves();
+    assert.equal(tick.merged, 1);
+    assert.equal(rig.github.mergeCalls.length, 1);
+    assert.equal(reviewReads, 0, 'granted background merge must not read PR reviews');
+    assert.equal(botLoginReads, 0, 'granted background merge must not resolve reviewer botLogin');
+  }
+
+  // 3. Core class never uses the hubAgent.mergeWhenGreen grant and still fails closed when reviews fail.
+  {
+    clearMergeClassesCache();
+    const policyCoreListed = [
+      'version: 1',
+      'defaults:',
+      '  unlisted: core',
+      'repos:',
+      '  org/fleet:',
+      '    core:',
+      '      - spokes/**',
+      'hubAgent:',
+      '  mergeWhenGreen:',
+      '    - a',
+      '    - b',
+      '    - green',
+      '    - core',
+      '',
+    ].join('\n');
+    let reviewReads = 0;
+    const rig = makeRig({
+      policy: policyCoreListed,
+      checks: greenChecks,
+      expectIndependentReview: true,
+      reviews: () => {
+        reviewReads += 1;
+        throw new Error('reviews endpoint unavailable');
+      },
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await assert.rejects(
+      () =>
+        rig.status.saveDefaultModel(
+          'acme',
+          { family: 'openai', model: 'openai/gpt-5.5' },
+          HUMAN_ADMIN,
+        ),
+      (err) => err.status === 502 && /reviews/.test(err.message),
+    );
+    assert.equal(rig.github.mergeCalls.length, 0);
+    assert.ok(reviewReads > 0, 'core class must never bypass approval loading');
   }
 
   clearMergeClassesCache();
