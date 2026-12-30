@@ -1419,6 +1419,18 @@ test('a failed reply audits the post id and releases the claim', async () => {
 
 const OPS_CARD_ID = '1878524645695555285';
 const OPS_EVENT_ID = 'event:0123456789abcdef01234567';
+// card.needs_admin plus each card.* event cardEventRow is called with.
+const ORIGINLESS_CARD_EVENTS = [
+  'card.needs_admin',
+  'card.report',
+  'card.comment',
+  'card.mention',
+  'card.stall',
+  'card.no-report',
+  'card.review-wait',
+  'card.issue',
+  'card.followup',
+];
 // The id the Needs Admin coordinator gives its row: card-dec:<card id>:<24 hex fingerprint>.
 const OPS_DECISION_ID = `card-dec:${OPS_CARD_ID}:0123456789abcdef01234567`;
 const OPS_MESSAGE = `Needs admin: https://boards.example.test/cards/${OPS_CARD_ID} ops-secret-body`;
@@ -1926,6 +1938,144 @@ test('an unbound root post is still refused while the caller holds a mention cla
   }
 });
 
+test('an event-bound ops post delivers once for each claimed originless card event', async () => {
+  for (const event of ORIGINLESS_CARD_EVENTS) {
+    const ctx = await opsEventSetup({ event });
+    try {
+      const first = await ctx.post();
+      assert.equal(first.postId, 'ops-post-1', event);
+      assert.equal(first.reused, false, event);
+      assert.equal(ctx.rootPosts().length, 1, event);
+      assert.equal(ctx.row.status, 'handled', event);
+      assert.equal(ctx.row.replyPostId, 'ops-post-1', event);
+
+      const again = await ctx.post();
+      assert.equal(again.postId, 'ops-post-1', event);
+      assert.equal(again.reused, true, event);
+      assert.equal(ctx.rootPosts().length, 1, event);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+});
+
+test('a failed event-bound ops post on each originless card event recovers and posts once', async () => {
+  for (const event of ORIGINLESS_CARD_EVENTS) {
+    const ctx = await opsEventSetup({ event, failPosts: 1 });
+    try {
+      await assert.rejects(
+        () => ctx.post(),
+        (err) => err.status === 502,
+      );
+      assert.equal(ctx.rootPosts().length, 0, event);
+      assert.equal(ctx.row.replyPostId ?? null, null, event);
+      assert.equal(ctx.row.status, 'acked', event);
+      assert.equal(ctx.row.responder, 'claude-code', event);
+
+      const retry = await ctx.post();
+      assert.equal(retry.postId, 'ops-post-1', event);
+      assert.equal(retry.reused, false, event);
+      assert.equal(ctx.rootPosts().length, 1, event);
+      assert.equal(ctx.row.status, 'handled', event);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+});
+
+test('an originless card.report event delivers once and a retry reuses the post', async () => {
+  const ctx = await opsEventSetup({ event: 'card.report' });
+  try {
+    const first = await ctx.post();
+    assert.equal(first.postId, 'ops-post-1');
+    assert.equal(first.reused, false);
+    assert.equal(ctx.rootPosts().length, 1);
+    assert.equal(ctx.row.status, 'handled');
+
+    const again = await ctx.post();
+    assert.equal(again.postId, 'ops-post-1');
+    assert.equal(again.reused, true);
+    assert.equal(ctx.rootPosts().length, 1);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('a card.report event with an origin thread is refused and posts nothing', async () => {
+  const ctx = await opsEventSetup({
+    event: 'card.report',
+    origin: { provider: 'mattermost', rootId: 'root-origin-post-id-000001' },
+  });
+  try {
+    await assert.rejects(
+      () => ctx.post(),
+      (err) => err.status === 409 && /reply in that thread/.test(err.message),
+    );
+    assert.equal(ctx.rootPosts().length, 0);
+    assert.equal(ctx.row.status, 'acked');
+    assert.equal(ctx.row.replyPostId ?? null, null);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('a plain mattermost_post without cardId and eventId is still refused for an ordinary mention', async () => {
+  const ctx = await opsEventSetup({ event: 'card.report' });
+  try {
+    const mentionId = 'mention-held-post-id-00002';
+    await ctx.store.enqueue({
+      id: 'id-held-mention-plain',
+      postId: mentionId,
+      rule: 'hub-admin-assistant',
+      mention: 'hub-admin-assistant',
+      rootId: mentionId,
+      channelId: 'ch-gates',
+      channelName: 'hub-gates',
+      userId: 'mm-other',
+      userName: 'other',
+      text: '@hub-assistant please',
+      createdAt: Date.now(),
+      mode: 'responders',
+    });
+    const held = ctx.store.rows.get(mentionId);
+    held.status = 'acked';
+    held.responder = 'claude-code';
+    held.ackedBy = 'human:casey@example.test via mcp-axle';
+    held.ackedAt = new Date().toISOString();
+    await assert.rejects(
+      () => ctx.post({ cardId: undefined, eventId: undefined, responder: undefined }),
+      (err) => err.status === 409 && /holds an unhandled mention claim/.test(err.message),
+    );
+    assert.equal(ctx.rootPosts().length, 0);
+    assert.equal(ctx.row.status, 'acked');
+    assert.equal(held.status, 'acked');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('a failed event-bound ops post on a card.report row releases the reservation and the retry posts once', async () => {
+  const ctx = await opsEventSetup({ event: 'card.report', failPosts: 1 });
+  try {
+    await assert.rejects(
+      () => ctx.post(),
+      (err) => err.status === 502,
+    );
+    assert.equal(ctx.rootPosts().length, 0);
+    assert.equal(ctx.row.replyPostId ?? null, null);
+    assert.equal(ctx.row.status, 'acked');
+    assert.equal(ctx.row.responder, 'claude-code');
+
+    const retry = await ctx.post();
+    assert.equal(retry.postId, 'ops-post-1');
+    assert.equal(retry.reused, false);
+    assert.equal(ctx.rootPosts().length, 1);
+    assert.equal(ctx.row.status, 'handled');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
 test('event-bound ops post refusals post nothing and leave the claim open', async () => {
   const cases = [
     {
@@ -1941,16 +2091,10 @@ test('event-bound ops post refusals post nothing and leave the claim open', asyn
       match: /origin thread/,
     },
     {
-      name: 'card.report event',
-      setup: { event: 'card.report' },
+      name: 'non-card event',
+      setup: { event: 'check-run.failure' },
       status: 409,
-      match: /card\.needs_admin/,
-    },
-    {
-      name: 'card.stall event',
-      setup: { event: 'card.stall' },
-      status: 409,
-      match: /card\.needs_admin/,
+      match: /originless card event/,
     },
     {
       name: 'another responder holds the claim',

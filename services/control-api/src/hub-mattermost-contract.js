@@ -110,7 +110,7 @@ export const HUB_MATTERMOST_TOOLS = Object.freeze([
     tier: 'write',
     scope: 'channel',
     description:
-      'Root post in a hub team channel this account belongs to. Authorship is the Hub Admin Assistant account. Not a fallback for a mention: the server refuses a root post while an unhandled mention is open in that channel, while this caller holds an unhandled claim, or when the message references one. Reply in the thread instead. One exception: when cardId and eventId name a claimed card.needs_admin queue event that has no origin thread and is held by this caller, the post is allowed only in the policy ops channel, the message must contain the card id, and it is delivered once per event. A retry returns the same postId with reused: true.',
+      'Root post in a hub team channel this account belongs to. Authorship is the Hub Admin Assistant account. Not a fallback for a mention: the server refuses a root post while an unhandled mention is open in that channel, while this caller holds an unhandled claim, or when the message references one. Reply in the thread instead. One exception: when cardId and eventId name a claimed originless card event (`card.needs_admin`, …) queue event that has no origin thread and is held by this caller, the post is allowed only in the policy ops channel, the message must contain the card id, and it is delivered once per event. A retry returns the same postId with reused: true.',
     args: {
       channel: str(64, true),
       message: str(16000, true),
