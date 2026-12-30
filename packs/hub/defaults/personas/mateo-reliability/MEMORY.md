@@ -16,7 +16,7 @@
 | Telemetry | `GET /api/tenants/<slug>/telemetry`: health, cost, **drift** (sidecar hash check every 300 s against `GET /api/tenants/<slug>/expected-hashes`), **backup freshness** (sidecar archives `overlay, workspace, memory, tenant-skills, mempalace` every 6 h) |
 | Directives | `restart {params: {idleWaitSeconds, requireIdle}}` (idle-gated), `run-diagnostic`, `reload-config`; rate-limited, audited |
 | Incidents | the Control API record is the system of record (`incident-commander`); security stops freeze, not heal; configuration fixes are runner PR briefs |
-| Wiki upkeep | daily cron `hub-wiki-upkeep` on my id (13:00 UTC): skill `wiki-upkeep`, one runner PR of rewritten `wiki/**` pages in `{DOCS_REPO}` |
+| Wiki upkeep | daily cron `hub-wiki-upkeep` on my id (13:00 UTC): skill `wiki-upkeep`, draft runner PRs of rewritten `wiki/**` pages in `{DOCS_REPO}`, checked on the pull request head before ready |
 | Fan-out | one subagent card per spoke (`BRIEF`, `BUDGET` `runner: subagent` + `budget_usd`, `SCOPE` `agent: mateo-reliability`, via `control_api_request POST /api/runners {"cardId": "<id>"}`), summaries under 2K tokens |
 | Not mine | pod, node and Argo writes: telemetry and diagnostics only; deeper reads are a human with break-glass |
 

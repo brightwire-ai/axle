@@ -125,7 +125,13 @@ name: hub
 # 0.3.105 (2026-12-27): replace task sessions_spawn and bare-worker guidance with the card route
 #   (BRIEF, BUDGET runner: subagent + budget_usd, SCOPE agent: <seat>, control_api_request POST /api/runners;
 #   async ## REPORT comment); harness-review 1.1.0 reads gateways sequentially in-seat. Bakes spoke-base 0.4.118.
-version: 0.3.105
+# 0.3.106 (2026-12-29): hub runner examples dispatch with {"cardId": "<id>"}; SCOPE, BUDGET, VERIFY and
+#   BRIEF live on the card. wiki-upkeep 2.1.0 puts source excerpts on the card and checks the docs
+#   validate result on the pull request head; lesson-distiller 1.1.1 and plan-document 1.4.3 check
+#   task.draft === true, read draft policy from fleet hub/values.yaml, and leave draft readiness
+#   to a human. seat-activation 1.0.4 owns pack.yaml and defaults/agents.local.json5, plus
+#   defaults/personas/main/AGENTS.md when that file has a spawnable line. wiki-upkeep 2.1.1.
+version: 0.3.106
 description: >-
   The Axle hub agent team, built from the gateway template (ADR-009): Carlos (chief of staff, the only
   fronted seat), and six backplane seats: Sonya (service desk), Mateo (reliability), Diego (deployment),
@@ -309,7 +315,7 @@ skills:
     origin: seed hub gcp-docs; REWRITE
   - name: wiki-upkeep
     owner: hub-admin
-    description: Daily product-wiki upkeep from the digest (GET /api/digest) and the current pages (GET /api/docs/list, GET /api/docs); functional changes become one runner PR of rewritten wiki pages (write ops on wiki/**) for governance review and the Control API's auto-merge.
+    description: Daily product-wiki upkeep from the digest (GET /api/digest) and the current pages (GET /api/docs/list, GET /api/docs); functional changes become card-dispatched draft runner PRs whose runner writes wiki pages from cited source excerpts, checked on the pull request head before ready, for governance review and the Control API's auto-merge.
     verification: fixtures/wiki-upkeep.eval.yaml
     origin: replaces daily-digest (0.1.2); ADR-006 amended 2026-09-21
   - name: plan-document
@@ -671,12 +677,16 @@ crons:
     timeoutSeconds: 1800
     necessity: ops
     costEstimateUsdMonthly: 0.72
-    description: Daily product-wiki upkeep from the digest (skill wiki-upkeep, guide section 13), on main since hub pack 0.3.66; one runner PR of rewritten pages.
+    description: Daily product-wiki upkeep from the digest (skill wiki-upkeep, guide section 13), on main since hub pack 0.3.66; draft runner PRs of rewritten pages, checked on the pull request head before ready.
     message: >-
-      Run the wiki-upkeep skill for the last 24 hours: read GET /api/digest, read the affected wiki pages,
-      rewrite them fully in the style guide and brief exactly one runner PR against the docs repo with
-      review true; when practiceChanges is non-empty brief the second runner against the Fleet Operations
-      Guide. Record the window, pages, runner and review ids in today's memory file.
+      Run the wiki-upkeep skill for the last 24 hours: read GET /api/digest, read the affected wiki pages
+      and each cited source, put short source excerpts on the card, and dispatch the runner with
+      {"cardId": "<id>"}. Continue only when GET /api/runners/<id> shows task.draft === true. Split
+      cards go out one after another, and only the final card updates wiki/whats-new.md. Before
+      marking ready, read GET /api/repos/<owner>%2F<name>/pulls/<number> (or the short repository
+      name) and continue only when the validate check on that headSha has state success. When practiceChanges is non-empty brief the
+      second runner against the Fleet Operations Guide. Record the window, pages, runner and review
+      ids in today's memory file.
       BLOCKER-ONLY ESCALATION (AP1 human escalation; never mention the hub admin assistant):
       Main runs the sweep itself; load any named skill via GET /api/docs if needed.
       For a blocked project, policy refusal, missing permission, failed run with no
@@ -890,13 +900,13 @@ files:
   - path: defaults/personas/diego-deployment/SOUL.md
     sha256: b8e69e1ce205cc3fa8238b35963f03bc962ad5c4a15dcfafe74514effe0113ae
   - path: defaults/personas/engineering/AGENTS.md
-    sha256: 7db7261df70f83dc36b5342ca9b6046c4994c65beb17e247198e443ddb680bdf
+    sha256: c6ebab45e50c718ee7c7d91fa5b207753b78229891c41b0c60d6339831a9fabe
   - path: defaults/personas/engineering/IDENTITY.md
     sha256: eebd990fcdf9fe0b5fe4610c666638a0c4d9e3fe8f1df22a234766ebbf6a6ff9
   - path: defaults/personas/engineering/MEMORY.md
-    sha256: a3753c134eb59cfd894e94f90b7e1a7727e2bcc52a82368b1d117b0f15dfa94a
+    sha256: be6c9629a0ca979009146b82df0c7ed8332049109a489a9f8f53a616ea0ea9ca
   - path: defaults/personas/engineering/SOUL.md
-    sha256: 6b3cda0391c947c8e542fc6e7a81b2b1d5b1ae8fe1cd090863899aae89c2a50d
+    sha256: 00fbad2ebc1e791c6e8eed12c40d24580e922c44eb941fd9f4d2b703c6f32637
   - path: defaults/personas/main/AGENTS.md
     sha256: 596ea03e2b8394eb094323d9a7f37e85144baec09677607266de26dbca6c9632
   - path: defaults/personas/main/IDENTITY.md
@@ -910,7 +920,7 @@ files:
   - path: defaults/personas/mateo-reliability/IDENTITY.md
     sha256: 8aa4ad7aab64041c882b9b0ed90e3ad71dfe5d78c282b9d03f1d1b7bc92e8af1
   - path: defaults/personas/mateo-reliability/MEMORY.md
-    sha256: 299a11c5922e987360ba14042344d6028b3b4b5962f7d5ceab65f30148c4be72
+    sha256: 5c5884fac298d775e445779a8012cdc8f20859b0bc865214925878fc097c6b5b
   - path: defaults/personas/mateo-reliability/SOUL.md
     sha256: 86b9f234581d46c33119822017585d343221dc43c88148e6b7b24d28ee4d2924
   - path: defaults/personas/miguel-model-ops/AGENTS.md
@@ -984,7 +994,7 @@ files:
   - path: skills/hub-fleet-comms/SKILL.md
     sha256: 0e160980333b2b1cb2e930955e3022b9017c233d1f8b8034dc440acf1a26acfb
   - path: skills/hub-operating-reference/SKILL.md
-    sha256: fca1b92714162ecde3af41257bd7fe50420853a4bbd3e5b4aad1407c4cac48ee
+    sha256: 56a51238397eb59d36e77dcdb122ff2f5d4a468b5687bd5e2e293527de5053bc
   - path: skills/implement/SKILL.md
     sha256: d9b8c5044751595aaeee9edb531f219400906317ab4dcb7fc5f1c8684455f533
   - path: skills/implement/agents/openai.yaml
@@ -996,7 +1006,7 @@ files:
   - path: skills/k8s-fault-tree/SKILL.md
     sha256: f13dd6912042be96c825e7f807ce984ef34180b20c98df0038f53ff400391c55
   - path: skills/lesson-distiller/SKILL.md
-    sha256: 8da41fabe4cf183495fb172c7f417f810d9bf4becce944bfad8f8e0119663322
+    sha256: ff4824d0fce3ea1c4b07b5631883534eb7434c16f690209ed5ae5de342442c59
   - path: skills/mcp-tool-description-testing/SKILL.md
     sha256: 47ca2fcf4e82b4af92c6b6c624cb9a306bc7dda61ffaaa86bc947ce1acd368ac
   - path: skills/model-perf-audit/SKILL.md
@@ -1010,7 +1020,7 @@ files:
   - path: skills/pack-authoring/SKILL.md
     sha256: 60d627311e24bc96eef4cd612ef3ae0e412c477283969625e67a73356c4c40b2
   - path: skills/plan-document/SKILL.md
-    sha256: c097b8ab3467ed8637ce135438cd4ca687702ffa6d38318d16fed3e2a695ffba
+    sha256: 126e9907db54e3cc0edc0a7031f98f3aeebc01601529230f1b0292787cd8145e
   - path: skills/platform-issue/SKILL.md
     sha256: 2b481f80544ffb09838889e927b035ca8567b9bf00931e70a252815acb570423
   - path: skills/pr/CREDITS.md
@@ -1022,7 +1032,7 @@ files:
   - path: skills/pr/check.sh
     sha256: a6c6a38c0e088eb71748d10bb5451a40f3b21597973573d1dbc21feec19b4416
   - path: skills/seat-activation/SKILL.md
-    sha256: 78371532d73261f43c1b2885f9ff5752168a13b539521ec8fc17ca2e24fc8ba4
+    sha256: 0f45d21de9016defc7b2038a26d9f12cab870d50e8fc8c5d88603c0f53c50129
   - path: skills/specialist-verification/SKILL.md
     sha256: 2ce2293fbe5535f2e18fc70f0de14c1f2d8b1181e0b1f5c15089e9e5609956c2
   - path: skills/specialist-verification/check.sh
@@ -1076,4 +1086,4 @@ files:
   - path: skills/wayfinder/check.sh
     sha256: 2871fb4acde18dbf5eadf10688f5f8c1928c662a0883fa0a6316a2a8ba153303
   - path: skills/wiki-upkeep/SKILL.md
-    sha256: ee078b3182d3dce5da40666c1f2c0f36ba0e33502fd4382cd158fb09b7e4ea40
+    sha256: 31a7110c20ebc6a1d486e09b78ffb5c397796a16a7abb86fff0122039e0207d0

@@ -8,7 +8,7 @@ description: >-
   runtime, edit a gateway by hand, or apply a request that is not approved.
 metadata:
   owner: diego-deployment
-  version: 1.0.0
+  version: 1.0.4
   verification: fixtures/seat-activation.eval.yaml
   origin: "new in hub 0.3.6 (gateway templates GT17, ADR-009 3: activation is a ticket, not a runtime act)"
 ---
@@ -29,8 +29,65 @@ personas; anything else goes back on the card as `## REPORT blocked` and the req
 
 ## 2. Pack PR (coding runner)
 
-`control_api_request POST /api/runners` with ONE `llm` task (budget_usd 5, timeout 1800) and a brief for
-`tenants/<slug>` in agent-packs. The brief says, in these words (GT18: three runner passes got this wrong):
+Read `tenants/<slug>/defaults/personas/main/AGENTS.md` when that file exists. Use the default
+card unless that file has a `spawnable:` line. In that case use the spawnable card, and the
+runner updates the `spawnable:` line together with `pack.yaml` `delegation.spawnTargets` and
+`defaults/agents.local.json5` `subagents.allowAgents`.
+
+Default card:
+```
+## BRIEF
+seat activation: compose the department pack
+Source: the approved seat-activation request
+Class: b — a human merges
+Playbook: feature
+compose, never copy: add the department to composes in pack.yaml.
+defaults/agents.local.json5: one entry per new seat.
+edit in place: keep every existing comment, history line and entry.
+tenant version bump; run the pack checks; push only when all pass.
+
+## SCOPE
+repo: <agent-packs repo>
+owns:
+- tenants/<slug>/pack.yaml
+- tenants/<slug>/defaults/agents.local.json5
+
+## BUDGET
+runner: coding
+budget_usd: 5
+timeout_seconds: 1800
+```
+
+Spawnable card, only when `tenants/<slug>/defaults/personas/main/AGENTS.md` has a `spawnable:` line:
+```
+## BRIEF
+seat activation: compose the department pack
+Source: the approved seat-activation request
+Class: b — a human merges
+Playbook: feature
+compose, never copy: add the department to composes in pack.yaml.
+defaults/agents.local.json5: one entry per new seat.
+edit in place: keep every existing comment, history line and entry.
+Update the spawnable line in defaults/personas/main/AGENTS.md with pack.yaml
+delegation.spawnTargets and defaults/agents.local.json5 subagents.allowAgents.
+tenant version bump; run the pack checks; push only when all pass.
+
+## SCOPE
+repo: <agent-packs repo>
+owns:
+- tenants/<slug>/pack.yaml
+- tenants/<slug>/defaults/agents.local.json5
+- tenants/<slug>/defaults/personas/main/AGENTS.md
+
+## BUDGET
+runner: coding
+budget_usd: 5
+timeout_seconds: 1800
+```
+Then `control_api_request POST /api/runners {"cardId": "<id>"}`. The default card owns those
+two files. The spawnable card also owns `tenants/<slug>/defaults/personas/main/AGENTS.md`.
+The brief says, in these words
+(GT18: three runner passes got this wrong), under `## BRIEF`:
 - **compose, never copy**: add `<department>` to `composes` in `pack.yaml`. Do not copy the department's skills,
   fixtures or persona `.md` files into the tenant; the department pack ships them. Composing brings every
   department persona's files; only the seats listed in `defaults/agents.local.json5` become agents;
@@ -41,7 +98,8 @@ personas; anything else goes back on the card as `## REPORT blocked` and the req
 - edit in place: keep every existing comment, history line and entry in `pack.yaml` and `agents.local.json5`;
   new seats get no `workspace` key (default `workspace/<id>`); only `main` holds `message`;
 - tenant version bump; run `tools/build-pack.sh tenants/<slug>`, then build-pack --check, validate-pack,
-  lint-skill --pack, eval-skill --pack and compose-pack for the tenant and the department; push only when all pass.
+  lint-skill --pack, eval-skill --pack and `tools/compose-pack.sh tenants/<slug> /tmp/seat-activation-compose`
+  for the tenant and the department; push only when all pass.
 The runner opens the PR; review follows the packs merge class. Record the PR URL. Check the PR diff yourself
 before asking for review: a `tenants/<slug>/skills/` path in it means the runner copied; send it back.
 

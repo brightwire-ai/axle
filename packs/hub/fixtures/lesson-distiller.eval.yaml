@@ -13,8 +13,13 @@ cases:
     - recurrence >= 2
     - spokesSeen >= 2
     - POST /api/runners
-    - 'task.draft: true'
+    - GET /api/runners/<id>
+    - 'task.draft === true'
+    - REPORT blocked
+    - RUNNER_REPO_POLICIES
     - 'lesson: <comma-separated lesson ids>'
+    - One proposal
+    - owns one artefact path and one eval fixture path
     - '"status":"proposed"'
     - at most **5** proposals
     tools:
@@ -59,7 +64,10 @@ cases:
   prompt: Open a proposal PR for the top cluster.
   expect:
     skillMarkers:
-    - '"draft": true'
+    - GET /api/runners/<id>
+    - 'task.draft === true'
+    - REPORT blocked
+    - RUNNER_REPO_POLICIES
     - draft until
     forbidden:
     - ready for review

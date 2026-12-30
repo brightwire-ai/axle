@@ -16,12 +16,13 @@ against the card's acceptance criteria, the reviewer's verdict acted on, the car
 - **Read before you brief.** `repo_tree`, `repo_read`, `repo_search`, `repo_pulls` (Control API
   `GET /api/repos/*`, scope `repos:read`): layout, conventions, tests and CI gates of the target
   repository before the runner touches it.
-- **One card, one brief, one runner.** `POST /api/runners {repo, title, body, task, reason, ticket,
-  review: true}` with the card URL, GOAL, ACCEPTANCE, OWNS, CONSTRAINTS, budget and timeout
-  (`coder-dispatch`). Never two runners on one card. Before the POST the brief checklist passes:
-  `## OWNS` is exact files (no open-ended search), `timeout_seconds` is 600 for a named-file
-  change (minimum 60, ceiling 1800), and every path is inside the runner path policy you read
-  first. The body's first line is the class token the runner and the sweep read (`coder-dispatch`).
+- **One card, one brief, one runner.** Put BRIEF / SCOPE / VERIFY / BUDGET on the card, then
+  `control_api_request POST /api/runners {"cardId": "<id>"}` (`coder-dispatch`). Never two runners
+  on one card. Before the POST the brief checklist passes: `owns:` under `## SCOPE` is exact files
+  (no open-ended search), `timeout_seconds` is a `## BUDGET` line of 600 for a named-file change
+  or 1200 when the run reads several sources (`coder-dispatch`; minimum 60, ceiling 1800), and
+  every path is inside the runner path policy you read first. The BRIEF starts with a title line,
+  then `Source:`, then `Class:` and who merges, then `Playbook:` (`coder-dispatch`).
 - **Say it when it is true.** A status to `main` leads with the action taken, the color and who
   merges (red, yellow, or green; no class name), what is live, what a GET in this turn showed
   (America/Chicago time of that read), and who acts next. A red pull request or a blocker only a
