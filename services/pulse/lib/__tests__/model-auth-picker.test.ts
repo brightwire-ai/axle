@@ -214,4 +214,71 @@ describe('subscriptionModelPicker', () => {
     expect(codex?.current).toBe('gpt-5.4');
     expect(codex?.options.map((o) => o.id)).toEqual(['gpt-5.4', 'o3']);
   });
+
+  it('surfaces active pendingSave with applied=false and clears it once current matches requestedModel', () => {
+    const baseTenant: ModelAuthTenant = {
+      slug: 'acme',
+      reportedAt: '2026-12-30T00:00:00Z',
+      stale: false,
+      agents: [
+        {
+          agentId: 'main',
+          providers: [
+            {
+              provider: 'openai-codex',
+              status: 'ok',
+              defaultModel: 'openai/gpt-5.6-sol',
+              models: { ids: ['openai/gpt-5.6-sol', 'openai/gpt-5.5'] },
+              gatewayModels: { ids: ['openai/gpt-5.6-sol', 'openai/gpt-5.5'] },
+            },
+          ],
+        },
+      ],
+      pendingSaves: {
+        openai: {
+          family: 'openai',
+          state: 'pending-review',
+          // Even if a payload attempted to send true, the view model enforces false before reconciliation.
+          applied: true as unknown as false,
+          reconciled: false,
+          merged: false,
+          currentModel: 'openai/gpt-5.6-sol',
+          requestedModel: 'openai/gpt-5.5',
+          outstanding: ['axle/independent-review'],
+          reason: 'checks are still pending on the head commit (axle/independent-review)',
+          pr: { number: 41, url: 'https://github.example/org/fleet/pull/41' },
+        },
+      },
+    };
+    const pending = subscriptionModelPicker(baseTenant, 'openai', NOW);
+    expect(pending?.pendingSave).toEqual({
+      family: 'openai',
+      state: 'pending-review',
+      applied: false,
+      reconciled: false,
+      merged: false,
+      currentModel: 'openai/gpt-5.6-sol',
+      requestedModel: 'openai/gpt-5.5',
+      outstanding: ['axle/independent-review'],
+      reason: 'checks are still pending on the head commit (axle/independent-review)',
+      pr: { number: 41, url: 'https://github.example/org/fleet/pull/41' },
+    });
+
+    const reconciledTenant: ModelAuthTenant = {
+      ...baseTenant,
+      agents: [
+        {
+          agentId: 'main',
+          providers: [
+            {
+              ...baseTenant.agents[0].providers[0],
+              defaultModel: 'openai/gpt-5.5',
+            },
+          ],
+        },
+      ],
+    };
+    const reconciled = subscriptionModelPicker(reconciledTenant, 'openai', NOW);
+    expect(reconciled?.pendingSave).toBeUndefined();
+  });
 });

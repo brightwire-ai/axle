@@ -46,6 +46,10 @@ import {
   providersFromStatus,
   codingTransportReady as transportReadyFor,
 } from './coding-route.js';
+import {
+  decideDefaultModelSaveResponse,
+  SAVE_RESPONSE_BUDGET_MS,
+} from './default-model-save-response.js';
 import { setPathScalar } from './fleet.js';
 import { HttpError } from './http.js';
 import { INDEPENDENT_REVIEW_CONTEXT } from './independent-review.js';
@@ -1857,6 +1861,69 @@ export function assertDefaultModelDiff(
 const sameSha = (a, b) => Boolean(a && b) && String(a).toLowerCase() === String(b).toLowerCase();
 // Bounded backoff when GitHub's PR head metadata briefly lags behind a branch ref update.
 const DEFAULT_HEAD_SYNC_DELAYS_MS = Object.freeze([250, 500, 1000, 1500, 2000]);
+const WAITING_SAVE_STATES = new Set(['pending-review', 'pending-checks', 'checks-not-started']);
+const ACTIVE_PENDING_SAVE_STATES = new Set([
+  'pending-review',
+  'pending-checks',
+  'checks-not-started',
+  'checks-unavailable',
+  'queued',
+  'not-merged',
+]);
+
+function normalizeChecksForSaveDecision(checks, requiredContexts = []) {
+  if (!checks || typeof checks !== 'object' || Array.isArray(checks)) return null;
+  const required = Array.isArray(requiredContexts)
+    ? requiredContexts.filter((name) => typeof name === 'string' && name)
+    : [];
+  if (Array.isArray(checks.outcomes)) {
+    return { ...checks, required };
+  }
+  if (!required.length) {
+    return { ...checks, required: [] };
+  }
+  const names = Array.isArray(checks.names) ? checks.names : null;
+  if (!checks.total || !names || required.some((ctx) => !names.includes(ctx))) {
+    return { ...checks, required };
+  }
+  return { ...checks, required: [] };
+}
+
+function pendingReasonFor(decision, checks, requiredContexts = []) {
+  if (decision.state === 'pending-review') {
+    const names = decision.outstanding.length ? decision.outstanding : [INDEPENDENT_REVIEW_CONTEXT];
+    const hasPending =
+      (checks?.pending ?? 0) > 0 ||
+      (Array.isArray(checks?.outcomes) && checks.outcomes.some((o) => o?.state === 'pending'));
+    return hasPending
+      ? `checks are still pending on the head commit (${names.slice(0, 5).join(', ')})`
+      : `waiting for required checks on the head commit (${names.slice(0, 5).join(', ')})`;
+  }
+  if (decision.state === 'pending-checks') {
+    const names = decision.outstanding.length
+      ? decision.outstanding
+      : Array.isArray(checks?.names)
+        ? checks.names
+        : [];
+    return `checks are still pending on the head commit${names.length ? ` (${names.slice(0, 5).join(', ')})` : ''}`;
+  }
+  if (decision.state === 'checks-not-started') {
+    const names = decision.outstanding.length ? decision.outstanding : requiredContexts;
+    return `waiting for checks to start on the head commit${names.length ? ` (${names.slice(0, 5).join(', ')})` : ''}`;
+  }
+  if (decision.state === 'checks-unavailable') {
+    return checks?.unavailable
+      ? `CI is unavailable (${checks.unavailable})`
+      : 'required checks could not be read on the head commit';
+  }
+  return decision.reason || null;
+}
+
+function reportedDefaultModelForAgents(agents, family, nowMs = Date.now()) {
+  return pickerFor(agents, family, nowMs).current ?? null;
+}
+
+const PENDING_SAVE_SELECT_COLS = `slug, family, target, requested_model AS "requestedModel", from_model AS "fromModel", path, key, egress_path AS "egressPath", egress_hosts AS "egressHosts", pr_number AS "prNumber", pr_url AS "prUrl", pr_branch AS "prBranch", pr_sha AS "prSha", state, outstanding, reason, merged, merge_sha AS "mergeSha", reconciled, actor, seats, unchanged, created_at AS "createdAt", updated_at AS "updatedAt"`;
 
 /** Picker state for one hub-assistant provider from the stored report + persisted defaultModel. */
 export function assistantPickerFor(agents, provider, savedDefault = null) {
@@ -1915,6 +1982,8 @@ export class ModelAuthStatus {
     now = () => Date.now(),
     mergeWaitSeconds = 300,
     mergePollSeconds = 5,
+    saveResponseBudgetMs = SAVE_RESPONSE_BUDGET_MS,
+    backgroundPollSeconds = 15,
     headSyncDelaysMs = DEFAULT_HEAD_SYNC_DELAYS_MS,
     sleep = null,
     spokeWrites = true,
@@ -1948,10 +2017,27 @@ export class ModelAuthStatus {
     this.now = now;
     this.mergeWaitSeconds = Math.max(0, Number(mergeWaitSeconds) || 0);
     this.mergePollSeconds = Math.max(1, Number(mergePollSeconds) || 5);
+    this.saveResponseBudgetMs = Math.max(0, Number(saveResponseBudgetMs) || 0);
+    this.backgroundPollSeconds = Math.max(1, Number(backgroundPollSeconds) || 15);
     this.headSyncDelaysMs = Array.isArray(headSyncDelaysMs)
       ? headSyncDelaysMs.map((d) => Math.max(0, Number(d) || 0))
       : [...DEFAULT_HEAD_SYNC_DELAYS_MS];
     this.sleep = sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this._saveLocks = new Map();
+    this._reconciling = new Set();
+  }
+
+  _withSaveLock(slug, family, fn) {
+    const key = `${slug}/${family}`;
+    const prev = this._saveLocks.get(key) || Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run
+      .catch(() => {})
+      .finally(() => {
+        if (this._saveLocks.get(key) === tail) this._saveLocks.delete(key);
+      });
+    this._saveLocks.set(key, tail);
+    return run;
   }
 
   /** `GET /api/tenants/:slug/model-auth/pickers`: the picker state per family, from the stored report. */
@@ -1972,10 +2058,16 @@ export class ModelAuthStatus {
       };
     }
     const nowMs = this.now();
+    const pendingRows = await this.pendingSavesForSlug(slug);
+    const pendingSaves = await this.buildPendingSavesMap(slug, row?.agents, pendingRows, nowMs);
     return {
       slug,
-      pickers: PICKER_FAMILIES.map((f) => pickerFor(row?.agents, f, nowMs)),
+      pickers: PICKER_FAMILIES.map((f) => ({
+        ...pickerFor(row?.agents, f, nowMs),
+        ...(pendingSaves[f] ? { pendingSave: pendingSaves[f] } : {}),
+      })),
       seats: seatSummary(row?.agents, row?.seats),
+      ...(Object.keys(pendingSaves).length ? { pendingSaves } : {}),
     };
   }
 
@@ -2410,7 +2502,7 @@ export class ModelAuthStatus {
    * default-model Save, scoped egress change, and scoped plugin enablement, after each has verified its own diff.
    * Pending or not-yet-registered checks leave the pull request open with the reason (never a premature 409).
    */
-  async landWhenGreen(fresh, pr, mergePaths, again = 'save') {
+  async landWhenGreen(fresh, pr, mergePaths, again = 'save', opts = {}) {
     const repo = this.fleetCfg.repo;
     let policy;
     try {
@@ -2434,6 +2526,28 @@ export class ModelAuthStatus {
     }
     if (this.expectIndependentReview) requiredSet.add(INDEPENDENT_REVIEW_CONTEXT);
     const requiredContexts = [...requiredSet];
+
+    const bounded = opts && opts.maxWaitMs != null;
+    const waitStart = opts?.startedAt ?? this.now();
+    const deadline = bounded
+      ? waitStart + Math.max(0, opts.maxWaitMs)
+      : this.now() + this.mergeWaitSeconds * 1000;
+    const promptReturnOnPendingReview = Boolean(opts?.promptReturnOnPendingReview);
+
+    const evaluate = (c) =>
+      decideDefaultModelSaveResponse({
+        landed: null,
+        checks: normalizeChecksForSaveDecision(c, requiredContexts),
+        pr: {
+          number: pr.number,
+          url: pr.url,
+          branch: pr.branch,
+          reused: pr.reused === true,
+        },
+        currentModel: opts?.currentModel ?? null,
+        requestedModel: opts?.requestedModel ?? null,
+        elapsedMs: Math.max(0, this.now() - waitStart),
+      });
 
     const waitState = (c) => {
       if (!c || c.unavailable || c.failed > 0) return { waiting: false, kind: 'done', missing: [] };
@@ -2461,33 +2575,66 @@ export class ModelAuthStatus {
     };
 
     let checks = await this.github.commitChecks(repo, fresh.headSha);
-    let wait = waitState(checks);
-    const deadline = this.now() + this.mergeWaitSeconds * 1000;
-    while (wait.waiting && this.now() < deadline) {
-      await this.sleep(this.mergePollSeconds * 1000);
-      checks = await this.github.commitChecks(repo, fresh.headSha);
-      wait = waitState(checks);
-    }
-    if (wait.waiting) {
-      if (wait.kind === 'pending') {
+    if (bounded) {
+      let decision = evaluate(checks);
+      while (
+        WAITING_SAVE_STATES.has(decision.state) &&
+        !(promptReturnOnPendingReview && decision.state === 'pending-review') &&
+        this.now() < deadline
+      ) {
+        const remaining = deadline - this.now();
+        const sleepMs = Math.min(this.mergePollSeconds * 1000, remaining);
+        if (sleepMs <= 0) break;
+        await this.sleep(sleepMs);
+        checks = await this.github.commitChecks(repo, fresh.headSha);
+        decision = evaluate(checks);
+      }
+      if (WAITING_SAVE_STATES.has(decision.state)) {
         return {
           merged: false,
           mergeSha: null,
-          reason: `checks are still pending on the head commit${checks.names?.length ? ` (${checks.names.slice(0, 5).join(', ')})` : ''}`,
+          reason: pendingReasonFor(decision, checks, requiredContexts),
+          _checks: checks,
+          _requiredContexts: requiredContexts,
         };
       }
-      if (wait.kind === 'missing-required') {
+      if (decision.state === 'failed-checks') {
+        throw new HttpError(409, 'merge refused: checks failed on the head commit');
+      }
+      if (decision.state === 'checks-unavailable' && checks && !checks.unavailable) {
+        throw new HttpError(
+          409,
+          'merge refused: required checks did not conclude success on the head commit',
+        );
+      }
+    } else {
+      let wait = waitState(checks);
+      while (wait.waiting && this.now() < deadline) {
+        await this.sleep(this.mergePollSeconds * 1000);
+        checks = await this.github.commitChecks(repo, fresh.headSha);
+        wait = waitState(checks);
+      }
+      if (wait.waiting) {
+        if (wait.kind === 'pending') {
+          return {
+            merged: false,
+            mergeSha: null,
+            reason: `checks are still pending on the head commit${checks.names?.length ? ` (${checks.names.slice(0, 5).join(', ')})` : ''}`,
+          };
+        }
+        if (wait.kind === 'missing-required') {
+          return {
+            merged: false,
+            mergeSha: null,
+            reason: `waiting for required checks on the head commit (${wait.missing.slice(0, 5).join(', ')})`,
+          };
+        }
         return {
           merged: false,
           mergeSha: null,
-          reason: `waiting for required checks on the head commit (${wait.missing.slice(0, 5).join(', ')})`,
+          reason: `waiting for checks to start on the head commit${requiredContexts.length ? ` (${requiredContexts.slice(0, 5).join(', ')})` : ''}`,
         };
       }
-      return {
-        merged: false,
-        mergeSha: null,
-        reason: `waiting for checks to start on the head commit${requiredContexts.length ? ` (${requiredContexts.slice(0, 5).join(', ')})` : ''}`,
-      };
     }
     const decision = assertCanMerge({
       mergeClass,
@@ -2530,6 +2677,7 @@ export class ModelAuthStatus {
         reason: result.message || 'enqueued in the merge queue',
         mergeClass: decision.mergeClass,
         approval: decision.approval,
+        ...(bounded ? { _checks: checks, _requiredContexts: requiredContexts } : {}),
       };
     }
     if (!result.merged)
@@ -2539,6 +2687,7 @@ export class ModelAuthStatus {
       mergeSha: result.sha || fresh.headSha,
       mergeClass: decision.mergeClass,
       approval: decision.approval,
+      ...(bounded ? { _checks: checks, _requiredContexts: requiredContexts } : {}),
     };
   }
 
@@ -2601,6 +2750,7 @@ export class ModelAuthStatus {
     }
     return {
       path,
+      baseText: file.text,
       text,
       files,
       egress,
@@ -2793,80 +2943,134 @@ export class ModelAuthStatus {
     );
     if (!this.github || !this.fleetCfg?.repo)
       throw new HttpError(503, 'fleet pull requests are not configured');
-    const repo = this.fleetCfg.repo;
-    const seats = subscriptionSeatEffect(agents, seatPolicies);
-    const composed = await this.composeDefaultModelChange(slug, family, model, target);
-    const { path, key, text } = composed;
-    const copy = this.defaultModelCopy({
-      mode: 'save',
-      target,
-      slug,
-      path,
-      key,
-      family,
-      model,
-      from: picker.current,
-      egress: composed.egress,
-      seats,
-    });
-    // A branch of its own: the spoke Propose change branch holds a DRAFT pull request, and a draft cannot merge.
-    const branch = `model-auth/${slug}/${family}-model-save`;
-    // Repeated identical saves while checks run must not push a duplicate commit.
-    const pr =
-      (await this.pendingBranchPr(repo, branch, composed.files, {
-        title: copy.title,
-        body: copy.body,
-        draft: false,
-      })) ??
-      (await this.github.openPullRequest({
-        repo,
-        base: this.fleetCfg.base,
-        branch,
-        files: composed.files,
-        title: copy.title,
-        body: copy.body,
-        author: { name: 'axle-control-api', email: 'control-api@axle.invalid' },
-        draft: false,
-      }));
-    const out = await this.mergeDefaultModelPr(slug, {
-      family,
-      model,
-      picker,
-      path,
-      key,
-      text,
-      pr,
-      target,
-      seats,
-      egress: composed.egress,
-      title: copy.title,
-      body: copy.body,
-    });
-    await this.audit.append({
-      slug,
-      event: 'model-auth.default-model.saved',
-      actor: actorOf(principal),
-      subject: family,
-      data: {
-        model,
-        from: picker.current,
+    const actor = actorOf(principal);
+    return this._withSaveLock(slug, family, async () => {
+      const startedAt = this.now();
+      const existingSave = await this.getPendingSave(slug, family);
+      if (
+        existingSave &&
+        existingSave.merged === true &&
+        existingSave.reconciled === false &&
+        existingSave.requestedModel === model
+      ) {
+        return {
+          slug,
+          family,
+          model,
+          from: picker.current,
+          currentModel: picker.current,
+          requestedModel: model,
+          path: existingSave.path,
+          key: existingSave.key,
+          target: existingSave.target,
+          seats: Array.isArray(existingSave.seats) ? existingSave.seats : [],
+          unchanged: Array.isArray(existingSave.unchanged) ? existingSave.unchanged : [],
+          pr: {
+            number: existingSave.prNumber,
+            url: existingSave.prUrl,
+            branch: existingSave.prBranch,
+            sha: existingSave.prSha,
+            reused: true,
+            draft: false,
+          },
+          merged: true,
+          mergeSha: existingSave.mergeSha ?? null,
+          state: 'merged',
+          applied: false,
+          reconciled: false,
+          outstanding: [],
+          continueOutsideRequest: false,
+          reason:
+            existingSave.reason || 'pull request merged; waiting for the gateway to reconcile',
+        };
+      }
+      const repo = this.fleetCfg.repo;
+      const seats = subscriptionSeatEffect(agents, seatPolicies);
+      const composed = await this.composeDefaultModelChange(slug, family, model, target);
+      if (composed.text === composed.baseText && !composed.egress?.added?.length) {
+        throw new HttpError(
+          409,
+          `${model} is already set in ${composed.path} and waiting for the gateway to reconcile`,
+        );
+      }
+      const { path, key, text } = composed;
+      const copy = this.defaultModelCopy({
+        mode: 'save',
+        target,
+        slug,
         path,
         key,
-        target: out.target,
-        seats: out.seats,
-        unchanged: out.unchanged,
-        merged: out.merged,
-        pr: {
-          number: out.pr.number,
-          url: out.pr.url,
-          branch: out.pr.branch,
+        family,
+        model,
+        from: picker.current,
+        egress: composed.egress,
+        seats,
+      });
+      // A branch of its own: the spoke Propose change branch holds a DRAFT pull request, and a draft cannot merge.
+      const branch = `model-auth/${slug}/${family}-model-save`;
+      // Repeated identical saves while checks run must not push a duplicate commit.
+      const pr =
+        (await this.pendingBranchPr(repo, branch, composed.files, {
+          title: copy.title,
+          body: copy.body,
+          draft: false,
+        })) ??
+        (await this.github.openPullRequest({
+          repo,
+          base: this.fleetCfg.base,
+          branch,
+          files: composed.files,
+          title: copy.title,
+          body: copy.body,
+          author: { name: 'axle-control-api', email: 'control-api@axle.invalid' },
+          draft: false,
+        }));
+      const out = await this.mergeDefaultModelPr(slug, {
+        family,
+        model,
+        picker,
+        path,
+        key,
+        text,
+        pr,
+        target,
+        seats,
+        egress: composed.egress,
+        title: copy.title,
+        body: copy.body,
+        actor,
+        startedAt,
+      });
+      await this.audit.append({
+        slug,
+        event: 'model-auth.default-model.saved',
+        actor,
+        subject: family,
+        data: {
+          model,
+          from: picker.current,
+          path,
+          key,
+          target: out.target,
+          seats: out.seats,
+          unchanged: out.unchanged,
           merged: out.merged,
-          mergeSha: out.mergeSha ?? null,
+          state: out.state,
+          applied: out.applied,
+          reconciled: out.reconciled,
+          outstanding: out.outstanding,
+          pr: {
+            number: out.pr.number,
+            url: out.pr.url,
+            branch: out.pr.branch,
+            merged: out.merged,
+            mergeSha: out.mergeSha ?? null,
+          },
+          ...(out.reason ? { reason: out.reason } : {}),
         },
-        ...(out.reason ? { reason: out.reason } : {}),
-      },
+      });
+      return out;
     });
-    return out;
   }
 
   /** Verify and merge the Save's pull request: the one model key, and a spoke's subscription hosts. */
@@ -2885,6 +3089,8 @@ export class ModelAuthStatus {
       egress = null,
       title = null,
       body = null,
+      actor = '',
+      startedAt = this.now(),
     },
   ) {
     const repo = this.fleetCfg.repo;
@@ -2922,27 +3128,511 @@ export class ModelAuthStatus {
       hosts: egress?.added || [],
     });
     const mergePaths = [path, ...(egress?.added?.length ? [egress.path] : [])];
-    const landed = await this.landWhenGreen(fresh, pr, mergePaths, 'save');
+    const maxWaitMs = Math.min(this.mergeWaitSeconds * 1000, this.saveResponseBudgetMs);
+    const landedRaw = await this.landWhenGreen(fresh, pr, mergePaths, 'save', {
+      maxWaitMs,
+      startedAt,
+      promptReturnOnPendingReview: true,
+      currentModel: picker.current,
+      requestedModel: model,
+    });
+    const { _checks, _requiredContexts, ...cleanLanded } = landedRaw;
+    const prView = {
+      number: pr.number,
+      url: pr.url,
+      branch: pr.branch,
+      sha: pr.sha,
+      reused: pr.reused === true,
+      draft: false,
+    };
+    const decision = decideDefaultModelSaveResponse({
+      landed: cleanLanded,
+      checks: normalizeChecksForSaveDecision(_checks, _requiredContexts),
+      pr: prView,
+      currentModel: picker.current,
+      requestedModel: model,
+      elapsedMs: Math.max(0, this.now() - startedAt),
+    });
+    const merged = cleanLanded.merged === true;
+    const reconciled = picker.current === model;
+    const applied = reconciled;
+    const reason = merged
+      ? cleanLanded.reason || 'pull request merged; waiting for the gateway to reconcile'
+      : cleanLanded.reason || decision.reason;
+    const outstanding = merged ? [] : decision.outstanding;
+    const state = merged ? 'merged' : decision.state;
+    await this.upsertPendingSave({
+      slug,
+      family,
+      target,
+      requestedModel: model,
+      fromModel: picker.current,
+      path,
+      key,
+      egressPath: egress?.added?.length ? egress.path : null,
+      egressHosts: egress?.added || [],
+      prNumber: pr.number,
+      prUrl: pr.url,
+      prBranch: pr.branch,
+      prSha: pr.sha,
+      state,
+      outstanding,
+      reason,
+      merged,
+      mergeSha: merged ? (cleanLanded.mergeSha ?? null) : null,
+      reconciled,
+      actor,
+      seats: seats?.affected ?? [],
+      unchanged: seats?.unchanged ?? [],
+    });
     return {
       slug,
       family,
       model,
       from: picker.current,
+      currentModel: picker.current,
+      requestedModel: model,
       path,
       key,
       target,
       seats: seats?.affected ?? [],
       unchanged: seats?.unchanged ?? [],
-      pr: {
-        number: pr.number,
-        url: pr.url,
-        branch: pr.branch,
-        sha: pr.sha,
-        reused: pr.reused === true,
-        draft: false,
-      },
-      ...landed,
+      pr: prView,
+      ...cleanLanded,
+      state,
+      applied,
+      reconciled,
+      outstanding,
+      continueOutsideRequest: merged ? false : decision.continueOutsideRequest,
     };
+  }
+
+  async getPendingSave(slug, family) {
+    if (typeof this.pool?.query !== 'function') return null;
+    const { rows } = await this.pool.query(
+      `SELECT ${PENDING_SAVE_SELECT_COLS} FROM model_auth_pending_saves WHERE slug = $1 AND family = $2`,
+      [slug, family],
+    );
+    return rows[0] || null;
+  }
+
+  async pendingSavesForSlug(slug) {
+    if (typeof this.pool?.query !== 'function') return [];
+    const { rows } = await this.pool.query(
+      `SELECT ${PENDING_SAVE_SELECT_COLS} FROM model_auth_pending_saves WHERE slug = $1 AND reconciled = false`,
+      [slug],
+    );
+    return rows || [];
+  }
+
+  async allUnreconciledSaves() {
+    if (typeof this.pool?.query !== 'function') return [];
+    const { rows } = await this.pool.query(
+      `SELECT ${PENDING_SAVE_SELECT_COLS} FROM model_auth_pending_saves WHERE reconciled = false`,
+    );
+    return rows || [];
+  }
+
+  async upsertPendingSave(rec) {
+    if (typeof this.pool?.query !== 'function') return;
+    await this.pool.query(
+      `INSERT INTO model_auth_pending_saves (slug, family, target, requested_model, from_model, path, key, egress_path, egress_hosts, pr_number, pr_url, pr_branch, pr_sha, state, outstanding, reason, merged, merge_sha, reconciled, actor, seats, unchanged, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, now())
+       ON CONFLICT (slug, family) DO UPDATE SET
+         target = EXCLUDED.target,
+         requested_model = EXCLUDED.requested_model,
+         from_model = EXCLUDED.from_model,
+         path = EXCLUDED.path,
+         key = EXCLUDED.key,
+         egress_path = EXCLUDED.egress_path,
+         egress_hosts = EXCLUDED.egress_hosts,
+         pr_number = EXCLUDED.pr_number,
+         pr_url = EXCLUDED.pr_url,
+         pr_branch = EXCLUDED.pr_branch,
+         pr_sha = EXCLUDED.pr_sha,
+         state = EXCLUDED.state,
+         outstanding = EXCLUDED.outstanding,
+         reason = EXCLUDED.reason,
+         merged = EXCLUDED.merged,
+         merge_sha = EXCLUDED.merge_sha,
+         reconciled = EXCLUDED.reconciled,
+         actor = EXCLUDED.actor,
+         seats = EXCLUDED.seats,
+         unchanged = EXCLUDED.unchanged,
+         updated_at = now()`,
+      [
+        rec.slug,
+        rec.family,
+        rec.target,
+        rec.requestedModel,
+        rec.fromModel ?? null,
+        rec.path,
+        rec.key,
+        rec.egressPath ?? null,
+        JSON.stringify(rec.egressHosts || []),
+        rec.prNumber,
+        rec.prUrl,
+        rec.prBranch,
+        rec.prSha,
+        rec.state,
+        JSON.stringify(rec.outstanding || []),
+        rec.reason ?? null,
+        Boolean(rec.merged),
+        rec.mergeSha ?? null,
+        Boolean(rec.reconciled),
+        rec.actor || '',
+        JSON.stringify(rec.seats || []),
+        JSON.stringify(rec.unchanged || []),
+      ],
+    );
+  }
+
+  async updatePendingSaveState(
+    slug,
+    family,
+    { state, outstanding = [], reason = null, merged = false, mergeSha = null, reconciled = false },
+  ) {
+    if (typeof this.pool?.query !== 'function') return;
+    await this.pool.query(
+      `UPDATE model_auth_pending_saves SET state = $3, outstanding = $4, reason = $5, merged = $6, merge_sha = $7, reconciled = $8, updated_at = now() WHERE slug = $1 AND family = $2`,
+      [
+        slug,
+        family,
+        state,
+        JSON.stringify(outstanding || []),
+        reason ?? null,
+        Boolean(merged),
+        mergeSha ?? null,
+        Boolean(reconciled),
+      ],
+    );
+  }
+
+  async markPendingSaveReconciled(slug, family) {
+    if (typeof this.pool?.query !== 'function') return;
+    await this.pool.query(
+      `UPDATE model_auth_pending_saves SET reconciled = true, updated_at = now() WHERE slug = $1 AND family = $2`,
+      [slug, family],
+    );
+  }
+
+  async buildPendingSavesMap(slug, agents, rows, nowMs = this.now()) {
+    const out = {};
+    if (!Array.isArray(rows) || !rows.length) return out;
+    for (const r of rows) {
+      if (!r || r.reconciled || r.state === 'closed') continue;
+      const liveCurrent = reportedDefaultModelForAgents(agents, r.family, nowMs);
+      if (liveCurrent && liveCurrent === r.requestedModel) {
+        await this.markPendingSaveReconciled(slug, r.family).catch(() => {});
+        continue;
+      }
+      out[r.family] = {
+        family: r.family,
+        state: r.state,
+        applied: false,
+        reconciled: false,
+        merged: r.merged === true,
+        mergeSha: r.mergeSha ?? null,
+        currentModel: liveCurrent ?? r.fromModel ?? null,
+        requestedModel: r.requestedModel,
+        outstanding: Array.isArray(r.outstanding) ? r.outstanding : [],
+        reason: r.reason ?? null,
+        pr: {
+          number: r.prNumber,
+          url: r.prUrl,
+          branch: r.prBranch,
+          sha: r.prSha,
+        },
+        updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : null,
+      };
+    }
+    return out;
+  }
+
+  async reconcilePendingSaves() {
+    if (!this.github || !this.fleetCfg?.repo || typeof this.pool?.query !== 'function') {
+      return { checked: 0, merged: 0, pending: 0, reconciled: 0 };
+    }
+    const rows = await this.allUnreconciledSaves();
+    const counts = { checked: 0, merged: 0, pending: 0, reconciled: 0 };
+    for (const row of rows) {
+      const key = `${row.slug}/${row.family}`;
+      if (this._reconciling.has(key)) continue;
+      this._reconciling.add(key);
+      try {
+        counts.checked += 1;
+        const result = await this._withSaveLock(row.slug, row.family, () =>
+          this.reconcilePendingSave(row),
+        );
+        if (result?.action === 'merged') counts.merged += 1;
+        else if (result?.action === 'reconciled') counts.reconciled += 1;
+        else if (result?.action === 'pending' || result?.action === 'queued') counts.pending += 1;
+      } finally {
+        this._reconciling.delete(key);
+      }
+    }
+    return counts;
+  }
+
+  async reconcilePendingSave(saved) {
+    const repo = this.fleetCfg.repo;
+    const statusRow = await this.row(saved.slug);
+    const currentModel = reportedDefaultModelForAgents(statusRow?.agents, saved.family, this.now());
+    if (currentModel && currentModel === saved.requestedModel) {
+      await this.markPendingSaveReconciled(saved.slug, saved.family);
+      return { action: 'reconciled' };
+    }
+    if (saved.merged === true) {
+      return { action: 'awaiting-reconcile' };
+    }
+    if (!ACTIVE_PENDING_SAVE_STATES.has(saved.state)) {
+      return { action: 'skipped' };
+    }
+    const fresh = await this.github.pullRequest(repo, saved.prNumber);
+    if (!fresh) {
+      return { action: 'pending' };
+    }
+    if (fresh.merged) {
+      const mergeSha = fresh.mergeCommitSha || saved.prSha;
+      const reason = 'pull request merged; waiting for the gateway to reconcile';
+      await this.updatePendingSaveState(saved.slug, saved.family, {
+        state: 'merged',
+        outstanding: [],
+        reason,
+        merged: true,
+        mergeSha,
+        reconciled: false,
+      });
+      await this.audit.append({
+        slug: saved.slug,
+        event: 'model-auth.default-model.merged',
+        actor: saved.actor || 'system:model-auth-reconciler',
+        subject: saved.family,
+        data: {
+          model: saved.requestedModel,
+          from: currentModel ?? saved.fromModel ?? null,
+          path: saved.path,
+          pr: {
+            number: saved.prNumber,
+            url: saved.prUrl,
+            branch: saved.prBranch,
+            merged: true,
+            mergeSha,
+          },
+        },
+      });
+      return { action: 'merged' };
+    }
+    if (fresh.state !== 'open') {
+      await this.updatePendingSaveState(saved.slug, saved.family, {
+        state: 'closed',
+        outstanding: [],
+        reason: 'pull request was closed without merging',
+        merged: false,
+        mergeSha: null,
+        reconciled: true,
+      });
+      return { action: 'closed' };
+    }
+    if (fresh.draft) {
+      await this.updatePendingSaveState(saved.slug, saved.family, {
+        state: 'draft',
+        outstanding: [],
+        reason: 'pull request is a draft',
+        merged: false,
+        mergeSha: null,
+        reconciled: false,
+      });
+      return { action: 'blocked' };
+    }
+    if (!sameSha(fresh.headSha, saved.prSha)) {
+      await this.updatePendingSaveState(saved.slug, saved.family, {
+        state: 'head-moved',
+        outstanding: [],
+        reason:
+          'the pull request head moved after the change was pushed; read it before saving again',
+        merged: false,
+        mergeSha: null,
+        reconciled: false,
+      });
+      return { action: 'blocked' };
+    }
+    const requiredSet = new Set();
+    if (typeof this.github.requiredStatusContexts === 'function' && fresh.baseRef) {
+      try {
+        for (const name of (await this.github.requiredStatusContexts(repo, fresh.baseRef)) || []) {
+          if (typeof name === 'string' && name) requiredSet.add(name);
+        }
+      } catch {
+        // Best-effort: continue with observed checks if protection/rulesets cannot be read.
+      }
+    }
+    if (this.expectIndependentReview) requiredSet.add(INDEPENDENT_REVIEW_CONTEXT);
+    const requiredContexts = [...requiredSet];
+
+    const checks = await this.github.commitChecks(repo, fresh.headSha);
+    const decision = decideDefaultModelSaveResponse({
+      landed: null,
+      checks: normalizeChecksForSaveDecision(checks, requiredContexts),
+      pr: {
+        number: saved.prNumber,
+        url: saved.prUrl,
+        branch: saved.prBranch,
+        reused: true,
+      },
+      currentModel: currentModel ?? saved.fromModel ?? null,
+      requestedModel: saved.requestedModel,
+      elapsedMs: this.saveResponseBudgetMs,
+    });
+    if (decision.state === 'failed-checks') {
+      await this.updatePendingSaveState(saved.slug, saved.family, {
+        state: 'failed-checks',
+        outstanding: decision.outstanding,
+        reason:
+          pendingReasonFor(decision, checks, requiredContexts) ||
+          'checks failed on the head commit',
+        merged: false,
+        mergeSha: null,
+        reconciled: false,
+      });
+      return { action: 'failed' };
+    }
+    if (
+      decision.state === 'pending-review' ||
+      decision.state === 'pending-checks' ||
+      decision.state === 'checks-not-started' ||
+      decision.state === 'checks-unavailable'
+    ) {
+      await this.updatePendingSaveState(saved.slug, saved.family, {
+        state: decision.state,
+        outstanding: decision.outstanding,
+        reason: pendingReasonFor(decision, checks, requiredContexts),
+        merged: false,
+        mergeSha: null,
+        reconciled: false,
+      });
+      return { action: 'pending' };
+    }
+
+    try {
+      const egressHosts = Array.isArray(saved.egressHosts) ? saved.egressHosts : [];
+      const egressPath = saved.egressPath || null;
+      const page = await this.github.pullRequestFilesPage(repo, saved.prNumber, {
+        perPage: 5,
+        page: 1,
+      });
+      assertDefaultModelDiff(page?.files, {
+        path: saved.path,
+        family: saved.family,
+        model: saved.requestedModel,
+        egressPath: egressPath && egressHosts.length ? egressPath : null,
+        hosts: egressHosts,
+      });
+      const policy = await loadMergeClasses({ github: this.github, fleet: this.fleetCfg });
+      const mergePaths = [saved.path, ...(egressPath && egressHosts.length ? [egressPath] : [])];
+      const mergeClass = classOf(repo, mergePaths, policy);
+      const gate = assertCanMerge({
+        mergeClass,
+        reviews: [],
+        checks,
+        author: fresh.author,
+        reviewerLogins: [],
+        humanLogins: [],
+        callerKind: 'hub-agent',
+        hubAgentMergeClasses: policy.hubAgent?.mergeWhenGreen || [],
+      });
+      let queueOn = false;
+      if (typeof this.github.pullRequestQueue === 'function') {
+        try {
+          queueOn = (await this.github.pullRequestQueue(repo, saved.prNumber)).enabled === true;
+        } catch {
+          queueOn = false;
+        }
+      }
+      if (isBehindBase(fresh) && !queueOn) {
+        await this.updatePendingSaveState(saved.slug, saved.family, {
+          state: 'behind-base',
+          outstanding: [],
+          reason: 'the fleet base branch moved; the pull request is behind and was not merged',
+          merged: false,
+          mergeSha: null,
+          reconciled: false,
+        });
+        return { action: 'blocked' };
+      }
+      const result = await landPullRequest(this.github, repo, saved.prNumber, {
+        method: 'squash',
+        sha: fresh.headSha,
+        title: `${fresh.title} (#${saved.prNumber})`,
+        base: fresh.baseRef,
+      });
+      if (result.queued && !result.merged) {
+        await this.updatePendingSaveState(saved.slug, saved.family, {
+          state: 'queued',
+          outstanding: [],
+          reason: result.message || 'enqueued in the merge queue',
+          merged: false,
+          mergeSha: null,
+          reconciled: false,
+        });
+        return { action: 'queued' };
+      }
+      if (result.merged) {
+        const mergeSha = result.sha || fresh.headSha;
+        const reason = 'pull request merged; waiting for the gateway to reconcile';
+        await this.updatePendingSaveState(saved.slug, saved.family, {
+          state: 'merged',
+          outstanding: [],
+          reason,
+          merged: true,
+          mergeSha,
+          reconciled: false,
+        });
+        await this.audit.append({
+          slug: saved.slug,
+          event: 'model-auth.default-model.merged',
+          actor: saved.actor || 'system:model-auth-reconciler',
+          subject: saved.family,
+          data: {
+            model: saved.requestedModel,
+            from: currentModel ?? saved.fromModel ?? null,
+            path: saved.path,
+            pr: {
+              number: saved.prNumber,
+              url: saved.prUrl,
+              branch: saved.prBranch,
+              merged: true,
+              mergeSha,
+            },
+            mergeClass: gate.mergeClass,
+            approval: gate.approval,
+          },
+        });
+        return { action: 'merged' };
+      }
+      await this.updatePendingSaveState(saved.slug, saved.family, {
+        state: 'not-merged',
+        outstanding: [],
+        reason: `GitHub refused the merge: ${result.message || 'unknown reason'}`,
+        merged: false,
+        mergeSha: null,
+        reconciled: false,
+      });
+      return { action: 'refused' };
+    } catch (err) {
+      if (err instanceof HttpError && (err.status === 403 || err.status === 409)) {
+        await this.updatePendingSaveState(saved.slug, saved.family, {
+          state: 'not-merged',
+          outstanding: [],
+          reason: err.message,
+          merged: false,
+          mergeSha: null,
+          reconciled: false,
+        });
+        return { action: 'refused' };
+      }
+      throw err;
+    }
   }
 
   async getAssistantPrefs() {
@@ -3300,6 +3990,13 @@ export class ModelAuthStatus {
         subject: `${c.agentId}/${c.provider}`,
         data: c,
       });
+    const pendingRows = await this.pendingSavesForSlug(slug);
+    for (const pending of pendingRows) {
+      const reported = reportedDefaultModelForAgents(input.agents, pending.family, nowMs);
+      if (reported && reported === pending.requestedModel) {
+        await this.markPendingSaveReconciled(slug, pending.family).catch(() => {});
+      }
+    }
     return {
       slug,
       reportedAt: input.reportedAt,
@@ -3334,7 +4031,7 @@ export class ModelAuthStatus {
     return this.spokeCoding.supports(slug);
   }
 
-  view(slug, row, last, prefs = null, transportReady = undefined) {
+  view(slug, row, last, prefs = null, transportReady = undefined, pendingSaves = null) {
     const nowMs = this.now();
     const reportedAt = row?.reportedAt ? new Date(row.reportedAt).toISOString() : null;
     const terminal = this.directives?.terminal;
@@ -3365,6 +4062,9 @@ export class ModelAuthStatus {
       base.unavailableRoleModels = Object.keys(base.roleModels).filter(
         (role) => !offered.has(base.roleModels[role]),
       );
+      if (pendingSaves && Object.keys(pendingSaves).length > 0) {
+        base.pendingSaves = pendingSaves;
+      }
     }
     if (isHubAssistantSlug(slug) && prefs) {
       base.transport = 'pull';
@@ -3380,18 +4080,29 @@ export class ModelAuthStatus {
 
   /** `GET /api/tenants/:slug/model-auth` (hub readers, or the tenant token of that slug). */
   async read(slug) {
-    const [row, last, prefs] = await Promise.all([
+    const [row, last, prefs, pendingRows] = await Promise.all([
       this.row(slug),
       this.lastDirective(slug),
       isHubAssistantSlug(slug) ? this.getAssistantPrefs() : this.getGatewayPrefs(slug),
+      isHubAssistantSlug(slug) ? Promise.resolve([]) : this.pendingSavesForSlug(slug),
     ]);
-    return this.view(slug, row, last, prefs, await this.codingTransportReadyNow(slug));
+    const pendingSaves = isHubAssistantSlug(slug)
+      ? null
+      : await this.buildPendingSavesMap(slug, row?.agents, pendingRows, this.now());
+    return this.view(
+      slug,
+      row,
+      last,
+      prefs,
+      await this.codingTransportReadyNow(slug),
+      pendingSaves,
+    );
   }
 
   /** `GET /api/fleet/model-auth`: every tenant in the read model, same shape, hub readers only. */
   async fleet() {
     const list = this.tenants ? await this.tenants.list() : [];
-    const [{ rows }, prefsRes] = await Promise.all([
+    const [{ rows }, prefsRes, allPending] = await Promise.all([
       this.pool.query(
         `SELECT slug, reported_at AS "reportedAt", agents, failover_order AS "failoverOrder", capabilities, seats, received_at AS "receivedAt" FROM model_auth_status`,
       ),
@@ -3399,13 +4110,20 @@ export class ModelAuthStatus {
         `SELECT slug, failover_order AS "failoverOrder", default_models AS "defaultModels",
                 role_models AS "roleModels" FROM assistant_model_prefs`,
       ),
+      this.allUnreconciledSaves(),
     ]);
     const bySlug = new Map(rows.map((r) => [r.slug, r]));
     const prefsBySlug = new Map((prefsRes?.rows || []).map((r) => [r.slug, r]));
+    const pendingBySlug = new Map();
+    for (const p of allPending || []) {
+      if (!pendingBySlug.has(p.slug)) pendingBySlug.set(p.slug, []);
+      pendingBySlug.get(p.slug).push(p);
+    }
     const slugs = [...new Set([...list.map((t) => t.slug), ...rows.map((r) => r.slug)])].sort();
     const assistantPrefs = slugs.includes(HUB_ASSISTANT_SLUG)
       ? await this.getAssistantPrefs()
       : null;
+    const nowMs = this.now();
     const tenants = [];
     for (const slug of slugs) {
       let prefs = null;
@@ -3427,13 +4145,18 @@ export class ModelAuthStatus {
           roleModels: normalizeRoleModels(prefRow?.roleModels),
         };
       }
+      const statusRow = bySlug.get(slug);
+      const pendingSaves = isHubAssistantSlug(slug)
+        ? null
+        : await this.buildPendingSavesMap(slug, statusRow?.agents, pendingBySlug.get(slug), nowMs);
       tenants.push(
         this.view(
           slug,
-          bySlug.get(slug),
+          statusRow,
           await this.lastDirective(slug),
           prefs,
           await this.codingTransportReadyNow(slug),
+          pendingSaves,
         ),
       );
     }

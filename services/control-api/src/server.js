@@ -2445,6 +2445,22 @@ async function main() {
       .catch((err) => log.warn('runner notifications reconcile failed', { error: err.message }));
   }, runnerNotificationsIntervalMs);
   runnerNotificationsReconciler.unref();
+  let modelAuthSaveReconciler = null;
+  if (github && cfg.fleet.repo) {
+    modelAuth
+      .reconcilePendingSaves()
+      .catch((err) =>
+        log.warn('model-auth pending save startup reconcile failed', { error: err.message }),
+      );
+    modelAuthSaveReconciler = setInterval(() => {
+      modelAuth
+        .reconcilePendingSaves()
+        .catch((err) =>
+          log.warn('model-auth pending save reconcile failed', { error: err.message }),
+        );
+    }, modelAuth.backgroundPollSeconds * 1000);
+    modelAuthSaveReconciler.unref();
+  }
   const requestPoller = setInterval(() => {
     reviews
       .sweepOpenPulls()
@@ -2661,6 +2677,7 @@ async function main() {
     log.info('shutting down', { signal });
     clearInterval(delegatedFollowupReconciler);
     clearInterval(runnerNotificationsReconciler);
+    if (modelAuthSaveReconciler) clearInterval(modelAuthSaveReconciler);
     ticketFollowup.stop();
     issueWatcher.stop();
     mentionListener.stop();

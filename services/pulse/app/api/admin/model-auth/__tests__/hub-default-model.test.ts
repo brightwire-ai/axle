@@ -303,6 +303,84 @@ describe('POST /api/admin/model-auth/hub-default-model (the Save)', () => {
     });
   });
 
+  it('forwards pending-review state, outstanding checks, current/requested model, and applied=false on POST 202 and GET refresh', async () => {
+    upstream = (method, path) => {
+      if (method === 'POST' && path === SAVE) {
+        return j(
+          {
+            ...MERGED,
+            merged: false,
+            mergeSha: null,
+            state: 'pending-review',
+            applied: false,
+            reconciled: false,
+            outstanding: ['axle/independent-review'],
+            currentModel: 'openai/gpt-5.6-sol',
+            requestedModel: 'openai/gpt-5.5',
+            continueOutsideRequest: true,
+            reason: 'checks are still pending on the head commit (axle/independent-review)',
+          },
+          202,
+        );
+      }
+      if (method === 'GET' && path === STATUS) {
+        return j({
+          ...REPORT,
+          pendingSaves: {
+            openai: {
+              family: 'openai',
+              state: 'pending-review',
+              applied: false,
+              reconciled: false,
+              merged: false,
+              currentModel: 'openai/gpt-5.6-sol',
+              requestedModel: 'openai/gpt-5.5',
+              outstanding: ['axle/independent-review'],
+              reason: 'checks are still pending on the head commit (axle/independent-review)',
+              pr: { number: 41, url: MERGED.pr.url },
+            },
+          },
+        });
+      }
+      return j({ error: 'not found' }, 404);
+    };
+
+    const postRes = await POST(
+      post({ slug: 'example', family: 'openai', model: 'openai/gpt-5.5' }),
+    );
+    expect(postRes.status).toBe(202);
+    expect(await postRes.json()).toMatchObject({
+      merged: false,
+      state: 'pending-review',
+      applied: false,
+      reconciled: false,
+      outstanding: ['axle/independent-review'],
+      currentModel: 'openai/gpt-5.6-sol',
+      requestedModel: 'openai/gpt-5.5',
+      continueOutsideRequest: true,
+      pr: { number: 41, url: MERGED.pr.url },
+    });
+
+    const getRes = await GET(get());
+    expect(getRes.status).toBe(200);
+    expect(await getRes.json()).toMatchObject({
+      slug: 'example',
+      family: 'openai',
+      picker: {
+        current: 'openai/gpt-5.6-sol',
+        pendingSave: {
+          state: 'pending-review',
+          applied: false,
+          reconciled: false,
+          currentModel: 'openai/gpt-5.6-sol',
+          requestedModel: 'openai/gpt-5.5',
+          outstanding: ['axle/independent-review'],
+          pr: { number: 41, url: MERGED.pr.url },
+        },
+      },
+    });
+  });
+
   it('never falls back to the service token; a failed refresh is 503', async () => {
     state.humanToken = null;
     state.humanState = 'retry';

@@ -575,6 +575,7 @@ export class FakePool {
     this.directives = [];
     this.modelAuthStatus = new Map();
     this.assistantModelPrefs = new Map();
+    this.modelAuthPendingSaves = new Map();
   }
   async query(sql, args = []) {
     const s = sql.replace(/\s+/g, ' ').trim();
@@ -808,6 +809,87 @@ export class FakePool {
         updatedAt: new Date(),
       });
       return { rows: [], rowCount: 1 };
+    }
+    if (s.includes('FROM model_auth_pending_saves WHERE slug = $1 AND family = $2')) {
+      const r = this.modelAuthPendingSaves.get(`${args[0]}/${args[1]}`);
+      return { rows: r ? [structuredClone(r)] : [] };
+    }
+    if (s.includes('FROM model_auth_pending_saves WHERE slug = $1 AND reconciled = false')) {
+      const rows = [...this.modelAuthPendingSaves.values()]
+        .filter((r) => r.slug === args[0] && !r.reconciled)
+        .map((r) => structuredClone(r));
+      return { rows };
+    }
+    if (s.includes('FROM model_auth_pending_saves WHERE reconciled = false AND merged = false')) {
+      const rows = [...this.modelAuthPendingSaves.values()]
+        .filter((r) => !r.reconciled && !r.merged)
+        .map((r) => structuredClone(r));
+      return { rows };
+    }
+    if (s.includes('FROM model_auth_pending_saves WHERE reconciled = false')) {
+      const rows = [...this.modelAuthPendingSaves.values()]
+        .filter((r) => !r.reconciled)
+        .map((r) => structuredClone(r));
+      return { rows };
+    }
+    if (s.startsWith('INSERT INTO model_auth_pending_saves')) {
+      const key = `${args[0]}/${args[1]}`;
+      const existing = this.modelAuthPendingSaves.get(key);
+      const now = new Date();
+      this.modelAuthPendingSaves.set(key, {
+        slug: args[0],
+        family: args[1],
+        target: args[2],
+        requestedModel: args[3],
+        fromModel: args[4] ?? null,
+        path: args[5],
+        key: args[6],
+        egressPath: args[7] ?? null,
+        egressHosts: JSON.parse(args[8] || '[]'),
+        prNumber: Number(args[9]),
+        prUrl: args[10],
+        prBranch: args[11],
+        prSha: args[12],
+        state: args[13],
+        outstanding: JSON.parse(args[14] || '[]'),
+        reason: args[15] ?? null,
+        merged: Boolean(args[16]),
+        mergeSha: args[17] ?? null,
+        reconciled: Boolean(args[18]),
+        actor: args[19] || '',
+        seats: JSON.parse(args[20] || '[]'),
+        unchanged: JSON.parse(args[21] || '[]'),
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      });
+      return { rows: [], rowCount: 1 };
+    }
+    if (
+      s.startsWith(
+        'UPDATE model_auth_pending_saves SET reconciled = true, updated_at = now() WHERE slug = $1 AND family = $2',
+      )
+    ) {
+      const r = this.modelAuthPendingSaves.get(`${args[0]}/${args[1]}`);
+      if (r) {
+        r.reconciled = true;
+        r.updatedAt = new Date();
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    }
+    if (s.startsWith('UPDATE model_auth_pending_saves SET state = $3')) {
+      const r = this.modelAuthPendingSaves.get(`${args[0]}/${args[1]}`);
+      if (r) {
+        r.state = args[2];
+        r.outstanding = JSON.parse(args[3] || '[]');
+        r.reason = args[4] ?? null;
+        r.merged = Boolean(args[5]);
+        r.mergeSha = args[6] ?? null;
+        r.reconciled = Boolean(args[7]);
+        r.updatedAt = new Date();
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
     }
     throw new Error(`FakePool: unsupported query: ${s.slice(0, 80)}`);
   }

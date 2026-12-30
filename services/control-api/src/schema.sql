@@ -1621,6 +1621,35 @@ CREATE TABLE IF NOT EXISTS github_spoke_routing_revocations (
   revoked_at    timestamptz NOT NULL DEFAULT now()
 );
 
-
+CREATE TABLE IF NOT EXISTS model_auth_pending_saves (
+  slug             text NOT NULL,
+  family           text NOT NULL,
+  target           text NOT NULL DEFAULT 'spoke',
+  requested_model  text NOT NULL,
+  from_model       text,
+  path             text NOT NULL,
+  key              text NOT NULL,
+  egress_path      text,
+  egress_hosts     jsonb NOT NULL DEFAULT '[]'::jsonb,
+  pr_number        integer NOT NULL,
+  pr_url           text NOT NULL,
+  pr_branch        text NOT NULL,
+  pr_sha           text NOT NULL,
+  state            text NOT NULL DEFAULT 'pending-checks',
+  outstanding      jsonb NOT NULL DEFAULT '[]'::jsonb,
+  reason           text,
+  merged           boolean NOT NULL DEFAULT false,
+  merge_sha        text,
+  reconciled       boolean NOT NULL DEFAULT false,
+  actor            text NOT NULL DEFAULT '',
+  seats            jsonb NOT NULL DEFAULT '[]'::jsonb,
+  unchanged        jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  updated_at       timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (slug, family)
+);
+CREATE INDEX IF NOT EXISTS model_auth_pending_saves_active_idx
+  ON model_auth_pending_saves (updated_at)
+  WHERE reconciled = false AND merged = false;
 
 
