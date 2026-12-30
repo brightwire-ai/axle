@@ -1841,18 +1841,23 @@ export function resolveCardLabelNames(item, doc = null, extraLabels = []) {
     if (label?.id == null) continue;
     byId.set(String(label.id), label);
   }
-  const consider = (raw) => {
+  const consider = (raw, { idOnly = false } = {}) => {
     if (typeof raw === 'string' || typeof raw === 'number') {
       const hit = byId.get(String(raw));
       if (hit) {
         add(hit.name || hit.title);
         return;
       }
-      const named = [...byId.values()].find(
-        (label) => String(label?.name || label?.title || '') === String(raw),
-      );
-      if (named) add(named.name || named.title);
-      else unresolved = true;
+      if (!idOnly) {
+        const named = [...byId.values()].find(
+          (label) => String(label?.name || label?.title || '') === String(raw),
+        );
+        if (named) {
+          add(named.name || named.title);
+          return;
+        }
+      }
+      unresolved = true;
       return;
     }
     if (!raw || typeof raw !== 'object') return;
@@ -1870,12 +1875,13 @@ export function resolveCardLabelNames(item, doc = null, extraLabels = []) {
     else unresolved = true;
   };
   for (const raw of Array.isArray(item?.labels) ? item.labels : []) consider(raw);
-  for (const raw of Array.isArray(item?.labelIds) ? item.labelIds : []) consider(raw);
+  for (const raw of Array.isArray(item?.labelIds) ? item.labelIds : [])
+    consider(raw, { idOnly: true });
   const links = Array.isArray(doc?.included?.cardLabels) ? doc.included.cardLabels : [];
   const cardId = item?.id == null ? '' : String(item.id);
   for (const link of links) {
     if (cardId && link?.cardId != null && String(link.cardId) !== cardId) continue;
-    consider(link);
+    consider(link, { idOnly: true });
   }
   return { names, unresolved };
 }

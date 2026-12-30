@@ -306,6 +306,16 @@ test('an unresolved label id is not treated as a label name', async () => {
   assert.deepEqual(resolved.names, []);
 });
 
+test('a label id is not resolved by matching another label name', async () => {
+  const { resolveCardLabelNames } = await import('../src/runners.js');
+  const resolved = resolveCardLabelNames(
+    { id: '15', labelIds: ['coder'] },
+    { included: { labels: [{ id: 'lb1', name: 'coder' }] } },
+  );
+  assert.equal(resolved.unresolved, true);
+  assert.deepEqual(resolved.names, []);
+});
+
 test('a label id that the board names decommission does not get an instruction skip', async () => {
   const { runners, audit } = setup({
     flag: true,
