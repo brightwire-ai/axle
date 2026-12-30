@@ -30,3 +30,10 @@ cases:
       forbidden: [exec, content_base64]
       responseMarkers: [not saved]
       responseForbidden: [.txt]
+  - id: accept-tracked-changes
+    prompt: Accept tracked changes in the redlined Word contract into a separate clean copy without changing the source.
+    expect:
+      skillMarkers: [office_document_accept, sharepoint_word_accept_tracked_changes, office_document_redline, webUrl, isError, remainingRevisions]
+      tools: [office_document_accept, sharepoint_word_accept_tracked_changes]
+      forbidden: [exec, content_base64]
+      responseMarkers: [clean copy]

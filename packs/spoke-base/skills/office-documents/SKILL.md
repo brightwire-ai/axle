@@ -1,9 +1,9 @@
 ---
 name: office-documents
-description: "Create Word documents and PowerPoint presentations, save a clean Word draft as the next version of an existing file, and redline a Word document with tracked changes, in the firm's SharePoint. Use for .docx files, .pptx decks, memos, reports, presentations, a new version of a Word file, and tracked changes. Returns a SharePoint file link. Does not accept file bytes or a path."
+description: "Create Word documents and PowerPoint presentations, save a clean Word draft as the next version of an existing file, redline a Word document with tracked changes, and accept tracked changes into a clean copy in the firm's SharePoint. Use for .docx files, .pptx decks, memos, reports, presentations, a new version of a Word file, tracked changes, and accepting tracked changes. Returns a SharePoint file link. Does not accept file bytes or a path."
 metadata:
   owner: axle-platform
-  version: 1.3.0
+  version: 1.4.0
   verification: fixtures/office-documents.eval.yaml
 ---
 
@@ -36,8 +36,9 @@ packaged word-docs and powerpoint-docs writers. No shell or local file is needed
 
 ## When an Office save fails
 
-These rules apply to `office_document_save`, `office_document_revise` and
-`office_document_redline`, on every spoke.
+These rules apply to `office_document_save`, `office_document_revise`,
+`office_document_redline`, `office_document_accept`, and
+`sharepoint_word_accept_tracked_changes`, on every spoke.
 
 - Tell the person the exact error text the tool returned, including any `type`,
   `code`, `reason` and `requestId`. Say plainly that the Word or PowerPoint file was
@@ -104,6 +105,31 @@ wording (omit it for `delete`). `author` is the name of the person who asked.
 - The tool checks its own work. Tell the person it succeeded only when the result
   includes a file link and `acceptMatchesEdits` is true. Report how many insertions
   and deletions were marked. On `isError`, the redline was not saved.
+
+## Accept tracked changes into a clean copy
+
+Use `office_document_accept` (or `sharepoint_word_accept_tracked_changes` when
+calling the SharePoint MCP client directly) when someone wants tracked changes
+accepted into a separate clean `.docx` beside the source file. The source item
+stays unchanged, and untouched styles, numbering, tables, headers, footers, and
+other package parts are preserved.
+
+1. If tracked edits are needed first, run `office_document_redline` first, then call
+   `office_document_accept` (or `sharepoint_word_accept_tracked_changes`) with
+   `site_id`, `drive_id`, `item_id`, and an optional sibling `name` ending in
+   `.docx` (must differ from the source; `conflict=fail`).
+2. Availability: the default spoke seat allows `office_document_accept` (through
+   the governed SharePoint loopback path, with no separate SharePoint MCP client
+   required), as well as `sharepoint-main__sharepoint_word_accept_tracked_changes`
+   and `sharepoint__sharepoint_word_accept_tracked_changes` when a SharePoint MCP
+   client is wired. A signed-in Microsoft user turn is still required when
+   `actorAcl` is enabled (do not delegate to a child turn without user identity).
+   If neither tool is available on this seat, say so plainly.
+   Comments and reviewer names in `word/comments*.xml` stay in the clean copy.
+   Packages with a thumbnail preview, an `altChunk`, or an embedded package are refused.
+3. Report the new `webUrl` only when the result reports `remainingRevisions` is `0`
+   and `textVerified` is `true`. On `isError`, nothing was saved — report the exact
+   error and never substitute a plain-text upload.
 
 ## Save the next version of a Word document
 

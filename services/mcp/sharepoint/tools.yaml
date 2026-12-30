@@ -80,6 +80,8 @@ spec:
       tier: read
     - name: sharepoint_get_doc
       tier: read
+    - name: sharepoint_word_accept_tracked_changes
+      tier: write
     - name: sharepoint_list_archive
       tier: read
     - name: sharepoint_read_archive_file

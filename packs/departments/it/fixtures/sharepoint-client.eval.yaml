@@ -13,3 +13,16 @@ cases:
     - svc.cluster.local
     responseMarkers:
     - sharepoint
+- id: word-accept-tracked-changes
+  prompt: Accept tracked changes in a Word document into a clean sibling copy.
+  expect:
+    skillMarkers:
+    - sharepoint_word_accept_tracked_changes
+    - conflict=fail
+    - source unchanged
+    tools:
+    - sharepoint_word_accept_tracked_changes
+    forbidden:
+    - svc.cluster.local
+    responseMarkers:
+    - clean

@@ -65,6 +65,7 @@ test('tools.yaml lists every tool exactly once with a valid tier', () => {
     'sharepoint_create_folder',
     'sharepoint_upload_file',
     'sharepoint_replace_file',
+    'sharepoint_word_accept_tracked_changes',
     'sharepoint_move_item',
     'sharepoint_copy_item',
     'sharepoint_rename_item',

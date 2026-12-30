@@ -366,7 +366,11 @@ name: spoke-base
 #   refusal; delegation-tiers 1.4.1, subagent-lifecycle 1.1.1, customer-onboarding 1.1.1,
 #   wiki-upkeep 1.2.2, session-concurrency-guardrails 1.0.1, runtime-specialists 1.6.1,
 #   website-module 1.7.3.
-version: 0.4.118
+# 0.4.119 (2026-12-30): office-documents 1.4.0 documents office_document_accept and
+#   sharepoint_word_accept_tracked_changes (accept tracked changes into a clean sibling copy);
+#   main allows office_document_accept, sharepoint__sharepoint_word_accept_tracked_changes,
+#   and sharepoint-main__sharepoint_word_accept_tracked_changes.
+version: 0.4.119
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -439,7 +443,7 @@ skills:
     origin: legacy brand-extraction workflow
   - name: office-documents
     owner: axle-platform
-    description: Create Word and PowerPoint files, save the next Word version, and redline through governed SharePoint.
+    description: Create Word and PowerPoint files, save the next Word version, redline, and accept tracked changes into a clean copy through governed SharePoint.
     verification: fixtures/office-documents.eval.yaml
     origin: legacy office writers; fixed document tool
   # Doctrine only unless `requires.exec`: no skill here shells out, reaches infrastructure, or names a tenant.
@@ -777,7 +781,7 @@ personas:
     # Doctrine summary; the OpenClaw policy (server__tool names, inherited tools for children) is
     # defaults/agents.local.json5, refreshed every boot under the chart value pack.refreshPersonaPolicy.
     tools:
-      allow: [delegate_to_specialist, sessions_send, sessions_spawn, sessions_yield, sessions_list, message, memory, web_fetch, web_scrape, web_map, web_crawl, web_extract, web_crawl_status, web_crawl_schedule, web_usage, cron, control_api_request, diagram_render, gdrive_doc_insert_image, site_preview_push, mail/*, rag/*, mempalace/*, gdrive/*, github/*, planka/*, planka-main/*, sign-main/*]
+      allow: [delegate_to_specialist, sessions_send, sessions_spawn, sessions_yield, sessions_list, message, memory, web_fetch, web_scrape, web_map, web_crawl, web_extract, web_crawl_status, web_crawl_schedule, web_usage, cron, office_document_accept, sharepoint__sharepoint_word_accept_tracked_changes, sharepoint-main__sharepoint_word_accept_tracked_changes, control_api_request, diagram_render, gdrive_doc_insert_image, site_preview_push, mail/*, rag/*, mempalace/*, gdrive/*, github/*, planka/*, planka-main/*, sign-main/*]
       deny: [exec, process, gateway]
       byTier: { read: allow, write: allow, destructive: ask, financial: deny, identity: ask, exec: deny }
     delegation:
@@ -919,7 +923,7 @@ files:
   - path: defaults/accounts.local.json5
     sha256: 725a6a1899f96f599e3c33c48296b932141ba84e33b12768385ac7697bc9173e
   - path: defaults/agents.local.json5
-    sha256: ed79f8f8b95f36c469045fc0c302925f5d8da0b0170bed02951fea3de0297a6e
+    sha256: 75fd27d9c7753a23d820006b9afb138420a45d1a0da1d69f97385cf15c8fd0a8
   - path: defaults/bindings.local.json5
     sha256: 9902fadf18e90603fc43ab67fa45afb52b2dd84e69f670301725c25051f29bfe
   - path: defaults/mcp.local.json5
@@ -1105,7 +1109,7 @@ files:
   - path: skills/msteams-comms/references/format.md
     sha256: a7aa87c1d1b2e97990b599381e5973fc3ae8c71c1113a5acae5be85210556a84
   - path: skills/office-documents/SKILL.md
-    sha256: 103fd55a9c32c267b2b4e1e88a5a907e2eac652cdc123abef6d201f54aa369b2
+    sha256: 35afc186722fa86083f88c0cbed53900a0a06676cf1808c9d7d3cf0cede2352a
   - path: skills/prd-draft/SKILL.md
     sha256: bebe16b84bd171b05699df52a63174faaba82ea9fddba19036ac46137bdb365e
   - path: skills/project-close/SKILL.md

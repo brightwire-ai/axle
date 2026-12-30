@@ -17,6 +17,7 @@ extraPaths:
   - plugins/user-cron/**
   - plugins/artifact-outbox/**
   - plugins/specialist-router/**
+  - plugins/office-document-accept/**
 test:
   image: node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
   dir: .
@@ -26,7 +27,7 @@ test:
   run: |
     set -e
     mkdir -p services/gateway-image/plugins-builtin
-    for id in policy-engine user-cron artifact-outbox specialist-router; do
+    for id in policy-engine user-cron artifact-outbox specialist-router office-document-accept; do
       rm -rf "services/gateway-image/plugins-builtin/${id}"
       cp -a "plugins/${id}" "services/gateway-image/plugins-builtin/${id}"
       rm -rf "services/gateway-image/plugins-builtin/${id}/test"
