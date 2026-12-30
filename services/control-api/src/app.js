@@ -4468,6 +4468,10 @@ export function buildRouter(svc) {
     '/api/tenants/:slug/pageforge/:kind/:id/export',
     async ({ req, res, principal, params, query }) => {
       await ensurePageforge(principal, params.slug);
+      if (principal.kind === 'mcp-pageforge') {
+        const renderKind = params.kind === 'mermaid' ? 'diagram' : 'drawio';
+        requireRenderer(principal, params.slug, renderKind);
+      }
       const exported = await pageforge.exportAsset(params.slug, params.kind, params.id, {
         format: query.get('format') || 'png',
         actor: actorOf(principal),

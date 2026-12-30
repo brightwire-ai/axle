@@ -1117,6 +1117,19 @@ test('on-demand export enforces render.tenants, renderDailyCap, cached bypass, S
     );
     assert.equal(unlistedExport.status, 403);
 
+    // Populate the cache for beta via hub token, then verify mcp-pageforge STILL gets 403.
+    const hubBetaCache = await fetch(
+      `${h.base}/api/tenants/beta/pageforge/diagrams/${betaDiag.diagram.id}/export`,
+      { headers: { authorization: `Bearer ${HUB_TOKEN}` } },
+    );
+    assert.equal(hubBetaCache.status, 200);
+    const unlistedCachedExport = await fetch(
+      `${h.base}/api/tenants/beta/pageforge/diagrams/${betaDiag.diagram.id}/export`,
+      { headers: pfHeaders('beta', MCP_PAGEFORGE_TOKEN, 'pageforge') },
+    );
+    assert.equal(unlistedCachedExport.status, 403);
+    assert.match((await unlistedCachedExport.json()).error, /render\.tenants/);
+
     // Seed two uncached diagrams in alpha (on render.tenants, dailyCap=1).
     const d1Res = await fetch(`${h.base}/api/tenants/alpha/pageforge/diagrams`, {
       method: 'POST',
