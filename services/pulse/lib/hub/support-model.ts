@@ -28,6 +28,10 @@ export interface SupportPendingApproval {
   kind: string;
   slug: string;
   summary: string;
+  effect: string;
+  auditStream: string;
+  payloadHash: string;
+  updatedAt: string | null;
   requiresConfirmationStep: boolean;
   riskTier: string;
   routingReason: string;
@@ -180,6 +184,10 @@ function normalizeTicket(raw: unknown): SupportOverviewTicket | null {
         kind: String(pendingRaw.kind || obj.kind || 'support'),
         slug: String(pendingRaw.slug || obj.slug || ''),
         summary: String(pendingRaw.summary || ''),
+        effect: String(pendingRaw.effect || ''),
+        auditStream: String(pendingRaw.auditStream || pendingRaw.slug || obj.slug || ''),
+        payloadHash: String(pendingRaw.payloadHash || ''),
+        updatedAt: str(pendingRaw.updatedAt) || str(obj.updatedAt),
         requiresConfirmationStep: pendingRaw.requiresConfirmationStep === true,
         riskTier: String(pendingRaw.riskTier || 'unknown'),
         routingReason: String(pendingRaw.routingReason || ''),

@@ -62,11 +62,13 @@ export function SupportView({
   model,
   filter = 'all',
   reauth = false,
+  retry = false,
   settings = null,
 }: {
   model: SupportOverviewModel | null;
   filter?: SupportFilter;
   reauth?: boolean;
+  retry?: boolean;
   settings?: HubResult<HubAssistantSettings> | null;
 }) {
   return (
@@ -80,10 +82,16 @@ export function SupportView({
           </a>
         </HubNotice>
       ) : null}
+      {retry ? (
+        <HubNotice>
+          Your hub sign-in could not be refreshed just now. Support did not load. Try again in a
+          moment.
+        </HubNotice>
+      ) : null}
 
-      <SupportAutoModePanel initialResult={settings} reauth={reauth} />
+      <SupportAutoModePanel initialResult={settings} reauth={reauth || retry} />
 
-      {!model || reauth ? null : !model.overview.ok ? (
+      {!model || reauth || retry ? null : !model.overview.ok ? (
         <HubNotice what="Support overview" notice={model.overview.notice} />
       ) : (
         (() => {

@@ -132,6 +132,7 @@ describe('HUB_ROUTES (the one routing table)', () => {
       'human-only      GET /api/hub/admin/assistant/settings (assistant)',
       'human-only      PUT /api/hub/admin/assistant/settings (assistant)',
       'human-only      GET /api/hub/support/overview (requests:read)',
+      'human-only      POST /api/hub/support/requests/:id/approve (requests:approve)',
       'human-only      POST /api/hub/mentions (mentions:ack)',
       'human-only      GET /api/hub/merge-permissions (merge-permissions)',
       'human-only      POST /api/hub/merge-permissions/propose-pr (merge-permissions)',

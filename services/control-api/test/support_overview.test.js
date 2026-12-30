@@ -5,11 +5,14 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { buildRouter, createHandler } from '../src/app.js';
 import { AssistantSettings, MemoryAssistantSettingsStore } from '../src/assistant-settings.js';
+import { loadConfig } from '../src/config.js';
 import { ConfirmationStore } from '../src/confirmations.js';
 import { HttpError } from '../src/http.js';
 import { MemoryMentionQueue } from '../src/mention-queue.js';
 import { Requests, validateRequestInput } from '../src/requests.js';
+import { classifySupportGap } from '../src/support-gap.js';
 import { buildSupportOverview, requiresSupportConfirmation } from '../src/support-overview.js';
+import { classifyDecisionRouting } from '../src/ticket-routing.js';
 import { FakeAudit, FakeDirectives, FakeReqPool } from './fakes.js';
 
 const NOW = Date.parse('2026-12-29T12:00:00.000Z');
@@ -22,6 +25,18 @@ const HUB_ADMIN = Object.freeze({
   subject: 'admin-1',
   email: 'admin@example.test',
   scopes: ['requests:read', 'requests:approve', 'requests:triage'],
+});
+
+const HUB_ADMIN_NO_READ = Object.freeze({
+  ...HUB_ADMIN,
+  subject: 'admin-noread',
+  scopes: ['requests:approve'],
+});
+
+const HUB_ADMIN_OTHER_CLIENT = Object.freeze({
+  ...HUB_ADMIN,
+  subject: 'admin-other',
+  client: 'other-client',
 });
 
 const VIEWER = Object.freeze({
@@ -62,6 +77,8 @@ const SONYA = Object.freeze({
 function principals() {
   return {
     'tok-admin': HUB_ADMIN,
+    'tok-admin-noread': HUB_ADMIN_NO_READ,
+    'tok-admin-other': HUB_ADMIN_OTHER_CLIENT,
     'tok-viewer': VIEWER,
     'tok-service': SERVICE,
     'tok-assistant': ASSISTANT,
@@ -118,9 +135,8 @@ async function withServer({ requests, confirmations, audit, assistantSettings },
   }
 }
 
-test('GET /api/hub/support/overview is hub-admin only and returns metadata KPIs without ticket bodies', async () => {
-  const SECRET = 'CUSTOMER_PRIVATE_PROMPT_DO_NOT_LEAK';
-  const pool = new FakeReqPool({ now: () => NOW });
+function makeRequests(now = () => NOW) {
+  const pool = new FakeReqPool({ now });
   const audit = new FakeAudit();
   const requests = new Requests({
     pool,
@@ -128,9 +144,16 @@ test('GET /api/hub/support/overview is hub-admin only and returns metadata KPIs 
     github: null,
     fleet: {},
     directives: new FakeDirectives(),
-    now: () => NOW,
+    now,
     hubSlug: 'hub',
   });
+  return { pool, audit, requests };
+}
+
+test('GET /api/hub/support/overview is hub-admin only, requires requests:read, and returns exact KPIs', async () => {
+  const SECRET = 'CUSTOMER_PRIVATE_PROMPT_DO_NOT_LEAK';
+  let now = NOW;
+  const { audit, requests } = makeRequests(() => now);
 
   const open = await requests.create(
     'acme',
@@ -141,6 +164,7 @@ test('GET /api/hub/support/overview is hub-admin only and returns metadata KPIs 
     }),
     SPOKE,
   );
+  now = NOW + 60_000;
   const waiting = await requests.create(
     'acme',
     validateRequestInput({
@@ -150,8 +174,10 @@ test('GET /api/hub/support/overview is hub-admin only and returns metadata KPIs 
     }),
     SPOKE,
   );
+  now = NOW + 180_000;
   await requests.addComment(waiting.id, SONYA, { body: 'Looking at this now.' });
 
+  now = NOW + 240_000;
   const needs = await requests.create(
     'acme',
     validateRequestInput({
@@ -163,6 +189,7 @@ test('GET /api/hub/support/overview is hub-admin only and returns metadata KPIs 
   );
   await requests.transition(needs.id, 'needs-human', SONYA, 'Needs Admin review');
 
+  now = NOW + 300_000;
   const closed = await requests.create(
     'acme',
     validateRequestInput({
@@ -172,7 +199,9 @@ test('GET /api/hub/support/overview is hub-admin only and returns metadata KPIs 
     }),
     SPOKE,
   );
+  now = NOW + 420_000;
   await requests.addComment(closed.id, SONYA, { body: 'Resolved on the spoke.' });
+  now = NOW + 480_000;
   const closedPreview = await requests.preview(closed.id);
   await requests.close(closed.id, SONYA, {
     closeReason: 'no_longer_needed',
@@ -186,6 +215,7 @@ test('GET /api/hub/support/overview is hub-admin only and returns metadata KPIs 
       assert.equal((await call(tok, 'GET', '/api/hub/support/overview')).status, 403);
     }
     assert.equal((await call(null, 'GET', '/api/hub/support/overview')).status, 401);
+    assert.equal((await call('tok-admin-noread', 'GET', '/api/hub/support/overview')).status, 403);
 
     const ov = await call('tok-admin', 'GET', '/api/hub/support/overview');
     assert.equal(ov.status, 200);
@@ -193,17 +223,26 @@ test('GET /api/hub/support/overview is hub-admin only and returns metadata KPIs 
     assert.equal(ov.body.tickets.length, 4);
     assert.equal(ov.body.kpis.openCount, 3);
     assert.equal(ov.body.kpis.awaitingAdminApproval, 1);
-    assert.ok(ov.body.kpis.timeToFirstResponseMs.sample >= 1);
-    assert.ok(ov.body.kpis.timeToResolutionMs.sample >= 1);
-    assert.equal(typeof ov.body.kpis.timeToFirstResponseMs.median, 'number');
-    assert.equal(typeof ov.body.kpis.timeToFirstResponseMs.p90, 'number');
-    assert.equal(typeof ov.body.kpis.escalationRate.ratio, 'number');
-    assert.ok(ov.body.kpis.resolutionVolume.autoResolved >= 1);
+    assert.equal(ov.body.kpis.timeToFirstResponseMs.sample, 2);
+    assert.equal(ov.body.kpis.timeToFirstResponseMs.median, 120_000);
+    assert.equal(ov.body.kpis.timeToResolutionMs.sample, 1);
+    assert.equal(ov.body.kpis.timeToResolutionMs.median, 180_000);
+    assert.equal(ov.body.kpis.resolutionVolume.autoResolved, 1);
+    assert.equal(ov.body.kpis.resolutionVolume.adminApproved, 0);
+    assert.equal(ov.body.kpis.resolutionVolume.other, 0);
+    assert.equal(ov.body.kpis.escalationRate.escalated, 0);
+    assert.equal(ov.body.kpis.escalationRate.total, 4);
+    assert.equal(ov.body.kpis.escalationRate.ratio, 0);
+    assert.equal(ov.body.queues.needsAdmin, 1);
+    assert.equal(ov.body.queues.escalated, 0);
 
     const needsRow = ov.body.tickets.find((t) => t.id === needs.id);
     assert.equal(needsRow.queueState, 'needs-admin');
     assert.equal(needsRow.status, 'needs-human');
     assert.ok(needsRow.pendingApproval);
+    assert.equal(needsRow.pendingApproval.requiresConfirmationStep, false);
+    assert.ok(needsRow.pendingApproval.effect);
+    assert.equal(needsRow.pendingApproval.auditStream, 'acme');
     assert.equal(needsRow.summary, undefined);
     assert.equal(needsRow.payload, undefined);
 
@@ -229,18 +268,8 @@ test('GET /api/hub/support/overview is hub-admin only and returns metadata KPIs 
   });
 });
 
-test('buildSupportOverview computes auto vs admin resolution from decidedBy', async () => {
-  const pool = new FakeReqPool({ now: () => NOW });
-  const audit = new FakeAudit();
-  const requests = new Requests({
-    pool,
-    audit,
-    github: null,
-    fleet: {},
-    directives: new FakeDirectives(),
-    now: () => NOW,
-    hubSlug: 'hub',
-  });
+test('buildSupportOverview counts admin applied separately from a human close', async () => {
+  const { requests } = makeRequests();
   const auto = await requests.create(
     'acme',
     validateRequestInput({ kind: 'support', summary: 'auto close ticket', payload: {} }),
@@ -253,39 +282,41 @@ test('buildSupportOverview computes auto vs admin resolution from decidedBy', as
     payloadHash: autoPreview.payloadHash,
     updatedAt: autoPreview.updatedAt,
   });
-  const admin = await requests.create(
+  const humanClose = await requests.create(
     'acme',
     validateRequestInput({ kind: 'support', summary: 'admin close ticket', payload: {} }),
     SPOKE,
   );
-  await requests.close(admin.id, HUB_ADMIN, {
+  await requests.close(humanClose.id, HUB_ADMIN, {
     closeReason: 'no_longer_needed',
     note: 'done by admin',
   });
+  const applied = await requests.create(
+    'acme',
+    validateRequestInput({ kind: 'support', summary: 'admin applied ticket', payload: {} }),
+    SPOKE,
+  );
+  const appliedPreview = await requests.preview(applied.id);
+  await requests.markAppliedFromSupport(applied.id, HUB_ADMIN, {
+    payloadHash: appliedPreview.payloadHash,
+    updatedAt: appliedPreview.updatedAt,
+    note: 'Approved from Support',
+  });
 
   const overview = await buildSupportOverview(requests, {
-    commentsFor: (id) => requests.commentsFor(id),
+    firstHubComments: (ids) => requests.firstHubComments(ids),
     now: () => NOW,
   });
   assert.equal(overview.kpis.resolutionVolume.autoResolved, 1);
   assert.equal(overview.kpis.resolutionVolume.adminApproved, 1);
+  assert.equal(overview.kpis.resolutionVolume.other, 1);
 });
 
-test('Support one-click approve records the verified admin, surface, time and scope; high-risk still needs confirmation', async () => {
-  const pool = new FakeReqPool({ now: () => NOW });
-  const audit = new FakeAudit();
-  const requests = new Requests({
-    pool,
-    audit,
-    github: null,
-    fleet: {},
-    directives: new FakeDirectives(),
-    now: () => NOW,
-    hubSlug: 'hub',
-  });
+test('a forged pulse-support surface never skips confirmation or revision binding', async () => {
+  const { audit, requests } = makeRequests();
   const confirmations = new ConfirmationStore({ now: () => NOW });
 
-  const routine = await requests.create(
+  const persona = await requests.create(
     'acme',
     validateRequestInput({
       kind: 'persona',
@@ -294,63 +325,192 @@ test('Support one-click approve records the verified admin, surface, time and sc
     }),
     { kind: 'tenant', slug: 'acme' },
   );
-  await requests.transition(routine.id, 'needs-human', SONYA, 'please approve persona');
-  assert.equal(requiresSupportConfirmation(await requests.get(routine.id)), false);
+  await requests.transition(persona.id, 'needs-human', SONYA, 'please approve persona');
 
-  const high = await requests.create(
-    'acme',
-    validateRequestInput({
-      kind: 'budget',
-      summary: 'raise monthly budget',
-      payload: { monthlyUsd: 200 },
-    }),
-    { kind: 'tenant', slug: 'acme' },
-  );
-  await requests.transition(high.id, 'needs-human', SONYA, 'budget needs admin');
-  assert.equal(requiresSupportConfirmation(await requests.get(high.id)), true);
+  const kinds = [
+    [
+      'idp-disable',
+      validateRequestInput({
+        kind: 'idp-disable',
+        summary: 'disable idp',
+        payload: { provider: 'google' },
+      }),
+    ],
+    [
+      'pack-pin',
+      validateRequestInput({
+        kind: 'pack-pin',
+        summary: 'pin pack',
+        payload: { releaseId: 'rel-tenant-a-manual', target: 'canary' },
+      }),
+    ],
+    [
+      'integration',
+      validateRequestInput({
+        kind: 'integration',
+        summary: 'grant tools',
+        payload: { server: 'github', persona: 'main' },
+      }),
+    ],
+  ];
+  const gated = [];
+  for (const [, input] of kinds) {
+    const row = await requests.create('acme', input, { kind: 'tenant', slug: 'acme' });
+    await requests.transition(row.id, 'needs-human', SONYA, 'needs admin');
+    gated.push(row);
+    assert.equal(requiresSupportConfirmation(await requests.get(row.id)), true);
+  }
 
   await withServer({ requests, confirmations, audit }, async (call) => {
     for (const tok of ['tok-viewer', 'tok-service', 'tok-assistant']) {
-      const refused = await call(tok, 'POST', `/api/requests/${routine.id}/approve`, {
+      const refused = await call(tok, 'POST', `/api/requests/${persona.id}/approve`, {
         surface: 'pulse-support',
       });
       assert.equal(refused.status, 403);
     }
 
-    const approved = await call('tok-admin', 'POST', `/api/requests/${routine.id}/approve`, {
+    const forgedPersona = await call('tok-admin', 'POST', `/api/requests/${persona.id}/approve`, {
       surface: 'pulse-support',
     });
+    assert.equal(forgedPersona.status, 403);
+    assert.match(String(forgedPersona.body.error || forgedPersona.raw), /confirmation required/);
+
+    for (const row of gated) {
+      const forged = await call('tok-admin', 'POST', `/api/requests/${row.id}/approve`, {
+        surface: 'pulse-support',
+      });
+      assert.equal(forged.status, 403, row.kind);
+      assert.match(String(forged.body.error || forged.raw), /confirmation required/);
+      const forgedSupportSurface = await call(
+        'tok-admin',
+        'POST',
+        `/api/hub/support/requests/${row.id}/approve`,
+        { surface: 'pulse-support', payloadHash: 'a'.repeat(64), updatedAt: row.updatedAt },
+      );
+      assert.equal(forgedSupportSurface.status, 403, row.kind);
+      const preview = await requests.preview(row.id);
+      const supportPath = await call(
+        'tok-admin',
+        'POST',
+        `/api/hub/support/requests/${row.id}/approve`,
+        { payloadHash: preview.payloadHash, updatedAt: preview.updatedAt },
+      );
+      assert.equal(supportPath.status, 403, row.kind);
+      assert.match(String(supportPath.body.error || supportPath.raw), /only for support tickets/);
+    }
+  });
+});
+
+test('Support one-click approve is support-only, Pulse-only, and compare-and-set', async () => {
+  const { audit, requests } = makeRequests();
+  const confirmations = new ConfirmationStore({ now: () => NOW });
+  const routine = await requests.create(
+    'acme',
+    validateRequestInput({
+      kind: 'support',
+      summary: 'reset a stuck queue item',
+      payload: { category: 'ops' },
+    }),
+    SPOKE,
+  );
+  await requests.transition(routine.id, 'needs-human', SONYA, 'please approve');
+  const preview = await requests.preview(routine.id);
+  assert.equal(requiresSupportConfirmation(await requests.get(routine.id)), false);
+
+  await withServer({ requests, confirmations, audit }, async (call) => {
+    const forgedSurface = await call(
+      'tok-admin',
+      'POST',
+      `/api/hub/support/requests/${routine.id}/approve`,
+      {
+        surface: 'pulse-support',
+        payloadHash: preview.payloadHash,
+        updatedAt: preview.updatedAt,
+      },
+    );
+    assert.equal(forgedSurface.status, 403);
+    assert.match(String(forgedSurface.body.error || forgedSurface.raw), /derived server-side/);
+
+    const otherClient = await call(
+      'tok-admin-other',
+      'POST',
+      `/api/hub/support/requests/${routine.id}/approve`,
+      { payloadHash: preview.payloadHash, updatedAt: preview.updatedAt },
+    );
+    assert.equal(otherClient.status, 403);
+
+    const stale = await call(
+      'tok-admin',
+      'POST',
+      `/api/hub/support/requests/${routine.id}/approve`,
+      { payloadHash: preview.payloadHash, updatedAt: '2020-01-01T00:00:00.000Z' },
+    );
+    assert.equal(stale.status, 409);
+
+    const gated = await requests.create(
+      'acme',
+      validateRequestInput({
+        kind: 'support',
+        summary: 'Delete the production database tables now',
+        payload: { urgency: 'red' },
+      }),
+      SPOKE,
+    );
+    await requests.transition(gated.id, 'needs-human', SONYA, 'hard limit');
+    const gatedPreview = await requests.preview(gated.id);
+    assert.equal(requiresSupportConfirmation(await requests.get(gated.id)), true);
+    const unconfirmed = await call(
+      'tok-admin',
+      'POST',
+      `/api/hub/support/requests/${gated.id}/approve`,
+      { payloadHash: gatedPreview.payloadHash, updatedAt: gatedPreview.updatedAt },
+    );
+    assert.equal(unconfirmed.status, 403);
+    assert.match(String(unconfirmed.body.error || unconfirmed.raw), /confirmation required/);
+
+    const approved = await call(
+      'tok-admin',
+      'POST',
+      `/api/hub/support/requests/${routine.id}/approve`,
+      { payloadHash: preview.payloadHash, updatedAt: preview.updatedAt },
+    );
     assert.equal(approved.status, 200);
     const row = await requests.get(routine.id);
+    assert.equal(row.status, 'applied');
     assert.equal(row.approval.kind, 'human');
     assert.equal(row.approval.identity, 'admin@example.test');
     assert.equal(row.approval.surface, 'pulse-support');
     assert.equal(row.approval.scope.requestId, routine.id);
     const auditHit = audit.events.find(
-      (e) => e.event === 'request.approved' && e.subject === routine.id,
+      (e) => e.event === 'request.applied' && e.subject === routine.id,
     );
     assert.ok(auditHit);
     assert.equal(auditHit.data.surface, 'pulse-support');
     assert.equal(auditHit.data.approval.identity, 'admin@example.test');
     assert.ok(auditHit.data.approval.at);
-
-    const unconfirmed = await call('tok-admin', 'POST', `/api/requests/${high.id}/approve`, {
-      surface: 'pulse-support',
-    });
-    assert.equal(unconfirmed.status, 403);
-    assert.match(String(unconfirmed.body.error || unconfirmed.raw), /confirmation required/);
   });
 });
 
-test('ASSISTANT_AUTO_MODE_LEGACY_FALLBACK: unstored + TICKET_ESCALATION follows the flag; stored always wins', async () => {
+test('ASSISTANT_AUTO_MODE_LEGACY_FALLBACK: loadConfig drives the unstored fallback; stored always wins', async () => {
+  const cfgBase = {
+    HUB_TOKEN: 'x'.repeat(40),
+    DB_HOST: '10.0.0.1',
+    DB_PASSWORD: 'pw',
+    AUDIT_BUCKET_TEMPLATE: 'proj-{slug}-audit',
+    TICKET_ESCALATION: 'assistant',
+  };
+  const onCfg = loadConfig(cfgBase);
+  assert.equal(onCfg.assistantAutoModeLegacyFallback, true);
+  const offCfg = loadConfig({ ...cfgBase, ASSISTANT_AUTO_MODE_LEGACY_FALLBACK: 'false' });
+  assert.equal(offCfg.assistantAutoModeLegacyFallback, false);
+
   const store = new MemoryAssistantSettingsStore();
   const audit = new FakeAudit();
-
   const legacyOn = new AssistantSettings({
     store,
     audit,
     deploymentId: 'dep-legacy',
-    legacyAutoMode: true,
+    legacyAutoMode: onCfg.ticketEscalation === 'assistant' && onCfg.assistantAutoModeLegacyFallback,
     now: () => NOW,
   });
   const on = await legacyOn.get(HUB_ADMIN);
@@ -361,12 +521,12 @@ test('ASSISTANT_AUTO_MODE_LEGACY_FALLBACK: unstored + TICKET_ESCALATION follows 
     store: new MemoryAssistantSettingsStore(),
     audit,
     deploymentId: 'dep-off',
-    legacyAutoMode: false,
+    legacyAutoMode:
+      offCfg.ticketEscalation === 'assistant' && offCfg.assistantAutoModeLegacyFallback,
     now: () => NOW,
   });
   const off = await fallbackOff.get(HUB_ADMIN);
   assert.equal(off.needsAdminAutoMode, false);
-  assert.equal(off.source, 'default');
 
   const stored = await legacyOn.update(HUB_ADMIN, {
     needsAdminAutoMode: false,
@@ -377,6 +537,15 @@ test('ASSISTANT_AUTO_MODE_LEGACY_FALLBACK: unstored + TICKET_ESCALATION follows 
   const auditHit = audit.events.find((e) => e.event === 'assistant.settings.updated');
   assert.equal(auditHit.data.surface, 'pulse-support');
 
+  const unspecified = await legacyOn.update(HUB_ADMIN_OTHER_CLIENT, {
+    needsAdminAutoMode: true,
+  });
+  assert.equal(unspecified.needsAdminAutoMode, true);
+  const unspecifiedHit = audit.events
+    .filter((e) => e.event === 'assistant.settings.updated')
+    .at(-1);
+  assert.equal(unspecifiedHit.data.surface, 'unspecified');
+
   const reloaded = new AssistantSettings({
     store,
     audit,
@@ -385,11 +554,11 @@ test('ASSISTANT_AUTO_MODE_LEGACY_FALLBACK: unstored + TICKET_ESCALATION follows 
     now: () => NOW,
   });
   const after = await reloaded.get(HUB_ADMIN);
-  assert.equal(after.needsAdminAutoMode, false);
+  assert.equal(after.needsAdminAutoMode, true);
   assert.equal(after.source, 'stored');
 });
 
-test('with Auto mode on, a human-only item still never reaches the assistant', async () => {
+test('with Auto mode on, a hard-limit support ticket never reaches the assistant', async () => {
   const store = new MemoryAssistantSettingsStore();
   const audit = new FakeAudit();
   const queue = new MemoryMentionQueue({ now: () => NOW });
@@ -418,18 +587,26 @@ test('with Auto mode on, a human-only item still never reaches the assistant', a
     'acme',
     validateRequestInput({
       kind: 'support',
-      summary: 'Publish the production website now',
+      summary: 'Delete the production database tables now',
       payload: { urgency: 'red' },
     }),
     SPOKE,
   );
+  const gap = classifySupportGap(await requests.get(ticket.id));
+  assert.equal(gap.action, 'park');
+  assert.equal(gap.reason, 'delete');
+  const routing = classifyDecisionRouting(await requests.get(ticket.id));
+  assert.equal(routing.gated, true);
+  assert.match(routing.reason, /hard_limit:delete/);
+
   const outcome = await requests.enqueueHubAdminMention(
     await requests.get(ticket.id),
     'hub-agent:sonya-support',
-    'human-only publish',
-    { decisionText: 'Decision needed: publish production site' },
+    'hard-limit delete',
+    { decisionText: 'Decision needed: delete production tables' },
   );
-  // Force a human-only kind through the same enqueue path.
+  assert.equal(outcome, 'gated_human_only');
+
   const gated = await requests.enqueueHubAdminMention(
     {
       id: 'req-site-publish',
@@ -446,13 +623,13 @@ test('with Auto mode on, a human-only item still never reaches the assistant', a
   const pending = await queue.listPending({ limit: 20 });
   assert.equal(
     pending.some(
-      (r) => r.requestId === 'req-site-publish' || r.caps?.requestId === 'req-site-publish',
+      (r) =>
+        r.requestId === ticket.id ||
+        r.caps?.requestId === ticket.id ||
+        r.requestId === 'req-site-publish' ||
+        r.caps?.requestId === 'req-site-publish',
     ),
     false,
-    'human-only items must never reach the assistant queue',
-  );
-  assert.equal(
-    outcome === 'gated_human_only' || outcome === 'enqueued' || outcome === 'auto_mode_off',
-    true,
+    'hard-limit and human-only items must never reach the assistant queue',
   );
 });

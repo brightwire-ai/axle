@@ -38,6 +38,14 @@ assert_grep 'axle-egress-control-api-apiserver' "$out" "API-server egress policy
 assert_grep 'NODE_EXTRA_CA_CERTS' "$out" "cluster CA for fetch"
 assert_grep 'value: "https://\{slug\}-pulse.example.test"' "$out" "pulse render origin template from the hub domain (MS11)"
 assert_grep 'name: HUB_PULSE_PERSONA' "$out" "hub Pulse consume persona (MS11)"
+assert_grep 'name: ASSISTANT_AUTO_MODE_LEGACY_FALLBACK' "$out" "legacy Auto mode fallback env is rendered"
+python3 - "$out" <<'PY' || fail "ASSISTANT_AUTO_MODE_LEGACY_FALLBACK defaults true"
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+dep = next(d for d in docs if d["kind"] == "Deployment")
+env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+assert env.get("ASSISTANT_AUTO_MODE_LEGACY_FALLBACK") == "true", env.get("ASSISTANT_AUTO_MODE_LEGACY_FALLBACK")
+PY
 assert_grep 'name: RESULT_DELIVERY' "$out" "result delivery flag is rendered"
 python3 - "$out" <<'PY' || fail "result delivery is off unless controlApi.resultDelivery is true"
 import sys, yaml

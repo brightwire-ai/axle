@@ -623,3 +623,17 @@ test('softwareFactory flags default false and require exact string "true" plus S
     );
   }
 });
+
+test('ASSISTANT_AUTO_MODE_LEGACY_FALLBACK defaults true; only the string false turns it off', () => {
+  assert.equal(loadConfig(base).assistantAutoModeLegacyFallback, true);
+  assert.equal(
+    loadConfig({ ...base, ASSISTANT_AUTO_MODE_LEGACY_FALLBACK: 'true' })
+      .assistantAutoModeLegacyFallback,
+    true,
+  );
+  assert.equal(
+    loadConfig({ ...base, ASSISTANT_AUTO_MODE_LEGACY_FALLBACK: 'false' })
+      .assistantAutoModeLegacyFallback,
+    false,
+  );
+});

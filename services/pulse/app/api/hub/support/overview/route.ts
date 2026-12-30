@@ -16,6 +16,15 @@ export async function GET() {
   if ('response' in gate) return gate.response;
 
   const access = await getHumanAccess();
+  if (!access.token && access.state === 'retry') {
+    return NextResponse.json(
+      {
+        error:
+          'Your hub sign-in could not be refreshed just now (the sign-in service did not answer). Support did not load; try again in a moment.',
+      },
+      { status: 503, headers: NO_STORE },
+    );
+  }
   if (!access.token) {
     return NextResponse.json(
       { error: HUMAN_REQUIRED, reauth: true, signInPath: SUPPORT_SIGN_IN },

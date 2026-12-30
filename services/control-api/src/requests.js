@@ -2595,6 +2595,21 @@ export class Requests {
     return new Map(rows.map((row) => [row.requestId, row]));
   }
 
+  /** First hub comment per request. Author and time only; comment bodies are not selected. */
+  async firstHubComments(ids) {
+    if (!Array.isArray(ids) || !ids.length) return new Map();
+    const { rows } = await this.pool.query(
+      `SELECT DISTINCT ON (request_id) request_id AS "requestId", author, created_at AS "createdAt"
+         FROM request_comments
+        WHERE request_id = ANY($1::text[])
+          AND (author LIKE 'hub-agent:%' OR author LIKE 'human:%' OR author LIKE 'hub-admin:%'
+               OR author = 'control-api' OR author = 'hub')
+        ORDER BY request_id, created_at ASC, id ASC`,
+      [ids],
+    );
+    return new Map(rows.map((row) => [row.requestId, row]));
+  }
+
   async setState(
     r,
     to,
@@ -2791,6 +2806,69 @@ export class Requests {
       application,
       actor: decidedBy,
       channel: 'mcp',
+    });
+    const applied = await this.get(id);
+    await this.safeResumeBlocker(applied, {
+      eventKey: closeEventKey(applied),
+      rule: 'TICKET_RESOLVED',
+      text: note,
+      actor: decidedBy,
+    });
+    return applied;
+  }
+
+  /**
+   * Pulse Support decision for a support ticket. Kind support only. Compare-and-set on the
+   * overview revision. Surface is always pulse-support because this is the Support route.
+   */
+  async markAppliedFromSupport(id, principal, body = {}) {
+    if (
+      principal?.kind !== 'human' ||
+      principal.role !== 'hub-admin' ||
+      principal.binding !== 'hub' ||
+      principal.client !== 'pulse' ||
+      !principal.email
+    ) {
+      throw new HttpError(403, 'Support approval is only for a Pulse hub-admin');
+    }
+    const r = await this.get(id);
+    if (!r) throw new HttpError(404, 'unknown request');
+    if (r.kind !== 'support') {
+      throw new HttpError(403, 'Support approval is only for support tickets');
+    }
+    this.assertRevision(r, body);
+    if (!['open', 'needs-human', 'approved'].includes(r.status))
+      throw new HttpError(409, `cannot move request from ${r.status} to applied`);
+    const note = String(body.note || 'Approved from Support')
+      .trim()
+      .slice(0, 1000);
+    if (note.length < 3)
+      throw new HttpError(400, 'support approval needs a note describing the completed work');
+    const decidedBy = actorOf(principal);
+    const at = new Date(this.now()).toISOString();
+    const approval = {
+      kind: 'human',
+      identity: principal.email,
+      subject: principal.subject,
+      client: principal.client,
+      surface: 'pulse-support',
+      scope: { slug: r.slug, kind: r.kind, requestId: r.id },
+      at,
+      note,
+      decision: 'applied',
+    };
+    const application = {
+      mode: 'manual',
+      channel: 'pulse-support',
+      by: decidedBy,
+      at,
+    };
+    await this.setState(r, 'applied', {
+      decidedBy,
+      note,
+      approval,
+      application,
+      actor: decidedBy,
     });
     const applied = await this.get(id);
     await this.safeResumeBlocker(applied, {
@@ -3750,12 +3828,13 @@ export class Requests {
         );
       }
     }
-    const surfaceRaw = String(body?.surface || '')
-      .trim()
-      .toLowerCase();
+    // Surface is derived from the verified principal, never from the request body.
     const surface =
-      surfaceRaw === 'pulse-support' || surfaceRaw === 'pulse-admin' || surfaceRaw === 'pulse-queue'
-        ? surfaceRaw
+      principal.kind === 'human' &&
+      principal.role === 'hub-admin' &&
+      principal.binding === 'hub' &&
+      principal.client === 'pulse'
+        ? 'pulse-queue'
         : null;
     const approval = {
       ...approver,

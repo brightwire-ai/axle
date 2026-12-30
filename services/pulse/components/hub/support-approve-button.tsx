@@ -13,6 +13,8 @@ export function SupportApproveButton({
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmationId, setConfirmationId] = useState<string | null>(null);
+  const [previewEffect, setPreviewEffect] = useState(approval.effect);
+  const [previewStream, setPreviewStream] = useState(approval.auditStream);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
 
@@ -26,6 +28,7 @@ export function SupportApproveButton({
     const data = (await res.json().catch(() => null)) as {
       error?: string;
       confirmationId?: string;
+      preview?: { effect?: string; auditStream?: string };
       status?: string;
     } | null;
     return { res, data };
@@ -40,20 +43,22 @@ export function SupportApproveButton({
         const preview = await post({
           id: approval.requestId,
           step: 'preview',
-          surface: 'pulse-support',
         });
         if (!preview.res.ok || !preview.data?.confirmationId) {
           setError(preview.data?.error || `Could not start confirmation (${preview.res.status}).`);
           return;
         }
         setConfirmationId(preview.data.confirmationId);
+        if (preview.data.preview?.effect) setPreviewEffect(preview.data.preview.effect);
+        if (preview.data.preview?.auditStream) setPreviewStream(preview.data.preview.auditStream);
         setConfirming(true);
         return;
       }
       const result = await post({
         id: approval.requestId,
         step: approval.requiresConfirmationStep ? 'confirm' : 'approve',
-        surface: 'pulse-support',
+        payloadHash: approval.payloadHash,
+        updatedAt: approval.updatedAt,
         ...(confirmationId ? { confirmationId } : {}),
       });
       if (!result.res.ok) {
@@ -74,6 +79,15 @@ export function SupportApproveButton({
     <div className="space-y-1">
       <p className="text-xs text-brand-ink-soft">
         {approval.kind} · {approval.slug} · {approval.summary}
+      </p>
+      <p className="text-xs text-brand-ink">
+        Effect: {previewEffect || approval.effect || 'Marks the support ticket applied.'}
+      </p>
+      <p className="text-xs text-brand-ink-soft">
+        Audit stream: {previewStream || approval.auditStream || approval.slug}
+      </p>
+      <p className="text-xs text-brand-ink-soft">
+        Scope: {approval.scope.target} · {approval.riskTier}
       </p>
       {confirming ? (
         <p className="text-xs text-brand-ink">

@@ -12,6 +12,9 @@ export const dynamic = 'force-dynamic';
 const NO_STORE = { 'Cache-Control': 'no-store' };
 const ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const CNF_RE = /^cnf_[0-9a-f]{32}$/;
+const HASH_RE = /^[a-f0-9]{64}$/;
+const RETRY_NOTICE =
+  'Your hub sign-in could not be refreshed just now (the sign-in service did not answer). Nothing was decided; try again in a moment.';
 
 export async function POST(req: Request) {
   if (pulseMode() !== 'hub') return new NextResponse(null, { status: 404 });
@@ -25,12 +28,24 @@ export async function POST(req: Request) {
     id?: unknown;
     step?: unknown;
     confirmationId?: unknown;
+    payloadHash?: unknown;
+    updatedAt?: unknown;
+    surface?: unknown;
   } | null;
   const id = typeof body?.id === 'string' ? body.id : '';
   if (!ID_RE.test(id))
     return NextResponse.json({ error: 'unknown request id' }, { status: 400, headers: NO_STORE });
+  if (body?.surface != null && String(body.surface).trim() !== '') {
+    return NextResponse.json(
+      { error: 'approval surface is derived server-side' },
+      { status: 403, headers: NO_STORE },
+    );
+  }
 
   const access = await getHumanAccess();
+  if (!access.token && access.state === 'retry') {
+    return NextResponse.json({ error: RETRY_NOTICE }, { status: 503, headers: NO_STORE });
+  }
   if (!access.token) {
     return NextResponse.json(
       { error: 'Sign in again as a hub admin.', reauth: true },
@@ -54,6 +69,15 @@ export async function POST(req: Request) {
     );
   }
 
+  const payloadHash = typeof body?.payloadHash === 'string' ? body.payloadHash : '';
+  const updatedAt = typeof body?.updatedAt === 'string' ? body.updatedAt : '';
+  if (!HASH_RE.test(payloadHash) || !updatedAt) {
+    return NextResponse.json(
+      { error: 'payloadHash and updatedAt from the overview row are required' },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+
   if (step === 'confirm') {
     const confirmationId = typeof body?.confirmationId === 'string' ? body.confirmationId : '';
     if (!CNF_RE.test(confirmationId)) {
@@ -69,10 +93,11 @@ export async function POST(req: Request) {
         { status: accepted.status, headers: NO_STORE },
       );
     }
-    const decided = await hubWrite(opts, `/api/requests/${encodeURIComponent(id)}/approve`, {
-      confirmationId,
-      surface: 'pulse-support',
-    });
+    const decided = await hubWrite(
+      opts,
+      `/api/hub/support/requests/${encodeURIComponent(id)}/approve`,
+      { confirmationId, payloadHash, updatedAt, note: 'Approved from Support' },
+    );
     if (!decided.ok) {
       return NextResponse.json(
         { error: decided.notice },
@@ -82,9 +107,11 @@ export async function POST(req: Request) {
     return NextResponse.json(decided.data, { headers: NO_STORE });
   }
 
-  const approved = await hubWrite(opts, `/api/requests/${encodeURIComponent(id)}/approve`, {
-    surface: 'pulse-support',
-  });
+  const approved = await hubWrite(
+    opts,
+    `/api/hub/support/requests/${encodeURIComponent(id)}/approve`,
+    { payloadHash, updatedAt, note: 'Approved from Support' },
+  );
   if (!approved.ok) {
     return NextResponse.json(
       { error: approved.notice },

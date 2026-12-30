@@ -106,8 +106,9 @@ import { assertSpecialistReader, assertSpecialistWriter } from './specialists.js
 import { parseSpendQuery } from './spend.js';
 import { hubIssueCaller, SPOKE_ISSUE_MARKER, spokeIssueSummary } from './spoke-issue-contract.js';
 import {
-  normalizeApprovalSurface,
+  isPulseHubAdmin,
   requiresSupportConfirmation,
+  routingOptions,
   supportOverview,
 } from './support-overview.js';
 import { validateExpectedInput, validateTelemetryInput } from './telemetry.js';
@@ -500,6 +501,7 @@ export function requireHumanRoute(principal, method, pattern, params = {}) {
     key === 'GET /api/hub/admin/assistant/settings' ||
     key === 'PUT /api/hub/admin/assistant/settings' ||
     key === 'GET /api/hub/support/overview' ||
+    key === 'POST /api/hub/support/requests/:id/approve' ||
     key === 'POST /api/hub/memory/notes' ||
     key === 'GET /api/hub/memory/notes' ||
     key === 'POST /api/hub/memory/notes/:id/withdraw' ||
@@ -1870,10 +1872,33 @@ export function buildRouter(svc) {
   });
   // Hub-admin Support overview (#95): metadata only, human hub-admin token only.
   r.add('GET', '/api/hub/support/overview', async ({ principal, query }) => {
+    requireScope(principal, 'requests:read');
     return supportOverview(principal, requests, {
       limit: query.get('limit'),
       filter: query.get('filter'),
     });
+  });
+  // Support one-click is this route only. Surface is derived here, never from the body.
+  // Routine support tickets compare-and-set the overview revision. Other kinds stay on
+  // POST /api/requests/:id/approve with the existing two-step confirmation.
+  r.add('POST', '/api/hub/support/requests/:id/approve', async ({ principal, params, body }) => {
+    requireScope(principal, 'requests:approve');
+    if (!isPulseHubAdmin(principal)) {
+      throw new HttpError(403, 'Support approval is only for a Pulse hub-admin');
+    }
+    if (body?.surface != null && String(body.surface).trim() !== '') {
+      throw new HttpError(403, 'approval surface is derived server-side');
+    }
+    const request = await requests.get(params.id);
+    if (!request) throw new HttpError(404, 'unknown request');
+    if (request.kind !== 'support') {
+      throw new HttpError(403, 'Support approval is only for support tickets');
+    }
+    requests.assertRevision(request, body || {});
+    if (requiresSupportConfirmation(request, routingOptions(requests))) {
+      await consumeHumanConfirmation(principal, params.id, 'request.approve', body);
+    }
+    return requests.markAppliedFromSupport(params.id, principal, body || {});
   });
   // hub_chat_* (plan unit A11): the hub's chat whatever the provider; the handler checks the hub-admin caller.
   r.add('POST', '/api/hub/chat', async ({ principal, body }) => {
@@ -3725,15 +3750,6 @@ export function buildRouter(svc) {
     if (principal.kind !== 'human') return;
     const request = await requests.get(requestId);
     if (!request) throw new HttpError(404, 'unknown request');
-    // Support one-click Approve (#95): routine requests skip the extra confirm step.
-    // High-risk, human-only, protected, and unknown kinds keep the existing two-step confirm.
-    if (
-      action === 'request.approve' &&
-      normalizeApprovalSurface(body?.surface) === 'pulse-support' &&
-      !requiresSupportConfirmation(request)
-    ) {
-      return;
-    }
     if (!confirmationId) {
       const created = confirmations.create({
         subject: principal.subject,

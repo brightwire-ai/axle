@@ -381,9 +381,8 @@ components:
           type: string
           enum: [pulse-support, pulse-admin, pulse-queue]
           description: >-
-            Pulse surface that approved the request. `pulse-support` records the surface on the
-            audit event. Routine requests from that surface may skip the extra confirm step;
-            high-risk, human-only, and unknown kinds still require confirmation.
+            Ignored on this route. Approval surface is derived from the verified principal and
+            the route. A client-supplied `pulse-support` never skips confirmation.
         payloadHash: { type: string, description: 'sha256 from the preview. Required when channel is mcp.' }
         updatedAt: { type: string, format: date-time, description: 'updatedAt from the preview. Required when channel is mcp.' }
         approver:
@@ -6301,7 +6300,9 @@ paths:
                 surface:
                   type: string
                   enum: [pulse-support, pulse-admin]
-                  description: Pulse surface that changed Auto mode; recorded on assistant.settings.updated.
+                  description: >-
+                    Recorded only when the verified principal is a Pulse hub-admin. Missing or
+                    unknown values are stored as unspecified.
       responses:
         '200': { description: updated Hub Admin Assistant Needs Admin Auto mode settings }
         '400': { description: invalid request body }
@@ -6325,6 +6326,35 @@ paths:
         '200': { description: Support overview metadata, queues, and KPIs }
         '401': { description: authentication required }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/hub/support/requests/{id}/approve:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: Pulse Support decision for a support ticket (#95)
+      description: >-
+        Human Pulse hub-admin only. Surface is derived as pulse-support from this route.
+        A client-supplied surface is refused. Only kind support is accepted. payloadHash and
+        updatedAt must match the overview row (409 otherwise). Routine support tickets may
+        skip the extra confirm step. Gated support tickets still require confirmation.
+        Human-only kinds, integration, and pack-pin are refused here and stay on the
+        confirmed approve path.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payloadHash, updatedAt]
+              properties:
+                payloadHash: { type: string }
+                updatedAt: { type: string, format: date-time }
+                confirmationId: { type: string }
+                note: { type: string }
+      responses:
+        '200': { description: support ticket marked applied }
+        '400': { description: revision fields missing }
+        '401': { description: authentication required }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: request changed since the overview row }
   /api/hub/assistant/jwks:
     get:
       security: []

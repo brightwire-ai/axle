@@ -1,8 +1,9 @@
 // Hub-admin Support overview (#95): metadata-only queues and KPIs.
 // Never returns ticket summaries, evidence bodies, comment bodies, or decision notes (G3).
 
+import { requestPayloadHash } from './confirmations.js';
 import { HttpError } from './http.js';
-import { REQUEST_KINDS, requestOutcome, revisionIso } from './requests.js';
+import { requestOutcome, revisionIso } from './requests.js';
 import { classifySupportGap } from './support-gap.js';
 import {
   classifyDecisionRouting,
@@ -13,9 +14,8 @@ import {
 export const SUPPORT_OVERVIEW_LIMIT = 500;
 
 const CLOSED = new Set(['applied', 'rejected', 'cancelled', 'closed']);
-const HUMAN_ONLY = new Set(HUMAN_ONLY_REQUEST_KINDS);
-const PROTECTED = new Set(PROTECTED_REQUEST_KINDS);
-const KNOWN_KINDS = new Set(REQUEST_KINDS);
+const HUMAN_ONLY = new Set([...HUMAN_ONLY_REQUEST_KINDS, 'idp-enable', 'idp-disable']);
+const PROTECTED = new Set([...PROTECTED_REQUEST_KINDS, 'integration', 'pack-pin']);
 
 const CATEGORY_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 const SEVERITY_OK = new Set([
@@ -40,6 +40,10 @@ export function isAuthorizedHumanHubAdmin(principal) {
   );
 }
 
+export function isPulseHubAdmin(principal) {
+  return isAuthorizedHumanHubAdmin(principal) && principal.client === 'pulse';
+}
+
 export function assertHumanHubAdmin(principal, action = 'read') {
   if (!principal) throw new HttpError(401, 'authentication required');
   if (isAuthorizedHumanHubAdmin(principal)) return;
@@ -51,39 +55,46 @@ export function assertHumanHubAdmin(principal, action = 'read') {
   );
 }
 
-/** High-risk, human-only, protected, or unknown kinds keep the two-step confirmation. */
-export function requiresSupportConfirmation(request) {
+export function routingOptions(requests) {
+  return {
+    excludeIds: requests?.ticketExcludeIds || [],
+    excludeSlugs: requests?.ticketExcludeSlugs || [],
+  };
+}
+
+/**
+ * Confirmation stays required unless this is a routine support ticket.
+ * Human-only kinds (including idp-enable/idp-disable), integration, pack-pin,
+ * protected kinds, gated routing, and unknown kinds always confirm.
+ */
+export function requiresSupportConfirmation(request, opts = {}) {
   if (!request || typeof request !== 'object') return true;
   const kind = String(request.kind || '').trim();
-  if (!kind || !KNOWN_KINDS.has(kind)) return true;
+  if (kind !== 'support') return true;
   if (HUMAN_ONLY.has(kind) || PROTECTED.has(kind)) return true;
-  const routing = classifyDecisionRouting(request);
+  const routing = classifyDecisionRouting(request, opts);
   return routing.gated === true;
 }
 
-export function normalizeApprovalSurface(raw) {
+/** Audit surface is never taken from an untrusted body for approvals. */
+export function approvalSurfaceFor(principal, { supportRoute = false } = {}) {
+  if (!isPulseHubAdmin(principal)) return 'unspecified';
+  return supportRoute ? 'pulse-support' : 'pulse-queue';
+}
+
+export function settingsSurfaceFor(principal, raw) {
+  if (!isPulseHubAdmin(principal)) return 'unspecified';
   const s = String(raw || '')
     .trim()
     .toLowerCase();
-  if (s === 'pulse-support' || s === 'pulse-admin' || s === 'pulse-queue') return s;
-  return null;
+  if (s === 'pulse-support' || s === 'pulse-admin') return s;
+  return 'unspecified';
 }
 
 function percentile(sorted, p) {
   if (!sorted.length) return null;
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
   return sorted[idx];
-}
-
-function isHubAuthor(author) {
-  const a = String(author || '').toLowerCase();
-  return (
-    a.startsWith('hub-agent:') ||
-    a.startsWith('human:') ||
-    a.startsWith('hub-admin:') ||
-    a === 'control-api' ||
-    a === 'hub'
-  );
 }
 
 function safeCategory(r) {
@@ -109,25 +120,39 @@ function isGitHubIssueRef(raw) {
 }
 
 function resolutionSourceOf(r) {
+  if (r.status !== 'applied' && r.status !== 'closed') return 'other';
   const dec = String(r.decidedBy || '').toLowerCase();
-  if (r.approval?.kind === 'human' || dec.startsWith('human:') || dec.startsWith('hub-admin:')) {
+  if (r.status === 'applied' && (dec.startsWith('human:') || dec.startsWith('hub-admin:'))) {
     return 'admin';
   }
-  if (r.approval?.kind === 'hub-agent' || dec.startsWith('hub-agent:')) return 'auto';
+  if (dec.startsWith('hub-agent:')) return 'auto';
   return 'other';
 }
 
-function pendingApprovalFor(r) {
+function pendingApprovalFor(r, opts) {
   if (r.status !== 'needs-human' && r.status !== 'needs-admin') return null;
-  const confirm = requiresSupportConfirmation(r);
-  const routing = classifyDecisionRouting(r);
+  const confirm = requiresSupportConfirmation(r, opts);
+  const routing = classifyDecisionRouting(r, opts);
+  const riskTier = HUMAN_ONLY.has(r.kind)
+    ? 'human-only'
+    : PROTECTED.has(r.kind)
+      ? 'protected'
+      : routing.gated
+        ? 'hard-limit'
+        : confirm
+          ? 'confirm'
+          : 'routine';
   return {
     requestId: r.id,
     kind: r.kind,
     slug: r.slug,
-    summary: `${r.kind} request for ${r.slug} (${String(r.id).slice(0, 8)})`,
+    summary: `${r.kind} request ${String(r.id).slice(0, 8)}`,
+    effect: `Marks the support ticket applied after the hub admin records that the work is done.`,
+    auditStream: r.slug,
+    payloadHash: requestPayloadHash(r),
+    updatedAt: revisionIso(r.updatedAt),
     requiresConfirmationStep: confirm,
-    riskTier: confirm ? (routing.gated ? 'human-only' : 'unknown') : 'routine',
+    riskTier,
     routingReason: routing.reason,
     scope: {
       slug: r.slug,
@@ -138,12 +163,12 @@ function pendingApprovalFor(r) {
 }
 
 /**
- * Build the Support overview from request rows. `commentsFor` returns comment metadata
- * (author + createdAt). Comment bodies are ignored.
+ * Build the Support overview from request rows.
+ * `firstHubComments(ids)` returns the first hub comment per request (author + createdAt only).
  */
 export async function buildSupportOverview(
   requests,
-  { commentsFor, now = Date.now, limit = SUPPORT_OVERVIEW_LIMIT, filter = '' } = {},
+  { firstHubComments, now = Date.now, limit = SUPPORT_OVERVIEW_LIMIT, filter = '' } = {},
 ) {
   const cap = Math.max(
     1,
@@ -156,6 +181,11 @@ export async function buildSupportOverview(
     comments: true,
   });
   const truncated = fetched.length >= cap;
+  const opts = routingOptions(requests);
+  const firstById =
+    typeof firstHubComments === 'function'
+      ? await firstHubComments(fetched.map((r) => r.id))
+      : new Map();
 
   const ttfr = [];
   const ttr = [];
@@ -171,17 +201,12 @@ export async function buildSupportOverview(
   const tickets = [];
   for (const r of fetched) {
     const createdMs = Date.parse(r.createdAt || '');
-    const comments =
-      typeof commentsFor === 'function' ? await commentsFor(r.id).catch(() => []) : [];
-    const firstHub = (Array.isArray(comments) ? comments : []).find((c) => isHubAuthor(c.author));
-    const firstHubResponseAt =
-      (firstHub ? revisionIso(firstHub.createdAt) : null) ||
-      (r.approval?.at ? revisionIso(r.approval.at) : null) ||
-      (r.status !== 'open' ? revisionIso(r.updatedAt) : null);
+    const firstHub = firstById.get(r.id) || null;
+    const firstHubResponseAt = firstHub ? revisionIso(firstHub.createdAt) : null;
 
     const resolved = CLOSED.has(r.status);
     const resolvedAt = resolved
-      ? revisionIso(r.appliedAt || r.application?.appliedAt || r.approval?.at || r.updatedAt)
+      ? revisionIso(r.appliedAt || r.application?.appliedAt || r.updatedAt)
       : null;
 
     let source = null;
@@ -194,15 +219,14 @@ export async function buildSupportOverview(
     }
 
     const gap = classifySupportGap(r);
-    const routing = classifyDecisionRouting(r);
+    const routing = classifyDecisionRouting(r, opts);
     const needsAdmin = r.status === 'needs-human' || r.status === 'needs-admin';
     const escalated = Boolean(
-      needsAdmin ||
-        r.closeReason === 'tracked_elsewhere' ||
+      r.closeReason === 'tracked_elsewhere' ||
         isGitHubIssueRef(r.trackingRef) ||
         r.approval?.delegation?.allowed === false ||
         routing.gated ||
-        gap.action === 'park',
+        (gap.action === 'park' && routing.gated),
     );
     if (escalated) escalatedCount += 1;
 
@@ -244,17 +268,18 @@ export async function buildSupportOverview(
       severity: safeSeverity(r),
       createdAt: revisionIso(r.createdAt),
       updatedAt: revisionIso(r.updatedAt),
+      payloadHash: requestPayloadHash(r),
       firstHubResponseAt,
       resolvedAt,
       resolutionSource: source,
       escalated,
-      commentCount: Number(r.commentCount || comments.length || 0),
+      commentCount: Number(r.commentCount || 0),
       lastCommentAt: r.lastCommentAt ? revisionIso(r.lastCommentAt) : null,
       lastCommentBy: r.lastCommentBy || null,
       outcome: r.outcome || requestOutcome(r),
       closeReason: r.closeReason || null,
       trackingRef: r.trackingRef || null,
-      pendingApproval: pendingApprovalFor(r),
+      pendingApproval: pendingApprovalFor(r, opts),
     });
   }
 
@@ -273,7 +298,7 @@ export async function buildSupportOverview(
       inProgress: inProgressCount,
       needsAdmin: awaitingAdminApproval,
       resolved: resolvedCount,
-      escalated: tickets.filter((t) => t.escalated && t.isOpen).length,
+      escalated: tickets.filter((t) => t.escalated).length,
     },
     kpis: {
       openCount,
@@ -342,12 +367,10 @@ function matchesFilter(ticket, filter) {
 export async function supportOverview(principal, requests, query = {}) {
   assertHumanHubAdmin(principal, 'read');
   if (!requests) throw new HttpError(503, 'requests are not configured');
-  const limit = query.limit;
-  const filter = query.filter;
   return buildSupportOverview(requests, {
-    commentsFor: (id) => requests.commentsFor(id),
+    firstHubComments: (ids) => requests.firstHubComments(ids),
     now: () => (typeof requests.now === 'function' ? requests.now() : Date.now()),
-    limit,
-    filter,
+    limit: query.limit,
+    filter: query.filter,
   });
 }

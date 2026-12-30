@@ -39,7 +39,11 @@ const TICKETS: SupportOverviewTicket[] = [
       requestId: 'tkt-open-11111111',
       kind: 'support',
       slug: 'acme',
-      summary: 'support request for acme (tkt-open)',
+      summary: 'support request tkt-open',
+      effect: 'Marks the support ticket applied after the hub admin records that the work is done.',
+      auditStream: 'acme',
+      payloadHash: 'a'.repeat(64),
+      updatedAt: '2026-10-06T10:00:00Z',
       requiresConfirmationStep: false,
       riskTier: 'routine',
       routingReason: 'routine',
@@ -134,7 +138,10 @@ describe('SupportView (#95)', () => {
     expect(html).toContain('Resolved (1)');
     expect(html).toContain('Escalated (1)');
     expect(html).toContain('>Approve</button>');
+    expect(html).toContain('Effect:');
+    expect(html).toContain('Audit stream: acme');
     expect(html).toContain('Auto mode');
+    expect(html).toContain('Turn Auto mode on');
     expect(columnsOf(html, 'Support tickets (spoke to hub)')).toEqual(SUPPORT_COLUMNS);
     expect(html).not.toContain('SECRET');
   });

@@ -46,6 +46,7 @@ export default async function SupportPage({
           settings={null}
           filter={filter}
           reauth={caller.humanState === 'reauth' || caller.humanState === 'none'}
+          retry={caller.humanState === 'retry'}
         />
       </div>
     );
