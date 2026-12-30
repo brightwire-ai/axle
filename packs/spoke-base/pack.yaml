@@ -933,7 +933,7 @@ files:
   - path: defaults/personas/engineering/SOUL.md
     sha256: 26ddc5c436af5cd31627c9576fe80ee26acd6fad0c99391298e3634e450e3fac
   - path: defaults/personas/main/AGENTS.md
-    sha256: eb89f169a9aa9cc4b4f9916d452f53cb582016cb9c91c4f06f27d8871eba1f83
+    sha256: e90fbb589cd556b3c995b7d840bdc511482765c16bca0e81fffcad96e883a320
   - path: defaults/personas/main/IDENTITY.md
     sha256: fb873d733e570faddba1ce61dce85e696738b2fe9c6ec7c3bb3eb488ffd4ff36
   - path: defaults/personas/main/MEMORY.md
@@ -1069,7 +1069,7 @@ files:
   - path: skills/customer-onboarding/references/law-firm.md
     sha256: af12c89ee84c7b99eddf5996ed404ff3f3045b9c275673a46c822aeba209b54b
   - path: skills/delegation-tiers/SKILL.md
-    sha256: ac6102861c60b1972b1f5295598974035edda0d4767552d3fd6789d00a16f02b
+    sha256: 30bbfddc4f320ace153ebe7aae615174f5b719898bed1582d28136875f0a2fa6
   - path: skills/delegation-tiers/fixtures/delegation-tiers.eval.yaml
     sha256: 78bd0fd4740678d749aed42b432525a751d98417da4db5846ae1f884cf9880c0
   - path: skills/email-triage/SKILL.md

@@ -672,7 +672,8 @@ describe('plugins/specialist-router (SC04)', () => {
     }
   });
 
-  it('leads description with active specialist IDs inside OpenClaw Tool Search 180-char truncation cap', () => {
+  it('leads description with active specialist IDs inside OpenClaw Tool Search 180/64-char truncation caps (177/61 visible)', () => {
+    // OpenClaw truncates to maxChars - 3 plus "...".
     writeSpecialists(specialistsPath, {
       version: 1,
       specialists: {
@@ -684,11 +685,36 @@ describe('plugins/specialist-router (SC04)', () => {
     const { api, registered } = mockApi({ enabled: true, specialistsPath });
     plugin.register(api);
     const tool = registered[0].toolOrFactory({ agentId: 'main', sessionKey: 'agent:main:main' });
-    const head180 = tool.description.slice(0, 180);
+    const head177 = tool.description.slice(0, 177);
+    const head61 = tool.description.slice(0, 61);
     for (const id of ['accounting', 'outlook', 'website']) {
-      assert.ok(head180.includes(id), `expected "${id}" in first 180 chars: ${head180}`);
+      assert.ok(head177.includes(id), `expected "${id}" in first 177 chars: ${head177}`);
+      assert.ok(head61.includes(id), `expected "${id}" in first 61 chars: ${head61}`);
     }
-    const head64 = tool.description.slice(0, 64);
-    assert.ok(head64.includes('accounting'), `expected first seat id in first 64 chars: ${head64}`);
+
+    // 12-seat worst-case roster (long ids): all 12 fit inside the 177-char visible budget.
+    const twelve = {};
+    for (let i = 1; i <= 12; i++) {
+      twelve[`specialist-${i}`] = {
+        status: 'active',
+        name: `Specialist ${i}`,
+        owns: `Owns domain ${i}`,
+      };
+    }
+    writeSpecialists(specialistsPath, { version: 1, specialists: twelve });
+    const nextTime = new Date(Date.now() + 2000);
+    fs.utimesSync(specialistsPath, nextTime, nextTime);
+    const tool12 = registered[0].toolOrFactory({ agentId: 'main', sessionKey: 'agent:main:main' });
+    const head12_177 = tool12.description.slice(0, 177);
+    const head12_61 = tool12.description.slice(0, 61);
+    for (let i = 1; i <= 12; i++) {
+      assert.ok(
+        head12_177.includes(`specialist-${i}`),
+        `expected "specialist-${i}" in first 177 chars: ${head12_177}`,
+      );
+    }
+    for (const id of ['specialist-1', 'specialist-10', 'specialist-11']) {
+      assert.ok(head12_61.includes(id), `expected "${id}" in first 61 chars: ${head12_61}`);
+    }
   });
 });

@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../src/config.js';
@@ -22,6 +32,7 @@ import {
   SPECIALIST_DIRECTORY_START,
   SPECIALISTS_FILE,
   stripLegacyMigratedSpecialistBlock,
+  syncAgentsMdFile,
   syncSpecialistDirectoryInAgentsMd,
 } from '../src/specialists.js';
 
@@ -1187,6 +1198,239 @@ test('reconcileSpecialists and reconcile-specialists handler forward specialistR
     assert.ok(
       !sales.deny.includes('gmail__gmail_create_draft'),
       'handler with specialistRedirects=true must expose write tools for redirect',
+    );
+  } finally {
+    await rm(env.dir, { recursive: true, force: true });
+  }
+});
+
+test('syncSpecialistDirectoryInAgentsMd drops only stray/orphan markers and preserves user content and fenced examples', () => {
+  const outlook = makeRow('outlook', {
+    dataAccess: ['workspace', 'outlook'],
+    exclusiveDomains: ['outlook'],
+    laneContract: {
+      owns: 'Email triage and calendar lookups',
+      doesNotOwn: 'CRM writes',
+      handoffRule: 'Pass sender and dates',
+      toolPosture: 'read + draft only',
+    },
+  });
+  const block = renderSpecialistDirectoryBlock([outlook]);
+
+  // 1. Orphan start marker + user notes: reconcile 1 drops ONLY the stray start marker,
+  // appends the well-formed block; reconcile 2 is idempotent and user notes survive.
+  const orphanStart = `# AGENTS.md\n\n${SPECIALIST_DIRECTORY_START}\n\n## My notes\nKeep me.\n`;
+  const r1 = syncSpecialistDirectoryInAgentsMd(orphanStart, [outlook]);
+  const r2 = syncSpecialistDirectoryInAgentsMd(r1, [outlook]);
+  assert.equal(r2, r1, 'second reconcile must be idempotent');
+  assert.match(r2, /## My notes\nKeep me\./);
+  assert.match(r2, /\| `outlook` \|/);
+  assert.equal(r2.split(SPECIALIST_DIRECTORY_START).length - 1, 1);
+  assert.equal(r2.split(SPECIALIST_DIRECTORY_END).length - 1, 1);
+
+  // 2. Orphan start marker + user notes + real well-formed block later:
+  // drops only the orphan start marker, preserves user notes, replaces real block in place.
+  const orphanBeforeReal = `# AGENTS.md\n\n${SPECIALIST_DIRECTORY_START}\n\n## My notes\nKeep me.\n\n${block}`;
+  const fixedBeforeReal = syncSpecialistDirectoryInAgentsMd(orphanBeforeReal, [outlook]);
+  assert.match(fixedBeforeReal, /## My notes\nKeep me\./);
+  assert.equal(fixedBeforeReal.split(SPECIALIST_DIRECTORY_START).length - 1, 1);
+  assert.equal(fixedBeforeReal.split(SPECIALIST_DIRECTORY_END).length - 1, 1);
+
+  // 3. Non-well-formed start/end pair wrapping user notes: drops only the two marker lines.
+  const userInsideMarkers = `# AGENTS.md\n\n${SPECIALIST_DIRECTORY_START}\n\n## My notes\nKeep me.\n\n${SPECIALIST_DIRECTORY_END}\n`;
+  const cleanedEmpty = syncSpecialistDirectoryInAgentsMd(userInsideMarkers, []);
+  assert.equal(cleanedEmpty, '# AGENTS.md\n\n## My notes\nKeep me.\n');
+  const cleanedWithRow = syncSpecialistDirectoryInAgentsMd(userInsideMarkers, [outlook]);
+  assert.match(cleanedWithRow, /## My notes\nKeep me\./);
+  assert.match(cleanedWithRow, /\| `outlook` \|/);
+  assert.equal(cleanedWithRow.split(SPECIALIST_DIRECTORY_START).length - 1, 1);
+
+  // 4. Orphan end marker alone: drops only that line.
+  const orphanEnd = `# AGENTS.md\n\n${SPECIALIST_DIRECTORY_END}\n\n## Keep\nStill here.\n`;
+  assert.equal(
+    syncSpecialistDirectoryInAgentsMd(orphanEnd, []),
+    '# AGENTS.md\n\n## Keep\nStill here.\n',
+  );
+
+  // 5. Foreign heading injected inside an otherwise-looking managed block: never deletes notes.
+  const corruptedManaged =
+    `# AGENTS.md\n\n${SPECIALIST_DIRECTORY_START}\n## Specialists\n\n` +
+    `| Seat | Owns | Do not send |\n|---|---|---|\n| \`old\` | Old | Other |\n\n` +
+    `## My notes\nDo not delete.\n${SPECIALIST_DIRECTORY_END}\n`;
+  const afterCorrupted = syncSpecialistDirectoryInAgentsMd(corruptedManaged, [outlook]);
+  assert.match(afterCorrupted, /## My notes\nDo not delete\./);
+  assert.match(afterCorrupted, /\| `outlook` \|/);
+
+  // 6. Fenced code blocks (``` and ~~~) containing full or orphan marker text are untouched.
+  for (const fence of ['```', '~~~']) {
+    const fencedDoc = `# AGENTS.md\n\n${fence}markdown\n${block}${fence}\n`;
+    assert.equal(
+      syncSpecialistDirectoryInAgentsMd(fencedDoc, []),
+      fencedDoc,
+      `${fence} fenced marker example must be untouched with empty roster`,
+    );
+    const fencedWithReal = syncSpecialistDirectoryInAgentsMd(fencedDoc, [outlook]);
+    assert.ok(
+      fencedWithReal.includes(`${fence}markdown\n${block}${fence}`),
+      `${fence} fenced example must survive adding real block`,
+    );
+    assert.equal(fencedWithReal.split(SPECIALIST_DIRECTORY_START).length - 1, 2);
+    const fencedAfterRetire = syncSpecialistDirectoryInAgentsMd(fencedWithReal, []);
+    assert.equal(fencedAfterRetire, fencedDoc);
+
+    const fencedOrphan = `# AGENTS.md\n\n${fence}markdown\n${SPECIALIST_DIRECTORY_START}\n${fence}\n`;
+    assert.equal(syncSpecialistDirectoryInAgentsMd(fencedOrphan, []), fencedOrphan);
+  }
+});
+
+test('syncAgentsMdFile writes atomically in the same directory, preserves file mode, and retries on concurrent edits', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'axle-agents-atomic-'));
+  const filePath = join(dir, 'AGENTS.md');
+  const outlook = makeRow('outlook', { dataAccess: ['workspace', 'outlook'] });
+  try {
+    // Mode preservation + same-dir temp file + no leftover temp files.
+    for (const mode of [0o600, 0o644]) {
+      await writeFile(filePath, '# Initial AGENTS.md\n', { mode });
+      await chmod(filePath, mode);
+      let sawTmpInSameDir = false;
+      let originalIntactBeforeRename = false;
+      const res = await syncAgentsMdFile(filePath, [outlook], {
+        beforeRename: async ({ tmp }) => {
+          sawTmpInSameDir = dirname(tmp) === dirname(filePath);
+          originalIntactBeforeRename =
+            (await readFile(filePath, 'utf8')) === '# Initial AGENTS.md\n';
+        },
+      });
+      assert.equal(res.changed, true);
+      assert.equal(res.attempts, 1);
+      assert.equal(sawTmpInSameDir, true, 'temp file must live in the same directory');
+      assert.equal(originalIntactBeforeRename, true, 'target must remain intact before rename');
+      const st = await stat(filePath);
+      assert.equal(st.mode & 0o777, mode, `file mode ${mode.toString(8)} must be preserved`);
+      assert.deepEqual(await readdir(dir), ['AGENTS.md'], 'no temp files left behind');
+    }
+
+    // Concurrent edit landing between read and rename triggers retry and preserves the edit.
+    await writeFile(filePath, '# Base\n', { mode: 0o640 });
+    await chmod(filePath, 0o640);
+    const resRetry = await syncAgentsMdFile(filePath, [outlook], {
+      beforeRename: async ({ attempt }) => {
+        if (attempt === 0) {
+          await writeFile(filePath, '# Base\n\n## Concurrent note\nSaved by agent.\n');
+        }
+      },
+    });
+    assert.equal(resRetry.changed, true);
+    assert.equal(resRetry.attempts, 2);
+    const merged = await readFile(filePath, 'utf8');
+    assert.match(merged, /## Concurrent note\nSaved by agent\./);
+    assert.match(merged, /\| `outlook` \|/);
+    assert.deepEqual(await readdir(dir), ['AGENTS.md']);
+
+    // Persistent concurrent edits exhaust retries cleanly without clobbering or leaving tmp files.
+    await writeFile(filePath, '# Start\n');
+    let counter = 0;
+    const resSkipped = await syncAgentsMdFile(filePath, [outlook], {
+      maxRetries: 2,
+      beforeRename: async () => {
+        counter += 1;
+        await writeFile(filePath, `# External edit ${counter}\n`);
+      },
+    });
+    assert.equal(resSkipped.changed, false);
+    assert.equal(resSkipped.skippedConcurrent, true);
+    assert.equal(await readFile(filePath, 'utf8'), '# External edit 2\n');
+    assert.deepEqual(await readdir(dir), ['AGENTS.md']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('stripLegacyMigratedSpecialistBlock is surgical (preserves CRLF, fenced blank lines, and unrelated empty ## Tools headings)', () => {
+  const doc =
+    '# AGENTS.md\r\n' +
+    '\r\n' +
+    '## Tools\r\n' +
+    '\r\n' +
+    '## Code sample\r\n' +
+    '\r\n' +
+    '```text\r\n' +
+    'line 1\r\n' +
+    '\r\n' +
+    '\r\n' +
+    '\r\n' +
+    'line 2\r\n' +
+    '```\r\n' +
+    '\r\n' +
+    '## Tools\r\n' +
+    '\r\n' +
+    '### Local notes (migrated from TOOLS.md)\r\n' +
+    '\r\n' +
+    '# Specialists\r\n' +
+    '\r\n' +
+    'No runtime specialists are active.\r\n' +
+    '\r\n' +
+    '## End\r\n' +
+    'Done.\r\n';
+  const expected =
+    '# AGENTS.md\r\n' +
+    '\r\n' +
+    '## Tools\r\n' +
+    '\r\n' +
+    '## Code sample\r\n' +
+    '\r\n' +
+    '```text\r\n' +
+    'line 1\r\n' +
+    '\r\n' +
+    '\r\n' +
+    '\r\n' +
+    'line 2\r\n' +
+    '```\r\n' +
+    '\r\n' +
+    '## End\r\n' +
+    'Done.\r\n';
+  assert.equal(stripLegacyMigratedSpecialistBlock(doc), expected);
+});
+
+test('truncated legacy directory (+N more footer) is recognised in TOOLS.md and fully stripped from AGENTS.md', async () => {
+  const header =
+    '# Specialists\n\nNever say you lack a tool for a domain below; delegate to the owning seat. Details: specialists/<id>.md.\n\n| Seat | Owns | Do not send |\n|---|---|---|\n| `old` | Old tasks | Other domains |';
+  const truncatedDirect = `${header}\n(+3 more; see specialists/)\n`;
+  const truncatedBlank = `${header}\n\n(+3 more; see specialists/)\n`;
+  assert.equal(isSidecarToolsMd(truncatedDirect), true);
+  assert.equal(isSidecarToolsMd(truncatedBlank), true);
+
+  for (const legacy of [truncatedDirect, truncatedBlank]) {
+    const migrated = `# AGENTS.md\n\n## Tools\n\n### Local notes (migrated from TOOLS.md)\n\n${legacy}`;
+    const cleaned = stripLegacyMigratedSpecialistBlock(migrated);
+    assert.doesNotMatch(cleaned, /specialists\//);
+    assert.doesNotMatch(cleaned, /\(\+3 more/);
+    assert.doesNotMatch(cleaned, /### Local notes \(migrated from TOOLS\.md\)/);
+    assert.doesNotMatch(cleaned, /^## Tools$/m);
+    assert.equal(cleaned, '# AGENTS.md\n');
+  }
+
+  const env = await makeEnv({ mainEntry: { name: 'Main' } });
+  try {
+    await mkdir(join(env.workspaceDir, 'main'), { recursive: true });
+    await writeFile(join(env.workspaceDir, 'main', 'TOOLS.md'), truncatedDirect);
+    await writeFile(
+      join(env.workspaceDir, 'main', 'AGENTS.md'),
+      `# AGENTS.md\n\n## Tools\n\n### Local notes (migrated from TOOLS.md)\n\n${truncatedDirect}`,
+    );
+    await applySpecialistRegistry({
+      rows: [],
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+    });
+    await assert.rejects(() => access(join(env.workspaceDir, 'main', 'TOOLS.md')));
+    assert.equal(
+      await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8'),
+      '# AGENTS.md\n',
     );
   } finally {
     await rm(env.dir, { recursive: true, force: true });

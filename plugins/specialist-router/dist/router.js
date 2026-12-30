@@ -137,7 +137,7 @@ function createIndexCache() {
 function buildDescription(seats) {
   const ids = seats.map((s) => s.id).join(', ');
   const lines = [
-    `Delegate to active specialists (${ids}). Never refuse domain work owned by a seat below.`,
+    `Seats: ${ids}. Delegate owned domain work; never refuse.`,
   ];
   for (const s of seats) {
     const extra = s.doesNotOwn ? ` (not: ${s.doesNotOwn})` : '';

@@ -149,6 +149,43 @@ assert got == "# Fresh pack AGENTS.md\n\nUpdated instructions.\n\n" + dir_block 
 # Second boot is a no-op with identical output.
 subprocess.run([sys.executable, "-c", body], check=True, stdout=subprocess.DEVNULL)
 assert open(main_agents, encoding="utf-8").read() == got
+
+# Orphan start marker without a well-formed block must NOT copy marker or user notes.
+fresh_expected = "# Fresh pack AGENTS.md\n\nUpdated instructions.\n"
+open(main_agents, "w").write(
+    "# Old pack AGENTS.md\n\n<!-- axle:specialist-directory:start -->\n\n## My notes\nKeep safe.\n"
+)
+subprocess.run([sys.executable, "-c", body], check=True, stdout=subprocess.DEVNULL)
+assert open(main_agents, encoding="utf-8").read() == fresh_expected
+
+# Orphan start marker before a real well-formed block preserves ONLY the real block.
+open(main_agents, "w").write(
+    "# Old\n\n<!-- axle:specialist-directory:start -->\n\n## My notes\nOld.\n\n" + dir_block + "\n"
+)
+subprocess.run([sys.executable, "-c", body], check=True, stdout=subprocess.DEVNULL)
+assert open(main_agents, encoding="utf-8").read() == "# Fresh pack AGENTS.md\n\nUpdated instructions.\n\n" + dir_block + "\n"
+
+# Non-well-formed start/end pair (user content inside markers) must NOT be copied.
+open(main_agents, "w").write(
+    "# Old\n\n<!-- axle:specialist-directory:start -->\n\n## My notes\nNot a directory.\n\n<!-- axle:specialist-directory:end -->\n"
+)
+subprocess.run([sys.executable, "-c", body], check=True, stdout=subprocess.DEVNULL)
+assert open(main_agents, encoding="utf-8").read() == fresh_expected
+
+# Fenced code block containing marker text is ignored when no real block exists.
+open(main_agents, "w").write("# Old\n\n```markdown\n" + dir_block + "\n```\n")
+subprocess.run([sys.executable, "-c", body], check=True, stdout=subprocess.DEVNULL)
+assert open(main_agents, encoding="utf-8").read() == fresh_expected
+
+# When both a fenced example and a real block exist, ONLY the real block is preserved.
+real_block = (
+    "<!-- axle:specialist-directory:start -->\n"
+    "## Specialists\n\n| Seat | Owns | Do not send |\n|---|---|---|\n| `sales` | Deals | Mail |\n"
+    "<!-- axle:specialist-directory:end -->"
+)
+open(main_agents, "w").write("# Old\n\n```markdown\n" + dir_block + "\n```\n\n" + real_block + "\n")
+subprocess.run([sys.executable, "-c", body], check=True, stdout=subprocess.DEVNULL)
+assert open(main_agents, encoding="utf-8").read() == "# Fresh pack AGENTS.md\n\nUpdated instructions.\n\n" + real_block + "\n"
 print("refreshPersonaFiles preserves main specialist directory block ok")
 PY
 pass

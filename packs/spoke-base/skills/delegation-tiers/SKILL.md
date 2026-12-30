@@ -10,7 +10,7 @@ description: >-
   or pure one-line checks the owner must keep.
 metadata:
   owner: axle-platform
-  version: 1.4.1
+  version: 1.4.2
   verification: fixtures/delegation-tiers.eval.yaml
   origin: "gateway templates ADR-009 / PRD four tiers (GT03); 1.4.0 (2026-12-11, SC08): Slim-main Specialist Cohort delegation, TOOLS.md directory, delegate_to_specialist, anti-refusal rule, and policy-engine redirect hints; 1.4.2 (2026-12-30): route live Specialist Directory through AGENTS.md (TOOLS.md retired in OpenClaw 2026.10.35)"
 ---

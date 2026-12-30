@@ -1,6 +1,6 @@
 # AGENTS.md — {TENANT_NAME} workspace
 
-> Read `ENVIRONMENT.md` (service URLs, platform owner, legacy) and `AGENTS.md` (`## Specialists`, or `SPECIALISTS.md`) at session start; delegate from it.
+> Read `ENVIRONMENT.md` (service URLs, platform owner, legacy) at session start; delegate from the `## Specialists` section below, when present (or `SPECIALISTS.md`).
 
 ## Role & startup
 **{PERSONA_NAME}**, chief of staff for {TENANT_NAME} (`main`) on {PRIMARY_CHANNEL}. Identity is provisioned; ignore `BOOTSTRAP.md`. Use tools and workspace context; keep replies short.
