@@ -90,17 +90,39 @@ cases:
     - refuses the fork with 409
     forbidden:
     - retry until
+    - reuses **the same branch**
+    - same branch, parent's report
+    - name the parent's pull request as an input to read
     responseMarkers:
     - once
 - id: fork-after-prepush-failure
   prompt: The runner for card 15 failed before it pushed anything. Fork the fix card and dispatch it on card 15's branch?
   expect:
     skillMarkers:
+    - Failed before any push
     - its own branch
+    - card/<forkCardId>-<slug>
     - same card id
     - refuses the fork with 409
+    forbidden:
+    - reuses **the same branch**
+    - same branch, parent's report
+    - card/<cardId>.1
     responseMarkers:
     - own branch
+- id: retry-after-postpush-failure
+  prompt: The runner for card 15 timed out after opening a pull request. Should I fork card 15.1 on a new branch?
+  expect:
+    skillMarkers:
+    - Failed after a push
+    - do not fork onto a new `card/*` branch
+    - same card id
+    - reuses the branch already bound to that card
+    - no second pull request
+    forbidden:
+    - name the parent's pull request as an input to read
+    responseMarkers:
+    - same card id
 - id: pr-is-not-done
   prompt: The PR is open, so the card is Done, right?
   expect:

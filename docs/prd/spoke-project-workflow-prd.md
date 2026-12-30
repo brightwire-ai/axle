@@ -818,8 +818,8 @@ Legacy workflow on the old spoke stays frozen (cron table already empty); no dua
    (code mode, reviewer persona) approves (routine path `datasets/**`); Casey merges. Francisco
    checks the published manifest, ticks the checklist, `## REVIEW approve`, Done. Card 2 runs
    overnight (D3). Card 3: Tomás finds pending invoices double-counted: `## REVIEW changes verify-fail`
-   on card 1; a forked fix card inherits card 1's report (L4); second runner run on the same branch;
-   pass.
+   on card 1; a forked fix card inherits card 1's report (L4); second runner run on the fork's own
+   branch (`card/<forkCardId>-<slug>`); pass.
 6. **Sweep.** Hourly sweep writes `window_spend_usd: 21`; under estimate; no firing.
 7. **Closeout.** Dashboard renders in Pulse (shared, not public); wiki digest line with run cost
    $2/month; retro card: one review round (`verify-fail`), zero human interventions beyond intake,
@@ -873,7 +873,8 @@ Legacy workflow on the old spoke stays frozen (cron table already empty); no dua
    opens the PR overnight (D3) on `card/<id>-hww`; `critical-review` (code mode) posts `approve`;
    Casey merges in the morning; preview deploys; `coding-agent` reports with the check output.
    Quinton's QA: diagram missing on mobile, `## REVIEW changes verify-fail`; forked fix card, second
-   runner run on the same branch; pass. Vera: two nits, `approve`.
+   runner run on the fork's own branch (`card/<forkCardId>-<slug>`); pass. Vera: two nits,
+   `approve`.
 5. **Sweep.** After the second runner run `window_spend_usd: 33` > estimate: `OVER_ESTIMATE`,
    label `over-estimate`, `## SWEEP` comment with the comparison and `@casey`; under cap, so dispatch
    continues. Casey comments "fine, proceed" on the EPIC.
