@@ -55,9 +55,13 @@ upstream container images.
    database drivers. Component, version, source URL, and how to replace
    the library are in the LGPL section of [NOTICE](../../NOTICE).
 
-4. **Twenty.** `modules/twenty/module.yaml` pins `twentycrm/twenty` v2.15.0.
-   The upstream `LICENSE` at git ref `twenty/v2.15.0` is AGPL-3.0, and it says
+4. **Twenty.** `modules/twenty/module.yaml` pins `twentycrm/twenty` v2.73.0.
+   The upstream `LICENSE` at git ref `twenty/v2.73.0` is AGPL-3.0, and it says
    files marked `@license Enterprise` are under a commercial license instead.
+   It also states that some packages (the application development toolkit,
+   `twenty-ui`, and `packages/twenty-apps`) are under the MIT license and adds
+   an AGPLv3 section 7 additional permission (Twenty Application Exception)
+   that does not apply to Twenty itself.
    Decided 2026-12-07: classification of this upstream, with Documenso,
    Open WebUI, Planka, and the Mattermost Team Edition default, is tracked
    on #1676.

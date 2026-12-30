@@ -122,5 +122,22 @@ a top-level `auth.<provider>` and its `values.schema.json` rejects unknown keys 
 `twenty.auth.password.enabled: false` removes the password form once a provider is on; sign-up stays
 governed by `twenty.signUpDisabled`. Twenty's own Google/Microsoft *APIs* integrations (Gmail, Calendar,
 Outlook sync: `MESSAGING_PROVIDER_*`, `CALENDAR_PROVIDER_*`) are not part of this module yet; the chart sets
-`AUTH_MICROSOFT_APIS_CALLBACK_URL` only because Twenty v2.15 refuses to boot without it once Microsoft
+`AUTH_MICROSOFT_APIS_CALLBACK_URL` only because Twenty (v2.15 through v2.73) refuses to boot without it once Microsoft
 sign-in is on. Tests: `chart/tests/test_auth.sh`.
+
+## Upgrades
+
+Fresh installs start on the chart default (`v2.73.0`). Existing spokes still on `v2.15.0` must follow
+[`migrations/staged-upgrade-v2.15-to-v2.73.md`](migrations/staged-upgrade-v2.15-to-v2.73.md) instead of jumping
+directly to `v2.73.0`: in the same fleet change that adopts the new `module-twenty` chart version, pin
+`values.image` on that spoke's `twenty` entry in `spokes/<slug>/modules.yaml` to Stage 1, advance one stage
+per fleet change with its pre-upgrade backup and verification gates, and remove the override for Stage 6.
+
+`migrations/migrate.sh` enforces the documented stage boundaries (`2.24.0`, `2.35.0`, `2.45.0`, `2.55.0`,
+`2.69.0`) before running `yarn command:prod upgrade` on an existing database that is not already up to date,
+refusing any rollout that would skip a boundary, and records completed stages in `axle_migrate.completed_stage`
+after the post-upgrade `Up to date` check passes. Fresh databases and already up-to-date re-syncs are exempt
+from the staged-upgrade guard; documented single hops and upgrades beyond `v2.73.0` crossing no boundary pass
+it cleanly. There is no bypass (no chart value, environment variable, or CLI flag); the only way past a stage
+boundary is to run the real stage image as documented in
+[`migrations/staged-upgrade-v2.15-to-v2.73.md`](migrations/staged-upgrade-v2.15-to-v2.73.md).

@@ -117,7 +117,8 @@ module:
   hostnamePrefix: crm
 
 # Digest-pinned images (module.yaml spec.images).
-image: docker.io/twentycrm/twenty@sha256:0f4ff7617ca3dbf17b10f566bbcf5b1b3c6dffd409e6da6d7ba0493d1583f330
+# twentycrm/twenty:v2.73.0 multi-arch OCI index digest (linux/amd64, linux/arm64; 2026-12-29).
+image: docker.io/twentycrm/twenty@sha256:89299bb3ae657a1569d8dff5845ebb2955086e9746d3352805b611ca5d6a22ed
 tools:
   image: registry.example.com/axle/module-tools@sha256:0000000000000000000000000000000000000000000000000000000000000000
 
@@ -188,12 +189,12 @@ twenty:
       enabled: false
       clientIdKey: TWENTY_MICROSOFT_CLIENT_ID
       clientSecretKey: TWENTY_MICROSOFT_CLIENT_SECRET
-      # Twenty (v2.12 through v2.15) hard-codes the `common` Entra endpoint, so the app registration
+      # Twenty (v2.12 through v2.73) hard-codes the `common` Entra endpoint, so the app registration
       # must be multi-tenant (AzureADMultipleOrgs); a single-tenant app answers AADSTS50194. It is a
       # separate app from the realm's Keycloak broker app; "Assignment required" on its enterprise app
       # keeps it to the customer's people (README "Sign-in methods", per-spoke checklist).
       callbackUrl: ""
-      # AUTH_MICROSOFT_APIS_CALLBACK_URL: Twenty v2.15 validates it whenever AUTH_MICROSOFT_ENABLED
+      # AUTH_MICROSOFT_APIS_CALLBACK_URL: Twenty (v2.15 through v2.73) validates it whenever AUTH_MICROSOFT_ENABLED
       # and refuses to boot without it. Empty = https://<module hostname>/auth/microsoft-apis/get-access-token.
       # Not rendered when twenty.extraEnv already sets it (spokes that pinned it there first).
       apisCallbackUrl: ""

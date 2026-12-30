@@ -16,8 +16,8 @@ spec:
     path: chart
   images:
     - name: twenty
-      version: v2.15.0
-      ref: docker.io/twentycrm/twenty@sha256:0f4ff7617ca3dbf17b10f566bbcf5b1b3c6dffd409e6da6d7ba0493d1583f330
+      version: v2.73.0
+      ref: docker.io/twentycrm/twenty@sha256:89299bb3ae657a1569d8dff5845ebb2955086e9746d3352805b611ca5d6a22ed
       valuesKey: image
     - name: valkey
       version: 8-alpine
@@ -65,7 +65,7 @@ spec:
         script: migrations/backup.sh
       migration:
         kind: argo-sync-job
-        description: migrations/migrate.sh with the new image in wave -1 (database:init:prod on an empty schema, command:prod upgrade otherwise, cache flushes); refuses a database migrated by a newer Twenty than the image and requires upgrade:status "Up to date" afterwards. The server and worker Deployments set DISABLE_DB_MIGRATIONS=true.
+        description: migrations/migrate.sh with the new image in wave -1 (database:init:prod on an empty schema, command:prod upgrade otherwise, cache flushes); refuses a database migrated by a newer Twenty than the image, enforces staged upgrade boundaries with no bypass, requires upgrade:status "Up to date" afterwards, and records completed stages in axle_migrate.completed_stage. The server and worker Deployments set DISABLE_DB_MIGRATIONS=true.
         template: templates/hook-migrate.yaml
         script: migrations/migrate.sh
       postSyncVerify:

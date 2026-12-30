@@ -410,8 +410,8 @@ export async function listObjectMetadata(creds: TenantCreds): Promise<any[]> {
     const paths: Record<string, any> = spec?.paths ?? {};
 
     // Collection object paths look like "/companies", "/people" (no params, no
-    // batch/duplicates/merge/groupBy/restore prefixes).
-    const HELPERS = /(^batch\/|\/duplicates$|\/merge$|\/groupBy$|^restore\/|^open-api)/;
+    // batch/duplicates/merge/groupBy or prefix/suffix restore helpers).
+    const HELPERS = /(^batch\/|\/duplicates$|\/merge$|\/groupBy$|^restore\/|\/restore$|^open-api)/;
     const objectNames = Object.keys(paths)
       .map((p) => p.replace(/^\//, ''))
       .filter((p) => p && !p.includes('{') && !HELPERS.test(p));

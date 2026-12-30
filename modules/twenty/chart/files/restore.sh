@@ -60,6 +60,8 @@ SQL
 }
 before=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 log "tables before: $before; dropping the non-system schemas and the public objects (extensions kept)"
+# Stale completion markers must not survive a restore.
+psql -v ON_ERROR_STOP=1 -q -c "DROP SCHEMA IF EXISTS axle_migrate CASCADE;"
 psql -v ON_ERROR_STOP=1 -tAqc "select format('DROP SCHEMA %I CASCADE;', nspname) from pg_namespace where nspname not in ('pg_catalog','information_schema','pg_toast','public') and nspname not like 'pg_temp%' and nspname not like 'pg_toast_temp%'" | psql -v ON_ERROR_STOP=1 -q
 drop_public_objects
 gunzip -c /tmp/restore.sql.gz | psql -v ON_ERROR_STOP=1 -q

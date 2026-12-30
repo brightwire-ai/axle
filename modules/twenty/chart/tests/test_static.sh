@@ -27,6 +27,8 @@ jsonschema.validate(m, json.load(open(f"{repo}/schemas/module.schema.json")))
 jsonschema.validate(d, json.load(open(f"{repo}/schemas/data-contract.schema.json")))
 chart = yaml.safe_load(open(f"{mod}/chart/Chart.yaml"))
 assert chart["name"] == m["spec"]["chart"]["name"], "chart name drift"
+twenty_img = next(img for img in m["spec"]["images"] if img["name"] == "twenty")
+assert chart["appVersion"] == twenty_img["version"], f"chart appVersion {chart['appVersion']!r} != module twenty version {twenty_img['version']!r}"
 assert d["metadata"]["module"] == m["metadata"]["name"]
 vals = yaml.safe_load(open(f"{mod}/chart/values.yaml"))
 def dig(o, path):
