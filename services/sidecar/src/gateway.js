@@ -19,7 +19,15 @@
 
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { normalizeOpenclawVersion } from './openclaw-version.js';
+import {
+  emitStaleDrainDiagnostic,
+  extractRpcTaskRows,
+  readPersistedTaskSnapshot,
+  resolveInstanceStartedAt,
+  summarizeDrainTasks,
+} from './drain-tasks.js';
+import { log } from './log.js';
+import { normalizeOpenclawVersion, readGatewayVersionStamp } from './openclaw-version.js';
 
 // A bounded turn needs operator.write for the `agent` method and operator.admin for the run's
 // provider/model override (the gateway's resolveAllowModelOverrideFromClient); `openclaw agent
@@ -48,12 +56,26 @@ export class GatewayRpc {
     timeoutMs = 8000,
     WebSocketImpl = globalThis.WebSocket,
     clientVersion = '0.0.0-sidecar',
+    stateDir = '',
+    stateDbPath = '',
+    gatewayVersionFile = '',
+    procRoot = '/proc',
+    readTaskRegistry = null,
+    findGatewayPid = null,
+    now = Date.now,
   }) {
     this.url = url.replace(/^http/, 'ws');
     this.token = token;
     this.timeoutMs = timeoutMs;
     this.WebSocket = WebSocketImpl;
     this.clientVersion = clientVersion;
+    this.stateDir = stateDir;
+    this.stateDbPath = stateDbPath;
+    this.gatewayVersionFile = gatewayVersionFile;
+    this.procRoot = procRoot;
+    this.readTaskRegistry = readTaskRegistry;
+    this.findGatewayPid = findGatewayPid;
+    this.now = now;
   }
 
   get enabled() {
@@ -409,50 +431,105 @@ export class GatewayRpc {
     );
   }
 
-  /** { activeRuns, runningTasks, queuedTasks, sessions } from sessions.list + status. */
+  /**
+   * Read task counts/rows from `status` (falling back to the read-only state
+   * SQLite task registry when `status` carries no row list) and classify stale
+   * rows from earlier gateway instances out of the live drain count.
+   */
+  async readDrainSummary(call, hello, sessions) {
+    let st = null;
+    try {
+      st = await call('status', {});
+    } catch {
+      /* status optional */
+    }
+    const reportedRunning = Number(st?.tasks?.byStatus?.running || 0) || 0;
+    const reportedQueued = Number(st?.tasks?.byStatus?.queued || 0) || 0;
+    const rpcTasks = extractRpcTaskRows(st, sessions);
+    let persisted = null;
+    if (rpcTasks === null && (this.readTaskRegistry || this.stateDbPath || this.stateDir)) {
+      persisted = this.readTaskRegistry
+        ? await this.readTaskRegistry({ sessions })
+        : await readPersistedTaskSnapshot({
+            stateDir: this.stateDir,
+            stateDbPath: this.stateDbPath,
+            sessions,
+          });
+    }
+    const taskRows = rpcTasks ?? persisted?.tasks ?? [];
+    let instanceStartedAt = resolveInstanceStartedAt({
+      statusPayload: st,
+      helloPayload: hello,
+      bootStartedAt: persisted?.instanceStartedAt ?? null,
+      nowMs: this.now(),
+    });
+    if (instanceStartedAt === null && this.gatewayVersionFile) {
+      const gatewayPid = this.findGatewayPid ? await this.findGatewayPid().catch(() => null) : null;
+      const versionStamp = await readGatewayVersionStamp(this.gatewayVersionFile, {
+        procRoot: this.procRoot,
+        gatewayPid,
+      });
+      instanceStartedAt = resolveInstanceStartedAt({
+        statusPayload: st,
+        helloPayload: hello,
+        bootStartedAt: persisted?.instanceStartedAt ?? null,
+        versionStamp,
+        nowMs: this.now(),
+      });
+    }
+    return summarizeDrainTasks({
+      tasks: taskRows,
+      instanceStartedAt,
+      reportedRunning,
+      reportedQueued,
+    });
+  }
+
+  /** { activeRuns, runningTasks, queuedTasks, drainCount, staleTasks, sessions } from sessions.list + status. */
   async activity() {
-    return this.session(async (call) => {
+    return this.session(async (call, hello) => {
       const list = await call('sessions.list', { activeMinutes: 60, limit: 200 });
       const sessions = Array.isArray(list?.sessions) ? list.sessions : [];
       const active = sessions.filter((s) => sessionHasLiveRun(s));
-      let tasks = { running: 0, queued: 0 };
-      try {
-        const st = await call('status', {});
-        tasks = {
-          running: Number(st?.tasks?.byStatus?.running || 0),
-          queued: Number(st?.tasks?.byStatus?.queued || 0),
-        };
-      } catch {
-        /* status optional */
-      }
+      const summary = await this.readDrainSummary(call, hello, sessions);
       return {
         activeRuns: active.length,
         activeKeys: active.map((s) => s.key),
-        runningTasks: tasks.running,
-        queuedTasks: tasks.queued,
+        runningTasks: summary.runningTasks,
+        queuedTasks: summary.queuedTasks,
+        reportedRunningTasks: summary.reportedRunning,
+        reportedQueuedTasks: summary.reportedQueued,
+        drainCount: summary.drainCount,
+        staleTasks: summary.staleTasks,
+        staleTaskIds: summary.staleTaskIds,
+        staleTasksOnly: summary.staleOnly,
+        drainDiagnostic: summary.diagnostic,
         sessions: sessions.length,
       };
     });
   }
 
   /**
-   * Sessions, task counters, and cron jobs for the idle view. Same reads as
-   * activity() plus cron.list. The caller decides idle; this method only fetches.
+   * Sessions, classified task counters, and cron jobs for the idle view. Same
+   * reads as activity() plus cron.list. The caller decides idle; this method
+   * only fetches and classifies.
    */
   async idleSnapshot() {
-    return this.session(async (call) => {
+    return this.session(async (call, hello) => {
       const list = await call('sessions.list', { activeMinutes: 60, limit: 200 });
       const sessions = Array.isArray(list?.sessions) ? list.sessions : [];
-      let tasks = { running: 0, queued: 0 };
-      try {
-        const st = await call('status', {});
-        tasks = {
-          running: Number(st?.tasks?.byStatus?.running || 0),
-          queued: Number(st?.tasks?.byStatus?.queued || 0),
-        };
-      } catch {
-        /* status optional */
-      }
+      const summary = await this.readDrainSummary(call, hello, sessions);
+      const tasks = {
+        running: summary.runningTasks,
+        queued: summary.queuedTasks,
+        reportedRunning: summary.reportedRunning,
+        reportedQueued: summary.reportedQueued,
+        drainCount: summary.drainCount,
+        staleTasks: summary.staleTasks,
+        staleTaskIds: summary.staleTaskIds,
+        staleOnly: summary.staleOnly,
+        diagnostic: summary.diagnostic,
+      };
       let crons = [];
       try {
         const listed = await call('cron.list', {});
@@ -711,6 +788,7 @@ export class Gateway {
     pollMs = 5000,
     now = Date.now,
     sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+    logger = log,
   }) {
     const started = now();
     const deadline = started + Math.max(0, idleWaitSeconds) * 1000;
@@ -718,17 +796,32 @@ export class Gateway {
     let rpcError = null;
     let polls = 0;
     let lastActivity = null;
+    let lastDiagKey = '';
     for (;;) {
       polls++;
       if (last.health !== 'down' && this.rpc?.enabled) {
         try {
           lastActivity = await this.rpc.activity();
           rpcError = null;
-          if (
-            lastActivity.activeRuns === 0 &&
-            lastActivity.runningTasks === 0 &&
-            lastActivity.queuedTasks === 0
-          ) {
+          const blockingTasks =
+            typeof lastActivity.drainCount === 'number'
+              ? lastActivity.drainCount
+              : (Number(lastActivity.runningTasks) || 0) + (Number(lastActivity.queuedTasks) || 0);
+          if (lastActivity.drainDiagnostic) {
+            const diagKey = lastActivity.drainDiagnostic.staleIds.join(',');
+            if (diagKey && diagKey !== lastDiagKey) {
+              lastDiagKey = diagKey;
+              emitStaleDrainDiagnostic(
+                {
+                  diagnostic: lastActivity.drainDiagnostic,
+                  drainCount: blockingTasks,
+                  staleOnly: Boolean(lastActivity.staleTasksOnly),
+                },
+                { logger, context: 'wait-for-idle' },
+              );
+            }
+          }
+          if (lastActivity.activeRuns === 0 && blockingTasks === 0) {
             return {
               idle: true,
               source: 'sessions.list',
@@ -736,6 +829,7 @@ export class Gateway {
               waitedMs: now() - started,
               polls,
               activity: lastActivity,
+              ...(lastActivity.drainDiagnostic ? { diagnostic: lastActivity.drainDiagnostic } : {}),
             };
           }
         } catch (err) {
@@ -772,6 +866,7 @@ export class Gateway {
       polls,
       activity: lastActivity,
       timedOut: true,
+      ...(lastActivity?.drainDiagnostic ? { diagnostic: lastActivity.drainDiagnostic } : {}),
     };
   }
 

@@ -22,6 +22,9 @@ export class FakeGateway {
     toolEvents = null,
     crons = [],
     taskCounts = null,
+    tasks = null,
+    instanceStartedAt = null,
+    uptimeMs = null,
     serverVersion = null,
   } = {}) {
     this.token = token;
@@ -42,6 +45,9 @@ export class FakeGateway {
     this.toolEvents = toolEvents;
     this.crons = crons;
     this.taskCounts = taskCounts || { running: 0, queued: 0 };
+    this.tasks = tasks;
+    this.instanceStartedAt = instanceStartedAt;
+    this.uptimeMs = uptimeMs;
     this.serverVersion = serverVersion;
   }
 
@@ -120,7 +126,13 @@ export class FakeGateway {
       const stored = this.sessions.map((row) =>
         typeof row === 'string'
           ? { key: row, hasActiveRun: false }
-          : { hasActiveRun: false, ...row },
+          : row &&
+              typeof row === 'object' &&
+              !Object.hasOwn(row, 'hasActiveRun') &&
+              Array.isArray(row.activeRunIds) &&
+              row.activeRunIds.length > 0
+            ? { ...row }
+            : { hasActiveRun: false, ...row },
       );
       let rows = [...stored, ...active];
       if (params?.agentId)
@@ -178,11 +190,14 @@ export class FakeGateway {
     }
     if (method === 'status')
       return ws.res(id, true, {
+        ...(this.instanceStartedAt != null ? { startedAt: this.instanceStartedAt } : {}),
+        ...(this.uptimeMs != null ? { uptimeMs: this.uptimeMs } : {}),
         tasks: {
           byStatus: {
             running: this.taskCounts?.running || 0,
             queued: this.taskCounts?.queued || 0,
           },
+          ...(Array.isArray(this.tasks) ? { records: this.tasks } : {}),
         },
       });
     if (method === 'cron.list') return ws.res(id, true, { jobs: this.crons || [] });
