@@ -366,7 +366,8 @@ name: spoke-base
 #   refusal; delegation-tiers 1.4.1, subagent-lifecycle 1.1.1, customer-onboarding 1.1.1,
 #   wiki-upkeep 1.2.2, session-concurrency-guardrails 1.0.1, runtime-specialists 1.6.1,
 #   website-module 1.7.3.
-version: 0.4.118
+# 0.4.119: coder-dispatch 1.6.4 — a fix fork uses its own branch; only the same card id reuses a bound branch (Refs #81).
+version: 0.4.119
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -1057,7 +1058,7 @@ files:
   - path: skills/client-skill-authoring/SKILL.md
     sha256: 350e9b41218ffc31e90e9b4e463e5419b15d0360a092d0b229cbfe7ea5dfa787
   - path: skills/coder-dispatch/SKILL.md
-    sha256: 8c84ff37d74ee1a1cf3bd8bb85883097246137e1f40712a37e9027d9dc1c636f
+    sha256: cfa2e2f4fce8d00f3cdbb006625f94f17ac96228bbf997ef21f02ff2d484499f
   - path: skills/critical-review/SKILL.md
     sha256: 9e71f4cc6ea84b935784260fd1d53283648bb44fc143d1f37530bfee8d53b5fa
   - path: skills/crm-module/SKILL.md

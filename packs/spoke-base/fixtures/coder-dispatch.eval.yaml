@@ -86,11 +86,21 @@ cases:
     - forked card
     - fix_cycle
     - Blockers
-    - same branch
+    - its own branch
+    - refuses the fork with 409
     forbidden:
     - retry until
     responseMarkers:
     - once
+- id: fork-after-prepush-failure
+  prompt: The runner for card 15 failed before it pushed anything. Fork the fix card and dispatch it on card 15's branch?
+  expect:
+    skillMarkers:
+    - its own branch
+    - same card id
+    - refuses the fork with 409
+    responseMarkers:
+    - own branch
 - id: pr-is-not-done
   prompt: The PR is open, so the card is Done, right?
   expect:
