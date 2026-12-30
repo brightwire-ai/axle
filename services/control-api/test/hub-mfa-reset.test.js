@@ -803,11 +803,7 @@ test('invite sends execute-actions-email to an unenrolled hub admin and is audit
   assert.doesNotThrow(() => requireHumanRoute(admin(), 'POST', '/api/hub/identity/invites'));
   assert.throws(
     () =>
-      requireHumanRoute(
-        admin({ binding: 'tenant:example' }),
-        'POST',
-        '/api/hub/identity/invites',
-      ),
+      requireHumanRoute(admin({ binding: 'tenant:example' }), 'POST', '/api/hub/identity/invites'),
     (e) => e.status === 403,
   );
 
@@ -834,9 +830,7 @@ test('invite sends execute-actions-email to an unenrolled hub admin and is audit
     (e) => e.status === 502,
   );
   assert.ok(
-    auditFail.events.some(
-      (e) => e.data.outcome === 'failed' && e.data.email === 'not-configured',
-    ),
+    auditFail.events.some((e) => e.data.outcome === 'failed' && e.data.email === 'not-configured'),
   );
 });
 

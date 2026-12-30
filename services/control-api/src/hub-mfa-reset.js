@@ -392,10 +392,7 @@ export class HubMfaReset {
       throw new HttpError(503, 'identity reset is not configured');
     }
     const user = await this.keycloak.getUser(userId);
-    if (
-      user.serviceAccountClientId ||
-      String(user.username || '').startsWith('service-account-')
-    ) {
+    if (user.serviceAccountClientId || String(user.username || '').startsWith('service-account-')) {
       throw new HttpError(403, 'cannot send an onboarding invite to a service account');
     }
     if (user.enabled === false) {
