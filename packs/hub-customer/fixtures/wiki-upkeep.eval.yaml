@@ -14,8 +14,11 @@ cases:
     - '## SCOPE'
     - 'task.draft === true'
     - GET /api/repos/
+    - '%2F'
     - checks.outcomes
     - headSha
+    - readyPaths
+    - RUNNER_REPO_POLICIES
     - node scripts/wiki-validate.mjs wiki
     - wiki/whats-new.md
     - do not touch wiki/whats-new.md

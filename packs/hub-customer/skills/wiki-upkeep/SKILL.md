@@ -106,6 +106,9 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
    refused as VERIFY commands, a prose VERIFY line is not run, and this seat has no shell. The
    docs repository `validate` check is what runs those two commands. The pull request stays a
    draft until that check on the pull request head SHA has concluded `success`.
+   The docs repository `RUNNER_REPO_POLICIES` entry must set `draft: true` and `readyPaths`
+   covering `wiki/**`. `task.draft === true` comes from `draft: true`. `POST /api/runners/<id>/ready`
+   returns 403 when `readyPaths` is missing or does not cover every changed file.
    If a page cannot fit while preserving facts and history, defer it and report the blocker;
    do not submit another oversized rewrite or raise the validator limit.
 6. **Brief the runner** against the docs repository. Create a card whose description is:
@@ -158,20 +161,28 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
    for this repository.
    After dispatch, read `GET /api/runners/<id>` and continue only when `task.draft === true`. A
    missing `task.draft` field, a non-200 response, or a read error all count as not-draft. On
-   not-draft, post `## REPORT blocked` with the runner id, and do not report done.
+   not-draft, post `## REPORT blocked` on the dispatched card with the runner id, and do not
+   report done.
 7. **Follow once per later turn.** Read `GET /api/runners/<id>`. Continue only when
    `task.draft === true`. When the runner succeeded, take `pr.number` and `pr.url` from that
-   record. Then read `GET /api/repos/<docs repo>/pulls/<pr.number>`. Use `headSha` from that
-   response, not `main`. In `checks.outcomes`, find the entry whose `name` is `validate`. Continue
-   only when that entry exists and `state` is `success`. Read each changed page with
-   `repo_read {repo: <docs repo>, path: wiki/<page>.md, ref: <headSha>}` (or
+   record. Then read the pull request. The `:repo` path segment matches one segment only, so an
+   unencoded `owner/name` returns 404. Use the short repository name in `REPOS_ORG`, or the
+   URL-encoded form `<owner>%2F<name>`: `GET /api/repos/<owner>%2F<name>/pulls/<pr.number>`.
+   Use `headSha` from that response, not `main`. In `checks.outcomes`, find the entry whose
+   `name` is `validate`. Continue only when that entry exists and `state` is `success`. Read each
+   changed page with `repo_read {repo: <docs repo>, path: wiki/<page>.md, ref: <headSha>}` (or
    `GET /api/docs?repo=<docs repo>&path=wiki/<page>.md&ref=<headSha>`). `pending` may be re-read
    on a later turn, at most two later turns. A non-200 pull read, `checks.unavailable`, or a
    missing, skipped, neutral, failed, or still pending `validate` entry after that bounded wait:
-   do not mark the pull request ready, do not report done, and post `## REPORT blocked` with
-   `pr.url`. Only after `validate` is `success` on that
-   `headSha`, mark the draft ready with `POST /api/runners/<id>/ready`, or leave it for review if
-   that call is refused. Then `GET /api/reviews?limit=5`: the reviewer seat's `verdict`; on `approve` the
+   do not mark the pull request ready, do not report done, and post `## REPORT blocked` on the
+   dispatched card with `pr.url`. Only after `validate` is `success` on that `headSha`, mark the
+   draft ready with `POST /api/runners/<id>/ready`. If that call is refused, post
+   `## REPORT blocked` on the dispatched card and ask a human to mark the pull request ready.
+   Do not leave the draft for review: drafts are skipped by review and auto-merge. Do not
+   dispatch the next split card. After a successful ready call, read `GET /api/reviews?limit=20`.
+   Use the review row created after that ready call whose `prNumber` is this pull request and
+   whose `headSha` equals the current head. Ignore the earlier draft review row. If no such row
+   exists yet, read again on a later turn. The reviewer seat's `verdict` is on that row; on `approve` the
    review record's `merge` field shows `merged` (or `skipped` with a reason) once CI has passed.
    `request_changes`: read the findings, read the pages again at `headSha`, brief one corrected
    runner with the same `ticket`; do not argue in the PR. A `failed` runner: read `result.log`,
@@ -209,9 +220,11 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
   and a "Changed on" line naming a source that appears in the PR body.
 
 - Before marking ready or reporting done: complete capability pages are at most 12,288 UTF-8 bytes,
-  retained history is intact, and `GET /api/repos/<docs repo>/pulls/<number>` shows a
-  `checks.outcomes` entry named `validate` with `state` `success` for that `headSha`. That check
-  runs `node scripts/wiki-validate.mjs wiki` and `node scripts/wiki-index.mjs wiki`.
+  retained history is intact, and `GET /api/repos/<owner>%2F<name>/pulls/<number>` (or the short
+  repository name) shows a `checks.outcomes` entry named `validate` with `state` `success` for
+  that `headSha`. That check runs `node scripts/wiki-validate.mjs wiki` and
+  `node scripts/wiki-index.mjs wiki`. The docs repository policy has `draft: true` and
+  `readyPaths` covering `wiki/**`.
 
 ## Related
 

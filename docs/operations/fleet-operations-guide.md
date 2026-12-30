@@ -630,6 +630,12 @@ window (`token`, `runner`, `review`, `request`, `directive`, `breakglass`, `budg
 longer part of the flow; `POST /api/digest/post` stays for ad-hoc use (a human asks, or a persona is
 asked) and audits `digest.posted`.
 
+The docs repository `RUNNER_REPO_POLICIES` entry needs `draft: true` and `readyPaths` covering
+`wiki/**`. The wiki pull request stays a draft until the docs `validate` check on its head SHA is
+`success`. `GET /api/repos/:repo/pulls/:number` takes the short repository name or the URL-encoded
+`owner%2Fname`; an unencoded `owner/name` does not match the route. If `POST /api/runners/<id>/ready`
+is refused, a human marks the pull request ready. A draft is skipped by review and auto-merge.
+
 Procedure (Carlos, skill `wiki-upkeep`, cron `hub-wiki-upkeep` at 13:00 UTC, agent turn):
 
 1. **Read the change.** `control_api_request GET /api/digest` (default window). Note `pullRequests`,

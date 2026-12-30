@@ -13,8 +13,9 @@ import {
   dispatchGaps,
   parseCardBrief,
   runnerBodyFromCard,
-} from '../../../services/control-api/src/card-dispatch.js';
-import { RUNNER_BRIEF_MAX_BYTES } from '../../../services/control-api/src/runners.js';
+} from '../src/card-dispatch.js';
+import { Router } from '../src/http.js';
+import { RUNNER_BRIEF_MAX_BYTES } from '../src/runners.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const PACKS = ['packs/hub', 'packs/hub-customer'];
@@ -83,6 +84,7 @@ function materializeTemplate(text) {
     .replaceAll('<page>', 'cost-management')
     .replaceAll('<slug>', 'roster-canary')
     .replaceAll('<YYYY-MM-DD>', '2026-12-29')
+    .replaceAll('<card n>', '1')
     .replaceAll('<n>', '5')
     .replaceAll('<m>', '1')
     .replaceAll('<since>', '2026-12-28')
@@ -94,6 +96,7 @@ function materializeTemplate(text) {
     .replaceAll('<owner/repo>', 'example-org/platform')
     .replaceAll('<title>', 'Cost tiers changed')
     .replaceAll('<short user-visible facts from that source>', 'Cost tiers changed for customers.')
+    .replaceAll('<the same PRs, final card only>', 'example-org/platform#12')
     .replaceAll('<one line per change>', 'Cost tiers changed.')
     .replaceAll('<one line: pins, CI, refactors, count>', 'pins, CI, refactors: 3')
     .replaceAll('<pages, or none>', 'none')
@@ -217,4 +220,16 @@ test('card templates extracted from the hub packs parse with no dispatch gaps', 
     const body = runnerBodyFromCard(spec, { card: null, cardId: CARD_ID });
     assert.equal(body.task.kind, 'llm', item.file);
   }
+});
+
+test('repo pull route matches a short name or an encoded owner/name', () => {
+  const router = new Router();
+  router.add('GET', '/api/repos/:repo/pulls/:number', async () => {});
+  const encoded = router.match('GET', '/api/repos/example-org%2Fdocs/pulls/42');
+  const shortName = router.match('GET', '/api/repos/docs/pulls/42');
+  const unencoded = router.match('GET', '/api/repos/example-org/docs/pulls/42');
+  assert.equal(encoded.params.repo, 'example-org/docs');
+  assert.equal(shortName.params.repo, 'docs');
+  assert.equal(unencoded.route, null);
+  assert.equal(unencoded.pathMatched, false);
 });

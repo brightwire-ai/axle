@@ -60,7 +60,6 @@ test-hub-admin-vm:
 	fi
 
 test: test-oss test-charts test-services test-python test-hub-admin-vm
-	@node --test tools/pack-dispatch-audit/tests/hub_pack_card_dispatch.test.js
 
 # One lint entry point. The CI lint job runs the same checks and fails when
 # they are not clean (see the lint job in .github/workflows/ci.yml). Tool

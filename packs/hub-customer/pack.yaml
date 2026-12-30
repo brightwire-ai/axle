@@ -350,8 +350,8 @@ crons:
       and each cited source, put short source excerpts on the card, and dispatch the runner with
       {"cardId": "<id>"}. Continue only when GET /api/runners/<id> shows task.draft === true. Split
       cards go out one after another, and only the final card updates wiki/whats-new.md. Before
-      marking ready, read GET /api/repos/<docs repo>/pulls/<number> and continue only when the
-      validate check on that headSha has state success. When practiceChanges is non-empty brief the
+      marking ready, read GET /api/repos/<owner>%2F<name>/pulls/<number> (or the short repository
+      name) and continue only when the validate check on that headSha has state success. When practiceChanges is non-empty brief the
       second runner against the Fleet Operations Guide. Record the window, pages, runner and review
       ids in today's memory file.
   - name: hub-fleet-health
@@ -533,6 +533,6 @@ files:
   - path: skills/support-triage/SKILL.md
     sha256: 42b11bd94dcb31f7ec472d5e3fddbec65f1294e9666d3c1b7d35f6b52be3a185
   - path: skills/wiki-upkeep/SKILL.md
-    sha256: fd746a91ad9b7713cc4a491bcd3ef936ada078ba2cabf08e6b1172e526933834
+    sha256: 9873439c2296ba7df64f6eba3cafb00a068d18c5ac68928a27f1f6d65aff0f35
   - path: templates/ENVIRONMENT.md
     sha256: 787400be3dd910f5ed0c1b87378fc0b5a2d3ca1911883c1fa8c4dea01b898995
