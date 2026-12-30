@@ -1073,6 +1073,72 @@ function routeCorrelationId(deliveryId) {
   return `ghroute:${digest}`;
 }
 
+const ROLE_TO_PERSONA_KEY = Object.freeze({
+  main: 'main',
+  reviewer: 'reviewer',
+  engineering: 'engineering',
+  'dependency-steward': 'dependencySteward',
+});
+
+/**
+ * Resolve and validate dispatch policy (role, persona, and non-empty read-only tool scope)
+ * before directive construction or in-flight semantic reservation. Fails closed.
+ */
+export function resolveGithubEventDispatchPolicy(
+  { binding, role, targetPersona } = {},
+  { resolveRoleTools = readOnlyToolsForSpokeRole } = {},
+) {
+  if (
+    typeof role !== 'string' ||
+    !Object.hasOwn(SPOKE_PERSONA_READ_ONLY_TOOLS, role) ||
+    !Object.hasOwn(ROLE_TO_PERSONA_KEY, role)
+  ) {
+    return { ok: false, reason: 'role_unresolved' };
+  }
+
+  let rawTools;
+  try {
+    rawTools = resolveRoleTools(role);
+  } catch {
+    return { ok: false, reason: 'role_unresolved' };
+  }
+
+  const personaKey = ROLE_TO_PERSONA_KEY[role];
+  const rawPersonas =
+    isPlainObject(binding) && Object.hasOwn(binding, 'personas') ? binding.personas : null;
+  const rawPersona =
+    isPlainObject(rawPersonas) && Object.hasOwn(rawPersonas, personaKey)
+      ? rawPersonas[personaKey]
+      : null;
+  const boundPersona = typeof rawPersona === 'string' ? rawPersona.trim() : '';
+  if (
+    typeof targetPersona !== 'string' ||
+    !targetPersona.trim() ||
+    !boundPersona ||
+    targetPersona !== boundPersona
+  ) {
+    return { ok: false, reason: 'persona_unresolved' };
+  }
+
+  const enforcedTools = [];
+  if (Array.isArray(rawTools)) {
+    for (const tool of rawTools) {
+      if (
+        typeof tool === 'string' &&
+        READ_ONLY_TOOL_UNION.has(tool) &&
+        !enforcedTools.includes(tool)
+      ) {
+        enforcedTools.push(tool);
+      }
+    }
+  }
+  if (!enforcedTools.length) {
+    return { ok: false, reason: 'empty_tool_scope' };
+  }
+
+  return { ok: true, enforcedTools };
+}
+
 /**
  * Build a strictly IDs-only, read-only bounded `run-turn` directive for a scoped spoke persona.
  * Never embeds raw issue/PR titles, bodies, comment text, review text, check logs, secrets, or advisories.
@@ -1081,6 +1147,7 @@ export function buildSpokeRoutingDirective({
   binding,
   role,
   targetPersona,
+  enforcedTools: rawEnforcedTools,
   event,
   action,
   entityKind,
@@ -1089,7 +1156,16 @@ export function buildSpokeRoutingDirective({
   deliveryId,
   timeoutSeconds = DEFAULT_SPOKE_ROUTING_TURN_TIMEOUT_SECONDS,
 }) {
-  const enforcedTools = readOnlyToolsForSpokeRole(role);
+  if (!Array.isArray(rawEnforcedTools) || rawEnforcedTools.length === 0) {
+    throw new Error('enforcedTools must be a non-empty array of read-only tools');
+  }
+  const enforcedTools = [];
+  for (const tool of rawEnforcedTools) {
+    if (typeof tool !== 'string' || !READ_ONLY_TOOL_UNION.has(tool)) {
+      throw new Error(`enforcedTools contains non-read-only tool: ${String(tool)}`);
+    }
+    if (!enforcedTools.includes(tool)) enforcedTools.push(tool);
+  }
   const limits = runTurnLimits();
   const correlationId = routeCorrelationId(deliveryId);
   const kindTag =
@@ -1153,6 +1229,9 @@ export function buildSpokeRoutingDirective({
   };
 }
 
+// Postgres `integer` (int4) upper bound for `turn_proof_tool_count`.
+const MAX_PG_INT = 2147483647;
+
 /**
  * Evaluate completion evidence to distinguish verified tool-backed turns from inbox acks,
  * zero-tool completions, failed/timed-out turns, or disallowed tool invocations.
@@ -1166,27 +1245,40 @@ export function evaluateTurnProof({ directiveStatus, result, enforcedTools = [] 
   if (Array.isArray(rawToolCalls)) {
     for (const item of rawToolCalls) {
       if (typeof item === 'string' && item.trim()) {
-        normalizedCalls.push({ name: item.trim(), count: 1, ok: 1 });
+        normalizedCalls.push({ name: item.trim(), count: 1, ok: 0 });
       } else if (isPlainObject(item) && typeof item.name === 'string' && item.name.trim()) {
-        const rawCount = Number(item.count);
-        const count = Number.isFinite(rawCount) && rawCount > 0 ? Math.trunc(rawCount) : 1;
+        const rawCount = item.count;
+        const rawFailed = item.failed;
+        const rawOk = item.ok;
+        const count = rawCount === undefined ? 1 : rawCount;
+        const countValid = Number.isSafeInteger(count) && count >= 1 && count <= MAX_PG_INT;
+        const hasFailed = rawFailed !== undefined;
+        const failedValid =
+          !hasFailed ||
+          (countValid && Number.isSafeInteger(rawFailed) && rawFailed >= 0 && rawFailed <= count);
         let okCount = 0;
-        if (typeof item.ok === 'boolean') {
-          okCount = item.ok ? count : 0;
-        } else if (typeof item.ok === 'number') {
-          okCount = Number.isFinite(item.ok) && item.ok >= 0 ? Math.trunc(item.ok) : 0;
-        } else if (typeof item.failed === 'number') {
-          okCount = Math.max(0, count - Math.trunc(item.failed));
-        } else if (Array.isArray(item.phases)) {
+        if (countValid && failedValid) {
+          if (rawOk !== undefined) {
+            if (typeof rawOk === 'boolean') {
+              okCount = rawOk && (!hasFailed || rawFailed === 0) ? count : 0;
+            } else if (typeof rawOk === 'number') {
+              okCount =
+                Number.isSafeInteger(rawOk) &&
+                rawOk >= 0 &&
+                rawOk <= count &&
+                (!hasFailed || rawOk + rawFailed <= count)
+                  ? rawOk
+                  : 0;
+            }
+          } else if (hasFailed) {
+            okCount = count - rawFailed;
+          }
           // Sidecar aggregateToolCalls omits `ok` when a tool emitted only `start` without a
           // `result` event; fail closed and require confirmed completion.
-          okCount = 0;
-        } else {
-          okCount = count;
         }
         normalizedCalls.push({
           name: item.name.trim(),
-          count,
+          count: countValid ? count : 0,
           ok: okCount,
         });
       }
@@ -1202,7 +1294,7 @@ export function evaluateTurnProof({ directiveStatus, result, enforcedTools = [] 
       continue;
     }
     if (call.ok > 0) {
-      verifiedToolCount += call.ok;
+      verifiedToolCount = Math.min(MAX_PG_INT, verifiedToolCount + call.ok);
       if (!verifiedToolNames.includes(call.name)) verifiedToolNames.push(call.name);
     }
   }
@@ -1274,6 +1366,7 @@ export class GithubSpokeRouter {
     this.hubSlug = hubSlug || 'hub';
     this.now = now;
     this._selfLogin = normLogin(botLogin);
+    this._resolveRoleTools = readOnlyToolsForSpokeRole;
     this._inFlight = new Set();
     this._inFlightSemantic = new Set();
     this._counts = {
@@ -2501,10 +2594,32 @@ export class GithubSpokeRouter {
         });
       }
 
+      const policy = resolveGithubEventDispatchPolicy(
+        {
+          binding,
+          role: evalResult.role,
+          targetPersona: evalResult.targetPersona,
+        },
+        { resolveRoleTools: this._resolveRoleTools },
+      );
+      if (!policy.ok) {
+        return this._recordOutcome({
+          ...baseRecord,
+          entityKind,
+          entityNumber,
+          headSha,
+          semanticKey,
+          coverageStatus,
+          decision: 'suppressed',
+          suppressionReason: `policy_unresolved:${policy.reason}`,
+        });
+      }
+
       const built = buildSpokeRoutingDirective({
         binding,
         role: evalResult.role,
         targetPersona: evalResult.targetPersona,
+        enforcedTools: policy.enforcedTools,
         event: extracted.event,
         action: extracted.action,
         entityKind,

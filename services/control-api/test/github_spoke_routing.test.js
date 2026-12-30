@@ -14,12 +14,14 @@ import {
 import { addGithubHookRoutes } from '../src/github-hook.js';
 import {
   addGithubSpokeRoutingRoutes,
+  buildSpokeRoutingDirective,
   evaluateTurnProof,
   GithubSpokeRouter,
   MemoryGithubSpokeRoutingStore,
   PgGithubSpokeRoutingStore,
   PgLinkedWorkOwnershipLookup,
   parseGithubSpokeRoutingConfig,
+  resolveGithubEventDispatchPolicy,
   SPOKE_PERSONA_READ_ONLY_TOOLS,
 } from '../src/github-spoke-routing.js';
 import { buildGithubHooks, createGithubHook } from '../src/hooks/github.js';
@@ -2719,4 +2721,923 @@ test('review #5 [MEDIUM]: uses strict paginated list*All readers (fail-closed on
   assert.equal(pagedCi.targetPersona, 'engineering');
   assert.equal(pagedCi.entityNumber, 960);
   assert.equal(directives.created.length, 1);
+});
+
+test('resolveGithubEventDispatchPolicy table tests for role, persona, and tool scope (Refs #54)', () => {
+  const defaultBinding = baseBinding({
+    id: 'binding-axle-policy',
+    installationId: 770054,
+    repositoryId: 990054,
+    repository: 'example-org/axle',
+    personas: {
+      main: 'main',
+      reviewer: 'reviewer',
+      engineering: 'engineering',
+      dependencySteward: 'dependency-steward',
+    },
+  });
+
+  // Valid roles with default personas.
+  for (const [role, expectedPersona] of [
+    ['main', 'main'],
+    ['reviewer', 'reviewer'],
+    ['engineering', 'engineering'],
+    ['dependency-steward', 'dependency-steward'],
+  ]) {
+    const res = resolveGithubEventDispatchPolicy({
+      binding: defaultBinding,
+      role,
+      targetPersona: expectedPersona,
+    });
+    assert.deepEqual(res, {
+      ok: true,
+      enforcedTools: [...SPOKE_PERSONA_READ_ONLY_TOOLS[role]],
+    });
+  }
+
+  // Custom personas matching binding.personas (including camelCase dependencySteward key).
+  const customBinding = {
+    ...defaultBinding,
+    personas: {
+      main: 'triage-lead',
+      reviewer: 'code-reviewer',
+      engineering: 'eng-owner',
+      dependencySteward: 'dep-steward',
+    },
+  };
+  assert.deepEqual(
+    resolveGithubEventDispatchPolicy({
+      binding: customBinding,
+      role: 'main',
+      targetPersona: 'triage-lead',
+    }),
+    { ok: true, enforcedTools: [...SPOKE_PERSONA_READ_ONLY_TOOLS.main] },
+  );
+  assert.deepEqual(
+    resolveGithubEventDispatchPolicy({
+      binding: customBinding,
+      role: 'dependency-steward',
+      targetPersona: 'dep-steward',
+    }),
+    { ok: true, enforcedTools: [...SPOKE_PERSONA_READ_ONLY_TOOLS['dependency-steward']] },
+  );
+
+  // Missing, empty, non-string, unknown, prototype, camelCase, or padded roles -> role_unresolved.
+  for (const badRole of [
+    undefined,
+    null,
+    '',
+    '   ',
+    42,
+    'unknown-role',
+    '__proto__',
+    'constructor',
+    'dependencySteward',
+    ' main ',
+  ]) {
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: defaultBinding,
+        role: badRole,
+        targetPersona: 'main',
+      }),
+      { ok: false, reason: 'role_unresolved' },
+      `expected role_unresolved for ${String(badRole)}`,
+    );
+  }
+
+  // Throwing resolveRoleTools is caught and returned as role_unresolved.
+  assert.deepEqual(
+    resolveGithubEventDispatchPolicy(
+      { binding: defaultBinding, role: 'main', targetPersona: 'main' },
+      {
+        resolveRoleTools: () => {
+          throw new Error('role lookup boom');
+        },
+      },
+    ),
+    { ok: false, reason: 'role_unresolved' },
+  );
+
+  // Empty, whitespace, null, undefined, mismatched, or padded targetPersona -> persona_unresolved.
+  for (const badPersona of ['', '   ', null, undefined, 'reviewer', ' main ']) {
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: defaultBinding,
+        role: 'main',
+        targetPersona: badPersona,
+      }),
+      { ok: false, reason: 'persona_unresolved' },
+      `expected persona_unresolved for ${String(badPersona)}`,
+    );
+  }
+
+  // Missing binding, missing binding.personas, or empty binding.personas.main -> persona_unresolved.
+  for (const badBinding of [
+    undefined,
+    null,
+    {},
+    { personas: {} },
+    { personas: { main: '' } },
+    { personas: { main: '   ' } },
+  ]) {
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: badBinding,
+        role: 'main',
+        targetPersona: 'main',
+      }),
+      { ok: false, reason: 'persona_unresolved' },
+    );
+  }
+
+  // Empty tool scope or disallowed-only tools -> empty_tool_scope.
+  assert.deepEqual(
+    resolveGithubEventDispatchPolicy(
+      { binding: defaultBinding, role: 'main', targetPersona: 'main' },
+      { resolveRoleTools: () => [] },
+    ),
+    { ok: false, reason: 'empty_tool_scope' },
+  );
+  assert.deepEqual(
+    resolveGithubEventDispatchPolicy(
+      { binding: defaultBinding, role: 'main', targetPersona: 'main' },
+      { resolveRoleTools: () => ['github__github_pull_merge', 'exec'] },
+    ),
+    { ok: false, reason: 'empty_tool_scope' },
+  );
+
+  // Mixed read-only + disallowed tools filter down to read-only tools only.
+  assert.deepEqual(
+    resolveGithubEventDispatchPolicy(
+      { binding: defaultBinding, role: 'main', targetPersona: 'main' },
+      {
+        resolveRoleTools: () => [
+          'github__github_get_issue',
+          'github__github_pull_merge',
+          'github__github_get_issue',
+          'exec',
+          'github__github_status',
+        ],
+      },
+    ),
+    { ok: true, enforcedTools: ['github__github_get_issue', 'github__github_status'] },
+  );
+});
+
+test('resolveGithubEventDispatchPolicy rejects inherited personas and non-object bindings while accepting own properties', () => {
+  const roleCases = [
+    ['main', 'main', 'main'],
+    ['reviewer', 'reviewer', 'reviewer'],
+    ['engineering', 'engineering', 'engineering'],
+    ['dependency-steward', 'dependencySteward', 'dependency-steward'],
+  ];
+
+  // For each role, an inherited persona key is rejected while the same value as an own property is accepted.
+  for (const [role, key, persona] of roleCases) {
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: baseBinding({ personas: Object.create({ [key]: persona }) }),
+        role,
+        targetPersona: persona,
+      }),
+      { ok: false, reason: 'persona_unresolved' },
+      `expected inherited personas.${key} to fail closed for role ${role}`,
+    );
+
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: baseBinding({ personas: { [key]: persona } }),
+        role,
+        targetPersona: persona,
+      }),
+      { ok: true, enforcedTools: [...SPOKE_PERSONA_READ_ONLY_TOOLS[role]] },
+      `expected own personas.${key} to be accepted for role ${role}`,
+    );
+
+    const nullProtoPersonas = Object.create(null);
+    nullProtoPersonas[key] = persona;
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: baseBinding({ personas: nullProtoPersonas }),
+        role,
+        targetPersona: persona,
+      }),
+      { ok: true, enforcedTools: [...SPOKE_PERSONA_READ_ONLY_TOOLS[role]] },
+      `expected null-prototype own personas.${key} to be accepted for role ${role}`,
+    );
+  }
+
+  // A binding that inherits "personas" from its prototype is rejected for every role.
+  const bindingWithInheritedPersonas = Object.assign(
+    Object.create({
+      personas: {
+        main: 'main',
+        reviewer: 'reviewer',
+        engineering: 'engineering',
+        dependencySteward: 'dependency-steward',
+      },
+    }),
+    baseBinding(),
+  );
+  assert.equal(Object.hasOwn(bindingWithInheritedPersonas, 'personas'), false);
+  for (const [role, , persona] of roleCases) {
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: bindingWithInheritedPersonas,
+        role,
+        targetPersona: persona,
+      }),
+      { ok: false, reason: 'persona_unresolved' },
+      `expected inherited binding.personas to fail closed for role ${role}`,
+    );
+  }
+
+  // Null, undefined, and non-object bindings (or non-object personas) fail closed without throwing.
+  for (const badBinding of [
+    null,
+    undefined,
+    42,
+    'binding',
+    true,
+    [],
+    { personas: null },
+    { personas: [] },
+    { personas: 'main' },
+  ]) {
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: badBinding,
+        role: 'main',
+        targetPersona: 'main',
+      }),
+      { ok: false, reason: 'persona_unresolved' },
+    );
+  }
+
+  // Bindings produced by parseSpokeRoutingBinding always carry own personas and own persona keys.
+  const parsedBinding = parseGithubSpokeRoutingConfig({
+    GITHUB_SPOKE_ROUTING_BINDINGS: [baseBinding()],
+  }).bindings[0];
+  assert.equal(Object.hasOwn(parsedBinding, 'personas'), true);
+  for (const [role, key, persona] of roleCases) {
+    assert.equal(Object.hasOwn(parsedBinding.personas, key), true);
+    assert.deepEqual(
+      resolveGithubEventDispatchPolicy({
+        binding: parsedBinding,
+        role,
+        targetPersona: persona,
+      }),
+      { ok: true, enforcedTools: [...SPOKE_PERSONA_READ_ONLY_TOOLS[role]] },
+    );
+  }
+});
+
+test('router suppresses inherited persona policy_unresolved without calling directives.create', async () => {
+  const parsedBinding = parseGithubSpokeRoutingConfig({
+    GITHUB_SPOKE_ROUTING_BINDINGS: [baseBinding()],
+  }).bindings[0];
+
+  const inheritedPersonaKeyBinding = {
+    ...parsedBinding,
+    personas: Object.create({
+      main: 'main',
+      reviewer: 'reviewer',
+      engineering: 'engineering',
+      dependencySteward: 'dependency-steward',
+    }),
+  };
+
+  const { personas: inheritedPersonasMap, ...parsedBindingWithoutPersonas } = parsedBinding;
+  const bindingWithInheritedPersonas = Object.assign(
+    Object.create({ personas: inheritedPersonasMap }),
+    parsedBindingWithoutPersonas,
+  );
+  assert.equal(Object.hasOwn(bindingWithInheritedPersonas, 'personas'), false);
+
+  const bindingCases = [
+    { name: 'inherited persona key', binding: inheritedPersonaKeyBinding },
+    { name: 'inherited personas property', binding: bindingWithInheritedPersonas },
+  ];
+
+  for (const dryRun of [true, false]) {
+    for (let i = 0; i < bindingCases.length; i += 1) {
+      const tc = bindingCases[i];
+      let createCalls = 0;
+      const directives = {
+        async listByTicket() {
+          return [];
+        },
+        async create() {
+          createCalls += 1;
+          throw new Error('directives.create must not be called for inherited personas');
+        },
+      };
+      const store = new MemoryGithubSpokeRoutingStore();
+      const router = new GithubSpokeRouter({
+        config: { enabled: true, dryRun, bindings: [tc.binding] },
+        store,
+        github: makeFakeGithub(),
+        directives,
+      });
+
+      const deliveryId = `d-pol-inherited-${i}-${dryRun ? 'dry' : 'live'}`;
+      const res = await router.handleWebhook({
+        event: 'issues',
+        deliveryId,
+        payload: {
+          action: 'opened',
+          installation: { id: INSTALL_ID },
+          repository: { id: REPO_ID, full_name: REPO },
+          sender: { login: 'human-reporter', type: 'User' },
+          issue: { number: 800 + i },
+        },
+      });
+      assert.equal(res.decision, 'suppressed', `${tc.name} (dryRun=${dryRun})`);
+      assert.equal(
+        res.suppressionReason,
+        'policy_unresolved:persona_unresolved',
+        `${tc.name} (dryRun=${dryRun})`,
+      );
+      assert.equal(res.targetPersona, '', `${tc.name} (dryRun=${dryRun})`);
+      assert.deepEqual(res.enforcedTools, [], `${tc.name} (dryRun=${dryRun})`);
+      assert.equal(createCalls, 0, `${tc.name} (dryRun=${dryRun})`);
+
+      const stored = await store.getDelivery(deliveryId);
+      assert.equal(stored?.decision, 'suppressed', `${tc.name} stored (dryRun=${dryRun})`);
+      assert.equal(
+        stored?.suppressionReason,
+        'policy_unresolved:persona_unresolved',
+        `${tc.name} stored reason (dryRun=${dryRun})`,
+      );
+    }
+  }
+});
+
+test('buildSpokeRoutingDirective uses supplied enforcedTools and rejects empty or disallowed lists (Refs #54)', () => {
+  const binding = {
+    ...baseBinding({
+      id: 'binding-axle-directive',
+      installationId: 770054,
+      repositoryId: 990054,
+      repository: 'example-org/axle',
+    }),
+    repositoryLower: 'example-org/axle',
+    personas: {
+      main: 'main',
+      reviewer: 'reviewer',
+      engineering: 'engineering',
+      dependencySteward: 'dependency-steward',
+    },
+  };
+  const baseArgs = {
+    binding,
+    role: 'main',
+    targetPersona: 'main',
+    event: 'issues',
+    action: 'opened',
+    entityKind: 'issue',
+    entityNumber: 54,
+    deliveryId: 'd-directive-54',
+  };
+
+  const built = buildSpokeRoutingDirective({
+    ...baseArgs,
+    enforcedTools: ['github__github_get_issue'],
+  });
+  assert.deepEqual(built.enforcedTools, ['github__github_get_issue']);
+  assert.deepEqual(built.params.tools, ['github__github_get_issue']);
+  assert.match(built.params.message, /^AllowedTools: github__github_get_issue$/m);
+
+  for (const badTools of [
+    undefined,
+    [],
+    'github__github_get_issue',
+    ['github__github_get_issue', 'github__github_pull_merge'],
+    [''],
+  ]) {
+    assert.throws(
+      () => buildSpokeRoutingDirective({ ...baseArgs, enforcedTools: badTools }),
+      /enforcedTools|read-only/i,
+    );
+  }
+});
+
+test('router suppresses policy_unresolved:* before directive/slot in dry-run and live modes with 0 directives.create calls (Refs #54)', async () => {
+  const axleRepo = 'example-org/axle';
+  const axleInstallId = 770054;
+  const axleRepoId = 990054;
+  const axleBinding = baseBinding({
+    id: 'binding-axle-54',
+    installationId: axleInstallId,
+    repositoryId: axleRepoId,
+    repository: axleRepo,
+  });
+
+  const makePayload = (issueNumber) => ({
+    action: 'opened',
+    installation: { id: axleInstallId },
+    repository: { id: axleRepoId, full_name: axleRepo },
+    sender: { login: 'human-reporter', type: 'User' },
+    issue: { number: issueNumber },
+  });
+
+  const cases = [
+    {
+      name: 'missing role',
+      deliveryId: 'd-pol-missing-role',
+      evalPatch: { decision: 'route', role: '', targetPersona: 'main' },
+      expectedReason: 'policy_unresolved:role_unresolved',
+    },
+    {
+      name: 'unknown role',
+      deliveryId: 'd-pol-unknown-role',
+      evalPatch: { decision: 'route', role: 'unknown-role', targetPersona: 'main' },
+      expectedReason: 'policy_unresolved:role_unresolved',
+    },
+    {
+      name: 'empty persona',
+      deliveryId: 'd-pol-empty-persona',
+      evalPatch: { decision: 'route', role: 'main', targetPersona: '' },
+      expectedReason: 'policy_unresolved:persona_unresolved',
+    },
+    {
+      name: 'mismatched persona',
+      deliveryId: 'd-pol-mismatch-persona',
+      evalPatch: { decision: 'route', role: 'main', targetPersona: 'reviewer' },
+      expectedReason: 'policy_unresolved:persona_unresolved',
+    },
+    {
+      name: 'empty tool scope',
+      deliveryId: 'd-pol-empty-tools',
+      resolveRoleTools: () => [],
+      expectedReason: 'policy_unresolved:empty_tool_scope',
+    },
+    {
+      name: 'disallowed-only tool scope',
+      deliveryId: 'd-pol-disallowed-tools',
+      resolveRoleTools: () => ['github__github_pull_merge'],
+      expectedReason: 'policy_unresolved:empty_tool_scope',
+    },
+  ];
+
+  for (const dryRun of [true, false]) {
+    for (let i = 0; i < cases.length; i += 1) {
+      const tc = cases[i];
+      let createCalls = 0;
+      const directives = {
+        async listByTicket() {
+          return [];
+        },
+        async create() {
+          createCalls += 1;
+          throw new Error('directives.create must not be called for policy_unresolved');
+        },
+      };
+      const store = new MemoryGithubSpokeRoutingStore();
+      const router = new GithubSpokeRouter({
+        config: { enabled: true, dryRun, bindings: [axleBinding] },
+        store,
+        github: makeFakeGithub(),
+        directives,
+      });
+      if (tc.evalPatch) {
+        const semKey = `main:issue:${axleRepoId}:${500 + i}:opened:t1`;
+        router._evaluateIssueEvent = async () => ({ ...tc.evalPatch, semanticKey: semKey });
+      }
+      if (tc.resolveRoleTools) {
+        router._resolveRoleTools = tc.resolveRoleTools;
+      }
+
+      const res = await router.handleWebhook({
+        event: 'issues',
+        deliveryId: `${tc.deliveryId}-${dryRun ? 'dry' : 'live'}`,
+        payload: makePayload(500 + i),
+      });
+      assert.equal(res.decision, 'suppressed', `${tc.name} (dryRun=${dryRun})`);
+      assert.equal(res.suppressionReason, tc.expectedReason, `${tc.name} (dryRun=${dryRun})`);
+      assert.equal(res.targetPersona, '', `${tc.name} (dryRun=${dryRun})`);
+      assert.deepEqual(res.enforcedTools, [], `${tc.name} (dryRun=${dryRun})`);
+      assert.equal(createCalls, 0, `${tc.name} (dryRun=${dryRun})`);
+    }
+  }
+
+  // Live mode: policy_unresolved suppression must not hold/persist the semantic slot,
+  // so a subsequent delivery for the same semantic key with valid policy still routes.
+  const sharedSemanticKey = `main:issue:${axleRepoId}:777:opened:same-ts`;
+  const directives = makeFakeDirectives();
+  const store = new MemoryGithubSpokeRoutingStore();
+  const router = new GithubSpokeRouter({
+    config: { enabled: true, dryRun: false, bindings: [axleBinding] },
+    store,
+    github: makeFakeGithub(),
+    directives,
+  });
+  let firstCall = true;
+  router._evaluateIssueEvent = async () => {
+    if (firstCall) {
+      firstCall = false;
+      return {
+        decision: 'route',
+        role: 'main',
+        targetPersona: 'reviewer',
+        semanticKey: sharedSemanticKey,
+      };
+    }
+    return {
+      decision: 'route',
+      role: 'main',
+      targetPersona: 'main',
+      semanticKey: sharedSemanticKey,
+    };
+  };
+
+  const suppressed = await router.handleWebhook({
+    event: 'issues',
+    deliveryId: 'd-pol-slot-1',
+    payload: makePayload(777),
+  });
+  assert.equal(suppressed.decision, 'suppressed');
+  assert.equal(suppressed.suppressionReason, 'policy_unresolved:persona_unresolved');
+  assert.equal(directives.created.length, 0);
+
+  const routed = await router.handleWebhook({
+    event: 'issues',
+    deliveryId: 'd-pol-slot-2',
+    payload: makePayload(777),
+  });
+  assert.equal(routed.decision, 'routed');
+  assert.equal(routed.targetPersona, 'main');
+  assert.equal(directives.created.length, 1);
+});
+
+test('defaults stay disabled/dry-run and dry-run or suppressed paths never call directives.create (Refs #54)', async () => {
+  const defaultCfg = parseGithubSpokeRoutingConfig({});
+  assert.equal(defaultCfg.enabled, false);
+  assert.equal(defaultCfg.dryRun, true);
+
+  const defaultRouter = new GithubSpokeRouter();
+  assert.equal(defaultRouter.enabled, false);
+  assert.equal(defaultRouter.dryRun, true);
+
+  const axleRepo = 'example-org/axle';
+  const axleInstallId = 770054;
+  const axleRepoId = 990054;
+  const axleBinding = baseBinding({
+    id: 'binding-axle-safety',
+    installationId: axleInstallId,
+    repositoryId: axleRepoId,
+    repository: axleRepo,
+  });
+
+  let createCalls = 0;
+  const directives = {
+    async listByTicket() {
+      return [];
+    },
+    async create() {
+      createCalls += 1;
+      throw new Error('directives.create must never be called on dry-run or suppressed paths');
+    },
+  };
+
+  const dryRouter = new GithubSpokeRouter({
+    config: { enabled: true, dryRun: true, bindings: [axleBinding] },
+    store: new MemoryGithubSpokeRoutingStore(),
+    github: makeFakeGithub({
+      async getIssue(_repo, number) {
+        return {
+          number,
+          state: number === 902 ? 'closed' : 'open',
+          pullRequest: false,
+          author: 'human-reporter',
+          labels: [],
+          assignees: [],
+          updatedAt: '2026-12-20T12:00:00Z',
+        };
+      },
+    }),
+    directives,
+  });
+
+  const dryRouted = await dryRouter.handleWebhook({
+    event: 'issues',
+    deliveryId: 'd-safe-dry-1',
+    payload: {
+      action: 'opened',
+      installation: { id: axleInstallId },
+      repository: { id: axleRepoId, full_name: axleRepo },
+      sender: { login: 'human-reporter', type: 'User' },
+      issue: { number: 901 },
+    },
+  });
+  assert.equal(dryRouted.decision, 'dry_run');
+
+  const closedSuppressed = await dryRouter.handleWebhook({
+    event: 'issues',
+    deliveryId: 'd-safe-suppressed-closed',
+    payload: {
+      action: 'opened',
+      installation: { id: axleInstallId },
+      repository: { id: axleRepoId, full_name: axleRepo },
+      sender: { login: 'human-reporter', type: 'User' },
+      issue: { number: 902 },
+    },
+  });
+  assert.equal(closedSuppressed.decision, 'suppressed');
+  assert.equal(closedSuppressed.suppressionReason, 'closed_item');
+
+  const botSuppressed = await dryRouter.handleWebhook({
+    event: 'issues',
+    deliveryId: 'd-safe-suppressed-bot',
+    payload: {
+      action: 'opened',
+      installation: { id: axleInstallId },
+      repository: { id: axleRepoId, full_name: axleRepo },
+      sender: { login: 'axle-spoke[bot]', type: 'Bot' },
+      issue: { number: 903 },
+    },
+  });
+  assert.equal(botSuppressed.decision, 'suppressed');
+  assert.equal(botSuppressed.suppressionReason, 'actor_loop');
+
+  dryRouter._resolveRoleTools = () => [];
+  const policySuppressed = await dryRouter.handleWebhook({
+    event: 'issues',
+    deliveryId: 'd-safe-suppressed-policy',
+    payload: {
+      action: 'opened',
+      installation: { id: axleInstallId },
+      repository: { id: axleRepoId, full_name: axleRepo },
+      sender: { login: 'human-reporter', type: 'User' },
+      issue: { number: 904 },
+    },
+  });
+  assert.equal(policySuppressed.decision, 'suppressed');
+  assert.equal(policySuppressed.suppressionReason, 'policy_unresolved:empty_tool_scope');
+
+  assert.equal(createCalls, 0);
+});
+
+test('evaluateTurnProof rejects bare strings and unconfirmed objects while keeping confirmed results verified (Refs #54)', () => {
+  const mainTools = [...SPOKE_PERSONA_READ_ONLY_TOOLS.main];
+
+  // Bare string allowed tool in toolCalls and toolsUsed -> completed_no_tool_proof.
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: { toolCalls: ['github__github_get_issue'] },
+    }),
+    { status: 'completed_no_tool_proof', toolCount: 0, tools: [] },
+  );
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: { toolsUsed: ['github__github_get_issue'] },
+    }),
+    { status: 'completed_no_tool_proof', toolCount: 0, tools: [] },
+  );
+
+  // Bare string disallowed tool -> still rejected and surfaced in disallowedTools.
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: { toolCalls: ['github__github_pull_merge'] },
+    }),
+    {
+      status: 'rejected',
+      toolCount: 0,
+      tools: [],
+      disallowedTools: ['github__github_pull_merge'],
+    },
+  );
+
+  // Object without ok, failed, or phases -> completed_no_tool_proof.
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: { toolCalls: [{ name: 'github__github_get_issue' }] },
+    }),
+    { status: 'completed_no_tool_proof', toolCount: 0, tools: [] },
+  );
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: { toolCalls: [{ name: 'github__github_get_issue', count: 2 }] },
+    }),
+    { status: 'completed_no_tool_proof', toolCount: 0, tools: [] },
+  );
+
+  // Disallowed object without ok, failed, or phases -> rejected.
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: { toolCalls: [{ name: 'github__github_pull_merge' }] },
+    }),
+    {
+      status: 'rejected',
+      toolCount: 0,
+      tools: [],
+      disallowedTools: ['github__github_pull_merge'],
+    },
+  );
+
+  // Confirmed ok: true -> verified_tool_backed.
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: { toolCalls: [{ name: 'github__github_get_issue', ok: true }] },
+    }),
+    { status: 'verified_tool_backed', toolCount: 1, tools: ['github__github_get_issue'] },
+  );
+
+  // Confirmed phases with ok: true -> verified_tool_backed.
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: {
+        toolCalls: [{ name: 'github__github_get_issue', phases: ['start', 'result'], ok: true }],
+      },
+    }),
+    { status: 'verified_tool_backed', toolCount: 1, tools: ['github__github_get_issue'] },
+  );
+
+  // Unconfirmed phases without ok -> completed_no_tool_proof.
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: { toolCalls: [{ name: 'github__github_get_issue', phases: ['start'] }] },
+    }),
+    { status: 'completed_no_tool_proof', toolCount: 0, tools: [] },
+  );
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: { toolCalls: [{ name: 'github__github_get_issue', phases: ['start', 'result'] }] },
+    }),
+    { status: 'completed_no_tool_proof', toolCount: 0, tools: [] },
+  );
+
+  // failed field handling unchanged.
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: { toolCalls: [{ name: 'github__github_get_issue', count: 2, failed: 1 }] },
+    }),
+    { status: 'verified_tool_backed', toolCount: 1, tools: ['github__github_get_issue'] },
+  );
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: { toolCalls: [{ name: 'github__github_get_issue', count: 1, failed: 1 }] },
+    }),
+    { status: 'completed_no_tool_proof', toolCount: 0, tools: [] },
+  );
+
+  // ok: false -> completed_no_tool_proof.
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: { toolCalls: [{ name: 'github__github_get_issue', ok: false }] },
+    }),
+    { status: 'completed_no_tool_proof', toolCount: 0, tools: [] },
+  );
+
+  // Mixed bare string + confirmed entry -> only confirmed entry counts.
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: {
+        toolCalls: ['github__github_status', { name: 'github__github_get_issue', ok: true }],
+      },
+    }),
+    { status: 'verified_tool_backed', toolCount: 1, tools: ['github__github_get_issue'] },
+  );
+});
+
+test('evaluateTurnProof fails closed on malformed counters while rejecting disallowed tools and keeping valid controls verified', () => {
+  const mainTools = [...SPOKE_PERSONA_READ_ONLY_TOOLS.main];
+  const allowed = 'github__github_get_issue';
+  const disallowed = 'github__github_pull_merge';
+
+  const malformedCases = [
+    ['negative failed (-1)', { name: allowed, count: 1, failed: -1 }],
+    ['negative fractional failed (-0.5)', { name: allowed, count: 1, failed: -0.5 }],
+    ['fractional failed', { name: allowed, count: 2, failed: 0.5 }],
+    ['failed > count', { name: allowed, count: 2, failed: 3 }],
+    ['failed > implicit count', { name: allowed, failed: 2 }],
+    ['NaN failed', { name: allowed, count: 2, failed: Number.NaN }],
+    ['Infinity failed', { name: allowed, count: 2, failed: Number.POSITIVE_INFINITY }],
+    ['-Infinity failed', { name: allowed, count: 2, failed: Number.NEGATIVE_INFINITY }],
+    ['negative failed alongside ok: true', { name: allowed, count: 1, failed: -1, ok: true }],
+    ['null failed alongside ok: true', { name: allowed, count: 1, failed: null, ok: true }],
+    ['numeric ok > count', { name: allowed, count: 1, ok: 2 }],
+    ['numeric ok > implicit count', { name: allowed, ok: 2 }],
+    ['negative numeric ok', { name: allowed, count: 2, ok: -1 }],
+    ['fractional ok', { name: allowed, count: 2, ok: 1.5 }],
+    ['NaN ok', { name: allowed, count: 2, ok: Number.NaN }],
+    ['count 0', { name: allowed, count: 0, ok: true }],
+    ['count -1', { name: allowed, count: -1, ok: true }],
+    ['count 1.5', { name: allowed, count: 1.5, ok: true }],
+    ['string count', { name: allowed, count: '2', ok: true }],
+    ['null count', { name: allowed, count: null, ok: true }],
+    ['null ok with failed: 0', { name: allowed, count: 2, ok: null, failed: 0 }],
+    ['string ok with failed: 0', { name: allowed, count: 2, ok: 'true', failed: 0 }],
+    ['contradictory ok: true with failed: 2', { name: allowed, count: 2, failed: 2, ok: true }],
+    ['contradictory ok + failed > count', { name: allowed, count: 2, failed: 1, ok: 2 }],
+    ['count above int4 max', { name: allowed, count: 2147483648, ok: true }],
+  ];
+  for (const [label, entry] of malformedCases) {
+    assert.deepEqual(
+      evaluateTurnProof({
+        directiveStatus: 'done',
+        enforcedTools: mainTools,
+        result: { toolCalls: [entry] },
+      }),
+      { status: 'completed_no_tool_proof', toolCount: 0, tools: [] },
+      label,
+    );
+  }
+
+  for (const [label, entry] of [
+    ['disallowed with negative failed', { name: disallowed, count: 1, failed: -1 }],
+    ['disallowed with malformed count', { name: disallowed, count: 0, ok: true }],
+    [
+      'disallowed with non-boolean/non-number ok',
+      { name: disallowed, count: '2', ok: null, failed: 0 },
+    ],
+  ]) {
+    assert.deepEqual(
+      evaluateTurnProof({
+        directiveStatus: 'done',
+        enforcedTools: mainTools,
+        result: { toolCalls: [entry] },
+      }),
+      {
+        status: 'rejected',
+        toolCount: 0,
+        tools: [],
+        disallowedTools: [disallowed],
+      },
+      label,
+    );
+  }
+
+  const validControls = [
+    ['count: 2, failed: 0', { name: allowed, count: 2, failed: 0 }, 2],
+    ['count: 2, failed: 1', { name: allowed, count: 2, failed: 1 }, 1],
+    ['count: 2, ok: 2', { name: allowed, count: 2, ok: 2 }, 2],
+    ['count: 2, failed: 0, ok: true', { name: allowed, count: 2, failed: 0, ok: true }, 2],
+    ['count: 2, failed: 1, ok: 1', { name: allowed, count: 2, failed: 1, ok: 1 }, 1],
+    ['ok: true', { name: allowed, ok: true }, 1],
+    [
+      'sidecar shape with phases and reply',
+      { name: allowed, phases: ['start', 'result'], ok: true, reply: 'checked' },
+      1,
+    ],
+  ];
+  for (const [label, entry, expectedToolCount] of validControls) {
+    assert.deepEqual(
+      evaluateTurnProof({
+        directiveStatus: 'done',
+        enforcedTools: mainTools,
+        result: { toolCalls: [entry] },
+      }),
+      { status: 'verified_tool_backed', toolCount: expectedToolCount, tools: [allowed] },
+      label,
+    );
+  }
+
+  assert.deepEqual(
+    evaluateTurnProof({
+      directiveStatus: 'done',
+      enforcedTools: mainTools,
+      result: {
+        toolCalls: [
+          { name: allowed, count: 2147483647, ok: true },
+          { name: 'github__github_status', count: 2147483647, ok: true },
+        ],
+      },
+    }),
+    {
+      status: 'verified_tool_backed',
+      toolCount: 2147483647,
+      tools: [allowed, 'github__github_status'],
+    },
+    'accumulated verifiedToolCount saturates at int4 max',
+  );
 });
