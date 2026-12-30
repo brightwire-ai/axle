@@ -62,7 +62,7 @@ In the fleet spoke config (`spokes/<slug>/modules.yaml` and `spokes/<slug>/value
 
 ## 3. Specialist commissioning and verification
 
-1. From the spoke's `main` seat, commission the `pageforge` specialist from `templates/pageforge/` (v2.0.0, `exclusiveDomains: ["pageforge"]`, `defaultDataAccess: ["workspace", "pageforge", "sharepoint", "gdrive"]`).
+1. From the spoke's `main` seat, commission the `pageforge` specialist from `templates/pageforge/` (v2.0.0, `exclusiveDomains: ["pageforge"]`, `defaultDataAccess: ["workspace", "pageforge"]`; `gdrive` and `sharepoint` are explicit opt-in only).
 2. Confirm the specialist passes its verify turn by calling `pageforge_list_folders`.
 3. Run a quick smoke check:
    - **UC1 (create):** Ask `main` to create a small editable diagram; verify it delegates to `pageforge` and returns a clickable `https://<slug>-pulse.example.com/pageforge/diagrams/<id>` link.
