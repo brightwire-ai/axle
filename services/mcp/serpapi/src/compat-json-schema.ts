@@ -1,11 +1,18 @@
 /**
  * Rewrite Zod 4 JSON Schema so published MCP tool inputs stay compatible with
  * the Zod 3 / zod-to-json-schema wire shape.
+ *
+ * The shim intercepts McpServer request-handler registration. That path was
+ * written against @modelcontextprotocol/sdk 1.32.x.
  */
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 const MAX_SAFE_INTEGER = 9007199254740991;
 const MIN_SAFE_INTEGER = -9007199254740991;
+const SUPPORTED_SDK = /^1\.32\.\d+$/;
 
 const SCHEMA_MAP_KEYS = new Set([
   'properties',
@@ -23,11 +30,44 @@ const SCHEMA_VALUE_KEYS = new Set([
   'if',
   'then',
   'else',
-  'propertyNames',
   'unevaluatedProperties',
   'unevaluatedItems',
   'additionalProperties',
 ]);
+
+export function assertSupportedSdkVersion(version: string): void {
+  if (!SUPPORTED_SDK.test(version)) {
+    throw new Error(
+      `compat-json-schema supports @modelcontextprotocol/sdk 1.32.x, found ${version}`,
+    );
+  }
+}
+
+export function installedSdkVersion(): string {
+  const require = createRequire(import.meta.url);
+  let dir = dirname(require.resolve('@modelcontextprotocol/sdk/server/mcp.js'));
+  for (;;) {
+    const candidate = join(dir, 'package.json');
+    try {
+      const parsed = JSON.parse(readFileSync(candidate, 'utf8')) as {
+        name?: string;
+        version?: string;
+      };
+      if (parsed.name === '@modelcontextprotocol/sdk' && typeof parsed.version === 'string') {
+        return parsed.version;
+      }
+    } catch {
+      // Keep walking toward the package root.
+    }
+    const parent = dirname(dir);
+    if (parent === dir) {
+      throw new Error(
+        'compat-json-schema could not read the installed @modelcontextprotocol/sdk version',
+      );
+    }
+    dir = parent;
+  }
+}
 
 export function compatPublishedSchema(value: unknown): unknown {
   return rewriteSchema(value);
@@ -82,6 +122,9 @@ function rewriteSchema(value: unknown): unknown {
 }
 
 function restoreExplicitSafeIntegerBound(schema: Record<string, unknown>): void {
+  // gdrive brand.revision is declared with .max(Number.MAX_SAFE_INTEGER).
+  // The rewrite drops that bound with the other safe-integer maxima, then
+  // restores it on this one published property.
   const properties = schema.properties;
   if (!properties || typeof properties !== 'object' || Array.isArray(properties)) return;
   const revision = (properties as Record<string, unknown>).revision;
@@ -93,6 +136,7 @@ function restoreExplicitSafeIntegerBound(schema: Record<string, unknown>): void 
 }
 
 export function publishCompatToolSchemas(mcp: McpServer): void {
+  assertSupportedSdkVersion(installedSdkVersion());
   const registered = (mcp as unknown as { _registeredTools?: Record<string, unknown> })
     ._registeredTools;
   if (registered && Object.keys(registered).length > 0) {

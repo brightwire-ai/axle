@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { z } from 'zod';
 import { graphBinding } from '../graph-inbound.js';
 import { pageSchema, subscriptionRow } from '../graph-sync.js';
 import { configSchema } from '../outlook-worker.js';
 
 const guid = '11111111-1111-1111-1111-111111111111';
 const rfc = '00000000-0000-4000-8000-000000000001';
+
+test('z.guid accepts the Microsoft GUID that Zod 4 z.uuid rejects', () => {
+  assert.equal(z.guid().safeParse(guid).success, true);
+  assert.equal(z.uuid().safeParse(guid).success, false);
+});
 
 test('graph bindings accept a Microsoft GUID that is not an RFC 4122 UUID', () => {
   assert.equal(
