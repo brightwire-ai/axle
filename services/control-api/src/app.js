@@ -4359,6 +4359,10 @@ export function buildRouter(svc) {
     const byId = active.find((row) => row?.id === 'pageforge');
     return byId?.id || null;
   };
+  // mcp-pageforge sits behind mcp-pageforge-strict (governed-gateway only), uses hub-only
+  // MCP_PAGEFORGE_TOKEN, and sets X-Axle-Persona strictly from the Ed25519 v2
+  // X-Axle-Tenant-Signature verified in services/mcp/pageforge/src/tenant-header.ts
+  // (same internal trust boundary as mcp-github and mcp-planka).
   const ensurePageforgeWrite = async (principal, slug) => {
     await ensurePageforge(principal, slug);
     const isMcpPageforge = principal.kind === 'mcp-pageforge';

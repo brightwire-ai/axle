@@ -279,6 +279,19 @@ test('MCP server exposes 14 tools, rejects invalid auth, forwards Control API to
     const unauth = await callMcp(url, {}, 'tools/list');
     assert.equal(unauth.status, 401);
 
+    // Spoofing x-axle-persona: pageforge with a valid main-signed v2 signature -> 401, no Control API call.
+    const countBeforeSpoof = seenControl.length;
+    const spoofHeaders = {
+      ...signGatewayHeaders('alpha', 'req-spoof', 'main'),
+      'x-axle-persona': 'pageforge',
+    };
+    const spoofed = await callMcp(url, spoofHeaders, 'tools/call', {
+      name: 'pageforge_diagram_save',
+      arguments: { title: 'Spoofed', xml: '<mxfile/>', allowUnverifiedDraft: true },
+    });
+    assert.equal(spoofed.status, 401);
+    assert.equal(seenControl.length, countBeforeSpoof);
+
     // Healthz never leaks token.
     const health = await (await fetch(`${url}/healthz`)).text();
     assert.ok(!health.includes(secretToken));
