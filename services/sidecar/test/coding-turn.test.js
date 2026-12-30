@@ -195,7 +195,27 @@ test('a spoke coding turn refuses a request whose object key contains the gatewa
   assert.equal(JSON.stringify(out).includes(gatewayToken), false);
 });
 
-test('a credential refusal path redacts a key segment that contains the gateway token', async () => {
+test('a spoke coding turn refuses a property name equal to the configured gateway token', async () => {
+  const calls = [];
+  const gatewayToken = 'gw-token-fixture';
+  const out = await runSpokeCodingTurn({
+    gatewayUrl: 'http://127.0.0.1:3737',
+    gatewayToken,
+    claimedChain: [grok],
+    body: {
+      messages: [{ role: 'user', content: 'edit', [gatewayToken]: 'ok' }],
+    },
+    fetchImpl: okGateway(calls),
+  });
+  assert.equal(out.status, 400);
+  assert.equal(out.body.error, 'coding turn does not accept or return a credential');
+  assert.equal(out.body.reason, 'configured_token');
+  assert.equal('path' in out.body, false);
+  assert.equal(calls.length, 0);
+  assert.equal(JSON.stringify(out).includes(gatewayToken), false);
+});
+
+test('a spoke coding turn refuses a nested property name that contains the gateway token', async () => {
   const calls = [];
   const gatewayToken = 'gw-token-fixture';
   const secret = 'nested-secret-must-not-appear';
@@ -208,7 +228,7 @@ test('a credential refusal path redacts a key segment that contains the gateway 
         {
           role: 'user',
           content: 'edit',
-          [`wrap-${gatewayToken}`]: { api_key: secret },
+          metadata: { [`wrap-${gatewayToken}`]: { api_key: secret } },
         },
       ],
     },
@@ -216,9 +236,8 @@ test('a credential refusal path redacts a key segment that contains the gateway 
   });
   assert.equal(out.status, 400);
   assert.equal(out.body.error, 'coding turn does not accept or return a credential');
-  assert.equal(out.body.reason, 'request_key');
-  assert.equal(out.body.path, 'messages[0].[redacted].api_key');
-  assert.equal(String(out.body.path).includes(gatewayToken), false);
+  assert.equal(out.body.reason, 'configured_token');
+  assert.equal('path' in out.body, false);
   assert.equal(calls.length, 0);
   assert.equal(JSON.stringify(out).includes(gatewayToken), false);
   assert.equal(JSON.stringify(out).includes(secret), false);
