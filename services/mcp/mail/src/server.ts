@@ -26,6 +26,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import { createMailgunFromEnv, type FetchLike, type MailgunClient } from './mailgun.js';
 import {
   buildReferences,
@@ -115,6 +116,7 @@ export function buildMcpServer(slug: string, deps: ServerDeps): McpServer {
   const { resolver, policy, quotas } = deps;
   const audit = deps.audit ?? ((line: string) => console.log(line));
   const mcp = new McpServer({ name: 'mcp-mail', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
 

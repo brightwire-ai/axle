@@ -1,0 +1,28 @@
+{
+  "youtube_transcript": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000,
+        "description": "YouTube watch, youtu.be, or shorts URL, or an 11-character video id"
+      },
+      "language": {
+        "description": "Caption language code, for example 'en' or 'en-US'",
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 16
+      },
+      "timestamps": {
+        "description": "When true, prefix each caption cue with its [MM:SS] (or [H:MM:SS]) start timestamp. Defaults to false.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "url"
+    ],
+    "additionalProperties": false
+  }
+}

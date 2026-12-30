@@ -35,6 +35,7 @@ import {
 } from './actor-access.js';
 import { ACL_OFF, type ActorAcl, loadActorAcl } from './actor-acl.js';
 import { readAttachmentDocument } from './attachment.js';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import {
   addChannelMember,
   addMember,
@@ -244,6 +245,7 @@ export function buildMcpServer(
   turn: TurnActor = { actor: null, acl: ACL_OFF },
 ): McpServer {
   const mcp = new McpServer({ name: 'mcp-ms-teams', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
   const registerTool = server.registerTool.bind(server);

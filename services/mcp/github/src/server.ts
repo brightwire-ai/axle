@@ -28,6 +28,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import {
   type CallerContext,
   ControlApiClient,
@@ -147,6 +148,7 @@ const PER_PAGE_ARG = z
 
 export function buildMcpServer(identity: ResolvedIdentity, deps: BuildServerDeps): McpServer {
   const mcp = new McpServer({ name: 'mcp-github', version: VERSION });
+  publishCompatToolSchemas(mcp);
   const ctx: CallerContext = {
     slug: identity.slug,
     persona: identity.persona,

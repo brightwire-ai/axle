@@ -16,6 +16,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import { TenantHeader } from './tenant-header.js';
 import { type Fetch, fetchTranscript, formatTranscript, TranscriptError } from './youtube.js';
 
@@ -35,6 +36,7 @@ function safeErr(e: unknown): string {
 
 export function buildMcpServer(slug: string, fetchImpl: Fetch = fetch): McpServer {
   const mcp = new McpServer({ name: 'mcp-youtube', version: VERSION });
+  publishCompatToolSchemas(mcp);
   mcp.registerTool(
     'youtube_transcript',
     {

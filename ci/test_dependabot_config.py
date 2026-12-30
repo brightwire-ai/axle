@@ -297,12 +297,11 @@ class DependabotConfigTest(unittest.TestCase):
                     ),
                     "@openclaw/* ignore must stay scoped to /tools/isolation",
                 )
-            if directories != ["/services/mcp/crm"]:
-                self.assertNotIn(
-                    ">= 4.0.0",
-                    _ignore_versions(npm_entry, "zod"),
-                    "zod >= 4.0.0 ignore must stay scoped to /services/mcp/crm",
-                )
+            self.assertNotIn(
+                ">= 4.0.0",
+                _ignore_versions(npm_entry, "zod"),
+                "no npm entry may ignore zod >= 4.0.0",
+            )
 
 
 if __name__ == "__main__":

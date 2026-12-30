@@ -1,0 +1,1497 @@
+{
+  "sharepoint_access_scope": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "sharepoint_checkin": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "File driveItem id"
+      },
+      "comment": {
+        "description": "Version comment, at most 1000 characters",
+        "type": "string"
+      },
+      "check_in_as": {
+        "description": "Optional. published marks a major version",
+        "type": "string",
+        "enum": [
+          "published"
+        ]
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_checkout": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "File driveItem id"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_copy_item": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id to copy"
+      },
+      "destination_parent_item_id": {
+        "description": "Destination folder driveItem id; omit for drive root",
+        "type": "string"
+      },
+      "new_name": {
+        "description": "Optional name for the copy (single segment)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_create_folder": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "name": {
+        "type": "string",
+        "description": "New folder name (single segment)"
+      },
+      "parent_item_id": {
+        "description": "Parent folder driveItem id; omit for drive root",
+        "type": "string"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_create_link": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id to share"
+      },
+      "type": {
+        "description": "Link permission type (default view)",
+        "type": "string",
+        "enum": [
+          "view",
+          "edit"
+        ]
+      },
+      "scope": {
+        "description": "Link scope (default organization; prefer org over anonymous)",
+        "type": "string",
+        "enum": [
+          "organization",
+          "anonymous"
+        ]
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_create_site": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "display_name": {
+        "type": "string",
+        "description": "Site display name"
+      },
+      "name": {
+        "type": "string",
+        "description": "mailNickname / URL leaf \u2014 [a-z0-9] only, and must already start with the tenant siteNamePrefix"
+      },
+      "description": {
+        "description": "Optional description",
+        "type": "string"
+      },
+      "owner": {
+        "type": "string",
+        "description": "Primary owner UPN (or, for a group site, an Entra object id) on the siteOwners allowlist"
+      },
+      "owners": {
+        "description": "Additional owners, each on the siteOwners allowlist",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "members": {
+        "description": "Members, each on the siteMembers allowlist. Owners are not added again as members.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "visibility": {
+        "description": "Private|Public (default Private). Sent for group sites; communication and sts sites are created with sharing by email off.",
+        "type": "string",
+        "enum": [
+          "Private",
+          "Public",
+          "private",
+          "public"
+        ]
+      },
+      "template": {
+        "description": "group (default) | team | team-group | communication | sitepagepublishing | sts. Must be on the tenant and hub allowlists.",
+        "type": "string"
+      },
+      "confirm": {
+        "description": "Must be true, and only after a person has agreed to create this site. Anything else is refused before Graph.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "display_name",
+      "name",
+      "owner"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_delete_item": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id to recycle"
+      },
+      "confirm_name": {
+        "type": "string",
+        "description": "Required: the item's exact current name (from sharepoint_get_item); a mismatch refuses the delete"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "confirm_name"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_delete_site": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "group_id": {
+        "type": "string",
+        "description": "Microsoft 365 Unified group object id that backs the SharePoint site"
+      },
+      "confirm_name": {
+        "type": "string",
+        "description": "Must exactly match the group's displayName or the delete is refused"
+      },
+      "confirm_site_url": {
+        "type": "string",
+        "description": "Must exactly match GET /groups/{id}/sites/root webUrl (trailing slash optional) or the delete is refused"
+      }
+    },
+    "required": [
+      "group_id",
+      "confirm_name",
+      "confirm_site_url"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_discard_checkout": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "File driveItem id"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_download_file": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "File driveItem id"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_add_sheet": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .xlsx file"
+      },
+      "name": {
+        "type": "string",
+        "description": "New sheet name"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_append_created": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .xlsx file"
+      },
+      "sheet": {
+        "description": "Sheet to append under (when no table)",
+        "type": "string"
+      },
+      "table": {
+        "description": "Excel table name to append to",
+        "type": "string"
+      },
+      "values": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "description": "Rows to add"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "values"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_append_rows": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .xlsx file"
+      },
+      "sheet": {
+        "description": "Sheet to append under (when no table)",
+        "type": "string"
+      },
+      "table": {
+        "description": "Excel table name to append to (rows/add)",
+        "type": "string"
+      },
+      "values": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "description": "Rows to add (2D array); with a table, one cell per table column"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "values"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_clear_range": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .xlsx file"
+      },
+      "sheet": {
+        "type": "string",
+        "description": "Sheet name"
+      },
+      "address": {
+        "type": "string",
+        "description": "A1 block to clear"
+      },
+      "apply_to": {
+        "description": "What to clear (default contents)",
+        "type": "string",
+        "enum": [
+          "contents",
+          "formats",
+          "all"
+        ]
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "sheet",
+      "address"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_create_workbook": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id of an allowlisted library"
+      },
+      "name": {
+        "type": "string",
+        "description": "New file name ending in .xlsx (single segment). An existing file is left as it is."
+      },
+      "parent_item_id": {
+        "description": "Folder driveItem id; omit for the library root",
+        "type": "string"
+      },
+      "sheets": {
+        "minItems": 1,
+        "maxItems": 20,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Sheet name, 1-31 characters, no : \\ / ? * [ ]"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "description": "Rows of cells. A string starting with = is a formula. The first row is the header unless header is false."
+            },
+            "table": {
+              "description": "Make this block an Excel table (requires the header row)",
+              "type": "boolean"
+            },
+            "header": {
+              "description": "Bold white header on a fill colour (default true)",
+              "type": "boolean"
+            },
+            "fill_color": {
+              "description": "Header fill #RRGGBB (default #1F4E79)",
+              "type": "string"
+            },
+            "column_formats": {
+              "description": "One Excel number format per column, applied under the header",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "name",
+            "rows"
+          ],
+          "additionalProperties": false
+        },
+        "description": "One or more sheets"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "name",
+      "sheets"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_delete_sheet": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .xlsx file"
+      },
+      "sheet": {
+        "type": "string",
+        "description": "Sheet to delete"
+      },
+      "confirm_name": {
+        "type": "string",
+        "description": "Must equal the sheet's exact name or nothing is deleted"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "sheet",
+      "confirm_name"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_format_range": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .xlsx file"
+      },
+      "sheet": {
+        "type": "string",
+        "description": "Sheet name"
+      },
+      "address": {
+        "type": "string",
+        "description": "A1 block to format"
+      },
+      "bold": {
+        "type": "boolean"
+      },
+      "italic": {
+        "type": "boolean"
+      },
+      "font_color": {
+        "description": "#RRGGBB",
+        "type": "string"
+      },
+      "fill_color": {
+        "description": "#RRGGBB",
+        "type": "string"
+      },
+      "number_format": {
+        "description": "Excel number format code",
+        "type": "string"
+      },
+      "autofit_columns": {
+        "description": "Fit column widths to their contents",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "sheet",
+      "address"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_insert_delete": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .xlsx file"
+      },
+      "sheet": {
+        "type": "string",
+        "description": "Sheet name"
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "insert",
+          "delete"
+        ],
+        "description": "insert or delete"
+      },
+      "address": {
+        "type": "string",
+        "description": "Rows (3:5), columns (B:C) or a block (B2:C4)"
+      },
+      "shift": {
+        "description": "Direction the other cells move (required for a block)",
+        "type": "string",
+        "enum": [
+          "down",
+          "right",
+          "up",
+          "left"
+        ]
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "sheet",
+      "action",
+      "address"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_list_sheets": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .xlsx file"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_read_range": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .xlsx file"
+      },
+      "sheet": {
+        "type": "string",
+        "description": "Sheet name exactly as sharepoint_excel_list_sheets prints it"
+      },
+      "address": {
+        "description": "A1 range on that sheet (A1:D20, A:C, 2:5); omit for the used range",
+        "type": "string"
+      },
+      "formulas": {
+        "description": "Also return formulas (default false)",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "sheet"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_rename_sheet": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .xlsx file"
+      },
+      "sheet": {
+        "type": "string",
+        "description": "Current sheet name"
+      },
+      "new_name": {
+        "type": "string",
+        "description": "New sheet name"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "sheet",
+      "new_name"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_update_created": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .xlsx file"
+      },
+      "sheet": {
+        "type": "string",
+        "description": "Sheet name"
+      },
+      "address": {
+        "type": "string",
+        "description": "A1 block to write, e.g. B2:D4"
+      },
+      "values": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "description": "Rows of cells matching the address"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "sheet",
+      "address",
+      "values"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_excel_write_range": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .xlsx file"
+      },
+      "sheet": {
+        "type": "string",
+        "description": "Sheet name"
+      },
+      "address": {
+        "type": "string",
+        "description": "A1 block to write, e.g. B2:D4"
+      },
+      "values": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "description": "Rows of cells (2D array) matching the address"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "sheet",
+      "address",
+      "values"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_extract_archive": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .zip file"
+      },
+      "parent_item_id": {
+        "description": "Folder to extract under; omit for the folder that holds the .zip",
+        "type": "string"
+      },
+      "folder_name": {
+        "description": "Name of the folder to create for the contents (default: the archive name without .zip)",
+        "type": "string"
+      },
+      "members": {
+        "description": "Only these member paths (exact names or folder prefixes ending in /); omit for all",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "conflict": {
+        "description": "Conflict behavior for files (default fail)",
+        "type": "string",
+        "enum": [
+          "fail",
+          "replace",
+          "rename"
+        ]
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_file_status": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "File driveItem id"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_get_doc": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "File driveItem id"
+      },
+      "max_chars": {
+        "description": "Characters to return (default and cap 100000)",
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_get_item": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_get_site": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "Graph site id, or path form hostname:/sites/name, or https://hostname/sites/name"
+      }
+    },
+    "required": [
+      "site_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_list_archive": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .zip file"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_list_drives": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id (from sharepoint_list_sites)"
+      }
+    },
+    "required": [
+      "site_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_list_folder": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive (document library) id"
+      },
+      "item_id": {
+        "description": "Folder driveItem id; omit to list drive root",
+        "type": "string"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_list_permissions": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_list_sites": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "search": {
+        "description": "Optional Graph sites search query (default '*')",
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  },
+  "sharepoint_list_versions": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "File driveItem id"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_move_item": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id to move"
+      },
+      "destination_parent_item_id": {
+        "description": "Destination folder driveItem id; omit for drive root",
+        "type": "string"
+      },
+      "new_name": {
+        "description": "Optional new name (single segment) applied during move",
+        "type": "string"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_read_archive_file": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the .zip file"
+      },
+      "member": {
+        "type": "string",
+        "description": "Member path exactly as sharepoint_list_archive printed it"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "member"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_remove_permission": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id"
+      },
+      "permission_id": {
+        "type": "string",
+        "description": "Permission id from sharepoint_list_permissions"
+      },
+      "confirm_email": {
+        "type": "string",
+        "description": "The grant's email address; a mismatch removes nothing"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "permission_id",
+      "confirm_email"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_rename_item": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id"
+      },
+      "new_name": {
+        "type": "string",
+        "description": "New name (single segment)"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "new_name"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_replace_file": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "Existing file driveItem id"
+      },
+      "content_text": {
+        "description": "UTF-8 text body (not for a .docx; Word bytes belong in content_base64)",
+        "type": "string"
+      },
+      "content_base64": {
+        "description": "Base64-encoded file BYTES (not a path). Whitespace stripped; standard or URL-safe base64.",
+        "type": "string"
+      },
+      "comment": {
+        "description": "Check-in comment, at most 1000 characters. Name the attorney here.",
+        "type": "string"
+      },
+      "check_in_as": {
+        "description": "Optional. published marks a major version",
+        "type": "string",
+        "enum": [
+          "published"
+        ]
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_restore_version": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "File driveItem id"
+      },
+      "version_id": {
+        "type": "string",
+        "description": "Version id from sharepoint_list_versions"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "version_id"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_search": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id to search within"
+      },
+      "query": {
+        "type": "string",
+        "description": "Search query string"
+      }
+    },
+    "required": [
+      "site_id",
+      "query"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_share_internal": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "item_id": {
+        "type": "string",
+        "description": "driveItem id of the file or folder"
+      },
+      "recipients": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Email addresses of people in the firm"
+      },
+      "role": {
+        "description": "read (view) or write (edit); default read",
+        "type": "string",
+        "enum": [
+          "read",
+          "write"
+        ]
+      },
+      "send_invitation": {
+        "description": "Email the recipients a sharing notice (default false)",
+        "type": "boolean"
+      },
+      "message": {
+        "description": "Note in the invitation email (only with send_invitation), at most 500 characters",
+        "type": "string"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "item_id",
+      "recipients"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_status": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "sharepoint_upload_file": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "site_id": {
+        "type": "string",
+        "description": "SharePoint site id"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Drive id"
+      },
+      "name": {
+        "type": "string",
+        "description": "File name (single segment)"
+      },
+      "parent_item_id": {
+        "description": "Parent folder driveItem id; omit for drive root",
+        "type": "string"
+      },
+      "content_text": {
+        "description": "UTF-8 text body (preferred over base64 if both set; not for binary Office files)",
+        "type": "string"
+      },
+      "content_base64": {
+        "description": "Base64-encoded file BYTES (not a path). Whitespace/newlines stripped; standard or URL-safe base64.",
+        "type": "string"
+      },
+      "conflict": {
+        "description": "Conflict behavior (default fail)",
+        "type": "string",
+        "enum": [
+          "fail",
+          "replace",
+          "rename"
+        ]
+      },
+      "content_type": {
+        "description": "Optional Content-Type. Defaults: OOXML MIME for .docx/.xlsx/.pptx, else application/octet-stream",
+        "type": "string"
+      }
+    },
+    "required": [
+      "site_id",
+      "drive_id",
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "sharepoint_whoami": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  }
+}

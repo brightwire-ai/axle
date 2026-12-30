@@ -19,6 +19,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import {
   type Fetch,
   fmtAiMode,
@@ -66,6 +67,7 @@ export function buildMcpServer(
   fetchImpl: Fetch = fetch,
 ): McpServer {
   const mcp = new McpServer({ name: 'mcp-serpapi', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
   const call = async (params: Record<string, string | undefined>) =>

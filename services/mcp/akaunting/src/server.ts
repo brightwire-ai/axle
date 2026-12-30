@@ -62,6 +62,7 @@ import {
   updateSetting,
   updateTransaction,
 } from './akaunting.js';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import { TenantHeader } from './tenant-header.js';
 import { loadTenantCreds, loadTenantCredsFromDir, TenantResolver } from './tenants.js';
 
@@ -245,6 +246,7 @@ export function buildMcpServer(
     settings: ALLOW_SETTINGS,
   } = gates;
   const mcp = new McpServer({ name: 'mcp-akaunting', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // Cast for registration: SDK zod-shape generic inference hits TS2589.
   // Runtime zod validation unaffected.
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope

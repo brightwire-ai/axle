@@ -19,6 +19,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import { getTranscript, listTranscripts } from './fireflies.js';
 import { fmtList, fmtTranscript } from './format.js';
 import { TenantHeader } from './tenant-header.js';
@@ -41,6 +42,7 @@ function err(text: string) {
 
 export function buildMcpServer(slug: string, resolver: TenantResolver): McpServer {
   const mcp = new McpServer({ name: 'mcp-fireflies', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
 

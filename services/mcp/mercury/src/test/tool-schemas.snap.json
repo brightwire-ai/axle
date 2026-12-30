@@ -1,0 +1,155 @@
+{
+  "mercury_get_account": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The Mercury account UUID"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "mercury_get_statement": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "type": "string",
+        "description": "The Mercury account UUID"
+      },
+      "limit": {
+        "description": "Max results (default 12)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 24
+      },
+      "start_date": {
+        "description": "Start date YYYY-MM-DD",
+        "type": "string"
+      },
+      "end_date": {
+        "description": "End date YYYY-MM-DD (max 3-month range)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "account_id"
+    ],
+    "additionalProperties": false
+  },
+  "mercury_get_transaction": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "type": "string",
+        "description": "The Mercury account UUID"
+      },
+      "transaction_id": {
+        "type": "string",
+        "description": "The transaction id"
+      }
+    },
+    "required": [
+      "account_id",
+      "transaction_id"
+    ],
+    "additionalProperties": false
+  },
+  "mercury_list_accounts": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "limit": {
+        "description": "Max results (default 25)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    },
+    "additionalProperties": false
+  },
+  "mercury_list_cards": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "type": "string",
+        "description": "The Mercury account UUID"
+      },
+      "limit": {
+        "description": "Max results (default 25)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    },
+    "required": [
+      "account_id"
+    ],
+    "additionalProperties": false
+  },
+  "mercury_list_recipients": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "limit": {
+        "description": "Max results (default 25)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    },
+    "additionalProperties": false
+  },
+  "mercury_list_transactions": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "description": "Filter to a specific account UUID",
+        "type": "string"
+      },
+      "limit": {
+        "description": "Max results (default 25)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "start": {
+        "description": "Start date YYYY-MM-DD (default 90 days ago)",
+        "type": "string"
+      },
+      "end": {
+        "description": "End date YYYY-MM-DD",
+        "type": "string"
+      },
+      "start_after": {
+        "description": "Cursor: return results after this transaction id",
+        "type": "string"
+      },
+      "end_before": {
+        "description": "Cursor: return results before this transaction id",
+        "type": "string"
+      },
+      "status": {
+        "description": "Transaction status (e.g. pending, sent)",
+        "type": "string"
+      },
+      "search": {
+        "description": "Free-text search across counterparties, notes, etc.",
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  },
+  "mercury_status": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  }
+}

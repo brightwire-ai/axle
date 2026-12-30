@@ -31,6 +31,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
 import { brandProfileSchema } from './brand-profile.js';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import { docOutline, editSection, insertImage, replaceText } from './docs-edit.js';
 import {
   appendDoc,
@@ -212,6 +213,7 @@ export function buildMcpServer(
   tenantPolicy: TenantPolicySource = NO_TENANT_POLICY,
 ): McpServer {
   const mcp = new McpServer({ name: 'mcp-gdrive', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
 

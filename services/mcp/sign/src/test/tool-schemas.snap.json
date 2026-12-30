@@ -1,0 +1,309 @@
+{
+  "sign_add_field": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "documentId": {
+        "type": "integer",
+        "exclusiveMinimum": 0
+      },
+      "field": {
+        "type": "object",
+        "properties": {
+          "recipientId": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "type": {
+            "default": "SIGNATURE",
+            "type": "string",
+            "enum": [
+              "SIGNATURE",
+              "NAME",
+              "TEXT",
+              "DATE"
+            ]
+          },
+          "pageNumber": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "pageX": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "pageY": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "width": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 100
+          },
+          "height": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "recipientId",
+          "pageNumber",
+          "pageX",
+          "pageY",
+          "width",
+          "height"
+        ],
+        "additionalProperties": false
+      },
+      "confirmed": {
+        "type": "boolean",
+        "const": true,
+        "description": "The human explicitly confirmed this one document and exact recipients in this conversation"
+      }
+    },
+    "required": [
+      "documentId",
+      "field",
+      "confirmed"
+    ],
+    "additionalProperties": false
+  },
+  "sign_add_recipient": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "documentId": {
+        "type": "integer",
+        "exclusiveMinimum": 0
+      },
+      "recipient": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "SIGNER",
+              "APPROVER",
+              "VIEWER",
+              "CC",
+              "ASSISTANT"
+            ]
+          }
+        },
+        "required": [
+          "email",
+          "name",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "confirmed": {
+        "type": "boolean",
+        "const": true,
+        "description": "The human explicitly confirmed this one document and exact recipients in this conversation"
+      }
+    },
+    "required": [
+      "documentId",
+      "recipient",
+      "confirmed"
+    ],
+    "additionalProperties": false
+  },
+  "sign_create_document": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255
+      },
+      "pdfBase64": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 14000000
+      },
+      "driveFileId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{6,200}$"
+      },
+      "sourceSha256": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "confirmed": {
+        "type": "boolean",
+        "const": true,
+        "description": "The human explicitly confirmed this one document and exact recipients in this conversation"
+      },
+      "recipients": {
+        "minItems": 1,
+        "maxItems": 50,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "email": {
+              "type": "string",
+              "maxLength": 254,
+              "format": "email"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "SIGNER",
+                "APPROVER",
+                "VIEWER",
+                "CC",
+                "ASSISTANT"
+              ]
+            }
+          },
+          "required": [
+            "email",
+            "name",
+            "role"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "title",
+      "confirmed",
+      "recipients"
+    ],
+    "additionalProperties": false
+  },
+  "sign_distribute": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "documentId": {
+        "type": "integer",
+        "exclusiveMinimum": 0
+      },
+      "distributionMethod": {
+        "default": "NONE",
+        "type": "string",
+        "enum": [
+          "NONE",
+          "EMAIL"
+        ]
+      },
+      "confirmed": {
+        "type": "boolean",
+        "const": true,
+        "description": "The human explicitly confirmed this one document and exact recipients in this conversation"
+      },
+      "emailRequested": {
+        "default": false,
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "documentId",
+      "confirmed"
+    ],
+    "additionalProperties": false
+  },
+  "sign_get_document": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "documentId": {
+        "type": "integer",
+        "exclusiveMinimum": 0
+      }
+    },
+    "required": [
+      "documentId"
+    ],
+    "additionalProperties": false
+  },
+  "sign_get_status": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "documentId": {
+        "type": "integer",
+        "exclusiveMinimum": 0
+      }
+    },
+    "required": [
+      "documentId"
+    ],
+    "additionalProperties": false
+  },
+  "sign_list_documents": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "page": {
+        "default": 1,
+        "type": "integer",
+        "exclusiveMinimum": 0
+      },
+      "perPage": {
+        "default": 20,
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 100
+      }
+    },
+    "additionalProperties": false
+  },
+  "sign_replace_pdf": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "documentId": {
+        "type": "integer",
+        "exclusiveMinimum": 0
+      },
+      "pdfBase64": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 14000000
+      },
+      "driveFileId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{6,200}$"
+      },
+      "sourceSha256": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "confirmed": {
+        "type": "boolean",
+        "const": true,
+        "description": "The human explicitly confirmed this one document and exact recipients in this conversation"
+      }
+    },
+    "required": [
+      "documentId",
+      "confirmed"
+    ],
+    "additionalProperties": false
+  }
+}

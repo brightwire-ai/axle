@@ -36,6 +36,7 @@ import {
   safeMemberPath,
   type ZipEntry,
 } from './archive.js';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import {
   capText,
   extractDocumentText,
@@ -394,6 +395,7 @@ export function buildMcpServer(
         ctx.maxExcelCells!
       : DEFAULT_MAX_EXCEL_CELLS;
   const mcp = new McpServer({ name: 'mcp-sharepoint', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
   const registerTool = server.registerTool.bind(server);

@@ -1,0 +1,654 @@
+{
+  "teams_add_channel_member": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "type": "string",
+        "description": "Private channel id"
+      },
+      "user": {
+        "type": "string",
+        "description": "UPN or AAD object id"
+      },
+      "role": {
+        "description": "member (default); owner only when TEAMS_CHANNEL_OWNER_ADDS_ENABLED=true",
+        "type": "string",
+        "enum": [
+          "member",
+          "owner"
+        ]
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id",
+      "user"
+    ],
+    "additionalProperties": false
+  },
+  "teams_add_member": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "user": {
+        "type": "string",
+        "description": "UPN or AAD object id"
+      },
+      "roles": {
+        "description": "Default ['member']; use ['owner'] for owner",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "team_id",
+      "user"
+    ],
+    "additionalProperties": false
+  },
+  "teams_create_channel": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "display_name": {
+        "type": "string",
+        "description": "Channel display name"
+      },
+      "description": {
+        "type": "string"
+      },
+      "membership_type": {
+        "description": "standard (default) or private",
+        "type": "string",
+        "enum": [
+          "standard",
+          "private"
+        ]
+      },
+      "members": {
+        "description": "For private channels: owner/member UPNs or object ids",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "team_id",
+      "display_name"
+    ],
+    "additionalProperties": false
+  },
+  "teams_create_tab": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "type": "string",
+        "description": "Channel id"
+      },
+      "displayName": {
+        "type": "string",
+        "description": "Tab display name shown in Teams"
+      },
+      "siteUrl": {
+        "type": "string",
+        "description": "SharePoint site URL (https://\u2026sharepoint.com/sites/\u2026)"
+      },
+      "folderPath": {
+        "description": "Optional folder under the site doc library (e.g. 'Shared Documents/Project' or 'Project')",
+        "type": "string"
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id",
+      "displayName",
+      "siteUrl"
+    ],
+    "additionalProperties": false
+  },
+  "teams_create_team": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "display_name": {
+        "type": "string",
+        "description": "Team display name"
+      },
+      "description": {
+        "description": "Optional description",
+        "type": "string"
+      },
+      "visibility": {
+        "description": "Private|Public (default Private)",
+        "type": "string",
+        "enum": [
+          "Private",
+          "Public",
+          "private",
+          "public"
+        ]
+      },
+      "owners": {
+        "description": "Owner UPNs or AAD object ids (required when TEAMS_REQUIRE_OWNER_ON_CREATE)",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "display_name"
+    ],
+    "additionalProperties": false
+  },
+  "teams_delete_tab": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "type": "string",
+        "description": "Channel id"
+      },
+      "tab_id": {
+        "type": "string",
+        "description": "Tab id from teams_list_tabs"
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id",
+      "tab_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_find_online_meeting": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user_id": {
+        "type": "string",
+        "description": "Meeting organizer UPN or AAD object id"
+      },
+      "join_web_url": {
+        "type": "string",
+        "description": "The meeting's https://teams.microsoft.com/... join URL, as it appears on the calendar event"
+      }
+    },
+    "required": [
+      "user_id",
+      "join_web_url"
+    ],
+    "additionalProperties": false
+  },
+  "teams_get_channel": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string"
+      },
+      "channel_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_get_message": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "type": "string",
+        "description": "Channel id"
+      },
+      "message_id": {
+        "type": "string",
+        "description": "Message id"
+      },
+      "root_message_id": {
+        "description": "Root message id when message_id is a reply (from teams_list_replies' parent)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id",
+      "message_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_get_team": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id (from teams_list_teams)"
+      }
+    },
+    "required": [
+      "team_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_get_transcript": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "meeting_id": {
+        "type": "string",
+        "description": "Online meeting id (from teams_find_online_meeting)"
+      },
+      "transcript_id": {
+        "type": "string",
+        "description": "Transcript id (from teams_list_transcripts)"
+      },
+      "user_id": {
+        "type": "string",
+        "description": "Meeting organizer UPN or AAD object id"
+      }
+    },
+    "required": [
+      "meeting_id",
+      "transcript_id",
+      "user_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_install_app": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "description": "Unused. Private/shared channel install is Teams UI only; passing this id returns an error.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "team_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_list_channel_members": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "type": "string",
+        "description": "Channel id"
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_list_channels": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      }
+    },
+    "required": [
+      "team_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_list_members": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      }
+    },
+    "required": [
+      "team_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_list_messages": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "type": "string",
+        "description": "Channel id"
+      },
+      "top": {
+        "description": "Page size (clamped to TEAMS_MAX_MESSAGES_PAGE; Graph max 50)",
+        "type": "integer",
+        "exclusiveMinimum": 0
+      },
+      "since": {
+        "description": "Optional ISO datetime; keep roots created at or after it. Reads up to the page cap unless max_pages is set",
+        "type": "string"
+      },
+      "page_token": {
+        "description": "page_token from the previous call, to continue where it stopped",
+        "type": "string"
+      },
+      "max_pages": {
+        "description": "Pages to read in this call (default 1, or the cap when since is set; clamped to TEAMS_MAX_MESSAGE_PAGES)",
+        "type": "integer",
+        "exclusiveMinimum": 0
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_list_replies": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "type": "string",
+        "description": "Channel id"
+      },
+      "message_id": {
+        "type": "string",
+        "description": "Root message id"
+      },
+      "top": {
+        "description": "Page size (clamped)",
+        "type": "integer",
+        "exclusiveMinimum": 0
+      },
+      "page_token": {
+        "description": "page_token from the previous reply page",
+        "type": "string"
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id",
+      "message_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_list_tabs": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "type": "string",
+        "description": "Channel id"
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_list_teams": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "teams_list_transcripts": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "meeting_id": {
+        "type": "string",
+        "description": "Online meeting id (from teams_find_online_meeting)"
+      },
+      "user_id": {
+        "type": "string",
+        "description": "Meeting organizer UPN or AAD object id"
+      }
+    },
+    "required": [
+      "meeting_id",
+      "user_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_read_attachment": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "type": "string",
+        "description": "Channel id"
+      },
+      "message_id": {
+        "type": "string",
+        "description": "Message id of the message carrying the attachment"
+      },
+      "root_message_id": {
+        "description": "Root message id when message_id is a reply (from teams_list_replies' parent)",
+        "type": "string"
+      },
+      "name": {
+        "description": "Attachment file name as shown on the message (case-insensitive)",
+        "type": "string"
+      },
+      "index": {
+        "description": "1-based attachment position on the message, when the name is unknown or ambiguous",
+        "type": "integer",
+        "minimum": 1
+      },
+      "max_chars": {
+        "description": "Characters to return (default and cap 100000)",
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id",
+      "message_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_remove_channel_member": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "type": "string",
+        "description": "Private or shared channel id"
+      },
+      "membership_id": {
+        "type": "string",
+        "description": "Membership id (or user object id) from teams_list_channel_members"
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id",
+      "membership_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_remove_member": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "membership_id": {
+        "type": "string",
+        "description": "Membership id from teams_list_members"
+      }
+    },
+    "required": [
+      "team_id",
+      "membership_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_status": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "teams_update_channel": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "type": "string",
+        "description": "Channel id"
+      },
+      "display_name": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_update_tab": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "channel_id": {
+        "type": "string",
+        "description": "Channel id"
+      },
+      "tab_id": {
+        "type": "string",
+        "description": "Tab id from teams_list_tabs"
+      },
+      "displayName": {
+        "description": "New tab display name",
+        "type": "string"
+      },
+      "siteUrl": {
+        "description": "SharePoint site URL when updating configuration",
+        "type": "string"
+      },
+      "folderPath": {
+        "description": "Optional folder path under site library",
+        "type": "string"
+      }
+    },
+    "required": [
+      "team_id",
+      "channel_id",
+      "tab_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_update_team": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "team_id": {
+        "type": "string",
+        "description": "Team id"
+      },
+      "display_name": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "visibility": {
+        "type": "string",
+        "enum": [
+          "Private",
+          "Public",
+          "private",
+          "public"
+        ]
+      }
+    },
+    "required": [
+      "team_id"
+    ],
+    "additionalProperties": false
+  },
+  "teams_whoami": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  }
+}

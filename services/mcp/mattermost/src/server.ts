@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import { MattermostReader, ReadError } from './reader.js';
 import { TenantHeader } from './tenant-header.js';
 import { credSourceFromEnv, NotConfiguredError, TenantResolver } from './tenants.js';
@@ -27,6 +28,7 @@ export function buildMcpServer(
   fetchImpl: typeof fetch = fetch,
 ): McpServer {
   const server = new McpServer({ name: 'mcp-mattermost', version: VERSION });
+  publishCompatToolSchemas(server);
   const reader = () => new MattermostReader(resolver.credsFor(slug), { fetchImpl });
   const call = async (fn: () => Promise<Record<string, unknown>>) => {
     try {

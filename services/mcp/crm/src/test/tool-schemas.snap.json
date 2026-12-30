@@ -1,0 +1,258 @@
+{
+  "crm_create_note": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "body": {
+        "description": "Note body (markdown)",
+        "type": "string",
+        "maxLength": 20000
+      },
+      "companyId": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "personId": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "allowDuplicate": {
+        "description": "Write even when a note with the same trailing [thread key] exists from the last 24 h",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "title"
+    ],
+    "additionalProperties": false
+  },
+  "crm_create_record": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "object": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "description": "Object plural name"
+      },
+      "data": {
+        "type": "object",
+        "additionalProperties": {},
+        "description": "Field map for the new record"
+      }
+    },
+    "required": [
+      "object",
+      "data"
+    ],
+    "additionalProperties": false
+  },
+  "crm_create_task": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "body": {
+        "description": "Task body (markdown)",
+        "type": "string",
+        "maxLength": 20000
+      },
+      "status": {
+        "description": "Task status, e.g. TODO / IN_PROGRESS / DONE",
+        "type": "string",
+        "maxLength": 40
+      },
+      "dueAt": {
+        "description": "Due date ISO-8601",
+        "type": "string",
+        "maxLength": 40
+      },
+      "companyId": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "personId": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "title"
+    ],
+    "additionalProperties": false
+  },
+  "crm_delete_record": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "object": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "Record UUID to delete"
+      }
+    },
+    "required": [
+      "object",
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "crm_get_record": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "object": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "description": "Object plural name, e.g. 'companies'"
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "Record UUID"
+      },
+      "depth": {
+        "description": "Relation depth (default 1)",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2
+      }
+    },
+    "required": [
+      "object",
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "crm_list_objects": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "crm_query_records": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "object": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "description": "Object plural name, e.g. 'people', 'companies', 'opportunities'"
+      },
+      "search": {
+        "description": "Case-insensitive free-text filter applied to record values (prefer `filter` for server-side filtering on large collections)",
+        "type": "string",
+        "maxLength": 500
+      },
+      "filter": {
+        "description": "Twenty REST filter expression, e.g. `stage[eq]:NEW`, `name[ilike]:\"%Acme%\"`, `closeDate[gte]:\"2026-01-01T00:00:00Z\"`, or `stage[neq]:LOST,closeDate[lte]:\"2026-12-31\"`",
+        "type": "string",
+        "maxLength": 1000
+      },
+      "orderBy": {
+        "description": "Sort, e.g. 'updatedAt[DescNullsLast]' for the most recently changed first (up to 3 comma-separated fields)",
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9]{0,63}\\[(AscNullsFirst|AscNullsLast|DescNullsFirst|DescNullsLast)\\](,[A-Za-z][A-Za-z0-9]{0,63}\\[(AscNullsFirst|AscNullsLast|DescNullsFirst|DescNullsLast)\\]){0,2}$"
+      },
+      "limit": {
+        "description": "Max results per page (default 20, max 100)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "depth": {
+        "description": "Relation depth 0..2 (default 1; defaults to 0 when compact=true and depth is omitted)",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2
+      },
+      "compact": {
+        "description": "Strip relation graphs and default depth=0 when depth is omitted; for opportunities returns compact audit fields (id, name, stage, amount, closeDate, owner/pointOfContact, next-step fields)",
+        "type": "boolean"
+      },
+      "fields": {
+        "description": "Optional list of top-level field names to return from each record",
+        "minItems": 1,
+        "maxItems": 50,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+        }
+      },
+      "cursor": {
+        "description": "Forward pagination cursor (alias for startingAfter; pass nextCursor from the previous page)",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "startingAfter": {
+        "description": "Twenty REST starting_after cursor (fetches records after this cursor)",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "endingBefore": {
+        "description": "Twenty REST ending_before cursor (fetches records before this cursor)",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      }
+    },
+    "required": [
+      "object"
+    ],
+    "additionalProperties": false
+  },
+  "crm_status": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "crm_update_record": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "object": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "Record UUID"
+      },
+      "data": {
+        "type": "object",
+        "additionalProperties": {},
+        "description": "Fields to update"
+      }
+    },
+    "required": [
+      "object",
+      "id",
+      "data"
+    ],
+    "additionalProperties": false
+  }
+}

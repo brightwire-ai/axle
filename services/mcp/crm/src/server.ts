@@ -26,6 +26,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import { renderCrmError, reshapeCrmError } from './errors.js';
 import { findRecentDuplicate, noteKeyFilter, threadKeyFromTitle } from './notedupe.js';
 import { formatQueryResponse, projectRecords } from './query.js';
@@ -144,6 +145,7 @@ export function buildMcpServer(
   identity?: Partial<Pick<ResolvedIdentity, 'persona' | 'actorKind' | 'human' | 'requestId'>>,
 ): McpServer {
   const mcp = new McpServer({ name: 'mcp-crm', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
   const persona = identity?.persona ?? null;

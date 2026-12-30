@@ -1,0 +1,212 @@
+{
+  "images_search": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "description": "Search query"
+      },
+      "num": {
+        "description": "Number of results (default 8)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "additionalProperties": false
+  },
+  "local_search": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "description": "Business or place query, e.g. 'coffee shops'"
+      },
+      "location": {
+        "description": "Location context, e.g. 'Denver, CO'",
+        "type": "string",
+        "maxLength": 120
+      },
+      "gl": {
+        "description": "Country code, e.g. 'us'",
+        "type": "string",
+        "maxLength": 5
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "additionalProperties": false
+  },
+  "maps_search": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "description": "Place or address to search for"
+      },
+      "location": {
+        "description": "Location context, e.g. 'San Francisco, CA'",
+        "type": "string",
+        "maxLength": 120
+      },
+      "gl": {
+        "description": "Country code, e.g. 'us'",
+        "type": "string",
+        "maxLength": 5
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "additionalProperties": false
+  },
+  "news_search": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "description": "Search query"
+      },
+      "num": {
+        "description": "Number of results (default 8)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      },
+      "gl": {
+        "description": "Country code, e.g. 'us'",
+        "type": "string",
+        "maxLength": 5
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "additionalProperties": false
+  },
+  "scholar_search": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "description": "Search query"
+      },
+      "num": {
+        "description": "Number of results (default 8)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "additionalProperties": false
+  },
+  "serpapi_status": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "shopping_search": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "description": "Product query"
+      },
+      "num": {
+        "description": "Number of results (default 8)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      },
+      "gl": {
+        "description": "Country code, e.g. 'us'",
+        "type": "string",
+        "maxLength": 5
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "additionalProperties": false
+  },
+  "web_search": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "description": "Search query"
+      },
+      "mode": {
+        "default": "ai",
+        "description": "ai = synthesized answer; links = result list",
+        "type": "string",
+        "enum": [
+          "ai",
+          "links"
+        ]
+      },
+      "num": {
+        "description": "links mode: number of results (default 8)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      },
+      "news": {
+        "description": "links mode: news search (tbm=nws)",
+        "type": "boolean"
+      },
+      "freshness": {
+        "description": "links mode: time filter",
+        "type": "string",
+        "enum": [
+          "day",
+          "week",
+          "month",
+          "year"
+        ]
+      },
+      "location": {
+        "description": "Geographic location, e.g. 'Austin, Texas'",
+        "type": "string",
+        "maxLength": 120
+      },
+      "gl": {
+        "description": "Country code, e.g. 'us'",
+        "type": "string",
+        "maxLength": 5
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "additionalProperties": false
+  }
+}

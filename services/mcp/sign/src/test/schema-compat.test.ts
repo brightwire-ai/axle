@@ -36,4 +36,7 @@ test('sign schemas keep email, strict, default, and error-issue behavior', () =>
     confirmed: true,
   });
   assert.equal(extra.success, false);
+
+  const unsafe = schemas.sign_get_document.safeParse({ documentId: 2 ** 53 });
+  assert.equal(unsafe.success, false);
 });

@@ -143,7 +143,7 @@ async function main() {
   }
 }
 
-if (process.argv[1]?.endsWith('outlook-worker.js')) {
+if (process.argv[1]?.endsWith('outlook-worker.js') || process.argv[1]?.endsWith('outlook-worker')) {
   main().catch(() => {
     // Keep mail content, identifiers, addresses and bearer values out of logs.
     console.error(JSON.stringify({ type: 'graph-inbound.worker', status: 'error' }));

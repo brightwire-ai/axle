@@ -1,0 +1,1064 @@
+{
+  "akaunting_create_account": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Account name"
+      },
+      "number": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Bank account number (arbitrary string ok)"
+      },
+      "type": {
+        "default": "bank",
+        "description": "Account type: bank or cash (required by Akaunting)",
+        "type": "string",
+        "enum": [
+          "bank",
+          "cash"
+        ]
+      },
+      "currency_code": {
+        "default": "USD",
+        "description": "Currency code, e.g. USD",
+        "type": "string"
+      },
+      "opening_balance": {
+        "default": 0,
+        "description": "Opening balance",
+        "type": "number"
+      },
+      "bank_name": {
+        "description": "Optional bank name",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "number"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_create_bill": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "contact_id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Vendor (contact) id"
+      },
+      "currency_code": {
+        "type": "string",
+        "description": "Currency code, e.g. USD"
+      },
+      "issued_at": {
+        "type": "string",
+        "description": "Issue date, YYYY-MM-DD"
+      },
+      "due_at": {
+        "type": "string",
+        "description": "Due date, YYYY-MM-DD"
+      },
+      "items": {
+        "minItems": 1,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "description": "Line-item description (preserved on create/update; omit = empty)",
+              "type": "string"
+            },
+            "quantity": {
+              "type": "number"
+            },
+            "price": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "name",
+            "quantity",
+            "price"
+          ],
+          "additionalProperties": false
+        },
+        "description": "Line items (include description to avoid silent data loss)"
+      },
+      "notes": {
+        "description": "Optional bill notes",
+        "type": "string"
+      },
+      "category_id": {
+        "description": "Expense category id (optional; defaults to first expense category)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "document_number": {
+        "description": "Bill number (optional; auto-generated BILL-<ts> if omitted)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "contact_id",
+      "currency_code",
+      "issued_at",
+      "due_at",
+      "items"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_create_category": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Category name"
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "income",
+          "expense",
+          "item"
+        ],
+        "description": "Category type"
+      },
+      "color": {
+        "default": "#555555",
+        "description": "Hex color e.g. #555555 (required by Akaunting)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "type"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_create_contact": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "Contact display name"
+      },
+      "type": {
+        "default": "customer",
+        "description": "Contact type",
+        "type": "string",
+        "enum": [
+          "customer",
+          "vendor"
+        ]
+      },
+      "email": {
+        "description": "Email address (validated strictly by Akaunting; invalid addresses 422)",
+        "type": "string"
+      },
+      "currency_code": {
+        "default": "USD",
+        "description": "Default currency code",
+        "type": "string"
+      },
+      "phone": {
+        "description": "Phone number",
+        "type": "string"
+      },
+      "tax_number": {
+        "description": "Tax identifier",
+        "type": "string"
+      },
+      "address": {
+        "description": "Physical address",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_create_invoice": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "contact_id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Customer (contact) id to bill"
+      },
+      "currency_code": {
+        "type": "string",
+        "description": "Currency code, e.g. USD"
+      },
+      "issued_at": {
+        "type": "string",
+        "description": "Issue date, YYYY-MM-DD"
+      },
+      "due_at": {
+        "type": "string",
+        "description": "Due date, YYYY-MM-DD"
+      },
+      "items": {
+        "minItems": 1,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "description": "Line-item description (preserved on create/update; omit = empty)",
+              "type": "string"
+            },
+            "quantity": {
+              "type": "number"
+            },
+            "price": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "name",
+            "quantity",
+            "price"
+          ],
+          "additionalProperties": false
+        },
+        "description": "Line items (include description to avoid silent data loss)"
+      },
+      "notes": {
+        "description": "Optional invoice notes",
+        "type": "string"
+      },
+      "category_id": {
+        "description": "Income category id (optional; defaults to the first income category)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "document_number": {
+        "description": "Invoice number (optional; auto-generated INV-<ts> if omitted)",
+        "type": "string"
+      },
+      "color": {
+        "description": "Document PDF color hex (e.g. #331956). Prefer brand hex; never Tailwind names like green.",
+        "type": "string"
+      },
+      "template": {
+        "description": "Document PDF template (e.g. modern). Pair with company invoice.template + invoice._template.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "contact_id",
+      "currency_code",
+      "issued_at",
+      "due_at",
+      "items"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_create_transaction": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "type": {
+        "type": "string",
+        "enum": [
+          "income",
+          "expense"
+        ],
+        "description": "Transaction type"
+      },
+      "account_id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Bank/cash account id"
+      },
+      "amount": {
+        "type": "number",
+        "description": "Transaction amount"
+      },
+      "paid_at": {
+        "type": "string",
+        "description": "Payment date, YYYY-MM-DD"
+      },
+      "currency_code": {
+        "default": "USD",
+        "description": "Currency code",
+        "type": "string"
+      },
+      "category_id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Category id"
+      },
+      "contact_id": {
+        "description": "Optional contact id",
+        "type": "integer",
+        "minimum": 1
+      },
+      "payment_method": {
+        "default": "offline-payments.cash.1",
+        "description": "Payment method",
+        "type": "string"
+      },
+      "number": {
+        "description": "Optional transaction number (auto TXN-<ts> if omitted)",
+        "type": "string"
+      },
+      "description": {
+        "description": "Optional description",
+        "type": "string"
+      }
+    },
+    "required": [
+      "type",
+      "account_id",
+      "amount",
+      "paid_at",
+      "category_id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_delete_account": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Account id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_delete_bill": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Bill id to delete"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_delete_category": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Category id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_delete_contact": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Contact id"
+      },
+      "type": {
+        "default": "customer",
+        "type": "string",
+        "enum": [
+          "customer",
+          "vendor"
+        ]
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_delete_invoice": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Invoice id to delete"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_delete_payment": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Transaction/payment id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_delete_transaction": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Transaction id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_get_account": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The numeric account id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_get_category": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The numeric category id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_get_contact": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The numeric contact id"
+      },
+      "type": {
+        "default": "customer",
+        "description": "Contact type; defaults to customer",
+        "type": "string",
+        "enum": [
+          "customer",
+          "vendor"
+        ]
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_get_document": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The numeric document id"
+      },
+      "type": {
+        "default": "invoice",
+        "description": "Document type (invoice or bill); defaults to invoice",
+        "type": "string",
+        "enum": [
+          "invoice",
+          "bill"
+        ]
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_get_payment": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The numeric payment id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_get_report": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "description": "Report id to fetch (omit to list all)",
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "additionalProperties": false
+  },
+  "akaunting_get_settings": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "akaunting_get_transaction": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The numeric transaction id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_list_accounts": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "limit": {
+        "description": "Max results (default 25)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    },
+    "additionalProperties": false
+  },
+  "akaunting_list_bills": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "query": {
+        "description": "Free-text search across bills (e.g. a vendor name)",
+        "type": "string"
+      },
+      "limit": {
+        "description": "Max results (default 10)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    },
+    "additionalProperties": false
+  },
+  "akaunting_list_categories": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "type": {
+        "description": "Filter to one category type",
+        "type": "string",
+        "enum": [
+          "income",
+          "expense",
+          "item"
+        ]
+      },
+      "limit": {
+        "description": "Max results (default 25)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    },
+    "additionalProperties": false
+  },
+  "akaunting_list_contacts": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "type": {
+        "type": "string",
+        "enum": [
+          "customer",
+          "vendor"
+        ],
+        "description": "Contact type to list"
+      },
+      "query": {
+        "description": "Free-text search across contacts",
+        "type": "string"
+      },
+      "limit": {
+        "description": "Max results (default 10)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    },
+    "required": [
+      "type"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_list_invoices": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "query": {
+        "description": "Free-text search across invoices (e.g. a customer name)",
+        "type": "string"
+      },
+      "limit": {
+        "description": "Max results (default 10)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    },
+    "additionalProperties": false
+  },
+  "akaunting_list_transactions": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "query": {
+        "description": "Free-text search across transactions",
+        "type": "string"
+      },
+      "limit": {
+        "description": "Max results per page (default 10)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "page": {
+        "description": "Page number (default 1); the last line says which page of how many",
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "additionalProperties": false
+  },
+  "akaunting_mark_invoice_sent": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The numeric invoice document id"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_record_payment": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "document_id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Document id (invoice or bill) to record payment against"
+      },
+      "account_id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Bank/cash account id the payment comes from/goes to"
+      },
+      "amount": {
+        "description": "Payment amount (defaults to document amount)",
+        "type": "number"
+      },
+      "paid_at": {
+        "type": "string",
+        "description": "Payment date, YYYY-MM-DD"
+      },
+      "payment_method": {
+        "default": "offline-payments.bank_transfer.1",
+        "description": "Payment method",
+        "type": "string"
+      }
+    },
+    "required": [
+      "document_id",
+      "account_id",
+      "paid_at"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_status": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "akaunting_update_account": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Account id"
+      },
+      "name": {
+        "type": "string"
+      },
+      "number": {
+        "type": "string"
+      },
+      "currency_code": {
+        "type": "string"
+      },
+      "opening_balance": {
+        "type": "number"
+      },
+      "bank_name": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_update_bill": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Bill id"
+      },
+      "document_number": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      },
+      "issued_at": {
+        "description": "YYYY-MM-DD",
+        "type": "string"
+      },
+      "due_at": {
+        "description": "YYYY-MM-DD",
+        "type": "string"
+      },
+      "currency_code": {
+        "type": "string"
+      },
+      "contact_id": {
+        "type": "integer"
+      },
+      "contact_name": {
+        "type": "string"
+      },
+      "category_id": {
+        "type": "integer"
+      },
+      "notes": {
+        "type": "string"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "description": "Line-item description (preserved on create/update; omit = empty)",
+              "type": "string"
+            },
+            "quantity": {
+              "type": "number"
+            },
+            "price": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "name",
+            "quantity",
+            "price"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_update_category": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Category id"
+      },
+      "name": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "income",
+          "expense",
+          "item"
+        ]
+      },
+      "color": {
+        "description": "Hex color e.g. #555555",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_update_contact": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Contact id"
+      },
+      "type": {
+        "default": "customer",
+        "type": "string",
+        "enum": [
+          "customer",
+          "vendor"
+        ]
+      },
+      "name": {
+        "type": "string"
+      },
+      "email": {
+        "type": "string"
+      },
+      "currency_code": {
+        "type": "string"
+      },
+      "phone": {
+        "type": "string"
+      },
+      "tax_number": {
+        "type": "string"
+      },
+      "address": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_update_invoice": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Invoice id"
+      },
+      "document_number": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      },
+      "issued_at": {
+        "description": "YYYY-MM-DD",
+        "type": "string"
+      },
+      "due_at": {
+        "description": "YYYY-MM-DD",
+        "type": "string"
+      },
+      "currency_code": {
+        "type": "string"
+      },
+      "contact_id": {
+        "type": "integer"
+      },
+      "contact_name": {
+        "type": "string"
+      },
+      "category_id": {
+        "type": "integer"
+      },
+      "notes": {
+        "type": "string"
+      },
+      "color": {
+        "description": "Document PDF color hex (e.g. #331956)",
+        "type": "string"
+      },
+      "template": {
+        "description": "Document PDF template (e.g. modern)",
+        "type": "string"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "description": "Line-item description (preserved on create/update; omit = empty)",
+              "type": "string"
+            },
+            "quantity": {
+              "type": "number"
+            },
+            "price": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "name",
+            "quantity",
+            "price"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_update_setting": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "key": {
+        "type": "string",
+        "description": "Setting key, e.g. company.name, invoice.template, company.logo"
+      },
+      "value": {
+        "type": "string",
+        "description": "Value (string; Akaunting stores settings as key/value)"
+      }
+    },
+    "required": [
+      "key",
+      "value"
+    ],
+    "additionalProperties": false
+  },
+  "akaunting_update_transaction": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Transaction id"
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "income",
+          "expense"
+        ]
+      },
+      "account_id": {
+        "type": "integer"
+      },
+      "amount": {
+        "type": "number"
+      },
+      "paid_at": {
+        "type": "string"
+      },
+      "currency_code": {
+        "type": "string"
+      },
+      "category_id": {
+        "type": "integer"
+      },
+      "contact_id": {
+        "type": "integer"
+      },
+      "payment_method": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,616 @@
+{
+  "outlook_calendar_view": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "User UPN or AAD object id"
+      },
+      "start": {
+        "type": "string",
+        "description": "Window start ISO-8601 datetime"
+      },
+      "end": {
+        "type": "string",
+        "description": "Window end ISO-8601 datetime"
+      },
+      "top": {
+        "description": "Page size (clamped to OUTLOOK_MAX_EVENTS_PAGE)",
+        "type": "integer",
+        "exclusiveMinimum": 0
+      }
+    },
+    "required": [
+      "user",
+      "start",
+      "end"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_cancel_event": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "User UPN or AAD object id"
+      },
+      "event_id": {
+        "type": "string",
+        "description": "Event id"
+      }
+    },
+    "required": [
+      "user",
+      "event_id"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_create_draft": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "Mailbox UPN (or AAD object id when draftMailboxes is unset) that will hold the draft"
+      },
+      "subject": {
+        "type": "string",
+        "description": "Draft subject"
+      },
+      "body": {
+        "type": "string",
+        "description": "Draft body (text or html per body_content_type)"
+      },
+      "to": {
+        "description": "Optional To recipients (a person can add them later)",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "cc": {
+        "description": "Optional CC recipients",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "bcc": {
+        "description": "Optional BCC recipients",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "body_content_type": {
+        "description": "Body content type (default text)",
+        "type": "string",
+        "enum": [
+          "text",
+          "html"
+        ]
+      }
+    },
+    "required": [
+      "user",
+      "subject",
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_create_event": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "Target user UPN or AAD object id (organizer mailbox)"
+      },
+      "subject": {
+        "type": "string",
+        "description": "Event subject"
+      },
+      "start": {
+        "type": "string",
+        "description": "Start ISO-8601 datetime"
+      },
+      "end": {
+        "type": "string",
+        "description": "End ISO-8601 datetime"
+      },
+      "time_zone": {
+        "type": "string",
+        "description": "IANA or Windows time zone (e.g. America/Chicago, UTC)"
+      },
+      "body": {
+        "description": "Optional body text/html",
+        "type": "string"
+      },
+      "body_content_type": {
+        "description": "Body content type (default text)",
+        "type": "string",
+        "enum": [
+          "text",
+          "html"
+        ]
+      },
+      "location": {
+        "description": "Optional location display name",
+        "type": "string"
+      },
+      "attendees": {
+        "description": "Optional attendee emails/UPNs (capped by OUTLOOK_MAX_ATTENDEES)",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "is_online_meeting": {
+        "description": "If true, create Teams online meeting on the event",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "user",
+      "subject",
+      "start",
+      "end",
+      "time_zone"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_get_attachment": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "Mailbox owner UPN or AAD object id"
+      },
+      "message_id": {
+        "type": "string",
+        "description": "Message id"
+      },
+      "attachment_id": {
+        "type": "string",
+        "description": "Attachment id from outlook_list_attachments"
+      }
+    },
+    "required": [
+      "user",
+      "message_id",
+      "attachment_id"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_get_event": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "User UPN or AAD object id"
+      },
+      "event_id": {
+        "type": "string",
+        "description": "Event id"
+      }
+    },
+    "required": [
+      "user",
+      "event_id"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_get_message": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "Mailbox owner UPN or AAD object id"
+      },
+      "message_id": {
+        "type": "string",
+        "description": "Message id"
+      },
+      "max_body_chars": {
+        "description": "Body character cap (at most OUTLOOK_MAX_BODY_CHARS)",
+        "type": "integer",
+        "exclusiveMinimum": 0
+      }
+    },
+    "required": [
+      "user",
+      "message_id"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_get_schedule": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "Mailbox whose calendar endpoint is used (UPN or AAD object id), usually the organizer"
+      },
+      "schedules": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Email addresses of the people, distribution lists or rooms to check"
+      },
+      "start": {
+        "type": "string",
+        "description": "Window start ISO-8601 datetime"
+      },
+      "end": {
+        "type": "string",
+        "description": "Window end ISO-8601 datetime"
+      },
+      "time_zone": {
+        "description": "IANA or Windows time zone for wall-clock input and for the result (default UTC)",
+        "type": "string"
+      },
+      "interval_minutes": {
+        "description": "availabilityView slot length, 5-1440 (default 30)",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "user",
+      "schedules",
+      "start",
+      "end"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_list_attachments": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "Mailbox owner UPN or AAD object id"
+      },
+      "message_id": {
+        "type": "string",
+        "description": "Message id"
+      }
+    },
+    "required": [
+      "user",
+      "message_id"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_list_calendars": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "User UPN or AAD object id"
+      }
+    },
+    "required": [
+      "user"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_list_mailboxes": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  },
+  "outlook_list_messages": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "Mailbox owner UPN or AAD object id"
+      },
+      "folder": {
+        "description": "Well-known folder name (inbox, sentitems, drafts, archive, deleteditems, junkemail) or a visible folder id; default inbox. Conversation History, hidden and recoverable folders are refused",
+        "type": "string"
+      },
+      "top": {
+        "description": "Page size (clamped to OUTLOOK_MAX_MESSAGES_PAGE)",
+        "type": "integer",
+        "exclusiveMinimum": 0
+      },
+      "since": {
+        "description": "Only messages received at or after this ISO-8601 datetime",
+        "type": "string"
+      },
+      "before": {
+        "description": "Only messages received before this ISO-8601 datetime (exclusive); with since, a date window for backfills",
+        "type": "string"
+      },
+      "page_token": {
+        "description": "nextPageToken from a previous call for the same user (other filters are then taken from the token)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "user"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_resolve_user": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "description": "UPN, email, or displayName fragment"
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_save_attachment_to_sharepoint": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "Mailbox owner UPN or AAD object id"
+      },
+      "message_id": {
+        "type": "string",
+        "description": "Message id"
+      },
+      "attachment_id": {
+        "type": "string",
+        "description": "Attachment id from outlook_list_attachments"
+      },
+      "site_id": {
+        "type": "string",
+        "description": "Target SharePoint site id (from sharepoint_list_sites)"
+      },
+      "drive_id": {
+        "type": "string",
+        "description": "Target SharePoint drive id (from sharepoint_list_drives)"
+      },
+      "parent_item_id": {
+        "description": "Optional target SharePoint folder driveItem id; omit for drive root",
+        "type": "string"
+      },
+      "name": {
+        "description": "Optional destination filename (single segment; defaults to attachment name)",
+        "type": "string"
+      },
+      "conflict": {
+        "description": "Filename conflict behavior (default fail)",
+        "type": "string",
+        "enum": [
+          "fail",
+          "replace",
+          "rename"
+        ]
+      },
+      "idempotency_key": {
+        "description": "Optional caller idempotency key for safe retries",
+        "type": "string"
+      }
+    },
+    "required": [
+      "user",
+      "message_id",
+      "attachment_id",
+      "site_id",
+      "drive_id"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_search_messages": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "Mailbox owner UPN or AAD object id"
+      },
+      "query": {
+        "type": "string",
+        "description": "Search terms / KQL (double quotes are removed); max 256 characters"
+      },
+      "top": {
+        "description": "Page size (clamped to OUTLOOK_MAX_MESSAGES_PAGE)",
+        "type": "integer",
+        "exclusiveMinimum": 0
+      },
+      "page_token": {
+        "description": "nextPageToken from a previous call for the same user",
+        "type": "string"
+      }
+    },
+    "required": [
+      "user",
+      "query"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_send_mail": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "from": {
+        "type": "string",
+        "description": "From mailbox UPN \u2014 must be on the sender allowlist (tenant sendAs, else OUTLOOK_MAIL_SEND_ALLOWLIST)"
+      },
+      "to": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "To recipient emails/UPNs (required, non-empty)"
+      },
+      "subject": {
+        "type": "string",
+        "description": "Message subject"
+      },
+      "body": {
+        "type": "string",
+        "description": "Message body (text or html per body_content_type)"
+      },
+      "cc": {
+        "description": "Optional CC recipients (counts toward recipient cap)",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "bcc": {
+        "description": "Optional BCC recipients (counts toward recipient cap)",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "body_content_type": {
+        "description": "Body content type (default text)",
+        "type": "string",
+        "enum": [
+          "text",
+          "html"
+        ]
+      },
+      "save_to_sent_items": {
+        "description": "Save to sent items (default true)",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "from",
+      "to",
+      "subject",
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_update_draft": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "Mailbox UPN (or AAD object id when draftMailboxes is unset) that holds the draft"
+      },
+      "message_id": {
+        "type": "string",
+        "description": "Draft message id (outlook_create_draft returns it)"
+      },
+      "subject": {
+        "description": "New subject",
+        "type": "string"
+      },
+      "body": {
+        "description": "New body (text or html per body_content_type); replaces the body",
+        "type": "string"
+      },
+      "to": {
+        "description": "Replace the To recipients",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "cc": {
+        "description": "Replace the CC recipients",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "bcc": {
+        "description": "Replace the BCC recipients",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "body_content_type": {
+        "description": "Body content type (default text)",
+        "type": "string",
+        "enum": [
+          "text",
+          "html"
+        ]
+      }
+    },
+    "required": [
+      "user",
+      "message_id"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_update_event": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "user": {
+        "type": "string",
+        "description": "User UPN or AAD object id"
+      },
+      "event_id": {
+        "type": "string",
+        "description": "Event id"
+      },
+      "subject": {
+        "type": "string"
+      },
+      "start": {
+        "description": "Start ISO-8601",
+        "type": "string"
+      },
+      "end": {
+        "description": "End ISO-8601",
+        "type": "string"
+      },
+      "time_zone": {
+        "description": "Required with start/end changes when known",
+        "type": "string"
+      },
+      "body": {
+        "type": "string"
+      },
+      "body_content_type": {
+        "type": "string",
+        "enum": [
+          "text",
+          "html"
+        ]
+      },
+      "location": {
+        "type": "string"
+      },
+      "attendees": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "is_online_meeting": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "user",
+      "event_id"
+    ],
+    "additionalProperties": false
+  },
+  "outlook_whoami": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  }
+}

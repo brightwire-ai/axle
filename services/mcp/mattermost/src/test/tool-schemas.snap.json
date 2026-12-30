@@ -1,0 +1,45 @@
+{
+  "mattermost_get_thread": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "channel_id": {
+        "type": "string",
+        "pattern": "^[a-z0-9]{26}$"
+      },
+      "ticket": {
+        "type": "string",
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "channel_id",
+      "ticket"
+    ],
+    "additionalProperties": false
+  },
+  "mattermost_list_threads": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "channel_id": {
+        "type": "string",
+        "pattern": "^[a-z0-9]{26}$"
+      },
+      "page": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000
+      }
+    },
+    "required": [
+      "channel_id"
+    ],
+    "additionalProperties": false
+  },
+  "mattermost_status": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {}
+  }
+}

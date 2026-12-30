@@ -55,6 +55,16 @@ test('graph sync rows accept offset datetimes and optional received times', () =
     }).success,
     false,
   );
+  assert.equal(
+    subscriptionRow.safeParse({
+      id: guid,
+      expirationDateTime: '2026-01-01T00:00:00+0000',
+      notificationUrl: 'https://example.com/graph',
+      resource: 'inbox',
+      changeType: 'created',
+    }).success,
+    false,
+  );
 });
 
 test('outlook worker config keeps email, URL, GUID, and strict checks', () => {
@@ -79,6 +89,10 @@ test('outlook worker config keeps email, URL, GUID, and strict checks', () => {
   assert.equal(
     configSchema.safeParse({ ...cfg, recordsOrigin: 'http://records.example.com/' }).success,
     false,
+  );
+  assert.throws(
+    () => configSchema.safeParse({ ...cfg, recordsOrigin: 'not a url' }),
+    /Invalid URL/,
   );
   assert.equal(configSchema.safeParse({ ...cfg, extra: true }).success, false);
 });
