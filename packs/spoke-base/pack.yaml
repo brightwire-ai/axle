@@ -379,7 +379,9 @@ name: spoke-base
 # 0.4.124 (2026-12-29): office-documents skill 1.3.3. Clean-source redline
 #   treats omitted protection enforcement as Word does only when an edit
 #   restriction is present.
-version: 0.4.124
+# 0.4.125 (2026-12-30): office-documents skill 1.3.3. Clean-source redline
+#   also finds story parts named by strict OOXML relationships.
+version: 0.4.125
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -996,9 +998,9 @@ files:
   - path: groups/office/skills/word-docs/references/style-config.json
     sha256: 9526d91e95ab4a9b37f46444035adc541e16b52c99da1fc01723454ccae48111
   - path: groups/office/skills/word-docs/scripts/redline_docx.py
-    sha256: 650ac22e5bd0aa9b1dc5601855bcc9a258b8f479128f53b5523277eea61deacb
+    sha256: d5ef88f907aa720049789d0d7d440d00c45d6b0f90b59397f5efe766ba2b04cc
   - path: groups/office/skills/word-docs/scripts/test_redline_docx.py
-    sha256: cc2686620a0069de70a7c0a9e1aa46f3baf89b6f2eaca85b5b3b02ac84a051c3
+    sha256: 1d9e995093425799bbc2190dad38ed131272e80e1dc06ebc5e2ee5e237ab3539
   - path: groups/office/skills/word-docs/scripts/test_write_docx.py
     sha256: bb796ba14425018ab10bba50a56e84378af5fc7ecf70e18ce6ef20d3c015d1b5
   - path: groups/office/skills/word-docs/scripts/write_docx.py

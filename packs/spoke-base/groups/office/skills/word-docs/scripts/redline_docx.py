@@ -23,6 +23,7 @@ from xml.etree import ElementTree as ET
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
 REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+STRICT_REL_NS = "http://purl.oclc.org/ooxml/officeDocument/relationships"
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 SETTINGS_REL = (
@@ -354,13 +355,16 @@ REVISION_TAGS = (
 )
 REVISION_TAG_SET = set(REVISION_TAGS)
 CONFLICT_TAGS = {"conflictIns", "conflictDel"}
+STORY_REL_NAMES = (
+    "header",
+    "footer",
+    "footnotes",
+    "endnotes",
+    "comments",
+    "glossaryDocument",
+)
 STORY_REL_TYPES = {
-    f"{REL_NS}/header",
-    f"{REL_NS}/footer",
-    f"{REL_NS}/footnotes",
-    f"{REL_NS}/endnotes",
-    f"{REL_NS}/comments",
-    f"{REL_NS}/glossaryDocument",
+    f"{ns}/{name}" for ns in (REL_NS, STRICT_REL_NS) for name in STORY_REL_NAMES
 }
 OFF_VALUES = {"0", "false", "off"}
 
