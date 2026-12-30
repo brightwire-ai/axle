@@ -514,21 +514,22 @@ const REQUEST_CREDENTIAL_KEY =
 const REQUEST_PATH_MAX = 120;
 const REQUEST_PATH_UNSAFE_RE = /[^A-Za-z0-9_.[\]-]/g;
 
-function sanitizeRequestPath(path) {
-  return String(path || '')
+function sanitizeRequestPath(path, gatewayToken = '') {
+  const sanitized = String(path || '')
     .replace(REQUEST_PATH_UNSAFE_RE, '_')
     .slice(0, REQUEST_PATH_MAX);
+  return includesConfiguredToken(sanitized, gatewayToken) ? '[redacted]' : sanitized;
 }
 
 function appendRequestPath(path, key, gatewayToken = '') {
-  if (typeof key === 'number') return sanitizeRequestPath(`${path}[${key}]`);
+  if (typeof key === 'number') return sanitizeRequestPath(`${path}[${key}]`, gatewayToken);
   const raw = String(key);
   const safe = raw.replace(REQUEST_PATH_UNSAFE_RE, '_');
   const segment =
     includesConfiguredToken(raw, gatewayToken) || includesConfiguredToken(safe, gatewayToken)
       ? '[redacted]'
       : safe;
-  return sanitizeRequestPath(path ? `${path}.${segment}` : segment);
+  return sanitizeRequestPath(path ? `${path}.${segment}` : segment, gatewayToken);
 }
 
 /**

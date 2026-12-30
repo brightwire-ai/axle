@@ -244,6 +244,36 @@ test('a credential refusal path redacts a key segment that contains the gateway 
   assert.equal(JSON.stringify(out).includes(secret), false);
 });
 
+test('a credential refusal path never echoes a gateway token composed from path segments', async () => {
+  const secret = 'nested-secret-must-not-appear';
+  for (const [gatewayToken, body] of [
+    ['foo.api_key', { foo: { api_key: secret } }],
+    ['messages[0]', { messages: [{ role: 'user', content: 'edit', api_key: secret }] }],
+  ]) {
+    const calls = [];
+    const out = await runSpokeCodingTurn({
+      gatewayUrl: 'http://127.0.0.1:3737',
+      gatewayToken,
+      claimedChain: [grok],
+      body,
+      fetchImpl: okGateway(calls),
+    });
+    assert.equal(out.status, 400, gatewayToken);
+    assert.equal(
+      out.body.error,
+      'coding turn does not accept or return a credential',
+      gatewayToken,
+    );
+    assert.equal(out.body.reason, 'request_key', gatewayToken);
+    assert.equal(typeof out.body.path, 'string', gatewayToken);
+    assert.equal(String(out.body.path).includes(gatewayToken), false, gatewayToken);
+    assert.match(String(out.body.path), /\[redacted\]/, gatewayToken);
+    assert.equal(calls.length, 0, gatewayToken);
+    assert.equal(JSON.stringify(out).includes(gatewayToken), false, gatewayToken);
+    assert.equal(JSON.stringify(out).includes(secret), false, gatewayToken);
+  }
+});
+
 test('a spoke coding turn restores the coder tool name before returning', async () => {
   const patch = '*** Begin Patch\n*** End Patch';
   const out = await codingTurnRoute({
