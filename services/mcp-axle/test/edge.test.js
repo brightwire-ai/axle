@@ -638,6 +638,10 @@ test('hub planka tools appear only when the edge flags are on, and destructive t
     readOnly.includes('planka_list_human_review'),
     'the edge-only Human Review read is shown with writes off',
   );
+  assert.ok(
+    readOnly.includes('planka_list_admin_review'),
+    'the edge-only Admin Review read is shown with writes off',
+  );
   const review = toolCatalog({ MCP_AXLE_PLANKA_ENABLED: 'true' }).find(
     (tool) => tool.name === 'planka_list_human_review',
   );

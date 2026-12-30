@@ -5,7 +5,7 @@ description: >-
   Blockers, assign the human hub admin, write ## ESCALATION on the card, and
   post @<hub admin> Escalation: in the thread with the card link. Never mention
   the hub admin assistant. Use when a hub card or project is in Blockers or
-  Human Review, a pull request needs a merge or review this team cannot do, a
+  Admin Review, a pull request needs a merge or review this team cannot do, a
   pull request has red checks or a conflict you cannot fix, or a runner failed
   and you cannot fix it. Covers the trigger list, dedupe, the loop guard and
   moving the card off Blockers when it clears. Not for support requests
@@ -40,7 +40,7 @@ turn:
 | Trigger | `Need` |
 |---|---|
 | A card or project EPIC is in `Blockers` (status `blocked`) | fix or decision |
-| A card is in `Human Review` (status `human-review`, label `needs-human`), or waits on a person | decision or review |
+| A card is in `Admin Review` (status `human-review`, label `needs-human`), or waits on a person | decision or review |
 | A pull request is ready and needs a merge or review this team may not do (class `b` or higher) | merge or review |
 | A pull request has failing checks or a conflict you cannot fix (one runner fix already tried, or none possible) | fix |
 | A runner failed and the one retry with a fixed brief also failed, or no retry fits | fix |
@@ -64,7 +64,7 @@ it in the same turn.
 ## 3. Escalation template
 
 1. Move the card to `Blockers` (`STATE` status `blocked`; an existing
-   `Human Review` card stays there).
+   `Admin Review` card stays there).
 2. Assign the human hub admin (`policy.handles.hub_admin` / `HUB_OPERATOR` in
    `MEMORY.md` or `USER.md`) on the card.
 3. Write the block on the card as a comment that starts `## ESCALATION` with the
@@ -76,7 +76,7 @@ it in the same turn.
 ```
 @<hub admin> Escalation: <what, one line>
 Card: <card link>  PR: <PR link or none>
-State: <Blockers | Human Review | checks failing | conflict | runner failed | ready to merge>, since <America/Chicago time>
+State: <Blockers | Admin Review | checks failing | conflict | runner failed | ready to merge>, since <America/Chicago time>
 Need: <merge | review | decision | fix>: <the exact ask>
 Class: <green | a | b | core>; cost impact: <none | estimate>
 Tried: <what this team already did>
@@ -118,7 +118,7 @@ Check on the next turn that touches the item or on the next board sweep.
   posting, read the card's `## ESCALATION` comments and the thread. Same key
   already posted: do not post again.
 - Post again only when the state changes (checks go from pending to failing,
-  the card moves from Blockers to Human Review) or on the once-per-working-day
+  the card moves from Blockers to Admin Review) or on the once-per-working-day
   follow-up in section 5.
 - A later status in the same thread does not repeat the mention.
 - The Control API loop guard caps consecutive automated mentions without a
@@ -133,7 +133,7 @@ Check on the next turn that touches the item or on the next board sweep.
 The blocker is gone when the pull request merged, the runner succeeded, the
 decision is on the card, or checks are green. In the same turn:
 
-1. Move the card off `Blockers` or `Human Review` to the list that matches
+1. Move the card off `Blockers` or `Admin Review` to the list that matches
    (`In Progress`, `QA` or `Done`), set `STATE.status` to match and remove the
    `needs-human` label (`board-conventions`).
 2. Comment `## UNBLOCKED <what cleared it, link>` on the card.
@@ -145,7 +145,7 @@ sweep re-escalates.
 
 ## Verification
 
-- Every trigger moved the card to `Blockers` (or kept `Human Review`), assigned
+- Every trigger moved the card to `Blockers` (or kept `Admin Review`), assigned
   the human hub admin, wrote one `## ESCALATION` card comment, and produced one
   `@<hub admin> Escalation:` post with all six lines, or a fix in the same turn.
 - No escalation post mentions the hub admin assistant.

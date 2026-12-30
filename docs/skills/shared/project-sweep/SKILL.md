@@ -28,13 +28,13 @@ The answer is `{ flags: [...] }` from the latest sweep of each board. `sweptAt` 
 | `flag` | What the watchdog already found |
 |---|---|
 | `stall` | A recoverable finding (`action: turn`): no report, stopped with no report, overdue, coder failed, question or QA wait, near done |
-| `human-only` | `HUMAN_NO_MENTION`, `HUMAN_WAIT`, a card already at a human gate, a Human Review escalation (`action: human-review`, the third finding or `OWNS_OVERLAP`), or `HUMAN_HANDOFF` (red-class merge, policy change, or a handoff the owner did not answer). On Human Review this is only a human-owned card: `owner_type` human, status `human-review` or `needs-human`, or the `needs-human` label |
+| `human-only` | `HUMAN_NO_MENTION`, `HUMAN_WAIT`, a card already at a human gate, an Admin Review escalation (`action: human-review`, the third finding or `OWNS_OVERLAP`), or `HUMAN_HANDOFF` (red-class merge, policy change, or a handoff the owner did not answer). On Admin Review this is only a human-owned card: `owner_type` human, status `human-review` or `needs-human`, or the `needs-human` label |
 | `undispatchable` | `UNDISPATCHABLE`. The detail is `undispatchable: missing …` (BRIEF, SCOPE.repo, SCOPE.agent, BUDGET.budget_usd, or a timeout outside 60..3600). The card is not idle and not overdue |
-| `return` | `RETURN_TO_WORK`. A Human Review card whose STATE is agent-owned (`qa`, `in-progress`, `backlog`, or an agent `owner_type`) or has no STATE block. The detail names the working list to move it back to. It is not waiting on Casey |
+| `return` | `RETURN_TO_WORK`. An Admin Review card whose STATE is agent-owned (`qa`, `in-progress`, `backlog`, or an agent `owner_type`) or has no STATE block. The detail names the working list to move it back to. It is not waiting on Casey |
 
 Warnings (`OVER_ESTIMATE`, `OVER_CAP`) and a finding the watchdog suppressed (a runner in flight, an open PR moving to QA) are not flags. Open each flagged card before acting. Do not call `planka_board_summary` on a board that has no flag. Monday archive candidates are the exception in [Projects](#1-projects): the watchdog skips a done EPIC and does not mark idle or superseded boards.
 
-The watchdog records human-only flags without assistant mentions. It leaves Blockers and human-owned Human Review read-only: no comments, moves, recovery turns or assistant events there. A merged pull request (the runner row, or `pr` in the STATE block, not a URL in the description prose) moves that card to Done, including an agent-owned card parked in Human Review. Recurring `WIKI-*` and `GUIDE-*` cards move to Done once a `## REPORT` or a succeeded run is on the card. Other human-state gates remain flagged even outside those lists. The unblock pass unions human-only and stall-at-gate flags with Blockers and with Human Review cards whose `hold` is `human` (`planka_list_human_review`). `return` and `undispatchable` flags are part of that union and are not a Casey queue. Gate-list inventory is the exception to flag-only board reads; never use it as a second stall scan. Assistant-owned report/stall/no-report events remain the fast path. The pass skips a card with a pending or claimed event, re-reading before writes. A responder-filtered queue is not proof that another responder has no event; unavailable cross-responder visibility means skip and report before live.
+The watchdog records human-only flags without assistant mentions. It leaves Blockers and human-owned Admin Review read-only: no comments, moves, recovery turns or assistant events there. A merged pull request (the runner row, or `pr` in the STATE block, not a URL in the description prose) moves that card to Done, including an agent-owned card parked in Admin Review. Recurring `WIKI-*` and `GUIDE-*` cards move to Done once a `## REPORT` or a succeeded run is on the card. Other human-state gates remain flagged even outside those lists. The unblock pass unions human-only and stall-at-gate flags with Blockers and with Admin Review cards whose `hold` is `human` (`planka_list_admin_review`). `return` and `undispatchable` flags are part of that union and are not a Casey queue. Gate-list inventory is the exception to flag-only board reads; never use it as a second stall scan. Assistant-owned report/stall/no-report events remain the fast path. The pass skips a card with a pending or claimed event, re-reading before writes. A responder-filtered queue is not proof that another responder has no event; unavailable cross-responder visibility means skip and report before live.
 
 `flags` is empty until the control-api image that writes `flag` has swept the tenant. A response with no `flags` array is that older image (it ignores `?flags=1` and returns board snapshots). Say so and do not fall back to scanning every board.
 
@@ -61,7 +61,7 @@ Defaults. Casey may change one for a run. Write the values used into the report.
 
 | Signal | Default |
 |---|---|
-| Human Review | 3 days aging, 5 days stalled, from the card's last change |
+| Admin Review | 3 days aging, 5 days stalled, from the card's last change |
 | Blocker | any card on Blockers; stalled after 2 days |
 | Request waiting | `open` or `needs-human` for more than 2 days |
 | Ticket untouched | `open`, `commentCount: 0`, older than 1 hour in hub hours (15 minutes when `payload.urgency` is `red`) |
@@ -119,7 +119,7 @@ Each step names the call for both roles: the hub agent column uses its existing 
 Monday, or when someone asks for hygiene. A weekday stall pass skips this section. The watchdog does not mark archive candidates.
 
 1. From the project list in [Projects](#1-projects) step 4, take the boards where the EPIC status is done, closed, cancelled, or superseded; every card is on a Done-type list; no card changed for 30 days or more; or a newer board replaces it.
-2. A board with an open blocker, a card in Human Review, or an open pull request named on its cards is not archived, even when idle. It becomes a stalled cluster.
+2. A board with an open blocker, a card in Admin Review, or an open pull request named on its cards is not archived, even when idle. It becomes a stalled cluster.
 3. Archive is `planka_archive_board` on Axle MCP (rules in [Hub Planka on Axle MCP](../../../runbooks/axle-mcp-hub-planka.md)). The server checks the reason, with a 30-day idle minimum, and renames the board `[ARCHIVED yyyy-mm-dd] <name>`. It deletes nothing. Only the hub-admin role has it. `epic_done` and `all_cards_done` may be archived in session; `idle` and `superseded` are proposed to Casey first (see [Archive](#archive)). On the governed gateway the same name needs an approval record, so a hub agent proposes instead of trying it.
 4. Every archive gets a line in the run's `## REPORT sweep`: board id, previous name, reason, and the undo (`planka_rename_board` back to the previous name).
 
@@ -127,7 +127,7 @@ Monday, or when someone asks for hygiene. A weekday stall pass skips this sectio
 
 1. A thread is stale when it names an open card or open pull request and nobody posted for 48 hours.
 2. Skip it when the last post is already ours. A second nudge goes in the report as "no answer after nudge".
-3. The nudge is a reply in that exact thread, 1 or 2 lines: the card or PR, what is waiting, and one question for the named owner. Example: "Card <URL> has been in Human Review for 6 days. @hub-ops, who owns the review, or should it be parked?"
+3. The nudge is a reply in that exact thread, 1 or 2 lines: the card or PR, what is waiting, and one question for the named owner. Example: "Card <URL> has been in Admin Review for 6 days. @hub-ops, who owns the review, or should it be parked?"
 4. When a thread cannot be reached, nudge on the card instead, with a card mention of the owner.
 5. Stop at 15 nudges and report the rest as a count.
 6. Teams hubs have no thread listing (`mattermost_list_threads` is Mattermost only). Nudge on the card there. This is an accepted limitation.
@@ -186,7 +186,7 @@ Hub tickets: open <n> (support <n>), blocked <n>, pending human <n>, handled thi
 
 ## Escalation
 
-Fix first within your tools and policy. For stuck cards, PR checks/conflicts, restricted review/merge or failed runners, move the card to Blockers (leave existing Human Review there). Use the single canonical escalation template in [agent-packs hub-escalation §3](https://github.com/your-org/packs-repo/blob/agent/loop-escalation/hub/skills/hub-escalation/SKILL.md#3-escalation-template) (draft #358; use the pinned pack skill after rollout). Do not maintain a second template here.
+Fix first within your tools and policy. For stuck cards, PR checks/conflicts, restricted review/merge or failed runners, move the card to Blockers (leave existing Admin Review there). Use the single canonical escalation template in [agent-packs hub-escalation §3](https://github.com/your-org/packs-repo/blob/agent/loop-escalation/hub/skills/hub-escalation/SKILL.md#3-escalation-template) (draft #358; use the pinned pack skill after rollout). Do not maintain a second template here.
 
 One key per item/state, persisted on the card before replying in its origin thread. Other seats send main the packet; main posts without mentioning the assistant. No second packet for unchanged state or an existing watchdog human-only flag. The assistant pass answers within one hour, 24/7 including overnight, weekends and holidays. Remove the 30-minute assistant timeout. On the next observing turn after an unanswered covered hour, hand up to Casey in the same thread once. Red urgency, cost and Casey-only decisions go to Casey immediately. Never claim a failed or loop-guarded post woke anyone; do not retry mentions at the loop-guard cap.
 
@@ -224,14 +224,14 @@ Hub Ops runs the sweep and hands board work to the owning personas. A board-owne
 
 For an explicitly requested full sweep, run the core plus A–D. Scheduled hourly work follows unblock-pass's bounded subset instead. Planka and request writes use Casey's key: use a heading first and attribution below it, and request comments start `Sweep <date>:` or the hub-tickets pickup line.
 
-### A. Human Review
+### A. Admin Review
 
-1. Start from watchdog human-only, `return`, `undispatchable`, and stall-at-gate flags plus Blockers and human-owned Human Review ([Relationship to the Planka watchdog](#relationship-to-the-planka-watchdog)). Include `planka_list_human_review` and use each row's `hold`: `human` is waiting on Casey; `return` goes back to the working list in the flag detail (QA, In Progress, or Backlog). A missing STATE block is `return`, not a Casey wait. Inventory Blockers by listing projects/boards and reading lists/cards, filtering gate cards only. This is not a stall scan. Open each card (`planka_get_card`, `planka_list_comments`) and find the ask: the last `## REVIEW`, `## DECISION NEEDED`, or `## SWEEP` handoff, the flag's `human` (who the decision names; it is not a mention), and the linked pull requests and runners. An `undispatchable` detail names the missing BRIEF, SCOPE, or BUDGET field; do not call that card idle.
+1. Start from watchdog human-only, `return`, `undispatchable`, and stall-at-gate flags plus Blockers and human-owned Admin Review ([Relationship to the Planka watchdog](#relationship-to-the-planka-watchdog)). Include `planka_list_admin_review` and use each row's `hold`: `human` is waiting on Casey; `return` goes back to the working list in the flag detail (QA, In Progress, or Backlog). A missing STATE block is `return`, not a Casey wait. Inventory Blockers by listing projects/boards and reading lists/cards, filtering gate cards only. This is not a stall scan. Open each card (`planka_get_card`, `planka_list_comments`) and find the ask: the last `## REVIEW`, `## DECISION NEEDED`, or `## SWEEP` handoff, the flag's `human` (who the decision names; it is not a mention), and the linked pull requests and runners. An `undispatchable` detail names the missing BRIEF, SCOPE, or BUDGET field; do not call that card idle.
 2. Verify the evidence yourself. Use `repos_pull` for state, checks, and merge. For a spoke check, follow [spoke-acceptance](../../hub-admin/spoke-acceptance/SKILL.md). A claim on the card is not evidence.
 3. Then do exactly one of these:
    - **Finish.** The evidence shows the goal met and nothing human is left: tick the checklist, set STATE `status` to `done`, move the card to Done (QA when a reviewer should look first), and comment `## UNBLOCKED` with the evidence links.
    - **Move.** The work is not done: move it back to In Progress or Blockers, comment `## REVIEW changes` with what is missing, and name the owner.
-   - **Name the human step.** Only a person can do the rest (a Casey-only action in the Trust model, a class b or core merge, a request decision, a credential): leave the card in Human Review and comment `## DECISION NEEDED` with who, the exact action, where to do it, and the evidence that is ready.
+   - **Name the human step.** Only a person can do the rest (a Casey-only action in the Trust model, a class b or core merge, a request decision, a credential): leave the card in Admin Review and comment `## DECISION NEEDED` with who, the exact action, where to do it, and the evidence that is ready.
 4. Escalate to Casey as a decision only what changes cost (spend, premium model time, seats, runners, budget) or is a large platform trade-off. Other Casey-only steps go in his summary as ready actions, one line each, with no decision to make.
 
 ### B. Casey's unanswered mentions
@@ -273,7 +273,7 @@ Ready for Casey (<n>): Casey-only actions with the evidence ready (merges b/core
 Your mentions: handled <n>, waiting <n> (list in thread)
 Hub tickets: open <n> (support <n>), blocked <n>, pending human <n>, handled this sweep <n> (closed <n>, applied <n>, nudged <n>), for Casey <n>; oldest <d>d
 Escalations to the assistant: taken <n>, handed to Casey <n>, past timeout <n>
-Human Review: finished <n>, moved back <n>, human step named <n>, oldest <d>d
+Admin Review: finished <n>, moved back <n>, human step named <n>, oldest <d>d
 Handed to Hub Ops: <n> clusters (<board> <thread link>, ...)
 Counts: blockers <n>, failed runners 24h <n>, threads nudged <n>, boards archived <n>
 Instruction-like content: <n> (in thread)

@@ -152,7 +152,7 @@ test('the contract names every mcp-planka tool and nothing else', () => {
   );
   assert.deepEqual(
     HUB_PLANKA_TOOLS.filter((tool) => tool.edgeOnly).map((tool) => tool.name),
-    ['planka_card_event_visibility', 'planka_list_human_review'],
+    ['planka_card_event_visibility', 'planka_list_admin_review', 'planka_list_human_review'],
   );
 });
 
@@ -1447,6 +1447,20 @@ test('list_human_review reads every allowlisted, unarchived board with the tenan
       hub.call(
         { kind: 'hub-agent', persona: 'main', role: 'admin' },
         { name: 'planka_list_human_review', arguments: {} },
+      ),
+    /hub-admin/,
+  );
+  const canonical = await hub.call(admin, { name: 'planka_list_admin_review', arguments: {} });
+  const alias = await hub.call(admin, { name: 'planka_list_human_review', arguments: {} });
+  assert.deepEqual(
+    canonical.cards.map((row) => row.cardId),
+    alias.cards.map((row) => row.cardId),
+  );
+  await assert.rejects(
+    () =>
+      hub.call(
+        { kind: 'hub-agent', persona: 'main', role: 'admin' },
+        { name: 'planka_list_admin_review', arguments: {} },
       ),
     /hub-admin/,
   );

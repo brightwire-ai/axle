@@ -69,7 +69,7 @@ redacted and audited. Never use a cluster shell, exec or secrets. Every tree end
 1. Which module (`app.kubernetes.io/name`)? Read its PostSync verify Job log.
 2. Migration or backup Job failed -> module lifecycle doc; **PR** to the module chart, or
    rollback per the module's data contract (Deployment persona).
-3. SSO redirect errors -> Keycloak client in `hub/values.yaml tenantRealms` -> Human Review card
+3. SSO redirect errors -> Keycloak client in `hub/values.yaml tenantRealms` -> Admin Review card
    quoting the human directive, then a **fleet PR** whose brief carries `human_review_card`.
 
 ## Recording

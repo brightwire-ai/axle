@@ -1,7 +1,7 @@
 // Hub Planka tools on the Axle MCP edge (docs/runbooks/axle-mcp-hub-planka.md).
 // Names match services/mcp/planka/tools.yaml, and so do tiers except for a
-// `composed` tool. The only import is node:crypto, so mcp-axle can copy this
-// file into its image.
+// `composed` tool. mcp-axle copies this file and review-list-compat.js into
+// its image.
 //
 // Destructive tools (every planka_delete_*) stay in the matrix and are never
 // advertised or forwarded: the governed gateway answers approval_required for
@@ -14,9 +14,10 @@
 // and a rename undoes it. The gateway's own planka_archive_board stays
 // destructive for agents.
 //
-// planka_list_human_review is `edgeOnly`: mcp-planka has no such tool. The
-// edge reads planka_board_summary per allowlisted board and keeps the cards on
-// the Human Review list.
+// planka_list_admin_review (and legacy alias planka_list_human_review) is
+// `edgeOnly`: mcp-planka has no such tool. The edge reads planka_board_summary
+// per allowlisted board and keeps the cards on Admin Review or legacy Human
+// Review, matching by list id first and de-duplicating by card id.
 //
 // Human-driven writes are attributed to the Keycloak hub admin, not the hub
 // tenant API key. The assistant shares that person's Keycloak subject and
@@ -26,6 +27,14 @@
 // this edge's allowlist checks). Spoke principals are outside this contract.
 
 import { createHash } from 'node:crypto';
+import {
+  collectReviewCards,
+  isReviewListName,
+  REVIEW_LIST_CANONICAL,
+  REVIEW_LIST_LEGACY,
+  REVIEW_LIST_NAMES,
+  resolveReviewLists,
+} from './review-list-compat.js';
 
 export const HUB_PLANKA_POLICY_VERSION = '2026-10-08';
 
@@ -181,12 +190,26 @@ export const HUB_PLANKA_TOOLS = Object.freeze([
     },
   },
   {
+    name: 'planka_list_admin_review',
+    tier: 'read',
+    scope: 'human-review',
+    edgeOnly: true,
+    description:
+      'Every card on an Admin Review (or legacy Human Review) list across the allowlisted hub boards (or one project), oldest change first: board, labels, assignees, idle days, the card-state.v1 status and owner, hold (human or return), and the EPIC status. Cards are matched by list id first, then by either review list name, and de-duplicated by card id. hold human is waiting on a person (owner_type human, status human-review or needs-human, the needs-human label, or a human-only cue). hold return is an agent-owned or STATE-less card that belongs on a working list. Archived boards are skipped. No descriptions or comment texts. withComments adds the last comment shape (one request per card, slow on many boards). Read-only.',
+    args: {
+      projectId: id(false),
+      minDays: { type: 'integer', minimum: 0, maximum: 365 },
+      withComments: bool(),
+      limit: { type: 'integer', minimum: 1, maximum: 300 },
+    },
+  },
+  {
     name: 'planka_list_human_review',
     tier: 'read',
     scope: 'human-review',
     edgeOnly: true,
     description:
-      'Every card on a Human Review list across the allowlisted hub boards (or one project), oldest change first: board, labels, assignees, idle days, the card-state.v1 status and owner, hold (human or return), and the EPIC status. hold human is waiting on a person (owner_type human, status human-review or needs-human, or the needs-human label). hold return is an agent-owned or STATE-less card that belongs on a working list. Archived boards are skipped. No descriptions or comment texts. withComments adds the last comment shape (one request per card, slow on many boards). Read-only.',
+      'Legacy alias for planka_list_admin_review. Every card on an Admin Review or legacy Human Review list across the allowlisted hub boards (or one project), oldest change first: board, labels, assignees, idle days, the card-state.v1 status and owner, hold (human or return), and the EPIC status. Cards are matched by list id first, then by either review list name, and de-duplicated by card id. hold human is waiting on a person (owner_type human, status human-review or needs-human, the needs-human label, or a human-only cue). hold return is an agent-owned or STATE-less card that belongs on a working list. Archived boards are skipped. No descriptions or comment texts. withComments adds the last comment shape (one request per card, slow on many boards). Read-only.',
     args: {
       projectId: id(false),
       minDays: { type: 'integer', minimum: 0, maximum: 365 },
@@ -579,16 +602,36 @@ export function archiveEligibility(
   return out(false, 'unknown reason');
 }
 
-/** The board-conventions list a person must act on. Same name the Control API card sweep reads (sweep.js LISTS). */
-export const HUB_PLANKA_HUMAN_REVIEW_LIST = 'Human Review';
+/** Canonical board-conventions review list name. */
+export const HUB_PLANKA_ADMIN_REVIEW_LIST = REVIEW_LIST_CANONICAL;
+/** Legacy board-conventions review list name kept for backward compatibility. */
+export const HUB_PLANKA_HUMAN_REVIEW_LIST = REVIEW_LIST_LEGACY;
+export const HUB_PLANKA_REVIEW_LISTS = REVIEW_LIST_NAMES;
 
-const HUMAN_REVIEW_STATUSES = new Set(['human-review', 'needs-human', 'human']);
+const HUMAN_REVIEW_STATUSES = new Set([
+  'human-review',
+  'needs-human',
+  'admin-review',
+  'needs-admin',
+  'human',
+]);
+const HUMAN_REVIEW_LABELS = new Set([
+  'needs-human',
+  'needs-admin',
+  'human-only',
+  'protected',
+  'hard-limit',
+]);
 
 /**
- * Same rule as review-hold.js `reviewDisposition`. Inlined so this file stays
- * a single copy mcp-axle can vendor (its only import is node:crypto).
+ * Same rule as review-hold.js `reviewDisposition`. Inlined helpers stay in
+ * this contract; review-list-compat.js is copied beside it for mcp-axle.
  */
 export function humanReviewHold(card) {
+  const labeled = (Array.isArray(card?.labels) ? card.labels : []).some((label) =>
+    HUMAN_REVIEW_LABELS.has(String(label).trim().toLowerCase()),
+  );
+  if (labeled) return 'human';
   const state = card?.state;
   if (!state || typeof state !== 'object' || Array.isArray(state) || !Object.keys(state).length)
     return 'return';
@@ -598,32 +641,42 @@ export function humanReviewHold(card) {
   const ownerType = String(state.owner_type ?? '')
     .trim()
     .toLowerCase();
-  const labeled = (Array.isArray(card.labels) ? card.labels : []).some(
-    (label) => String(label).trim().toLowerCase() === 'needs-human',
-  );
-  if (ownerType === 'human' || HUMAN_REVIEW_STATUSES.has(status) || labeled) return 'human';
+  if (ownerType === 'human' || HUMAN_REVIEW_STATUSES.has(status)) return 'human';
   return 'return';
 }
 
 const STATE_KEYS = ['card', 'status', 'owner', 'owner_type', 'parent', 'origin', 'human'];
 
 /**
- * Human Review cards of one planka_board_summary, with idle days from the
- * card's last change. Only short card-state.v1 fields are kept. Pure.
+ * Admin Review / legacy Human Review cards of one planka_board_summary, with
+ * idle days from the card's last change. Match by list id first, then by
+ * either review list name, and de-duplicate by card id. Only short
+ * card-state.v1 fields are kept. Pure.
  */
 export function humanReviewRows(summary, board, nowMs = Date.now()) {
   const cards = Array.isArray(summary?.cards) ? summary.cards : [];
   const epicStatus =
     summary?.epic?.state?.status == null ? null : String(summary.epic.state.status);
-  const want = HUB_PLANKA_HUMAN_REVIEW_LIST.toLowerCase();
+  const lists = Array.isArray(summary?.lists) ? summary.lists : [];
+  let matched;
+  if (lists.length) {
+    matched = collectReviewCards(cards, resolveReviewLists(lists)).cards;
+  } else {
+    const seen = new Set();
+    matched = [];
+    for (const card of cards) {
+      if (!card || typeof card !== 'object') continue;
+      if (!isReviewListName(card.list)) continue;
+      if (card.id !== null && card.id !== undefined && card.id !== '') {
+        const key = String(card.id);
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      matched.push(card);
+    }
+  }
   const rows = [];
-  for (const card of cards) {
-    if (
-      String(card?.list || '')
-        .trim()
-        .toLowerCase() !== want
-    )
-      continue;
+  for (const card of matched) {
     const changed = Date.parse(String(card.updatedAt || card.createdAt || ''));
     const state = {};
     if (card.state && typeof card.state === 'object' && !Array.isArray(card.state)) {

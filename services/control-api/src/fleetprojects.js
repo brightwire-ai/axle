@@ -9,6 +9,7 @@
 
 import { pickColumns, reasonOf } from './fleetread.js';
 import { HttpError } from './http.js';
+import { reviewListKind } from './review-list-compat.js';
 import { boardProfile, isHumanGate, LISTS } from './sweep.js';
 
 /** The only fields a board row may carry (the schema-level allowlist; tests assert nothing else appears). */
@@ -144,7 +145,8 @@ export function boardRow(slug, b, { runners = null, nowMs = Date.now() } = {}) {
   const epic = b.epic || null;
   const state = epic?.state && typeof epic.state === 'object' ? epic.state : {};
   const profile = boardProfile(b.lists);
-  const role = (name) => profile?.roles?.[name] || name;
+  const role = (name) =>
+    profile?.roles?.[name] || (reviewListKind(name) !== null ? LISTS.humanReview : name);
   // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
   const cards = (b.cards || []).filter((c) => c && c.id && (!epic || c.id !== epic.id));
   const byList = {};

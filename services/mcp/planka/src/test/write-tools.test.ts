@@ -22,7 +22,7 @@ const CONVENTIONS_PROJECT_LISTS = [
   'QA',
   'Question',
   'Blockers',
-  'Human Review',
+  'Admin Review',
   'Done',
 ];
 const CONVENTIONS_WORKFLOW_LISTS = ['Backlog', 'This Week', 'In Progress', 'Review', 'Published'];
@@ -313,6 +313,36 @@ test('planka_move_card by list name resolves the real list id from the board; un
   assert.equal(byId.isError, false, byId.text);
   const neither = await call('planka_move_card', { cardId: 'c3' });
   assert.equal(neither.isError, true);
+});
+
+test('planka_move_card resolves Admin Review to the board single legacy Human Review list', async () => {
+  const n = alpha.seen.length;
+  const r = await call('planka_move_card', { cardId: 'c3', listName: 'Admin Review' });
+  assert.equal(r.isError, false, r.text);
+  const patch = alpha.since(n).find((s) => s.method === 'PATCH' && s.path === '/cards/c3');
+  assert.equal(patch?.body.listId, 'l6', 'Admin Review falls back to the single Human Review list');
+});
+
+test('planka_move_card fails closed on a mixed board with both review list names', async () => {
+  const lists = alpha.fixture.boards.b1.included.lists;
+  lists.push({
+    id: 'l-admin-mixed',
+    boardId: 'b1',
+    name: 'Admin Review',
+    position: 400000,
+    type: 'active',
+  });
+  try {
+    const n = alpha.seen.length;
+    const r = await call('planka_move_card', { cardId: 'c3', listName: 'Admin Review' });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /Ambiguous review list/);
+    assert.ok(!alpha.since(n).some((s) => s.method === 'PATCH'), 'no PATCH on a mixed board');
+  } finally {
+    alpha.fixture.boards.b1.included.lists = lists.filter(
+      (l: { id: string }) => l.id !== 'l-admin-mixed',
+    );
+  }
 });
 
 test('planka_create_board_from_template kind project: seven active lists in order, the fixed labels with the template colours, EPIC + P1-P4 in Backlog', async () => {

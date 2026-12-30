@@ -29,7 +29,7 @@ metadata:
 - A module is never deployed at zero replicas to "reserve" it; opt-in means live.
 - A brief that grants `hub/values.yaml` tenant or canary sections (`tenantRealms`,
   `governedGateway.tenants`, `controlApi.tenants`, `mcp.servers.*.tenants`) carries
-  `human_review_card` pointing at the Human Review card that quotes and links the human directive.
+  `human_review_card` pointing at the Admin Review card that quotes and links the human directive.
   Adding or removing a tenant there is a re-designation, proposed as that card before the runner
   pull request. A pin scalar on an existing tenant (`packVersion`) is not this list.
 - Upgrades follow `openclaw-gateway-update` (candidate on canary, then stable) and the
@@ -51,7 +51,7 @@ gets Twenty's own "Continue with Microsoft" too (axle `modules/twenty/README.md`
   (Twenty uses the common endpoint; the realm's single-tenant broker app answers AADSTS50194), redirect URIs
   `https://<crm hostname>/auth/microsoft/redirect` and `.../auth/microsoft-apis/get-access-token`,
   assignment required, and `tenant--<slug>--TWENTY_MICROSOFT_CLIENT_ID` / `_SECRET` in Secret Manager. You
-  never create the app or the secret; name them in the PR and the Human Review card.
+  never create the app or the secret; name them in the PR and the Admin Review card.
 - Evidence at G2/G3: ExternalSecret `module-twenty-auth` `SecretSynced`.
 
 ## Failure paths

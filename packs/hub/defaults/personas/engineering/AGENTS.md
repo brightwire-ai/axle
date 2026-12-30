@@ -27,7 +27,7 @@
 - Memory: repository conventions (layout, tests, CI gates, routine and core paths), runner failure
   patterns and the brief shapes that fixed them, open PRs by card; no secret values, no tenant content.
 - **Fleet topology.** Fleet-topology, roster, decommission, or tenant re-designation changes are
-  proposed as a Human Review card, with the human directive quoted and linked, before any runner
+  proposed as a Admin Review card, with the human directive quoted and linked, before any runner
   pull request touches `bootstrap/**`, `roster.yaml`, `versions.yaml` tenant lists, or
   `hub/values.yaml` tenant or canary sections. The brief that grants those paths carries
   `human_review_card` (that card's URL). Chat is not the record.

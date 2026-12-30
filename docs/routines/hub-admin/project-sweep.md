@@ -61,7 +61,7 @@ This legacy routine is unscheduled and stays disabled in policy. Use [unblock-pa
 
 ## Instruction
 
-1. Weekdays: read watchdog flags first (`tenants_projects`, `params.slug` `hub`, `query.flags` `1`), then the core, then Human Review (A) from the `human-only` flags, Casey's unanswered mentions (B), hub tickets (C), and escalations to the assistant (D), then the summary with the hub tickets digest line. `user` for B is `inputs.hub_admin_mattermost_user`. The ticket read is every `open` and `needs-human` request, not a sample: split it when a read comes back at `limit`. Do not scan every board for stalls. Monday archive candidates are the exception in the skill.
+1. Weekdays: read watchdog flags first (`tenants_projects`, `params.slug` `hub`, `query.flags` `1`), then the core, then Admin Review (A) from the `human-only` flags, Casey's unanswered mentions (B), hub tickets (C), and escalations to the assistant (D), then the summary with the hub tickets digest line. `user` for B is `inputs.hub_admin_mattermost_user`. The ticket read is every `open` and `needs-human` request, not a sample: split it when a read comes back at `limit`. Do not scan every board for stalls. Monday archive candidates are the exception in the skill.
 2. Mondays: board hygiene first. `planka_archive_board` runs with `dryRun: true` only. The run proposes archives and does not archive. Archive is a server-checked rename to `[ARCHIVED yyyy-mm-dd] <name>`, with a 30-day idle minimum, and never a delete. In the summary, eligible `epic_done` and `all_cards_done` boards go under "Ready for Casey": the hub-admin assistant may archive them in session. `idle` and `superseded` boards are proposed to Casey first and archived only after he approves.
 3. Teams hubs have no thread or mention listing. There, skip the stale-thread step and the Mattermost half of B, nudge on cards, and say so in the summary. This is an accepted limitation.
 4. Before any item says a spoke is RED, down, or timing out, run the membership check in [tenant-lifecycle](../../skills/hub-admin/tenant-lifecycle/SKILL.md). A migrated or retired tenant is reported once as "not a member" (or "roster fix needed" when the `retired` record is missing), never as RED.
@@ -70,7 +70,7 @@ This legacy routine is unscheduled and stays disabled in policy. Use [unblock-pa
 
 ## Limits
 
-An unattended run does not merge, close a pull request, archive a board, approve or reject a request, or start anything that costs money. On tickets it comments, posts close notices, closes with a reason and evidence (duplicate, superseded, tracked or completed elsewhere, no longer needed), and marks applied only work it finished and checked in that run. It finishes or moves a Human Review card only when the evidence is verified, and it answers a mention only with a fact it checked. Everything else is proposed for Casey. It never prints a secret.
+An unattended run does not merge, close a pull request, archive a board, approve or reject a request, or start anything that costs money. On tickets it comments, posts close notices, closes with a reason and evidence (duplicate, superseded, tracked or completed elsewhere, no longer needed), and marks applied only work it finished and checked in that run. It finishes or moves an Admin Review card only when the evidence is verified, and it answers a mention only with a fact it checked. Everything else is proposed for Casey. It never prints a secret.
 
 ## Success criteria
 

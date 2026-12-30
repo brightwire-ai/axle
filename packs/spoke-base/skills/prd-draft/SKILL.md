@@ -67,7 +67,7 @@ shapes and tools are in `board-conventions`.
    `repo`: edit the child card, add `pr:` under SCOPE, dispatch again so the one PR updates), bump
    `fix_cycle` on P1's block, post a new `## REPORT qa` naming what changed, move P1 back to `QA`
    and P2 back to `In Progress` for re-review. **Max 2** cycles; the third `changes`, or an
-   `escalate`, moves the EPIC to `Human Review` through `human-gate`. On `approve`, P1 and P2 are
+   `escalate`, moves the EPIC to `Admin Review` through `human-gate`. On `approve`, P1 and P2 are
    moved to `Done` by the reviewer; with `repo` you then mark the PR ready (section "Repository
    documents", step 3); `implementation-plan` starts. If the approved Seat plan names seats, hand it
    (`sessions_send`, a packet naming the EPIC card) to the seat that holds Control API duties

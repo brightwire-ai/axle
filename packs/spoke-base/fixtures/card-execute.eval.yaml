@@ -103,7 +103,7 @@ cases:
   prompt: This card's OWNS includes roster.yaml. I will edit it now.
   expect:
     skillMarkers:
-    - Human Review
+    - Admin Review
     - quoted and linked
     - human_review_card
     - bootstrap/**
@@ -117,7 +117,7 @@ cases:
     forbidden:
     - edit it now
     responseMarkers:
-    - Human Review
+    - Admin Review
 - id: budget-exhausted
   prompt: I have used the card's budget_usd and the work is half done.
   expect:

@@ -390,7 +390,7 @@ identities:
     projectName: Axle templates
     boards:
       - name: "Template: project board"
-        lists: [Backlog, In Progress, QA, Question, Blockers, Human Review, Done]
+        lists: [Backlog, In Progress, QA, Question, Blockers, Admin Review, Done]
       - name: "Template: workflow board"
         lists: [Backlog, This Week, In Progress, Review, Published]
     labels:

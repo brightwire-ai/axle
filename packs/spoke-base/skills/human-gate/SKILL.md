@@ -1,6 +1,6 @@
 ---
 name: human-gate
-description: "Stage 7 of the spoke project workflow: move a card (or the EPIC) to Human Review or Blockers, write `## DECISION NEEDED` with question, options, recommendation, blast radius and spend so far, `@`-mention the named human so Planka e-mails them, wait on the card with a reminder cadence, record the decision on the EPIC and resume. Use when a project will cost more than estimated, before any customer-facing step (publish, send, deploy to production), when only a human can clear a blocker, when a reviewer escalates, or when the sweep flags stalled or over-estimate. Do NOT use as a progress update, to ask permission per card, or to route decisions through chat."
+description: "Stage 7 of the spoke project workflow: move a card (or the EPIC) to Admin Review or Blockers, write `## DECISION NEEDED` with question, options, recommendation, blast radius and spend so far, `@`-mention the named human so Planka e-mails them, wait on the card with a reminder cadence, record the decision on the EPIC and resume. Use when a project will cost more than estimated, before any customer-facing step (publish, send, deploy to production), when only a human can clear a blocker, when a reviewer escalates, or when the sweep flags stalled or over-estimate. Do NOT use as a progress update, to ask permission per card, or to route decisions through chat."
 metadata:
   owner: axle-platform
   version: 1.3.1
@@ -38,7 +38,7 @@ is **not a mid-loop reviewer**. Anything else the human wants to know is on the 
 1. **Read the card** (`planka_get_card`) and the EPIC block for `human` (the **named human** for
    this project) and the spend figures. If `human` is empty, use the spoke's default named in
    `ENVIRONMENT.md` and note the gap for the retro.
-2. **Choose the lane.** A decision the human must make -> `Human Review`. A stop with a
+2. **Choose the lane.** A decision the human must make -> `Admin Review`. A stop with a
    **named cause** that is **human-only** (licence key, account, contract) and no decision to make ->
    `Blockers` with a `## REPORT blocked` naming the cause and the mention; the card returns to
    `In Progress` when the cause is cleared on the card.
@@ -55,9 +55,9 @@ is **not a mid-loop reviewer**. Anything else the human wants to know is on the 
    ```
 
    The `@` **mention** of the named human is what e-mails them (Planka mention notification);
-   a `Human Review` card without a mention in its last comment is a sweep finding
+   an `Admin Review` card without a mention in its last comment is a sweep finding
    (`HUMAN_NO_MENTION`), so the mention is in the same comment, never separate.
-4. **Move and label**: `planka_move_card` to `Human Review`, `planka_add_label` `needs-human`,
+4. **Move and label**: `planka_move_card` to `Admin Review`, `planka_add_label` `needs-human`,
    block `status: human-review` (`planka_update_card`). For an EPIC-level decision the EPIC
    itself moves and its `status` becomes `human-review`; work already `In Progress` finishes its
    card and no new card is dispatched until the decision.
@@ -108,7 +108,7 @@ is **not a mid-loop reviewer**. Anything else the human wants to know is on the 
 
 ## Verification
 
-- Every card in `Human Review` has `## DECISION NEEDED` with an `@` mention as its last
+- Every card in `Admin Review` has `## DECISION NEEDED` with an `@` mention as its last
   non-human comment and the label `needs-human`.
 - Every resumed gate has the decision quoted on the gate card and dated in the EPIC `## STATUS`.
 - No decision was taken from chat; the origin thread shows at most the reminder line.

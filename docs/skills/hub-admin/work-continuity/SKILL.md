@@ -23,7 +23,7 @@ The hub Planka watchdog tracks the card just as for hub tasks, routing assistant
 ## Which card
 
 - The work belongs to a program with a hub board: use or create the work card on that board.
-- Otherwise: put a card on the standing board **Local agent orchestration** in the **Hub operations** project, with `parent` set to its EPIC. Use its lists as they are (Backlog, In Progress, QA, Question, Blockers, Human Review, Done).
+- Otherwise: put a card on the standing board **Local agent orchestration** in the **Hub operations** project, with `parent` set to its EPIC. Use its lists as they are (Backlog, In Progress, QA, Question, Blockers, Admin Review, Done).
 - One card per workstream. Two independent deliverables get two cards.
 - Add the label `seat:<assistant>` (for example `seat:claude-code`, `seat:codex`) so the hub admin can find what each assistant holds.
 

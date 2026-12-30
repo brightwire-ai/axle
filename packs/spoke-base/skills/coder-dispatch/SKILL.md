@@ -162,7 +162,7 @@ A succeeded preview push has push.sha and push.ref and no pr.url. The dev tweak 
 ## Topology paths (before any runner pull request)
 
 Fleet-topology, roster, decommission, or tenant re-designation changes are proposed as a
-**Human Review** card, with the human directive quoted and linked, before any runner pull request
+**Admin Review** card, with the human directive quoted and linked, before any runner pull request
 touches these paths. Do not `POST` the runner until the brief carries `human_review_card` set to
 that card's URL:
 
@@ -178,7 +178,7 @@ that card's URL:
 
 `human_review_card` empty, missing, or not a link is a refusal: `## REPORT blocked` naming the
 missing card. Do not retry by dropping the field and keeping the path, and do not substitute a
-chat line for the card. The linked card is in Human Review and quotes the human directive. Spoke
+chat line for the card. The linked card is in Admin Review and quotes the human directive. Spoke
 value files (`spokes/<slug>/values.yaml`) and docs are not this list. The same check is the lint
 fixture `fixtures/topology-brief.lint.yaml`.
 
@@ -269,7 +269,7 @@ within budget; over `cap_usd` the sweep stops dispatch on the board.
   the runner opens the PR, the review path merges.
 - The PR body carries the BRIEF (cut at 7,500 bytes) so a human can trace it back via Source and Class.
 - Topology paths (the list above) are not granted in `owns:` without
-  `human_review_card`. The human directive is quoted and linked on that Human Review card.
+  `human_review_card`. The human directive is quoted and linked on that Admin Review card.
 
 ## Verification
 

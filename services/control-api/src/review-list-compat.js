@@ -41,6 +41,39 @@ export function reviewListKind(name) {
   return null;
 }
 
+/** True when `name` is Admin Review or legacy Human Review. */
+export function isReviewListName(name) {
+  return reviewListKind(name) !== null;
+}
+
+/**
+ * Resolve a move-by-name target for a review list.
+ *
+ * Exact non-review names match as usual. When the caller names either review
+ * list and the board has exactly one review list, resolve to that list (same
+ * id). A mixed board fails closed. A missing review list is `missing`.
+ */
+export function resolveReviewMoveTarget(lists, requestedName) {
+  const active = (Array.isArray(lists) ? lists : []).filter(
+    (list) => list && (!list.type || String(list.type).toLowerCase() === 'active'),
+  );
+  if (isReviewListName(requestedName)) {
+    const resolution = resolveReviewLists(active);
+    if (resolution.lists.length === 1) return { list: resolution.lists[0] };
+    if (resolution.lists.length > 1) return { error: 'ambiguous', matches: resolution.lists };
+    return { error: 'missing' };
+  }
+  const want = normalizeListName(requestedName);
+  const hit = active.find((list) => normalizeListName(list.name) === want);
+  return hit ? { list: hit } : { error: 'missing' };
+}
+
+/** The board's single review list id, or null when none or mixed. */
+export function singleReviewListId(lists) {
+  const resolution = resolveReviewLists(lists);
+  return resolution.lists.length === 1 ? resolution.lists[0].id : null;
+}
+
 function hasId(id) {
   return id !== null && id !== undefined && id !== '';
 }

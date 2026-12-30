@@ -57,6 +57,7 @@ import { cardStateObject } from './model-tiers.js';
 import { resolvePersona } from './persona-alias.js';
 import { classifyRunnerFailure } from './reporting.js';
 import { reviewDisposition, workingListFor } from './review-hold.js';
+import { resolveReviewLists, reviewListKind, singleReviewListId } from './review-list-compat.js';
 import { SF_COUNTER_EVENTS } from './sf-counters.js';
 import {
   DEFAULT_MACHINE_AUTHORS,
@@ -152,9 +153,21 @@ export const BOARD_PROFILES = Object.freeze([
 
 /** The profile of a planka_board_summary's lists ({ name, roles }), or null for a list set no rule knows. */
 export function boardProfile(lists, profiles = BOARD_PROFILES) {
-  const names = new Set((lists || []).map((l) => String(l?.name ?? '')));
-  const p = profiles.find((x) => x.lists.every((n) => names.has(n)));
-  return p ? { name: p.name, roles: { ...p.roles } } : null;
+  const entries = Array.isArray(lists) ? lists : [];
+  const names = new Set(entries.map((l) => String(l?.name ?? '')));
+  const reviewResolution = resolveReviewLists(entries);
+  const reviewEntries = entries.filter((l) => reviewListKind(l?.name) !== null);
+  const hasReviewList = reviewResolution.state !== 'none' || reviewEntries.length > 0;
+  const p = profiles.find((x) =>
+    x.lists.every((n) => (n === LISTS.humanReview ? hasReviewList : names.has(n))),
+  );
+  if (!p) return null;
+  const roles = { ...p.roles };
+  for (const list of reviewEntries) {
+    const name = String(list.name);
+    if (name !== LISTS.humanReview) roles[name] = LISTS.humanReview;
+  }
+  return { name: p.name, roles };
 }
 // Bounded turn defaults (plan C21): timeout, tool allowlist and budget lane; the Control API's
 // directive validation (directives.js RUN_TURN_DEFAULTS / RUN_TURN_* env) is the hard cap.
@@ -197,7 +210,7 @@ const HOUR = 3600_000;
 
 // These lists belong to the unblock pass; detection must never mutate them.
 export function isUnblockList(list) {
-  return list === LISTS.blockers || list === LISTS.humanReview;
+  return list === LISTS.blockers || list === LISTS.humanReview || reviewListKind(list) !== null;
 }
 
 /**
@@ -210,7 +223,8 @@ export function isUnblockList(list) {
 export function isHumanGate(card, list = card?.list) {
   if (!card) return false;
   if (list === LISTS.blockers) return true;
-  if (list === LISTS.humanReview) return reviewDisposition(card) === 'human';
+  if (list === LISTS.humanReview || reviewListKind(list) !== null)
+    return reviewDisposition(card) === 'human';
   const state =
     card.state && typeof card.state === 'object' && !Array.isArray(card.state) ? card.state : {};
   if (
@@ -225,9 +239,10 @@ export function isHumanGate(card, list = card?.list) {
       .toLowerCase() === 'needs-human'
   )
     return true;
-  return (Array.isArray(card.labels) ? card.labels : []).some(
-    (l) => String(l).trim().toLowerCase() === 'needs-human',
-  );
+  return (Array.isArray(card.labels) ? card.labels : []).some((l) => {
+    const name = String(l).trim().toLowerCase();
+    return name === 'needs-human' || name === 'needs-admin' || name === 'human-only';
+  });
 }
 
 /** Who a human-only escalation wakes. The EPIC human is named on the comment and is not mentioned. */
@@ -1274,7 +1289,7 @@ export function evaluateBoard(summary, ctx = {}) {
   const maxTimeoutSeconds = ctx.maxTimeoutSeconds ?? DISPATCH_TIMEOUT_MAX;
   // Rules read a card's list through its role (BOARD_PROFILES): `Review` on a workflow-v1 board is QA.
   const roles = ctx.listRoles || {};
-  const role = (name) => roles[name] || name;
+  const role = (name) => roles[name] || (reviewListKind(name) !== null ? LISTS.humanReview : name);
   const epic = summary.epic || null;
   const human = epic?.state?.human ? String(epic.state.human) : null;
   // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
@@ -2629,7 +2644,8 @@ export class Sweep {
       return skip('noEpic'); // not a project board (workflow boards, templates)
     if (summary.epic?.state?.status === 'done') return skip('done');
     const profile = boardProfile(summary.lists, this.boardProfiles);
-    const role = (list) => profile?.roles?.[list] || list;
+    const role = (list) =>
+      profile?.roles?.[list] || (reviewListKind(list) !== null ? LISTS.humanReview : list);
     if (!profile) {
       nonStandard.push({
         boardId,
@@ -2778,8 +2794,7 @@ export class Sweep {
       writes += await this.applyDoneMoves(slug, summary, result.doneMoves);
       writes += await this.applyRecoveries(slug, cards, result.recoveries, { mode, runId });
       if (result.resets?.length) await this.noteResets(slug, boardId, result.resets);
-      const humanReviewListId =
-        (summary.lists || []).find((l) => l.name === LISTS.humanReview)?.id || null;
+      const humanReviewListId = singleReviewListId(summary.lists);
       for (const f of result.findings) {
         const card = byId.get(f.cardId);
         if (isUnblockList(role(card?.list))) continue;
@@ -2796,6 +2811,7 @@ export class Sweep {
           f.action === 'human-review' &&
           humanReviewListId &&
           card &&
+          reviewListKind(card.list) === null &&
           card.list !== LISTS.humanReview
         ) {
           await this.client.call(slug, 'planka_move_card', {

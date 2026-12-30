@@ -2,7 +2,7 @@
 
 Pinned from mattpocock/skills commit `e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1` (upstream directory `skills/engineering/`, one folder per skill). Upstream license: MIT, Copyright (c) 2026 Matt Pocock. The license text is [LICENSE.mattpocock](LICENSE.mattpocock) and must stay beside these skills.
 
-The pin was copied verbatim, then adapted so hub Planka is the tracker (`planka_create_card`, `planka_move_card`, `planka_create_comment`). List names: ready-for-agent = Ready, needs-info = Human Review, in-progress = In Progress, done = Done. `to-tickets` publishes one runner-ready card per tracer-bullet slice.
+The pin was copied verbatim, then adapted so hub Planka is the tracker (`planka_create_card`, `planka_move_card`, `planka_create_comment`). List names: ready-for-agent = Ready, needs-info = Admin Review, in-progress = In Progress, done = Done. `to-tickets` publishes one runner-ready card per tracer-bullet slice.
 
 | Skill | Upstream path |
 |---|---|

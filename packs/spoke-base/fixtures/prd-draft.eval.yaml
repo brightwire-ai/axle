@@ -72,7 +72,7 @@ cases:
     - fix_cycle
     - max 2
     - escalate
-    - Human Review
+    - Admin Review
     tools:
     - planka_list_comments
     - planka_move_card

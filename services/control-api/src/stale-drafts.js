@@ -21,7 +21,9 @@ export const STALE_LABEL = 'stale';
 // top of this set.
 export const MANDATORY_HOLD_LABELS = Object.freeze([
   'human-review',
+  'admin-review',
   'needs-human',
+  'needs-admin',
   'human-gated',
   'needs-casey',
   'hold',

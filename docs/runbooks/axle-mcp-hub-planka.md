@@ -199,7 +199,8 @@ Tiers match `services/mcp/planka/tools.yaml`, except `planka_archive_board`, whi
 | `planka_board_summary` | read | when enabled; parses `card-state.v1` | yes |
 | `planka_search_cards` | read | when enabled; allowlisted board or project | yes |
 | `planka_list_mentions` | read | when enabled; mentions outside the allowlist are dropped. `forMe: true` reads the calling hub admin's own notifications with their per-person key (bound, `HUB_PLANKA_HUMAN_WRITES` loaded). `unanswered: true` needs `forMe` and drops a mention that person commented on the card after; `answered` is null when the binding has no `plankaUserId` | yes |
-| `planka_list_human_review` | read, edge only | when enabled; reads `planka_board_summary` per allowlisted, unarchived board with the hub tenant key and returns the cards on Human Review, oldest change first, with short STATE fields. A failing board is listed in `errors`. mcp-planka has no tool by this name | no |
+| `planka_list_admin_review` | read, edge only | when enabled; reads `planka_board_summary` per allowlisted, unarchived board with the hub tenant key and returns the cards on Admin Review or legacy Human Review, oldest change first, with short STATE fields. Cards match by list id first, then by either name, and are de-duplicated by card id. A failing board is listed in `errors`. mcp-planka has no tool by this name | no |
+| `planka_list_human_review` | read, edge only | legacy alias for `planka_list_admin_review`; identical results | no |
 | `planka_list_board_members` | read | when enabled; allowlisted board only | yes |
 | `planka_create_card` | write | when enabled and allowWrites | yes, if `MCP_PLANKA_ALLOW_WRITES=true` |
 | `planka_update_card` | write | when enabled and allowWrites | yes, same kill switch |
@@ -231,6 +232,8 @@ Tiers match `services/mcp/planka/tools.yaml`, except `planka_archive_board`, whi
 | `planka_delete_label` | destructive | withheld | approval required |
 | `planka_delete_board` | destructive | withheld | approval required |
 | `planka_delete_project` | destructive | withheld | approval required; refuses while boards remain, no cascade |
+
+Upgrade order: deploy the dual-name runtime first, then dry-run `tools/migrate/migrate-planka-admin-review.mjs`, apply it, and confirm a second run writes nothing. Keep the manifest for `--rollback`.
 
 `operator_capabilities` always reports this matrix in `planka`, including tools that are not advertised. Withheld rows also appear in `withheld`.
 

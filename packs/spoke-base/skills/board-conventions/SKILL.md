@@ -51,7 +51,7 @@ Hub projects (the hub boards):
 | `Hub operations` | Standing workflow boards: releases, housekeeping |
 
 There is **no dedicated human decisions queue board**: a human decision stays on the card of the
-work item (`Human Review` list, by mention, `human-gate`).
+work item (`Admin Review` list, by mention, `human-gate`).
 
 Placement rules:
 
@@ -89,10 +89,10 @@ block mirrors it (section 3) so a machine reader can check the two agree.
 |---|---|---|
 | Created | Per project at intake, from the template (`planka_create_board_from_template`, kind `project`), in the owning department's Planka project (section 0) | Once per recurring stream (content calendar, website changes, collateral) from the template, kind `workflow`, in the department lead's Planka project (section 0) |
 | Owner | The persona driving the project (its own Planka user) | The department lead persona |
-| Lists, in order | `Backlog` · `In Progress` · `QA` · `Question` · `Blockers` · `Human Review` · `Done` | `Backlog` · `This Week` · `In Progress` · `Review` · `Published` |
+| Lists, in order | `Backlog` · `In Progress` · `QA` · `Question` · `Blockers` · `Admin Review` · `Done` | `Backlog` · `This Week` · `In Progress` · `Review` · `Published` |
 | Control record | The **EPIC** card: first card in `Backlog`, label `epic` | The pinned **Cadence** card: owner, weekly capacity, publish rules, due-date rule |
 | Lifecycle | Intake, planning cards P1 to P4, work cards, closeout, then the board is archived | Never closes; cards are the lifecycle |
-| Human gate | `Human Review` list, by mention | `Review` list; publishing or sending is customer-facing and needs the human |
+| Human gate | `Admin Review` list, by mention | `Review` list; publishing or sending is customer-facing and needs the human |
 | Done | Per-card acceptance criteria from the plan, ticked by the reviewer | `Published` with the live URL or the send record on the card |
 
 Meaning of each project-board list for a card:
@@ -104,7 +104,7 @@ Meaning of each project-board list for a card:
 | `QA` | Finished by the implementer, awaiting review | Implementer | Reviewer: `Done` on `## REVIEW approve`, back to `In Progress` on `## REVIEW changes` |
 | `Question` | Needs a specific answer from the owner or a peer | Implementer, mentioning the owner | Owner, back to `In Progress` after answering on the card |
 | `Blockers` | Cannot proceed for a named cause | Implementer, naming the cause | Owner once cleared; `human-gate` if only a human can clear it |
-| `Human Review` | Waiting on a named human decision | Owner (`human-gate`) or the sweep (`stalled`) | Owner after the human answers on the card |
+| `Admin Review` | Waiting on a named decision. `Human Review` is the legacy alias; moves by either name resolve to the board's single review list | Owner (`human-gate`) or the sweep (`stalled`) | Owner after the decision is answered on the card |
 | `Done` | Acceptance criteria verified by someone other than the implementer | Reviewer or owner, never the implementer | Nobody; `Done` is terminal |
 
 Workflow-board lists: `Backlog` holds ideas and requests; the Monday planning turn pulls into
@@ -135,9 +135,9 @@ Created by the template with identical colours everywhere. The set is closed:
 | `tier:budget` · `tier:premium` | Model tier the card is worked on (recorded for the rework audit) |
 | `artifact:doc` · `artifact:deck` · `artifact:page` · `artifact:dashboard` · `artifact:dataset` · `artifact:code` | What the card produces |
 | `risk:R0` · `risk:R1` · `risk:R2` | Risk class: routine and reversible; user-visible or irreversible apply; destructive, high spend or security-sensitive |
-| `needs-human` | A human decision is pending (set with the move to `Human Review`) |
+| `needs-human` | A human decision is pending (set with the move to `Admin Review`) |
 | `over-estimate` | Sweep warning: window spend passed `estimate_usd` (or `cap_usd`); work continues |
-| `stalled` | Sweep: third finding on the same card, moved to `Human Review` |
+| `stalled` | Sweep: third finding on the same card, moved to `Admin Review` |
 | `residual` | Follow-up card filed at closeout |
 | `retro` | The retro card of a project |
 
@@ -173,7 +173,7 @@ already carries; never put message content, hostnames or credentials in it.
 | `phase`, `hours`, `depends_on` | work card | `cards-from-plan` | Plan phase, estimated hours, cards that must be `Done` first |
 | `owner_type`, `tier` | work card | `cards-from-plan` | `coder`, `persona` or `human`; `budget` or `premium` |
 | `parent` | work card | `cards-from-plan` | `EPIC` for work cards; the parent card number for forked cards |
-| `fix_cycle` | work card | the reviewer | Count of `## REVIEW changes` so far; the third moves the card to `Human Review` |
+| `fix_cycle` | work card | the reviewer | Count of `## REVIEW changes` so far; the third moves the card to `Admin Review` |
 | `fork_reason` | forked card | the forker | `fix`, `kickback` or `residual` (L4) |
 
 Rules the schema enforces: an EPIC has no `parent`, `fix_cycle` or `owner_type`; a work card has
@@ -307,18 +307,18 @@ and ticks the checklist itself.
 ## REVIEW <approve | changes | escalate> [reason tag]
 criteria: one line per acceptance criterion, pass | fail, what was opened
 reasons: evidence, file and line or link
-next: Done | back to In Progress (fix_cycle N of max) | Human Review
+next: Done | back to In Progress (fix_cycle N of max) | Admin Review
 ```
 
 Reason tags for `changes`: `verify-fail`, `missing-evidence`, `constraint-breach`, `unsafe`,
 `scope-creep`. `changes` loops at most `max_fix_cycles` (default 2) times; `escalate` or the
-third `changes` moves the card to `Human Review`. Approve moves to `Done` and, for an EPIC,
+third `changes` moves the card to `Admin Review`. Approve moves to `Done` and, for an EPIC,
 sets `status: done`.
 
 **`## DISPATCH`** by the owner when a card leaves `Backlog`: implementer, runner id for coder
 cards, branch, due date, budget copied from `budget_usd` under `## BUDGET`.
 
-**`## DECISION NEEDED`** by the owner with the move to `Human Review` (`human-gate`): question,
+**`## DECISION NEEDED`** by the owner with the move to `Admin Review` (`human-gate`): question,
 options, recommendation, blast radius, spend so far, and an `@` mention of the `human` named on
 the EPIC. The mention e-mails the human; the human answers on the card.
 
@@ -342,9 +342,9 @@ what.
 | Progress on long cards | Implementer | `## REPORT progress` | No |
 | Exit | Implementer | Card to `QA`, `Question` or `Blockers` with `## REPORT` | `Question` and `Blockers` mention the owner; a human only if human-only |
 | Review | Owner or reviewer | `## REVIEW`; move to `Done` or back to `In Progress` | No |
-| Human gate | Owner | Card to `Human Review`; `## DECISION NEEDED` with the mention; label `needs-human` | Yes, mention e-mail |
+| Human gate | Owner | Card to `Admin Review`; `## DECISION NEEDED` with the mention; label `needs-human` | Yes, mention e-mail |
 | Stall recovered | Bounded turn | `## SWEEP <rule>` with the action | No |
-| Stall not recoverable | Sweep | Label `stalled`; card to `Human Review` with the mention | Yes |
+| Stall not recoverable | Sweep | Label `stalled`; card to `Admin Review` with the mention | Yes |
 | Spend over estimate or cap | Sweep | Label `over-estimate` and a `## SWEEP` warning; nothing moves, work continues | No |
 | Complete | Owner | Closeout `Done`; EPIC `status: done`; board archived | Yes, requester mentioned with links |
 

@@ -33,7 +33,7 @@ name: spoke-base
 # 0.4.11: mattermost-comms 1.4.0 and msteams-comms 1.1.0 document same-channel
 # newRoot=true. The receipt must show an empty root_id. Omitting reply fields
 # does not start a root from a thread-bound session.
-# 0.4.10: coder-dispatch and card-execute require a Human Review card (human_review_card,
+# 0.4.10: coder-dispatch and card-execute require a Admin Review card (human_review_card,
 # directive quoted and linked) before a brief grants fleet-topology paths.
 # 0.4.9: office_document_revise writes a clean Word draft as the next version of an
 # existing item. office_document_redline save_as=version writes tracked changes on that
@@ -610,7 +610,7 @@ skills:
     origin: "new (spoke project workflow PRD v0.2 6.1, plan C03); replaces acp-router"
   - name: human-gate
     owner: axle-platform
-    description: Move to Human Review or Blockers, write `## DECISION NEEDED` with an @-mention of the named human, wait on the card with a reminder cadence, record the decision on the EPIC and resume; steer chat feedback to the card.
+    description: Move to Admin Review or Blockers, write `## DECISION NEEDED` with an @-mention of the named human, wait on the card with a reminder cadence, record the decision on the EPIC and resume; steer chat feedback to the card.
     verification: fixtures/human-gate.eval.yaml
     origin: "new (spoke project workflow PRD v0.2 5.2 phase 7, D2, D13, plan C03)"
   - name: project-close

@@ -25,7 +25,7 @@ need() {
 need 'planka_move_card'
 need 'planka_create_comment'
 need 'Ready'
-need 'Human Review'
+need 'Admin Review'
 need 'In Progress'
 need 'Done'
 need 'owner: engineering'

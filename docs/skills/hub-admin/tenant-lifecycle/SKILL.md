@@ -40,7 +40,7 @@ Result in the report: one line per slug, `member` | `not a member (retired: <sta
 When a tenant leaves this hub, or a check above finds a slug that left without a record:
 
 1. **Card.** One card on the hub boards, linked from the move's own card (for example the cutover card), titled
-   `Retire <slug> on <hub>`. A roster or decommission change is a Human Review card first (fleet topology rule).
+   `Retire <slug> on <hub>`. A roster or decommission change is an Admin Review card first (fleet topology rule).
 2. **Fleet PR 1, stop targeting** (class b). Remove the slug from `hub/values.yaml` `controlApi.tenants`. The
    Control API marks the row `decommissioned` and history stays. Set its Planka sweep entry to `enabled: false`. Add the
    `retired` entry in `roster.yaml`. Add a row to `docs/migration/README.md` "Tenants that left this hub". Use the

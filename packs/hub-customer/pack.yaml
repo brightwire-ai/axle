@@ -103,7 +103,7 @@ skills:
     origin: hub hub-delegation-router 1.1.0; REWRITE for three role seats
   - name: hub-escalation
     owner: hub-admin
-    description: "Stuck hub work (a card in Blockers or Human Review, a pull request that needs a merge or review this team may not do, red checks or a conflict, a failed runner) escalates directly to the human hub admin: move the card to Blockers, assign the human hub admin, write ## ESCALATION on the card, and post @<hub admin> Escalation: in the thread. Never mention the hub admin assistant. One escalation per item per state, the loop guard, and the card leaves Blockers when it clears."
+    description: "Stuck hub work (a card in Blockers or Admin Review, a pull request that needs a merge or review this team may not do, red checks or a conflict, a failed runner) escalates directly to the human hub admin: move the card to Blockers, assign the human hub admin, write ## ESCALATION on the card, and post @<hub admin> Escalation: in the thread. Never mention the hub admin assistant. One escalation per item per state, the loop guard, and the card leaves Blockers when it clears."
     verification: fixtures/hub-escalation.eval.yaml
     origin: "Hub Admin Assistant kit AP1 (PRD 6.1, A16): direct human @<hub admin> escalation"
   - name: platform-issue

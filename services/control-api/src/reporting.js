@@ -133,9 +133,16 @@ const NEXT = {
 
 // Lists a succeeded PR may leave. Human Review is included: a card parked there for a person is
 // not a policy hold once the run opened a PR (plan risk table). Blockers and Done stay put.
-const QA_FROM = new Set(['backlog', 'ready', 'in progress', 'human review']);
+const QA_FROM = new Set(['backlog', 'ready', 'in progress', 'human review', 'admin review']);
 // A non-recoverable failure may leave these. Done and QA are not pulled backwards.
-const BLOCK_FROM = new Set(['backlog', 'ready', 'in progress', 'human review', 'question']);
+const BLOCK_FROM = new Set([
+  'backlog',
+  'ready',
+  'in progress',
+  'human review',
+  'admin review',
+  'question',
+]);
 const TERMINAL = new Set(['succeeded', 'failed', 'timed-out', 'cancelled']);
 
 /**

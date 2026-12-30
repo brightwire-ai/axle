@@ -12,7 +12,7 @@ roster=$(mktemp); out=$(mktemp); trap 'rm -f "$roster" "$out"; kill $(jobs -p) 2
 cat > "$roster" <<'JSON'
 {"personas": ["default", "coding-agent"], "emailDomain": "boards.alpha.spokes.example.com", "seedTemplates": true,
  "templates": {"projectName": "Axle templates",
-   "boards": [{"name": "Template: project board", "lists": ["Backlog", "In Progress", "QA", "Question", "Blockers", "Human Review", "Done"]},
+   "boards": [{"name": "Template: project board", "lists": ["Backlog", "In Progress", "QA", "Question", "Blockers", "Admin Review", "Done"]},
               {"name": "Template: workflow board", "lists": ["Backlog", "This Week", "In Progress", "Review", "Published"]}],
    "labels": [{"name": "epic", "color": "berry-red"}, {"name": "planning", "color": "lagoon-blue"}, {"name": "lane:persona", "color": "lilac-eyes"},
               {"name": "lane:coder", "color": "navy-blue"}, {"name": "tier:budget", "color": "light-concrete"}, {"name": "tier:premium", "color": "egg-yellow"},
@@ -56,7 +56,7 @@ pr = s["projects"][0]; assert pr["type"] == "private" and pr["isHidden"] is True
 boards = {b["name"]: b for b in s["boards"]}
 assert set(boards) == {"Template: project board", "Template: workflow board"}
 def lists(b): return [l["name"] for l in sorted((l for l in s["lists"] if l["boardId"] == boards[b]["id"] and l["type"] == "active"), key=lambda l: l["position"])]
-assert lists("Template: project board") == ["Backlog", "In Progress", "QA", "Question", "Blockers", "Human Review", "Done"], lists("Template: project board")
+assert lists("Template: project board") == ["Backlog", "In Progress", "QA", "Question", "Blockers", "Admin Review", "Done"], lists("Template: project board")
 assert lists("Template: workflow board") == ["Backlog", "This Week", "In Progress", "Review", "Published"]
 labels = {(l["boardId"], l["name"]): l["color"] for l in s["labels"]}
 assert labels[(boards["Template: project board"]["id"], "epic")] == "berry-red" and labels[(boards["Template: workflow board"]["id"], "risk:R2")] == "apricot-red"
@@ -188,6 +188,35 @@ import json, sys
 s = json.loads(sys.argv[1])
 names = [l["name"] for l in sorted((l for l in s["lists"] if l["type"] == "active"), key=lambda l: l["position"])]
 assert names == ["Open", "Human Review", "Approved", "Applied", "Closed", "Rejected", "Cancelled"], names
+PY
+stop_fake
+
+# H. Existing project board with legacy Human Review reuses that list when the template seeds Admin Review.
+legacy_project_roster=$(mktemp)
+admin_project_roster=$(mktemp)
+trap 'rm -f "$roster" "$out" "$tickets_roster" "$legacy_roster" "$human_review_roster" "$legacy_project_roster" "$admin_project_roster"; kill $(jobs -p) 2>/dev/null || true' EXIT
+cat > "$legacy_project_roster" <<'JSON'
+{"personas": ["default", "coding-agent"], "emailDomain": "boards.alpha.spokes.example.com", "seedTemplates": true,
+ "templates": {"projectName": "Axle templates",
+   "boards": [{"name": "Template: project board", "lists": ["Backlog", "In Progress", "QA", "Question", "Blockers", "Human Review", "Done"]}],
+   "labels": [{"name": "needs-human", "color": "pumpkin-orange"}]}}
+JSON
+cat > "$admin_project_roster" <<'JSON'
+{"personas": ["default", "coding-agent"], "emailDomain": "boards.alpha.spokes.example.com", "seedTemplates": true,
+ "templates": {"projectName": "Axle templates",
+   "boards": [{"name": "Template: project board", "lists": ["Backlog", "In Progress", "QA", "Question", "Blockers", "Admin Review", "Done"]}],
+   "labels": [{"name": "needs-human", "color": "pumpkin-orange"}]}}
+JSON
+start_fake FAKE_SECRETS="$SECRETS"
+run_hook "$P" ROSTER_FILE="$legacy_project_roster" || { cat "$out"; fail "legacy project template seed failed"; }
+assert_eq "$(counter "$P" lists.create)" 7 "legacy project board seeded with 7 lists"
+run_hook "$P" ROSTER_FILE="$admin_project_roster" || { cat "$out"; fail "Admin Review seed on Human Review board failed"; }
+assert_eq "$(counter "$P" lists.create)" 7 "legacy Human Review list reused without creating a second Admin Review list"
+python3 - "$(curl -fsS "http://127.0.0.1:$P/__state")" <<'PY' || fail "legacy project review list state"
+import json, sys
+s = json.loads(sys.argv[1])
+names = [l["name"] for l in sorted((l for l in s["lists"] if l["type"] == "active"), key=lambda l: l["position"])]
+assert names == ["Backlog", "In Progress", "QA", "Question", "Blockers", "Human Review", "Done"], names
 PY
 stop_fake
 pass
