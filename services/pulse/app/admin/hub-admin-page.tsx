@@ -6,9 +6,8 @@ import { IntegrationsPanel } from '@/components/integrations-panel';
 import { auth } from '@/lib/auth';
 import { isAdmin, type PulseUser } from '@/lib/auth-types';
 import { getConfig } from '@/lib/config';
-import { hubSlug, loadHubAdmin, parseAuditFilters } from '@/lib/hub/admin';
+import { loadHubAdmin, parseAuditFilters } from '@/lib/hub/admin';
 import { hubCaller, hubIdentityAdminAccess } from '@/lib/hub/human-token';
-import { buildHubTeamsTargets, HUB_TEAMS_PACKAGE_URL } from '@/lib/integrations/teams-targets';
 import { getServiceUrls } from '@/lib/modules';
 
 const SUBTITLE =
@@ -52,10 +51,6 @@ export async function HubAdminPage({
     })),
     filterErrors: errors,
   };
-  const teamsTargets = buildHubTeamsTargets(
-    model.hubSlug ?? hubSlug(),
-    model.tenants.ok ? model.tenants.data : [],
-  );
   return (
     <div className="space-y-8 py-6">
       <HubHeader title="Admin" subtitle={SUBTITLE}>
@@ -68,6 +63,9 @@ export async function HubAdminPage({
           </a>
           <a href="/assistant" className="font-semibold text-brand-purple underline">
             Assistant status &amp; turns
+          </a>
+          <a href="/admin/channels" className="font-semibold text-brand-purple underline">
+            Channels
           </a>
           <a href="/admin/releases" className="font-semibold text-brand-purple underline">
             Releases &amp; GitHub
@@ -91,11 +89,9 @@ export async function HubAdminPage({
           <IntegrationsPanel
             isAdmin
             controlApiConfigured={cfg.controlApi.tokenPresent}
-            packageUrl={HUB_TEAMS_PACKAGE_URL}
             permissionsUrl="/api/hub/integrations/microsoft-permissions"
             haaAccessUrl="/api/hub/integrations/haa-access"
-            teamsTargets={teamsTargets}
-            rosterError={model.tenants.ok ? null : model.tenants.notice}
+            showTeams={false}
           />
           <ObserverTokensTile mcpUrl={mcpUrl} />
         </div>
