@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GitHubClient } from '../src/github.js';
+import {
+  CLASSIC_BRANCH_PROTECTION_FORBIDDEN_CODE,
+  ClassicBranchProtectionPermissionError,
+  GitHubClient,
+} from '../src/github.js';
 
-function jsonResponse(body, status = 200) {
+function jsonResponse(body, status = 200, headers = {}) {
   const text = JSON.stringify(body);
-  return { ok: status >= 200 && status < 300, status, text: async () => text };
+  return { ok: status >= 200 && status < 300, status, headers, text: async () => text };
 }
 
-function clientFor(fetchImpl) {
+function clientFor(fetchImpl, { permissions } = {}) {
   const now = 1_700_000_000_000;
   const client = new GitHubClient({
     appId: '1',
@@ -16,7 +20,11 @@ function clientFor(fetchImpl) {
     now: () => now,
     fetchImpl,
   });
-  client.installation = { token: 'ghs_cached', exp: now + 120_000 };
+  client.installation = {
+    token: 'ghs_cached',
+    exp: now + 120_000,
+    ...(permissions ? { permissions } : {}),
+  };
   return client;
 }
 
@@ -224,6 +232,93 @@ test('malformed 200 responses from branch protection or rulesets throw instead o
     await assert.rejects(
       () => client.requiredStatusContexts('example-org/axle', 'main'),
       /unexpected branch protection response/,
+    );
+  }
+});
+
+test('classic protection 403 throws typed ClassicBranchProtectionPermissionError only when rulesets read 200 with no required checks and error is not rate-limited or admin-permitted', async () => {
+  // 1. Classic 403 + readable empty rulesets (or rulesets with no required_status_checks) -> typed error.
+  for (const rulesBody of [[], [{ type: 'pull_request', parameters: {} }]]) {
+    const client = clientFor(
+      async (url) => {
+        if (String(url).includes('/rules/branches/')) return jsonResponse(rulesBody);
+        return jsonResponse({ message: 'Resource not accessible by integration' }, 403, {
+          'x-ratelimit-remaining': '4999',
+        });
+      },
+      { permissions: { contents: 'write', pull_requests: 'write' } },
+    );
+    await assert.rejects(
+      () => client.requiredStatusContexts('example-org/fleet', 'main'),
+      (err) =>
+        err instanceof ClassicBranchProtectionPermissionError &&
+        err.status === 403 &&
+        err.code === CLASSIC_BRANCH_PROTECTION_FORBIDDEN_CODE &&
+        err.rulesetRead === true &&
+        Array.isArray(err.rulesetContexts) &&
+        err.rulesetContexts.length === 0,
+    );
+  }
+
+  // 2. Classic 403 + rulesets 404 or 403 -> plain 403 error, NOT ClassicBranchProtectionPermissionError.
+  for (const rulesReply of [
+    jsonResponse({ message: 'Not Found' }, 404),
+    jsonResponse({ message: 'Forbidden' }, 403),
+  ]) {
+    const client = clientFor(async (url) => {
+      if (String(url).includes('/rules/branches/')) return rulesReply;
+      return jsonResponse({ message: 'Resource not accessible by integration' }, 403);
+    });
+    await assert.rejects(
+      () => client.requiredStatusContexts('example-org/fleet', 'main'),
+      (err) => err.status === 403 && !(err instanceof ClassicBranchProtectionPermissionError),
+    );
+  }
+
+  // 3. Rate-limit 403 (headers or message) on classic protection -> plain rateLimited 403, NOT typed fallback.
+  for (const [label, classicReply] of [
+    [
+      'x-ratelimit-remaining: 0',
+      jsonResponse({ message: 'Forbidden' }, 403, { 'x-ratelimit-remaining': '0' }),
+    ],
+    ['retry-after header', jsonResponse({ message: 'Forbidden' }, 403, { 'retry-after': '60' })],
+    ['primary rate limit body', jsonResponse({ message: 'API rate limit exceeded' }, 403)],
+    [
+      'secondary rate limit body',
+      jsonResponse({ message: 'You have exceeded a secondary rate limit' }, 403),
+    ],
+  ]) {
+    let rulesCalled = false;
+    const client = clientFor(async (url) => {
+      if (String(url).includes('/rules/branches/')) {
+        rulesCalled = true;
+        return jsonResponse([]);
+      }
+      return classicReply;
+    });
+    await assert.rejects(
+      () => client.requiredStatusContexts('example-org/fleet', 'main'),
+      (err) =>
+        err.status === 403 &&
+        err.rateLimited === true &&
+        !(err instanceof ClassicBranchProtectionPermissionError),
+      `${label}: must throw plain rateLimited 403`,
+    );
+    assert.equal(rulesCalled, false, `${label}: rate-limited classic call must fail immediately`);
+  }
+
+  // 4. 403 on classic protection when token explicitly grants administration permission -> NOT fallback.
+  for (const adminPerm of ['read', 'write']) {
+    const client = clientFor(
+      async (url) => {
+        if (String(url).includes('/rules/branches/')) return jsonResponse([]);
+        return jsonResponse({ message: 'Forbidden' }, 403);
+      },
+      { permissions: { administration: adminPerm, contents: 'write' } },
+    );
+    await assert.rejects(
+      () => client.requiredStatusContexts('example-org/fleet', 'main'),
+      (err) => err.status === 403 && !(err instanceof ClassicBranchProtectionPermissionError),
     );
   }
 });

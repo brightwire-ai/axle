@@ -51,6 +51,7 @@ import {
   SAVE_RESPONSE_BUDGET_MS,
 } from './default-model-save-response.js';
 import { setPathScalar } from './fleet.js';
+import { ClassicBranchProtectionPermissionError } from './github.js';
 import { HttpError } from './http.js';
 import { INDEPENDENT_REVIEW_CONTEXT } from './independent-review.js';
 import { log as defaultLog } from './log.js';
@@ -1886,12 +1887,31 @@ const RECOVERABLE_PENDING_SAVE_STATES = new Set([
 const TERMINAL_PENDING_SAVE_STATES = new Set(['not-merged', 'head-moved', 'expired', 'closed']);
 const TOLERATED_OPTIONAL_CHECK_STATES = new Set(['skipped', 'neutral']);
 
-function normalizeChecksForSaveDecision(checks, requiredContexts = []) {
+function normalizeChecksForSaveDecision(
+  checks,
+  requiredContexts = [],
+  { strictObservedFallback = false } = {},
+) {
   if (!checks || typeof checks !== 'object' || Array.isArray(checks)) return null;
   const required = Array.isArray(requiredContexts)
     ? requiredContexts.filter((name) => typeof name === 'string' && name)
     : [];
   if (Array.isArray(checks.outcomes)) {
+    if (strictObservedFallback) {
+      const strictSet = new Set(required);
+      for (const o of checks.outcomes) {
+        if (
+          o &&
+          typeof o === 'object' &&
+          !Array.isArray(o) &&
+          typeof o.name === 'string' &&
+          o.name
+        ) {
+          strictSet.add(o.name);
+        }
+      }
+      return { ...checks, required: [...strictSet] };
+    }
     if (!required.length) {
       const outcomes = checks.outcomes.map((o) => {
         if (
@@ -1910,6 +1930,16 @@ function normalizeChecksForSaveDecision(checks, requiredContexts = []) {
       return { ...checks, required: [], outcomes };
     }
     return { ...checks, required };
+  }
+  if (
+    strictObservedFallback &&
+    !checks.unavailable &&
+    !(checks.failed > 0) &&
+    !(checks.pending > 0) &&
+    checks.total > 0
+  ) {
+    // Strict fallback requires per-check outcomes so skipped, neutral, or unknown checks cannot slip through.
+    return null;
   }
   if (!required.length) {
     return { ...checks, required: [] };
@@ -1944,9 +1974,15 @@ function pendingReasonFor(decision, checks, requiredContexts = []) {
     return `waiting for checks to start on the head commit${names.length ? ` (${names.slice(0, 5).join(', ')})` : ''}`;
   }
   if (decision.state === 'checks-unavailable') {
-    return checks?.unavailable
-      ? `CI is unavailable (${checks.unavailable})`
-      : 'required checks could not be read on the head commit';
+    if (checks?.unavailable) {
+      return typeof checks.unavailable === 'string' && checks.unavailable.trim()
+        ? `CI is unavailable (${checks.unavailable})`
+        : 'commit checks are unavailable on the head commit';
+    }
+    if (decision.outstanding.length) {
+      return `required checks did not conclude success on the head commit (${decision.outstanding.slice(0, 5).join(', ')})`;
+    }
+    return 'required checks could not be read on the head commit';
   }
   return decision.reason || null;
 }
@@ -2678,11 +2714,16 @@ export class ModelAuthStatus {
   /**
    * Read required status context names for `baseRef`, failing closed if branch protection
    * or ruleset metadata cannot be read or returns malformed data. A successfully read empty
-   * list `[]` (an unprotected branch) returns `{ ok: true, contexts }` with
-   * `INDEPENDENT_REVIEW_CONTEXT` added when `expectIndependentReview` is enabled.
+   * list `[]` (an unprotected branch) returns `{ ok: true, contexts, strictObservedFallback: false }`
+   * with `INDEPENDENT_REVIEW_CONTEXT` added when `expectIndependentReview` is enabled.
+   * When classic branch protection returns 403 due to missing administration permission while
+   * rulesets were read successfully with no required checks (`ClassicBranchProtectionPermissionError`),
+   * returns `{ ok: true, contexts, strictObservedFallback: true }` so callers require every
+   * observed check run and commit status to succeed (and at least one check to exist).
    */
   async readRequiredStatusContexts(repo, baseRef) {
     const requiredSet = new Set();
+    let strictObservedFallback = false;
     if (typeof this.github?.requiredStatusContexts === 'function') {
       const branch = typeof baseRef === 'string' ? baseRef.trim() : '';
       if (!branch) {
@@ -2709,15 +2750,34 @@ export class ModelAuthStatus {
           requiredSet.add(name);
         }
       } catch (err) {
-        const detail = String(err?.message || err || 'unknown error').slice(0, 200);
-        return {
-          ok: false,
-          reason: `required status checks could not be read (${detail})`,
-        };
+        if (err instanceof ClassicBranchProtectionPermissionError && err.rulesetRead === true) {
+          if (!Array.isArray(err.rulesetContexts)) {
+            return {
+              ok: false,
+              reason: 'required status checks returned malformed data',
+            };
+          }
+          for (const name of err.rulesetContexts) {
+            if (typeof name !== 'string' || !name.trim()) {
+              return {
+                ok: false,
+                reason: 'required status checks returned malformed data',
+              };
+            }
+            requiredSet.add(name);
+          }
+          strictObservedFallback = true;
+        } else {
+          const detail = String(err?.message || err || 'unknown error').slice(0, 200);
+          return {
+            ok: false,
+            reason: `required status checks could not be read (${detail})`,
+          };
+        }
       }
     }
     if (this.expectIndependentReview) requiredSet.add(INDEPENDENT_REVIEW_CONTEXT);
-    return { ok: true, contexts: [...requiredSet] };
+    return { ok: true, contexts: [...requiredSet], strictObservedFallback };
   }
 
   /**
@@ -2755,11 +2815,13 @@ export class ModelAuthStatus {
           reason: requiredRead.reason,
           _checks: null,
           _requiredContexts: [],
+          _strictObservedFallback: false,
         };
       }
       throw new HttpError(502, `merge refused: ${requiredRead.reason}`);
     }
     const requiredContexts = requiredRead.contexts;
+    const strictObservedFallback = requiredRead.strictObservedFallback === true;
 
     const waitStart = opts?.startedAt ?? this.now();
     const deadline = bounded
@@ -2770,7 +2832,9 @@ export class ModelAuthStatus {
     const evaluate = (c) =>
       decideDefaultModelSaveResponse({
         landed: null,
-        checks: normalizeChecksForSaveDecision(c, requiredContexts),
+        checks: normalizeChecksForSaveDecision(c, requiredContexts, {
+          strictObservedFallback,
+        }),
         pr: {
           number: pr.number,
           url: pr.url,
@@ -2800,17 +2864,29 @@ export class ModelAuthStatus {
               outcomes.some((o) => o.name === ctx && o.state === 'pending'),
             )
           : [];
-      if (c.pending > 0 || pendingRequired.length > 0)
+      const pendingAny = outcomes ? outcomes.some((o) => o?.state === 'pending') : false;
+      if (c.pending > 0 || pendingRequired.length > 0 || pendingAny)
         return { waiting: true, kind: 'pending', missing: [] };
       if (!c.total) return { waiting: true, kind: 'none', missing: requiredContexts };
       if (missing.length > 0) return { waiting: true, kind: 'missing-required', missing };
       return { waiting: false, kind: 'done', missing: [] };
     };
 
-    let checks = await this.github.commitChecks(repo, fresh.headSha);
+    const readChecksBounded = async () => {
+      try {
+        return { checks: await this.github.commitChecks(repo, fresh.headSha), error: null };
+      } catch (err) {
+        return { checks: null, error: err };
+      }
+    };
+
+    let checks;
     if (bounded) {
-      let decision = evaluate(checks);
+      let read = await readChecksBounded();
+      checks = read.checks;
+      let decision = read.error ? null : evaluate(checks);
       while (
+        !read.error &&
         WAITING_SAVE_STATES.has(decision.state) &&
         !(promptReturnOnPendingReview && decision.state === 'pending-review') &&
         this.now() < deadline
@@ -2819,8 +2895,26 @@ export class ModelAuthStatus {
         const sleepMs = Math.min(this.mergePollSeconds * 1000, remaining);
         if (sleepMs <= 0) break;
         await this.sleep(sleepMs);
-        checks = await this.github.commitChecks(repo, fresh.headSha);
-        decision = evaluate(checks);
+        read = await readChecksBounded();
+        checks = read.checks;
+        decision = read.error ? null : evaluate(checks);
+      }
+      if (read.error) {
+        const detail = String(read.error?.message || read.error || 'unknown error').slice(0, 200);
+        this.log.warn('model-auth commit checks unreadable during Save', {
+          repo,
+          prNumber: pr.number,
+          headSha: fresh.headSha,
+          error: detail,
+        });
+        return {
+          merged: false,
+          mergeSha: null,
+          reason: `commit checks could not be read (${detail})`,
+          _checks: null,
+          _requiredContexts: requiredContexts,
+          _strictObservedFallback: strictObservedFallback,
+        };
       }
       if (WAITING_SAVE_STATES.has(decision.state)) {
         return {
@@ -2829,18 +2923,30 @@ export class ModelAuthStatus {
           reason: pendingReasonFor(decision, checks, requiredContexts),
           _checks: checks,
           _requiredContexts: requiredContexts,
+          _strictObservedFallback: strictObservedFallback,
         };
       }
       if (decision.state === 'failed-checks') {
         throw new HttpError(409, 'merge refused: checks failed on the head commit');
       }
-      if (decision.state === 'checks-unavailable' && checks && !checks.unavailable) {
-        throw new HttpError(
-          409,
-          'merge refused: required checks did not conclude success on the head commit',
-        );
+      if (decision.state === 'checks-unavailable') {
+        if (checks && !checks.unavailable && decision.outstanding.length > 0) {
+          throw new HttpError(
+            409,
+            'merge refused: required checks did not conclude success on the head commit',
+          );
+        }
+        return {
+          merged: false,
+          mergeSha: null,
+          reason: pendingReasonFor(decision, checks, requiredContexts),
+          _checks: checks,
+          _requiredContexts: requiredContexts,
+          _strictObservedFallback: strictObservedFallback,
+        };
       }
     } else {
+      checks = await this.github.commitChecks(repo, fresh.headSha);
       let wait = waitState(checks);
       while (wait.waiting && this.now() < deadline) {
         await this.sleep(this.mergePollSeconds * 1000);
@@ -2867,6 +2973,13 @@ export class ModelAuthStatus {
           mergeSha: null,
           reason: `waiting for checks to start on the head commit${requiredContexts.length ? ` (${requiredContexts.slice(0, 5).join(', ')})` : ''}`,
         };
+      }
+      const finalDecision = evaluate(checks);
+      if (finalDecision.state === 'checks-unavailable' && checks && !checks.unavailable) {
+        throw new HttpError(
+          409,
+          'merge refused: required checks did not conclude success on the head commit',
+        );
       }
     }
     const hubAgentMergeClasses = policy.hubAgent?.mergeWhenGreen || [];
@@ -2903,6 +3016,7 @@ export class ModelAuthStatus {
           reason: err.message,
           _checks: checks,
           _requiredContexts: requiredContexts,
+          _strictObservedFallback: strictObservedFallback,
           _awaitingApproval: true,
         };
       }
@@ -2939,7 +3053,13 @@ export class ModelAuthStatus {
         reason: result.message || 'enqueued in the merge queue',
         mergeClass: decision.mergeClass,
         approval: decision.approval,
-        ...(bounded ? { _checks: checks, _requiredContexts: requiredContexts } : {}),
+        ...(bounded
+          ? {
+              _checks: checks,
+              _requiredContexts: requiredContexts,
+              _strictObservedFallback: strictObservedFallback,
+            }
+          : {}),
       };
     }
     if (!result.merged)
@@ -2949,7 +3069,13 @@ export class ModelAuthStatus {
       mergeSha: result.sha || fresh.headSha,
       mergeClass: decision.mergeClass,
       approval: decision.approval,
-      ...(bounded ? { _checks: checks, _requiredContexts: requiredContexts } : {}),
+      ...(bounded
+        ? {
+            _checks: checks,
+            _requiredContexts: requiredContexts,
+            _strictObservedFallback: strictObservedFallback,
+          }
+        : {}),
     };
   }
 
@@ -3398,7 +3524,13 @@ export class ModelAuthStatus {
       currentModel: picker.current,
       requestedModel: model,
     });
-    const { _checks, _requiredContexts, _awaitingApproval, ...cleanLanded } = landedRaw;
+    const {
+      _checks,
+      _requiredContexts,
+      _strictObservedFallback,
+      _awaitingApproval,
+      ...cleanLanded
+    } = landedRaw;
     const prView = {
       number: pr.number,
       url: pr.url,
@@ -3409,7 +3541,9 @@ export class ModelAuthStatus {
     };
     const decision = decideDefaultModelSaveResponse({
       landed: cleanLanded,
-      checks: normalizeChecksForSaveDecision(_checks, _requiredContexts),
+      checks: normalizeChecksForSaveDecision(_checks, _requiredContexts, {
+        strictObservedFallback: _strictObservedFallback === true,
+      }),
       pr: prView,
       currentModel: picker.current,
       requestedModel: model,
@@ -3946,11 +4080,14 @@ export class ModelAuthStatus {
       return { action: updated ? 'pending' : 'stale' };
     }
     const requiredContexts = requiredRead.contexts;
+    const strictObservedFallback = requiredRead.strictObservedFallback === true;
 
     const checks = await this.github.commitChecks(repo, fresh.headSha);
     const decision = decideDefaultModelSaveResponse({
       landed: null,
-      checks: normalizeChecksForSaveDecision(checks, requiredContexts),
+      checks: normalizeChecksForSaveDecision(checks, requiredContexts, {
+        strictObservedFallback,
+      }),
       pr: {
         number: current.prNumber,
         url: current.prUrl,

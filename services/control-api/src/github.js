@@ -15,6 +15,31 @@ const QUEUE_PREFIX = 'gh-readonly-queue/';
 const QUEUE_SPEC_RE = /^(?:pr-[1-9][0-9]*-[0-9a-fA-F]+)(?:-pr-[1-9][0-9]*-[0-9a-fA-F]+)*$/;
 const QUEUE_PR_RE = /pr-([1-9][0-9]*)-([0-9a-fA-F]+)/g;
 
+export const CLASSIC_BRANCH_PROTECTION_FORBIDDEN_CODE = 'CLASSIC_BRANCH_PROTECTION_FORBIDDEN';
+
+/**
+ * Thrown by `GitHubClient.requiredStatusContexts` when classic branch protection
+ * (`GET /branches/:branch/protection`) returns a non-rate-limit 403 while the App
+ * lacks `administration` permission and branch rulesets (`GET /rules/branches/:branch`)
+ * were read successfully (200) with no required status checks. Keeps `status = 403`
+ * for callers that treat any throw as an error, while letting callers that support a
+ * strict all-checks-green fallback distinguish this exact condition without matching
+ * error message text.
+ */
+export class ClassicBranchProtectionPermissionError extends Error {
+  constructor(cause, { repo = null, branch = null, rulesetContexts = [] } = {}) {
+    super(cause?.message || 'github classic branch protection forbidden (403)', { cause });
+    this.name = 'ClassicBranchProtectionPermissionError';
+    this.code = CLASSIC_BRANCH_PROTECTION_FORBIDDEN_CODE;
+    this.status = 403;
+    if (cause?.body !== undefined) this.body = cause.body;
+    this.repo = repo;
+    this.branch = branch;
+    this.rulesetRead = true;
+    this.rulesetContexts = Array.isArray(rulesetContexts) ? [...rulesetContexts] : [];
+  }
+}
+
 /**
  * Parse PR numbers from a GitHub merge-queue ref
  * (`gh-readonly-queue/<base>/pr-<n>-<sha>`, optionally with `-pr-<n>-<sha>` repeats,
@@ -76,6 +101,18 @@ function headerGet(headers, name) {
     if (String(k).toLowerCase() === lower) return v == null ? null : String(v);
   }
   return null;
+}
+
+function isGitHubRateLimitResponse(status, headers, json) {
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  const remaining = headerGet(headers, 'x-ratelimit-remaining');
+  if (remaining !== null && remaining.trim() !== '' && Number(remaining.trim()) === 0) return true;
+  const retryAfter = headerGet(headers, 'retry-after');
+  if (retryAfter !== null && retryAfter.trim() !== '') return true;
+  const msg = typeof json?.message === 'string' ? json.message.toLowerCase() : '';
+  if (msg.includes('rate limit') || msg.includes('abuse detection')) return true;
+  return false;
 }
 
 function rejectRedirect(res, label) {
@@ -557,6 +594,9 @@ export class GitHubClient {
       );
       err.status = res.status;
       err.body = detail;
+      if (isGitHubRateLimitResponse(res.status, res.headers, json)) {
+        err.rateLimited = true;
+      }
       throw err;
     }
     return { json, headers: res.headers ?? null, status: res.status };
@@ -769,10 +809,11 @@ export class GitHubClient {
       }
       for (const check of checksFromProtection(body)) push(check.context);
     } catch (err) {
-      if (err.status === 403) classicErr = err;
+      if (err.status === 403 && !err.rateLimited) classicErr = err;
       else if (err.status !== 404) throw err;
     }
     let rulesErr = null;
+    let rulesReadOk = false;
     try {
       const rules = await this.api(
         'GET',
@@ -786,16 +827,30 @@ export class GitHubClient {
           throw new Error(`unexpected branch rules response for ${repo}@${branch}`);
         }
       }
+      rulesReadOk = true;
       for (const check of checksFromRuleset({ rules })) {
         push(check.context);
       }
     } catch (err) {
       // Rulesets API may 404/403 on repos without rulesets or older app permissions;
       // keep non-empty classic contexts, otherwise fail closed on 403.
-      if (err.status === 403) rulesErr = err;
+      if (err.status === 403 && !err.rateLimited) rulesErr = err;
       else if (err.status !== 404) throw err;
     }
-    if ((classicErr || rulesErr) && !names.length) throw classicErr || rulesErr;
+    if ((classicErr || rulesErr) && !names.length) {
+      const perms = this.installation?.permissions;
+      const hasAdminPermission = Boolean(
+        perms && (perms.administration === 'read' || perms.administration === 'write'),
+      );
+      if (classicErr && !rulesErr && rulesReadOk && !hasAdminPermission) {
+        throw new ClassicBranchProtectionPermissionError(classicErr, {
+          repo,
+          branch,
+          rulesetContexts: [],
+        });
+      }
+      throw classicErr || rulesErr;
+    }
     return names;
   }
 
