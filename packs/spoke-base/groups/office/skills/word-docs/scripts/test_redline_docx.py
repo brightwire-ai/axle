@@ -566,6 +566,91 @@ class RedlineAccuracyTest(unittest.TestCase):
             )
         self.assertIn("revision", str(refused.exception).lower())
 
+    def test_unreadable_protection_and_strict_markup_are_refused(self):
+        body = document(para(run("Payment is due within thirty days.")))
+        edit = [{"op": "replace", "find": "thirty days", "text": "fifteen days"}]
+        strict = "http://purl.oclc.org/ooxml/wordprocessingml/main"
+
+        unknown = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:settings xmlns:w="{W}">'
+            '<w:documentProtection w:edit="readOnly" w:enforcement="maybe"/>'
+            "</w:settings>"
+        )
+        with self.assertRaises(redline.RedlineError):
+            apply(package(body, settings_xml=unknown), edit)
+
+        with self.assertRaises(redline.RedlineError):
+            apply(package(body, settings_xml="<w:settings"), edit)
+
+        strict_settings = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:settings xmlns:w="{strict}">'
+            '<w:documentProtection w:edit="readOnly" w:enforcement="1"/>'
+            "</w:settings>"
+        )
+        with self.assertRaises(redline.RedlineError) as protected:
+            apply(package(body, settings_xml=strict_settings), edit)
+        self.assertIn("protect", str(protected.exception).lower())
+
+        strict_body = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:document xmlns:w="{strict}"><w:body><w:p>'
+            '<w:ins w:id="1" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:t>Payment is due within thirty days.</w:t></w:r>"
+            "</w:ins></w:p></w:body></w:document>"
+        )
+        with self.assertRaises(redline.RedlineError) as revised:
+            apply(package(strict_body), edit)
+        self.assertIn("revision", str(revised.exception).lower())
+
+        header = (
+            f'<w:hdr xmlns:w="{strict}"><w:p>'
+            '<w:ins w:id="2" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:t>Confidential</w:t></w:r></w:ins>"
+            "</w:p></w:hdr>"
+        )
+        related = package(
+            document(para(run("Body only."))),
+            extra_parts={"word/hdr_first.xml": header},
+            extra_rels=(
+                '<Relationship Id="rIdHdrStrictNs" '
+                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+                'Target="hdr_first.xml"/>'
+            ),
+        )
+        with self.assertRaises(redline.RedlineError) as header_refused:
+            apply(
+                related,
+                [{"op": "replace", "find": "Body only", "text": "Body revised"}],
+            )
+        self.assertIn("revision", str(header_refused.exception).lower())
+
+        broken = package(
+            document(para(run("Body only."))),
+            extra_parts={"word/hdr_first.xml": header.replace(strict, W)},
+            extra_rels=(
+                '<Relationship Id="rIdHdrBroken" '
+                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+                'Target="hdr_first.xml"/>'
+            ),
+        )
+        buf = io.BytesIO()
+        with (
+            zipfile.ZipFile(io.BytesIO(broken)) as zin,
+            zipfile.ZipFile(buf, "w") as zout,
+        ):
+            for info in zin.infolist():
+                data = zin.read(info.filename)
+                if info.filename == "word/_rels/document.xml.rels":
+                    data = b"<Relationships"
+                zout.writestr(info, data)
+        with self.assertRaises(redline.RedlineError):
+            apply(
+                buf.getvalue(),
+                [{"op": "replace", "find": "Body only", "text": "Body revised"}],
+            )
+
     def test_replace_noop_is_refused(self):
         original = package(document(para(run("Payment is due within thirty days."))))
         with self.assertRaises(redline.RedlineError) as refused:

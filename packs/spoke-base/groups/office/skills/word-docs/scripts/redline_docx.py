@@ -21,6 +21,8 @@ import zipfile
 from xml.etree import ElementTree as ET
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+W_STRICT = "http://purl.oclc.org/ooxml/wordprocessingml/main"
+W_NAMESPACES = {W, W_STRICT}
 W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
 REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 STRICT_REL_NS = "http://purl.oclc.org/ooxml/officeDocument/relationships"
@@ -376,11 +378,27 @@ def _tag_parts(tag):
     return ns, local
 
 
+def _w_child(root, local):
+    for ns in W_NAMESPACES:
+        found = root.find(f"{{{ns}}}{local}")
+        if found is not None:
+            return found
+    return None
+
+
+def _w_attr(element, local):
+    for ns in W_NAMESPACES:
+        value = element.get(f"{{{ns}}}{local}")
+        if value is not None:
+            return value
+    return None
+
+
 def is_revision_element(tag):
     ns, local = _tag_parts(tag)
     if ns == W14 and local in CONFLICT_TAGS:
         return True
-    if ns != W or not local:
+    if ns not in W_NAMESPACES or not local:
         return False
     if local in REVISION_TAG_SET:
         return True
@@ -414,9 +432,14 @@ def _normalize_part_target(target, source_part="word/document.xml"):
 
 def _related_story_parts(files):
     parts = set()
-    root = _xml_root(files.get("word/_rels/document.xml.rels"))
-    if root is None:
+    rels = files.get("word/_rels/document.xml.rels")
+    if not rels:
         return parts
+    root = _xml_root(rels)
+    if root is None:
+        raise RedlineError(
+            "document relationships could not be parsed; the source was not edited"
+        )
     for rel in root:
         if (rel.get("Type") or "") not in STORY_REL_TYPES:
             continue
@@ -446,16 +469,28 @@ def document_protection_enforced(files):
     # missing. Word writes an edit restriction with that omitted attribute, so
     # an absent enforcement plus a w:edit other than none is treated as
     # protected. w:edit="none", or no edit restriction, stays unprotected.
-    root = _xml_root(files.get("word/settings.xml"))
-    if root is None:
+    settings = files.get("word/settings.xml")
+    if not settings:
         return False
-    protection = root.find(q("documentProtection"))
+    root = _xml_root(settings)
+    if root is None:
+        raise RedlineError(
+            "word/settings.xml could not be parsed; the source was not edited"
+        )
+    protection = _w_child(root, "documentProtection")
     if protection is None:
         return False
-    raw = protection.get(q("enforcement"))
+    raw = _w_attr(protection, "enforcement")
     if raw is not None:
-        return raw.strip().lower() in ON_VALUES
-    edit = (protection.get(q("edit")) or "").strip()
+        value = raw.strip().lower()
+        if value in ON_VALUES:
+            return True
+        if value in OFF_VALUES:
+            return False
+        raise RedlineError(
+            "document protection enforcement is not recognized; the source was not edited"
+        )
+    edit = (_w_attr(protection, "edit") or "").strip()
     return bool(edit) and edit != "none"
 
 
@@ -474,7 +509,7 @@ def revision_history(files):
             if not is_revision_element(el.tag):
                 continue
             ns, local = _tag_parts(el.tag)
-            name = local if ns in {W, W14} else ""
+            name = local if ns in W_NAMESPACES or ns == W14 else ""
             if not name:
                 continue
             counts[name] = counts.get(name, 0) + 1
