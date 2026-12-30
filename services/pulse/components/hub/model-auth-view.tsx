@@ -1639,7 +1639,7 @@ export function DefaultModelControl({
   const liveIsCurrent = Boolean(
     livePending &&
       livePending.basePropKey === serverPropKey &&
-      picker?.current !== livePending.pending.requestedModel,
+      (!livePending.pending.merged || picker?.current !== livePending.pending.requestedModel),
   );
   const effectiveLivePending = liveIsCurrent && livePending ? livePending.pending : null;
   const activePending = effectiveLivePending ?? pendingSaveProp ?? picker?.pendingSave ?? null;

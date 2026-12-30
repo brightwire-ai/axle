@@ -884,6 +884,13 @@ export class FakePool {
     ) {
       const r = this.modelAuthPendingSaves.get(`${args[0]}/${args[1]}`);
       if (!r) return { rows: [], rowCount: 0 };
+      if (
+        s.includes("AND (merged = true OR state = 'closed')") &&
+        r.merged !== true &&
+        r.state !== 'closed'
+      ) {
+        return { rows: [], rowCount: 0 };
+      }
       if (s.includes('AND requested_model = $4') && r.requestedModel !== args[3]) {
         return { rows: [], rowCount: 0 };
       }

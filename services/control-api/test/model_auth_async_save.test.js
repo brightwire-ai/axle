@@ -102,6 +102,7 @@ function makeFakeGitHub({
   checks = null,
   requiredContexts = ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
   queueEnabled = false,
+  reviews = [],
 } = {}) {
   let nextPr = 41;
   let nextSeq = 1;
@@ -126,6 +127,7 @@ function makeFakeGitHub({
     checks,
     requiredContexts,
     queueEnabled,
+    reviews,
     async getFile(_repo, path, ref) {
       const key = `${ref}:${path}`;
       if (Object.hasOwn(files, key)) return { text: files[key], sha: `blob-${key}` };
@@ -221,6 +223,10 @@ function makeFakeGitHub({
         ],
       };
     },
+    async listPullRequestReviews(repo, number, opts) {
+      if (typeof gh.reviews === 'function') return gh.reviews(repo, number, opts);
+      return Array.isArray(gh.reviews) ? gh.reviews.map((r) => ({ ...r })) : [];
+    },
     async mergePullRequest(repo, number, { method = 'squash', sha, title } = {}) {
       const pr = prs.get(Number(number));
       if (pr) {
@@ -243,6 +249,10 @@ function makeRig({
   mergeWaitSeconds = 300,
   mergePollSeconds = 5,
   saveResponseBudgetMs = SAVE_RESPONSE_BUDGET_MS,
+  reviews = [],
+  reviewerGithub = null,
+  mergeReviewerLogins = [],
+  mergeHumanLogins = [],
 } = {}) {
   let nowMs = Date.parse('2026-12-30T00:00:00Z');
   const sleeps = [];
@@ -253,12 +263,15 @@ function makeRig({
     list: async () => [{ slug: 'acme' }],
     mustExist: async (slug) => ({ slug }),
   };
-  const github = makeFakeGitHub({ policy, checks, requiredContexts });
+  const github = makeFakeGitHub({ policy, checks, requiredContexts, reviews });
   const status = new ModelAuthStatus({
     pool,
     audit,
     tenants,
     github,
+    reviewerGithub,
+    mergeReviewerLogins,
+    mergeHumanLogins,
     fleet: { repo: 'org/fleet', base: 'main' },
     now: () => nowMs,
     sleep: async (ms) => {
@@ -1195,6 +1208,613 @@ test('reconciler backoff, terminal gate refusal, recovery from failed-checks and
       assert.equal(afterExpiry.checked, 0);
       assert.equal(pullCalls, 0);
     });
+  }
+
+  clearMergeClassesCache();
+});
+
+const POLICY_CLASS_A_APPROVAL = [
+  'version: 1',
+  'defaults:',
+  '  unlisted: b',
+  'repos:',
+  '  org/fleet:',
+  '    a:',
+  '      - spokes/**',
+  '',
+].join('\n');
+
+test('gateway reporting requestedModel never reconciles an open unmerged PR or an unreadable PR state', async () => {
+  const pendingChecks = {
+    pending: 1,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'pending' },
+    ],
+  };
+
+  // 1. Open unmerged PR stays tracked across put(), buildPendingSavesMap(), and reconcilePendingSaves()
+  //    even after the gateway reports requestedModel, and reconciles only once merged or closed on GitHub.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({ checks: pendingChecks, expectIndependentReview: true });
+    let pullCalls = 0;
+    const origPull = rig.github.pullRequest.bind(rig.github);
+    rig.github.pullRequest = async (repo, number) => {
+      pullCalls += 1;
+      return origPull(repo, number);
+    };
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    const saved = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(saved.merged, false);
+    assert.equal(saved.state, 'pending-review');
+    const callsAfterSave = pullCalls;
+
+    // Gateway starts reporting requestedModel out-of-band while PR #41 is still open & unmerged.
+    await rig.status.put('acme', pickerReport('openai/gpt-5.5', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    assert.equal(pullCalls, callsAfterSave, 'status put must not call GitHub');
+    let row = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(row.reconciled, false, 'put() must not reconcile an unmerged PR');
+    assert.equal(row.merged, false);
+
+    // HTTP reads (buildPendingSavesMap) must keep the open unmerged PR tracked without calling GitHub.
+    await withSaveServer(rig, async ({ call }) => {
+      const statusView = await call('GET', '/api/tenants/acme/model-auth');
+      assert.equal(statusView.status, 200);
+      assert.equal(statusView.body.pendingSaves.openai.pr.number, 41);
+      assert.equal(statusView.body.pendingSaves.openai.merged, false);
+      assert.equal(statusView.body.pendingSaves.openai.reconciled, false);
+      const pickersView = await call('GET', '/api/tenants/acme/model-auth/pickers');
+      assert.equal(pickersView.status, 200);
+      assert.equal(pickersView.body.pendingSaves.openai.pr.number, 41);
+      const fleetView = await call('GET', '/api/fleet/model-auth');
+      assert.equal(fleetView.status, 200);
+      assert.equal(fleetView.body.tenants[0].pendingSaves.openai.pr.number, 41);
+    });
+    assert.equal(pullCalls, callsAfterSave, 'read paths must not poll GitHub');
+    row = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(row.reconciled, false, 'buildPendingSavesMap must not reconcile an unmerged PR');
+
+    // Reconciler checks GitHub, sees PR #41 is still open & unmerged with pending checks -> stays tracked & backs off.
+    const tick1 = await rig.status.reconcilePendingSaves();
+    assert.equal(tick1.reconciled, 0);
+    assert.equal(tick1.pending, 1);
+    assert.equal(pullCalls, callsAfterSave + 1);
+    row = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(row.reconciled, false);
+    assert.equal(row.merged, false);
+    assert.ok(row.nextAttemptAt, 'open unmerged PR must back off');
+
+    // Immediate next tick defers without calling GitHub.
+    const tick2 = await rig.status.reconcilePendingSaves();
+    assert.equal(tick2.deferred, 1);
+    assert.equal(pullCalls, callsAfterSave + 1);
+
+    // Once PR #41 is closed externally on GitHub without merging, reconciler marks it closed + reconciled.
+    rig.advanceMs(60_000);
+    rig.github.prs.get(41).state = 'closed';
+    rig.github.prs.get(41).merged = false;
+    const closedTick = await rig.status.reconcilePendingSaves();
+    assert.equal(closedTick.checked, 1);
+    row = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(row.state, 'closed');
+    assert.equal(row.merged, false);
+    assert.equal(row.reconciled, true);
+  }
+
+  // 2. When PR #41 WAS merged externally on GitHub and gateway already reports requestedModel,
+  //    reconciler confirms merged on GitHub, audits the merge, and marks merged + reconciled.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({ checks: pendingChecks, expectIndependentReview: true });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    rig.github.prs.get(41).merged = true;
+    rig.github.prs.get(41).state = 'closed';
+    rig.github.prs.get(41).mergeCommitSha = 'ext-merge-41';
+    await rig.status.put('acme', pickerReport('openai/gpt-5.5', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+
+    const tick = await rig.status.reconcilePendingSaves();
+    assert.equal(tick.reconciled, 1);
+    const row = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(row.state, 'merged');
+    assert.equal(row.merged, true);
+    assert.equal(row.mergeSha, 'ext-merge-41');
+    assert.equal(row.reconciled, true);
+    assert.ok(
+      rig.audit.events.some(
+        (e) =>
+          e.event === 'model-auth.default-model.merged' &&
+          e.data.pr.number === 41 &&
+          e.data.pr.mergeSha === 'ext-merge-41',
+      ),
+    );
+  }
+
+  // 3. When GitHub PR state cannot be read (502 error, null, or malformed state) while gateway reports requestedModel,
+  //    row is NOT marked reconciled, errors are isolated per row, and backoff prevents retry storms.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({ checks: pendingChecks, expectIndependentReview: true });
+    rig.github.files['main:spokes/beta/values.yaml'] = VALUES;
+    rig.github.files['main:spokes/beta/egress-allowlist.yaml'] = ALLOWLIST;
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await rig.status.put('beta', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'beta',
+    });
+    await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    rig.advanceMs(1_000);
+    await rig.status.saveDefaultModel(
+      'beta',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+
+    // Gateway reports requestedModel for acme, while GitHub 502s on PR #41; beta PR #42 is merged externally.
+    await rig.status.put('acme', pickerReport('openai/gpt-5.5', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    rig.github.prs.get(42).merged = true;
+    rig.github.prs.get(42).state = 'closed';
+    await rig.status.put('beta', pickerReport('openai/gpt-5.5', rig.now()), {
+      kind: 'tenant',
+      slug: 'beta',
+    });
+
+    let pr41Reads = 0;
+    const origPull = rig.github.pullRequest.bind(rig.github);
+    rig.github.pullRequest = async (repo, number) => {
+      if (Number(number) === 41) {
+        pr41Reads += 1;
+        if (pr41Reads === 1) {
+          const err = new Error('GitHub 502 Bad Gateway');
+          err.status = 502;
+          throw err;
+        }
+        if (pr41Reads === 2) return null;
+        return { number: 41, state: 'unknown', merged: false };
+      }
+      return origPull(repo, number);
+    };
+
+    const tick1 = await rig.status.reconcilePendingSaves();
+    assert.equal(tick1.errors, 1);
+    assert.equal(tick1.reconciled, 1, 'beta row still reconciles despite acme error');
+    assert.equal((await rig.status.getPendingSave('acme', 'openai')).reconciled, false);
+    assert.equal((await rig.status.getPendingSave('beta', 'openai')).reconciled, true);
+
+    // Immediate tick defers acme without calling GitHub.
+    const tickDeferred = await rig.status.reconcilePendingSaves();
+    assert.equal(tickDeferred.deferred, 1);
+    assert.equal(pr41Reads, 1);
+
+    // After backoff, null response still refuses to guess and backs off again.
+    rig.advanceMs(120_000);
+    const tick2 = await rig.status.reconcilePendingSaves();
+    assert.equal(tick2.reconciled, 0);
+    assert.equal(pr41Reads, 2);
+    assert.equal((await rig.status.getPendingSave('acme', 'openai')).reconciled, false);
+
+    // After backoff, malformed non-open/non-closed PR state still fails closed and never reconciles.
+    rig.advanceMs(300_000);
+    const tick3 = await rig.status.reconcilePendingSaves();
+    assert.equal(tick3.reconciled, 0);
+    assert.equal(pr41Reads, 3);
+    assert.equal((await rig.status.getPendingSave('acme', 'openai')).reconciled, false);
+  }
+
+  // 4. Terminal non-closed row (not-merged) stays tracked when gateway reports requestedModel while PR is open
+  //    (never merges or reconciles), backs off, and closes once PR is closed on GitHub.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      policy: POLICY_NO_GRANT,
+      checks: pendingChecks,
+      expectIndependentReview: true,
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    rig.github.checks = {
+      pending: 0,
+      failed: 0,
+      total: 2,
+      names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+      outcomes: [
+        { name: 'fleet-ci', state: 'success' },
+        { name: INDEPENDENT_REVIEW_CONTEXT, state: 'success' },
+      ],
+    };
+    await rig.status.reconcilePendingSaves();
+    assert.equal((await rig.status.getPendingSave('acme', 'openai')).state, 'not-merged');
+
+    // Gateway now reports requestedModel while PR #41 is still open.
+    await rig.status.put('acme', pickerReport('openai/gpt-5.5', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    let pullCalls = 0;
+    const origPull = rig.github.pullRequest.bind(rig.github);
+    rig.github.pullRequest = async (repo, number) => {
+      pullCalls += 1;
+      return origPull(repo, number);
+    };
+    const tick1 = await rig.status.reconcilePendingSaves();
+    assert.equal(tick1.merged, 0);
+    assert.equal(tick1.reconciled, 0);
+    assert.equal(pullCalls, 1);
+    assert.equal(rig.github.mergeCalls.length, 0);
+    const rowAfterOpen = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(rowAfterOpen.state, 'not-merged');
+    assert.equal(rowAfterOpen.reconciled, false);
+
+    // Immediate tick defers without calling GitHub.
+    const tick2 = await rig.status.reconcilePendingSaves();
+    assert.equal(tick2.deferred, 1);
+    assert.equal(pullCalls, 1);
+
+    // Closing PR #41 on GitHub finally marks the row closed + reconciled.
+    rig.advanceMs(120_000);
+    rig.github.prs.get(41).state = 'closed';
+    await rig.status.reconcilePendingSaves();
+    const rowAfterClose = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(rowAfterClose.state, 'closed');
+    assert.equal(rowAfterClose.reconciled, true);
+  }
+
+  // 5. Open unmerged PR with gateway reporting requestedModel still expires at TTL without marking reconciled
+  //    and backs off instead of triggering an immediate GitHub poll.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({ checks: pendingChecks, expectIndependentReview: true });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    await rig.status.put('acme', pickerReport('openai/gpt-5.5', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    let pullCalls = 0;
+    const origPull = rig.github.pullRequest.bind(rig.github);
+    rig.github.pullRequest = async (repo, number) => {
+      pullCalls += 1;
+      return origPull(repo, number);
+    };
+    rig.advanceMs(24 * 60 * 60 * 1000 + 1_000);
+    await rig.status.reconcilePendingSaves();
+    assert.equal(pullCalls, 0, 'expiry should not call GitHub');
+    const expired = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(expired.state, 'expired');
+    assert.equal(expired.reconciled, false);
+    assert.equal(expired.merged, false);
+
+    // Immediate tick after expiry defers without polling GitHub.
+    const deferred = await rig.status.reconcilePendingSaves();
+    assert.equal(deferred.deferred, 1);
+    assert.equal(pullCalls, 0);
+  }
+
+  clearMergeClassesCache();
+});
+
+test('approval-required policy: background and foreground paths load reviews/logins, block unapproved PRs, merge approved PRs, and fail closed on load errors', async () => {
+  const pendingChecks = {
+    pending: 1,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'pending' },
+    ],
+  };
+  const greenChecks = {
+    pending: 0,
+    failed: 0,
+    total: 2,
+    names: ['fleet-ci', INDEPENDENT_REVIEW_CONTEXT],
+    outcomes: [
+      { name: 'fleet-ci', state: 'success' },
+      { name: INDEPENDENT_REVIEW_CONTEXT, state: 'success' },
+    ],
+  };
+
+  // 1. Approval-required (class a, no hubAgent.mergeWhenGreen):
+  //    approval-pending (empty, non-reviewer, self-approval) does NOT merge;
+  //    once approved by reviewer app botLogin(), background reconciler merges cleanly.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      policy: POLICY_CLASS_A_APPROVAL,
+      checks: pendingChecks,
+      expectIndependentReview: true,
+      reviewerGithub: {
+        async botLogin() {
+          return 'hub-reviewer[bot]';
+        },
+      },
+      mergeHumanLogins: ['owner-human'],
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    const saved = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(saved.merged, false);
+    assert.equal(saved.state, 'pending-review');
+
+    // Checks go green, but PR has no approving review yet -> must NOT merge and stays pending-review (not terminal not-merged).
+    rig.github.checks = greenChecks;
+    rig.github.reviews = [
+      { author: 'axle-control-api', state: 'APPROVED' }, // self-approval by PR author
+      { author: 'random-user', state: 'APPROVED' }, // unconfigured approver
+      { author: 'hub-reviewer[bot]', state: 'COMMENTED' }, // not an approval
+    ];
+    const unapprovedTick = await rig.status.reconcilePendingSaves();
+    assert.equal(unapprovedTick.merged, 0);
+    assert.equal(unapprovedTick.pending, 1);
+    assert.equal(rig.github.mergeCalls.length, 0);
+    const pendingRow = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(pendingRow.state, 'pending-review');
+    assert.equal(pendingRow.merged, false);
+    assert.equal(pendingRow.reconciled, false);
+    assert.match(pendingRow.reason || '', /needs an approving review/);
+
+    // Reviewer bot submits APPROVED review -> after backoff, background reconciler merges!
+    rig.advanceMs(60_000);
+    rig.github.reviews.push({ author: 'hub-reviewer[bot]', state: 'APPROVED' });
+    const approvedTick = await rig.status.reconcilePendingSaves();
+    assert.equal(approvedTick.merged, 1);
+    assert.equal(rig.github.mergeCalls.length, 1);
+    assert.equal(rig.github.mergeCalls[0].number, 41);
+    const mergedRow = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(mergedRow.state, 'merged');
+    assert.equal(mergedRow.merged, true);
+    assert.equal(mergedRow.reconciled, false);
+    const mergedAudit = rig.audit.events.find((e) => e.event === 'model-auth.default-model.merged');
+    assert.equal(mergedAudit.data.mergeClass, 'a');
+    assert.equal(mergedAudit.data.approval, 'reviewer');
+  }
+
+  // 2. Approval-required approved by configured reserved human login (mergeHumanLogins) merges in background.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      policy: POLICY_CLASS_A_APPROVAL,
+      checks: pendingChecks,
+      expectIndependentReview: true,
+      mergeHumanLogins: ['owner-human'],
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    rig.github.checks = greenChecks;
+    rig.github.reviews = [{ author: 'owner-human', state: 'APPROVED' }];
+    const tick = await rig.status.reconcilePendingSaves();
+    assert.equal(tick.merged, 1);
+    assert.equal(rig.github.mergeCalls.length, 1);
+    const mergedAudit = rig.audit.events.find((e) => e.event === 'model-auth.default-model.merged');
+    assert.equal(mergedAudit.data.approval, 'human');
+  }
+
+  // 3. Synchronous foreground Save with approval-required policy:
+  //    stays pending (no merge) when unapproved, merges immediately when approved.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      policy: POLICY_CLASS_A_APPROVAL,
+      checks: greenChecks,
+      expectIndependentReview: false,
+      requiredContexts: ['fleet-ci'],
+      mergeReviewerLogins: ['reviewer-bot[bot]'],
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    const pendingSave = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(pendingSave.merged, false);
+    assert.equal(pendingSave.state, 'pending-review');
+    assert.equal(pendingSave.continueOutsideRequest, true);
+    assert.equal(rig.github.mergeCalls.length, 0);
+
+    // Repeat Save after reviewer approves merges immediately synchronously.
+    rig.github.reviews = [{ author: 'reviewer-bot[bot]', state: 'APPROVED' }];
+    const approvedSave = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(approvedSave.merged, true);
+    assert.equal(approvedSave.state, 'merged');
+    assert.equal(approvedSave.approval, 'reviewer');
+    assert.equal(rig.github.mergeCalls.length, 1);
+  }
+
+  // 4. Failing to load PR reviews (throws error or incomplete listPullRequestReviewsAll) fails closed in background and foreground.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      policy: POLICY_CLASS_A_APPROVAL,
+      checks: pendingChecks,
+      expectIndependentReview: true,
+      mergeReviewerLogins: ['reviewer-bot[bot]'],
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+
+    rig.github.checks = greenChecks;
+    rig.github.reviews = () => {
+      throw new Error('GitHub reviews endpoint 502');
+    };
+    const errTick = await rig.status.reconcilePendingSaves();
+    assert.equal(errTick.errors, 1);
+    assert.equal(errTick.merged, 0);
+    assert.equal(rig.github.mergeCalls.length, 0);
+    const afterErr = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(
+      afterErr.state,
+      'pending-review',
+      'transient review-load error must not brick row',
+    );
+    assert.ok(afterErr.nextAttemptAt, 'transient review-load error must back off');
+
+    // Incomplete paginated reviews (complete: false) also fail closed.
+    rig.advanceMs(120_000);
+    rig.github.listPullRequestReviewsAll = async () => ({
+      items: [{ author: 'reviewer-bot[bot]', state: 'APPROVED' }],
+      complete: false,
+      pages: 50,
+    });
+    const incompleteTick = await rig.status.reconcilePendingSaves();
+    assert.equal(incompleteTick.errors, 1);
+    assert.equal(incompleteTick.merged, 0);
+    assert.equal(rig.github.mergeCalls.length, 0);
+
+    // Foreground Save also fails closed when reviews cannot be loaded.
+    await assert.rejects(
+      () =>
+        rig.status.saveDefaultModel(
+          'acme',
+          { family: 'openai', model: 'openai/gpt-5.5' },
+          HUMAN_ADMIN,
+        ),
+      (err) => err.status === 502 && /reviews/.test(err.message),
+    );
+    assert.equal(rig.github.mergeCalls.length, 0);
+  }
+
+  // 5. Failing to resolve reviewerGithub.botLogin() fails closed (never merges) and backs off.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      policy: POLICY_CLASS_A_APPROVAL,
+      checks: pendingChecks,
+      expectIndependentReview: true,
+      reviewerGithub: {
+        async botLogin() {
+          throw new Error('GitHub App identity unavailable');
+        },
+      },
+      reviews: [{ author: 'hub-reviewer[bot]', state: 'APPROVED' }],
+    });
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    rig.github.checks = greenChecks;
+    const tick = await rig.status.reconcilePendingSaves();
+    assert.equal(tick.errors, 1);
+    assert.equal(tick.merged, 0);
+    assert.equal(rig.github.mergeCalls.length, 0);
+    assert.equal((await rig.status.getPendingSave('acme', 'openai')).state, 'pending-review');
+  }
+
+  // 6. Missing listPullRequestReviews capability when approval is required fails closed (no merge).
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      policy: POLICY_CLASS_A_APPROVAL,
+      checks: pendingChecks,
+      expectIndependentReview: true,
+      mergeReviewerLogins: ['reviewer-bot[bot]'],
+    });
+    delete rig.github.listPullRequestReviews;
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    rig.github.checks = greenChecks;
+    const tick = await rig.status.reconcilePendingSaves();
+    assert.equal(tick.errors, 1);
+    assert.equal(tick.merged, 0);
+    assert.equal(rig.github.mergeCalls.length, 0);
+
+    await assert.rejects(
+      () =>
+        rig.status.saveDefaultModel(
+          'acme',
+          { family: 'openai', model: 'openai/gpt-5.5' },
+          HUMAN_ADMIN,
+        ),
+      (err) => err.status === 502 && /reviews/.test(err.message),
+    );
+    assert.equal(rig.github.mergeCalls.length, 0);
   }
 
   clearMergeClassesCache();

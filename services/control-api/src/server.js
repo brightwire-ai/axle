@@ -287,6 +287,18 @@ async function main() {
           apiBase: cfg.github.apiBase,
         })
       : null;
+  const reviewerGithub =
+    github &&
+    cfg.reviewerGithub.appId &&
+    cfg.reviewerGithub.installationId &&
+    cfg.reviewerGithub.privateKeyPem
+      ? new GitHubClient({
+          appId: cfg.reviewerGithub.appId,
+          installationId: cfg.reviewerGithub.installationId,
+          privateKeyPem: cfg.reviewerGithub.privateKeyPem,
+          userAgent: 'axle-control-api-reviewer',
+        })
+      : null;
   // Model sign-in status store; github + fleet open the picker's draft fleet PR (C90.1).
   const modelAuth = new ModelAuthStatus({
     pool,
@@ -294,6 +306,9 @@ async function main() {
     directives,
     tenants,
     github,
+    reviewerGithub,
+    mergeReviewerLogins: cfg.repos.mergeReviewerLogins,
+    mergeHumanLogins: cfg.repos.mergeHumanLogins,
     fleet: cfg.fleet,
     hubSlug: cfg.hub.tenantSlug,
     codingHarness: cfg.runners.llm.harness,
@@ -628,18 +643,6 @@ async function main() {
     hubSlug: cfg.hub.tenantSlug,
     hubAgentSecretTemplate: cfg.hubAgentTokenSecretTemplate,
   });
-  const reviewerGithub =
-    github &&
-    cfg.reviewerGithub.appId &&
-    cfg.reviewerGithub.installationId &&
-    cfg.reviewerGithub.privateKeyPem
-      ? new GitHubClient({
-          appId: cfg.reviewerGithub.appId,
-          installationId: cfg.reviewerGithub.installationId,
-          privateKeyPem: cfg.reviewerGithub.privateKeyPem,
-          userAgent: 'axle-control-api-reviewer',
-        })
-      : null;
   // Tenant auto-merge (plan C61, lane Q13): paths default to the tenant routine paths; `off` disables.
   // Per-tenant RUNNER_TENANT_REPOS entries may override autoMerge for their repository.
   const tenantAutoMerge = parseTenantAutoMerge(cfg.reviews.tenantAutoMerge, {

@@ -1393,8 +1393,9 @@ export function safePendingPrUrl(raw: unknown): string | null {
 
 /**
  * Validate and narrow a Control API pending default-model save record for one family.
- * Returns null once the gateway reports `requestedModel` as current, or when malformed.
- * Always keeps `applied: false` and `reconciled: false`.
+ * Returns null once the pull request is merged and the gateway reports `requestedModel` as current,
+ * or when malformed. Keeps an open unmerged pull request visible even if `currentModel` already
+ * matches `requestedModel`. Always keeps `applied: false` and `reconciled: false`.
  */
 export function pendingDefaultModelSaveView(
   raw: unknown,
@@ -1410,7 +1411,8 @@ export function pendingDefaultModelSaveView(
       : null;
   const requestedModel = typeof o.requestedModel === 'string' ? o.requestedModel.trim() : '';
   if (!state || !requestedModel || !MODEL_REF_RE.test(requestedModel)) return null;
-  if (currentModel && currentModel === requestedModel) return null;
+  const merged = o.merged === true || state === 'merged';
+  if (merged && currentModel && currentModel === requestedModel) return null;
   const prObj =
     o.pr && typeof o.pr === 'object' && !Array.isArray(o.pr)
       ? (o.pr as Record<string, unknown>)
@@ -1441,7 +1443,6 @@ export function pendingDefaultModelSaveView(
     : [];
   const reason =
     typeof o.reason === 'string' && o.reason.trim() ? o.reason.trim().slice(0, 400) : null;
-  const merged = o.merged === true || state === 'merged';
   return {
     family,
     state,

@@ -264,7 +264,8 @@ describe('subscriptionModelPicker', () => {
       pr: { number: 41, url: 'https://github.example/org/fleet/pull/41' },
     });
 
-    const reconciledTenant: ModelAuthTenant = {
+    // An open unmerged PR stays visible even if the gateway already reports requestedModel.
+    const unmergedMatchingTenant: ModelAuthTenant = {
       ...baseTenant,
       agents: [
         {
@@ -277,6 +278,22 @@ describe('subscriptionModelPicker', () => {
           ],
         },
       ],
+    };
+    const stillTracked = subscriptionModelPicker(unmergedMatchingTenant, 'openai', NOW);
+    expect(stillTracked?.pendingSave?.pr.number).toBe(41);
+    expect(stillTracked?.pendingSave?.merged).toBe(false);
+
+    // Once merged AND gateway reports requestedModel, pendingSave clears.
+    const reconciledTenant: ModelAuthTenant = {
+      ...unmergedMatchingTenant,
+      pendingSaves: {
+        openai: {
+          // biome-ignore lint/style/noNonNullAssertion: test fixture defines pendingSaves.openai
+          ...baseTenant.pendingSaves!.openai!,
+          state: 'merged',
+          merged: true,
+        },
+      },
     };
     const reconciled = subscriptionModelPicker(reconciledTenant, 'openai', NOW);
     expect(reconciled?.pendingSave).toBeUndefined();

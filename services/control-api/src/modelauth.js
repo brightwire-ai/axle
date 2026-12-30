@@ -1947,6 +1947,31 @@ function reportedDefaultModelForAgents(agents, family, nowMs = Date.now()) {
   return pickerFor(agents, family, nowMs).current ?? null;
 }
 
+function cleanLoginList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of raw) {
+    const login = typeof entry === 'string' ? entry.trim() : '';
+    if (login && !seen.has(login)) {
+      seen.add(login);
+      out.push(login);
+    }
+  }
+  return out;
+}
+
+function isAwaitingApprovalRefusal(
+  err,
+  { mergeClass, hubAgentMergeClasses = [], reviewerLogins = [], humanLogins = [] },
+) {
+  if (!(err instanceof HttpError) || err.status !== 403) return false;
+  if (mergeClass !== 'a' && mergeClass !== 'green') return false;
+  if (hubAgentMergeClasses.includes(mergeClass)) return false;
+  if (!reviewerLogins.length && !humanLogins.length) return false;
+  return /needs an approving review/.test(err.message);
+}
+
 const PENDING_SAVE_SELECT_COLS = `slug, family, target, requested_model AS "requestedModel", from_model AS "fromModel", path, key, egress_path AS "egressPath", egress_hosts AS "egressHosts", pr_number AS "prNumber", pr_url AS "prUrl", pr_branch AS "prBranch", pr_sha AS "prSha", state, outstanding, reason, merged, merge_sha AS "mergeSha", reconciled, actor, seats, unchanged, attempts, next_attempt_at AS "nextAttemptAt", created_at AS "createdAt", updated_at AS "updatedAt"`;
 
 /** Picker state for one hub-assistant provider from the stored report + persisted defaultModel. */
@@ -2001,6 +2026,9 @@ export class ModelAuthStatus {
     directives = null,
     tenants = null,
     github = null,
+    reviewerGithub = null,
+    mergeReviewerLogins = [],
+    mergeHumanLogins = [],
     fleet = null,
     hubSlug,
     now = () => Date.now(),
@@ -2035,6 +2063,9 @@ export class ModelAuthStatus {
     this.directives = directives;
     this.tenants = tenants;
     this.github = github;
+    this.reviewerGithub = reviewerGithub;
+    this.mergeReviewerLogins = cleanLoginList(mergeReviewerLogins);
+    this.mergeHumanLogins = cleanLoginList(mergeHumanLogins);
     this.fleetCfg = fleet;
     // Management still defaults a missing slug to hub. Transport does not:
     // a missing topology fails closed instead of being treated as the hub.
@@ -2526,6 +2557,97 @@ export class ModelAuthStatus {
   }
 
   /**
+   * Load the PR's reviews and configured approver logins (`reviewerLogins`, `humanLogins`)
+   * for `assertCanMerge`. Shared by the synchronous (`landWhenGreen`) and background
+   * (`reconcilePendingSave`) merge paths so both enforce the exact same approval state.
+   * Any failure to read reviews or reviewer App identity fails closed (502).
+   */
+  async loadMergeApprovalData(repo, prNumber, { mergeClass, hubAgentMergeClasses = [] } = {}) {
+    const needsApproval = !(
+      ['a', 'b', 'green'].includes(mergeClass) && hubAgentMergeClasses.includes(mergeClass)
+    );
+    let reviews = [];
+    if (typeof this.github?.listPullRequestReviewsAll === 'function') {
+      let listed;
+      try {
+        listed = await this.github.listPullRequestReviewsAll(repo, prNumber, {
+          perPage: 100,
+          maxPages: 50,
+        });
+      } catch (err) {
+        throw new HttpError(
+          502,
+          `merge refused: pull request reviews could not be read (${String(err?.message || err).slice(0, 200)})`,
+        );
+      }
+      if (listed?.complete !== true || !Array.isArray(listed.items)) {
+        throw new HttpError(
+          502,
+          'merge refused: pull request reviews could not be completely read',
+        );
+      }
+      reviews = listed.items;
+    } else if (typeof this.github?.listPullRequestReviews === 'function') {
+      const all = [];
+      const maxPages = 50;
+      let complete = false;
+      for (let page = 1; page <= maxPages; page++) {
+        let batch;
+        try {
+          batch = await this.github.listPullRequestReviews(repo, prNumber, {
+            perPage: 100,
+            page,
+          });
+        } catch (err) {
+          throw new HttpError(
+            502,
+            `merge refused: pull request reviews could not be read (${String(err?.message || err).slice(0, 200)})`,
+          );
+        }
+        if (!Array.isArray(batch)) {
+          throw new HttpError(502, 'merge refused: pull request reviews returned malformed data');
+        }
+        all.push(...batch);
+        if (batch.length < 100) {
+          complete = true;
+          break;
+        }
+      }
+      if (!complete) {
+        throw new HttpError(
+          502,
+          'merge refused: pull request reviews could not be completely read',
+        );
+      }
+      reviews = all;
+    } else if (needsApproval) {
+      throw new HttpError(502, 'merge refused: pull request reviews could not be read');
+    }
+
+    const reviewerSet = new Set(this.mergeReviewerLogins);
+    if (this.reviewerGithub && typeof this.reviewerGithub.botLogin === 'function') {
+      let login;
+      try {
+        login = await this.reviewerGithub.botLogin();
+      } catch (err) {
+        throw new HttpError(
+          502,
+          `merge refused: reviewer login could not be read (${String(err?.message || err).slice(0, 200)})`,
+        );
+      }
+      if (typeof login !== 'string' || !login.trim()) {
+        throw new HttpError(502, 'merge refused: reviewer login could not be read');
+      }
+      reviewerSet.add(login.trim());
+    }
+    return {
+      reviews,
+      reviewerLogins: [...reviewerSet],
+      humanLogins: [...this.mergeHumanLogins],
+    };
+  }
+
+  /**
    * Wait (bounded) for the head's checks (including initial check registration and required contexts such as
    * `axle/independent-review`), then merge under the hub-agent grant: the same gate as a hub agent's merge, so
    * spokes/** (class b) merges only under an explicit fleet grant and nothing wider ever does. Shared by the
@@ -2666,16 +2788,45 @@ export class ModelAuthStatus {
         };
       }
     }
-    const decision = assertCanMerge({
-      mergeClass,
-      reviews: [],
-      checks,
-      author: fresh.author,
-      reviewerLogins: [],
-      humanLogins: [],
-      callerKind: 'hub-agent',
-      hubAgentMergeClasses: policy.hubAgent?.mergeWhenGreen || [],
-    });
+    const hubAgentMergeClasses = policy.hubAgent?.mergeWhenGreen || [];
+    const { reviews, reviewerLogins, humanLogins } = await this.loadMergeApprovalData(
+      repo,
+      pr.number,
+      { mergeClass, hubAgentMergeClasses },
+    );
+    let decision;
+    try {
+      decision = assertCanMerge({
+        mergeClass,
+        reviews,
+        checks,
+        author: fresh.author,
+        reviewerLogins,
+        humanLogins,
+        callerKind: 'hub-agent',
+        hubAgentMergeClasses,
+      });
+    } catch (err) {
+      if (
+        bounded &&
+        isAwaitingApprovalRefusal(err, {
+          mergeClass,
+          hubAgentMergeClasses,
+          reviewerLogins,
+          humanLogins,
+        })
+      ) {
+        return {
+          merged: false,
+          mergeSha: null,
+          reason: err.message,
+          _checks: checks,
+          _requiredContexts: requiredContexts,
+          _awaitingApproval: true,
+        };
+      }
+      throw err;
+    }
     // Strict stays on. A merge queue tests the combination, so a behind head is
     // enqueued instead of refused. With no queue, the head is not merged.
     let queueOn = false;
@@ -3166,7 +3317,7 @@ export class ModelAuthStatus {
       currentModel: picker.current,
       requestedModel: model,
     });
-    const { _checks, _requiredContexts, ...cleanLanded } = landedRaw;
+    const { _checks, _requiredContexts, _awaitingApproval, ...cleanLanded } = landedRaw;
     const prView = {
       number: pr.number,
       url: pr.url,
@@ -3184,13 +3335,18 @@ export class ModelAuthStatus {
       elapsedMs: Math.max(0, this.now() - startedAt),
     });
     const merged = cleanLanded.merged === true;
-    const reconciled = picker.current === model;
+    const reconciled = merged && picker.current === model;
     const applied = reconciled;
     const reason = merged
       ? cleanLanded.reason || 'pull request merged; waiting for the gateway to reconcile'
       : cleanLanded.reason || decision.reason;
-    const outstanding = merged ? [] : decision.outstanding;
-    const state = merged ? 'merged' : decision.state;
+    const outstanding = merged || _awaitingApproval ? [] : decision.outstanding;
+    const state = merged ? 'merged' : _awaitingApproval ? 'pending-review' : decision.state;
+    const continueOutsideRequest = merged
+      ? false
+      : _awaitingApproval
+        ? true
+        : decision.continueOutsideRequest;
     await this.upsertPendingSave({
       slug,
       family,
@@ -3233,7 +3389,7 @@ export class ModelAuthStatus {
       applied,
       reconciled,
       outstanding,
-      continueOutsideRequest: merged ? false : decision.continueOutsideRequest,
+      continueOutsideRequest,
     };
   }
 
@@ -3260,6 +3416,10 @@ export class ModelAuthStatus {
     if (ACTIVE_PENDING_SAVE_STATES.has(state)) {
       const base = this.backgroundPollSeconds * 1000;
       const schedule = [base, base * 2, Math.max(60_000, base * 4)];
+      return schedule[Math.min(idx, schedule.length - 1)];
+    }
+    if (TERMINAL_PENDING_SAVE_STATES.has(state)) {
+      const schedule = [60_000, 120_000, 240_000, 300_000, 900_000, 3_600_000];
       return schedule[Math.min(idx, schedule.length - 1)];
     }
     const schedule = [60_000, 120_000, 240_000, 300_000];
@@ -3386,10 +3546,16 @@ export class ModelAuthStatus {
     return Boolean(res && res.rowCount > 0);
   }
 
-  async recordPendingSaveBackoff(slug, family, expectedPrSha, currentAttempts = 0) {
+  async recordPendingSaveBackoff(
+    slug,
+    family,
+    expectedPrSha,
+    currentAttempts = 0,
+    state = 'failed-checks',
+  ) {
     if (typeof this.pool?.query !== 'function') return;
     const attempts = (Number(currentAttempts) || 0) + 1;
-    const delayMs = this.nextPendingSaveBackoffMs('failed-checks', attempts);
+    const delayMs = this.nextPendingSaveBackoffMs(state, attempts);
     const nowDate = new Date(this.now());
     const nextAttemptAt = new Date(this.now() + delayMs);
     await this.pool.query(
@@ -3403,13 +3569,13 @@ export class ModelAuthStatus {
     const nowDate = new Date(this.now());
     if (expectedRequestedModel) {
       await this.pool.query(
-        `UPDATE model_auth_pending_saves SET reconciled = true, next_attempt_at = NULL, updated_at = $3 WHERE slug = $1 AND family = $2 AND requested_model = $4`,
+        `UPDATE model_auth_pending_saves SET reconciled = true, next_attempt_at = NULL, updated_at = $3 WHERE slug = $1 AND family = $2 AND (merged = true OR state = 'closed') AND requested_model = $4`,
         [slug, family, nowDate, expectedRequestedModel],
       );
       return;
     }
     await this.pool.query(
-      `UPDATE model_auth_pending_saves SET reconciled = true, next_attempt_at = NULL, updated_at = $3 WHERE slug = $1 AND family = $2`,
+      `UPDATE model_auth_pending_saves SET reconciled = true, next_attempt_at = NULL, updated_at = $3 WHERE slug = $1 AND family = $2 AND (merged = true OR state = 'closed')`,
       [slug, family, nowDate],
     );
   }
@@ -3420,7 +3586,7 @@ export class ModelAuthStatus {
     for (const r of rows) {
       if (!r || r.reconciled || r.state === 'closed') continue;
       const liveCurrent = reportedDefaultModelForAgents(agents, r.family, nowMs);
-      if (liveCurrent && liveCurrent === r.requestedModel) {
+      if (r.merged === true && liveCurrent && liveCurrent === r.requestedModel) {
         await this.markPendingSaveReconciled(slug, r.family, r.requestedModel).catch(() => {});
         continue;
       }
@@ -3510,16 +3676,23 @@ export class ModelAuthStatus {
       current.family,
       this.now(),
     );
-    if (currentModel && currentModel === current.requestedModel) {
+    const gatewayMatches = Boolean(currentModel && currentModel === current.requestedModel);
+    if (current.merged === true) {
+      if (gatewayMatches) {
+        await this.markPendingSaveReconciled(current.slug, current.family, current.requestedModel);
+        return { action: 'reconciled' };
+      }
+      return { action: 'awaiting-reconcile' };
+    }
+    if (current.state === 'closed') {
       await this.markPendingSaveReconciled(current.slug, current.family, current.requestedModel);
       return { action: 'reconciled' };
     }
-    if (current.merged === true) {
-      return { action: 'awaiting-reconcile' };
-    }
+    const isTerminal = TERMINAL_PENDING_SAVE_STATES.has(current.state);
     if (
-      TERMINAL_PENDING_SAVE_STATES.has(current.state) ||
-      (!ACTIVE_PENDING_SAVE_STATES.has(current.state) &&
+      (isTerminal && !gatewayMatches) ||
+      (!isTerminal &&
+        !ACTIVE_PENDING_SAVE_STATES.has(current.state) &&
         !RECOVERABLE_PENDING_SAVE_STATES.has(current.state))
     ) {
       return { action: 'skipped' };
@@ -3529,24 +3702,29 @@ export class ModelAuthStatus {
     if (nextAttemptMs != null && Number.isFinite(nextAttemptMs) && nowMs < nextAttemptMs) {
       return { action: 'deferred' };
     }
-    const createdMs = current.createdAt ? Date.parse(current.createdAt) : nowMs;
-    const ttlMs = RECOVERABLE_PENDING_SAVE_STATES.has(current.state)
-      ? this.recoverableSaveTtlMs
-      : this.pendingSaveTtlMs;
-    if (ttlMs > 0 && Number.isFinite(createdMs) && nowMs - createdMs >= ttlMs) {
-      await this.updatePendingSaveState(current.slug, current.family, {
-        state: 'expired',
-        outstanding: Array.isArray(current.outstanding) ? current.outstanding : [],
-        reason:
-          'pending save expired while waiting for checks or review; check the pull request or save again',
-        merged: false,
-        mergeSha: null,
-        reconciled: false,
-        expectedPrSha: current.prSha,
-        attempts: (Number(current.attempts) || 0) + 1,
-        nextAttemptAt: null,
-      });
-      return { action: 'expired' };
+    if (!isTerminal) {
+      const createdMs = current.createdAt ? Date.parse(current.createdAt) : nowMs;
+      const ttlMs = RECOVERABLE_PENDING_SAVE_STATES.has(current.state)
+        ? this.recoverableSaveTtlMs
+        : this.pendingSaveTtlMs;
+      if (ttlMs > 0 && Number.isFinite(createdMs) && nowMs - createdMs >= ttlMs) {
+        const nextAttempts = (Number(current.attempts) || 0) + 1;
+        await this.updatePendingSaveState(current.slug, current.family, {
+          state: 'expired',
+          outstanding: Array.isArray(current.outstanding) ? current.outstanding : [],
+          reason:
+            'pending save expired while waiting for checks or review; check the pull request or save again',
+          merged: false,
+          mergeSha: null,
+          reconciled: false,
+          expectedPrSha: current.prSha,
+          attempts: nextAttempts,
+          nextAttemptAt: gatewayMatches
+            ? new Date(nowMs + this.nextPendingSaveBackoffMs('expired', 1))
+            : null,
+        });
+        return { action: 'expired' };
+      }
     }
     const nextBackoffFor = (nextState) => {
       const recovering =
@@ -3569,16 +3747,19 @@ export class ModelAuthStatus {
       );
       return { action: 'pending' };
     }
-    if (fresh.merged) {
+    if (fresh.merged === true) {
       const mergeSha = fresh.mergeCommitSha || current.prSha;
-      const reason = 'pull request merged; waiting for the gateway to reconcile';
+      const reconciled = gatewayMatches;
+      const reason = reconciled
+        ? 'pull request merged and gateway reconciled'
+        : 'pull request merged; waiting for the gateway to reconcile';
       const updated = await this.updatePendingSaveState(current.slug, current.family, {
         state: 'merged',
         outstanding: [],
         reason,
         merged: true,
         mergeSha,
-        reconciled: false,
+        reconciled,
         expectedPrSha: current.prSha,
         nextAttemptAt: null,
       });
@@ -3601,9 +3782,9 @@ export class ModelAuthStatus {
           },
         },
       });
-      return { action: 'merged' };
+      return { action: reconciled ? 'reconciled' : 'merged' };
     }
-    if (fresh.state !== 'open') {
+    if (fresh.state === 'closed') {
       await this.updatePendingSaveState(current.slug, current.family, {
         state: 'closed',
         outstanding: [],
@@ -3615,6 +3796,25 @@ export class ModelAuthStatus {
         nextAttemptAt: null,
       });
       return { action: 'closed' };
+    }
+    if (fresh.state !== 'open') {
+      await this.recordPendingSaveBackoff(
+        current.slug,
+        current.family,
+        current.prSha,
+        current.attempts,
+      );
+      return { action: 'pending' };
+    }
+    if (isTerminal) {
+      await this.recordPendingSaveBackoff(
+        current.slug,
+        current.family,
+        current.prSha,
+        current.attempts,
+        current.state,
+      );
+      return { action: 'pending' };
     }
     if (fresh.draft) {
       await this.updatePendingSaveState(current.slug, current.family, {
@@ -3721,16 +3921,47 @@ export class ModelAuthStatus {
       const policy = await loadMergeClasses({ github: this.github, fleet: this.fleetCfg });
       const mergePaths = [current.path, ...(egressPath && egressHosts.length ? [egressPath] : [])];
       const mergeClass = classOf(repo, mergePaths, policy);
-      const gate = assertCanMerge({
-        mergeClass,
-        reviews: [],
-        checks,
-        author: fresh.author,
-        reviewerLogins: [],
-        humanLogins: [],
-        callerKind: 'hub-agent',
-        hubAgentMergeClasses: policy.hubAgent?.mergeWhenGreen || [],
-      });
+      const hubAgentMergeClasses = policy.hubAgent?.mergeWhenGreen || [];
+      const { reviews, reviewerLogins, humanLogins } = await this.loadMergeApprovalData(
+        repo,
+        current.prNumber,
+        { mergeClass, hubAgentMergeClasses },
+      );
+      let gate;
+      try {
+        gate = assertCanMerge({
+          mergeClass,
+          reviews,
+          checks,
+          author: fresh.author,
+          reviewerLogins,
+          humanLogins,
+          callerKind: 'hub-agent',
+          hubAgentMergeClasses,
+        });
+      } catch (err) {
+        if (
+          isAwaitingApprovalRefusal(err, {
+            mergeClass,
+            hubAgentMergeClasses,
+            reviewerLogins,
+            humanLogins,
+          })
+        ) {
+          await this.updatePendingSaveState(current.slug, current.family, {
+            state: 'pending-review',
+            outstanding: [],
+            reason: err.message,
+            merged: false,
+            mergeSha: null,
+            reconciled: false,
+            expectedPrSha: current.prSha,
+            ...nextBackoffFor('pending-review'),
+          });
+          return { action: 'pending' };
+        }
+        throw err;
+      }
       let queueOn = false;
       if (typeof this.github.pullRequestQueue === 'function') {
         try {
@@ -3773,14 +4004,17 @@ export class ModelAuthStatus {
       }
       if (result.merged) {
         const mergeSha = result.sha || fresh.headSha;
-        const reason = 'pull request merged; waiting for the gateway to reconcile';
+        const reconciled = gatewayMatches;
+        const reason = reconciled
+          ? 'pull request merged and gateway reconciled'
+          : 'pull request merged; waiting for the gateway to reconcile';
         const updated = await this.updatePendingSaveState(current.slug, current.family, {
           state: 'merged',
           outstanding: [],
           reason,
           merged: true,
           mergeSha,
-          reconciled: false,
+          reconciled,
           expectedPrSha: current.prSha,
           nextAttemptAt: null,
         });
@@ -4193,6 +4427,7 @@ export class ModelAuthStatus {
       });
     const pendingRows = await this.pendingSavesForSlug(slug);
     for (const pending of pendingRows) {
+      if (pending.merged !== true && pending.state !== 'closed') continue;
       const reported = reportedDefaultModelForAgents(input.agents, pending.family, nowMs);
       if (reported && reported === pending.requestedModel) {
         await this.markPendingSaveReconciled(slug, pending.family, pending.requestedModel).catch(
