@@ -64,11 +64,11 @@ Delegation, as ADR-009 names it:
 ```mermaid
 flowchart LR
   main["Tier 0 chief of staff"] --> specialist["Tier 1 sessions_send"]
-  main --> harness["Tier 2 sessions_spawn of a specialist"]
-  main --> worker["Tier 3 sessions_spawn of itself"]
+  main --> harness["Tier 2 card sub-agent for a specialist"]
+  main --> worker["Tier 3 card sub-agent on caller seat"]
 ```
 
-Tier 1 is a persistent seat with its own memory. Tier 2 is a fresh context that still carries that specialist's instructions and tools. Tier 3 is a bare worker on the caller's id. For pack seats, `subagents.allowAgents` comes from the pack and `subagents.model` is stripped so a spawn of those seats uses `agents.defaults.subagents.model` (`litellm/default`). `engineering` is pinned to that alias. A runtime specialist is the exception: boot and the sidecar keep `subagents.model`, on the subscription chain or on the coding alias, whichever tier main chose. Spawn depth and children-per-agent are profile values. The judgment of which tier to use lives in the seat's instructions, not in a separate service.
+Tier 1 is a persistent seat with its own memory. Tier 2 is a fresh context that still carries that specialist's instructions and tools. Tier 3 is a bare worker on the caller's id. Tiers 2 and 3 run as card sub-agents: a card with `BRIEF`, `BUDGET` (`runner: subagent`), and `SCOPE` (`agent: <seat>`), dispatched through the Control API (`control_api_request POST /api/tenants/<slug>/runners {"cardId": "<id>"}` on a spoke, or `POST /api/runners {"cardId": "<id>"}` for a hub agent). The policy plugin (`plugins/policy-engine/dist/card-spawn.js`) refuses a task `sessions_spawn` in favour of that card route; only the `channelPost=true` form without a task brief stays allowed. For pack seats, `subagents.allowAgents` comes from the pack and `subagents.model` is stripped so a spawn of those seats uses `agents.defaults.subagents.model` (`litellm/default`). `engineering` is pinned to that alias. A runtime specialist is the exception: boot and the sidecar keep `subagents.model`, on the subscription chain or on the coding alias, whichever tier main chose. Spawn depth and children-per-agent are profile values. The judgment of which tier to use lives in the seat's instructions, not in a separate service.
 
 Code changes go to coding runners, which are jobs on the hub, not a shell inside the spoke.
 
