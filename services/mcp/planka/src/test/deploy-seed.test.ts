@@ -363,9 +363,19 @@ test('spoke-deployment validates cleanly and enforces all 6 gated stages, owners
     /Terraform/i,
     /standing Planka/i,
     /primary model/i,
+    /§3c/,
+    /agent-to-agent core seats/i,
+    /§3d/,
+    /channel DM\/group policy/i,
   ]) {
     assert.match(allText, requiredPhrase, `spoke-deployment covers ${requiredPhrase}`);
   }
+
+  assert.doesNotMatch(
+    allText,
+    /does not yet emit an automated row/i,
+    'spoke-deployment still claims test-spoke.sh has no DM/group policy row',
+  );
 
   // Negative checks: missing stage, swapped stages, stage missing verify block, broken stage gate.
   const missingStage = structuredClone(manifest);
