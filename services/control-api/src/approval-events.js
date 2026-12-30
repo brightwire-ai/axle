@@ -203,6 +203,7 @@ export class MemoryApprovalDecisionsStore {
       summary: String(entry.summary || ''),
       slug: String(entry.slug || 'hub'),
       createdAt: existing?.createdAt || nowIso,
+      cycleKey: existing?.cycleKey || String(entry.cycleKey || existing?.createdAt || nowIso),
     };
     this.pending.set(this.pendingKey(row.targetKind, row.targetId), row);
     return { ...row };
@@ -347,8 +348,8 @@ export class PgApprovalDecisionsStore {
     const nowIso = isoOf(entry.now) || new Date().toISOString();
     const { rows } = await this.pool.query(
       `INSERT INTO approval_pending (
-         target_kind, target_id, action_id, payload_hash, expires_at, card_id, thread_ref, summary, slug, created_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         target_kind, target_id, action_id, payload_hash, expires_at, card_id, thread_ref, summary, slug, cycle_key, created_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
        ON CONFLICT (target_kind, target_id) DO UPDATE SET
          action_id = EXCLUDED.action_id,
          payload_hash = EXCLUDED.payload_hash,
@@ -368,6 +369,7 @@ export class PgApprovalDecisionsStore {
         entry.threadRef || null,
         String(entry.summary || ''),
         String(entry.slug || 'hub'),
+        String(entry.cycleKey || nowIso),
         nowIso,
       ],
     );
@@ -402,6 +404,18 @@ export class PgApprovalDecisionsStore {
     const id = entry.id || randomUUID();
     const key = entry.idempotencyKey ? String(entry.idempotencyKey) : null;
     const nowIso = isoOf(entry.now) || new Date().toISOString();
+    const decided = entry.state === 'approved' || entry.state === 'rejected';
+    if (decided) {
+      const latest = await this.findLatestByTarget(entry.targetKind, entry.targetId);
+      if (
+        latest &&
+        (latest.state === 'approved' || latest.state === 'rejected') &&
+        (entry.targetKind !== 'card' ||
+          String(latest.cycleKey || '') === String(entry.cycleKey || ''))
+      ) {
+        return { ok: false, reason: 'already_decided', existing: latest };
+      }
+    }
     try {
       const { rows } = await this.pool.query(
         `INSERT INTO approval_decisions (
@@ -528,6 +542,7 @@ function mapPgPending(r) {
     threadRef: r.thread_ref || null,
     summary: String(r.summary || ''),
     slug: String(r.slug || 'hub'),
+    cycleKey: String(r.cycle_key || ''),
     createdAt: isoOf(r.created_at),
   };
 }
@@ -971,12 +986,17 @@ export class ApprovalCoordinator {
         if (filter === 'all' || formatted.status === filter) out.push(formatted);
       }
     }
+    let listedReview = false;
+    const reviewIds = new Set();
     if (typeof this.listReviewCards === 'function') {
       try {
         const cards = await this.listReviewCards();
+        listedReview = true;
         for (const card of Array.isArray(cards) ? cards : []) {
           const cardId = String(card?.cardId || card?.id || '').trim();
           if (!cardId) continue;
+          reviewIds.add(cardId);
+          const enteredAt = card.listChangedAt || card.enteredReviewAt || '';
           await this.registerPending({
             targetKind: 'card',
             targetId: cardId,
@@ -984,6 +1004,7 @@ export class ApprovalCoordinator {
             summary: String(card.summary || card.name || `Card ${cardId}`).slice(0, 240),
             cardId,
             slug: this.hubSlug,
+            cycleKey: enteredAt ? String(enteredAt) : '',
           });
         }
       } catch (err) {
@@ -994,11 +1015,14 @@ export class ApprovalCoordinator {
       const pendingCards = await this.store.listPending({ limit: cap });
       for (const pending of pendingCards) {
         if (pending.targetKind !== 'card') continue;
+        if (listedReview && !reviewIds.has(pending.targetId)) {
+          await this.store.clearPending('card', pending.targetId);
+          continue;
+        }
         const decision = await this.store.findLatestByTarget('card', pending.targetId);
+        const cycle = pending.cycleKey || pending.createdAt || '';
         const current =
-          decision && String(decision.cycleKey || '') === String(pending.createdAt || '')
-            ? decision
-            : null;
+          decision && String(decision.cycleKey || '') === String(cycle) ? decision : null;
         const formatted = this._formatCard(pending, current);
         if (filter === 'all' || formatted.status === filter) out.push(formatted);
       }
@@ -1481,7 +1505,9 @@ export class ApprovalCoordinator {
         await this._wake();
       }
 
-      if (typeof this.store.clearPending === 'function') {
+      // Cards stay registered for the open review cycle so a later listing
+      // cannot mint a new cycle while the card is still on the review list.
+      if (targetKind !== 'card' && typeof this.store.clearPending === 'function') {
         await this.store.clearPending(targetKind, targetId);
       }
 
@@ -1551,7 +1577,7 @@ export class ApprovalCoordinator {
         threadRef: pending.threadRef,
         summary: pending.summary,
         resource: `card:${targetId}`,
-        cycleKey: pending.createdAt || pending.payloadHash || '',
+        cycleKey: pending.cycleKey || pending.createdAt || pending.payloadHash || '',
       };
     }
     if (!this.requests?.get) throw new HttpError(503, 'requests service is not configured');

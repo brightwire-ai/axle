@@ -2946,10 +2946,9 @@ export class Runners {
         actionId: 'runner.dispatch.draft_pr',
       },
     };
-    if (!verified) {
-      await this.audit?.append?.({ ...auditBase, event: 'approval.denied' });
-      throw new HttpError(403, 'instruction dispatch requires a verified human hub-admin session');
-    }
+    // Assistant-account and other non-verified callers keep today's gates.
+    // Instruction only skips the hop for a verified human hub-admin.
+    if (!verified) return { skippedHop: false };
     if (!flagOn) {
       await this.audit?.append?.({
         ...auditBase,

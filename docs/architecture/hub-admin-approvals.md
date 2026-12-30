@@ -39,7 +39,7 @@ Hub Pulse shows a Pending Approvals panel on `/assistant` and a deep-link page a
 
 Every decision and refusal is audited with approver, surface (`pulse-assistant`, `pulse-support`, `planka`, `mattermost`, `teams`), scope, and tier.
 
-A duplicate approval returns `409`. An expired approval returns `410`. Both are audited. Expiry is re-checked before resume.
+A duplicate approval returns `409`. An expired approval returns `410`. Both are audited. Expiry is re-checked before resume. A card review cycle begins when the card enters the review list and stays open while the card remains there. Re-listing reuses that cycle, so a second approve is a duplicate and writes no extra resume row. A later re-entry starts a new cycle.
 
 ## Auto-resume
 

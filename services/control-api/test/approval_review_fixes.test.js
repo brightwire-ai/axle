@@ -402,6 +402,7 @@ test('a card can be approved again in a later review cycle', async () => {
   });
   const first = await approvals.decide(ADMIN, 'card:9', 'approve');
   assert.equal(first.ok, true);
+  await store.clearPending('card', '9');
   await store.putPending({
     targetKind: 'card',
     targetId: '9',
@@ -411,4 +412,50 @@ test('a card can be approved again in a later review cycle', async () => {
   });
   const second = await approvals.decide(ADMIN, 'card:9', 'approve');
   assert.equal(second.ok, true);
+});
+
+test('re-listing a card still on review reuses the cycle and a duplicate approve is 409', async () => {
+  const store = new MemoryApprovalDecisionsStore();
+  const queue = new MemoryMentionQueue();
+  let onReview = true;
+  const approvals = new ApprovalCoordinator({
+    mentionQueue: queue,
+    audit: new FakeAudit(),
+    store,
+    listReviewCards: async () => (onReview ? [{ cardId: '9', name: 'Card 9' }] : []),
+    now: () => Date.parse('2026-12-30T00:00:00.000Z'),
+  });
+  const firstList = await approvals.listApprovals(ADMIN, { status: 'pending' });
+  assert.equal(
+    firstList.approvals.some((row) => row.approvalId === 'card:9'),
+    true,
+  );
+  const firstCycle = (await store.getPending('card', '9')).cycleKey;
+  const approved = await approvals.decide(ADMIN, 'card:9', 'approve');
+  assert.equal(approved.ok, true);
+  const secondList = await approvals.listApprovals(ADMIN, { status: 'pending' });
+  assert.equal(
+    secondList.approvals.some((row) => row.approvalId === 'card:9'),
+    false,
+  );
+  assert.equal((await store.getPending('card', '9')).cycleKey, firstCycle);
+  await assert.rejects(
+    () => approvals.decide(ADMIN, 'card:9', 'approve'),
+    (err) => err.status === 409,
+  );
+  assert.equal([...queue.rows.values()].filter((r) => r.kind === 'approval.resumed').length, 1);
+  onReview = false;
+  await approvals.listApprovals(ADMIN, { status: 'pending' });
+  assert.equal(await store.getPending('card', '9'), null);
+  onReview = true;
+  approvals.now = () => Date.parse('2026-12-30T02:00:00.000Z');
+  const thirdList = await approvals.listApprovals(ADMIN, { status: 'pending' });
+  assert.equal(
+    thirdList.approvals.some((row) => row.approvalId === 'card:9'),
+    true,
+  );
+  assert.notEqual((await store.getPending('card', '9')).cycleKey, firstCycle);
+  const again = await approvals.decide(ADMIN, 'card:9', 'approve');
+  assert.equal(again.ok, true);
+  assert.equal([...queue.rows.values()].filter((r) => r.kind === 'approval.resumed').length, 2);
 });

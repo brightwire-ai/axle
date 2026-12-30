@@ -29,6 +29,13 @@ const ASSISTANT = {
   binding: 'hub',
   email: 'bot@example.com',
 };
+const ASSISTANT_HUMAN = {
+  kind: 'human',
+  role: 'hub-admin',
+  binding: 'hub',
+  email: 'bot@example.com',
+  subject: 'bot-sub',
+};
 
 function description(owns = 'docs/**') {
   return [
@@ -90,6 +97,7 @@ function setup({ flag = false, owns = 'docs/**', listName = 'In Progress' } = {}
       timeoutSeconds: 1800,
       llm: { enabled: true },
       instructionDispatchEnabled: flag,
+      assistantAccounts: ['bot@example.com'],
     },
   });
   return { runners, audit };
@@ -151,8 +159,17 @@ test('instruction dispatch is refused when the flag is off', async () => {
   );
 });
 
-test('assistant principal cannot use instruction dispatch', async () => {
-  const { runners } = setup({ flag: true });
+test('flag on still lets an assistant-account human dispatch a card that is not on review', async () => {
+  const { runners } = setup({ flag: true, listName: 'In Progress' });
+  const created = await runners.dispatchCard({ card: CARD }, ASSISTANT_HUMAN, {
+    slug: 'hub',
+    instruction: true,
+  });
+  assert.ok(created?.id);
+});
+
+test('assistant principal cannot skip the review-list hop', async () => {
+  const { runners } = setup({ flag: true, listName: 'Human Review' });
   await assert.rejects(
     () =>
       runners.dispatchCard({ card: CARD }, ASSISTANT, {
