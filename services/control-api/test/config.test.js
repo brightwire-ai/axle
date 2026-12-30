@@ -228,6 +228,22 @@ test('runner and reviewer configuration: defaults, lists, auto review only with 
   assert.equal(loadConfig({ ...base, RUNNER_BRIEF_IS_DATA: 'true' }).runners.briefIsData, true);
   assert.equal(loadConfig({ ...base, RUNNER_BRIEF_IS_DATA: 'false' }).runners.briefIsData, false);
   assert.equal(
+    cfg.runners.validatePrMetadata,
+    false,
+    'PR metadata validation stays off until RUNNER_VALIDATE_PR_METADATA=true',
+  );
+  assert.equal(
+    loadConfig({ ...base, RUNNER_VALIDATE_PR_METADATA: 'true' }).runners.validatePrMetadata,
+    true,
+  );
+  for (const val of ['false', '1', 'TRUE', '']) {
+    assert.equal(
+      loadConfig({ ...base, RUNNER_VALIDATE_PR_METADATA: val }).runners.validatePrMetadata,
+      false,
+      `RUNNER_VALIDATE_PR_METADATA=${JSON.stringify(val)} stays off`,
+    );
+  }
+  assert.equal(
     cfg.runners.egressAllowlist,
     false,
     'F4 egress stays off until RUNNER_EGRESS_ALLOWLIST=true',

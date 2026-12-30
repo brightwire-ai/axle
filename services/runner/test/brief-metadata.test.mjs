@@ -1,0 +1,347 @@
+// Opt-in pull-request Class and Playbook metadata validation in the runner image.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  assertPullRequestMetadata,
+  PULL_REQUEST_CLASSES,
+  PULL_REQUEST_PLAYBOOKS,
+  prMetadataEnforcementEnabled,
+  validatePullRequestMetadata,
+} from '../src/brief-metadata.mjs';
+
+const RUNNER_ENTRY = fileURLToPath(new URL('../src/runner.mjs', import.meta.url));
+const JOB_ID = '11111111-2222-4333-8444-555555555555';
+
+function makeClaim(overrides = {}) {
+  return {
+    id: JOB_ID,
+    repo: 'example-org/axle',
+    base: 'main',
+    branch: 'card/120-metadata',
+    title: 'docs: update runbook',
+    body: 'Update the operator runbook.',
+    commitMessage: 'docs: update runbook',
+    pullRequest: true,
+    task: {
+      kind: 'edit',
+      ops: [{ op: 'append-line', path: 'docs/runbook.md', line: '- note' }],
+    },
+    author: { name: 'axle-runner[bot]', email: 'axle-runner@noreply.invalid' },
+    github: { token: 'ghs_test_token_value', expiresAt: '2099-01-01T00:00:00Z' },
+    ...overrides,
+  };
+}
+
+test('constants and enforcement default off', () => {
+  assert.deepEqual(PULL_REQUEST_CLASSES, ['green', 'a', 'b', 'core']);
+  assert.deepEqual(PULL_REQUEST_PLAYBOOKS, ['bug-fix', 'feature', 'refactor', 'babysit']);
+  assert.equal(prMetadataEnforcementEnabled({}), false);
+  for (const val of ['', 'false', '0', '1', 'TRUE', 'yes']) {
+    assert.equal(prMetadataEnforcementEnabled({ RUNNER_VALIDATE_PR_METADATA: val }), false);
+  }
+  assert.equal(prMetadataEnforcementEnabled({ RUNNER_VALIDATE_PR_METADATA: 'true' }), true);
+
+  // Flag off allows existing claims without Class or Playbook.
+  const off = assertPullRequestMetadata(makeClaim(), { env: {} });
+  assert.deepEqual(off, {
+    ok: true,
+    skipped: true,
+    skipReason: 'disabled',
+    errors: [],
+    message: '',
+  });
+
+  // Explicit enabled: false overrides env.
+  const explicitOff = assertPullRequestMetadata(makeClaim(), {
+    enabled: false,
+    env: { RUNNER_VALIDATE_PR_METADATA: 'true' },
+  });
+  assert.deepEqual(explicitOff, {
+    ok: true,
+    skipped: true,
+    skipReason: 'disabled',
+    errors: [],
+    message: '',
+  });
+});
+
+test('non-PR claims skip validation even when enforcement is enabled', () => {
+  const editPreview = assertPullRequestMetadata(
+    makeClaim({ pullRequest: false, branch: 'site-preview/acme', body: '' }),
+    { env: { RUNNER_VALIDATE_PR_METADATA: 'true' } },
+  );
+  assert.deepEqual(editPreview, {
+    ok: true,
+    skipped: true,
+    skipReason: 'non-pr',
+    errors: [],
+    message: '',
+  });
+
+  const llmPreview = assertPullRequestMetadata(
+    makeClaim({
+      pullRequest: false,
+      branch: 'site-preview/acme',
+      body: '',
+      task: { kind: 'llm', brief: 'Tweak hero text.' },
+    }),
+    { enabled: true },
+  );
+  assert.deepEqual(llmPreview, {
+    ok: true,
+    skipped: true,
+    skipReason: 'non-pr',
+    errors: [],
+    message: '',
+  });
+});
+
+test('valid Class and Playbook values pass including trailing prose', () => {
+  const validClaims = [
+    makeClaim({ body: 'Class: green\nPlaybook: feature' }),
+    makeClaim({ body: 'Class: a. Reviewer merges on green.\nPlaybook: refactor (no behavior change)' }),
+    makeClaim({ body: 'Class: b — human merges.\nPlaybook: babysit: fix CI on #12' }),
+    makeClaim({ body: 'Class: core (owner merges)\nPlaybook: feature — add opt-in flag' }),
+    makeClaim({ body: 'Class: b, human merges\nPlaybook: refactor, keep checks green' }),
+    makeClaim({ body: 'Class: b; cost impact: none\nPlaybook: feature; see section 2' }),
+    makeClaim({ body: 'Class: a reviewer merges\nPlaybook: feature. Data shape below.' }),
+    makeClaim({
+      body: 'Card: https://boards.example.test/cards/120',
+      task: {
+        kind: 'llm',
+        brief: [
+          'Class: b — human merges.',
+          'Playbook: bug-fix — repro first',
+          '## ACCEPTANCE',
+          '- node --test services/runner/test/brief-metadata.test.mjs',
+        ].join('\n'),
+      },
+    }),
+    makeClaim({
+      body: 'Class: a\nPlaybook: bug-fix\nno-automated-repro: hardware only',
+      task: { kind: 'llm', brief: 'Fix hardware timeout.' },
+    }),
+    makeClaim({
+      body: 'Class: a\nCard: https://boards.example.test/cards/120',
+      task: { kind: 'llm', playbook: 'feature', brief: 'Add option.' },
+    }),
+  ];
+  for (const claim of validClaims) {
+    const res = validatePullRequestMetadata(claim);
+    assert.equal(res.ok, true, res.message);
+    assert.equal(assertPullRequestMetadata(claim, { enabled: true }).ok, true);
+  }
+});
+
+test('unclosed fence in task.brief does not hide Class or Playbook in body', () => {
+  const claim = makeClaim({
+    body: 'Class: a — reviewer merges\nPlaybook: feature — opt-in flag',
+    task: {
+      kind: 'llm',
+      brief: 'Example:\n```markdown\nunclosed fence',
+    },
+  });
+  const res = validatePullRequestMetadata(claim);
+  assert.equal(res.ok, true, res.message);
+});
+
+test('missing, malformed, and fenced-only values fail with actionable refusal details', () => {
+  const badClaims = [
+    [
+      'missing both',
+      makeClaim({ body: 'Plain description' }),
+      [/Class line/, /Playbook line/, /^pull request brief metadata invalid:/],
+    ],
+    [
+      'empty Class and Playbook',
+      makeClaim({ body: 'Class:\nPlaybook:' }),
+      [/Class line is empty/, /Playbook line is empty/],
+    ],
+    [
+      'invalid Class token',
+      makeClaim({ body: 'Class: banana\nPlaybook: feature' }),
+      [/invalid Class line value "banana"/],
+    ],
+    [
+      'malformed Class attached suffix',
+      makeClaim({ body: 'Class: core-extra\nPlaybook: feature' }),
+      [/invalid Class line value "core-extra"/],
+    ],
+    [
+      'dangling Class separator',
+      makeClaim({ body: 'Class: a —\nPlaybook: feature' }),
+      [/malformed Class line for "a"/],
+    ],
+    [
+      'invalid Playbook token',
+      makeClaim({ body: 'Class: a\nPlaybook: investigation' }),
+      [/invalid Playbook value "investigation"/],
+    ],
+    [
+      'dangling Playbook separator',
+      makeClaim({ body: 'Class: a\nPlaybook: bug-fix —' }),
+      [/malformed Playbook line for "bug-fix"/],
+    ],
+    [
+      'malformed structured task.playbook',
+      makeClaim({
+        body: 'Class: a\nPlaybook: feature',
+        task: { kind: 'llm', playbook: 'bug-fix\n## injected', brief: 'Class: a\nPlaybook: feature' },
+      }),
+      [/Playbook/],
+    ],
+    [
+      'fenced examples do not satisfy check',
+      makeClaim({
+        body: '```markdown\nClass: a\nPlaybook: feature\n```',
+      }),
+      [/Class line/, /Playbook line/],
+    ],
+    [
+      'bug-fix missing failing command or waiver',
+      makeClaim({
+        body: 'Class: a\nPlaybook: bug-fix — repro first\n## ACCEPTANCE\n- looks fixed',
+      }),
+      [/failing command/],
+    ],
+  ];
+
+  for (const [label, claim, patterns] of badClaims) {
+    const res = validatePullRequestMetadata(claim);
+    assert.equal(res.ok, false, `expected failure: ${label}`);
+    for (const pattern of patterns) {
+      assert.match(res.message, pattern, `${label}: ${res.message}`);
+    }
+    assert.throws(
+      () => assertPullRequestMetadata(claim, { enabled: true }),
+      (err) => err.code === 'invalid-pr-metadata' && Array.isArray(err.details),
+      label,
+    );
+  }
+});
+
+test('runner.mjs calls assertPullRequestMetadata after claim and before clone/work', () => {
+  const src = fs.readFileSync(RUNNER_ENTRY, 'utf8');
+  const claimAt = src.indexOf('c = await claim();');
+  const checkAt = src.indexOf('assertPullRequestMetadata(c, { env: process.env });');
+  const cloneAt = src.indexOf('branchState = cloneAndBranch(c);');
+  const llmAt = src.indexOf('await runLlmTask(c, branchState)');
+  const opsAt = src.indexOf('applyOps(REPO_DIR');
+  assert.ok(claimAt > 0, 'claim() present');
+  assert.ok(checkAt > claimAt, 'assertPullRequestMetadata runs after claim()');
+  assert.ok(cloneAt > checkAt, 'assertPullRequestMetadata runs before cloneAndBranch()');
+  assert.ok(llmAt > checkAt, 'assertPullRequestMetadata runs before runLlmTask()');
+  assert.ok(opsAt > checkAt, 'assertPullRequestMetadata runs before applyOps()');
+});
+
+async function runRunnerAgainstMock({ claimPayload, envOverrides = {} }) {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'axle-meta-run-'));
+  const results = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+    });
+    req.on('end', () => {
+      if (req.method === 'POST' && req.url === `/api/runners/${JOB_ID}/claim`) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(claimPayload));
+        return;
+      }
+      if (req.method === 'POST' && req.url === `/api/runners/${JOB_ID}/heartbeat`) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.method === 'POST' && req.url === `/api/runners/${JOB_ID}/result`) {
+        results.push(JSON.parse(raw || '{}'));
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const env = {
+      PATH: '/usr/local/bin:/usr/bin:/bin',
+      HOME: workDir,
+      RUNNER_WORK_DIR: workDir,
+      RUNNER_JOB_ID: JOB_ID,
+      AXLE_CONTROL_API_URL: `http://127.0.0.1:${port}`,
+      RUNNER_BOOTSTRAP_TOKEN: 'axr_test_bootstrap',
+      ...envOverrides,
+    };
+    const exitCode = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [RUNNER_ENTRY], {
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      child.on('error', reject);
+      child.on('close', resolve);
+    });
+    return {
+      exitCode,
+      results,
+      repoExists: fs.existsSync(path.join(workDir, 'repo')),
+    };
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+test('runtime: RUNNER_VALIDATE_PR_METADATA=true refuses invalid PR claim before cloning', async () => {
+  const res = await runRunnerAgainstMock({
+    claimPayload: makeClaim({ body: 'Class: bogus\nPlaybook: feature' }),
+    envOverrides: { RUNNER_VALIDATE_PR_METADATA: 'true' },
+  });
+  assert.equal(res.exitCode, 1);
+  assert.equal(res.repoExists, false, 'runner must not clone repo on invalid metadata');
+  assert.equal(res.results.length, 1);
+  assert.equal(res.results[0].status, 'failed');
+  assert.match(res.results[0].error, /invalid Class line value "bogus"/);
+});
+
+test('runtime: default-off runner does not refuse PR claim missing Class/Playbook', async () => {
+  const res = await runRunnerAgainstMock({
+    claimPayload: makeClaim({ body: 'No Class or Playbook line.' }),
+    envOverrides: {
+      // Point git at an empty PATH? No, let it fail at clone with non-metadata error.
+      PATH: '/usr/local/bin:/usr/bin:/bin',
+    },
+  });
+  assert.equal(res.results.length, 1);
+  assert.equal(res.results[0].status, 'failed');
+  assert.doesNotMatch(
+    res.results[0].error,
+    /Class line|Playbook|pull request brief metadata invalid/,
+  );
+});
+
+test('runtime: RUNNER_VALIDATE_PR_METADATA=true allows non-PR preview claim without Class/Playbook', async () => {
+  const res = await runRunnerAgainstMock({
+    claimPayload: makeClaim({
+      pullRequest: false,
+      branch: 'site-preview/acme',
+      body: 'No Class or Playbook line.',
+    }),
+    envOverrides: { RUNNER_VALIDATE_PR_METADATA: 'true' },
+  });
+  assert.equal(res.results.length, 1);
+  assert.equal(res.results[0].status, 'failed');
+  assert.doesNotMatch(
+    res.results[0].error,
+    /Class line|Playbook|pull request brief metadata invalid/,
+  );
+});

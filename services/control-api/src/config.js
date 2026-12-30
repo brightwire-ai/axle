@@ -1417,6 +1417,9 @@ export function loadConfig(env = process.env) {
       // text, and the run stores provenance. Off until a person sets
       // RUNNER_BRIEF_IS_DATA=true. Off, parsing stays first-wins.
       briefIsData: (env.RUNNER_BRIEF_IS_DATA || 'false') === 'true',
+      // Opt-in pull-request brief metadata validation (Class + Playbook).
+      // Off until a person sets RUNNER_VALIDATE_PR_METADATA=true.
+      validatePrMetadata: (env.RUNNER_VALIDATE_PR_METADATA || 'false') === 'true',
       // F4. Both off until a person turns them on. Egress names are enforced in
       // the runner namespace; this flag is the same chart value, for the report
       // and for a job that reads it. The ceiling adds max_budget on the run key.
