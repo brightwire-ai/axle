@@ -9,7 +9,7 @@ description: >-
   or tier choice (delegation-tiers).
 metadata:
   owner: hub-admin
-  version: 1.2.0
+  version: 1.2.1
   verification: fixtures/hub-operating-reference.eval.yaml
   origin: "hub pack 0.3.0 (gateway templates GT09): the shared half of the 0.2.x MEMORY.md seeds; 1.0.2 a merge this team may not do goes through hub-escalation; 1.0.3 hub-agent project-sweep pointer; hub-customer 0.1.0: three role seats (main, engineering, reviewer), no persona names; 1.1.0 AP1 retires assistant mentions in favor of direct human @<hub admin> escalation"
 ---
@@ -59,10 +59,10 @@ Control API when a fact matters (`GET /api/docs?repo=<platform repo>&path=<path>
   `GET /api/tenants/<slug>/breakglass` and report grants.
 
 ## 3. Changes are pull requests
-- A coding runner opens every change: `POST /api/runners {repo, title, body, reason, ticket, review: true,
-  task: {kind: edit, ops: [{op: replace|append-line|write, path, ...}]}}`; `GET /api/runners/<id>` for the
-  record and log. Code and config changes are the `engineering` seat's (`coder-dispatch`); `main` may
-  brief a routine edit in its own domain (a pin, a policy file, a doc).
+- A coding runner opens every change: write BRIEF, SCOPE, VERIFY and BUDGET on the card, then
+  `POST /api/runners {"cardId": "<id>"}`; `GET /api/runners/<id>` for the record and log. Code and
+  config changes are the `engineering` seat's (`coder-dispatch`); `main` may brief a routine edit in
+  its own domain (a pin, a policy file, a doc). Review is the `reviewer` seat plus repository policy.
 - The `reviewer` seat reviews every runner PR (`critical-review`); CI and the merge class decide the merge. A spoke pack pin (only `pack.version` + `pack.image` in one `spokes/<slug>/values.yaml`) is class a: the hub agent merges it once the pin is authorised and the spoke idle check passes.
   No hub seat merges its own work. A merge or review this team may not do, red checks, a conflict, a failed runner,
   or a card in Blockers or Admin Review escalates directly to the human hub admin (`@<hub admin>`, `hub-escalation`):

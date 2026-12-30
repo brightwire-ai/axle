@@ -13,7 +13,8 @@ cases:
     - repo_pulls
     - plan-template.md
     - POST /api/runners
-    - '"op": "write"'
+    - '{"cardId": "<id>"}'
+    - '## SCOPE'
     - docs/plan/
     - draft
     - Sources per section
@@ -22,6 +23,7 @@ cases:
     - gh pr
     - git push
     - --squash
+    - '"op": "write"'
     responseMarkers:
     - pull
     - draft

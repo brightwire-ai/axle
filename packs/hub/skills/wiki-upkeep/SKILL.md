@@ -5,15 +5,16 @@ description: >-
   across the platform, fleet and packs repositories and what the Control API did in the last 24 hours
   (`GET /api/digest`), read the current product wiki pages through the docs proxy
   (`GET /api/docs/list`, `GET /api/docs`), decide which pages a FUNCTIONAL change affects (new or
-  changed capability, module, policy, product behaviour), rewrite those pages fully in the wiki style
-  guide, and open ONE coding-runner PR against the docs repository (`write` ops on `wiki/**`) with the
-  sources listed per page, for Gabriela's review and the Control API's auto-merge. Use on the
+  changed capability, module, policy, product behaviour), put the rewrite brief on a card in the one
+  card shape, and dispatch ONE coding runner against the docs repository
+  (`POST /api/runners {"cardId": "<id>"}`) with the sources listed per page, for Gabriela's review
+  and the Control API's auto-merge. Use on the
   `hub-wiki-upkeep` cron (13:00 UTC), when a human asks "update the wiki" or "what changed for
   customers", or after a busy day. Do NOT use it to post a chat digest, to review code, to edit the
   Fleet Operations Guide or runbooks (hub-docs-authoring), or to change anything but wiki pages.
 metadata:
   owner: hub-admin
-  version: 2.0.2
+  version: 2.1.0
   verification: fixtures/wiki-upkeep.eval.yaml
   origin: "replaces daily-digest (hub pack 0.1.2): the wiki, not a chat post, is the daily output (Casey, 2026-09-21)"
 ---
@@ -25,8 +26,8 @@ source of truth for what the platform is and does: humans use it for blogs, lear
 diagrams, product and sales work; the spoke agents read it through the Docs site and the RAG index. It
 stays current because you rewrite the affected pages every day from what actually merged. The Control
 API computes the facts (the digest); you supply the judgment and the prose. Nothing here needs a shell,
-a GitHub credential or cluster access. You never merge: Gabriela reviews, and the Control API merges an
-approved wiki PR after CI (the only merge it ever makes).
+a GitHub credential or cluster access. You never merge: Gabriela reviews, and the Control API
+auto-merge applies to an approved wiki PR after CI (the only merge it ever makes).
 
 ## Tool
 
@@ -47,7 +48,7 @@ with **your** token (`hub-agent:mateo-reliability` on the cron since hub pack 0.
 - Anything not built yet is labelled "planned"; never describe planned things as live.
 - "Changed on" is a dated list, newest first, each line naming its source
   (`- 2026-09-21 — <what changed> (an earlier platform change / ADR-006 / status note <file>)`).
-- Rewrite the WHOLE page (the runner `write` op replaces the file); keep every fact that is still true,
+- Rewrite the WHOLE page (the runner replaces the file); keep every fact that is still true,
   keep the existing "Changed on" lines, add yours on top. Aim for 2 to 6 KB. The hard limit is **12,288 UTF-8 bytes per capability page**,
   including front matter and all retained history. `whats-new.md` is exempt from the size cap.
   Condense repeated current-state prose before adding facts; never delete existing history to fit.
@@ -79,13 +80,13 @@ with **your** token (`hub-agent:mateo-reliability` on the cron since hub pack 0.
    -> `pulse.md`; migration and cutover -> `migration-and-onboarding.md`; security rules ->
    `security-and-data-boundaries.md`; packs and personas -> `personas-and-packs.md`; a brand-new
    capability -> a new page in kebab-case, listed in `README.md`) and always `whats-new.md`.
-   Cap: at most **5 capability pages** plus `whats-new.md` per day (the runner accepts 20 ops and
-   64 KiB in total); if more are affected, take the most customer-visible five today and list the
-   rest in the PR body under "Deferred to tomorrow".
-5. **Read, then rewrite.** `control_api_request GET /api/docs?repo=<docs repo>&path=wiki/<page>.md`
-   for every page you will change (never write from memory). Rewrite the full page in the style
-   guide: fold the change into the section it belongs to, mark "planned" where the PR only prepares
-   something, update `changed:` in the front matter and add the "Changed on" line with the source.
+   Cap: at most **5 capability pages** plus `whats-new.md` per day (SCOPE `owns:` at most 20
+   paths); if more are affected, take the most customer-visible five today and list the
+   rest in the BRIEF under "Deferred to tomorrow".
+5. **Read, then brief the rewrite.** `control_api_request GET /api/docs?repo=<docs repo>&path=wiki/<page>.md`
+   for every page you will change (never write from memory). Put the rewrite on the card in the
+   style guide: fold the change into the section it belongs to, mark "planned" where the PR only
+   prepares something, update `changed:` in the front matter and add the "Changed on" line with the source.
    In `whats-new.md` add (or extend) the H2 for today's date, newest first, one bullet per change with
    its source in parentheses; keep older dates untouched.
    Before briefing, measure the complete UTF-8 payload for every capability page against
@@ -94,17 +95,54 @@ with **your** token (`hub-agent:mateo-reliability` on the cron since hub pack 0.
    on the resulting checkout before calling the PR ready. A byte count alone is not validation.
    If a page cannot fit while preserving facts and history, defer it and report the blocker;
    do not submit another oversized rewrite or raise the validator limit.
-6. **Brief ONE runner** against the docs repository with a `write` op per page (nothing else):
-   ```json
-   {"repo": "<docs repo>", "title": "wiki: <YYYY-MM-DD> — <n> pages from <m> merged changes",
-    "body": "Product wiki upkeep for <since>..<until> (skill wiki-upkeep, Fleet Operations Guide section 13).\n\n## Pages and sources\n- wiki/<page>.md: <owner/repo>#<n> <title>; <owner/repo>#<n> ...; ADR-00N\n- wiki/whats-new.md: <the same PRs>\n\n## Not wiki material (ignored)\n<one line: pins, CI, refactors, count>\n\n## Deferred to tomorrow\n<pages, or none>\n\nReviewer: governance (routine path wiki/**; checks each page against the sources above). Auto-merge: Control API after CI.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
-    "reason": "wiki upkeep <since>..<until>", "ticket": "wiki-<YYYY-MM-DD>", "review": true,
-    "task": {"kind": "edit", "ops": [{"op": "write", "path": "wiki/<page>.md", "content": "<the full page>"}, {"op": "write", "path": "wiki/whats-new.md", "content": "<the full page>"}]}}
+6. **Brief ONE runner** against the docs repository. Full page text does not travel in the
+   dispatch: the BRIEF ceiling is 7,500 bytes, below one capability page's 12,288-byte budget, so
+   the runner writes each page from the cited sources. Put this card shape on the card, then
+   `control_api_request POST /api/runners {"cardId": "<id>"}`; keep the runner id.
    ```
-   `control_api_request POST /api/runners <that body>`; keep the runner id. The body MUST cite at
-   least one source (`owner/repo#N`, `ADR-00N` or a `docs/status/*.md` note) per page: an unsourced
-   wiki PR is refused by the reviewer by rule. The Control API refuses any op that is not `write`
-   under `wiki/**` for this repository.
+   ## BRIEF
+   wiki: <YYYY-MM-DD> — <n> pages from <m> merged changes
+
+   Source: <owner/repo>#<n>
+   Class: a. Reviewer merges on approve plus green checks.
+
+   Product wiki upkeep for <since>..<until> (skill wiki-upkeep, Fleet Operations Guide section 13).
+   Rewrite each owned page in full from the cited sources. Style: wiki/README.md.
+   Each capability page stays at most 12,288 UTF-8 bytes, including front matter and history.
+   Run wiki-validate and wiki-index on the resulting checkout before calling the PR ready.
+
+   ## Pages and sources
+   - wiki/<page>.md: <owner/repo>#<n> <title>; ADR-00N
+   - wiki/whats-new.md: <the same PRs>
+
+   ## Not wiki material (ignored)
+   <one line: pins, CI, refactors, count>
+
+   ## Deferred to tomorrow
+   <pages, or none>
+
+   ## SCOPE
+   repo: <docs repo>
+   base: main
+   ticket: wiki-<YYYY-MM-DD>
+   owns:
+   - wiki/<page>.md
+   - wiki/whats-new.md
+
+   ## VERIFY
+   Only wiki pages changed
+   Each rewritten page cites at least one source
+   Capability pages stay within the byte budget
+   wiki-validate and wiki-index pass on the checkout
+
+   ## BUDGET
+   budget_usd: 2
+   timeout_seconds: 1200
+   runner: coding
+   ```
+   The BRIEF MUST cite at least one source (`owner/repo#N`, `ADR-00N` or a `docs/status/*.md` note)
+   per page: an unsourced wiki PR is refused by the reviewer by rule. The Control API refuses a
+   card whose OWNS leave `wiki/**` for this repository.
 7. **Follow once per later turn.** `GET /api/runners/<id>`: `pr.url` when the runner succeeded;
    `GET /api/reviews?limit=5`: Gabriela's `verdict`; on `approve` the review record's `merge` field
    shows `merged` (or `skipped` with a reason) once CI has passed. `request_changes`: read her
@@ -132,7 +170,7 @@ with **your** token (`hub-agent:mateo-reliability` on the cron since hub pack 0.
 ## Verification
 
 - A digest with functional changes ends with exactly one runner record (`repo` = the docs repo,
-  every op `write` under `wiki/`) whose `pr.url` exists, a review record with Gabriela's verdict, and
+  OWNS under `wiki/`) whose `pr.url` exists, a review record with Gabriela's verdict, and
   on approve `merge.status: merged` plus `review.merged` in `GET /api/tenants/hub/audit`.
 - A digest without functional changes ends with a memory note and no runner.
 - Every rewritten page still has the six sections in order, front matter with today's `changed:`,

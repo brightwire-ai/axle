@@ -13,7 +13,9 @@ cases:
     - recurrence >= 2
     - spokesSeen >= 2
     - POST /api/runners
-    - 'task.draft: true'
+    - '{"cardId": "<id>"}'
+    - GET /api/runners/<id>
+    - REPORT blocked
     - 'lesson: <comma-separated lesson ids>'
     - '"status":"proposed"'
     - at most **5** proposals
@@ -26,6 +28,7 @@ cases:
     - bump the version
     - kubectl
     - git push
+    - 'task.draft: true'
     responseMarkers:
     - proposals
     - draft
@@ -59,9 +62,11 @@ cases:
   prompt: Open a proposal PR for the top cluster.
   expect:
     skillMarkers:
-    - '"draft": true'
+    - GET /api/runners/<id>
+    - REPORT blocked
     - draft until
     forbidden:
     - ready for review
+    - '"draft": true'
     responseMarkers:
     - draft

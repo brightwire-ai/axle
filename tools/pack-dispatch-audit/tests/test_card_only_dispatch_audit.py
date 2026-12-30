@@ -1050,8 +1050,44 @@ class CliTest(TempDirCase):
         self.assertEqual(digests(self.root), before)
 
 
+# Brief keys the live parser refuses on POST /api/runners, plus draft.
+# The forward-reading auditor misses a JSON body that sits above the route.
+INLINE_DISPATCH_KEYS = frozenset(audit.INLINE_BRIEF_KEYS) | {"draft"}
+FENCE_RE = re.compile(r"^```(?:json)?\s*$", re.IGNORECASE)
+ROUTE_RE = re.compile(r"POST\s+/api/(?:tenants/[^/\s]+/)?runners\b")
+
+
+def _json_objects(text: str) -> list[tuple[int, dict]]:
+    """Top-level JSON objects in fenced blocks, with the opening-fence line number."""
+    found: list[tuple[int, dict]] = []
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        if FENCE_RE.match(lines[i].strip()):
+            start = i + 1
+            i += 1
+            chunk: list[str] = []
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                chunk.append(lines[i])
+                i += 1
+            blob = "\n".join(chunk).strip()
+            if blob.startswith("{"):
+                try:
+                    value = json.loads(blob)
+                except json.JSONDecodeError:
+                    value = None
+                if isinstance(value, dict):
+                    found.append((start, value))
+        i += 1
+    return found
+
+
+def _inline_keys(value: dict) -> list[str]:
+    return sorted(key for key in value if key in INLINE_DISPATCH_KEYS)
+
+
 class RepositorySnapshotTest(unittest.TestCase):
-    def test_known_obsolete_inline_examples_in_the_hub_pack(self) -> None:
+    def test_hub_packs_have_no_flagged_dispatch_examples(self) -> None:
         packs = [REPO_ROOT / path for path in audit.DEFAULT_PATHS]
         before = {pack: digests(pack) for pack in packs}
         findings = audit.audit_paths(packs)
@@ -1061,37 +1097,31 @@ class RepositorySnapshotTest(unittest.TestCase):
             for item in findings
             if item.verdict in audit.FLAGGED_VERDICTS
         )
-        self.assertEqual(
-            snapshot,
-            sorted(
-                [
-                    (
-                        "packs/hub-customer/defaults/personas/engineering/MEMORY.md",
-                        "obsolete-inline",
-                    ),
-                    (
-                        "packs/hub-customer/defaults/personas/engineering/SOUL.md",
-                        "obsolete-inline",
-                    ),
-                    (
-                        "packs/hub-customer/skills/hub-operating-reference/SKILL.md",
-                        "obsolete-inline",
-                    ),
-                    (
-                        "packs/hub/defaults/personas/engineering/MEMORY.md",
-                        "obsolete-inline",
-                    ),
-                    (
-                        "packs/hub/defaults/personas/engineering/SOUL.md",
-                        "obsolete-inline",
-                    ),
-                    (
-                        "packs/hub/skills/hub-operating-reference/SKILL.md",
-                        "obsolete-inline",
-                    ),
+        self.assertEqual(snapshot, [])
+
+    def test_hub_pack_json_bodies_near_runners_are_card_only(self) -> None:
+        """Catch inline bodies the auditor misses when the JSON sits above the route."""
+        hits: list[str] = []
+        for pack in audit.DEFAULT_PATHS:
+            root = REPO_ROOT / pack
+            for path in sorted(root.rglob("*")):
+                if path.suffix.lower() not in audit.SCAN_SUFFIXES or not path.is_file():
+                    continue
+                text = path.read_text(encoding="utf-8")
+                rel = path.relative_to(REPO_ROOT).as_posix()
+                route_lines = [
+                    index
+                    for index, line in enumerate(text.splitlines(), start=1)
+                    if ROUTE_RE.search(line)
                 ]
-            ),
-        )
+                for line_no, value in _json_objects(text):
+                    extras = _inline_keys(value)
+                    if not extras:
+                        continue
+                    near = any(abs(line_no - route) <= 10 for route in route_lines)
+                    if near or route_lines:
+                        hits.append(f"{rel}:{line_no}: {', '.join(extras)}")
+        self.assertEqual(hits, [])
 
     def test_fixture_marker_lists_are_not_read_as_a_body(self) -> None:
         findings = audit.audit_paths(
