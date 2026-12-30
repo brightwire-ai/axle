@@ -2171,7 +2171,7 @@ export class GitHubClient {
     );
   }
 
-  /** One page of files changed by a PR (filename, status, counts, patch). */
+  /** One page of files changed by a PR (filename, status, previousFilename, counts, patch). */
   async pullRequestFilesPage(repo, number, { perPage = 30, page = 1 } = {}) {
     const per = clampPerPage(perPage, 30, 100);
     const pg = clampPage(page, 30);
@@ -2182,6 +2182,7 @@ export class GitHubClient {
     const files = (Array.isArray(batch) ? batch : []).map((f) => ({
       filename: f.filename,
       status: String(f.status || 'modified'),
+      previousFilename: f.previous_filename ?? null,
       additions: Number(f.additions) || 0,
       deletions: Number(f.deletions) || 0,
       sha: f.sha || null,
