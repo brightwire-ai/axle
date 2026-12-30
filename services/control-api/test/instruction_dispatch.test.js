@@ -58,7 +58,15 @@ function description(owns = 'docs/**') {
   ].join('\n');
 }
 
-function setup({ flag = false, owns = 'docs/**', listName = 'In Progress' } = {}) {
+function setup({
+  flag = false,
+  owns = 'docs/**',
+  listName = 'In Progress',
+  cardName = '',
+  labels = [],
+  includedLabels = null,
+  cardLabels = null,
+} = {}) {
   const pool = new MemPool();
   const audit = new FakeAudit();
   const cards = {
@@ -68,8 +76,18 @@ function setup({ flag = false, owns = 'docs/**', listName = 'In Progress' } = {}
       }
       if (tool !== 'planka_get_card') throw new Error('unexpected');
       return {
-        item: { id: args.cardId, listId: 'l1', description: description(owns) },
-        included: { lists: [{ id: 'l1', name: listName }] },
+        item: {
+          id: args.cardId,
+          listId: 'l1',
+          description: description(owns),
+          ...(cardName ? { name: cardName } : {}),
+          ...(labels.length ? { labels } : {}),
+        },
+        included: {
+          lists: [{ id: 'l1', name: listName }],
+          ...(includedLabels ? { labels: includedLabels } : {}),
+          ...(cardLabels ? { cardLabels } : {}),
+        },
       };
     },
   };
@@ -162,6 +180,7 @@ test('verified admin T1 instruction skips the review-list hop when the flag is o
   });
   assert.ok(created?.id);
   assert.ok(audit.events.some((e) => e.event === 'approval.instructed'));
+  assert.equal(created.task?.draft, true);
 });
 
 test('instruction dispatch is refused when the flag is off', async () => {
@@ -219,6 +238,44 @@ test('decommission instruction dispatch does not skip the review-list hop', asyn
     flag: true,
     owns: 'docs/decommission-notes.md',
     listName: 'Human Review',
+  });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
+});
+
+test('a decommission-labeled card does not get an instruction skip', async () => {
+  const { runners, audit } = setup({
+    flag: true,
+    listName: 'Human Review',
+    labels: [{ id: 'lb1' }],
+    includedLabels: [{ id: 'lb1', name: 'decommission' }],
+    cardLabels: [{ cardId: '15', labelId: 'lb1' }],
+  });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
+});
+
+test('a decommission-titled card does not get an instruction skip', async () => {
+  const { runners, audit } = setup({
+    flag: true,
+    listName: 'Human Review',
+    cardName: 'Decommission the retired spoke',
   });
   const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
     slug: 'hub',

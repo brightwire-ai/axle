@@ -1820,6 +1820,59 @@ export function assertHubTopologyOwns(
   throw new HttpError(403, hubTopologyError(hit, { hubSlug, cardId, cardList, detail }));
 }
 
+/** Label names from a planka_get_card document, resolving ids through included labels. */
+export function resolveCardLabelNames(item, doc = null) {
+  const names = [];
+  const seen = new Set();
+  let unresolved = false;
+  const add = (value) => {
+    const name = String(value || '').trim();
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    names.push(name);
+  };
+  const included = [
+    ...(Array.isArray(doc?.included?.labels) ? doc.included.labels : []),
+    ...(Array.isArray(item?.included?.labels) ? item.included.labels : []),
+  ];
+  const byId = new Map();
+  for (const label of included) {
+    if (label?.id == null) continue;
+    byId.set(String(label.id), label);
+  }
+  const consider = (raw) => {
+    if (typeof raw === 'string' || typeof raw === 'number') {
+      const hit = byId.get(String(raw));
+      if (hit) add(hit.name || hit.title);
+      else if (byId.size) unresolved = true;
+      else add(raw);
+      return;
+    }
+    if (!raw || typeof raw !== 'object') return;
+    if (raw.name || raw.title) {
+      add(raw.name || raw.title);
+      return;
+    }
+    const id = raw.labelId ?? raw.id;
+    if (id == null) {
+      unresolved = true;
+      return;
+    }
+    const hit = byId.get(String(id));
+    if (hit) add(hit.name || hit.title);
+    else unresolved = true;
+  };
+  for (const raw of Array.isArray(item?.labels) ? item.labels : []) consider(raw);
+  for (const raw of Array.isArray(item?.labelIds) ? item.labelIds : []) consider(raw);
+  const links = Array.isArray(doc?.included?.cardLabels) ? doc.included.cardLabels : [];
+  const cardId = item?.id == null ? '' : String(item.id);
+  for (const link of links) {
+    if (cardId && link?.cardId != null && String(link.cardId) !== cardId) continue;
+    consider(link);
+  }
+  return { names, unresolved };
+}
+
 /** List name of a planka_get_card document, using planka_list_lists when the card document has no lists. */
 export function cardListName(cardDoc, listsDoc = null) {
   const item = cardDoc?.item && typeof cardDoc.item === 'object' ? cardDoc.item : null;
@@ -2928,7 +2981,7 @@ export class Runners {
       decommission: spec?.decommission,
       owns,
       files: owns,
-      title: spec?.title,
+      title: [spec?.title, spec?.cardTitle].filter(Boolean).join(' '),
       brief: spec?.brief,
       description: spec?.description,
       labels: spec?.labels,
@@ -2943,7 +2996,7 @@ export class Runners {
       rollout: spec?.rollout === true,
       topology,
       decommission,
-      title: spec?.title,
+      title: [spec?.title, spec?.cardTitle].filter(Boolean).join(' '),
       brief: spec?.brief,
       description: spec?.description,
       labels: spec?.labels,
@@ -3309,6 +3362,15 @@ export class Runners {
       };
     }
     input = applyForceDraft(input, { enabled: this.cfg.forceDraft === true });
+    // An instruction skip is T1 only for a draft pull request.
+    if (
+      instructed?.skippedHop === true &&
+      input.pullRequest !== false &&
+      input.task?.kind === 'llm' &&
+      input.task.draft !== true
+    ) {
+      input = { ...input, task: { ...input.task, draft: true } };
+    }
     // F3. The dispatcher sets provenance after validation, so a task body or a
     // line in the brief cannot. The label does not make the brief trusted.
     if (runSpec.provenance) {
@@ -3778,8 +3840,13 @@ export class Runners {
         }
       }
     }
+    const cardTitle = typeof item.name === 'string' ? item.name.trim() : '';
+    const resolvedLabels = resolveCardLabelNames(item, doc);
     return {
       ...spec,
+      ...(cardTitle ? { cardTitle } : {}),
+      labels: resolvedLabels.names,
+      ...(resolvedLabels.unresolved ? { decommission: true } : {}),
       hash: cardContentHash(description),
       ...(canonicalIssue ? { canonicalIssue: canonicalIssue.key } : {}),
       ...(numericBoardId ? { boardId: numericBoardId } : {}),

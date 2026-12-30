@@ -757,6 +757,10 @@ export function assertApproverAllowed({
 
 const DECOMMISSION_RE = /\b(decommission(?:ed|ing)?|retired)\b/i;
 
+function decommissionText(value) {
+  return String(value || '').replace(/_/g, '-');
+}
+
 function labelText(label) {
   if (typeof label === 'string') return label;
   if (label && typeof label === 'object') return String(label.name || label.title || '');
@@ -781,12 +785,16 @@ export function isDecommissionDispatch({
   if (owns != null && !Array.isArray(owns)) return true;
   if (files != null && !Array.isArray(files)) return true;
   const paths = [...(Array.isArray(owns) ? owns : []), ...(Array.isArray(files) ? files : [])];
-  if (paths.some((path) => typeof path === 'string' && DECOMMISSION_RE.test(path))) return true;
-  if ([title, brief, description].some((text) => DECOMMISSION_RE.test(String(text || '')))) {
+  if (
+    paths.some((path) => typeof path === 'string' && DECOMMISSION_RE.test(decommissionText(path)))
+  ) {
+    return true;
+  }
+  if ([title, brief, description].some((text) => DECOMMISSION_RE.test(decommissionText(text)))) {
     return true;
   }
   const labelList = Array.isArray(labels) ? labels : [];
-  return labelList.some((label) => DECOMMISSION_RE.test(labelText(label)));
+  return labelList.some((label) => DECOMMISSION_RE.test(decommissionText(labelText(label))));
 }
 
 /**

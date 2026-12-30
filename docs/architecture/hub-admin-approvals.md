@@ -20,7 +20,7 @@ The tier table lives in `services/control-api/src/approval-tiers.js`. Unknown or
 
 The review-list hop is behind `ASSISTANT_INSTRUCTION_DISPATCH_ENABLED`. With the flag off, dispatch matches the previous behaviour, including non-human dispatch of a hub card on Human Review or Admin Review. With the flag on, a hub-agent, assistant, or other non-human principal cannot dispatch a non-topology hub card that is sitting on the review list, and an unreadable card list fails closed. Topology owns still use the existing review-card gate, including when the card is already on Human Review or Admin Review.
 
-When a verified human hub-admin session (`kind: human`, `role: hub-admin`, `binding: hub`, not an assistant account) instructs a `T1` draft-PR dispatch and the flag is true, `POST /api/runners` and hub MCP `runners_create` pass `instruction` and `Runners.dispatchCard` may skip that hop. The Control API records `approval.instructed` with approver, surface, scope (card, repo, paths), and tier. The flag defaults to `false`.
+When a verified human hub-admin session (`kind: human`, `role: hub-admin`, `binding: hub`, not an assistant account) instructs a `T1` draft-PR dispatch and the flag is true, `POST /api/runners` and hub MCP `runners_create` pass `instruction` and `Runners.dispatchCard` may skip that hop. The skip opens a draft pull request. Card labels and the Planka card title are part of the T1 check, including a decommission or retired label or title. The Control API records `approval.instructed` with approver, surface, scope (card, repo, paths), and tier. The flag defaults to `false`. A verified human hub-admin dispatch that does not use that instruction skip keeps the existing human dispatch behaviour.
 
 ## Verified approval
 

@@ -69,6 +69,12 @@ test('runner.dispatch.draft_pr is T1 only for a draft PR with no protected path 
     decommission: 'yes',
   });
   assert.equal(malformed.tier, 'T3_VERIFIED');
+  const underscored = classifyDraftPrDispatch({
+    pullRequest: true,
+    draft: true,
+    owns: ['docs/decommission_notes.md'],
+  });
+  assert.equal(underscored.tier, 'T3_VERIFIED');
 });
 
 test('T2 and T3 never proceed on Auto mode', () => {
