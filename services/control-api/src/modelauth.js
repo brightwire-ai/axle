@@ -1871,6 +1871,14 @@ const CONTROL_API_SAVE_EMAIL = 'control-api@axle.invalid';
 // Bounded backoff when GitHub's PR head metadata briefly lags behind a branch ref update.
 const DEFAULT_HEAD_SYNC_DELAYS_MS = Object.freeze([250, 500, 1000, 1500, 2000]);
 
+function saveCompareFilesSafe(compare, composedPaths) {
+  if (!compare || compare.filesComplete === false) return false;
+  if (!Array.isArray(compare.files)) return false;
+  if (compare.files.length >= 300) return false;
+  if ((Number(compare.aheadBy) || 0) > 0 && compare.files.length === 0) return false;
+  return saveFilesWithinComposed(compare.files, composedPaths);
+}
+
 function saveFilesWithinComposed(files, composedPaths) {
   if (!Array.isArray(files)) return false;
   const allowedPaths = new Set(composedPaths);
@@ -3137,7 +3145,7 @@ export class ModelAuthStatus {
         return this.openDefaultModelSavePullRequest({ slug, repo, branch, composed, copy });
       }
       const owned = await this.saveCommitsAreVerified(slug, branch, compare);
-      const filesSafe = saveFilesWithinComposed(compare.files, composedPaths);
+      const filesSafe = saveCompareFilesSafe(compare, composedPaths);
       const mergeBaseSha = commitShaOf(compare.mergeBaseSha);
       const baseSha = commitShaOf(currentBaseSha);
       const tipShaValid = Boolean(commitShaOf(tipSha));

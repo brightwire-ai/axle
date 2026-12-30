@@ -394,6 +394,7 @@ function makeSaveGitHub({
         aheadBy: unique.length,
         behindBy: behind ? 1 : 0,
         mergeBaseSha: mergeBase,
+        filesComplete: true,
         files: treeDiff(left, right, mergeBase, headSha),
         commits: unique.reverse().map((sha) => ({
           sha,
@@ -1534,6 +1535,30 @@ test('saveDefaultModel: malformed/duplicate PR file entries and renamed/removed/
   clearMergeClassesCache();
 });
 
+test('saveDefaultModel: a leftover branch whose compare omits the file list is not rebuilt', async () => {
+  clearMergeClassesCache();
+  const github = makeSaveGitHub({
+    tipValues: COMPOSED_VALUES,
+    existingPr: false,
+    extraTipFiles: { 'charts/unrelated.yaml': 'x: 1\n' },
+  });
+  github.heads[SAVE_BRANCH] = STALE_SHA;
+  const orig = github.compareCommits.bind(github);
+  github.compareCommits = async (repo, base, head) => {
+    const cmp = await orig(repo, base, head);
+    return { ...cmp, files: [] };
+  };
+  const { status } = makeStatus(github);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
+    (e) => e.status === 409 && /leftover save branch/.test(e.message),
+  );
+  assert.equal(github.rebuildCalls.length, 0);
+  assert.equal(github.openCalls.length, 0);
+  clearMergeClassesCache();
+});
+
 test('saveDefaultModel: leftover branches inspect compare.files before rebuilding or stacking, while clean stale leftover branches still rebuild', async () => {
   // Stale leftover branch with an extra file -> 409, no rebuild, no stacked commit.
   clearMergeClassesCache();
@@ -1637,4 +1662,39 @@ test('(github.js): pullRequestFilesPage preserves previous_filename as previousF
   const page = await client.pullRequestFilesPage('org/fleet', 17, { perPage: 100, page: 1 });
   assert.equal(page.files[0].previousFilename, POLICY_PATH);
   assert.equal(page.files[1].previousFilename, null);
+});
+
+test('(github.js): compareCommits marks a missing file list incomplete', async () => {
+  const client = new GitHubClient({
+    appId: '1',
+    installationId: '2',
+    privateKeyPem: 'not-used',
+    now: () => 1_700_000_000_000,
+    fetchImpl: async (url, init = {}) => {
+      const method = init.method || 'GET';
+      const path = String(url).replace('https://api.github.com', '');
+      if (
+        method === 'GET' &&
+        path ===
+          '/repos/org/fleet/compare/main...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?per_page=100'
+      ) {
+        return jsonResponse({
+          status: 'ahead',
+          ahead_by: 1,
+          behind_by: 0,
+          merge_base_commit: { sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' },
+          commits: [],
+        });
+      }
+      throw new Error(`unexpected GitHub call: ${method} ${path}`);
+    },
+  });
+  client.installation = { token: 'ghs_cached', exp: 1_700_000_120_000 };
+  const cmp = await client.compareCommits(
+    'org/fleet',
+    'main',
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  );
+  assert.equal(cmp.filesComplete, false);
+  assert.deepEqual(cmp.files, []);
 });
