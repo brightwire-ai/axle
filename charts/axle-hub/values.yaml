@@ -1437,6 +1437,8 @@ runners:
     # coderCommand, the Control API and the runner both use claude.
     coderEngine: ""
     # maxTurns: 1800
+    # Opt-in coder outer loop (RUNNER_CODER_LOOP). Off keeps the single coder pass.
+    coderLoop: false
   # Agent runner work topology (docs/plan/agent-runner-work-topology-plan.md, unit 1; PRD
   # agent-runner-work-topology): the atomic lease, the generations and the cancel seam are live
   # from unit 1 in the Control API, with the kind allowlist in src/admission.js (RUNNER_KINDS).

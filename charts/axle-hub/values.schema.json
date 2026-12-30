@@ -4139,6 +4139,10 @@
               "minimum": 1,
               "maximum": 4000,
               "description": "Optional Claude Code turn budget (RUNNER_MAX_TURNS). Unset, the runner uses max(120, ceil(timeoutSeconds / 2)), at most 4000. A 3600s job gets 1800 turns. A lower --max-turns in coderCommand is replaced."
+            },
+            "coderLoop": {
+              "type": "boolean",
+              "description": "Opt-in coder outer loop (RUNNER_CODER_LOOP). False keeps the single coder pass."
             }
           }
         },

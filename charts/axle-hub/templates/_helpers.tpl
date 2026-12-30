@@ -766,6 +766,9 @@ The pod mounts two emptyDirs and no Secret.
 {{- if and $r.llm $r.llm.enabled $r.llm.maxTurns }}
 {{- $env = append $env (dict "name" "RUNNER_MAX_TURNS" "value" ($r.llm.maxTurns | toString)) }}
 {{- end }}
+{{- if and $r.llm $r.llm.enabled $r.llm.coderLoop }}
+{{- $env = append $env (dict "name" "RUNNER_CODER_LOOP" "value" "true") }}
+{{- end }}
 {{- $mounts := list (dict "name" "work" "mountPath" "/work") (dict "name" "tmp" "mountPath" "/tmp") }}
 {{- $container := dict "name" "runner" "image" $r.image "imagePullPolicy" "IfNotPresent" "env" $env "securityContext" $containerSecurity "resources" $r.job.resources "volumeMounts" $mounts }}
 {{- $volumes := list (dict "name" "work" "emptyDir" (dict "sizeLimit" $r.job.workSizeLimit)) (dict "name" "tmp" "emptyDir" (dict "sizeLimit" $r.job.tmpSizeLimit)) }}

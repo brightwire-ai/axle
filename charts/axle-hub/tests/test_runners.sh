@@ -445,7 +445,18 @@ job = json.loads(next(d for d in docs if d["kind"] == "ConfigMap" and d["metadat
 jenv = {e["name"]: e.get("value") for c in job["spec"]["template"]["spec"]["containers"] for e in c.get("env", [])}
 assert jenv.get("RUNNER_CODER_COMMAND") == "claude -p {brief-file}", jenv
 assert jenv.get("RUNNER_CODER_ENGINE") == "openclaw", jenv
+assert "RUNNER_CODER_LOOP" not in jenv, jenv
 print("explicit coder harness ok")
+PY
+render "${base[@]}" --set runners.enabled=true --set runners.image=$RUNNER_IMG --set runners.serviceAccount.gsaEmail=runner@example-project.iam.gserviceaccount.com \
+  --set runners.llm.enabled=true --set runners.llm.coderLoop=true > "$harness_out"
+python3 - "$harness_out" <<'PY' || fail "opt-in coder loop env"
+import sys, yaml, json
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+job = json.loads(next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "control-api-runner-job")["data"]["job.json"])
+jenv = {e["name"]: e.get("value") for c in job["spec"]["template"]["spec"]["containers"] for e in c.get("env", [])}
+assert jenv.get("RUNNER_CODER_LOOP") == "true", jenv
+print("opt-in coder loop env ok")
 PY
 rm -f "$harness_out"
 # Issue #2606: opt-in python-chromium profile renders job-python-chromium.json only when enabled,

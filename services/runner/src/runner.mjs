@@ -13,6 +13,16 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startCoderGitProxy } from './coder-git.mjs';
+import {
+  cardStateFromClaim,
+  coderLoopEnabled,
+  composeReviewBrief,
+  remainingPassTimeoutMs,
+  reviewBlocksPullRequest,
+  reviewResultField,
+  runCoderLoop,
+  runTypedReviewLoop,
+} from './coder-loop-run.mjs';
 import { coderTimeoutMs } from './coder-timeout.mjs';
 import {
   codingNudgeLog,
@@ -802,6 +812,10 @@ async function runLlmTask(c, branchState) {
     60_000,
     coderTimeoutMs(c.timeoutSeconds, c.task?.verify) - (Date.now() - startedAt),
   );
+  const loopOn = coderLoopEnabled(process.env);
+  if (loopOn) c.task.coderLoop = true;
+  const loopDeadlineMs = Date.now() + timeoutMs;
+  let loopResult = null;
   let paceReason = null;
   let currentBrief = '';
   const stopAbort = new AbortController();
@@ -928,42 +942,118 @@ async function runLlmTask(c, branchState) {
       );
       noWorkTimer.unref();
     }
-    coder = await runCoderWatched({
-      repoDir: REPO_DIR,
-      claim: c,
-      command: prepared.command,
-      env,
-      timeoutMs,
-      vars: prepared.vars,
-      checkpointEveryMs: everyMs,
-      onBrief: (b) => {
-        currentBrief = b;
-      },
-      onCheckpoint: () => checkpointWork(c, branchState, { brief: currentBrief }),
-      abortSignal: ceilingOn || codingProxy || route.guard ? stopAbort.signal : null,
-    });
+    if (loopOn) {
+      loopResult = await runCoderLoop({
+        deadlineMs: loopDeadlineMs,
+        cardState: cardStateFromClaim(c),
+        runPass: async ({ pass, timeoutMs: passTimeoutMs, context }) => {
+          if (pass > 1) {
+            c.task.continuing = true;
+            c.task.freshPass = context;
+            c.task.loopPass = pass;
+            log(`coder loop: starting fresh pass ${pass}`);
+          }
+          return runCoderWatched({
+            repoDir: REPO_DIR,
+            claim: c,
+            command: prepared.command,
+            env,
+            timeoutMs: passTimeoutMs,
+            vars: prepared.vars,
+            checkpointEveryMs: everyMs,
+            onBrief: (b) => {
+              currentBrief = b;
+            },
+            onCheckpoint: () => checkpointWork(c, branchState, { brief: currentBrief }),
+            abortSignal: ceilingOn || codingProxy || route.guard ? stopAbort.signal : null,
+          });
+        },
+        afterPass: async ({ pass, coder: passCoder }) => {
+          if (passCoder.stdoutTail)
+            for (const line of passCoder.stdoutTail.split('\n').slice(-40)) log(`coder> ${line}`);
+          if (passCoder.stderrTail)
+            for (const line of passCoder.stderrTail.split('\n').slice(-20)) log(`coder! ${line}`);
+          try {
+            fs.rmSync(passCoder.briefFile, { force: true });
+          } catch {
+            /* brief file is in tmpfs anyway */
+          }
+          const settledPass = await settleWorktree(c, { brief: passCoder.brief || currentBrief });
+          if (settledPass.keep.length) {
+            await checkpointWork(c, branchState, { brief: passCoder.brief || currentBrief });
+          }
+          log(`coder loop: pass ${pass} kept ${settledPass.keep.length} in-scope file(s)`);
+          return { kept: settledPass.keep.length > 0, keepCount: settledPass.keep.length };
+        },
+      });
+      coder = loopResult.coder || {
+        status: 1,
+        timedOut: loopResult.reason === 'timeout',
+        stdout: '',
+        stdoutTail: '',
+        stderrTail: '',
+        briefFile: '',
+        brief: currentBrief,
+      };
+      if (loopResult.action === 'complete') {
+        coder = { ...coder, timedOut: false, status: 0 };
+      }
+    } else {
+      coder = await runCoderWatched({
+        repoDir: REPO_DIR,
+        claim: c,
+        command: prepared.command,
+        env,
+        timeoutMs,
+        vars: prepared.vars,
+        checkpointEveryMs: everyMs,
+        onBrief: (b) => {
+          currentBrief = b;
+        },
+        onCheckpoint: () => checkpointWork(c, branchState, { brief: currentBrief }),
+        abortSignal: ceilingOn || codingProxy || route.guard ? stopAbort.signal : null,
+      });
+    }
+  } catch (err) {
+    if (loopOn) {
+      clearTimeout(noWorkTimer);
+      await proxy.close();
+      if (codingProxy) await codingProxy.close();
+      await route.close();
+    }
+    throw err;
   } finally {
-    clearTimeout(noWorkTimer);
-    await proxy.close();
-    if (codingProxy) await codingProxy.close();
-    await route.close();
+    if (!loopOn) {
+      clearTimeout(noWorkTimer);
+      await proxy.close();
+      if (codingProxy) await codingProxy.close();
+      await route.close();
+    }
   }
   if (ceilingStopped) coder = { ...coder, ceilingStopped: true, status: 1, timedOut: false };
   if (paceReason)
     coder = { ...coder, paceStopped: true, status: 1, timedOut: false, error: paceReason };
   coderTailForError = coder.stdoutTail || '';
-  if (coder.stdoutTail)
-    for (const line of coder.stdoutTail.split('\n').slice(-40)) log(`coder> ${line}`);
-  if (coder.stderrTail)
-    for (const line of coder.stderrTail.split('\n').slice(-20)) log(`coder! ${line}`);
-  try {
-    fs.rmSync(coder.briefFile, { force: true });
-  } catch {
-    /* brief file is in tmpfs anyway */
+  if (!loopOn) {
+    if (coder.stdoutTail)
+      for (const line of coder.stdoutTail.split('\n').slice(-40)) log(`coder> ${line}`);
+    if (coder.stderrTail)
+      for (const line of coder.stderrTail.split('\n').slice(-20)) log(`coder! ${line}`);
+    try {
+      fs.rmSync(coder.briefFile, { force: true });
+    } catch {
+      /* brief file is in tmpfs anyway */
+    }
   }
   const codingUsage = () => codingProxy?.usageStats?.() || null;
   const spendUsd = await keySpend(c);
   try {
+    if (loopOn && loopResult?.action === 'fail') {
+      throw Object.assign(new Error(`coder loop failed (${loopResult.reason})`), {
+        spendUsd,
+        ceilingStopped,
+      });
+    }
     const settled = await settleWorktree(c, { brief: coder.brief || currentBrief });
     const finish = llmFinish({
       timedOut: coder.timedOut,
@@ -1067,6 +1157,64 @@ async function runLlmTask(c, branchState) {
     }
     if (settled.keep.length) log(`touched: ${settled.keep.join(', ')}`);
     if (settled.dropped.length) log(`dropped: ${settled.dropped.join(', ')}`);
+    let review = null;
+    if (loopOn) {
+      const reviewTimeoutMs = remainingPassTimeoutMs(loopDeadlineMs, Date.now());
+      if (reviewTimeoutMs <= 0) {
+        throw Object.assign(new Error('typed review skipped: job timeout exhausted'), {
+          spendUsd,
+          ceilingStopped,
+        });
+      }
+      const beforeReview = new Set(changedFiles(REPO_DIR));
+      const reviewOutcome = await runTypedReviewLoop({
+        runReview: async () => {
+          const left = remainingPassTimeoutMs(loopDeadlineMs, Date.now()) || 1_000;
+          const reviewed = await runCoderWatched({
+            repoDir: REPO_DIR,
+            claim: c,
+            command: prepared.command,
+            env,
+            timeoutMs: left,
+            vars: prepared.vars,
+            checkpointEveryMs: everyMs,
+            briefOverride: composeReviewBrief({ claim: c, keep: settled.keep }),
+            abortSignal: ceilingOn || codingProxy || route.guard ? stopAbort.signal : null,
+          });
+          try {
+            fs.rmSync(reviewed.briefFile, { force: true });
+          } catch {
+            /* brief file is in tmpfs anyway */
+          }
+          return reviewed.stdout || reviewed.stdoutTail || '';
+        },
+      });
+      for (const extra of changedFiles(REPO_DIR).filter((file) => !beforeReview.has(file))) {
+        git(['checkout', '--', extra], { allowFail: true });
+        git(['clean', '-fdq', '--', extra], { allowFail: true });
+      }
+      review = reviewResultField(reviewOutcome);
+      if (reviewOutcome.action !== 'accept') {
+        throw Object.assign(new Error(`typed review failed (${reviewOutcome.reason})`), {
+          spendUsd,
+          ceilingStopped,
+          review,
+        });
+      }
+      if (
+        reviewBlocksPullRequest({
+          verifyFailed: false,
+          review: reviewOutcome.review,
+        })
+      ) {
+        throw Object.assign(new Error('typed review has blocking findings'), {
+          spendUsd,
+          ceilingStopped,
+          review,
+        });
+      }
+      log(`typed review: score ${review.score}, blocking ${review.blockingFindings.length}`);
+    }
     return {
       ...settled,
       spendUsd,
@@ -1077,11 +1225,19 @@ async function runLlmTask(c, branchState) {
       verifyRan,
       verifyOutcomes,
       ceilingStopped,
+      ...(review ? { review } : {}),
     };
   } catch (err) {
     const usage = codingUsage();
     if (usage && err && typeof err === 'object' && !err.usage) err.usage = usage;
     throw err;
+  } finally {
+    if (loopOn) {
+      clearTimeout(noWorkTimer);
+      await proxy.close();
+      if (codingProxy) await codingProxy.close();
+      await route.close();
+    }
   }
 }
 
@@ -1129,6 +1285,14 @@ async function main() {
       spendUsd = out.spendUsd;
       const usageField = out.usage ? { usage: out.usage } : {};
       report = coderRunReport(out.report);
+      if (out.review) {
+        const reviewText = [
+          `Typed review score ${out.review.score}: ${out.review.summary}`,
+          ...(out.review.blockingFindings || []).map((finding) => `- ${finding}`),
+        ].join('\n');
+        report = report ? `${report}\n\n${reviewText}` : reviewText;
+      }
+      const reviewField = out.review ? { review: out.review } : {};
       const partial = out.finish.action === 'partial';
       const ceilingStopped = out.ceilingStopped === true;
       const ceilingField = ceilingStopped ? { ceiling_stopped: true } : {};
@@ -1166,6 +1330,7 @@ async function main() {
           ...usageField,
           ...(report ? { report } : {}),
           verify: codingVerifyEvidence(verifyOutcomes, sha),
+          ...reviewField,
         });
         reported = true;
         log('done');
@@ -1183,6 +1348,7 @@ async function main() {
         partial,
         verifyRan: out.verifyRan,
         runReport: report,
+        review: out.review || null,
       });
       const pr = await openPullRequest({ ...c, body });
       const prObj = { url: pr.html_url, number: pr.number, branch: c.branch, sha };
@@ -1203,6 +1369,7 @@ async function main() {
           ...usageField,
           ...(report ? { report } : {}),
           verify: codingVerifyEvidence(verifyOutcomes, sha),
+          ...reviewField,
         });
         reported = true;
         log(`partial work kept on ${pr.html_url}`);
@@ -1216,6 +1383,7 @@ async function main() {
         ...usageField,
         ...(report ? { report } : {}),
         verify: codingVerifyEvidence(verifyOutcomes, sha),
+        ...reviewField,
       });
       reported = true;
       log('done');
@@ -1268,6 +1436,13 @@ async function main() {
       mirrorBypassDenied:
         err?.code === 'mirror-bypass' ? err.mirrorBypassDenied || mirrorBypassDeniedCount || 1 : 0,
       usage: err?.usage || null,
+      review: err?.review || null,
+      report: err?.review
+        ? `Typed review score ${err.review.score ?? 'n/a'}: ${err.review.summary || err.review.reason || ''}`.slice(
+            0,
+            8000,
+          )
+        : null,
     });
     if (c?.task?.kind === 'llm') {
       const outcomes =
