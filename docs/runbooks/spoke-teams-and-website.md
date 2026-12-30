@@ -14,6 +14,16 @@ Mint `tenant--<slug>--TENANT_MSTEAMS_{APP_ID,APP_PASSWORD,TENANT_ID}`.
 ### Fleet Values
 Uncomment STAGED blocks in `spokes/<slug>/values.yaml`.
 
+A brand-new Teams spoke is generated with `dmPolicy` and `groupPolicy` `open` and
+`allowFrom` / `groupAllowFrom` `["*"]`. `*` on a SingleTenant bot admits every user
+in that bot's Entra directory, not just one spoke's users, so it matches the hub
+policy. Re-rendering an existing spoke does not add those defaults, so a
+restrictive overlay already on the spoke stays in force. To tighten a spoke that
+received the open defaults, set `msteams.accounts.default` in the overlay
+`accounts.local.json5` to `allowlist` with the allowed Entra object ids (and the
+matching group fields). Flat overlay keys cannot tighten once the generated base
+defaults are present.
+
 ### App Package
 Add `spokes/<slug>/teams-app.yaml` in fleet (version, names, descriptions, accent colour;
 see `docs/templates/teams-app/README.md`). The Control API builds the zip from it, the

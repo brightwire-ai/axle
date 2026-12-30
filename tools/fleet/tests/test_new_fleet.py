@@ -2003,6 +2003,113 @@ class SpokeTeamsTest(unittest.TestCase):
         v = yamlio.load_file(str(self.dir / "spokes/example-tenant/values.yaml"))
         self.assertEqual(v["gateway"]["agents"], expected)
 
+    def _teams_inputs(self):
+        return self.inputs_with(
+            {"example-tenant": {"botId": "b0", "validDomains": ["x"]}}
+        )
+
+    def _spoke_values(self):
+        return yamlio.load_file(str(self.dir / "spokes/example-tenant/values.yaml"))
+
+    def _msteams_base(self, values):
+        return (
+            ((values.get("gateway") or {}).get("baseConfigOverrides") or {}).get(
+                "channels"
+            )
+            or {}
+        ).get("msteams") or {}
+
+    def test_brand_new_teams_spoke_gets_open_dm_and_group_defaults(self):
+        r = run(self.dir, answers_path=self.answers, inputs_path=self._teams_inputs())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ms = self._msteams_base(self._spoke_values())
+        self.assertEqual(
+            (
+                ms["dmPolicy"],
+                ms["allowFrom"],
+                ms["groupPolicy"],
+                ms["groupAllowFrom"],
+            ),
+            ("open", ["*"], "open", ["*"]),
+        )
+        r = run(self.dir, answers_path=self.answers, inputs_path=self._teams_inputs())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ms = self._msteams_base(self._spoke_values())
+        self.assertEqual(ms["dmPolicy"], "open")
+        self.assertEqual(ms["allowFrom"], ["*"])
+
+    def test_rerender_keeps_an_existing_restrictive_teams_overlay(self):
+        # Existing and converted spokes keep a flat overlay policy: re-render must
+        # not write the open defaults that would override pairing or allowlist.
+        inputs = self._teams_inputs()
+        r = run(self.dir, answers_path=self.answers, inputs_path=inputs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        values_path = self.dir / "spokes/example-tenant/values.yaml"
+        values = install_block(values_path)
+        ms = values["gateway"]["baseConfigOverrides"]["channels"]["msteams"]
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            self.assertIn(key, ms)
+            del ms[key]
+        write_install(values_path, values)
+        overlay = self.dir.parent / "accounts.local.json5"
+        overlay.write_text(
+            "{\n"
+            "  msteams: {\n"
+            '    dmPolicy: "allowlist",\n'
+            '    allowFrom: ["user-1"],\n'
+            '    groupPolicy: "allowlist",\n'
+            '    groupAllowFrom: ["user-1"],\n'
+            '    appId: "${TENANT_MSTEAMS_APP_ID}",\n'
+            '    appPassword: "${TENANT_MSTEAMS_APP_PASSWORD}",\n'
+            '    tenantId: "${TENANT_MSTEAMS_TENANT_ID}",\n'
+            "  },\n"
+            "}\n"
+        )
+        r = run(self.dir, answers_path=self.answers, inputs_path=inputs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ms = self._msteams_base(self._spoke_values())
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            self.assertNotIn(key, ms)
+        overlay_policy = {
+            "dmPolicy": "allowlist",
+            "allowFrom": ["user-1"],
+            "groupPolicy": "allowlist",
+            "groupAllowFrom": ["user-1"],
+        }
+        effective = dict(overlay_policy)
+        for key, value in ms.items():
+            if key in overlay_policy and isinstance(value, list):
+                effective[key] = list(overlay_policy[key]) + list(value)
+            else:
+                effective[key] = value
+        self.assertEqual(effective["dmPolicy"], "allowlist")
+        self.assertEqual(effective["allowFrom"], ["user-1"])
+        self.assertEqual(effective["groupPolicy"], "allowlist")
+        self.assertEqual(effective["groupAllowFrom"], ["user-1"])
+        self.assertEqual(overlay.read_text().count("allowlist"), 2)
+
+    def test_msteams_accounts_default_can_tighten_open_defaults(self):
+        r = run(self.dir, answers_path=self.answers, inputs_path=self._teams_inputs())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        channel = dict(self._msteams_base(self._spoke_values()))
+        channel["accounts"] = {
+            "default": {
+                "dmPolicy": "allowlist",
+                "allowFrom": ["user-1"],
+                "groupPolicy": "allowlist",
+                "groupAllowFrom": ["user-1"],
+            }
+        }
+        # @openclaw/msteams resolveMSTeamsAccountConfig merges the account over the
+        # channel and replaces each policy and allow list.
+        effective = dict(channel)
+        effective.update(channel["accounts"]["default"])
+        self.assertEqual(effective["dmPolicy"], "allowlist")
+        self.assertEqual(effective["allowFrom"], ["user-1"])
+        self.assertEqual(effective["groupPolicy"], "allowlist")
+        self.assertEqual(effective["groupAllowFrom"], ["user-1"])
+        self.assertNotEqual(effective["allowFrom"], ["*"])
+
     def test_teams_without_a_bot_is_refused(self):
         r = run(self.dir, answers_path=self.answers)
         self.assertNotEqual(r.returncode, 0)

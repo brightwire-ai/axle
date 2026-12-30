@@ -132,6 +132,11 @@ resolvable owner", "no ambient heartbeat owner"); the chart renders it from `gat
 DM policy: a persona account with `dmPolicy: pairing` answers a DM only after a pairing approval, which no
 operator path grants on Axle; Brightwire runs `open` on its persona accounts (hub parity), customer tenants
 keep the converted policy until the cutover decision (`tenant-migration.md` checklist 1c).
+A brand-new Teams spoke is generated with `dmPolicy` and `groupPolicy` `open` and `allowFrom` /
+`groupAllowFrom` `["*"]`. `*` on a SingleTenant bot admits every user in that bot's Entra directory, not
+just one spoke's users, so it matches the hub policy. Re-rendering an existing spoke does not add those
+defaults. Tighten with `msteams.accounts.default` in overlay `accounts.local.json5` (`allowlist` plus the
+allowed Entra object ids). Flat overlay keys cannot tighten once the generated base defaults are present.
 
 ## 5b. Teams webhook: the edge health check (2026-09-22)
 

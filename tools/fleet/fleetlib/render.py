@@ -168,6 +168,9 @@ class Ctx:
         self.hub_block = {}
         self.boards_owned = {}
         self.boards_block = {}
+        # spokes/<slug>/values.yaml install blocks already on disk. new-fleet.py fills
+        # these so a re-render can tell a first generation from an existing spoke.
+        self.spoke_blocks = {}
         self.release = release
         self.template_version = template_version
         o = outputs
@@ -2699,6 +2702,15 @@ TEAMS_EGRESS_HOSTS = [".botframework.com", "smba.trafficmanager.net"]
 # Spoke-base triad (packs/spoke-base/defaults/agents.local.json5). The chart unions this floor with
 # specialists main creates, so a new seat still needs no fleet pull request.
 SPOKE_CORE_SEATS = ("main", "engineering", "reviewer")
+# Open DM/group defaults for a Teams spoke. "*" on a SingleTenant bot admits every
+# user in that bot's Entra directory, not just one spoke's users.
+TEAMS_ACCESS_POLICY_KEYS = ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom")
+TEAMS_OPEN_ACCESS_POLICY = {
+    "dmPolicy": "open",
+    "allowFrom": ["*"],
+    "groupPolicy": "open",
+    "groupAllowFrom": ["*"],
+}
 
 
 def spoke_teams(c: Ctx, t: dict) -> bool:
@@ -2710,6 +2722,36 @@ def spoke_teams(c: Ctx, t: dict) -> bool:
             f"set entra_tenants.{t['slug']}.teams_bot = true in terraform.tfvars and apply"
         )
     return True
+
+
+def spoke_teams_access_policy(c: Ctx, slug: str) -> dict:
+    """DM/group policy keys for a Teams spoke.
+
+    A brand-new spoke (no install block on disk yet) gets the open defaults.
+    An existing spoke keeps whatever access keys its generated block already
+    has, and a re-render does not add the open defaults. That leaves a
+    restrictive flat overlay, including a converted spoke's pairing or
+    allowlist policy, in force: sibling keys beside the overlay $include win,
+    so writing open defaults on re-render would widen access.
+    """
+    previous = c.spoke_blocks.get(slug) or {}
+    prev_ms = (
+        ((previous.get("gateway") or {}).get("baseConfigOverrides") or {}).get(
+            "channels"
+        )
+        or {}
+    ).get("msteams") or {}
+    kept = {k: prev_ms[k] for k in TEAMS_ACCESS_POLICY_KEYS if k in prev_ms}
+    if kept:
+        return kept
+    if previous:
+        return {}
+    return {
+        "dmPolicy": TEAMS_OPEN_ACCESS_POLICY["dmPolicy"],
+        "allowFrom": list(TEAMS_OPEN_ACCESS_POLICY["allowFrom"]),
+        "groupPolicy": TEAMS_OPEN_ACCESS_POLICY["groupPolicy"],
+        "groupAllowFrom": list(TEAMS_OPEN_ACCESS_POLICY["groupAllowFrom"]),
+    }
 
 
 def spoke_media_fallback(c: Ctx, slug: str) -> bool:
@@ -2788,21 +2830,19 @@ def spoke_values(c: Ctx, t: dict) -> dict:
         ]
         # Channel images can arrive as SharePoint references with no bytes (#1234).
         # The fallback stays off unless both tenant-wide bot reads are on for this spoke.
-        # An @mention of the spoke bot in a channel wakes main in a thread; the Azure Bot is
-        # single tenant, so "*" means the customer's own tenant. Bindings stay in the overlay.
-        values["gateway"]["baseConfigOverrides"] = {
-            "channels": {
-                "msteams": {
-                    "graphMediaFallback": spoke_media_fallback(c, slug),
-                    "requireMention": True,
-                    "replyStyle": "thread",
-                    "dmPolicy": "open",
-                    "allowFrom": ["*"],
-                    "groupPolicy": "open",
-                    "groupAllowFrom": ["*"],
-                }
-            }
+        # An @mention of the spoke bot in a channel wakes main in a thread. Bindings stay
+        # in the overlay. Open DM/group defaults are written only on first generation:
+        # "*" on a SingleTenant bot admits every user in that bot's Entra directory, not
+        # just one spoke's users, matching the hub policy. Tighten with
+        # msteams.accounts.default in accounts.local.json5 (allowlist plus the Entra
+        # object ids). Flat overlay keys cannot tighten once the base defaults are set.
+        msteams = {
+            "graphMediaFallback": spoke_media_fallback(c, slug),
+            "requireMention": True,
+            "replyStyle": "thread",
         }
+        msteams.update(spoke_teams_access_policy(c, slug))
+        values["gateway"]["baseConfigOverrides"] = {"channels": {"msteams": msteams}}
     if slug in mcp_servers(c).get("planka", []):
         # The tenant pack grants main planka-main/*. The client is the sidecar JWT proxy (#1223).
         values["gateway"]["mcpPersonaClients"] = {

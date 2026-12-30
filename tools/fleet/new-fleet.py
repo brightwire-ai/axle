@@ -239,6 +239,13 @@ def main(argv=None) -> int:
         c.hub_block = fleet_block(hub_values, "install")
         c.boards_owned = fleet_owned(boards_values)
         c.boards_block = fleet_block(boards_values, "install")
+        c.spoke_blocks = {
+            t["slug"]: fleet_block(
+                os.path.join(fleet_root, f"spokes/{t['slug']}/values.yaml"),
+                "install",
+            )
+            for t in c.tenants
+        }
         generated = plan(c, template)
     except InputError as e:
         print(f"new-fleet: {e}", file=sys.stderr)
