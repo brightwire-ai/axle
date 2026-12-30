@@ -13,6 +13,7 @@ import {
 // scope from scopes.js. Tenant tokens keep exactly their pre-Phase-6 behaviour.
 
 import { refusalPrincipalKind, stampRefusalBody } from './accesslog.js';
+import { ApprovalCoordinator } from './approval-events.js';
 import {
   actorOf,
   hasScope,
@@ -502,6 +503,10 @@ export function requireHumanRoute(principal, method, pattern, params = {}) {
     key === 'PUT /api/hub/admin/assistant/settings' ||
     key === 'GET /api/hub/support/overview' ||
     key === 'POST /api/hub/support/requests/:id/approve' ||
+    key === 'GET /api/hub/approvals' ||
+    key === 'GET /api/hub/approvals/:id' ||
+    key === 'POST /api/hub/approvals/:id/approve' ||
+    key === 'POST /api/hub/approvals/:id/reject' ||
     key === 'POST /api/hub/memory/notes' ||
     key === 'GET /api/hub/memory/notes' ||
     key === 'POST /api/hub/memory/notes/:id/withdraw' ||
@@ -1411,6 +1416,7 @@ export function buildRouter(svc) {
     assistantSessions = null,
     chatIdentities = null,
     plans = null,
+    approvals = null,
     kitCatalog = null,
     agentProfiles = null,
     agentGitTokens = null,
@@ -1431,6 +1437,7 @@ export function buildRouter(svc) {
     hubMfaReset = null,
     lessons = null,
     confirmations = new ConfirmationStore(),
+    mentionQueueStore = null,
     siteDevBuild = null,
     sitePromote = null,
     fleetStatus = null,
@@ -1458,6 +1465,17 @@ export function buildRouter(svc) {
     artefactRegister = null,
     refusedRequests = null,
   } = svc;
+  const approvalCoordinator =
+    approvals ||
+    new ApprovalCoordinator({
+      plans,
+      requests,
+      mentionQueue: mentionQueueStore || mentionQueue,
+      audit,
+      confirmations,
+      chatIdentities,
+      hubSlug,
+    });
   // Work-topology unit 1 inert seams. Each stays null and its route answers 503
   // until the owning unit's module is wired.
   const {
@@ -2011,6 +2029,26 @@ export function buildRouter(svc) {
       reason: typeof b.reason === 'string' ? b.reason : '',
       resolution: typeof b.resolution === 'string' ? b.resolution : 'closed',
     });
+  });
+  r.add('GET', '/api/hub/approvals', async ({ principal, query }) => {
+    const status = String(query.get('status') || 'pending')
+      .trim()
+      .toLowerCase();
+    const rawLimit = query.get('limit');
+    const limit = rawLimit == null || rawLimit === '' ? 50 : Number(rawLimit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+      throw new HttpError(400, 'limit must be an integer from 1 to 200');
+    }
+    return approvalCoordinator.listApprovals(principal, { status, limit });
+  });
+  r.add('GET', '/api/hub/approvals/:id', async ({ principal, params }) => {
+    return approvalCoordinator.getApproval(principal, params.id);
+  });
+  r.add('POST', '/api/hub/approvals/:id/approve', async ({ principal, params, body }) => {
+    return approvalCoordinator.decide(principal, params.id, 'approve', body || {});
+  });
+  r.add('POST', '/api/hub/approvals/:id/reject', async ({ principal, params, body }) => {
+    return approvalCoordinator.decide(principal, params.id, 'reject', body || {});
   });
   // Hub admin policy (PRD hub-admin-kit F7): policies/hub-admin.yaml from the fleet repo, read-only. The handler
   // admits the hub token, a hub-realm hub-admin, and the chart-listed assistant callers; hub agents are refused.
@@ -3909,7 +3947,14 @@ export function buildRouter(svc) {
   r.add('POST', '/api/requests/:id/approve', async ({ principal, params, body }) => {
     requireScope(principal, 'requests:approve');
     await consumeHumanConfirmation(principal, params.id, 'request.approve', body);
-    return requests.approve(params.id, principal, body);
+    const approved = await requests.approve(params.id, principal, body);
+    if (approvalCoordinator?.resumeApprovedRequest) {
+      await approvalCoordinator.resumeApprovedRequest(approved, {
+        surface: typeof body?.surface === 'string' ? body.surface : 'pulse-assistant',
+        principal,
+      });
+    }
+    return approved;
   });
   // Reject matches approve's authority for a human principal (requests:approve, hub binding). The hub token
   // keeps its existing path. A hub-agent persona is not added on requests:approve: that scope on an agent token

@@ -37,7 +37,7 @@
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "type": "string", "enum": ["mention", "routine", "event", "turn", "issue.watch", "plan.finished"] }
+          "items": { "type": "string", "enum": ["mention", "routine", "event", "turn", "issue.watch", "plan.finished", "approval.resumed"] }
         },
         "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,40}$" },
         "priority": { "type": "integer", "minimum": 1, "maximum": 99 },
@@ -6347,6 +6347,10 @@
         "plansEnabled": {
           "type": "boolean",
           "description": "AX6 (PRD 7, 9.8, 9.9): enable typed assistant plans, kit-authz.v1 envelopes, transactional outbox, and server-side executors."
+        },
+        "instructionDispatchEnabled": {
+          "type": "boolean",
+          "description": "When true, a verified human hub-admin instruction may dispatch a T1 draft pull request without a prior review-list hop. Default false."
         },
         "workflowOidcAudience": {
           "type": "string",

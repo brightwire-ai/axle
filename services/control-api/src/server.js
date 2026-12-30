@@ -12,6 +12,7 @@ import {
   createTeamsAdminIntakeHook,
   createWorkflowTokenHook,
 } from './app.js';
+import { ApprovalCoordinator, PgApprovalDecisionsStore } from './approval-events.js';
 import { BuiltArtefactRegister } from './artefact-register.js';
 import { HubAgentChat } from './assistant/hub-agents.js';
 import { AssistantTurns, TurnStore } from './assistant/turns.js';
@@ -981,6 +982,8 @@ async function main() {
       tenantPolicies,
       hubSlug: cfg.hub.tenantSlug,
       softwareFactory: cfg.softwareFactory,
+      instructionDispatchEnabled: cfg.assistantKit.instructionDispatchEnabled === true,
+      assistantAccounts: cfg.assistantQueue?.assistantAccounts || [],
     },
   });
   // Machine-enforced check-fix loop (WT units 5 & 7; Spoke Build Lane L219 / PL F11).
@@ -1783,6 +1786,7 @@ async function main() {
       audit,
       independentAuditSink,
       mentionQueue,
+      assistantAccounts: cfg.assistantQueue?.assistantAccounts || [],
       hub: hubSlug,
       power,
     });
@@ -1801,6 +1805,16 @@ async function main() {
     }, 5000).unref();
     return svc;
   })();
+  const approvals = new ApprovalCoordinator({
+    plans,
+    requests,
+    mentionQueue,
+    audit,
+    chatIdentities,
+    assistantAccounts: cfg.assistantQueue?.assistantAccounts || [],
+    store: new PgApprovalDecisionsStore(pool),
+    hubSlug,
+  });
   const spokeHandoffs = new SpokeHandoffs({
     pool,
     directives,
@@ -1943,6 +1957,8 @@ async function main() {
     assistantSessions,
     chatIdentities,
     plans,
+    mentionQueueStore: mentionQueue,
+    approvals,
     kitCatalog: new KitCatalog({
       overlayDocs: docs,
       overlayRepo: cfg.hubAdminPolicy.repo,
@@ -2092,6 +2108,7 @@ async function main() {
     chatIdentities,
     rateLimiter: assistantRateLimiter,
     assistantSettings,
+    plans,
     deploymentId: cfg.hub.tenantSlug || 'hub',
   });
   const mentionListener = startMentionListener({
@@ -2278,6 +2295,8 @@ async function main() {
         audit,
         tenants,
         fastpath,
+        plans,
+        approvals,
         replayWindowSeconds: cfg.plankaWebhook.replayWindowSeconds,
       }),
       ...githubHooks,

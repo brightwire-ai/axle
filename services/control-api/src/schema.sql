@@ -1621,6 +1621,54 @@ CREATE TABLE IF NOT EXISTS github_spoke_routing_revocations (
   revoked_at    timestamptz NOT NULL DEFAULT now()
 );
 
+-- Verified approval decisions and pending gated card/plan/request steps (#70).
+CREATE TABLE IF NOT EXISTS approval_decisions (
+  id                text PRIMARY KEY,
+  target_kind       text NOT NULL CHECK (target_kind IN ('plan', 'request', 'card')),
+  target_id         text NOT NULL,
+  action_id         text NOT NULL DEFAULT '',
+  tier_code         text NOT NULL CHECK (tier_code IN ('T0', 'T1', 'T2', 'T3_VERIFIED', 'T3_ATTENDED')),
+  risk_tier         text NOT NULL CHECK (risk_tier IN ('low', 'medium', 'high', 'human-only')),
+  payload_hash      text NOT NULL DEFAULT '',
+  state             text NOT NULL CHECK (state IN ('open', 'approved', 'rejected', 'expired', 'consumed')),
+  surface           text NOT NULL,
+  approver_subject  text,
+  approver_email    text,
+  approver_client   text,
+  mfa_verified      boolean NOT NULL DEFAULT false,
+  idempotency_key   text UNIQUE,
+  note              text NOT NULL DEFAULT '',
+  audit_id          text,
+  resume_event_id   text,
+  expires_at        timestamptz,
+  decided_at        timestamptz,
+  resumed_at        timestamptz,
+  card_id           text,
+  thread_ref        text,
+  summary           text NOT NULL DEFAULT '',
+  slug              text NOT NULL DEFAULT 'hub',
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  updated_at        timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS approval_decisions_target_idx
+  ON approval_decisions (target_kind, target_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS approval_decisions_state_idx
+  ON approval_decisions (state, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS approval_pending (
+  target_kind   text NOT NULL CHECK (target_kind IN ('plan', 'request', 'card')),
+  target_id     text NOT NULL,
+  action_id     text NOT NULL DEFAULT '',
+  payload_hash  text NOT NULL DEFAULT '',
+  expires_at    timestamptz,
+  card_id       text,
+  thread_ref    text,
+  summary       text NOT NULL DEFAULT '',
+  slug          text NOT NULL DEFAULT 'hub',
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (target_kind, target_id)
+);
+
 
 
 

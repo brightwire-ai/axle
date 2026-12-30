@@ -49,6 +49,7 @@ import {
   workFields,
 } from './mention-queue.js';
 import { nextResponderAction, parseAfterSeconds } from './mention-responders.js';
+import { parsePlanCommand } from './plans-contract.js';
 
 function configError(message) {
   const err = new Error(message);
@@ -910,7 +911,11 @@ function payloadOf(event, rule, deliveryId) {
       channelName: event.channelName || '',
     };
   }
-  if (event.kind === 'issue.watch' || event.kind === 'plan.finished') {
+  if (
+    event.kind === 'issue.watch' ||
+    event.kind === 'plan.finished' ||
+    event.kind === 'approval.resumed'
+  ) {
     return {
       schema: WORK_SCHEMA,
       deliveryId,
@@ -984,6 +989,7 @@ export function createMentionHook({
   chatIdentities = null,
   rateLimiter = null,
   assistantSettings = null,
+  plans = null,
   deploymentId = '',
   now = Date.now,
 }) {
@@ -1108,7 +1114,8 @@ export function createMentionHook({
       event?.kind === 'event' ||
       event?.kind === 'turn' ||
       event?.kind === 'issue.watch' ||
-      event?.kind === 'plan.finished';
+      event?.kind === 'plan.finished' ||
+      event?.kind === 'approval.resumed';
     if (work && route?.workUrl) {
       return {
         url: route.workUrl,
@@ -1154,7 +1161,8 @@ export function createMentionHook({
       event?.kind === 'routine' ||
       event?.kind === 'event' ||
       event?.kind === 'issue.watch' ||
-      event?.kind === 'plan.finished';
+      event?.kind === 'plan.finished' ||
+      event?.kind === 'approval.resumed';
     return scheduleDelivery(work ? 1 : 0, () => postHarnessNow(rule, route, event));
   }
 
@@ -1417,7 +1425,23 @@ export function createMentionHook({
                 } else {
                   authors.push(now());
                   channels.push(now());
-                  outcome = 'routed';
+                  if (plans?.handleApproval && parsePlanCommand(event.text)) {
+                    const approval = await plans.handleApproval({
+                      provider: 'mattermost',
+                      messageId: event.postId,
+                      threadRef: `mattermost:${event.rootId || event.postId}`,
+                      authorProviderUserId: event.userId,
+                      text: event.text,
+                      postedAt: event.createdAt || new Date(now()).toISOString(),
+                    });
+                    if (approval?.handled) {
+                      outcome = approval.ok ? 'plan_approved' : 'plan_refused';
+                    } else {
+                      outcome = 'routed';
+                    }
+                  } else {
+                    outcome = 'routed';
+                  }
                 }
               }
             }

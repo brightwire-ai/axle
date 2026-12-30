@@ -2133,6 +2133,7 @@ export function loadConfig(env = process.env) {
       enabled: env.ASSISTANT_KIT_ENABLED === 'true',
       humanEscalation: env.ASSISTANT_KIT_HUMAN_ESCALATION === 'true',
       plansEnabled: env.ASSISTANT_KIT_PLANS_ENABLED === 'true',
+      instructionDispatchEnabled: env.ASSISTANT_INSTRUCTION_DISPATCH_ENABLED === 'true',
       workflowOidcAudience:
         String(env.PLANS_GITHUB_OIDC_AUDIENCE || 'axle-plan-envelopes').trim() ||
         'axle-plan-envelopes',

@@ -90,6 +90,8 @@ export function createPlankaHook({
   audit,
   tenants = null,
   fastpath = null,
+  plans = null,
+  approvals = null,
   now = Date.now,
   replayWindowSeconds = 600,
 }) {
@@ -127,6 +129,49 @@ export function createPlankaHook({
         ran = true;
       } catch (err) {
         log.warn('planka hook: fast path failed', { slug, event, error: err.message });
+      }
+    }
+    const commentText =
+      typeof body?.data?.item?.text === 'string'
+        ? body.data.item.text
+        : typeof body?.data?.item?.content === 'string'
+          ? body.data.item.content
+          : '';
+    if (
+      !duplicate &&
+      !stale &&
+      target?.kind === 'comment' &&
+      commentText &&
+      approvals?.handlePlankaComment
+    ) {
+      try {
+        await approvals.handlePlankaComment({
+          cardId: target.cardId,
+          text: commentText,
+          authorProviderUserId: body?.user?.id || body?.data?.item?.userId || '',
+          messageId: body?.data?.item?.id || '',
+        });
+      } catch (err) {
+        log.warn('planka hook: approval routing failed', { slug, error: err.message });
+      }
+    } else if (
+      !duplicate &&
+      !stale &&
+      target?.kind === 'comment' &&
+      commentText &&
+      plans?.handleApproval
+    ) {
+      try {
+        await plans.handleApproval({
+          provider: 'planka',
+          messageId: body?.data?.item?.id || '',
+          cardId: target.cardId,
+          authorProviderUserId: body?.user?.id || '',
+          text: commentText,
+          postedAt: target.at || new Date(now()).toISOString(),
+        });
+      } catch (err) {
+        log.warn('planka hook: plan approval failed', { slug, error: err.message });
       }
     }
     const editor =

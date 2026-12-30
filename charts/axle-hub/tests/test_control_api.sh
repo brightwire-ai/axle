@@ -1082,6 +1082,7 @@ PY
 assert_not_grep 'ASSISTANT_KIT_ENABLED' "$on" "assistantKit.enabled stays off by default"
 assert_not_grep 'ASSISTANT_KIT_HUMAN_ESCALATION' "$on" "assistantKit.humanEscalation stays off by default"
 assert_not_grep 'ASSISTANT_KIT_PLANS_ENABLED' "$on" "assistantKit.plansEnabled stays off by default"
+assert_not_grep 'ASSISTANT_INSTRUCTION_DISPATCH_ENABLED' "$on" "assistantKit.instructionDispatchEnabled stays off by default"
 assert_not_grep 'PLANS_GITHUB_OIDC_AUDIENCE' "$on" "PLANS_GITHUB_OIDC_AUDIENCE stays off by default"
 render "${MR_BASE[@]}" \
   --set assistantKit.enabled=true \

@@ -26,6 +26,7 @@ flowchart LR
 | [Models and LiteLLM](models-and-litellm.md) | Seat chains, the `litellm/default` alias, subscription sign-in, pack seat models |
 | [Agent runtime](agent-runtime.md) | Gateway, sidecar, packs, personas, sub-agents, compaction |
 | [Secure software factory](secure-software-factory.md) | The coding path from a card to a draft pull request, and the practices that bound it |
+| [Hub Admin Assistant approvals](hub-admin-approvals.md) | Blast-radius tiers, verified approval, instruction dispatch, and auto-resume |
 | [Release and deploy](release-and-deploy.md) | Merge, image and chart publish, fleet pins, Argo CD |
 | [Modules](modules.md) | Pulse, boards, chat, the website, CRM, and the other opt-in apps |
 

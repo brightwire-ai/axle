@@ -48,6 +48,9 @@ vi.mock('@/lib/config', () => ({
     controlApi: { tokenPresent: true },
   }),
 }));
+vi.mock('@/lib/hub/approvals', () => ({
+  loadApprovals: async () => ({ approvals: [], notice: null }),
+}));
 vi.mock('@/lib/hub/assistant', () => ({
   loadHubAssistant: async (opts: { humanToken?: string }): Promise<HubAssistantModel> => {
     state.loads.push({ humanToken: opts.humanToken });

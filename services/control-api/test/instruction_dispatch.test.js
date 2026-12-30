@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Runners } from '../src/runners.js';
+import { FakeAudit, FakeGitHubApp, FakeKube, MemPool } from './fakes.js';
+
+const TEMPLATE = {
+  apiVersion: 'batch/v1',
+  kind: 'Job',
+  metadata: {},
+  spec: {
+    template: {
+      spec: { restartPolicy: 'Never', containers: [{ name: 'runner', image: 'runner:1' }] },
+    },
+  },
+};
+const REPO = 'example-org/fleet';
+const CARD = 'https://boards.example.test/cards/15';
+const ADMIN = {
+  kind: 'human',
+  role: 'hub-admin',
+  binding: 'hub',
+  email: 'admin@example.com',
+  subject: 'admin-sub',
+  mfa: true,
+};
+const ASSISTANT = {
+  kind: 'assistant',
+  role: 'hub-admin',
+  binding: 'hub',
+  email: 'bot@example.com',
+};
+
+function description(owns = 'docs/**') {
+  return [
+    '## BRIEF',
+    'Write the release note for the card.',
+    'Source: example-org/fleet:docs/status/note.md',
+    '## SCOPE',
+    `repo: ${REPO}`,
+    'base: main',
+    'owns:',
+    `- ${owns}`,
+    'agent: engineering',
+    '## VERIFY',
+    '- the note names the card',
+    '## BUDGET',
+    'budget_usd: 8',
+    'timeout_seconds: 900',
+    'tier: budget',
+    'runner: coding',
+  ].join('\n');
+}
+
+function setup({ flag = false, owns = 'docs/**', listName = 'In Progress' } = {}) {
+  const pool = new MemPool();
+  const audit = new FakeAudit();
+  const cards = {
+    async call(_slug, tool, args) {
+      if (tool === 'planka_list_lists') {
+        return { lists: [{ id: 'l1', name: listName }] };
+      }
+      if (tool !== 'planka_get_card') throw new Error('unexpected');
+      return {
+        item: { id: args.cardId, listId: 'l1', description: description(owns) },
+        included: { lists: [{ id: 'l1', name: listName }] },
+      };
+    },
+  };
+  const runners = new Runners({
+    pool,
+    kube: new FakeKube(),
+    audit,
+    github: new FakeGitHubApp(),
+    cards,
+    jobTemplate: TEMPLATE,
+    llmKeys: {
+      enabled: true,
+      async mint() {
+        return {
+          alias: 'runner-test',
+          key: 'sk-test',
+          budgetUsd: 8,
+          expiresAt: '2099-01-01T00:00:00Z',
+        };
+      },
+    },
+    config: {
+      allowedRepos: [REPO],
+      hubSlug: 'hub',
+      timeoutSeconds: 1800,
+      llm: { enabled: true },
+      instructionDispatchEnabled: flag,
+    },
+  });
+  return { runners, audit };
+}
+
+test('verified admin T1 draft dispatch is allowed with the instruction flag on', async () => {
+  const { runners, audit } = setup({ flag: true });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.ok(audit.events.some((e) => e.event === 'approval.instructed'));
+});
+
+test('instruction dispatch is refused when the flag is off', async () => {
+  const { runners } = setup({ flag: false });
+  await assert.rejects(
+    () =>
+      runners.dispatchCard({ card: CARD }, ADMIN, {
+        slug: 'hub',
+        instruction: true,
+        surface: 'pulse-assistant',
+      }),
+    (err) => err.status === 403,
+  );
+});
+
+test('assistant principal cannot use instruction dispatch', async () => {
+  const { runners } = setup({ flag: true });
+  await assert.rejects(
+    () =>
+      runners.dispatchCard({ card: CARD }, ASSISTANT, {
+        slug: 'hub',
+        instruction: true,
+      }),
+    (err) => err.status === 403,
+  );
+});
+
+test('protected path instruction dispatch is refused', async () => {
+  const { runners } = setup({ flag: true, owns: 'services/control-api/src/auth.js' });
+  await assert.rejects(
+    () =>
+      runners.dispatchCard({ card: CARD }, ADMIN, {
+        slug: 'hub',
+        instruction: true,
+      }),
+    (err) => err.status === 403,
+  );
+});
+
+test('topology change still requires the review card', async () => {
+  const { runners } = setup({ flag: true, owns: 'roster.yaml', listName: 'In Progress' });
+  await assert.rejects(
+    () =>
+      runners.dispatchCard({ card: CARD }, ADMIN, {
+        slug: 'hub',
+        instruction: true,
+      }),
+    (err) => err.status === 403 && /review card|Human Review/.test(err.message),
+  );
+});
+
+test('T2 merge and T2 rollout never proceed on instruction or Auto mode', async () => {
+  const { classifyActionTier, evaluateEscalationPolicy } = await import('../src/approval-tiers.js');
+  for (const actionId of ['merge-pr', 'aks-rollout-restart', 'site-publish', 'terraform-apply']) {
+    const cls = classifyActionTier({ actionId });
+    assert.ok(cls.tier === 'T2' || cls.tier === 'T3_VERIFIED' || cls.tier === 'T3_ATTENDED');
+    const auto = evaluateEscalationPolicy({ classification: cls, autoModeEnabled: true });
+    assert.equal(auto.allowAuto, false, actionId);
+  }
+});

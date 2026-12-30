@@ -45,6 +45,7 @@ import {
   mentionQueueTool,
   normalizedWorkKind,
   normalizeRequestId,
+  sanitizeApprovalResumedContext,
   sanitizeIssueWatchContext,
   sanitizePlanFinishedContext,
   sanitizeProgressText,
@@ -80,8 +81,14 @@ function parseExcludePostIds(query) {
   return excluded;
 }
 
-const BACKGROUND_WORK_KINDS = new Set(['routine', 'event', 'issue.watch', 'plan.finished']);
-const OPT_IN_WEBHOOK_KINDS = new Set(['turn', 'issue.watch', 'plan.finished']);
+const BACKGROUND_WORK_KINDS = new Set([
+  'routine',
+  'event',
+  'issue.watch',
+  'plan.finished',
+  'approval.resumed',
+]);
+const OPT_IN_WEBHOOK_KINDS = new Set(['turn', 'issue.watch', 'plan.finished', 'approval.resumed']);
 
 /**
  * Background `axle.work.v1` rows sort after interactive mentions. Within a rank,
@@ -276,6 +283,9 @@ function capsForKind(kind, input) {
   if (kind === 'plan.finished') {
     return sanitizePlanFinishedContext(input?.caps, { runId: input?.runId });
   }
+  if (kind === 'approval.resumed') {
+    return sanitizeApprovalResumedContext(input?.caps, { requestId: input?.requestId });
+  }
   if (kind === 'turn') {
     const base = capsWithRequestId(input);
     const turnSession = sanitizeTurnSessionContext(base?.turnSession);
@@ -313,6 +323,10 @@ export function workFields(row) {
     });
     return { kind, ...ctx, caps: ctx };
   }
+  if (kind === 'approval.resumed') {
+    const ctx = sanitizeApprovalResumedContext(row.caps, { requestId });
+    return { kind, ...ctx, caps: ctx };
+  }
   return { kind, ...(requestId ? { requestId } : {}) };
 }
 
@@ -331,7 +345,9 @@ function publicRow(row) {
       ? sanitizeIssueWatchContext(row.caps, { requestId })
       : kind === 'plan.finished'
         ? sanitizePlanFinishedContext(row.caps, { runId: rawRunId })
-        : capsOf(row.caps);
+        : kind === 'approval.resumed'
+          ? sanitizeApprovalResumedContext(row.caps, { requestId })
+          : capsOf(row.caps);
   const runId = kind === 'plan.finished' ? caps.runId : rawRunId;
   return {
     id: row.id,
@@ -1810,7 +1826,7 @@ export class MentionQueue {
         WHERE status <> 'handled' AND ($2::text = '' OR rule = $2)
           AND ($3::timestamptz IS NULL OR COALESCE(created_at, received_at) >= $3)
           AND ($4::text[] IS NULL OR kind = ANY($4))
-        ORDER BY CASE WHEN kind IN ('routine', 'event', 'issue.watch', 'plan.finished') THEN 1 ELSE 0 END, received_at ASC, id ASC
+        ORDER BY CASE WHEN kind IN ('routine', 'event', 'issue.watch', 'plan.finished', 'approval.resumed') THEN 1 ELSE 0 END, received_at ASC, id ASC
         LIMIT $1`,
       [limit, rule || '', since == null ? null : new Date(since).toISOString(), kinds],
     );
@@ -3085,7 +3101,12 @@ export class MentionQueueApi {
    * hold the row so the assistant never acts and write an audit event (`assistant.needs_admin.held_auto_off`).
    */
   async checkNeedsAdminAutoRow(row, principal = null) {
-    if (!row || !isNeedsAdminAutoRow(row) || !this.assistantSettings) {
+    if (!row) return { allowed: true };
+    const kind = row.kind || 'mention';
+    if (kind === 'approval.resumed' || kind === 'plan.finished') {
+      return { allowed: true };
+    }
+    if (!isNeedsAdminAutoRow(row) || !this.assistantSettings) {
       return { allowed: true };
     }
     const caps = capsOf(row.caps) || {};
@@ -4300,7 +4321,12 @@ export class MentionQueueApi {
       };
     }
 
-    if (isControlApiRequestRow(row) || kind === 'issue.watch' || kind === 'plan.finished') {
+    if (
+      isControlApiRequestRow(row) ||
+      kind === 'issue.watch' ||
+      kind === 'plan.finished' ||
+      kind === 'approval.resumed'
+    ) {
       const requestId = rowRequestId(row);
       return {
         rowId: row.id,

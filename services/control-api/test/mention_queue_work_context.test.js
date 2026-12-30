@@ -1362,6 +1362,7 @@ test('issue #2574: WORK_KINDS, responder config validation, and webhook payloads
     'turn',
     'issue.watch',
     'plan.finished',
+    'approval.resumed',
   ]);
 
   const parsed = parseMentionRouterConfig({

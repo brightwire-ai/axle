@@ -32,6 +32,11 @@ import { readFileSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
 import { dirname, join } from 'node:path';
 import { admitExecution, resolveDispatchOwner, resolveUniqueViolation } from './admission.js';
+import {
+  classifyDraftPrDispatch,
+  isVerifiedHumanHubAdmin,
+  matchesFloorProtectedPath,
+} from './approval-tiers.js';
 import { actorOf, mintRunnerBootstrapToken, PERSONA_RE } from './auth.js';
 import { parseTenantEntryAutoMerge } from './automerge.js';
 import {
@@ -2900,6 +2905,77 @@ export class Runners {
     assertHubTopologyOwns(owns, { slug, hubSlug, cardId, cardList });
   }
 
+  /**
+   * Instruction dispatch (#70): a verified human hub admin may skip the review-list hop
+   * for a T1 draft PR when ASSISTANT_INSTRUCTION_DISPATCH_ENABLED is true.
+   */
+  async applyInstructionDispatch({
+    spec,
+    ref,
+    principal,
+    slug,
+    instruction,
+    surface,
+    pullRequest,
+  }) {
+    if (!instruction) return;
+    const flagOn = this.cfg.instructionDispatchEnabled === true;
+    const owns = Array.isArray(spec?.owns) ? spec.owns : [];
+    const topology = ownsTouchingHubTopology(owns).length > 0;
+    const protectedHit = owns.some((p) => matchesFloorProtectedPath(p));
+    const cls = classifyDraftPrDispatch({
+      pullRequest,
+      draft: true,
+      owns,
+      files: owns,
+      merge: spec?.merge === true,
+      rollout: spec?.rollout === true,
+      topology,
+    });
+    const verified = isVerifiedHumanHubAdmin(principal, this.cfg.assistantAccounts || []);
+    const auditBase = {
+      slug,
+      actor: principal?.email ? `human:${principal.email}` : principal?.kind || 'unknown',
+      subject: String(ref.cardId || ''),
+      data: {
+        approver: principal?.email || principal?.subject || null,
+        surface,
+        scope: { cardId: ref.cardId, repo: spec?.repo || '', paths: owns },
+        tier: cls.tier,
+        actionId: 'runner.dispatch.draft_pr',
+      },
+    };
+    if (!verified) {
+      await this.audit?.append?.({ ...auditBase, event: 'approval.denied' });
+      throw new HttpError(403, 'instruction dispatch requires a verified human hub-admin session');
+    }
+    if (!flagOn) {
+      await this.audit?.append?.({
+        ...auditBase,
+        event: 'approval.denied',
+        data: { ...auditBase.data, reason: 'instruction_dispatch_disabled' },
+      });
+      throw new HttpError(403, 'instruction dispatch is disabled');
+    }
+    if (topology || protectedHit || cls.tier !== 'T1') {
+      await this.audit?.append?.({
+        ...auditBase,
+        event: 'approval.denied',
+        data: {
+          ...auditBase.data,
+          reason: topology ? 'topology' : protectedHit ? 'protected_path' : 'tier',
+        },
+      });
+      throw new HttpError(
+        403,
+        topology
+          ? 'topology change still requires the review card'
+          : 'instruction dispatch is limited to T1 draft pull requests',
+      );
+    }
+    await this.audit?.append?.({ ...auditBase, event: 'approval.instructed' });
+  }
+
   /** Planka client the C72 check uses: an explicit cards client, else the reporter. */
   cardClient() {
     return this.cards || this.reporter?.client || null;
@@ -2934,6 +3010,8 @@ export class Runners {
       ownershipGeneration = null,
       acceptedAt = null,
       expectedOwner = '',
+      instruction = false,
+      surface = '',
     } = {},
   ) {
     if (previous && (previous.brief || previous.task || previous.body))
@@ -2968,6 +3046,15 @@ export class Runners {
       throw err;
     }
     await this.assertRecoveryOpen(slug, ref.cardId, spec.hash);
+    await this.applyInstructionDispatch({
+      spec,
+      ref,
+      principal,
+      slug,
+      instruction: instruction === true,
+      surface: surface || (route === 'hub' ? 'pulse-assistant' : 'mattermost'),
+      pullRequest: pullRequest !== false,
+    });
     let runSpec = spec;
     if (previous) {
       const budgetUsd = retryBudgetUsd(spec.budgetUsd, previous.budgetUsd);
