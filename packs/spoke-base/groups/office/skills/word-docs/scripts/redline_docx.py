@@ -25,6 +25,7 @@ W_STRICT = "http://purl.oclc.org/ooxml/wordprocessingml/main"
 W_NAMESPACES = {W, W_STRICT}
 W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
 REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 STRICT_REL_NS = "http://purl.oclc.org/ooxml/officeDocument/relationships"
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
@@ -436,11 +437,15 @@ def _related_story_parts(files):
         return parts
     rels = files["word/_rels/document.xml.rels"]
     root = _xml_root(rels)
-    if root is None:
+    if root is None or root.tag != f"{{{PKG_REL_NS}}}Relationships":
         raise RedlineError(
             "document relationships could not be parsed; the source was not edited"
         )
     for rel in root:
+        if rel.tag != f"{{{PKG_REL_NS}}}Relationship":
+            raise RedlineError(
+                "document relationships could not be parsed; the source was not edited"
+            )
         if (rel.get("Type") or "") not in STORY_REL_TYPES:
             continue
         if (rel.get("TargetMode") or "").strip().lower() == "external":
@@ -480,7 +485,8 @@ def document_protection_enforced(files):
         return False
     settings = files["word/settings.xml"]
     root = _xml_root(settings)
-    if root is None:
+    ns, local = _tag_parts(root.tag) if root is not None else ("", "")
+    if root is None or local != "settings" or ns not in W_NAMESPACES:
         raise RedlineError(
             "word/settings.xml could not be parsed; the source was not edited"
         )

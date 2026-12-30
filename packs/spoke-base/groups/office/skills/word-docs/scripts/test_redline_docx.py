@@ -705,6 +705,52 @@ class RedlineAccuracyTest(unittest.TestCase):
                         ],
                     )
 
+    def test_invalid_settings_or_relationship_roots_are_refused(self):
+        body = document(para(run("Payment is due within thirty days.")))
+        edit = [{"op": "replace", "find": "thirty days", "text": "fifteen days"}]
+
+        def rewrite(data, replacements):
+            buf = io.BytesIO()
+            with (
+                zipfile.ZipFile(io.BytesIO(data)) as zin,
+                zipfile.ZipFile(buf, "w") as zout,
+            ):
+                for info in zin.infolist():
+                    payload = replacements.get(info.filename, zin.read(info.filename))
+                    zout.writestr(info, payload)
+            return buf.getvalue()
+
+        with self.assertRaises(redline.RedlineError):
+            apply(rewrite(package(body), {"word/settings.xml": "<notSettings/>"}), edit)
+
+        header = (
+            f'<w:hdr xmlns:w="{W}"><w:p>'
+            '<w:ins w:id="2" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:t>Confidential</w:t></w:r></w:ins>"
+            "</w:p></w:hdr>"
+        )
+        related = package(
+            document(para(run("Body only."))),
+            extra_parts={"word/hdr_first.xml": header},
+            extra_rels=(
+                '<Relationship Id="rIdHdrRoot" '
+                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+                'Target="hdr_first.xml"/>'
+            ),
+        )
+        with self.assertRaises(redline.RedlineError):
+            apply(
+                rewrite(
+                    related,
+                    {
+                        "word/_rels/document.xml.rels": (
+                            '<?xml version="1.0"?><NotRelationships/>'
+                        )
+                    },
+                ),
+                [{"op": "replace", "find": "Body only", "text": "Body revised"}],
+            )
+
     def test_replace_noop_is_refused(self):
         original = package(document(para(run("Payment is due within thirty days."))))
         with self.assertRaises(redline.RedlineError) as refused:
