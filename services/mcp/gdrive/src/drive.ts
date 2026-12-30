@@ -721,6 +721,22 @@ export async function createLinkReaderPermission(
   return p.id;
 }
 
+export async function listPermissions(
+  creds: TenantCreds,
+  fileId: string,
+  opts: DriveOptions,
+): Promise<{ id: string; type?: string; role?: string }[]> {
+  const res = await driveJson<{ permissions?: { id: string; type?: string; role?: string }[] }>(
+    creds,
+    'GET',
+    `/files/${encodeURIComponent(fileId)}/permissions`,
+    { fields: 'permissions(id,type,role)' },
+    undefined,
+    opts,
+  );
+  return res.permissions ?? [];
+}
+
 export async function deletePermission(
   creds: TenantCreds,
   fileId: string,

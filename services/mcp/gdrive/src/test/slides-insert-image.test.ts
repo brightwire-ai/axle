@@ -216,6 +216,8 @@ describe('gdrive_slides_insert_image', () => {
     fake.seen.length = 0;
     fake.permissionStatus = 200;
     fake.allowAnyoneGrant = true;
+    fake.permissionPostCorrupt = false;
+    fake.permissionDeleteFailures = 0;
     slidesSeen.length = 0;
     slidesMode = 'ok';
     deckRevision = 'rev-s1';
@@ -338,5 +340,59 @@ describe('gdrive_slides_insert_image', () => {
     } finally {
       closedSrv.close();
     }
+  });
+
+  it('recovers and deletes an anyone grant via permissions.list when create response is corrupt', async () => {
+    const deckId = await seedDeck(port);
+    fake.seen.length = 0;
+    fake.permissionPostCorrupt = true;
+
+    const r = await call(port, 'alpha', 'gdrive_slides_insert_image', {
+      presentationId: deckId,
+      slideId: 'p',
+      imageBase64: PNG.toString('base64'),
+    });
+    assert.equal(r.isError, true);
+    const listCalls = fake.seen.filter(
+      (s) => s.method === 'GET' && /\/drive\/v3\/files\/[^/]+\/permissions\?/.test(s.path),
+    );
+    assert.ok(listCalls.length >= 1, 'expected fallback permissions.list call');
+    // biome-ignore lint/suspicious/noExplicitAny: fixture object
+    for (const [, perms] of Object.entries<any[]>(fake.fixture.permissions ?? {})) {
+      assert.equal(perms.filter((p) => p.type === 'anyone').length, 0);
+    }
+  });
+
+  it('retries transient DELETE failure and succeeds once grant is removed', async () => {
+    const deckId = await seedDeck(port);
+    fake.seen.length = 0;
+    fake.permissionDeleteFailures = 1;
+
+    const r = await call(port, 'alpha', 'gdrive_slides_insert_image', {
+      presentationId: deckId,
+      slideId: 'p',
+      imageBase64: PNG.toString('base64'),
+    });
+    assert.equal(r.isError, false, r.text);
+    assert.ok(permDeletes(r.json.imageFileId).length >= 2, 'expected retry DELETE call');
+    const left = (fake.fixture.permissions?.[r.json.imageFileId] ?? []).filter(
+      // biome-ignore lint/suspicious/noExplicitAny: fixture object
+      (p: any) => p.type === 'anyone',
+    );
+    assert.equal(left.length, 0);
+  });
+
+  it('fails loudly instead of succeeding silently when all permission deletes fail', async () => {
+    const deckId = await seedDeck(port);
+    fake.seen.length = 0;
+    fake.permissionDeleteFailures = 99;
+
+    const r = await call(port, 'alpha', 'gdrive_slides_insert_image', {
+      presentationId: deckId,
+      slideId: 'p',
+      imageBase64: PNG.toString('base64'),
+    });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /cleanup failed/i);
   });
 });

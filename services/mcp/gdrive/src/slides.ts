@@ -20,9 +20,11 @@ import {
   driveJson,
   GSLIDES_MIME,
   googleFetch,
+  listPermissions,
   withDefaultShare,
 } from './drive.js';
 import { uploadStoredFile } from './files.js';
+import { GoogleApiError } from './google-auth.js';
 import { assertName, SafetyError } from './policy.js';
 import type { TenantCreds } from './tenants.js';
 
@@ -600,6 +602,33 @@ export async function insertSlideImage(
   const name = assertName(`${meta.name.slice(0, 60)} - slide image.png`, 'name');
   let imageFileId: string | null = null;
   let permissionId: string | null = null;
+  let permissionRequested = false;
+  let primaryError: unknown = null;
+  let hadPrimaryError = false;
+  let cleanupErrorDetail: string | null = null;
+  let result: {
+    id: string;
+    name: string;
+    webViewLink?: string;
+    slideId: string;
+    objectId?: string;
+    imageFileId: string;
+    imageBytes: number;
+    revisionId?: string;
+  } | null = null;
+  const deleteWithRetry = async (fileId: string, id: string): Promise<void> => {
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await deletePermission(creds, fileId, id, opts);
+        return;
+      } catch (err) {
+        if (err instanceof GoogleApiError && err.status === 404) return;
+        lastErr = err;
+      }
+    }
+    throw lastErr;
+  };
   try {
     const uploaded = await uploadStoredFile(
       creds,
@@ -611,6 +640,7 @@ export async function insertSlideImage(
       opts,
     );
     imageFileId = uploaded.id;
+    permissionRequested = true;
     permissionId = await createLinkReaderPermission(creds, uploaded.id, opts);
     const url = `https://drive.google.com/uc?id=${encodeURIComponent(uploaded.id)}&export=download`;
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
@@ -644,7 +674,7 @@ export async function insertSlideImage(
       },
       opts,
     );
-    return {
+    result = {
       id: meta.id,
       name: meta.name,
       webViewLink: meta.webViewLink,
@@ -654,7 +684,61 @@ export async function insertSlideImage(
       imageBytes: bytes.length,
       revisionId: r?.writeControl?.requiredRevisionId,
     };
+  } catch (err) {
+    hadPrimaryError = true;
+    primaryError = err;
   } finally {
-    if (imageFileId && permissionId) await deletePermission(creds, imageFileId, permissionId, opts);
+    if (imageFileId && (permissionId || permissionRequested)) {
+      const cleanupErrors: string[] = [];
+      let needsListFallback = !permissionId;
+      if (permissionId) {
+        try {
+          await deleteWithRetry(imageFileId, permissionId);
+        } catch (err) {
+          needsListFallback = true;
+          cleanupErrors.push(err instanceof Error ? err.message : String(err));
+        }
+      }
+      if (needsListFallback) {
+        try {
+          const perms = await listPermissions(creds, imageFileId, opts);
+          const anyonePerms = perms.filter((perm) => perm.type === 'anyone' && perm.id);
+          let fallbackDeleteFailed = false;
+          for (const perm of anyonePerms) {
+            try {
+              await deleteWithRetry(imageFileId, perm.id);
+            } catch (err) {
+              fallbackDeleteFailed = true;
+              cleanupErrors.push(err instanceof Error ? err.message : String(err));
+            }
+          }
+          if (!fallbackDeleteFailed) {
+            const remaining = await listPermissions(creds, imageFileId, opts);
+            if (!remaining.some((perm) => perm.type === 'anyone')) {
+              cleanupErrors.length = 0;
+            }
+          }
+        } catch (err) {
+          cleanupErrors.push(err instanceof Error ? err.message : String(err));
+        }
+      }
+      if (cleanupErrors.length) {
+        cleanupErrorDetail = cleanupErrors.join('; ');
+      }
+    }
   }
+  if (cleanupErrorDetail) {
+    if (hadPrimaryError) {
+      throw new Error(
+        `gdrive_slides_insert_image failed (${primaryError instanceof Error ? primaryError.message : String(primaryError)}) and transient permission cleanup also failed on file '${imageFileId}': ${cleanupErrorDetail}`,
+        { cause: primaryError },
+      );
+    }
+    throw new Error(
+      `transient public permission cleanup failed on uploaded image file '${imageFileId}': ${cleanupErrorDetail}`,
+    );
+  }
+  if (hadPrimaryError) throw primaryError;
+  // biome-ignore lint/style/noNonNullAssertion: assigned on every non-throwing path above
+  return result!;
 }

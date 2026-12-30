@@ -959,7 +959,7 @@ files:
   - path: groups/google-workspace/skills/google-sheets/SKILL.md
     sha256: 5d55026f1c9b611de1c59482303effa3f9a2b448e434643218b4666aef870c7f
   - path: groups/google-workspace/skills/google-slides/SKILL.md
-    sha256: bded5581c4fb88898cfae0df93c5df4541af1c77c045bd58326dcea211ed7438
+    sha256: 4570dd5250c04795ddaa9fdf93f0f78c3655b90cc0d09555acc679d4916fd240
   - path: groups/office/skills/excel-docs/SKILL.md
     sha256: c49a974005f75f80c8a8b137cbd84be4b8a6a590ac63821b6cfa8c1abade2174
   - path: groups/office/skills/excel-docs/references/fixtures/sample-BRAND.md
@@ -999,7 +999,7 @@ files:
   - path: plugins/control-api/dist/render.js
     sha256: 580424295e6b7aee752a2de2ed4e0a21769e14c284766c2d3ca3305b51eceae2
   - path: plugins/control-api/openclaw.plugin.json
-    sha256: 24e39b973905d043d69e6fc4d74ab568e7adb45178af34aad9ac7641c4f510f1
+    sha256: 8f6c6e86f71dce48bd2ed9a92f51bf029a3a3a22400abafe84687bdda30f1809
   - path: plugins/control-api/package.json
     sha256: cef4d582df2137b051e90f6adac02193a6293d757c7cfd9a4f731290d0191847
   - path: plugins/deployment-profile/dist/index.js
