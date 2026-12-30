@@ -175,7 +175,7 @@ render hub-boards modules/planka/chart hub -f bootstrap/values/hub-boards.yaml -
 for d in spokes/*/; do
   [ -f "$d/values.yaml" ] || continue
   slug=$(basename "$d")
-  files=(); for f in values modules pulse-values egress-allowlist; do [ -f "$d/$f.yaml" ] && files+=(-f "$d/$f.yaml"); done
+  files=(); for f in hub-registration values modules pulse-values egress-allowlist; do [ -f "$d/$f.yaml" ] && files+=(-f "$d/$f.yaml"); done
   render "spoke-$slug" charts/axle-spoke "spoke-$slug" "${files[@]}"
   for m in $(python3 -c "import yaml; print(' '.join(e['name'] for e in yaml.safe_load(open('$d/modules.yaml')).get('modules') or []))"); do
     python3 -c "import yaml; e=[x for x in yaml.safe_load(open('$d/modules.yaml'))['modules'] if x['name']=='$m'][0]; yaml.safe_dump(e.get('values') or {}, open('$out.$slug-$m.values.yaml','w'))"

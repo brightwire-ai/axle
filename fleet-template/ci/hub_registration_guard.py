@@ -412,13 +412,13 @@ def file_at(rev: str, path: str) -> object:
 
 
 def consistency(files: dict[str, object]) -> list[str]:
-    """Per-slug files must match hub/spoke-registrations.yaml and spoke pack.roster.
+    """Per-slug files must match hub/spoke-registrations.yaml and not conflict with spoke pack.roster.
 
     The hub Application lists that one class-b file. A pull request that edits a
-    spoke file and forgets the aggregate would render the old spoke. When a
-    registration declares `agents` and `spokes/<slug>/values.yaml` is present,
-    its `pack.roster` must match `agents` so the spoke chart provisions the same
-    declared core roster.
+    spoke file and forgets the aggregate would render the old spoke. The spoke
+    ApplicationSet feeds `spokes/<slug>/hub-registration.yaml` before `values.yaml`
+    so omitting `pack.roster` automatically inherits registration `agents`; if
+    `values.yaml` explicitly sets `pack.roster`, it must match `agents` fail-closed.
     """
     errors: list[str] = []
     if AGGREGATE in files:
@@ -451,10 +451,18 @@ def consistency(files: dict[str, object]) -> list[str]:
         if values_path not in files:
             continue
         spoke_values = files[values_path]
-        pack = spoke_values.get("pack") if isinstance(spoke_values, dict) else None
-        roster = pack.get("roster") if isinstance(pack, dict) else None
-        if roster != doc["agents"]:
-            errors.append(f"{values_path} pack.roster does not match {path} agents")
+        if not isinstance(spoke_values, dict):
+            continue
+        pack = spoke_values.get("pack")
+        if pack is not None and not isinstance(pack, dict):
+            errors.append(f"{values_path} pack must be a mapping")
+            continue
+        if isinstance(pack, dict) and "roster" in pack and pack["roster"] is not None:
+            if pack["roster"] != doc["agents"]:
+                errors.append(
+                    f"{values_path} pack.roster conflicts with {path} agents "
+                    "(omit pack.roster to inherit registration agents or keep them identical)"
+                )
     return errors
 
 

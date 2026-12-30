@@ -279,12 +279,15 @@ pack:
   # names instead of only workspace/<id>/. Needed by migrated tenants (main at workspace/, others at
   # workspace/personas/<id>/), whose pack persona files otherwise never reach the live seats. Off: first-boot layout.
   seedRosterWorkspaces: false
-  # Core agent roster declared from the spoke registration `agents` field (issue #2205). When non-empty,
-  # compose-config provisions each entry ({id, role, tools, model, skills}) into overlay/agents.local.json5
-  # and creates workspace/<id>/ at boot with no human step. Existing non-empty name/description fields are
-  # preserved (Control API edits win), coding seats stay on the coding-model standard, and
-  # pack.seatModelOverrides wins over roster model values. Empty leaves existing spokes unchanged.
-  roster: []
+  # Core agent roster (issue #2205 / #49). When unset (null), compose-config automatically inherits
+  # top-level `agents` from the optional spokes/<slug>/hub-registration.yaml values file so a newly
+  # registered spoke provisions each entry ({id, role, tools, model, skills}) into
+  # overlay/agents.local.json5 and creates workspace/<id>/ at boot with no human step. When both
+  # pack.roster (explicitly set, including []) and registration `agents` are present, conflicts fail
+  # render closed. Existing non-empty name/description fields are preserved (Control API edits win),
+  # coding seats stay on the coding-model standard, and pack.seatModelOverrides wins over roster model
+  # values. Unset/empty with no registration agents leaves existing spokes unchanged.
+  roster: null
   verify:
     # Verify sha256 of every file listed in pack.yaml. Always on.
     hashes: true

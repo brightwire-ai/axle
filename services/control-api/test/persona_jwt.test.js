@@ -198,73 +198,86 @@ test('Tenants.personasFor seeds from roster.yaml, reloads on size/mtime/inode ch
   }
 });
 
-test('parseRoster parses nested agents and Tenants.rosterFor reloads on roster changes', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'roster-agents-'));
-  try {
-    const file = join(dir, 'roster.yaml');
-    const v1 = [
-      'tenants:',
-      '  - slug: "alpha"',
-      '    profile: "standard"',
-      '    agents:',
-      '      - id: main',
-      '        role: Primary Assistant',
-      '        tools: [read, write]',
-      '        model: litellm/default',
-      '        skills: [docs]',
-      '      - id: reviewer',
-      '        role: Reviewer',
-      '        tools:',
-      '          allow: [read]',
-      '          deny: [exec]',
-      '        model:',
-      '          primary: litellm/gemini-2.5-pro',
-      '          fallbacks: [litellm/default]',
-      '  - slug: "beta"',
-      '    profile: "lite"',
-      '',
-    ].join('\n');
-    const parsed = parseRoster(v1);
-    assert.deepEqual(parsed[0].agents, [
-      {
-        id: 'main',
-        role: 'Primary Assistant',
-        tools: ['read', 'write'],
-        model: 'litellm/default',
-        skills: ['docs'],
-      },
-      {
-        id: 'reviewer',
-        role: 'Reviewer',
-        tools: { allow: ['read'], deny: ['exec'] },
-        model: { primary: 'litellm/gemini-2.5-pro', fallbacks: ['litellm/default'] },
-      },
-    ]);
-    assert.equal(Object.hasOwn(parsed[1], 'agents'), false);
-
-    writeFileSync(file, v1);
-    const fixedTime = new Date('2026-12-17T12:00:00Z');
-    utimesSync(file, fixedTime, fixedTime);
-    const tenants = new Tenants(new MinimalTenantPool());
-    await tenants.seedFromRoster(file);
-    assert.equal(tenants.rosterFor('alpha').length, 2);
-    assert.deepEqual(tenants.rosterFor('beta'), []);
-
-    const v2 = [
-      'tenants:',
-      '  - slug: "alpha"',
-      '    profile: "standard"',
-      '    agents:',
-      '      - id: main',
-      '        role: Updated Assistant',
-      '',
-    ].join('\n');
-    writeFileSync(file, v2);
-    utimesSync(file, fixedTime, fixedTime);
-    assert.deepEqual(tenants.rosterFor('alpha'), [{ id: 'main', role: 'Updated Assistant' }]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test('parseRoster parses nested agents fail-safely without breaking non-strict YAML or dropping tenants', () => {
+  const rosterYaml = [
+    'tenants:',
+    '  - slug: "alpha"',
+    '    profile: "standard"',
+    '    displayName: Alpha: Unquoted Colon',
+    '    agents:',
+    '      - id: main',
+    '        role: Primary Assistant',
+    '        tools: [read, write]',
+    '        model: litellm/default',
+    '        skills: [docs]',
+    '      - id: reviewer',
+    '        role: Reviewer',
+    '        tools:',
+    '          allow: [read]',
+    '          deny: [exec]',
+    '        model:',
+    '          primary: litellm/gemini-2.5-pro',
+    '          fallbacks: [litellm/default]',
+    '    personas:',
+    '      - "main"',
+    '      - "reviewer"',
+    '  - slug: "beta"',
+    '    profile: "lite"',
+    '    agents:',
+    '      - id: [malformed yaml',
+    '    displayName: "Beta"',
+    '    personas:',
+    '      - "main"',
+    '  - agents:',
+    '      - id: main',
+    '        role: First-Key Agent',
+    '    slug: "gamma"',
+    '    profile: "regulated"',
+    '  - slug: "delta"',
+    '    profile: "standard"',
+    '',
+  ].join('\n');
+  const parsed = parseRoster(rosterYaml);
+  assert.deepEqual(
+    parsed.map((t) => t.slug),
+    ['alpha', 'beta', 'gamma', 'delta'],
+  );
+  assert.equal(parsed[0].displayName, 'Alpha: Unquoted Colon');
+  assert.equal(
+    Object.hasOwn(parsed[0], 'role'),
+    false,
+    'nested agent keys must not clobber tenant',
+  );
+  assert.equal(
+    Object.hasOwn(parsed[0], 'model'),
+    false,
+    'nested agent keys must not clobber tenant',
+  );
+  assert.deepEqual(parsed[0].personas, ['main', 'reviewer']);
+  assert.deepEqual(parsed[0].agents, [
+    {
+      id: 'main',
+      role: 'Primary Assistant',
+      tools: ['read', 'write'],
+      model: 'litellm/default',
+      skills: ['docs'],
+    },
+    {
+      id: 'reviewer',
+      role: 'Reviewer',
+      tools: { allow: ['read'], deny: ['exec'] },
+      model: { primary: 'litellm/gemini-2.5-pro', fallbacks: ['litellm/default'] },
+    },
+  ]);
+  // Malformed agents block on beta is skipped fail-safely without losing beta or its fields.
+  assert.equal(parsed[1].displayName, 'Beta');
+  assert.deepEqual(parsed[1].personas, ['main']);
+  assert.equal(Object.hasOwn(parsed[1], 'agents'), false);
+  // First-key agents block before slug still attaches to gamma.
+  assert.deepEqual(parsed[2].agents, [{ id: 'main', role: 'First-Key Agent' }]);
+  assert.equal(parsed[2].profile, 'regulated');
+  // Omitted agents stays absent.
+  assert.equal(Object.hasOwn(parsed[3], 'agents'), false);
 });
 
 test('TenantJwtSigner.mintPersona emits EdDSA persona JWT with dedicated audience, sub, TTL cap <= min(1800, ttlSeconds), and validates PERSONA_RE', () => {

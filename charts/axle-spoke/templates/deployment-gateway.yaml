@@ -17,6 +17,7 @@
 {{- if hasPrefix "system-" $priorityClassName }}{{ fail (printf "gateway.priorityClassName must not reference reserved Kubernetes system PriorityClass %q" $priorityClassName) }}{{ end }}
 {{- if or (gt (len $priorityClassName) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $priorityClassName)) }}{{ fail (printf "gateway.priorityClassName %q must be a valid RFC 1123 DNS subdomain name (<= 253 chars)" $priorityClassName) }}{{ end }}
 {{- end }}
+{{- $effectiveRoster := include "axle-spoke.effectiveRoster" . | fromJsonArray }}
 {{- $codingAgent := .Values.gateway.codingAgent | default dict }}
 {{- if and .Values.hub.enabled $codingAgent.enabled }}
 {{- if or (not $codingAgent.id) (eq (toString $codingAgent.id) "main") }}{{ fail "gateway.codingAgent.id must be a non-main OpenClaw agent id" }}{{ end }}
@@ -420,13 +421,10 @@ spec:
                   except Exception as e:
                       print("WARNING: specialists index unreadable:", e)
               ids = sorted(i for i, s in specs.items() if isinstance(s, dict) and s.get("status") == "active")
-              {{- if .Values.pack.roster }}
-              roster_ids = [e["id"] for e in json.loads({{ .Values.pack.roster | toJson | quote }})]
-              {{- end }}
               allow = list(floor.get("allow") or [])
               doc = {"enabled": bool(floor.get("enabled"))}
               if doc["enabled"]:
-                  doc["allow"] = sorted(set(allow) | set(ids){{- if .Values.pack.roster }} | set(roster_ids){{- end }}) if allow else allow
+                  doc["allow"] = sorted(set(allow) | set(ids)) if allow else allow
               open(a2a_path, "w", encoding="utf-8").write(json.dumps(doc, indent=2) + "\n")
               os.chmod(a2a_path, 0o640)
               print("agent-to-agent", doc.get("allow", "(disabled)"))
@@ -517,6 +515,9 @@ spec:
               # existing workspace/personas/<id>/ (tools/migrate/import-state.sh layout). Platform-owned: unlike
               # the persona files it is refreshed whenever the rendered text changes, so a hostname or operator
               # change in the fleet reaches the agents at the next boot. Kept under 2000 chars (bootstrap budget).
+              {{- if $effectiveRoster }}
+              roster_ids = [e["id"] for e in json.loads({{ $effectiveRoster | toJson | quote }})]
+              {{- end }}
               env_tpl = os.path.join("/axle/pack", "templates", "ENVIRONMENT.md")
               if os.path.isfile(env_tpl):
                   builtin = {"TENANT_NAME": {{ .Values.tenant.displayName | default (include "axle-spoke.slug" .) | quote }},
@@ -546,13 +547,13 @@ spec:
                   targets = [wsroot]
                   targets += [os.path.join(wsroot, pid) for pid in (sorted(os.listdir(personas)) if os.path.isdir(personas) else [])
                               if os.path.isdir(os.path.join(personas, pid))]
-                  {{- if .Values.pack.roster }}
+                  {{- if $effectiveRoster }}
                   targets += [os.path.join(wsroot, rid) for rid in roster_ids]
                   {{- end }}
                   pdir = os.path.join(wsroot, "personas")
                   targets += [os.path.join(pdir, d) for d in (sorted(os.listdir(pdir)) if os.path.isdir(pdir) else [])
                               if os.path.isdir(os.path.join(pdir, d))]
-                  {{- if .Values.pack.roster }}
+                  {{- if $effectiveRoster }}
                   targets = list(dict.fromkeys(targets))
                   {{- end }}
                   for ws in targets:
@@ -576,13 +577,13 @@ spec:
               mci_targets = [wsroot]
               mci_targets += [os.path.join(wsroot, pid) for pid in (sorted(os.listdir(personas)) if os.path.isdir(personas) else [])
                               if os.path.isdir(os.path.join(personas, pid))]
-              {{- if .Values.pack.roster }}
+              {{- if $effectiveRoster }}
               mci_targets += [os.path.join(wsroot, rid) for rid in roster_ids]
               {{- end }}
               pdir = os.path.join(wsroot, "personas")
               mci_targets += [os.path.join(pdir, d) for d in (sorted(os.listdir(pdir)) if os.path.isdir(pdir) else [])
                               if os.path.isdir(os.path.join(pdir, d))]
-              {{- if .Values.pack.roster }}
+              {{- if $effectiveRoster }}
               mci_targets = list(dict.fromkeys(mci_targets))
               {{- end }}
               mci_seed = bool(mci.get("enabled") or mci.get("settingsOnly"))
@@ -748,12 +749,7 @@ spec:
               console.log("persona policy: wrote", livePath);
               JS
               {{- end }}
-              {{- $seenRoster := dict }}
-              {{- range .Values.pack.roster }}
-              {{- if hasKey $seenRoster .id }}{{ fail (printf "pack.roster: duplicate id %s" .id) }}{{ end }}
-              {{- $_ := set $seenRoster .id true }}
-              {{- end }}
-              {{- with .Values.pack.roster }}
+              {{- with $effectiveRoster }}
               # BEGIN roster-provision
               # Core agent roster provisioning (issue #2205): ensure each declared roster agent is
               # present in overlay/agents.local.json5 with its tools, skills, and model, and has a

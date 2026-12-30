@@ -95,46 +95,6 @@ def apply_documents(values: dict, docs: list[dict]) -> dict:
     return out
 
 
-def roster_from_registration(doc: dict) -> list[dict]:
-    """Map a registration's declared core agent roster to spoke `pack.roster` shape.
-
-    Returns an empty list when the registration omits `agents`, keeping existing
-    spokes unchanged.
-    """
-    if not isinstance(doc, dict) or doc.get("agents") is None:
-        return []
-    errors: list[str] = []
-    guard._validate_agents(doc["agents"], allowlist(), errors)
-    if errors:
-        raise RegistrationError("; ".join(errors))
-    roster: list[dict] = []
-    for agent in doc["agents"]:
-        entry: dict = {"id": agent["id"], "role": agent["role"]}
-        if "tools" in agent and agent["tools"] is not None:
-            entry["tools"] = copy.deepcopy(agent["tools"])
-        if "model" in agent and agent["model"] is not None:
-            entry["model"] = copy.deepcopy(agent["model"])
-        if "skills" in agent and agent["skills"] is not None:
-            entry["skills"] = copy.deepcopy(agent["skills"])
-        roster.append(entry)
-    return roster
-
-
-def apply_spoke_roster(spoke_values: dict | None, doc: dict) -> dict:
-    """Return a copy of spoke values with `pack.roster` populated from `doc.agents`.
-
-    Leaves `spoke_values` unchanged when `doc` omits `agents`.
-    """
-    out = copy.deepcopy(spoke_values or {})
-    roster = roster_from_registration(doc)
-    if roster:
-        pack = out.setdefault("pack", {})
-        if not isinstance(pack, dict):
-            raise RegistrationError("spoke values pack must be a mapping")
-        pack["roster"] = roster
-    return out
-
-
 def _apply_one(out: dict, doc: dict) -> None:
     slug = doc["slug"]
     control = out.setdefault("controlApi", {})

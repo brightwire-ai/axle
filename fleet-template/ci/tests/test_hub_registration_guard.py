@@ -62,7 +62,7 @@ class GuardTests(unittest.TestCase):
         )
         self.assertTrue(errors)
 
-    def test_spoke_values_pack_roster_must_match_registration_agents(self):
+    def test_spoke_values_pack_roster_inherits_or_rejects_conflicts(self):
         agents = [
             {"id": "main", "role": "Primary Assistant"},
             {"id": "reviewer", "role": "Reviewer"},
@@ -72,20 +72,30 @@ class GuardTests(unittest.TestCase):
             "gateway": {"policySet": "default", "servers": ["planka"]},
             "agents": agents,
         }
+        # Omitting pack.roster is valid: spoke chart inherits registration agents directly.
+        inherited = {
+            "spokes/example/hub-registration.yaml": doc,
+            "spokes/example/values.yaml": {"pack": {"name": "spoke-base"}},
+        }
+        self.assertEqual(guard.consistency(inherited), [])
+
+        # Matching explicit pack.roster is also valid.
         matching = {
             "spokes/example/hub-registration.yaml": doc,
             "spokes/example/values.yaml": {"pack": {"roster": agents}},
         }
         self.assertEqual(guard.consistency(matching), [])
 
-        missing = {
+        # Explicitly empty pack.roster conflicts with declared registration agents.
+        explicit_empty = {
             "spokes/example/hub-registration.yaml": doc,
-            "spokes/example/values.yaml": {"pack": {"name": "spoke-base"}},
+            "spokes/example/values.yaml": {"pack": {"roster": []}},
         }
         self.assertTrue(
-            any("pack.roster" in item for item in guard.consistency(missing))
+            any("pack.roster" in item for item in guard.consistency(explicit_empty))
         )
 
+        # Mismatched explicit pack.roster fails closed.
         mismatched = {
             "spokes/example/hub-registration.yaml": doc,
             "spokes/example/values.yaml": {

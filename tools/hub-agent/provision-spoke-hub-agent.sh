@@ -35,27 +35,113 @@ done
 if [ -n "$registration" ]; then
   [ -f "$registration" ] || { echo "registration file not found: $registration" >&2; exit 2; }
   reg_info=$(python3 - "$registration" <<'PY'
-import sys, yaml
+import re, sys, yaml
 
-doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}[a-z0-9]$")
+PERSONA_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
+AGENT_KEYS = {"id", "role", "tools", "model", "skills"}
+TOOL_KEYS = {"allow", "deny"}
+MODEL_KEYS = {"primary", "fallbacks"}
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        doc = yaml.safe_load(fh)
+except yaml.YAMLError as exc:
+    raise SystemExit(f"invalid registration YAML: {exc}")
+
 if not isinstance(doc, dict):
     raise SystemExit("registration must be a mapping")
-slug = doc.get("slug") or ""
-if not isinstance(slug, str) or not slug:
-    raise SystemExit("registration.slug is required")
-display = doc.get("displayName") or ""
-if not isinstance(display, str):
+
+slug = doc.get("slug")
+if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug) or slug == "hub":
+    raise SystemExit("registration.slug must be a valid tenant slug")
+
+raw_display = doc.get("displayName")
+if raw_display is None:
     display = ""
-agents = doc.get("agents") or []
+elif not isinstance(raw_display, str) or "\n" in raw_display or "\r" in raw_display or len(raw_display) > 80:
+    raise SystemExit("registration.displayName must be a single-line short string")
+else:
+    display = raw_display.strip()
+
 ids = []
-if isinstance(agents, list):
+if "agents" in doc and doc["agents"] is not None:
+    agents = doc["agents"]
+    if not isinstance(agents, list) or not agents:
+        raise SystemExit("registration.agents must be a non-empty list")
+    seen = set()
     for item in agents:
-        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]:
-            ids.append(item["id"])
-print(f"{slug}\t{display}\t{','.join(ids)}")
+        if not isinstance(item, dict):
+            raise SystemExit("registration.agents entries must be mappings")
+        unknown = sorted(set(item) - AGENT_KEYS)
+        if unknown:
+            raise SystemExit(f"registration.agents: unknown key(s) {', '.join(unknown)}")
+        aid = item.get("id")
+        if not isinstance(aid, str) or not PERSONA_RE.fullmatch(aid):
+            raise SystemExit(f"registration.agents.id must be a persona id, got {aid!r}")
+        if aid in seen:
+            raise SystemExit(f"registration.agents: duplicate id {aid}")
+        seen.add(aid)
+        role = item.get("role")
+        if not isinstance(role, str) or not role.strip() or len(role) > 120:
+            raise SystemExit(f"registration.agents.{aid}.role must be a short string")
+        tools = item.get("tools")
+        if tools is not None:
+            if isinstance(tools, list):
+                if not all(isinstance(t, str) and t for t in tools):
+                    raise SystemExit(f"registration.agents.{aid}.tools must be a list of strings")
+            elif isinstance(tools, dict):
+                bad_t = sorted(set(tools) - TOOL_KEYS)
+                if bad_t:
+                    raise SystemExit(f"registration.agents.{aid}.tools: unknown key(s) {', '.join(bad_t)}")
+                for key in ("allow", "deny"):
+                    if key in tools and (
+                        not isinstance(tools[key], list)
+                        or not all(isinstance(t, str) and t for t in tools[key])
+                    ):
+                        raise SystemExit(f"registration.agents.{aid}.tools.{key} must be a list of strings")
+            else:
+                raise SystemExit(f"registration.agents.{aid}.tools must be a list or mapping")
+        model = item.get("model")
+        if model is not None:
+            if isinstance(model, str):
+                if not model.strip():
+                    raise SystemExit(f"registration.agents.{aid}.model must be non-empty")
+            elif isinstance(model, dict):
+                bad_m = sorted(set(model) - MODEL_KEYS)
+                if bad_m:
+                    raise SystemExit(f"registration.agents.{aid}.model: unknown key(s) {', '.join(bad_m)}")
+                primary = model.get("primary")
+                if not isinstance(primary, str) or not primary.strip():
+                    raise SystemExit(f"registration.agents.{aid}.model.primary must be a string")
+                if "fallbacks" in model and (
+                    not isinstance(model["fallbacks"], list)
+                    or not all(isinstance(f, str) and f for f in model["fallbacks"])
+                ):
+                    raise SystemExit(f"registration.agents.{aid}.model.fallbacks must be a list of strings")
+            else:
+                raise SystemExit(f"registration.agents.{aid}.model must be a string or mapping")
+        skills = item.get("skills")
+        if skills is not None and (
+            not isinstance(skills, list)
+            or not all(isinstance(s, str) and s for s in skills)
+        ):
+            raise SystemExit(f"registration.agents.{aid}.skills must be a list of strings")
+        ids.append(aid)
+
+print(f"={slug}")
+print(f"={display}")
+print(f"={','.join(ids)}")
 PY
   ) || exit 2
-  IFS=$'\t' read -r reg_slug reg_display reg_personas <<<"$reg_info"
+  {
+    IFS= read -r reg_slug
+    IFS= read -r reg_display
+    IFS= read -r reg_personas
+  } <<<"$reg_info"
+  reg_slug="${reg_slug#=}"
+  reg_display="${reg_display#=}"
+  reg_personas="${reg_personas#=}"
   if [ -n "$slug" ] && [ "$slug" != "$reg_slug" ]; then
     echo "--slug ($slug) does not match registration slug ($reg_slug)" >&2
     exit 2

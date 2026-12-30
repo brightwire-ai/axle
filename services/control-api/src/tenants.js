@@ -27,6 +27,67 @@ function normalizePersonaList(items) {
   return out;
 }
 
+function parseAgentsBlock(lines) {
+  if (!lines.length) return null;
+  let minIndent = Infinity;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const indent = line.match(/^ */)[0].length;
+    if (indent < minIndent) minIndent = indent;
+  }
+  if (!Number.isFinite(minIndent)) return null;
+  const dedented = lines.map((line) => (line.trim() ? line.slice(minIndent) : '')).join('\n');
+  try {
+    const parsed = parseYaml(dedented);
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    const roster = rosterFromRegistration({ agents: parsed });
+    return roster.length > 0 ? roster : null;
+  } catch {
+    /* ignore malformed agents blocks so this and all other tenants still load */
+    return null;
+  }
+}
+
+function assignRosterField(current, key, rawVal) {
+  if (key === 'personas') {
+    const val = rawVal.trim();
+    if (!val) {
+      current.personas = [];
+      return 'personas';
+    }
+    if (val.startsWith('[') && val.endsWith(']')) {
+      const inner = val.slice(1, -1).trim();
+      current.personas = inner ? normalizePersonaList(inner.split(',')) : [];
+      return null;
+    }
+    current.personas = normalizePersonaList(val.replace(/^["']|["']$/g, '').split(','));
+    return null;
+  }
+  if (key === 'agents') {
+    const val = rawVal.trim();
+    if (!val) return 'agents';
+    const roster = parseAgentsBlock([val]);
+    if (roster) current.agents = roster;
+    return null;
+  }
+  if (!rawVal.trim()) {
+    // Track any other block-list or nested key so indented items/keys do not clobber `current`.
+    return key;
+  }
+  const clean = rawVal.replace(/^["']|["']$/g, '');
+  if (key === 'pulseUrl') {
+    current.pulseUrl = sanitizePulseUrl(clean);
+    return null;
+  }
+  if (key === 'pulseEnabled') {
+    const lower = clean.trim().toLowerCase();
+    current.pulseEnabled = lower === 'true' ? true : lower === 'false' ? false : null;
+    return null;
+  }
+  current[key] = clean;
+  return null;
+}
+
 /**
  * Validate and normalize a spoke Pulse origin URL (`https://host[:port]`, no credentials/query/fragment).
  * Fails closed to `''` unless `throwOnInvalid` is true.
@@ -82,89 +143,120 @@ export function shapeTenantPulseFields(tenant, principal, hubSlug = 'hub') {
   return out;
 }
 
-const ROSTER_SCALAR_KEYS = Object.freeze([
-  'slug',
-  'profile',
-  'displayName',
-  'packName',
-  'packVersion',
-  'namespace',
-  'status',
-  'policySet',
-]);
-
-function normalizeRosterEntry(item) {
-  const current = {};
-  for (const key of ROSTER_SCALAR_KEYS) {
-    if (!Object.hasOwn(item, key)) continue;
-    const val = item[key];
-    if (val == null || typeof val === 'object') continue;
-    current[key] = String(val);
-  }
-  if (Object.hasOwn(item, 'personas')) {
-    const val = item.personas;
-    if (Array.isArray(val)) {
-      current.personas = normalizePersonaList(val);
-    } else if (typeof val === 'string') {
-      current.personas = val.trim() ? normalizePersonaList(val.split(',')) : [];
-    } else {
-      current.personas = [];
-    }
-  }
-  if (Object.hasOwn(item, 'pulseUrl')) {
-    const val = item.pulseUrl;
-    current.pulseUrl = val == null ? '' : sanitizePulseUrl(String(val));
-  }
-  if (Object.hasOwn(item, 'pulseEnabled')) {
-    const val = item.pulseEnabled;
-    if (typeof val === 'boolean') {
-      current.pulseEnabled = val;
-    } else if (val != null) {
-      const lower = String(val).trim().toLowerCase();
-      current.pulseEnabled = lower === 'true' ? true : lower === 'false' ? false : null;
-    }
-  }
-  if (Array.isArray(item.agents) && item.agents.length > 0) {
-    try {
-      const roster = rosterFromRegistration({ agents: item.agents });
-      if (roster.length > 0) current.agents = roster;
-    } catch {
-      /* ignore malformed agents blocks so unrelated roster entries still load */
-    }
-  }
-  return current;
-}
-
 /**
  * Parse the minimal roster document. Accepts either
  *   tenants: [{slug, profile, displayName, namespace?, personas?, agents?, pack: {name, version}}]
  * or a flat list of slugs under `order:` (fleet roster.yaml shape).
+ * Preserves the line-based parser so malformed YAML in one entry (or non-strict scalars)
+ * never drops unrelated tenants; only nested `agents:` sub-blocks are parsed with `yaml`.
  */
 export function parseRoster(text) {
-  if (typeof text !== 'string' || !text.trim()) return [];
-  let doc;
-  try {
-    doc = parseYaml(text);
-  } catch {
-    return [];
-  }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return [];
   const tenants = new Map();
-  if (Array.isArray(doc.order)) {
-    for (const raw of doc.order) {
-      const slug = typeof raw === 'string' ? raw.trim() : '';
-      if (/^[a-z0-9-]+$/.test(slug) && !tenants.has(slug)) {
-        tenants.set(slug, { slug });
-      }
+  let section = null;
+  let current = null;
+  let tenantIndent = null;
+  let listField = null;
+  let nestedIndent = null;
+  let agentLines = [];
+
+  const flushAgents = () => {
+    if (current && agentLines.length > 0) {
+      const roster = parseAgentsBlock(agentLines);
+      if (roster) current.agents = roster;
     }
-  }
-  if (Array.isArray(doc.tenants)) {
-    for (const item of doc.tenants) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const current = normalizeRosterEntry(item);
+    agentLines = [];
+  };
+
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    if (listField === 'agents' && current && nestedIndent !== null) {
+      if (!raw.trim()) continue;
+      const rawIndent = raw.match(/^ */)[0].length;
+      const trimmed = raw.trimStart();
+      if (trimmed.startsWith('#')) {
+        if (rawIndent > nestedIndent) continue;
+      } else {
+        const sameIndentSeq =
+          rawIndent === nestedIndent &&
+          trimmed.startsWith('- ') &&
+          tenantIndent !== null &&
+          nestedIndent > tenantIndent;
+        if (rawIndent > nestedIndent || sameIndentSeq) {
+          agentLines.push(raw);
+          continue;
+        }
+      }
+      flushAgents();
+      listField = null;
+      nestedIndent = null;
+    }
+
+    const line = raw.replace(/#.*$/, '').trimEnd();
+    if (!line.trim()) continue;
+    const top = /^(\w+):\s*(.*)$/.exec(line);
+    if (top && !line.startsWith(' ') && !line.startsWith('-')) {
+      flushAgents();
+      section = top[1];
+      current = null;
+      tenantIndent = null;
+      listField = null;
+      nestedIndent = null;
+      continue;
+    }
+    const item = /^(\s*)-\s*(.*)$/.exec(line);
+    if (item) {
+      const indent = item[1].length;
+      const rest = item[2].trim();
+      if (section === 'order' && /^[a-z0-9-]+$/.test(rest)) {
+        flushAgents();
+        if (!tenants.has(rest)) tenants.set(rest, { slug: rest });
+        current = null;
+        tenantIndent = null;
+        listField = null;
+        nestedIndent = null;
+      } else if (
+        section === 'tenants' &&
+        current &&
+        tenantIndent !== null &&
+        indent > tenantIndent
+      ) {
+        if (listField === 'personas') {
+          const cleaned = normalizePersonaList([rest]);
+          for (const p of cleaned) {
+            if (!current.personas.includes(p)) current.personas.push(p);
+          }
+        }
+        // Any other nested block list item under a tenant entry is ignored without starting a new tenant.
+      } else if (section === 'tenants') {
+        flushAgents();
+        current = {};
+        tenantIndent = indent;
+        listField = null;
+        nestedIndent = null;
+        const kv = /^(\w+):\s*(.*)$/.exec(rest);
+        if (kv) {
+          listField = assignRosterField(current, kv[1], kv[2]);
+          if (listField) {
+            const dashIdx = line.indexOf('-');
+            nestedIndent = line.indexOf(kv[1], dashIdx + 1);
+          }
+        }
+        if (current.slug) tenants.set(current.slug, current);
+      }
+      continue;
+    }
+    const kv = /^(\s+)(\w+):\s*(.*)$/.exec(line);
+    if (kv && current) {
+      const keyIndent = kv[1].length;
+      if (listField && nestedIndent !== null && keyIndent > nestedIndent) {
+        // Ignore nested map keys inside an unparsed block field so they cannot clobber tenant fields.
+        continue;
+      }
+      listField = assignRosterField(current, kv[2], kv[3]);
+      nestedIndent = listField ? keyIndent : null;
       if (current.slug) tenants.set(current.slug, current);
     }
   }
+  flushAgents();
   return [...tenants.values()].filter((t) => SLUG_RE.test(t.slug || ''));
 }
 
@@ -232,47 +324,34 @@ export class Tenants {
     this.rosterPath = '';
     this._rosterStamp = '';
     this._rosterPersonas = new Map();
-    this._rosterAgents = new Map();
   }
 
-  #recordRoster(parsed) {
+  #recordRosterPersonas(parsed) {
     if (!parsed.length) return;
-    const nextPersonas = new Map();
-    const nextAgents = new Map();
+    const next = new Map();
     for (const t of parsed) {
-      nextPersonas.set(t.slug, Array.isArray(t.personas) ? [...t.personas] : []);
-      nextAgents.set(t.slug, Array.isArray(t.agents) ? structuredClone(t.agents) : []);
+      next.set(t.slug, Array.isArray(t.personas) ? [...t.personas] : []);
     }
-    this._rosterPersonas = nextPersonas;
-    this._rosterAgents = nextAgents;
-  }
-
-  #reloadRosterIfChanged() {
-    if (!this.rosterPath) return;
-    try {
-      const stamp = rosterStatStamp(statSync(this.rosterPath));
-      if (stamp !== this._rosterStamp) {
-        const parsed = parseRoster(readFileSync(this.rosterPath, 'utf8'));
-        if (parsed.length) {
-          this.#recordRoster(parsed);
-          this._rosterStamp = stamp;
-        }
-      }
-    } catch {
-      /* keep last-known roster entries on transient mount swap errors */
-    }
+    this._rosterPersonas = next;
   }
 
   /** Fleet pack personas seeded from roster.yaml for this slug (reloaded when roster.yaml mtime/ino/size changes). */
   personasFor(slug) {
-    this.#reloadRosterIfChanged();
+    if (this.rosterPath) {
+      try {
+        const stamp = rosterStatStamp(statSync(this.rosterPath));
+        if (stamp !== this._rosterStamp) {
+          const parsed = parseRoster(readFileSync(this.rosterPath, 'utf8'));
+          if (parsed.length) {
+            this.#recordRosterPersonas(parsed);
+            this._rosterStamp = stamp;
+          }
+        }
+      } catch {
+        /* keep last-known roster personas on transient mount swap errors */
+      }
+    }
     return [...(this._rosterPersonas.get(slug) || [])];
-  }
-
-  /** Core agent roster entries seeded from roster.yaml for this slug (reloaded when roster.yaml changes). */
-  rosterFor(slug) {
-    this.#reloadRosterIfChanged();
-    return structuredClone(this._rosterAgents.get(slug) || []);
   }
 
   async upsert(t, source = 'api') {
@@ -323,7 +402,7 @@ export class Tenants {
     const parsed = parseRoster(text);
     this.rosterPath = path;
     if (parsed.length) {
-      this.#recordRoster(parsed);
+      this.#recordRosterPersonas(parsed);
       this._rosterStamp = stamp;
     }
     for (const t of parsed) await this.upsert(validateTenantInput(t), 'roster');

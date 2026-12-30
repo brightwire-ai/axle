@@ -14,7 +14,7 @@ trap 'rm -rf "$out" "$out_override" "$out_a2a" "$work"' EXIT
 
 render > "$out"
 assert_not_grep 'BEGIN roster-provision' "$out" "off by default"
-assert_not_grep 'roster_ids' "$out" "agent-to-agent roster snippet off by default"
+assert_not_grep 'roster_ids' "$out" "roster workspace targets off by default"
 
 roster_json='[{"id":"main","role":"Assistant","tools":["read","write"],"model":"litellm/default","skills":["docs"]},{"id":"reviewer","role":"Reviewer","tools":{"allow":["read"],"deny":["exec"]},"model":{"primary":"litellm/gemini-2.5-pro","fallbacks":["litellm/default"]}},{"id":"engineering","role":"Engineering","tools":["read","write"],"model":"litellm/claude-opus-5-high"}]'
 render --set-json "pack.roster=$roster_json" > "$out"
@@ -151,12 +151,11 @@ assert over["entries"]["reviewer"]["description"] == "Keeps override model", ove
 print("roster provision ok")
 PY
 
-# 6. pack.roster ids are unioned into agent-to-agent.local.json5 when enabled with a non-empty allow list.
+# 6. pack.roster / registration agents must NOT broaden agent-to-agent.local.json5 allow list.
 render \
   --set gateway.agents.agentToAgent.enabled=true \
   --set 'gateway.agents.agentToAgent.allow[0]=main' \
   --set-json "pack.roster=$roster_json" > "$out_a2a"
-assert_grep 'roster_ids =' "$out_a2a" "agent-to-agent includes pack.roster ids"
 python3 - "$out_a2a" "$work" <<'PY'
 import json, os, subprocess, sys, yaml
 
@@ -189,8 +188,192 @@ res = subprocess.run(["python3", "-c", py_code], env=env, capture_output=True, t
 assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
 doc = json.load(open(os.path.join(overlay, "agent-to-agent.local.json5")))
 assert doc["enabled"] is True, doc
-assert doc["allow"] == ["engineering", "main", "reviewer"], doc
-print("agent-to-agent roster union ok")
+assert doc["allow"] == ["main"], f"agent-to-agent allow was broadened unexpectedly: {doc}"
+print("agent-to-agent allow floor preserved ok")
 PY
+
+# 7. hub-registration.yaml fed before values.yaml (the ApplicationSet/spokes production order):
+#    - without agents: byte-for-byte identical render (no identity/gateway/pack/profile override)
+#    - with agents and omitted pack.roster: automatically provisions declared core roster
+#    - with matching explicit pack.roster (even different key order): succeeds
+#    - with conflicting explicit pack.roster (different entry or explicit []): fails closed
+#    - with invalid registration fields (business server, custom policySet, empty agents, unknown realm key): fails closed
+cat > "$work/spoke-values.yaml" <<'YAML'
+slug: example
+profile: standard
+tenant:
+  hostname: example.spokes.example.com
+  displayName: Example Spoke
+  gsaEmail: spoke-example@example-project.iam.gserviceaccount.com
+pack:
+  name: spoke-base
+  version: 1.2.3
+  image: registry.example.com/axle/packs/spoke-base@sha256:0000000000000000000000000000000000000000000000000000000000000000
+budgets:
+  monthlyUsd: 250
+egress:
+  allowlistRef: default
+YAML
+
+cat > "$work/reg-no-agents.yaml" <<'YAML'
+slug: example
+displayName: Registration Display Name
+profile: regulated
+pack:
+  name: spoke-base
+  version: 0.1.0
+gateway:
+  policySet: default
+  servers: [planka]
+  personas: [main, reviewer]
+  rateLimitPerMinute: 120
+realm:
+  displayName: Registration Realm
+  clients:
+    - clientId: pulse
+      redirectUris: ["https://example-pulse.example.com/*"]
+      webOrigins: ["https://example-pulse.example.com"]
+  identityProviders:
+    - alias: google
+      providerId: google
+      enabled: true
+      trustEmail: true
+      hostedDomain: example.com
+  groupMembers:
+    hub-admins: ["admin@example.com"]
+contentRepos:
+  - repo: example-org/example-content
+    paths: ["wiki/**"]
+    ops: ["fetch", "write"]
+    wikiReviewer: reviewer
+YAML
+
+cat "$work/reg-no-agents.yaml" > "$work/reg-with-agents.yaml"
+cat >> "$work/reg-with-agents.yaml" <<'YAML'
+agents:
+  - id: main
+    role: Assistant
+    tools: [read, write]
+    model: litellm/default
+    skills: [docs]
+  - id: reviewer
+    role: Reviewer
+    tools:
+      deny: [exec]
+      allow: [read]
+    model:
+      fallbacks: [litellm/default]
+      primary: litellm/gemini-2.5-pro
+  - id: engineering
+    role: Engineering
+    tools: [read, write]
+    model: litellm/claude-opus-5-high
+YAML
+
+render -f "$work/spoke-values.yaml" --set tenant.slug=example --set tenant.profile=standard > "$work/base.yaml"
+render -f "$work/reg-no-agents.yaml" -f "$work/spoke-values.yaml" --set tenant.slug=example --set tenant.profile=standard > "$work/reg-none.yaml"
+cmp -s "$work/base.yaml" "$work/reg-none.yaml" || {
+  diff -u "$work/base.yaml" "$work/reg-none.yaml" | head -n 80 >&2
+  fail "hub-registration.yaml without agents must preserve byte-identical render"
+}
+
+render -f "$work/reg-with-agents.yaml" -f "$work/spoke-values.yaml" --set tenant.slug=example --set tenant.profile=standard > "$work/reg-agents.yaml"
+assert_grep 'BEGIN roster-provision' "$work/reg-agents.yaml" "hub-registration agents automatically activates roster-provision"
+python3 - "$work/base.yaml" "$work/reg-agents.yaml" "$work" <<'PY'
+import json, os, subprocess, sys, yaml
+
+base_docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+reg_docs = [d for d in yaml.safe_load_all(open(sys.argv[2])) if d]
+work = sys.argv[3]
+
+# openclaw-base and gateway-env ConfigMaps must be unchanged (no gateway/identity/pack overrides).
+base_oc = next(d for d in base_docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "openclaw-base")
+reg_oc = next(d for d in reg_docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "openclaw-base")
+assert reg_oc == base_oc, "hub-registration.yaml changed openclaw-base ConfigMap"
+base_env = next(d for d in base_docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "gateway-env")
+reg_env = next(d for d in reg_docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "gateway-env")
+assert reg_env == base_env, "hub-registration.yaml changed gateway-env ConfigMap"
+
+# Execute roster-provision from the hub-registration render and verify agents.local.json5 + workspaces.
+text = open(sys.argv[2]).read()
+start = text.index("# BEGIN roster-provision")
+end = text.index("# END roster-provision", start)
+block = text[start:end]
+js_start = block.index("node --input-type=module - <<'JS'")
+js_body_start = block.index("\n", js_start) + 1
+js_end = block.index("\n              JS", js_body_start)
+js_code = "\n".join(line[14:] if line.startswith("              ") else line for line in block[js_body_start:js_end].splitlines()) + "\n"
+
+state = os.path.join(work, "state-reg")
+overlay = os.path.join(state, "overlay")
+os.makedirs(overlay, exist_ok=True)
+open(os.path.join(overlay, "agents.local.json5"), "w").write('{ "entries": {} }\n')
+env = os.environ.copy()
+env["OVERLAY"] = overlay
+env["STATE"] = state
+env["AXLE_CODING_AGENTS"] = "engineering"
+env["OPENCLAW_ROOT"] = os.path.join(work, "oc")
+res = subprocess.run(["node", "--input-type=module", "-e", js_code], env=env, capture_output=True, text=True)
+assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
+live = json.load(open(os.path.join(overlay, "agents.local.json5")))
+assert set(live["entries"]) == {"main", "reviewer", "engineering"}, live["entries"]
+assert live["entries"]["reviewer"]["tools"]["allow"] == ["read"]
+assert live["entries"]["reviewer"]["tools"]["deny"] == ["exec"]
+assert os.path.isdir(os.path.join(state, "workspace", "main", "memory"))
+assert os.path.isdir(os.path.join(state, "workspace", "reviewer", "memory"))
+assert os.path.isdir(os.path.join(state, "workspace", "engineering", "memory"))
+print("hub-registration.yaml -> roster-provision ok")
+PY
+
+# Identical explicit pack.roster (even with different map key order) succeeds.
+render -f "$work/reg-with-agents.yaml" -f "$work/spoke-values.yaml" \
+  --set tenant.slug=example --set tenant.profile=standard \
+  --set-json "pack.roster=$roster_json" > "$work/reg-match.yaml"
+assert_grep 'BEGIN roster-provision' "$work/reg-match.yaml" "matching pack.roster + registration agents succeeds"
+
+# Conflicting explicit pack.roster must fail closed.
+if render -f "$work/reg-with-agents.yaml" -f "$work/spoke-values.yaml" \
+  --set tenant.slug=example --set tenant.profile=standard \
+  --set-json 'pack.roster=[{"id":"main","role":"Conflicting"}]' >"$work/conf.out" 2>"$work/conf.err"; then
+  fail "conflicting pack.roster and hub-registration agents must fail render"
+fi
+grep -q 'conflicts with hub-registration agents' "$work/conf.err" || fail "unexpected conflict error: $(cat "$work/conf.err")"
+
+# Explicitly empty pack.roster: [] while registration declares agents must fail closed.
+if render -f "$work/reg-with-agents.yaml" -f "$work/spoke-values.yaml" \
+  --set tenant.slug=example --set tenant.profile=standard \
+  --set-json 'pack.roster=[]' >"$work/conf-empty.out" 2>"$work/conf-empty.err"; then
+  fail "explicitly empty pack.roster with hub-registration agents must fail render"
+fi
+grep -q 'conflicts with hub-registration agents' "$work/conf-empty.err" || fail "unexpected empty conflict error: $(cat "$work/conf-empty.err")"
+
+# Duplicate ids in registration agents must fail closed.
+cat > "$work/reg-dup.yaml" <<'YAML'
+slug: example
+agents:
+  - id: main
+    role: First
+  - id: main
+    role: Duplicate
+YAML
+if render -f "$work/reg-dup.yaml" -f "$work/spoke-values.yaml" \
+  --set tenant.slug=example --set tenant.profile=standard >"$work/reg-dup.out" 2>"$work/reg-dup.err"; then
+  fail "duplicate hub-registration agent id must fail render"
+fi
+grep -q 'duplicate id main' "$work/reg-dup.err" || fail "unexpected reg dup error: $(cat "$work/reg-dup.err")"
+
+# Invalid registration fields (business server, custom policySet, empty agents, unknown realm key) must fail schema validation.
+for bad_name in bad-server bad-policy empty-agents bad-realm; do
+  case "$bad_name" in
+    bad-server) printf 'slug: example\ngateway:\n  policySet: default\n  servers: [gmail]\n' > "$work/$bad_name.yaml" ;;
+    bad-policy) printf 'slug: example\ngateway:\n  policySet: custom\n  servers: [planka]\n' > "$work/$bad_name.yaml" ;;
+    empty-agents) printf 'slug: example\nagents: []\n' > "$work/$bad_name.yaml" ;;
+    bad-realm) printf 'slug: example\nrealm:\n  unknownKey: true\n' > "$work/$bad_name.yaml" ;;
+  esac
+  if render -f "$work/$bad_name.yaml" -f "$work/spoke-values.yaml" \
+    --set tenant.slug=example --set tenant.profile=standard >"$work/$bad_name.out" 2>"$work/$bad_name.err"; then
+    fail "invalid registration ($bad_name) must fail schema validation"
+  fi
+done
 
 echo "PASS: test_roster_provision.sh"

@@ -456,6 +456,7 @@ def argocd_bootstrap_values(c: Ctx) -> dict:
         "edgeControllers": ec,
         "spokeApplicationSet": {
             "valueFiles": [
+                "hub-registration.yaml",
                 "values.yaml",
                 "modules.yaml",
                 "pulse-values.yaml",

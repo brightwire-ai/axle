@@ -369,6 +369,107 @@ for bot in hub-agent main reviewer; do
   done
 done
 
+# --registration with omitted or empty displayName must NOT shift agents into displayName
+# or lose personas (regression for IFS=$'\t' whitespace collapsing).
+for variant in omitted empty; do
+  reg_nodisp="$TMP/hub-registration-${variant}.yaml"
+  if [ "$variant" = "omitted" ]; then
+    cat > "$reg_nodisp" <<'YAML'
+slug: tenant-c
+agents:
+  - id: main
+    role: Primary Assistant
+  - id: reviewer
+    role: Code Reviewer
+YAML
+  else
+    cat > "$reg_nodisp" <<'YAML'
+slug: tenant-c
+displayName: ""
+agents:
+  - id: main
+    role: Primary Assistant
+  - id: reviewer
+    role: Code Reviewer
+YAML
+  fi
+  nodisp_log="$TMP/calls-nodisp-${variant}.log"
+  : > "$nodisp_log"
+  MOCK_LOG="$nodisp_log" MOCK_SEARCH_MODE="exit0-empty" \
+    bash "$SCRIPT" --registration "$reg_nodisp" >/dev/null
+  grep -q "^mmctl team create --name tenant-c --display-name tenant-c$" "$nodisp_log" || {
+    echo "FAIL [registration-nodisp-${variant}]: displayName shifted or wrong; log was:" >&2
+    cat "$nodisp_log" >&2
+    exit 1
+  }
+  for bot in hub-agent main reviewer; do
+    grep -q "^mmctl team users add tenant-c $bot$" "$nodisp_log" || {
+      echo "FAIL [registration-nodisp-${variant}]: missing team add for $bot; log was:" >&2
+      cat "$nodisp_log" >&2
+      exit 1
+    }
+    for ch in town-square off-topic hub; do
+      grep -q "^mmctl channel users add tenant-c:$ch $bot$" "$nodisp_log" || {
+        echo "FAIL [registration-nodisp-${variant}]: missing channel add for $bot in $ch; log was:" >&2
+        cat "$nodisp_log" >&2
+        exit 1
+      }
+    done
+  done
+done
+
+# --registration with no agents and no displayName still succeeds with hub-agent only.
+reg_noagents="$TMP/hub-registration-noagents.yaml"
+cat > "$reg_noagents" <<'YAML'
+slug: tenant-d
+YAML
+noagents_log="$TMP/calls-noagents.log"
+: > "$noagents_log"
+MOCK_LOG="$noagents_log" MOCK_SEARCH_MODE="exit0-empty" \
+  bash "$SCRIPT" --registration "$reg_noagents" >/dev/null
+grep -q "^mmctl team create --name tenant-d --display-name tenant-d$" "$noagents_log" || {
+  echo "FAIL [registration-noagents]: expected team create for tenant-d" >&2
+  exit 1
+}
+grep -q "^mmctl team users add tenant-d hub-agent$" "$noagents_log" || {
+  echo "FAIL [registration-noagents]: expected team add for hub-agent" >&2
+  exit 1
+}
+
+# Malformed registration agents must be rejected (exit 2) before any mmctl call.
+bad_cases=(
+  $'slug: tenant-bad\nagents: []\n'
+  $'slug: tenant-bad\nagents: main\n'
+  $'slug: tenant-bad\nagents:\n  - main\n'
+  $'slug: tenant-bad\nagents:\n  - role: Missing ID\n'
+  $'slug: tenant-bad\nagents:\n  - id: Bad_ID!\n    role: Invalid ID\n'
+  $'slug: tenant-bad\nagents:\n  - id: main\n'
+  $'slug: tenant-bad\nagents:\n  - id: main\n    role: First\n  - id: main\n    role: Duplicate\n'
+  $'slug: tenant-bad\nagents:\n  - id: main\n    role: Assistant\n    unknownKey: nope\n'
+  $'slug: tenant-bad\nagents:\n  - id: main\n    role: Assistant\n    tools: 123\n'
+  $'slug: tenant-bad\nagents:\n  - id: main\n    role: Assistant\n    model: {}\n'
+  $'slug: tenant-bad\nagents:\n  - id: main\n    role: Assistant\n    skills: "docs"\n'
+)
+case_idx=0
+for yaml_body in "${bad_cases[@]}"; do
+  case_idx=$((case_idx + 1))
+  bad_file="$TMP/bad-reg-${case_idx}.yaml"
+  bad_log="$TMP/bad-reg-${case_idx}.log"
+  printf '%s' "$yaml_body" > "$bad_file"
+  : > "$bad_log"
+  bad_rc=0
+  MOCK_LOG="$bad_log" MOCK_SEARCH_MODE="exit0-empty" \
+    bash "$SCRIPT" --registration "$bad_file" >/dev/null 2>&1 || bad_rc=$?
+  [ "$bad_rc" -eq 2 ] || {
+    printf 'FAIL [malformed-agents-%s]: expected exit 2, got %s for:\n%s\n' "$case_idx" "$bad_rc" "$yaml_body" >&2
+    exit 1
+  }
+  [ ! -s "$bad_log" ] || {
+    echo "FAIL [malformed-agents-${case_idx}]: mmctl/gcloud called despite invalid registration" >&2
+    exit 1
+  }
+done
+
 # Mismatched --slug and --registration must exit 2.
 mismatch_rc=0
 MOCK_LOG="$reg_log" MOCK_SEARCH_MODE="exit0-empty" \

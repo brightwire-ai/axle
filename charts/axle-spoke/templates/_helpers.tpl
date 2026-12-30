@@ -595,3 +595,68 @@ def _sweep_orphaned_sqlite_readonly_v2(runtime_tmp_dir, label):
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/* Normalize roster entries so canonical comparison ignores map key order and omitted vs null optional fields. */}}
+{{- define "axle-spoke.normalizeRoster" -}}
+{{- $out := list -}}
+{{- range . -}}
+{{- $norm := dict "id" .id "role" .role -}}
+{{- if and (hasKey . "tools") (not (kindIs "invalid" .tools)) -}}
+{{- $_ := set $norm "tools" .tools -}}
+{{- end -}}
+{{- if and (hasKey . "model") (not (kindIs "invalid" .model)) -}}
+{{- $_ := set $norm "model" .model -}}
+{{- end -}}
+{{- if and (hasKey . "skills") (not (kindIs "invalid" .skills)) -}}
+{{- $_ := set $norm "skills" .skills -}}
+{{- end -}}
+{{- $out = append $out $norm -}}
+{{- end -}}
+{{- $out | toJson -}}
+{{- end -}}
+
+{{/*
+Effective core agent roster (pack.roster or optional hub-registration.yaml `agents`).
+When pack.roster is unset (null), inherits top-level `agents` from the optional
+spokes/<slug>/hub-registration.yaml values file so a newly registered spoke provisions
+its declared core roster automatically without manual copying. When both pack.roster
+(explicitly set, including []) and registration `agents` are present, conflicts fail
+render closed. Duplicate agent ids fail closed. Returns a JSON array (`[]` when unset).
+*/}}
+{{- define "axle-spoke.effectiveRoster" -}}
+{{- $pack := .Values.pack | default dict -}}
+{{- $hasPackRoster := and (hasKey $pack "roster") (not (kindIs "invalid" $pack.roster)) -}}
+{{- $packRoster := list -}}
+{{- if $hasPackRoster -}}
+{{- $packRoster = $pack.roster -}}
+{{- end -}}
+{{- $hasRegAgents := and (hasKey .Values "agents") (not (kindIs "invalid" .Values.agents)) -}}
+{{- $regAgents := list -}}
+{{- if $hasRegAgents -}}
+{{- $regAgents = .Values.agents -}}
+{{- if eq (len $regAgents) 0 -}}
+{{- fail "agents must be a non-empty list when set" -}}
+{{- end -}}
+{{- end -}}
+{{- $effective := list -}}
+{{- if and $hasPackRoster $hasRegAgents -}}
+{{- $packJson := include "axle-spoke.normalizeRoster" $packRoster -}}
+{{- $regJson := include "axle-spoke.normalizeRoster" $regAgents -}}
+{{- if ne $packJson $regJson -}}
+{{- fail "pack.roster conflicts with hub-registration agents; omit pack.roster to inherit registration agents or keep them identical" -}}
+{{- end -}}
+{{- $effective = $packRoster -}}
+{{- else if $hasPackRoster -}}
+{{- $effective = $packRoster -}}
+{{- else if $hasRegAgents -}}
+{{- $effective = $regAgents -}}
+{{- end -}}
+{{- $seen := dict -}}
+{{- range $effective -}}
+{{- if hasKey $seen .id -}}
+{{- fail (printf "pack.roster: duplicate id %s" .id) -}}
+{{- end -}}
+{{- $_ := set $seen .id true -}}
+{{- end -}}
+{{- include "axle-spoke.normalizeRoster" $effective -}}
+{{- end -}}

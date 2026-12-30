@@ -59,11 +59,7 @@ import {
   validateVerifyTurnParams,
 } from './directives.js';
 import { HttpError } from './http.js';
-import {
-  applyRegistrations,
-  registrationEnabled,
-  rosterFromRegistration,
-} from './hub-registration.js';
+import { applyRegistrations, registrationEnabled } from './hub-registration.js';
 import { MattermostHubChat } from './hubchat/mattermost.js';
 import { log } from './log.js';
 import { parseYaml } from './miniyaml.js';
@@ -117,43 +113,6 @@ export function spokePersonaLoader({
       if (reg?.text) doc = applyRegistrations(doc, [parse(reg.text)]);
     }
     return personasFromHubValues(doc, slug);
-  };
-}
-
-/**
- * Load a spoke's declared core agent roster from fleet hub registration (`agents`) when enabled,
- * falling back to `spokes/<slug>/values.yaml` (`pack.roster`). Returns `[]` when neither declares one.
- */
-export function spokeRosterLoader({
-  github = null,
-  repo = '',
-  base = 'main',
-  spokesPath = 'spokes',
-  parse = parseFullYaml,
-} = {}) {
-  return async (slug) => {
-    if (!github || !repo || !SLUG_RE.test(slug || '')) return [];
-    const hubFile = await github.getFile(repo, 'hub/values.yaml', base);
-    const hubDoc = hubFile?.text ? parse(hubFile.text) : null;
-    if (hubDoc && registrationEnabled(hubDoc)) {
-      const regFile = await github.getFile(
-        repo,
-        `${spokesPath}/${slug}/hub-registration.yaml`,
-        base,
-      );
-      if (regFile?.text) {
-        const regRoster = rosterFromRegistration(parse(regFile.text));
-        if (regRoster.length > 0) return regRoster;
-      }
-    }
-    const spokeFile = await github.getFile(repo, `${spokesPath}/${slug}/values.yaml`, base);
-    if (!spokeFile?.text) return [];
-    const spokeDoc = parse(spokeFile.text);
-    const roster = spokeDoc?.pack?.roster;
-    if (Array.isArray(roster) && roster.length > 0) {
-      return rosterFromRegistration({ agents: roster });
-    }
-    return [];
   };
 }
 
