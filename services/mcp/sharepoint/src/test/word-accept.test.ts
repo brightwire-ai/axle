@@ -28,6 +28,7 @@ import {
   acceptWordTrackedChanges,
   deriveCleanDocxName,
   extractWordBodyParagraphs,
+  M_NS,
   MC_NS,
   resolveBesideParentId,
   W_NS,
@@ -40,8 +41,21 @@ const WORD_SCRIPTS_DIR = join(REPO_ROOT, 'packs/spoke-base/groups/office/skills/
 const W_DECL = `xmlns:w="${W_NS}"`;
 const R_DECL = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 const MC_DECL = `xmlns:mc="${MC_NS}"`;
+const M_DECL = `xmlns:m="${M_NS}"`;
+const A_DECL = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"';
+const V_DECL = 'xmlns:v="urn:schemas-microsoft-com:vml"';
+const O_DECL = 'xmlns:o="urn:schemas-microsoft-com:office:office"';
 const W14_NS = 'http://schemas.microsoft.com/office/word/2010/wordml';
 const WP14_NS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing';
+
+function defaultRootRels(target = 'word/document.xml'): string {
+  return (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="${target}"/>` +
+    '</Relationships>'
+  );
+}
 
 // 1x1 synthetic PNG fixture (non-confidential).
 const TINY_PNG = Buffer.from(
@@ -137,16 +151,18 @@ function makeRichDocx(opts: {
   headerXml?: string;
   footerXml?: string;
   contentTypes?: string;
+  rootRelsXml?: string;
+  docRelsXml?: string;
   extraMembers?: ZipInput[];
 }): Buffer {
   const docXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-    `<w:document ${W_DECL} ${R_DECL} ${MC_DECL} xmlns:w14="${W14_NS}" xmlns:wp14="${WP14_NS}" mc:Ignorable="w14 wp14">` +
+    `<w:document ${W_DECL} ${R_DECL} ${MC_DECL} ${M_DECL} ${A_DECL} ${V_DECL} ${O_DECL} xmlns:w14="${W14_NS}" xmlns:wp14="${WP14_NS}" mc:Ignorable="w14 wp14">` +
     `<w:body>${opts.bodyInner}<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/><w:footerReference w:type="default" r:id="rIdF"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body>` +
     `</w:document>`;
   const settingsXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-    `<w:settings ${W_DECL}>` +
+    `<w:settings ${W_DECL} xmlns:w14="${W14_NS}">` +
     (opts.settingsInner ??
       '<w:zoom w:percent="100"/><w:trackRevisions/><w:defaultTabStop w:val="720"/><w:compat/>') +
     `</w:settings>`;
@@ -154,26 +170,23 @@ function makeRichDocx(opts: {
     { name: '[Content_Types].xml', data: opts.contentTypes ?? defaultContentTypes() },
     {
       name: '_rels/.rels',
-      data:
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
-        '</Relationships>',
+      data: opts.rootRelsXml ?? defaultRootRels(),
     },
     {
       name: 'word/_rels/document.xml.rels',
       data:
+        opts.docRelsXml ??
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-        '<Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
-        '<Relationship Id="rIdN" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>' +
-        '<Relationship Id="rIdSet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>' +
-        '<Relationship Id="rIdH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>' +
-        '<Relationship Id="rIdF" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' +
-        '<Relationship Id="rIdT" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>' +
-        '<Relationship Id="rIdL" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>' +
-        '<Relationship Id="rIdUrl" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/>' +
-        '</Relationships>',
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+          '<Relationship Id="rIdN" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>' +
+          '<Relationship Id="rIdSet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>' +
+          '<Relationship Id="rIdH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>' +
+          '<Relationship Id="rIdF" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' +
+          '<Relationship Id="rIdT" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>' +
+          '<Relationship Id="rIdL" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>' +
+          '<Relationship Id="rIdUrl" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/>' +
+          '</Relationships>',
     },
     { name: 'word/document.xml', data: docXml },
     {
@@ -330,10 +343,13 @@ describe('acceptWordTrackedChanges', () => {
     assert.match(outSettingsXml, /<w:compat\/>/);
   });
 
-  it('round-trips synthetic output from write_docx.py and redline_docx.py', async () => {
+  it('round-trips synthetic output from write_docx.py and redline_docx.py', async (t) => {
     const writer = join(WORD_SCRIPTS_DIR, 'write_docx.py');
     const redliner = join(WORD_SCRIPTS_DIR, 'redline_docx.py');
-    if (!existsSync(writer) || !existsSync(redliner)) return;
+    if (!existsSync(writer) || !existsSync(redliner)) {
+      t.skip('word-docs Python scripts are not present in this checkout/image');
+      return;
+    }
 
     const tmp = mkdtempSync(join(tmpdir(), 'word-accept-rt-'));
     try {
@@ -453,6 +469,7 @@ describe('acceptWordTrackedChanges', () => {
       `</body></document>`;
     const source = buildZip([
       { name: '[Content_Types].xml', data: defaultContentTypes() },
+      { name: '_rels/.rels', data: defaultRootRels() },
       { name: 'word/document.xml', data: docXml },
       {
         name: 'word/settings.xml',
@@ -655,6 +672,7 @@ describe('acceptWordTrackedChanges', () => {
         label: 'DOCTYPE declaration',
         buf: buildZip([
           { name: '[Content_Types].xml', data: defaultContentTypes() },
+          { name: '_rels/.rels', data: defaultRootRels() },
           {
             name: 'word/document.xml',
             data: `<!DOCTYPE foo><w:document ${W_DECL}><w:body/></w:document>`,
@@ -666,6 +684,7 @@ describe('acceptWordTrackedChanges', () => {
         label: 'malformed XML',
         buf: buildZip([
           { name: '[Content_Types].xml', data: defaultContentTypes() },
+          { name: '_rels/.rels', data: defaultRootRels() },
           { name: 'word/document.xml', data: `<w:document ${W_DECL}><w:body></w:document>` },
         ]),
         re: /mismatched XML/,
@@ -844,6 +863,460 @@ describe('acceptWordTrackedChanges', () => {
     await assert.rejects(
       () => acceptWordTrackedChanges(normal, { maxOutputBytes: 10 }),
       (err: unknown) => err instanceof SafetyError && /exceeds size cap/.test(err.message),
+    );
+  });
+
+  it('fails closed when a deletion would remove images, objects, notes, comments, or relationships', async () => {
+    const cases: { label: string; bodyInner: string; re: RegExp }[] = [
+      {
+        label: 'deleted inline drawing',
+        bodyInner:
+          '<w:p><w:del w:id="1"><w:r><w:drawing><a:blip r:embed="rIdL"/></w:drawing></w:r></w:del></w:p>',
+        re: /relationship-backed|referenced content|w:drawing/,
+      },
+      {
+        label: 'deleted VML picture',
+        bodyInner:
+          '<w:p><w:del w:id="1"><w:r><w:pict><v:shape><v:imagedata r:id="rIdL"/></v:shape></w:pict></w:r></w:del></w:p>',
+        re: /relationship-backed|referenced content|w:pict/,
+      },
+      {
+        label: 'deleted embedded object',
+        bodyInner:
+          '<w:p><w:del w:id="1"><w:r><w:object><o:OLEObject r:id="rIdObj"/></w:object></w:r></w:del></w:p>',
+        re: /relationship-backed|referenced content|w:object/,
+      },
+      {
+        label: 'deleted footnoteReference',
+        bodyInner: '<w:p><w:del w:id="1"><w:r><w:footnoteReference w:id="1"/></w:r></w:del></w:p>',
+        re: /referenced content|w:footnoteReference/,
+      },
+      {
+        label: 'deleted endnoteReference',
+        bodyInner: '<w:p><w:del w:id="1"><w:r><w:endnoteReference w:id="1"/></w:r></w:del></w:p>',
+        re: /referenced content|w:endnoteReference/,
+      },
+      {
+        label: 'deleted commentReference',
+        bodyInner: '<w:p><w:del w:id="1"><w:r><w:commentReference w:id="1"/></w:r></w:del></w:p>',
+        re: /referenced content|w:commentReference/,
+      },
+      {
+        label: 'deleted commentRangeStart',
+        bodyInner: '<w:p><w:del w:id="1"><w:commentRangeStart w:id="1"/></w:del></w:p>',
+        re: /referenced content|w:commentRangeStart/,
+      },
+      {
+        label: 'deleted external hyperlink',
+        bodyInner:
+          '<w:p><w:del w:id="1"><w:hyperlink r:id="rIdUrl"><w:r><w:t>Link</w:t></w:r></w:hyperlink></w:del></w:p>',
+        re: /relationship-backed/,
+      },
+      {
+        label: 'deletion emptying relationship-backed hyperlink',
+        bodyInner:
+          '<w:p><w:hyperlink r:id="rIdUrl"><w:del w:id="1"><w:r><w:delText>Gone</w:delText></w:r></w:del></w:hyperlink></w:p>',
+        re: /empt|all content.*w:hyperlink/i,
+      },
+      {
+        label: 'deleted paragraph mark with relationship attr on pPr',
+        bodyInner:
+          '<w:p><w:pPr r:id="rIdUrl"><w:rPr><w:del w:id="1"/></w:rPr></w:pPr><w:r><w:t>Keep</w:t></w:r></w:p>',
+        re: /deleted paragraph properties/,
+      },
+      {
+        label: 'non-empty paragraph-mark w:del',
+        bodyInner:
+          '<w:p><w:pPr><w:rPr><w:del w:id="1"><w:r><w:t>x</w:t></w:r></w:del></w:rPr></w:pPr><w:r><w:t>Keep</w:t></w:r></w:p>',
+        re: /paragraph-mark revision/,
+      },
+      {
+        label: 'deleted paragraph containing w:del drawing',
+        bodyInner:
+          '<w:p><w:pPr><w:rPr><w:del w:id="1"/></w:rPr></w:pPr><w:del w:id="2"><w:r><w:drawing/></w:r></w:del></w:p>' +
+          '<w:p><w:r><w:t>Next</w:t></w:r></w:p>',
+        re: /referenced content|w:drawing/,
+      },
+      {
+        label: 'deleted paragraph containing w:del footnoteReference',
+        bodyInner:
+          '<w:p><w:pPr><w:rPr><w:del w:id="1"/></w:rPr></w:pPr><w:del w:id="2"><w:r><w:footnoteReference w:id="1"/></w:r></w:del></w:p>' +
+          '<w:p><w:r><w:t>Next</w:t></w:r></w:p>',
+        re: /referenced content|w:footnoteReference/,
+      },
+    ];
+
+    for (const c of cases) {
+      const buf = makeRichDocx({ bodyInner: c.bodyInner });
+      await assert.rejects(
+        () => acceptWordTrackedChanges(buf),
+        (err: unknown) => err instanceof SafetyError && c.re.test(err.message),
+        c.label,
+      );
+    }
+
+    // Editing text inside a hyperlink where surviving content remains still succeeds.
+    const editedHyperlink = makeRichDocx({
+      bodyInner:
+        '<w:p><w:hyperlink r:id="rIdUrl">' +
+        '<w:del w:id="1"><w:r><w:delText>Old</w:delText></w:r></w:del>' +
+        '<w:ins w:id="2"><w:r><w:t>New</w:t></w:r></w:ins>' +
+        '</w:hyperlink></w:p>',
+    });
+    const { buffer: clean } = await acceptWordTrackedChanges(editedHyperlink);
+    assert.deepEqual(await extractWordBodyParagraphs(clean), ['New']);
+  });
+
+  it('validates OPC relationships and content types and scans all XML/WordprocessingML parts', async () => {
+    const cases: { label: string; buf: Buffer; re: RegExp }[] = [
+      {
+        label: 'missing _rels/.rels',
+        buf: buildZip([
+          { name: '[Content_Types].xml', data: defaultContentTypes() },
+          {
+            name: 'word/document.xml',
+            data: `<w:document ${W_DECL}><w:body><w:p/></w:body></w:document>`,
+          },
+        ]),
+        re: /_rels\/\.rels/,
+      },
+      {
+        label: 'officeDocument points outside word/document.xml',
+        buf: makeRichDocx({
+          bodyInner: '<w:p><w:r><w:t>Hi</w:t></w:r></w:p>',
+          rootRelsXml: defaultRootRels('custom/document.xml'),
+          extraMembers: [
+            {
+              name: 'custom/document.xml',
+              data: `<w:document ${W_DECL}><w:body><w:p><w:ins w:id="1"><w:r><w:t>X</w:t></w:r></w:ins></w:p></w:body></w:document>`,
+            },
+          ],
+        }),
+        re: /main document relationship target/,
+      },
+      {
+        label: 'Content_Types spoofs main doc on another part',
+        buf: makeRichDocx({
+          bodyInner: '<w:p><w:r><w:t>Hi</w:t></w:r></w:p>',
+          contentTypes: defaultContentTypes(
+            '<Override PartName="/other.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>',
+          ),
+        }),
+        re: /unexpected main document part/,
+      },
+      {
+        label: 'revision hidden in XML part outside word/',
+        buf: makeRichDocx({
+          bodyInner: '<w:p><w:r><w:t>Hi</w:t></w:r></w:p>',
+          extraMembers: [
+            {
+              name: 'custom/header1.xml',
+              data: `<w:hdr ${W_DECL}><w:p><w:ins w:id="1"><w:r><w:t>Hidden</w:t></w:r></w:ins></w:p></w:hdr>`,
+            },
+          ],
+        }),
+        re: /custom\/header1\.xml/,
+      },
+      {
+        label: 'revision hidden in docProps/extra.xml',
+        buf: makeRichDocx({
+          bodyInner: '<w:p><w:r><w:t>Hi</w:t></w:r></w:p>',
+          extraMembers: [
+            {
+              name: 'docProps/extra.xml',
+              data: `<w:root ${W_DECL}><w:del w:id="1"><w:r><w:delText>Hidden</w:delText></w:r></w:del></w:root>`,
+            },
+          ],
+        }),
+        re: /docProps\/extra\.xml/,
+      },
+      {
+        label: 'revision hidden in non-.xml WordprocessingML part',
+        buf: makeRichDocx({
+          bodyInner: '<w:p><w:r><w:t>Hi</w:t></w:r></w:p>',
+          contentTypes: defaultContentTypes(
+            '<Override PartName="/word/header1.dat" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>',
+          ),
+          extraMembers: [
+            {
+              name: 'word/header1.dat',
+              data: `<w:hdr ${W_DECL}><w:p><w:ins w:id="1"><w:r><w:t>Hidden</w:t></w:r></w:ins></w:p></w:hdr>`,
+            },
+          ],
+        }),
+        re: /word\/header1\.dat/,
+      },
+      {
+        label: 'settings relationship points outside word/settings.xml',
+        buf: makeRichDocx({
+          bodyInner: '<w:p><w:r><w:t>Hi</w:t></w:r></w:p>',
+          docRelsXml:
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+            '<Relationship Id="rIdSet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="../custom/settings.xml"/>' +
+            '</Relationships>',
+          extraMembers: [
+            {
+              name: 'custom/settings.xml',
+              data: `<w:settings ${W_DECL}><w:documentProtection w:enforcement="1"/></w:settings>`,
+            },
+          ],
+        }),
+        re: /settings relationship target/,
+      },
+      {
+        label: 'header relationship points outside supported word/ content part',
+        buf: makeRichDocx({
+          bodyInner: '<w:p><w:r><w:t>Hi</w:t></w:r></w:p>',
+          docRelsXml:
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+            '<Relationship Id="rIdH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="../custom/header1.xml"/>' +
+            '</Relationships>',
+          extraMembers: [
+            {
+              name: 'custom/header1.xml',
+              data: `<w:hdr ${W_DECL}><w:p><w:r><w:t>H</w:t></w:r></w:p></w:hdr>`,
+            },
+          ],
+        }),
+        re: /content part relationship target/,
+      },
+    ];
+
+    for (const c of cases) {
+      await assert.rejects(
+        () => acceptWordTrackedChanges(c.buf),
+        (err: unknown) => err instanceof SafetyError && c.re.test(err.message),
+        c.label,
+      );
+    }
+  });
+
+  it('accepts endnotes and deleted paragraph marks in headers and footnotes with text verification', async () => {
+    const endnoteXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<w:endnotes ${W_DECL}><w:endnote w:id="1">` +
+      `<w:p><w:pPr><w:rPr><w:del w:id="1"/></w:rPr></w:pPr><w:r><w:t xml:space="preserve">Note </w:t></w:r></w:p>` +
+      `<w:p><w:del w:id="2"><w:r><w:delText>old</w:delText></w:r></w:del>` +
+      `<w:ins w:id="3"><w:r><w:t>updated</w:t></w:r></w:ins></w:p>` +
+      `</w:endnote></w:endnotes>`;
+    const headerMergeXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<w:hdr ${W_DECL}>` +
+      `<w:p><w:pPr><w:rPr><w:del w:id="1"/></w:rPr></w:pPr><w:r><w:t xml:space="preserve">Head </w:t></w:r></w:p>` +
+      `<w:p><w:r><w:t>Merged</w:t></w:r></w:p>` +
+      `</w:hdr>`;
+    const footnoteMergeXml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<w:footnotes ${W_DECL}><w:footnote w:id="1">` +
+      `<w:p><w:pPr><w:rPr><w:del w:id="1"/></w:rPr></w:pPr><w:r><w:t xml:space="preserve">Foot </w:t></w:r></w:p>` +
+      `<w:p><w:r><w:t>Combined</w:t></w:r></w:p>` +
+      `</w:footnote></w:footnotes>`;
+
+    const source = makeRichDocx({
+      bodyInner: '<w:p><w:r><w:t>Body text</w:t></w:r></w:p>',
+      headerXml: headerMergeXml,
+      contentTypes: defaultContentTypes(
+        '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>' +
+          '<Override PartName="/word/endnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"/>',
+      ),
+      extraMembers: [
+        { name: 'word/footnotes.xml', data: footnoteMergeXml },
+        { name: 'word/endnotes.xml', data: endnoteXml },
+      ],
+    });
+    const { buffer: clean, summary } = await acceptWordTrackedChanges(source);
+    assert.equal(summary.textVerified, true);
+    assert.equal(summary.remainingRevisions, 0);
+    assert.equal(summary.deletedParagraphsAccepted, 3);
+    const outMembers = await readAllMembers(clean);
+    assert.match(
+      (outMembers.get('word/header1.xml') ?? Buffer.alloc(0)).toString('utf8'),
+      /<w:t xml:space="preserve">Head <\/w:t>.*<w:t>Merged<\/w:t>/,
+    );
+    assert.match(
+      (outMembers.get('word/footnotes.xml') ?? Buffer.alloc(0)).toString('utf8'),
+      /<w:t xml:space="preserve">Foot <\/w:t>.*<w:t>Combined<\/w:t>/,
+    );
+    assert.match(
+      (outMembers.get('word/endnotes.xml') ?? Buffer.alloc(0)).toString('utf8'),
+      /<w:t xml:space="preserve">Note <\/w:t>.*<w:t>updated<\/w:t>/,
+    );
+    for (const part of ['word/header1.xml', 'word/footnotes.xml', 'word/endnotes.xml']) {
+      assertNoRevisionTags((outMembers.get(part) ?? Buffer.alloc(0)).toString('utf8'), part);
+    }
+
+    // Deleting the sole paragraph in a header and footnote keeps a schema-valid empty <w:p>.
+    const soleSource = makeRichDocx({
+      bodyInner: '<w:p><w:r><w:t>Body</w:t></w:r></w:p>',
+      headerXml:
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<w:hdr ${W_DECL}><w:p><w:pPr><w:rPr><w:del w:id="1"/></w:rPr></w:pPr>` +
+        `<w:del w:id="2"><w:r><w:delText>Gone</w:delText></w:r></w:del></w:p></w:hdr>`,
+      contentTypes: defaultContentTypes(
+        '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>',
+      ),
+      extraMembers: [
+        {
+          name: 'word/footnotes.xml',
+          data:
+            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+            `<w:footnotes ${W_DECL}><w:footnote w:id="1"><w:p><w:pPr><w:rPr><w:del w:id="1"/></w:rPr></w:pPr>` +
+            `<w:del w:id="2"><w:r><w:delText>Gone</w:delText></w:r></w:del></w:p></w:footnote></w:footnotes>`,
+        },
+      ],
+    });
+    const { buffer: soleClean } = await acceptWordTrackedChanges(soleSource);
+    const soleOut = await readAllMembers(soleClean);
+    assert.match(
+      (soleOut.get('word/header1.xml') ?? Buffer.alloc(0)).toString('utf8'),
+      /<w:hdr[^>]*><w:p\b[^>]*\/?>(<\/w:p>)?<\/w:hdr>/,
+    );
+    assert.match(
+      (soleOut.get('word/footnotes.xml') ?? Buffer.alloc(0)).toString('utf8'),
+      /<w:footnote w:id="1"><w:p\b[^>]*\/?>(<\/w:p>)?<\/w:footnote>/,
+    );
+  });
+
+  it('rejects revisions inside Office Math and preserves clean math expressions', async () => {
+    for (const [label, bodyInner] of [
+      [
+        'w:del inside m:ctrlPr',
+        '<w:p><m:oMath><m:r><m:rPr><m:ctrlPr><w:del w:id="1"/></m:ctrlPr></m:rPr><m:t>x</m:t></m:r></m:oMath></w:p>',
+      ],
+      [
+        'w:ins inside m:oMath',
+        '<w:p><m:oMath><m:r><w:ins w:id="1"><w:r><w:t>x</w:t></w:r></w:ins></m:r></m:oMath></w:p>',
+      ],
+    ] as const) {
+      const buf = makeRichDocx({ bodyInner });
+      await assert.rejects(
+        () => acceptWordTrackedChanges(buf),
+        (err: unknown) => err instanceof SafetyError && /Office Math/.test(err.message),
+        label,
+      );
+    }
+
+    const cleanMath = makeRichDocx({
+      bodyInner:
+        '<w:p><w:ins w:id="1"><w:r><w:t xml:space="preserve">Value: </w:t></w:r></w:ins>' +
+        '<m:oMath><m:r><m:t>x+1</m:t></m:r></m:oMath></w:p>',
+    });
+    const { buffer: out } = await acceptWordTrackedChanges(cleanMath);
+    const outMembers = await readAllMembers(out);
+    assert.match(
+      (outMembers.get('word/document.xml') ?? Buffer.alloc(0)).toString('utf8'),
+      /<m:oMath><m:r><m:t>x\+1<\/m:t><\/m:r><\/m:oMath>/,
+    );
+  });
+
+  it('hoists namespace declarations when unwrapping w:ins or deleted w:p and rejects unbound prefixes', async () => {
+    // w:ins carrying custom xmlns used by child element
+    const insCustomNs = makeRichDocx({
+      bodyInner:
+        '<w:p><w:ins w:id="1" xmlns:custom="urn:example:custom">' +
+        '<w:r custom:tag="yes"><w:t>Hoisted</w:t></w:r>' +
+        '</w:ins></w:p>',
+    });
+    const { buffer: cleanCustom } = await acceptWordTrackedChanges(insCustomNs);
+    assert.deepEqual(await extractWordBodyParagraphs(cleanCustom), ['Hoisted']);
+    const customXml = (
+      (await readAllMembers(cleanCustom)).get('word/document.xml') ?? Buffer.alloc(0)
+    ).toString('utf8');
+    assert.match(customXml, /xmlns:custom="urn:example:custom"/);
+
+    // w:ins carrying default WordprocessingML xmlns
+    const insDefaultNs = makeRichDocx({
+      bodyInner: `<w:p><w:ins w:id="1" xmlns="${W_NS}"><r><t>DefaultNS</t></r></w:ins></w:p>`,
+    });
+    const { buffer: cleanDefault } = await acceptWordTrackedChanges(insDefaultNs);
+    assert.deepEqual(await extractWordBodyParagraphs(cleanDefault), ['DefaultNS']);
+
+    // Deleted w:p carrying xmlns:custom whose surviving inline run merges into the next paragraph
+    const delParaCustomNs = makeRichDocx({
+      bodyInner:
+        '<w:p xmlns:custom="urn:example:custom"><w:pPr><w:rPr><w:del w:id="1"/></w:rPr></w:pPr>' +
+        '<w:r custom:tag="kept"><w:t xml:space="preserve">First </w:t></w:r></w:p>' +
+        '<w:p><w:r><w:t>Second</w:t></w:r></w:p>',
+    });
+    const { buffer: cleanDelPara } = await acceptWordTrackedChanges(delParaCustomNs);
+    assert.deepEqual(await extractWordBodyParagraphs(cleanDelPara), ['First Second']);
+    const delParaXml = (
+      (await readAllMembers(cleanDelPara)).get('word/document.xml') ?? Buffer.alloc(0)
+    ).toString('utf8');
+    assert.match(delParaXml, /xmlns:custom="urn:example:custom"/);
+
+    // Unbound XML prefix fails closed
+    const unbound = makeRichDocx({
+      bodyInner: '<w:p><w:r ghost:attr="1"><w:t>Bad</w:t></w:r></w:p>',
+    });
+    await assert.rejects(
+      () => acceptWordTrackedChanges(unbound),
+      (err: unknown) =>
+        err instanceof SafetyError && /unbound XML namespace prefix 'ghost'/.test(err.message),
+    );
+  });
+
+  it('rejects Word 2010 conflict revisions and active conflictMode', async () => {
+    const cases: { label: string; buf: Buffer; re: RegExp }[] = [
+      {
+        label: 'w14:conflictIns',
+        buf: makeRichDocx({
+          bodyInner:
+            '<w:p><w14:conflictIns w:id="1"><w:r><w:t>A</w:t></w:r></w14:conflictIns></w:p>',
+        }),
+        re: /w14:conflictIns/,
+      },
+      {
+        label: 'w14:conflictDel',
+        buf: makeRichDocx({
+          bodyInner:
+            '<w:p><w14:conflictDel w:id="1"><w:r><w:delText>A</w:delText></w:r></w14:conflictDel></w:p>',
+        }),
+        re: /w14:conflictDel/,
+      },
+      {
+        label: 'w14:customXmlConflictInsRangeStart',
+        buf: makeRichDocx({
+          bodyInner: '<w:p><w14:customXmlConflictInsRangeStart w:id="1"/></w:p>',
+        }),
+        re: /w14:customXmlConflictInsRangeStart/,
+      },
+      {
+        label: 'active w14:conflictMode in settings.xml',
+        buf: makeRichDocx({
+          bodyInner: '<w:p><w:r><w:t>Hi</w:t></w:r></w:p>',
+          settingsInner: '<w14:conflictMode w:val="1"/>',
+        }),
+        re: /conflictMode/,
+      },
+    ];
+
+    for (const c of cases) {
+      await assert.rejects(
+        () => acceptWordTrackedChanges(c.buf),
+        (err: unknown) => err instanceof SafetyError && c.re.test(err.message),
+        c.label,
+      );
+    }
+  });
+
+  it('writes valid 1980-01-01 DOS timestamps in rebuilt ZIP and enforces entry count cap', async () => {
+    const source = makeRichDocx({
+      bodyInner: '<w:p><w:ins w:id="1"><w:r><w:t>Stamped</w:t></w:r></w:ins></w:p>',
+    });
+    const { buffer: clean } = await acceptWordTrackedChanges(source);
+    const reader = async (start: number, end: number) => clean.subarray(start, end);
+    const entries = await listZipEntries(reader, clean.length);
+    assert.ok(entries.length > 0);
+    for (const entry of entries) {
+      assert.equal(entry.modified, '1980-01-01T00:00:00Z', `bad date for ${entry.name}`);
+    }
+
+    await assert.rejects(
+      () => acceptWordTrackedChanges(source, { maxEntries: 2 }),
+      (err: unknown) => err instanceof SafetyError && /entry count/.test(err.message),
     );
   });
 });
@@ -1138,7 +1611,7 @@ describe('sharepoint_word_accept_tracked_changes MCP tool', () => {
     assert.equal(s4.requests.filter((r) => r.method === 'PUT').length, 0);
   });
 
-  it('refuses protected and unsupported DOCX with zero upload calls', async () => {
+  it('refuses protected, unsupported, and deleted-image DOCX with zero upload calls', async () => {
     const protectedDoc = makeRichDocx({
       bodyInner: '<w:p><w:r><w:t>Hi</w:t></w:r></w:p>',
       settingsInner: '<w:documentProtection w:enforcement="1"/>',
@@ -1152,6 +1625,19 @@ describe('sharepoint_word_accept_tracked_changes MCP tool', () => {
     const res = await call({ site_id: 'site-1', drive_id: 'drive-1', item_id: 'src-item' });
     assert.equal(res.isError, true);
     assert.equal(stub.requests.filter((r) => r.method === 'PUT').length, 0);
+
+    const deletedImageDoc = makeRichDocx({
+      bodyInner:
+        '<w:p><w:del w:id="1"><w:r><w:drawing><a:blip r:embed="rIdL"/></w:drawing></w:r></w:del></w:p>',
+    });
+    const stubImg = installGraphStub({
+      sourceName: 'DeletedImage.docx',
+      sourceBytes: deletedImageDoc,
+      parentReference: { id: 'folder-parent' },
+    });
+    const resImg = await call({ site_id: 'site-1', drive_id: 'drive-1', item_id: 'src-item' });
+    assert.equal(resImg.isError, true);
+    assert.equal(stubImg.requests.filter((r) => r.method === 'PUT').length, 0);
   });
 
   it('enforces writes gate, actor gate, site allowlist, drive binding, hubAgent refusal, and size caps', async () => {

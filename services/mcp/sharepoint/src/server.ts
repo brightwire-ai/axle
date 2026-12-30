@@ -1009,7 +1009,8 @@ export function buildMcpServer(
         'The source item is never modified, checked out, or overwritten. ' +
         'WHEN to use: Produce a clean accepted copy of a redlined .docx without modifying the original tracked-changes file. ' +
         'WHEN NOT: Requires SHAREPOINT_WRITES_ENABLED=true. Fails closed on encrypted, macro-enabled, write/document-protected, or digitally signed files, ' +
-        'malformed XML/ZIP packages, or unsupported revision types (moves, property changes, table row/cell structural changes, AlternateContent revisions, comments revisions, deleted section breaks). ' +
+        'malformed XML/ZIP packages, deleted pictures/objects/footnotes/endnotes/comments/relationships, Office Math revisions, Word 2010 conflict revisions, ' +
+        'or unsupported revision types (moves, property changes, table row/cell structural changes, AlternateContent revisions, comments revisions, deleted section breaks). ' +
         'Does not overwrite the source or any existing file. Runs in-process with no disk access.',
       inputSchema: {
         site_id: z.string().describe('SharePoint site id'),

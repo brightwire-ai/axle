@@ -12,20 +12,47 @@
  * comments revisions, deleted section breaks, etc.). Zero dependencies; no disk access.
  */
 import { deflateRawSync } from 'node:zlib';
-import { crc32, listZipEntries, readZipMember, type ZipEntry } from './archive.js';
+import {
+  crc32,
+  listZipEntries,
+  MAX_ARCHIVE_ENTRIES,
+  readZipMember,
+  type ZipEntry,
+} from './archive.js';
 import type { GraphDriveItem } from './graph.js';
 import { SafetyError } from './policy.js';
 
 export const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 export const MC_NS = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+export const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const STRICT_R_NS = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
+export const M_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
+const STRICT_M_NS = 'http://purl.oclc.org/ooxml/officeDocument/math';
+export const W14_NS = 'http://schemas.microsoft.com/office/word/2010/wordml';
+const PKG_RELS_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const CT_NS = 'http://schemas.openxmlformats.org/package/2006/content-types';
+const OFFICE_DOC_REL_TYPE =
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument';
+const STRICT_OFFICE_DOC_REL_TYPE =
+  'http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument';
+const VML_NS = 'urn:schemas-microsoft-com:vml';
+const OFFICE_NS = 'urn:schemas-microsoft-com:office:office';
+const DRAWINGML_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const CHART_NS = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
 const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
 const DOCX_MAIN_CT =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
+const DOCX_SETTINGS_CT =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml';
 
 export const MAX_XML_PART_BYTES = 8 * 1024 * 1024;
 export const MAX_TOTAL_UNCOMPRESSED_BYTES = 32 * 1024 * 1024;
 export const MAX_XML_DEPTH = 512;
+export const MAX_PACKAGE_ENTRIES = MAX_ARCHIVE_ENTRIES;
+
+const DOS_DATE_1980_01_01 = 0x0021;
+const DOS_TIME_00_00_00 = 0x0000;
 
 const OLE2_MAGIC = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 const ZIP_LOCAL_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
@@ -62,6 +89,15 @@ export const UNSUPPORTED_REVISION_TAGS: ReadonlySet<string> = new Set([
   'delInstrText',
 ]);
 
+export const UNSUPPORTED_W14_REVISION_TAGS: ReadonlySet<string> = new Set([
+  'conflictIns',
+  'conflictDel',
+  'customXmlConflictInsRangeStart',
+  'customXmlConflictInsRangeEnd',
+  'customXmlConflictDelRangeStart',
+  'customXmlConflictDelRangeEnd',
+]);
+
 export const ALL_REVISION_TAGS: ReadonlySet<string> = new Set([
   ...UNSUPPORTED_REVISION_TAGS,
   'ins',
@@ -71,13 +107,54 @@ export const ALL_REVISION_TAGS: ReadonlySet<string> = new Set([
 
 const TRUE_VALS = new Set(['1', 'true', 'on']);
 const FALSE_VALS = new Set(['0', 'false', 'off']);
-const FORBIDDEN_INSIDE_DEL = new Set(['fldChar', 'delInstrText', 'p', 'tbl', 'tr', 'tc']);
+const FORBIDDEN_INSIDE_DEL = new Set([
+  'fldChar',
+  'delInstrText',
+  'p',
+  'tbl',
+  'tr',
+  'tc',
+  'drawing',
+  'pict',
+  'object',
+  'footnoteReference',
+  'endnoteReference',
+  'commentReference',
+  'commentRangeStart',
+  'commentRangeEnd',
+  'footnoteRef',
+  'endnoteRef',
+  'annotationRef',
+  'subDoc',
+  'altChunk',
+  'control',
+  'movie',
+  'background',
+]);
 const PROTECTION_ATTRS = new Set(['hash', 'salt', 'cryptProviderType', 'cryptAlgorithmType']);
+
+const WORD_REL_TYPE_SUFFIXES = [
+  '/comments',
+  '/commentsextended',
+  '/commentsids',
+  '/commentsextensible',
+  '/styles',
+  '/numbering',
+  '/glossarydocument',
+  '/endnotes',
+  '/footnotes',
+  '/header',
+  '/footer',
+  '/settings',
+  '/websettings',
+  '/fonttable',
+];
 
 export interface WordAcceptOptions {
   maxPartBytes?: number;
   maxTotalUncompressedBytes?: number;
   maxOutputBytes?: number;
+  maxEntries?: number;
 }
 
 export interface WordAcceptSummary {
@@ -392,7 +469,11 @@ function parseXml(bytes: Buffer, partName: string): XmlDocument {
       if (a.rawName === 'xmlns' || prefix === 'xmlns') {
         nsUri = XMLNS_NS;
       } else if (prefix) {
-        nsUri = ns.get(prefix) ?? '';
+        const resolved = ns.get(prefix);
+        if (!resolved) {
+          throw new SafetyError(`${partName}: unbound XML namespace prefix '${prefix}'`);
+        }
+        nsUri = resolved;
       }
       return {
         rawName: a.rawName,
@@ -406,7 +487,16 @@ function parseXml(bytes: Buffer, partName: string): XmlDocument {
     });
 
     const { prefix, localName } = splitQName(rawName);
-    const nsUri = prefix ? (ns.get(prefix) ?? '') : (ns.get('') ?? '');
+    let nsUri = '';
+    if (prefix) {
+      const resolved = ns.get(prefix);
+      if (!resolved) {
+        throw new SafetyError(`${partName}: unbound XML namespace prefix '${prefix}'`);
+      }
+      nsUri = resolved;
+    } else {
+      nsUri = ns.get('') ?? '';
+    }
     const el: XmlElement = {
       kind: 'element',
       rawName,
@@ -504,13 +594,22 @@ interface PackageMember {
   data: Buffer;
 }
 
-function buildZipFromBuffers(members: PackageMember[]): Buffer {
+function buildZipFromBuffers(members: PackageMember[], maxEntries = MAX_PACKAGE_ENTRIES): Buffer {
+  const effectiveMax = Math.min(maxEntries, 0xffff);
+  if (members.length > effectiveMax) {
+    throw new SafetyError(
+      `Word package entry count (${members.length}) exceeds limit (${effectiveMax})`,
+    );
+  }
   const locals: Buffer[] = [];
   const cens: Buffer[] = [];
   let offset = 0;
 
   for (const m of members) {
     const name = Buffer.from(m.name, 'utf8');
+    if (name.length > 0xffff) {
+      throw new SafetyError(`Word package member name exceeds ZIP limit (${name.length} bytes)`);
+    }
     const raw = m.isDirectory ? Buffer.alloc(0) : m.data;
     const method = m.isDirectory || raw.length === 0 ? 0 : 8;
     const body = method === 8 ? deflateRawSync(raw) : raw;
@@ -521,6 +620,8 @@ function buildZipFromBuffers(members: PackageMember[]): Buffer {
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(0x800, 6);
     local.writeUInt16LE(method, 8);
+    local.writeUInt16LE(DOS_TIME_00_00_00, 10);
+    local.writeUInt16LE(DOS_DATE_1980_01_01, 12);
     local.writeUInt32LE(crc, 14);
     local.writeUInt32LE(body.length, 18);
     local.writeUInt32LE(raw.length, 22);
@@ -533,6 +634,8 @@ function buildZipFromBuffers(members: PackageMember[]): Buffer {
     cen.writeUInt16LE(20, 6);
     cen.writeUInt16LE(0x800, 8);
     cen.writeUInt16LE(method, 10);
+    cen.writeUInt16LE(DOS_TIME_00_00_00, 12);
+    cen.writeUInt16LE(DOS_DATE_1980_01_01, 14);
     cen.writeUInt32LE(crc, 16);
     cen.writeUInt32LE(body.length, 20);
     cen.writeUInt32LE(raw.length, 24);
@@ -552,11 +655,67 @@ function buildZipFromBuffers(members: PackageMember[]): Buffer {
   return Buffer.concat([...locals, cd, eocd]);
 }
 
+function getAttr(el: XmlElement, localName: string): string | undefined {
+  for (const attr of el.attrs) {
+    if (attr.localName === localName && attr.nsUri === '') {
+      return attr.value;
+    }
+  }
+  return undefined;
+}
+
+function resolveOpcTarget(baseDir: string, rawTarget: string): string {
+  const target = rawTarget.trim();
+  if (!target || target.includes('\\') || target.includes('\0') || target.includes(':')) {
+    throw new SafetyError(`Word package relationship has unsupported target '${rawTarget}'`);
+  }
+  const baseSegs = target.startsWith('/') || !baseDir ? [] : baseDir.split('/').filter(Boolean);
+  const rawSegs = target.replace(/^\/+/, '').split('/');
+  const out = [...baseSegs];
+  for (const seg of rawSegs) {
+    if (!seg || seg === '.') {
+      throw new SafetyError(`Word package relationship has invalid target path '${rawTarget}'`);
+    }
+    if (seg === '..') {
+      if (out.length === 0) {
+        throw new SafetyError(`Word package relationship target escapes package: '${rawTarget}'`);
+      }
+      out.pop();
+      continue;
+    }
+    out.push(seg);
+  }
+  if (out.length === 0) {
+    throw new SafetyError(`Word package relationship has empty target '${rawTarget}'`);
+  }
+  return out.join('/');
+}
+
+function isXmlOrWordprocessingPart(name: string, contentType: string): boolean {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.xml') || lower.endsWith('.rels')) return true;
+  const ct = contentType.toLowerCase();
+  return (
+    ct === 'application/xml' ||
+    ct === 'text/xml' ||
+    ct.endsWith('+xml') ||
+    ct.includes('wordprocessingml') ||
+    ct.includes('ms-word.')
+  );
+}
+
+interface ValidatedPackage {
+  members: PackageMember[];
+  getContentType: (name: string) => string;
+  relReferencedWordParts: Set<string>;
+}
+
 async function readValidatedPackage(
   data: Buffer,
   maxPartBytes: number,
   maxTotalBytes: number,
-): Promise<PackageMember[]> {
+  maxEntries = MAX_PACKAGE_ENTRIES,
+): Promise<ValidatedPackage> {
   if (data.length >= 8 && data.subarray(0, 8).equals(OLE2_MAGIC)) {
     throw new SafetyError('encrypted or protected Word documents are not supported');
   }
@@ -572,15 +731,25 @@ async function readValidatedPackage(
     throw new SafetyError(`source is not a valid Word (.docx) package: ${detail}`);
   }
 
+  const effectiveMaxEntries = Math.min(maxEntries, 0xffff);
+  if (entries.length > effectiveMaxEntries) {
+    throw new SafetyError(
+      `Word package entry count (${entries.length}) exceeds limit (${effectiveMaxEntries})`,
+    );
+  }
+
   const seen = new Set<string>();
+  const seenLower = new Set<string>();
   for (const entry of entries) {
     if (!isSafeMemberPath(entry.name)) {
       throw new SafetyError(`Word package has an unsafe path '${entry.name}'`);
     }
-    if (seen.has(entry.name)) {
+    const lower = entry.name.toLowerCase();
+    if (seen.has(entry.name) || seenLower.has(lower)) {
       throw new SafetyError(`Word package has duplicate entry '${entry.name}'`);
     }
     seen.add(entry.name);
+    seenLower.add(lower);
     if (entry.encrypted) {
       throw new SafetyError('encrypted Word documents are not supported');
     }
@@ -595,9 +764,68 @@ async function readValidatedPackage(
     }
   }
 
-  if (!seen.has('[Content_Types].xml') || !seen.has('word/document.xml')) {
+  const ctEntry = entries.find((e) => !e.isDirectory && e.name === '[Content_Types].xml');
+  const rootRelsEntry = entries.find(
+    (e) => !e.isDirectory && e.name.toLowerCase() === '_rels/.rels',
+  );
+  if (!ctEntry || !seenLower.has('word/document.xml')) {
     throw new SafetyError('source is not a valid OOXML Word (.docx) package');
   }
+  if (!rootRelsEntry) {
+    throw new SafetyError('source is missing _rels/.rels package relationships');
+  }
+
+  // Parse [Content_Types].xml first so per-part XML size caps apply to renamed WordprocessingML parts.
+  if (ctEntry.size > maxPartBytes) {
+    throw new SafetyError(
+      `Word package member '[Content_Types].xml' exceeds size limit (${ctEntry.size} > ${maxPartBytes})`,
+    );
+  }
+  const ctBytes = await readZipMember(reader, data.length, ctEntry, maxPartBytes);
+  const ctDoc = parseXml(ctBytes, '[Content_Types].xml');
+  if (ctDoc.root.nsUri !== CT_NS || ctDoc.root.localName !== 'Types') {
+    throw new SafetyError('[Content_Types].xml root is not Types');
+  }
+  const defaults = new Map<string, string>();
+  const overrides = new Map<string, string>();
+  for (const child of ctDoc.root.children) {
+    if (child.kind !== 'element' || child.nsUri !== CT_NS) continue;
+    const ct = (getAttr(child, 'ContentType') ?? '').trim();
+    if (/macroEnabled|vbaProject/i.test(ct)) {
+      throw new SafetyError('source must be a non-macro Word (.docx) document');
+    }
+    if (child.localName === 'Default') {
+      const ext = (getAttr(child, 'Extension') ?? '').trim().toLowerCase();
+      if (ext && ct) defaults.set(ext, ct);
+    } else if (child.localName === 'Override') {
+      const partName = (getAttr(child, 'PartName') ?? '').trim().replace(/^\/+/, '').toLowerCase();
+      if (partName && ct) {
+        if (ct.toLowerCase() === DOCX_MAIN_CT && partName !== 'word/document.xml') {
+          throw new SafetyError(
+            `source declares unexpected main document part '/${partName}'; only word/document.xml is supported`,
+          );
+        }
+        if (ct.toLowerCase() === DOCX_SETTINGS_CT && partName !== 'word/settings.xml') {
+          throw new SafetyError(
+            `source declares unexpected settings part '/${partName}'; only word/settings.xml is supported`,
+          );
+        }
+        overrides.set(partName, ct);
+      }
+    }
+  }
+
+  const getContentType = (name: string): string => {
+    const lower = name.toLowerCase();
+    const override = overrides.get(lower);
+    if (override) return override;
+    const base = lower.slice(lower.lastIndexOf('/') + 1);
+    const dot = base.lastIndexOf('.');
+    if (dot >= 0 && dot < base.length - 1) {
+      return defaults.get(base.slice(dot + 1)) ?? '';
+    }
+    return '';
+  };
 
   const members: PackageMember[] = [];
   let totalBytes = 0;
@@ -606,7 +834,7 @@ async function readValidatedPackage(
       members.push({ name: entry.name, isDirectory: true, data: Buffer.alloc(0) });
       continue;
     }
-    const isXml = entry.name.toLowerCase().endsWith('.xml');
+    const isXml = isXmlOrWordprocessingPart(entry.name, getContentType(entry.name));
     const cap = isXml ? maxPartBytes : maxTotalBytes;
     if (entry.size > cap) {
       throw new SafetyError(
@@ -618,7 +846,8 @@ async function readValidatedPackage(
         `Word package uncompressed size exceeds limit (${maxTotalBytes} bytes)`,
       );
     }
-    const bytes = await readZipMember(reader, data.length, entry, cap);
+    const bytes =
+      entry.name === ctEntry.name ? ctBytes : await readZipMember(reader, data.length, entry, cap);
     totalBytes += bytes.length;
     if (totalBytes > maxTotalBytes) {
       throw new SafetyError(
@@ -628,13 +857,97 @@ async function readValidatedPackage(
     members.push({ name: entry.name, isDirectory: false, data: bytes });
   }
 
-  const ctMember = members.find((m) => m.name === '[Content_Types].xml');
-  const ctText = ctMember ? ctMember.data.toString('utf8') : '';
-  if (!ctText.includes(DOCX_MAIN_CT) || /macroEnabled/i.test(ctText)) {
+  // Validate root officeDocument relationship points exclusively to word/document.xml.
+  const rootRelsMember = members.find((m) => m.name.toLowerCase() === '_rels/.rels');
+  if (!rootRelsMember) {
+    throw new SafetyError('source is missing _rels/.rels package relationships');
+  }
+  const rootRelsDoc = parseXml(rootRelsMember.data, rootRelsMember.name);
+  if (rootRelsDoc.root.nsUri !== PKG_RELS_NS || rootRelsDoc.root.localName !== 'Relationships') {
+    throw new SafetyError('_rels/.rels root is not Relationships');
+  }
+  let officeDocCount = 0;
+  for (const child of rootRelsDoc.root.children) {
+    if (
+      child.kind !== 'element' ||
+      child.nsUri !== PKG_RELS_NS ||
+      child.localName !== 'Relationship'
+    ) {
+      continue;
+    }
+    const relType = (getAttr(child, 'Type') ?? '').trim();
+    if (relType !== OFFICE_DOC_REL_TYPE && relType !== STRICT_OFFICE_DOC_REL_TYPE) {
+      continue;
+    }
+    officeDocCount += 1;
+    const targetMode = (getAttr(child, 'TargetMode') ?? '').trim().toLowerCase();
+    if (targetMode === 'external') {
+      throw new SafetyError('external officeDocument relationship is not supported');
+    }
+    const target = resolveOpcTarget('', getAttr(child, 'Target') ?? '');
+    if (target.toLowerCase() !== 'word/document.xml') {
+      throw new SafetyError(
+        `unsupported main document relationship target '${target}'; only word/document.xml is supported`,
+      );
+    }
+  }
+  if (officeDocCount !== 1) {
+    throw new SafetyError('source must define exactly one officeDocument relationship');
+  }
+
+  const mainDocMember = members.find((m) => m.name.toLowerCase() === 'word/document.xml');
+  if (!mainDocMember || getContentType(mainDocMember.name).toLowerCase() !== DOCX_MAIN_CT) {
     throw new SafetyError('source must be a non-macro Word (.docx) document');
   }
 
-  return members;
+  // Validate document relationships and collect any referenced WordprocessingML parts.
+  const relReferencedWordParts = new Set<string>();
+  const docRelsMember = members.find(
+    (m) => m.name.toLowerCase() === 'word/_rels/document.xml.rels',
+  );
+  if (docRelsMember) {
+    const docRelsDoc = parseXml(docRelsMember.data, docRelsMember.name);
+    if (docRelsDoc.root.nsUri !== PKG_RELS_NS || docRelsDoc.root.localName !== 'Relationships') {
+      throw new SafetyError('word/_rels/document.xml.rels root is not Relationships');
+    }
+    for (const child of docRelsDoc.root.children) {
+      if (
+        child.kind !== 'element' ||
+        child.nsUri !== PKG_RELS_NS ||
+        child.localName !== 'Relationship'
+      ) {
+        continue;
+      }
+      const targetMode = (getAttr(child, 'TargetMode') ?? '').trim().toLowerCase();
+      if (targetMode === 'external') continue;
+      const relType = (getAttr(child, 'Type') ?? '').trim().toLowerCase();
+      const rawTarget = getAttr(child, 'Target') ?? '';
+      if (!rawTarget) continue;
+      const isSettings = relType.endsWith('/relationships/settings');
+      const isContentPart =
+        relType.endsWith('/relationships/header') ||
+        relType.endsWith('/relationships/footer') ||
+        relType.endsWith('/relationships/footnotes') ||
+        relType.endsWith('/relationships/endnotes');
+      const isWordRel =
+        relType.includes('wordprocessingml') ||
+        WORD_REL_TYPE_SUFFIXES.some((suffix) => relType.endsWith(suffix));
+      if (!isSettings && !isContentPart && !isWordRel) continue;
+      const target = resolveOpcTarget('word', rawTarget);
+      const targetLower = target.toLowerCase();
+      if (isSettings && targetLower !== 'word/settings.xml') {
+        throw new SafetyError(
+          `unsupported settings relationship target '${target}'; only word/settings.xml is supported`,
+        );
+      }
+      if (isContentPart && !SUPPORTED_CONTENT_PART_RE.test(target)) {
+        throw new SafetyError(`unsupported Word content part relationship target '${target}'`);
+      }
+      relReferencedWordParts.add(targetLower);
+    }
+  }
+
+  return { members, getContentType, relReferencedWordParts };
 }
 
 // ---- XML inspection helpers -------------------------------------------------------------------
@@ -659,8 +972,66 @@ function findFirstChildW(el: XmlElement, localName: string): XmlElement | undefi
   return undefined;
 }
 
+function isRelNamespaceAttr(attr: XmlAttr): boolean {
+  return attr.nsUri === R_NS || attr.nsUri === STRICT_R_NS;
+}
+
+function isPartReferencingElement(el: XmlElement): boolean {
+  if (el.nsUri === W_NS && FORBIDDEN_INSIDE_DEL.has(el.localName)) {
+    return (
+      el.localName !== 'fldChar' &&
+      el.localName !== 'delInstrText' &&
+      el.localName !== 'p' &&
+      el.localName !== 'tbl' &&
+      el.localName !== 'tr' &&
+      el.localName !== 'tc'
+    );
+  }
+  if (el.nsUri === VML_NS && el.localName === 'imagedata') return true;
+  if (el.nsUri === OFFICE_NS && el.localName === 'OLEObject') return true;
+  if (el.nsUri === DRAWINGML_NS && (el.localName === 'blip' || el.localName === 'graphic')) {
+    return true;
+  }
+  if (el.nsUri === CHART_NS && el.localName === 'chart') return true;
+  return false;
+}
+
+function assertNoPartReferences(el: XmlElement, partName: string, context: string): void {
+  if (isPartReferencingElement(el)) {
+    throw new SafetyError(
+      `${partName}: ${context} removes referenced content (${el.rawName}); document was not modified`,
+    );
+  }
+  if (el.attrs.some(isRelNamespaceAttr)) {
+    throw new SafetyError(
+      `${partName}: ${context} removes relationship-backed content (${el.rawName}); document was not modified`,
+    );
+  }
+  for (const child of el.children) {
+    if (child.kind === 'element') {
+      assertNoPartReferences(child, partName, context);
+    }
+  }
+}
+
+function hoistNamespaceDecls(fromEl: XmlElement, targets: XmlNode[]): void {
+  const nsDecls = fromEl.attrs.filter(
+    (a) => a.rawName === 'xmlns' || a.rawName.startsWith('xmlns:'),
+  );
+  if (nsDecls.length === 0) return;
+  for (const node of targets) {
+    if (node.kind !== 'element') continue;
+    const existing = new Set(node.attrs.map((a) => a.rawName));
+    const toAdd = nsDecls.filter((decl) => !existing.has(decl.rawName));
+    if (toAdd.length > 0) {
+      node.attrs = [...toAdd, ...node.attrs];
+    }
+  }
+}
+
 function hasRevisionElement(el: XmlElement): boolean {
   if (el.nsUri === W_NS && ALL_REVISION_TAGS.has(el.localName)) return true;
+  if (el.nsUri === W14_NS && UNSUPPORTED_W14_REVISION_TAGS.has(el.localName)) return true;
   for (const child of el.children) {
     if (child.kind === 'element' && hasRevisionElement(child)) return true;
   }
@@ -670,6 +1041,8 @@ function hasRevisionElement(el: XmlElement): boolean {
 function collectRemainingRevisions(el: XmlElement, out: string[]): void {
   if (el.nsUri === W_NS && ALL_REVISION_TAGS.has(el.localName)) {
     out.push(`w:${el.localName}`);
+  } else if (el.nsUri === W14_NS && UNSUPPORTED_W14_REVISION_TAGS.has(el.localName)) {
+    out.push(`w14:${el.localName}`);
   }
   for (const child of el.children) {
     if (child.kind === 'element') collectRemainingRevisions(child, out);
@@ -709,6 +1082,17 @@ function processSettingsXml(bytes: Buffer): {
     if (isW(child, 'documentProtection') && isProtectedDocumentProtection(child)) {
       throw new SafetyError('protected Word documents are not supported');
     }
+    if (child.nsUri === W14_NS && child.localName === 'conflictMode') {
+      const valAttr = child.attrs.find(
+        (a) => a.localName === 'val' && (a.nsUri === W14_NS || a.nsUri === W_NS || a.nsUri === ''),
+      );
+      const val = (valAttr?.value ?? '').trim().toLowerCase();
+      if (!FALSE_VALS.has(val)) {
+        throw new SafetyError(
+          'word/settings.xml: Word 2010 conflictMode is not supported; document was not modified',
+        );
+      }
+    }
   }
 
   let removed = 0;
@@ -739,10 +1123,34 @@ function validateSupportedRevisions(
   inDel: boolean,
   inAlternateContent: boolean,
   inTrPr: boolean,
+  inMath: boolean,
 ): void {
   const isMCAlternate = el.nsUri === MC_NS && el.localName === 'AlternateContent';
   const nextAlt = inAlternateContent || isMCAlternate;
   const nextTrPr = inTrPr || isW(el, 'trPr');
+  const nextMath = inMath || el.nsUri === M_NS || el.nsUri === STRICT_M_NS;
+
+  if (el.nsUri === W14_NS && UNSUPPORTED_W14_REVISION_TAGS.has(el.localName)) {
+    throw new SafetyError(
+      `${partName}: unsupported Word 2010 conflict revision element w14:${el.localName}; document was not modified`,
+    );
+  }
+
+  if ((inDel || isW(el, 'del')) && el.attrs.some(isRelNamespaceAttr)) {
+    throw new SafetyError(
+      `${partName}: deletion removes relationship-backed content (${el.rawName}); document was not modified`,
+    );
+  }
+  if (inDel && isPartReferencingElement(el)) {
+    throw new SafetyError(
+      `${partName}: deletion removes referenced content (${el.rawName}); document was not modified`,
+    );
+  }
+  if (isW(el, 'ins') && el.attrs.some(isRelNamespaceAttr)) {
+    throw new SafetyError(
+      `${partName}: w:ins carries relationship attribute and is not supported; document was not modified`,
+    );
+  }
 
   if (el.nsUri === W_NS) {
     if (UNSUPPORTED_REVISION_TAGS.has(el.localName)) {
@@ -761,6 +1169,11 @@ function validateSupportedRevisions(
       );
     }
     if (el.localName === 'ins' || el.localName === 'del') {
+      if (nextMath) {
+        throw new SafetyError(
+          `${partName}: tracked revision w:${el.localName} inside Office Math is not supported`,
+        );
+      }
       if (nextAlt) {
         throw new SafetyError(
           `${partName}: tracked revision w:${el.localName} inside mc:AlternateContent is not supported`,
@@ -774,19 +1187,42 @@ function validateSupportedRevisions(
     }
   }
 
+  if (isW(el, 'p')) {
+    const pPr = findFirstChildW(el, 'pPr');
+    const rPr = pPr ? findFirstChildW(pPr, 'rPr') : undefined;
+    const hasDeletedMark =
+      rPr?.children.some((c) => c.kind === 'element' && isW(c, 'del')) ?? false;
+    if (hasDeletedMark) {
+      if (el.attrs.some(isRelNamespaceAttr)) {
+        throw new SafetyError(
+          `${partName}: deleted paragraph carries relationship attribute; document was not modified`,
+        );
+      }
+      if (pPr) {
+        assertNoPartReferences(pPr, partName, 'deleted paragraph properties');
+      }
+    }
+  }
+
   const nextDel = inDel || isW(el, 'del');
   for (const child of el.children) {
     if (child.kind !== 'element') continue;
-    if (
-      isW(el, 'rPr') &&
-      (isW(child, 'ins') || isW(child, 'del')) &&
-      !(parent && isW(parent, 'pPr'))
-    ) {
-      throw new SafetyError(
-        `${partName}: run property revision w:${child.localName} inside w:rPr is not supported`,
-      );
+    if (isW(el, 'rPr') && (isW(child, 'ins') || isW(child, 'del'))) {
+      if (!(parent && isW(parent, 'pPr'))) {
+        throw new SafetyError(
+          `${partName}: run property revision w:${child.localName} inside w:rPr is not supported`,
+        );
+      }
+      if (
+        child.children.some((c) => c.kind === 'element') ||
+        child.attrs.some(isRelNamespaceAttr)
+      ) {
+        throw new SafetyError(
+          `${partName}: unsupported content inside paragraph-mark revision w:${child.localName}; document was not modified`,
+        );
+      }
     }
-    validateSupportedRevisions(child, partName, el, nextDel, nextAlt, nextTrPr);
+    validateSupportedRevisions(child, partName, el, nextDel, nextAlt, nextTrPr, nextMath);
   }
 }
 
@@ -875,7 +1311,7 @@ function paragraphAcceptedSnapshot(p: XmlElement): {
 function collectExpectedParagraphsInContainer(
   container: XmlElement,
   isBody: boolean,
-  isTc: boolean,
+  requireNonEmpty: boolean,
   out: string[],
 ): void {
   let pendingText = '';
@@ -948,7 +1384,7 @@ function collectExpectedParagraphsInContainer(
   if (hasPending) {
     out.push(pendingText);
     emittedParagraphs += 1;
-  } else if (emittedParagraphs === 0 && (isBody || isTc)) {
+  } else if (emittedParagraphs === 0 && requireNonEmpty) {
     // Only keep an empty paragraph when a deleted paragraph was actually present in source.
     const hadAnyParagraph = container.children.some((c) => c.kind === 'element' && isW(c, 'p'));
     if (hadAnyParagraph) {
@@ -1012,6 +1448,7 @@ function acceptInlineChildren(
     }
     if (isW(child, 'ins')) {
       counters.insertionsAccepted += 1;
+      hoistNamespaceDecls(child, child.children);
       const unwrapped = acceptInlineChildren(child.children, partName, counters);
       out.push(...unwrapped);
       continue;
@@ -1021,7 +1458,14 @@ function acceptInlineChildren(
       out.push(child);
       continue;
     }
+    const isRelHyperlink = isW(child, 'hyperlink') && child.attrs.some(isRelNamespaceAttr);
+    const hadElement = isRelHyperlink && child.children.some((n) => n.kind === 'element');
     child.children = acceptInlineChildren(child.children, partName, counters);
+    if (isRelHyperlink && hadElement && !child.children.some((n) => n.kind === 'element')) {
+      throw new SafetyError(
+        `${partName}: deletion removes all content from relationship-backed w:hyperlink; document was not modified`,
+      );
+    }
     out.push(child);
   }
   return out;
@@ -1110,7 +1554,7 @@ function makeEmptyParagraph(p: XmlElement, pPr: XmlElement | null): XmlElement {
 function acceptBlockContainer(
   container: XmlElement,
   isBody: boolean,
-  isTc: boolean,
+  requireNonEmpty: boolean,
   partName: string,
   counters: AcceptCounters,
 ): void {
@@ -1129,7 +1573,7 @@ function acceptBlockContainer(
       kept.selfClosing = kept.children.length === 0;
       nextChildren.push(kept);
       emittedParagraphs += 1;
-    } else if (emittedParagraphs === 0 && lastDeletedPara && (isBody || isTc)) {
+    } else if (emittedParagraphs === 0 && lastDeletedPara && requireNonEmpty) {
       nextChildren.push(makeEmptyParagraph(lastDeletedPara.el, lastDeletedPara.pPr));
       emittedParagraphs += 1;
     }
@@ -1157,6 +1601,7 @@ function acceptBlockContainer(
       if (processed.isDeletedPara) {
         const inlineHasElement = processed.inlineNodes.some((n) => n.kind === 'element');
         if (inlineHasElement) {
+          hoistNamespaceDecls(child, processed.inlineNodes);
           pendingInline.push(...processed.inlineNodes);
           pendingHasElement = true;
         }
@@ -1221,17 +1666,67 @@ function acceptBlockContainer(
   container.children = nextChildren;
 }
 
+interface ContentPartContainer {
+  container: XmlElement;
+  isBody: boolean;
+  requireNonEmpty: boolean;
+}
+
+function getContentPartContainers(doc: XmlDocument, partName: string): ContentPartContainer[] {
+  const lower = partName.toLowerCase();
+  if (lower === 'word/document.xml') {
+    if (!isW(doc.root, 'document')) {
+      throw new SafetyError('word/document.xml root is not w:document');
+    }
+    const body = findFirstChildW(doc.root, 'body');
+    if (!body) throw new SafetyError('word/document.xml has no w:body');
+    return [{ container: body, isBody: true, requireNonEmpty: true }];
+  }
+  if (/^word\/header\d*\.xml$/.test(lower)) {
+    if (!isW(doc.root, 'hdr')) {
+      throw new SafetyError(`${partName} root is not w:hdr`);
+    }
+    return [{ container: doc.root, isBody: false, requireNonEmpty: true }];
+  }
+  if (/^word\/footer\d*\.xml$/.test(lower)) {
+    if (!isW(doc.root, 'ftr')) {
+      throw new SafetyError(`${partName} root is not w:ftr`);
+    }
+    return [{ container: doc.root, isBody: false, requireNonEmpty: true }];
+  }
+  if (lower === 'word/footnotes.xml' || lower === 'word/endnotes.xml') {
+    const rootName = lower === 'word/footnotes.xml' ? 'footnotes' : 'endnotes';
+    const itemName = lower === 'word/footnotes.xml' ? 'footnote' : 'endnote';
+    if (!isW(doc.root, rootName)) {
+      throw new SafetyError(`${partName} root is not w:${rootName}`);
+    }
+    const containers: ContentPartContainer[] = [];
+    for (const child of doc.root.children) {
+      if (child.kind !== 'element') continue;
+      if (isW(child, itemName)) {
+        containers.push({ container: child, isBody: false, requireNonEmpty: true });
+      } else if (hasRevisionElement(child)) {
+        throw new SafetyError(
+          `${partName}: unsupported revisions inside ${child.rawName}; document was not modified`,
+        );
+      }
+    }
+    return containers;
+  }
+  throw new SafetyError(`${partName}: unsupported Word content part`);
+}
+
 // ---- Public API -------------------------------------------------------------------------------
 
 export async function extractWordBodyParagraphs(bytes: Buffer): Promise<string[]> {
-  const members = await readValidatedPackage(
+  const { members } = await readValidatedPackage(
     bytes,
     MAX_XML_PART_BYTES,
     MAX_TOTAL_UNCOMPRESSED_BYTES,
   );
-  const docMember = members.find((m) => m.name === 'word/document.xml');
+  const docMember = members.find((m) => m.name.toLowerCase() === 'word/document.xml');
   if (!docMember) throw new SafetyError('source is missing word/document.xml');
-  const doc = parseXml(docMember.data, 'word/document.xml');
+  const doc = parseXml(docMember.data, docMember.name);
   if (!isW(doc.root, 'document')) {
     throw new SafetyError('word/document.xml root is not w:document');
   }
@@ -1300,8 +1795,14 @@ export async function acceptWordTrackedChanges(
   const maxPartBytes = options.maxPartBytes ?? MAX_XML_PART_BYTES;
   const maxTotalBytes = options.maxTotalUncompressedBytes ?? MAX_TOTAL_UNCOMPRESSED_BYTES;
   const maxOutputBytes = options.maxOutputBytes ?? maxTotalBytes;
+  const maxEntries = options.maxEntries ?? MAX_PACKAGE_ENTRIES;
 
-  const members = await readValidatedPackage(input, maxPartBytes, maxTotalBytes);
+  const { members, getContentType, relReferencedWordParts } = await readValidatedPackage(
+    input,
+    maxPartBytes,
+    maxTotalBytes,
+    maxEntries,
+  );
 
   const counters: AcceptCounters = {
     insertionsAccepted: 0,
@@ -1311,17 +1812,23 @@ export async function acceptWordTrackedChanges(
   let trackingDisabled = false;
   const partsModified: string[] = [];
   const partsPreserved: string[] = [];
-  let expectedParagraphs: string[] = [];
+  const expectedParagraphsByPart = new Map<string, string[]>();
   const outputMembers: PackageMember[] = [];
 
   for (const member of members) {
-    if (member.isDirectory || !member.name.toLowerCase().endsWith('.xml')) {
+    const memberLower = member.name.toLowerCase();
+    const isXml =
+      !member.isDirectory &&
+      (isXmlOrWordprocessingPart(member.name, getContentType(member.name)) ||
+        relReferencedWordParts.has(memberLower));
+
+    if (!isXml) {
       outputMembers.push(member);
       if (!member.isDirectory) partsPreserved.push(member.name);
       continue;
     }
 
-    if (member.name.toLowerCase() === 'word/settings.xml') {
+    if (memberLower === 'word/settings.xml') {
       const processed = processSettingsXml(member.data);
       trackingDisabled = processed.trackingDisabled;
       outputMembers.push({ name: member.name, isDirectory: false, data: processed.bytes });
@@ -1330,61 +1837,36 @@ export async function acceptWordTrackedChanges(
       continue;
     }
 
-    if (!member.name.toLowerCase().startsWith('word/')) {
-      outputMembers.push(member);
-      partsPreserved.push(member.name);
-      continue;
-    }
-
     if (SUPPORTED_CONTENT_PART_RE.test(member.name)) {
       const doc = parseXml(member.data, member.name);
-      const isMainDoc = member.name.toLowerCase() === 'word/document.xml';
+      const isMainDoc = memberLower === 'word/document.xml';
+      const hasRevs = hasRevisionElement(doc.root);
 
-      if (isMainDoc) {
-        if (!isW(doc.root, 'document')) {
-          throw new SafetyError('word/document.xml root is not w:document');
-        }
-        const body = findFirstChildW(doc.root, 'body');
-        if (!body) throw new SafetyError('word/document.xml has no w:body');
-
-        const hasRevs = hasRevisionElement(doc.root);
-        if (hasRevs) {
-          validateSupportedRevisions(doc.root, member.name, null, false, false, false);
-        }
-        expectedParagraphs = [];
-        collectExpectedParagraphsInContainer(body, true, false, expectedParagraphs);
-
-        if (!hasRevs) {
-          outputMembers.push(member);
-          partsPreserved.push(member.name);
-          continue;
-        }
-        acceptBlockContainer(body, true, false, member.name, counters);
-        const serialized = serializeXml(doc);
-        if (serialized.length > maxPartBytes) {
-          throw new SafetyError(`${member.name} exceeds max XML part size after acceptance`);
-        }
-        outputMembers.push({ name: member.name, isDirectory: false, data: serialized });
-        partsModified.push(member.name);
-        continue;
-      }
-
-      // Header, footer, footnote, or endnote: keep byte-for-byte identical if no revisions.
-      if (!hasRevisionElement(doc.root)) {
+      if (!isMainDoc && !hasRevs) {
         outputMembers.push(member);
         partsPreserved.push(member.name);
         continue;
       }
-      validateSupportedRevisions(doc.root, member.name, null, false, false, false);
-      const noteRoots = ['hdr', 'ftr', 'footnote', 'endnote'];
-      if (noteRoots.includes(doc.root.localName) && doc.root.nsUri === W_NS) {
-        acceptBlockContainer(doc.root, false, false, member.name, counters);
-      } else {
-        for (const child of doc.root.children) {
-          if (child.kind === 'element' && child.nsUri === W_NS) {
-            acceptBlockContainer(child, false, false, member.name, counters);
-          }
-        }
+
+      const containers = getContentPartContainers(doc, member.name);
+      if (hasRevs) {
+        validateSupportedRevisions(doc.root, member.name, null, false, false, false, false);
+      }
+
+      const expected: string[] = [];
+      for (const c of containers) {
+        collectExpectedParagraphsInContainer(c.container, c.isBody, c.requireNonEmpty, expected);
+      }
+      expectedParagraphsByPart.set(memberLower, expected);
+
+      if (!hasRevs) {
+        outputMembers.push(member);
+        partsPreserved.push(member.name);
+        continue;
+      }
+
+      for (const c of containers) {
+        acceptBlockContainer(c.container, c.isBody, c.requireNonEmpty, member.name, counters);
       }
       const serialized = serializeXml(doc);
       if (serialized.length > maxPartBytes) {
@@ -1395,8 +1877,13 @@ export async function acceptWordTrackedChanges(
       continue;
     }
 
-    // Any other word/*.xml part (comments, styles, numbering, etc.): refuse if it holds revisions.
+    // Any other XML, .rels, or WordprocessingML-typed part anywhere in the package: refuse revisions or misplaced settings.
     const doc = parseXml(member.data, member.name);
+    if (isW(doc.root, 'settings')) {
+      throw new SafetyError(
+        `${member.name}: unexpected Word settings part outside word/settings.xml`,
+      );
+    }
     if (hasRevisionElement(doc.root)) {
       const found: string[] = [];
       collectRemainingRevisions(doc.root, found);
@@ -1408,24 +1895,29 @@ export async function acceptWordTrackedChanges(
     partsPreserved.push(member.name);
   }
 
-  const outputBuffer = buildZipFromBuffers(outputMembers);
+  const outputBuffer = buildZipFromBuffers(outputMembers, maxEntries);
   if (outputBuffer.length > maxOutputBytes) {
     throw new SafetyError(
       `accepted Word document (${outputBuffer.length} bytes) exceeds size cap (${maxOutputBytes})`,
     );
   }
 
-  // Post-serialization self-verification (fail closed).
-  const verifiedMembers = await readValidatedPackage(outputBuffer, maxPartBytes, maxTotalBytes);
-  let verifiedParagraphs: string[] | null = null;
-  for (const member of verifiedMembers) {
-    if (
-      member.isDirectory ||
-      !member.name.toLowerCase().startsWith('word/') ||
-      !member.name.toLowerCase().endsWith('.xml')
-    ) {
-      continue;
-    }
+  // Post-serialization self-verification across every XML / WordprocessingML part (fail closed).
+  const verified = await readValidatedPackage(
+    outputBuffer,
+    maxPartBytes,
+    maxTotalBytes,
+    maxEntries,
+  );
+  const verifiedParts = new Set<string>();
+  for (const member of verified.members) {
+    const memberLower = member.name.toLowerCase();
+    const isXml =
+      !member.isDirectory &&
+      (isXmlOrWordprocessingPart(member.name, verified.getContentType(member.name)) ||
+        verified.relReferencedWordParts.has(memberLower));
+    if (!isXml) continue;
+
     const doc = parseXml(member.data, member.name);
     const remaining: string[] = [];
     collectRemainingRevisions(doc.root, remaining);
@@ -1434,7 +1926,7 @@ export async function acceptWordTrackedChanges(
         `verification failed: remaining revision element(s) in ${member.name}: ${[...new Set(remaining)].join(', ')}`,
       );
     }
-    if (member.name.toLowerCase() === 'word/settings.xml') {
+    if (memberLower === 'word/settings.xml') {
       const hasTrack = doc.root.children.some(
         (c) => c.kind === 'element' && isW(c, 'trackRevisions'),
       );
@@ -1442,21 +1934,25 @@ export async function acceptWordTrackedChanges(
         throw new SafetyError('verification failed: w:trackRevisions remained in settings.xml');
       }
     }
-    if (member.name.toLowerCase() === 'word/document.xml') {
-      const body = findFirstChildW(doc.root, 'body');
-      if (!body) throw new SafetyError('verification failed: output document has no w:body');
-      verifiedParagraphs = [];
-      collectCleanParagraphsInContainer(body, verifiedParagraphs);
+    const expected = expectedParagraphsByPart.get(memberLower);
+    if (expected !== undefined) {
+      const containers = getContentPartContainers(doc, member.name);
+      const actual: string[] = [];
+      for (const c of containers) {
+        collectCleanParagraphsInContainer(c.container, actual);
+      }
+      if (actual.length !== expected.length || actual.some((t, i) => t !== expected[i])) {
+        throw new SafetyError(
+          `verification failed: accepted clean text in ${member.name} does not match expected redline text`,
+        );
+      }
+      verifiedParts.add(memberLower);
     }
   }
 
-  if (
-    verifiedParagraphs === null ||
-    verifiedParagraphs.length !== expectedParagraphs.length ||
-    verifiedParagraphs.some((t, i) => t !== expectedParagraphs[i])
-  ) {
+  if (verifiedParts.size !== expectedParagraphsByPart.size) {
     throw new SafetyError(
-      'verification failed: accepted clean document text does not match expected redline text',
+      'verification failed: one or more expected content parts are missing from accepted output',
     );
   }
 

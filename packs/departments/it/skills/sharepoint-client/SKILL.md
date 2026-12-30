@@ -3,7 +3,7 @@ name: sharepoint-client
 description: Read/write customer SharePoint via hub-served mcp-sharepoint (Microsoft Graph). Use when a spoke agent needs sites, drives, folders, or files in the tenant's existing SharePoint. Requires MCP server "sharepoint" wired; no Graph secrets in the spoke.
 metadata:
   owner: tomas-it
-  version: 2.1.0
+  version: 2.2.0
   verification: fixtures/sharepoint-client.eval.yaml
   origin: "seed spoke tier; triage KEEP"
 ---
@@ -64,6 +64,7 @@ Tenant C pilot (2026-07-22): wired + verified (R/W PASS 2026-08-18).
 | `sharepoint_copy_item` | `site_id`, `drive_id`, `item_id` | optional destination / `new_name` |
 | `sharepoint_rename_item` | `site_id`, `drive_id`, `item_id`, `new_name` | In-place rename |
 | `sharepoint_get_doc` | `site_id`, `drive_id`, `item_id` | The **text** of a Word, PowerPoint, Excel or PDF file (download_file returns bytes you cannot read) |
+| `sharepoint_word_accept_tracked_changes` | `site_id`, `drive_id`, `item_id` | optional `name`; accepts tracked changes into a new sibling `.docx` (`conflict=fail`), leaves source unchanged and preserves untouched package parts |
 | `sharepoint_list_versions` / `sharepoint_restore_version` | `site_id`, `drive_id`, `item_id` | Version history; restore an earlier version |
 | `sharepoint_excel_list_sheets` | `site_id`, `drive_id`, `item_id` | Worksheets of an `.xlsx` |
 | `sharepoint_excel_read_range` | + `sheet`, optional `address` (default used range), `formulas` | Cell values, capped (`truncated`) |
@@ -331,7 +332,8 @@ landed while a lock was held by someone else.
 - **Edit in place.** Excel workbooks: the `sharepoint_excel_*` tools (read before you delete rows
   or sheets; version history restores them). Word: `office_document_revise` (next version) or
   `office_document_redline` (tracked changes). A replaced file keeps its old content as a version
-  (`sharepoint_list_versions`, `sharepoint_restore_version`).
+  (`sharepoint_list_versions`, `sharepoint_restore_version`). To accept tracked changes into a
+  separate clean copy without modifying the source, use `sharepoint_word_accept_tracked_changes`.
 - **Sharing is internal only.** `sharepoint_share_internal` invites people at the organisation's
   own domains (`sharepoint_whoami` lists them); anything outside is refused before Graph is
   called. Never offer anonymous or external links; a person shares outside the organisation

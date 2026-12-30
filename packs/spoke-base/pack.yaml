@@ -366,7 +366,9 @@ name: spoke-base
 #   refusal; delegation-tiers 1.4.1, subagent-lifecycle 1.1.1, customer-onboarding 1.1.1,
 #   wiki-upkeep 1.2.2, session-concurrency-guardrails 1.0.1, runtime-specialists 1.6.1,
 #   website-module 1.7.3.
-version: 0.4.118
+# 0.4.119 (2026-12-30): office-documents 1.4.0 documents sharepoint_word_accept_tracked_changes
+#   (accept tracked changes into a clean sibling copy; no tool permission changes).
+version: 0.4.119
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -439,7 +441,7 @@ skills:
     origin: legacy brand-extraction workflow
   - name: office-documents
     owner: axle-platform
-    description: Create Word and PowerPoint files, save the next Word version, and redline through governed SharePoint.
+    description: Create Word and PowerPoint files, save the next Word version, redline, and accept tracked changes into a clean copy through governed SharePoint.
     verification: fixtures/office-documents.eval.yaml
     origin: legacy office writers; fixed document tool
   # Doctrine only unless `requires.exec`: no skill here shells out, reaches infrastructure, or names a tenant.
@@ -1105,7 +1107,7 @@ files:
   - path: skills/msteams-comms/references/format.md
     sha256: a7aa87c1d1b2e97990b599381e5973fc3ae8c71c1113a5acae5be85210556a84
   - path: skills/office-documents/SKILL.md
-    sha256: 103fd55a9c32c267b2b4e1e88a5a907e2eac652cdc123abef6d201f54aa369b2
+    sha256: ef1df9b37580c00413eb51d3275c6747d9831dd3510a86a116c599617f0a1bfd
   - path: skills/prd-draft/SKILL.md
     sha256: bebe16b84bd171b05699df52a63174faaba82ea9fddba19036ac46137bdb365e
   - path: skills/project-close/SKILL.md
