@@ -1012,6 +1012,65 @@ test('legacy request approve retries only the missing resume after apply', async
   }
 });
 
+test('an approved request without a resume row is not shown as resumed', async () => {
+  const store = new MemoryApprovalDecisionsStore();
+  const req = {
+    id: 'req-format',
+    slug: 'hub',
+    kind: 'support',
+    status: 'approved',
+    payload: { cardId: '15' },
+    updatedAt: new Date().toISOString(),
+  };
+  await store.recordDecision({
+    id: 'dec-format',
+    targetKind: 'request',
+    targetId: req.id,
+    actionId: req.kind,
+    state: 'approved',
+    surface: 'pulse-assistant',
+  });
+  const approvals = new ApprovalCoordinator({
+    requests: {
+      async get(id) {
+        return id === req.id ? { ...req } : null;
+      },
+      async list() {
+        return [{ ...req }];
+      },
+    },
+    mentionQueue: new MemoryMentionQueue(),
+    audit: new FakeAudit(),
+    store,
+  });
+  const view = await approvals.getApproval(ADMIN, `req:${req.id}`);
+  assert.equal(view.resumeStatus, 'none');
+});
+
+test('an approval does not report success when the resume row cannot be recorded', async () => {
+  const store = new MemoryApprovalDecisionsStore();
+  await store.putPending({
+    targetKind: 'card',
+    targetId: '31',
+    actionId: 'card.approve',
+    summary: 'Card 31',
+  });
+  const updateResume = store.updateResume.bind(store);
+  store.updateResume = async (id, patch) => {
+    if (patch?.resumeEventId) return null;
+    return updateResume(id, patch);
+  };
+  const approvals = new ApprovalCoordinator({
+    mentionQueue: new MemoryMentionQueue(),
+    audit: new FakeAudit(),
+    store,
+  });
+  await assert.rejects(
+    () => approvals.decide(ADMIN, 'card:31', 'approve'),
+    (err) => err.status === 503,
+  );
+});
+
 test('an approval does not report success when resume delivery fails', async () => {
   const store = new MemoryApprovalDecisionsStore();
   await store.putPending({

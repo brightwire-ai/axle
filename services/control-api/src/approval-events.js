@@ -921,7 +921,7 @@ export class ApprovalCoordinator {
       decidedBy: plan.authorizer || decision?.approverEmail || null,
       decidedAt: decision?.decidedAt || (status !== 'pending' ? isoOf(plan.updatedAt) : null),
       surface: decision?.surface || null,
-      resumeStatus: decision?.resumeEventId || status === 'approved' ? 'triggered' : 'none',
+      resumeStatus: decision?.resumeEventId ? 'triggered' : 'none',
     };
   }
 
@@ -954,7 +954,7 @@ export class ApprovalCoordinator {
       decidedBy: req.decidedBy || decision?.approverEmail || null,
       decidedAt: decision?.decidedAt || (status !== 'pending' ? isoOf(req.updatedAt) : null),
       surface: decision?.surface || null,
-      resumeStatus: decision?.resumeEventId || status === 'approved' ? 'triggered' : 'none',
+      resumeStatus: decision?.resumeEventId ? 'triggered' : 'none',
     };
   }
 
@@ -1895,11 +1895,14 @@ export class ApprovalCoordinator {
     if (!resume.triggered || !resume.eventId) {
       throw new HttpError(503, 'approval resume was not queued');
     }
-    await this.store.updateResume(decisionId, {
+    const saved = await this.store.updateResume(decisionId, {
       resumeEventId: resume.eventId,
       resumedAt: new Date(this.now()).toISOString(),
       now: this.now(),
     });
+    if (!saved?.resumeEventId) {
+      throw new HttpError(503, 'approval resume was not recorded');
+    }
     await this._wake();
     return resume;
   }
@@ -1972,11 +1975,12 @@ export class ApprovalCoordinator {
     });
     const savedId = existing?.id || decisionId;
     if (resume.eventId && typeof this.store.updateResume === 'function') {
-      await this.store.updateResume(savedId, {
+      const saved = await this.store.updateResume(savedId, {
         resumeEventId: resume.eventId,
         resumedAt: new Date(this.now()).toISOString(),
         now: this.now(),
       });
+      if (!saved?.resumeEventId) return { triggered: false, eventId: null };
     }
     await this._wake();
     return resume;
