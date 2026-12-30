@@ -336,6 +336,21 @@ class RedlineAccuracyTest(unittest.TestCase):
         self.assertIn("2", str(refused.exception))
         self.assertNotIn("link or a content control", message)
 
+    def test_clean_false_does_not_admit_unresolved_revisions(self):
+        inner = (
+            '<w:ins w:id="1" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            + run("thirty days")
+            + "</w:ins>"
+        )
+        original = package(document(para(inner)))
+        request = spec(
+            [{"op": "replace", "find": "thirty days", "text": "fifteen days"}]
+        )
+        request["clean"] = False
+        with self.assertRaises(redline.RedlineError) as refused:
+            redline.redline_bytes(original, request)
+        self.assertIn("revision", str(refused.exception).lower())
+
     def test_header_revision_markup_is_refused_in_clean_source_mode(self):
         header = (
             f'<w:hdr xmlns:w="{W}"><w:p>'

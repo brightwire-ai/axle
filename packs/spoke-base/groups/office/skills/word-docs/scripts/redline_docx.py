@@ -376,11 +376,6 @@ def _tag_parts(tag):
     return ns, local
 
 
-def _w_local(tag):
-    ns, local = _tag_parts(tag)
-    return local if ns == W else ""
-
-
 def is_revision_element(tag):
     ns, local = _tag_parts(tag)
     if ns == W14 and local in CONFLICT_TAGS:
