@@ -377,5 +377,31 @@ class LgplNoticeTest(unittest.TestCase):
         self.assertNotIn("dist-info", rag)
 
 
+# npm uses lockfile libc to skip the native variant that does not match the
+# host. Dropping the field makes npm ci install both glibc and musl builds.
+_OPENCLAW_LINUX_NATIVE = (
+    "node_modules/@openclaw/fs-safe-linux-arm64-gnu",
+    "node_modules/@openclaw/fs-safe-linux-arm64-musl",
+    "node_modules/@openclaw/fs-safe-linux-x64-gnu",
+    "node_modules/@openclaw/fs-safe-linux-x64-musl",
+    "node_modules/@openclaw/proc-safe-linux-arm64-gnu",
+    "node_modules/@openclaw/proc-safe-linux-arm64-musl",
+    "node_modules/@openclaw/proc-safe-linux-x64-gnu",
+    "node_modules/@openclaw/proc-safe-linux-x64-musl",
+)
+
+
+class IsolationLockfileLibcTest(unittest.TestCase):
+    def test_openclaw_linux_natives_keep_libc(self) -> None:
+        lock = json.loads(
+            (ROOT / "tools/isolation/package-lock.json").read_text(encoding="utf-8")
+        )
+        packages = lock["packages"]
+        for name in _OPENCLAW_LINUX_NATIVE:
+            self.assertIn(name, packages, name)
+            expected = ["musl"] if name.endswith("-musl") else ["glibc"]
+            self.assertEqual(packages[name].get("libc"), expected, name)
+
+
 if __name__ == "__main__":
     unittest.main()
