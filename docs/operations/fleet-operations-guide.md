@@ -129,7 +129,7 @@ id of the session and never shows it. Every mutation is audited under tenant `hu
 | `POST /api/requests/{id}/cancel {reason}` | cancel a pending `site-publish` — the one the site-promote `continue` step filed — (`open`, `needs-human`, or `approved` with no release tag). Status becomes `cancelled`. Already published is 409 and production is not changed. A second cancel is a no-op. Axle MCP tool `requests_cancel` is a human hub-admin session only (never a hub agent or spoke agent; it never approves). Not `requests:approve` | `requests:cancel` on every hub-agent role (reliability, deployment, modelops, support, governance, reviewer). Re-mint those hub-agent persona tokens. The hub token and a human hub admin (Keycloak `hub-admins`) pass without that scope. A human spoke admin of that tenant passes from the tenant realm. Spoke agents are 403 |
 | `POST /api/requests/{id}/reject`, `.../needs-human`, `.../applied` | reject is the hub token or a human hub admin (`requests:approve`). Axle MCP `requests_reject` is that hub-admin session only and uses the same preview hash as approve. needs-human stays off the MCP edge. Axle MCP `requests_applied` is the same hub-admin session, `channel: mcp`, only for kinds with no automated application path (`support`), and is the only open -> applied path | `requests:approve` for reject. needs-human is a hub agent with `requests:triage` or the hub token. applied is the hub token (and the seat-activation executor), or the hub-realm hub admin on `channel: mcp` for manual kinds; never a hub agent or a spoke |
 | `POST /api/requests/{id}/close {closeReason, note?, trackingRef?}` | Close a ticket without refusing it. Status becomes `closed`. A person uses `closeReason` `superseded`, `tracked_elsewhere`, `duplicate`, `no_longer_needed`, `completed_elsewhere`, or `other`. `note` and `trackingRef` (URL or card/PR id) are optional for that person. A hub agent closes kind `support` only, with a required note, without `other`, and with a GitHub pull request URL or a request id when the reason is `tracked_elsewhere` or `completed_elsewhere`. From `open`, `needs-human`, or `approved`, and once from `rejected` (audit `request.closed`, `correction: true`, actor `hub-agent:<persona>` when an agent closed it). `applied` and `cancelled` are 409. Axle MCP `requests_close` compare-and-sets the preview hash and `updatedAt`. `site-publish` (filed by the site-promote `continue` step, never by an agent approval) and every non-support kind stay human. Closing does not revert an in-flight application | The hub token or a human hub admin (`requests:approve`). A hub agent of any role may close support (the kind is the grant; no new scope). A spoke agent and a spoke user are 403 |
-| `POST /api/runners {repo, title, body?, base?, branch?, reason, ticket?, review?, task}` | brief a coding runner (section 5) | `runners:create` (all but reviewer) |
+| `POST /api/runners {"cardId": "123"}` | brief a coding runner from a card (section 5) | `runners:create` (all but reviewer) |
 | `GET /api/runners[?status=&slug=&limit=]`, `GET /api/runners/{id}` | follow your runner; `pr.url` appears on success | `runners:read` |
 | `GET /api/reviews[?status=]`, `GET /api/reviews/{id}` | the reviewer's records (`verdict`, `postedAs`, `routine`) | `reviews:post` or `runners:read` |
 | `GET /api/reviews/{id}/diff`, `POST /api/reviews/{id}/decision {event, body}` | manual review by Gabriela (approve only on routine paths) | `reviews:post` |
@@ -240,18 +240,54 @@ applies your ops, commits as `your-org-agent[bot] <agent@brightwire.ai>`, pushes
 (or your `branch`) and opens the PR against `base` (`main`). You never see its token. Flow, states and
 limits: `services/control-api/README.md` "Runners"; skill `github-agent-lifecycle`.
 
-`POST /api/runners` body:
+`POST /api/runners` accepts a card reference and nothing else. The same card-only body is accepted
+on `POST /api/hub/runners` and `POST /api/tenants/<slug>/runners`. Dispatch with one of:
+
+```json
+{"cardId": "123"}
+```
+
+```json
+{"card": "https://boards.example.com/cards/123"}
+```
 
 | Field | Rule |
 |---|---|
-| `repo` | one of the allowlist (`RUNNER_ALLOWED_REPOS`: the fleet, packs and platform repos); anything else is 403 |
-| `title` | 3–120 chars, conventional (`docs(...)`, `fleet(<slug>): ...`, `pins: ...`) |
-| `body` | <= 8 KiB; say why, cite the request/ticket, end with the evidence you expect |
-| `reason`, `ticket` | 3–500 chars; a ticket id when there is one (request id, digest window, incident id) |
-| `review` | default `true`: the reviewer persona is asked when the PR exists |
-| `task` | `{kind: "edit", ops: [...]}`; 1–20 ops; total content <= 64 KiB; paths relative, normalised, no `..` |
+| `card` | optional https Planka card URL (`https://<host>/cards/<id>`, optional path prefix, trailing slash, or query) or a decimal card id |
+| `cardId` | optional decimal string of 1 to 32 digits. A JSON number is refused so a snowflake is not rounded. When both `card` and `cardId` are set they must name the same id |
 
-Ops (`edit` tasks, deterministic; `llm` tasks are described at the end of this section):
+Any other key is 400 `dispatch carries only a card; <key> is not accepted`. The Control API reads
+the brief from the card. `repo`, `title`, `body`, `reason`, `ticket`, `review`, `task`, `budget_usd`
+and the other former inline fields belong on the card, not on the dispatch.
+
+The card description holds the brief. There is no separate per-section byte cap. The composed BRIEF
+the runner receives is at most 7500 UTF-8 bytes (`RUNNER_BRIEF_MAX_BYTES`). A longer BRIEF is 400
+and is not cut. The HTTP runner body is at most 8 KiB (`MAX_BODY`); 7500 bytes plus the longest
+`Card: <url>` line still fits that body. BRIEF must be at least 20 characters; the first non-empty
+line is the title (3 to 120 characters).
+
+Ordinary website edits on a tenant content repo whose `publish.yml` has `publish-preview` push
+`site-preview/<slug>` and open no pull request. The one cardless dispatch is the spoke
+`site_preview_push` body on `POST /api/tenants/<slug>/runners` only: `pullRequest` false, `branch`
+exactly `site-preview/<slug>`, `task.kind` `edit`, and every op under `site/`. That push opens no
+pull request and requests no review. A body that names a card is never that push. The operator and
+hub routes refuse a cardless body.
+
+Card description sections:
+
+| Card section | Rule |
+|---|---|
+| `## BRIEF` | required, at least 20 characters; the first non-empty line is the title (3 to 120 characters) and becomes the pull request title; composed BRIEF at most 7500 UTF-8 bytes |
+| `## SCOPE` | `repo:` (required on a coding card; one of `RUNNER_ALLOWED_REPOS`), `base:` (default `main`), `owns:` globs, `branch:` and `pr:` (existing head) |
+| `## VERIFY` | optional, one check per line; a command line runs only as `npm ci`, `npm test`, or both joined by `&&` |
+| `## BUDGET` | `budget_usd` required, > 0 and at most `RUNNER_MAX_BUDGET_USD`; `timeout_seconds`, `tier`, `runner` `coding` (default) or `subagent` |
+
+The pull request title comes from BRIEF. The pull request body is the BRIEF plus a `Card: <url>`
+line. Review is on for a card dispatch.
+
+Ops (`edit` tasks, deterministic; `llm` tasks are described at the end of this section). These
+ops are what a runner or the tenant preview push can apply. They are not fields of the card-only
+dispatch body:
 
 | Op | Does | Use it for |
 |---|---|---|
@@ -279,7 +315,8 @@ gain workflow globs. `POST /api/tenants/<slug>/runners` stays slug-bound: the hu
 tenant's token pass, and a hub-agent token is 403.
 
 Review stays on when an edit touches `.github/workflows/**`, and when an `llm` brief is bound by a
-policy that names a workflow glob. A non-workflow brief may still pass `review: false`. The claim
+policy that names a workflow glob. A card dispatch always has review on. Only the tenant
+`site_preview_push` exception records `review: false`. The claim
 mints `workflows: write` only when that binding policy names a workflow glob (a catch-all `**` does
 not) and the task may edit those files. The runner opens a draft. It does not merge. When checks are
 green and the pull request is no longer a draft, `repos_pull_merge` squash-merges it.
@@ -288,8 +325,9 @@ need a hub-reviewer or reserved-human GitHub approval and green checks. When tho
 already green and GitHub reports the head BEHIND, `repos_pull_merge` updates a green or class `a`
 pull request once from the base and does not merge it; wait for the new head's checks. Class `b`
 and `core` are not updated. A hub agent may also repair
-that pull request: `POST /api/runners` with `pull` set to the number, an edit task, and paths that
-stay green or class `a`. The repair commits on the pull request head and does not mark it draft.
+that pull request: put `pr:` under the card SCOPE and dispatch `POST /api/runners {"cardId": "123"}`
+with paths that stay green or class `a`. The repair commits on the pull request head and does not
+mark it draft.
 Class `b` and `core`, including `.github/**`, tool allowlists, and policy files, stay human-only.
 A persona cannot mark a workflow draft ready.
 
@@ -305,9 +343,9 @@ hard-limit list (section 1) without a human named in the body as reviewer; when 
 **Tenant briefs from a card** (spoke project workflow; `POST /api/tenants/<slug>/runners`, tenant token
 through the sidecar proxy, `x-axle-persona` names the persona). The repo must be one of the tenant's
 `RUNNER_TENANT_REPOS` entries (`runners.tenantContentRepos` in `hub/values.yaml`, rendered by the fleet
-from `spokes/<slug>/runners.yaml`): each entry is `{repo, paths, ops}`, the first is the content
+from `spokes/<slug>/runners.yaml`): each entry names a repo, paths, and ops; the first is the content
 repository and the default `repo`; a bare `owner/repo` entry means write on `wiki/**`. The body is
-only a card reference (`{"cardId": "<id>"}` or `{"card": "<card URL>"}`); any other key is 400
+only a card reference (`{"cardId": "123"}` or `{"card": "https://boards.example.com/cards/123"}`); any other key is 400
 `dispatch carries only a card; <key> is not accepted`. The brief comes from the card description.
 The one cardless body is the spoke `site_preview_push` tool's preview push. Card description
 sections:

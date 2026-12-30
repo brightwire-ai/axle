@@ -56,7 +56,7 @@ No Threads or Chat posts; the PR, the review and the audit trail are the record.
    request title, then `Source:` lines and one line per page naming what changes and its sources.
    SCOPE names the content repo and owns the exact wiki pages; VERIFY has prose checks; BUDGET sets
    the run budget. The scribe dispatches
-   `control_api_request POST /api/tenants/<slug>/runners {"cardId": "<id>"}`. The plugin sends the
+   `control_api_request POST /api/tenants/<slug>/runners {"cardId": "123"}`. The plugin sends the
    call to the sidecar's loopback proxy with an `x-axle-persona` header; the sidecar adds the tenant
    token and forwards only `/api/tenants/<slug>/{runners,reviews,requests}`.
 2. Control API (tenant token): the repo must be the tenant's own content repo

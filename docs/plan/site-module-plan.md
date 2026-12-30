@@ -592,8 +592,9 @@ and project boards for larger changes (workflow PRD 4.1, Appendix C). One card =
 
 1. **Author.** Owner persona (marketing pack, e.g. `sophia-marketing`) writes the card brief
    (WHAT/WHY/WHERE/VERIFY/BUDGET). For content the persona requests a runner:
-   `POST /api/tenants/<slug>/runners {repo: "<owner>/<slug>-content", title, body: <card URL + plan path>, task: {kind: "edit", ops: [{op: "write", path: "site/blog/<slug>.mdx", content}, {op: "write", path: "site/media/<file>"...}]}, review: true}`.
-   Today's runner writes text content <= 64 KiB per request (binary media goes through a CI upload step or the
+   `POST /api/tenants/<slug>/runners {"cardId": "123"}`. The earlier inline body that named `repo`,
+   `title`, `body`, `task`, and `review` is retired; those fields live on the card. Today's runner
+   writes text content <= 64 KiB per request (binary media goes through a CI upload step or the
    bucket directly; P0 item). Design-system or `.astro` override changes go through a hub-side PR to
    `modules/site` (platform code, M11) or a reviewed `site/components/` PR flagged `layout` for CODEOWNERS.
 2. **Review.** Content CI on the PR runs gitleaks, schema validation (frontmatter against the published

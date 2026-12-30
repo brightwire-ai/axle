@@ -662,8 +662,10 @@ components:
       description: >-
         Card-only runner dispatch body accepted by POST /api/runners, POST /api/hub/runners, and
         POST /api/tenants/{slug}/runners. Carries a Planka card URL or decimal card id and nothing
-        else (any other key is 400). The card description supplies BRIEF, SCOPE, optional VERIFY,
-        and BUDGET (including runner: coding or runner: subagent).
+        else (any other key is 400). cardId is a decimal string of 1 to 32 digits; a JSON number is
+        refused. The card description supplies BRIEF, SCOPE, optional VERIFY, and BUDGET (including
+        runner: coding or runner: subagent). The composed BRIEF is at most 7500 UTF-8 bytes; the
+        HTTP runner body is at most 8 KiB. There is no separate per-section byte cap.
       properties:
         card:
           type: string
@@ -7413,7 +7415,7 @@ paths:
       summary: issue a short-lived card-read admission grant for a spoke session (tenant token + X-Axle-Agent)
       description: >-
         Called by the spoke proxy with the gateway plugin `X-Axle-Agent` header to admit one card
-        read before `POST /api/tenants/{slug}/runners`. Body carries `{cardId}` only.
+        read before `POST /api/tenants/{slug}/runners`. Body carries cardId only.
       requestBody:
         required: true
         content:

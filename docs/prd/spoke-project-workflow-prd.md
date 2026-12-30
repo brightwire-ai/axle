@@ -202,10 +202,11 @@ From `~/axle-migrate/brightwire/state/20260921T043732Z/class5-redacted.tar.gz` (
 
 ### 2.4 What Axle has today (verified against `origin/main`)
 
-Runners are Kubernetes Jobs that apply deterministic edit ops and open a PR
-(`services/control-api/src/runners.js`; `POST /api/runners {repo, title, body, reason, task:{kind:"edit", ops}}`,
+Runners are Kubernetes Jobs that apply a card brief and open a PR
+(`services/control-api/src/runners.js`; `POST /api/runners {"cardId": "123"}`,
 timeout 1800 s, repo allowlist, one repo-scoped installation token per claim, reviewer persona on
-routine paths). Since 2026-09-21 (#154, #156) a **tenant-scoped runner path exists for one purpose**:
+routine paths). The earlier inline body that named repo, title, body, reason, and task is retired;
+the live parser accepts a card reference and nothing else. Since 2026-09-21 (#154, #156) a **tenant-scoped runner path exists for one purpose**:
 a spoke persona reaches `POST /api/tenants/<slug>/runners` through the sidecar's loopback proxy
 (`x-axle-persona` header, audited as `tenant:<slug>/<persona>`), against the tenant's own content
 repository only (`RUNNER_TENANT_REPOS`), `write` ops under `wiki/**` only (`RUNNER_TENANT_PATHS`,
