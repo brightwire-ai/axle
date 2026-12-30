@@ -538,4 +538,4 @@ A stale `sitePublishGate: open` note is not evidence of this tenant's gate. Read
 
 ### PageForge diagrams
 
-For reusable PageForge diagrams, read `pageforge__*`, call `pageforge_fetch_image`, save to `site/media/diagrams/`, and preview with `site_preview_push`. Delegate diagram edits to `pageforge` (`pageforge-module`).
+Read PageForge, call `pageforge_fetch_image` (via `WEBSITE_MODULE_TOOLS`, else ask `main`), save to `site/media/diagrams/`, preview via `site_preview_push`. Delegate edits to `pageforge` (`pageforge-module`).

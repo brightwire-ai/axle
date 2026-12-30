@@ -344,7 +344,7 @@ files:
   - path: skills/marketing-diagram-svg/scripts/selftest.sh
     sha256: 7ef53ea95fb5d96d71f734998a6f7af0e4191fb505ed7152068c08060b3f8383
   - path: skills/marketing-pageforge-author/SKILL.md
-    sha256: 3674f00d90e7a5bbf678593aeeae5a698f29d6758b06370947e2b324ac728f7f
+    sha256: 3656d4fa6c963e94f2894a7d11c580e4b7840987a53e1309de09a48163f42a15
   - path: skills/marketing-team-collaboration/SKILL.md
     sha256: ed413c79f3ece4aa0edb287c5f532b8790af41b9829c89a277f0e4d85c0bcb9c
   - path: skills/marketing-wireframe/SKILL.md

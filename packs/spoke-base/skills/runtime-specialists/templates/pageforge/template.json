@@ -2,7 +2,7 @@
   "role": "pageforge",
   "version": "2.0.0",
   "canSpawnRule": "roster",
-  "defaultDataAccess": ["workspace", "pageforge", "sharepoint", "gdrive"],
+  "defaultDataAccess": ["workspace", "pageforge"],
   "exclusiveDomains": ["pageforge"],
   "laneContract": {
     "owns": "draw.io diagrams, Mermaid visuals, PageForge folders, render checks, and links",
@@ -20,7 +20,7 @@
     "name": "the person's chosen name, else defaults.name",
     "requestedBy": "the person's ask, in their words, plus any opt-out they stated",
     "instructions": "AGENTS.md, one blank line, then SOUL.md, from this directory, unchanged",
-    "dataAccess": "workspace and pageforge plus every document source this spoke is connected to (sharepoint, gdrive), unless the person opted out",
+    "dataAccess": "workspace and pageforge only by default (gdrive and sharepoint are explicit opt-in when the person asks)",
     "skills": "body.skills plus documentSkills for each connected source"
   },
   "body": {

@@ -403,11 +403,14 @@ Promotion hand-off: only main or engineering calls POST /api/tenants/<slug>/site
 ## The PageForge specialist
 
 A spoke with PageForge enabled has one authoritative `pageforge` seat from
-`templates/pageforge/` (version 2.0.0) with `dataAccess: ["workspace", "pageforge", ...]`
-(adding connected `sharepoint` and `gdrive`), `exclusiveDomains: ["pageforge"]`,
+`templates/pageforge/` (version 2.0.0) with `dataAccess: ["workspace", "pageforge"]`
+(`gdrive` and `sharepoint` are explicit opt-in only), `exclusiveDomains: ["pageforge"]`,
 `pageforge-module`, `mermaid`, and `brand-profile`. Write tools (`pageforge_create_folder`,
 `pageforge_move_asset`, `pageforge_diagram_render`, `pageforge_diagram_save`,
-`pageforge_mermaid_render`, `pageforge_mermaid_save`) are exclusive to this seat; `main` and
-other seats keep read-only `pageforge__*` tools and delegate writes via
-`delegate_to_specialist(specialist="pageforge", ...)`. No `extraTools`, no `control_api_request`,
-and no crons. `codeMode` is disabled on the seat. Verify with `pageforge_list_folders`.
+`pageforge_mermaid_render`, `pageforge_mermaid_save`) are exclusive to this seat; `main` keeps
+only the 8 read-only `pageforge__*` tools (`pageforge_list_folders`, `pageforge_list_assets`,
+`pageforge_resolve_url`, `pageforge_diagram_read`, `pageforge_mermaid_read`,
+`pageforge_drawio_reference`, `pageforge_drawio_search_shapes`, `pageforge_drawio_validate`)
+and delegates writes via `delegate_to_specialist(specialist="pageforge", ...)`. No `extraTools`,
+no `control_api_request`, and no crons. `codeMode` is disabled on the seat. Verify with
+`pageforge_list_folders`.

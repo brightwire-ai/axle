@@ -373,7 +373,7 @@ name: spoke-base
 # 0.4.120 (2026-12-30): PageForge MCP delegation Phase 2 — add pageforge-module 1.0.0 and
 #   fixtures/pageforge-module.eval.yaml; upgrade pageforge specialist template to 2.0.0
 #   (exclusiveDomains: [pageforge], typed pageforge_* MCP tools, canSpawn: [engineering, reviewer]);
-#   register pageforge-module, pageforge/* (read tools; writes stripped when specialist active),
+#   register pageforge-module, the 8 read-only pageforge_* tools (no wildcard or writes on main),
 #   and pageforge_fetch_image on main (and pageforge_fetch_image on engineering); add short
 #   PageForge handoff notes to website-module, mermaid, and google-docs.
 version: 0.4.120
@@ -796,7 +796,7 @@ personas:
     # Doctrine summary; the OpenClaw policy (server__tool names, inherited tools for children) is
     # defaults/agents.local.json5, refreshed every boot under the chart value pack.refreshPersonaPolicy.
     tools:
-      allow: [delegate_to_specialist, sessions_send, sessions_spawn, sessions_yield, sessions_list, message, memory, web_fetch, web_scrape, web_map, web_crawl, web_extract, web_crawl_status, web_crawl_schedule, web_usage, cron, office_document_accept, sharepoint__sharepoint_word_accept_tracked_changes, sharepoint-main__sharepoint_word_accept_tracked_changes, control_api_request, diagram_render, gdrive_doc_insert_image, gdrive_slides_insert_image, pageforge_fetch_image, site_preview_push, mail/*, rag/*, mempalace/*, gdrive/*, github/*, planka/*, planka-main/*, sign-main/*, pageforge/*]
+      allow: [delegate_to_specialist, sessions_send, sessions_spawn, sessions_yield, sessions_list, message, memory, web_fetch, web_scrape, web_map, web_crawl, web_extract, web_crawl_status, web_crawl_schedule, web_usage, cron, office_document_accept, sharepoint__sharepoint_word_accept_tracked_changes, sharepoint-main__sharepoint_word_accept_tracked_changes, control_api_request, diagram_render, gdrive_doc_insert_image, gdrive_slides_insert_image, pageforge_fetch_image, site_preview_push, mail/*, rag/*, mempalace/*, gdrive/*, github/*, planka/*, planka-main/*, sign-main/*, pageforge_list_folders, pageforge_list_assets, pageforge_resolve_url, pageforge_diagram_read, pageforge_mermaid_read, pageforge_drawio_reference, pageforge_drawio_search_shapes, pageforge_drawio_validate]
       deny: [exec, process, gateway]
       byTier: { read: allow, write: allow, destructive: ask, financial: deny, identity: ask, exec: deny }
     delegation:
@@ -938,7 +938,7 @@ files:
   - path: defaults/accounts.local.json5
     sha256: 725a6a1899f96f599e3c33c48296b932141ba84e33b12768385ac7697bc9173e
   - path: defaults/agents.local.json5
-    sha256: 590b727a6d94f3baf68bb43cddbd55012f87bd1c267736c237e5ab75b121dcb5
+    sha256: fce0bbe5bca52662d6adfd15f48f36a9016cd16b7ce38372ded380caf6c2c29c
   - path: defaults/bindings.local.json5
     sha256: 9902fadf18e90603fc43ab67fa45afb52b2dd84e69f670301725c25051f29bfe
   - path: defaults/mcp.local.json5
@@ -1140,7 +1140,7 @@ files:
   - path: skills/report-skill-bug/SKILL.md
     sha256: ac3bd4584d20a09c6b202c72d736d076b9275f6a20bbf67fa35ed2471a8b8e44
   - path: skills/runtime-specialists/SKILL.md
-    sha256: a92a3fda92f66572e3869e509baef08756a6b54bf21c412bcd03806d59421622
+    sha256: dc096e7e56da7f8269726e3f31a2c30b0db7dc819a7492142cc0827f6a809d39
   - path: skills/runtime-specialists/templates/README.md
     sha256: b112d0d5d7981d0afd2b6e417604e32f62be0675ba4fcf9d4036ec8dbb0b55a1
   - path: skills/runtime-specialists/templates/accounting/AGENTS.md
@@ -1174,7 +1174,7 @@ files:
   - path: skills/runtime-specialists/templates/pageforge/SOUL.md
     sha256: ac0baff28b95ca421a88df946b469800bc5ee4f14393ee5156241094b6bce04b
   - path: skills/runtime-specialists/templates/pageforge/template.json
-    sha256: c22b32f4db55c4b6d40f2ce2f6a45927574763da5704c1805366b00e8cd15ad1
+    sha256: 692e61ab7bae065f882a547db921e20067bc84ceff03232eb99cb9c2a9e7f9a8
   - path: skills/runtime-specialists/templates/sales/AGENTS.md
     sha256: 6d69f85ee2bd57a3bd3bd87fb9078a0d2d186c4c553d99412cd42c8e647df9d5
   - path: skills/runtime-specialists/templates/sales/MEMORY.md
@@ -1212,7 +1212,7 @@ files:
   - path: skills/twenty-crm/SKILL.md
     sha256: 4515ef4cfc46b96b9f4def56f63da2fec6ccfc6b67d37511c9dedecd7622a8b6
   - path: skills/website-module/SKILL.md
-    sha256: 1c14d2498c71c2a9bcba12efe7f6ee2d82d012839e5c78d5a1e26d6fd0dc2505
+    sha256: c0cfda2efaabd14561142f2b5fdcfb3a5fae2ba123b7ad634c16cbb01a1f3f91
   - path: skills/website-module/references/components/sections/Callout.astro
     sha256: fcdf9bee362c0a3e96f0b5197d5ca61176de85b4e31c5638615d051925e90bb1
   - path: skills/website-module/references/components/sections/CaseStudy.astro

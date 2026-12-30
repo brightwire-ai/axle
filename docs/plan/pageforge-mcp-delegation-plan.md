@@ -90,7 +90,7 @@ flowchart LR
   Main -->|"1-hop fan-out\n(PageForge URL/ID)"| Web["website specialist\n(read-only pageforge tools)"]
   Main -->|"pageforge_fetch_image\n-> gdrive_doc_insert_image /\nwrite_pptx.py / site"| Docs["Memos, Decks,\nWebsite"]
   PF -->|"pageforge-pageforge__*\n(read + write + render)"| GW["governed-gateway"]
-  Main -->|"pageforge__*\n(read-only)"| GW
+  Main -->|"8 read-only pageforge_*\ntools (no wildcard)"| GW
   Web -->|"pageforge__*\n(read-only)"| GW
   GW --> MCPPF["mcp-pageforge\n(egress: control-api +\nmcp-drawio + DNS only)"]
   MCPPF -->|"Offline XML ref / shapes /\nN6 validate & repair"| MCPDraw["mcp-drawio\n(egress: [] zero-egress)"]
@@ -189,4 +189,4 @@ Open questions for a human:
 ## Implementation status
 
 - 2026-12-30 — plan drafted (revised after P0) on branch `pageforge_mcp_delegation_plan`; swarm launched for Phases 0-4.
-- 2026-12-30 — Phases 0-4 implemented and integrated on `pageforge_mcp_delegation_plan` (`mcp-pageforge` server, Control API `mcp-pageforge` principal + `export` + write exclusivity + `render.tenants`/`renderDailyCap` enforcement, `DATA_DOMAINS.pageforge`, `templates/pageforge/` v2.0.0, `pageforge-module` skill, `pageforge_fetch_image` plugin contract, Pulse `PULSE_MODULES` toggle, `axle-spoke` auto-derived editor URL + `ENVIRONMENT.md`, `modules/pageforge/module.yaml`, `docs/runbooks/pageforge-module.md`). Phase 5 queued for `agent-packs` runtime plugin JS, fleet rollout (testbed first), and `D01`/`T7`/`D16` gates.
+- 2026-12-30 — Phases 0-4 implemented and integrated on `pageforge_mcp_delegation_plan` (`mcp-pageforge` server, Control API `mcp-pageforge` principal + `export` + write exclusivity + `render.tenants`/`renderDailyCap` enforcement, `DATA_DOMAINS.pageforge`, `templates/pageforge/` v2.0.0 with least-privilege `defaultDataAccess: ["workspace", "pageforge"]` (`gdrive`/`sharepoint` explicit opt-in), read-only 8-tool `main` grant (no wildcard), `pageforge-module` skill, `pageforge_fetch_image` plugin contract, Pulse `PULSE_MODULES` toggle, `axle-spoke` auto-derived editor URL + `ENVIRONMENT.md`, `modules/pageforge/module.yaml`, `docs/runbooks/pageforge-module.md`). Phase 5 queued for `agent-packs` runtime plugin JS (`agent-packs#427`), fleet rollout (testbed first), and `D01`/`T7`/`D16` gates.

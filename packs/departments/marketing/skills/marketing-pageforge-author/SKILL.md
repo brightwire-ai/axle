@@ -27,8 +27,10 @@ branded collateral. See `docs/prd/pageforge-2-prd.md` and
   **`pageforge-module`** skill, the **`pageforge`** runtime specialist
   (`DATA_DOMAINS.pageforge`, `exclusive-write`), and the hub **`mcp-pageforge`**
   MCP server.
-- Delegate diagram creation, updates to pasted `/pageforge/<kind>/<id>` links,
-  and folder organization to the `pageforge` specialist via
-  `delegate_to_specialist(specialist="pageforge", ...)`.
+- Hand off diagram creation, updates to pasted `/pageforge/<kind>/<id>` links,
+  and folder organization via `main` (which routes them to the `pageforge`
+  specialist via `delegate_to_specialist(specialist="pageforge", ...)`). Do not
+  call `delegate_to_specialist` directly from `sophia-marketing`.
 - Reuse verified diagrams in Website, Google Docs, Word, or Presentations via
-  `pageforge_fetch_image` (see `pageforge-module`).
+  `pageforge_fetch_image` (see `pageforge-module`; request via `main` if not
+  granted on your seat).
