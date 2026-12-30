@@ -49,6 +49,26 @@ test('runner.dispatch.draft_pr is T1 only for a draft PR with no protected path 
   assert.equal(merge.tier, 'T2');
   const rollout = classifyDraftPrDispatch({ rollout: true, owns: ['docs/**'] });
   assert.equal(rollout.tier, 'T2');
+  const decommission = classifyDraftPrDispatch({
+    pullRequest: true,
+    draft: true,
+    owns: ['docs/decommission-notes.md'],
+  });
+  assert.equal(decommission.tier, 'T3_VERIFIED');
+  const brief = classifyDraftPrDispatch({
+    pullRequest: true,
+    draft: true,
+    owns: ['docs/**'],
+    brief: 'Decommission the retired spoke after the retention window.',
+  });
+  assert.equal(brief.tier, 'T3_VERIFIED');
+  const malformed = classifyDraftPrDispatch({
+    pullRequest: true,
+    draft: true,
+    owns: ['docs/**'],
+    decommission: 'yes',
+  });
+  assert.equal(malformed.tier, 'T3_VERIFIED');
 });
 
 test('T2 and T3 never proceed on Auto mode', () => {

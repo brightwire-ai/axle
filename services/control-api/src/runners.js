@@ -34,6 +34,7 @@ import { dirname, join } from 'node:path';
 import { admitExecution, resolveDispatchOwner, resolveUniqueViolation } from './admission.js';
 import {
   classifyDraftPrDispatch,
+  isDecommissionDispatch,
   isVerifiedHumanHubAdmin,
   matchesFloorProtectedPath,
 } from './approval-tiers.js';
@@ -2923,6 +2924,15 @@ export class Runners {
     const flagOn = this.cfg.instructionDispatchEnabled === true;
     const owns = Array.isArray(spec?.owns) ? spec.owns : [];
     const topology = ownsTouchingHubTopology(owns).length > 0;
+    const decommission = isDecommissionDispatch({
+      decommission: spec?.decommission,
+      owns,
+      files: owns,
+      title: spec?.title,
+      brief: spec?.brief,
+      description: spec?.description,
+      labels: spec?.labels,
+    });
     const protectedHit = owns.some((p) => matchesFloorProtectedPath(p));
     const cls = classifyDraftPrDispatch({
       pullRequest: pullRequest === true,
@@ -2932,6 +2942,11 @@ export class Runners {
       merge: spec?.merge === true,
       rollout: spec?.rollout === true,
       topology,
+      decommission,
+      title: spec?.title,
+      brief: spec?.brief,
+      description: spec?.description,
+      labels: spec?.labels,
     });
     const verified = isVerifiedHumanHubAdmin(principal, this.cfg.assistantAccounts || []);
     const auditBase = {
@@ -2957,8 +2972,8 @@ export class Runners {
       });
       throw new HttpError(403, 'instruction dispatch is disabled');
     }
-    // Topology keeps the C72 review-card gate. Instruction does not skip it.
-    if (topology || protectedHit || cls.tier !== 'T1') {
+    // Topology and decommission keep the existing review-card gate. Instruction does not skip it.
+    if (topology || decommission || protectedHit || cls.tier !== 'T1') {
       return { skippedHop: false };
     }
     let instructed = null;

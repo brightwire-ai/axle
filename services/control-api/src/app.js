@@ -3952,20 +3952,22 @@ export function buildRouter(svc) {
   r.add('POST', '/api/requests/:id/approve', async ({ principal, params, body }) => {
     requireScope(principal, 'requests:approve');
     await consumeHumanConfirmation(principal, params.id, 'request.approve', body);
-    const approved = await requests.approve(params.id, principal, body);
-    if (approvalCoordinator?.resumeApprovedRequest) {
-      try {
-        await approvalCoordinator.resumeApprovedRequest(approved, {
-          surface: 'pulse-assistant',
-          principal,
-        });
-      } catch (err) {
-        log.warn('approval resume after request approve failed', {
-          requestId: params.id,
-          error: err.message,
-        });
-      }
+    const current = await requests.get(params.id);
+    if (!current) throw new HttpError(404, 'unknown request');
+    if (
+      typeof approvalCoordinator?.auditLegacyRequestApproval !== 'function' ||
+      typeof approvalCoordinator?.requireResumeApprovedRequest !== 'function'
+    ) {
+      throw new HttpError(503, 'approval coordinator is not configured');
     }
+    await approvalCoordinator.auditLegacyRequestApproval(current, principal, {
+      surface: 'pulse-assistant',
+    });
+    const approved = await requests.approve(params.id, principal, body);
+    await approvalCoordinator.requireResumeApprovedRequest(approved, {
+      surface: 'pulse-assistant',
+      principal,
+    });
     return approved;
   });
   // Reject matches approve's authority for a human principal (requests:approve, hub binding). The hub token

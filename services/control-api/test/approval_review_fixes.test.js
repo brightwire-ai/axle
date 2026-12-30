@@ -743,6 +743,196 @@ test('a refusal still happens when the refusal audit write fails', async () => {
   assert.equal(req.status, 'needs-human');
 });
 
+test('legacy request approve writes approval.approved before apply and queues resume', async () => {
+  const hubKey = makeKey('RS256', 'hub-legacy-approve-1');
+  const oidc = new OidcVerifier({
+    config: oidcConfig(),
+    fetch: jwksFetch({ [HUB_JWKS]: [hubKey] }),
+  });
+  const authenticator = createAuthenticator({
+    hubToken: 'H'.repeat(48),
+    lookupTenantToken: async () => null,
+    oidc,
+  });
+  const audit = new FakeAudit();
+  const queue = new MemoryMentionQueue();
+  const req = {
+    id: 'req-legacy',
+    slug: 'hub',
+    kind: 'budget',
+    status: 'needs-human',
+    payload: { monthlyUsd: 1 },
+    updatedAt: new Date().toISOString(),
+  };
+  const order = [];
+  const requests = {
+    async get(id) {
+      return id === req.id ? { ...req } : null;
+    },
+    async approve(id) {
+      order.push('apply');
+      req.status = 'approved';
+      return { ...req, id };
+    },
+  };
+  const approvals = new ApprovalCoordinator({
+    requests,
+    mentionQueue: queue,
+    audit: {
+      async append(event) {
+        if (event.event === 'approval.approved') order.push('audit');
+        return audit.append(event);
+      },
+    },
+    confirmations: new ConfirmationStore(),
+    store: new MemoryApprovalDecisionsStore(),
+  });
+  const router = buildRouter({
+    approvals,
+    confirmations: approvals.confirmations,
+    requests,
+    audit,
+    mentionQueue: queue,
+  });
+  const server = createServer(createHandler({ router, authenticator }));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const approved = await fetch(`${base}/api/requests/${req.id}/approve`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${'H'.repeat(48)}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ note: 'legacy approve' }),
+    });
+    assert.equal(approved.status, 200);
+    assert.deepEqual(order, ['audit', 'apply']);
+    assert.equal([...queue.rows.values()].filter((r) => r.kind === 'approval.resumed').length, 1);
+  } finally {
+    server.close();
+  }
+});
+
+test('legacy request approve does not apply when approval.approved cannot be written', async () => {
+  const authenticator = createAuthenticator({
+    hubToken: 'H'.repeat(48),
+    lookupTenantToken: async () => null,
+  });
+  const req = {
+    id: 'req-audit',
+    slug: 'hub',
+    kind: 'budget',
+    status: 'needs-human',
+    payload: { monthlyUsd: 1 },
+    updatedAt: new Date().toISOString(),
+  };
+  let applied = false;
+  const requests = {
+    async get(id) {
+      return id === req.id ? { ...req } : null;
+    },
+    async approve() {
+      applied = true;
+      req.status = 'approved';
+      return { ...req };
+    },
+  };
+  const approvals = new ApprovalCoordinator({
+    requests,
+    mentionQueue: new MemoryMentionQueue(),
+    audit: {
+      async append() {
+        throw new Error('audit down');
+      },
+    },
+    confirmations: new ConfirmationStore(),
+    store: new MemoryApprovalDecisionsStore(),
+  });
+  const router = buildRouter({
+    approvals,
+    confirmations: approvals.confirmations,
+    requests,
+    mentionQueue: approvals.mentionQueue,
+  });
+  const server = createServer(createHandler({ router, authenticator }));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const approved = await fetch(`${base}/api/requests/${req.id}/approve`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${'H'.repeat(48)}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ note: 'legacy approve' }),
+    });
+    assert.equal(approved.status, 503);
+    assert.equal(applied, false);
+    assert.equal(req.status, 'needs-human');
+  } finally {
+    server.close();
+  }
+});
+
+test('legacy request approve does not report success when resume is not queued', async () => {
+  const authenticator = createAuthenticator({
+    hubToken: 'H'.repeat(48),
+    lookupTenantToken: async () => null,
+  });
+  const req = {
+    id: 'req-resume',
+    slug: 'hub',
+    kind: 'budget',
+    status: 'needs-human',
+    payload: { monthlyUsd: 1 },
+    updatedAt: new Date().toISOString(),
+  };
+  const requests = {
+    async get(id) {
+      return id === req.id ? { ...req } : null;
+    },
+    async approve(id) {
+      req.status = 'approved';
+      return { ...req, id };
+    },
+  };
+  const approvals = new ApprovalCoordinator({
+    requests,
+    mentionQueue: {
+      async enqueue() {
+        return { inserted: false, status: 'full' };
+      },
+    },
+    audit: new FakeAudit(),
+    confirmations: new ConfirmationStore(),
+    store: new MemoryApprovalDecisionsStore(),
+  });
+  const router = buildRouter({
+    approvals,
+    confirmations: approvals.confirmations,
+    requests,
+    audit: approvals.audit,
+    mentionQueue: approvals.mentionQueue,
+  });
+  const server = createServer(createHandler({ router, authenticator }));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const approved = await fetch(`${base}/api/requests/${req.id}/approve`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${'H'.repeat(48)}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ note: 'legacy approve' }),
+    });
+    assert.equal(approved.status, 503);
+  } finally {
+    server.close();
+  }
+});
+
 test('an approval does not report success when resume delivery fails', async () => {
   const store = new MemoryApprovalDecisionsStore();
   await store.putPending({

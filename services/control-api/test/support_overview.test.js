@@ -97,6 +97,7 @@ async function withServer({ requests, confirmations, audit, assistantSettings },
     confirmations: confirmations || new ConfirmationStore({ now: () => NOW }),
     audit,
     assistantSettings,
+    mentionQueue: new MemoryMentionQueue(),
     hubSlug: 'hub',
   });
   const handler = createHandler({

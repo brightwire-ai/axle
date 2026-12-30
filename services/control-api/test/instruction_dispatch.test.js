@@ -214,6 +214,24 @@ test('protected path instruction dispatch does not skip a gate', async () => {
   );
 });
 
+test('decommission instruction dispatch does not skip the review-list hop', async () => {
+  const { runners, audit } = setup({
+    flag: true,
+    owns: 'docs/decommission-notes.md',
+    listName: 'Human Review',
+  });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
+});
+
 test('topology change still requires the review card', async () => {
   const { runners } = setup({ flag: true, owns: 'roster.yaml', listName: 'In Progress' });
   await assert.rejects(

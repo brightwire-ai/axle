@@ -1955,4 +1955,40 @@ export class ApprovalCoordinator {
       approverSubject: principal?.subject || principal?.email || '',
     });
   }
+
+  /** Write the required approval.approved record before a legacy request apply. */
+  async auditLegacyRequestApproval(request, principal, { surface = 'pulse-assistant' } = {}) {
+    if (!request?.id) throw new HttpError(404, 'unknown request');
+    const cls = classifyActionTier({ actionId: request.kind || 'request-approve' });
+    await this._auditEvent(
+      'approval.approved',
+      actorOf(principal),
+      formatCompositeApprovalId('request', request.id),
+      buildApprovalAuditData({
+        riskTier: cls.tier,
+        surface: this._deriveSurface(surface),
+        timestamp: this.now(),
+        approver: approverFromPrincipal(principal),
+        scope: {
+          targetKind: 'request',
+          targetId: request.id,
+          actionId: request.kind || 'request-approve',
+        },
+        outcome: 'approved',
+      }),
+      request.slug || this.hubSlug,
+      { required: true },
+    );
+  }
+
+  /** Queue approval.resumed and refuse success when the row is not durable. */
+  async requireResumeApprovedRequest(request, opts = {}) {
+    const resume = await this.resumeApprovedRequest(request, opts);
+    if (resume?.reason === 'already_resumed') return resume;
+    if (resume?.reason === 'expired') throw new HttpError(410, 'approval expired');
+    if (!resume?.triggered || !resume?.eventId) {
+      throw new HttpError(503, 'approval resume was not queued');
+    }
+    return resume;
+  }
 }

@@ -755,6 +755,40 @@ export function assertApproverAllowed({
   };
 }
 
+const DECOMMISSION_RE = /\b(decommission(?:ed|ing)?|retired)\b/i;
+
+function labelText(label) {
+  if (typeof label === 'string') return label;
+  if (label && typeof label === 'object') return String(label.name || label.title || '');
+  return '';
+}
+
+/**
+ * True when a draft-PR dispatch is a decommission or retired-tenant change.
+ * Unknown or malformed decommission input fails closed.
+ */
+export function isDecommissionDispatch({
+  decommission = false,
+  owns = [],
+  files = null,
+  title = '',
+  brief = '',
+  description = '',
+  labels = [],
+} = {}) {
+  if (decommission === true) return true;
+  if (decommission != null && decommission !== false) return true;
+  if (owns != null && !Array.isArray(owns)) return true;
+  if (files != null && !Array.isArray(files)) return true;
+  const paths = [...(Array.isArray(owns) ? owns : []), ...(Array.isArray(files) ? files : [])];
+  if (paths.some((path) => typeof path === 'string' && DECOMMISSION_RE.test(path))) return true;
+  if ([title, brief, description].some((text) => DECOMMISSION_RE.test(String(text || '')))) {
+    return true;
+  }
+  const labelList = Array.isArray(labels) ? labels : [];
+  return labelList.some((label) => DECOMMISSION_RE.test(labelText(label)));
+}
+
 /**
  * Classify a card-first runner dispatch. `runner.dispatch.draft_pr` is T1 only
  * when the run opens a draft pull request, touches no protected path, is not a
@@ -768,6 +802,11 @@ export function classifyDraftPrDispatch({
   merge = false,
   rollout = false,
   topology = false,
+  decommission = false,
+  title = '',
+  brief = '',
+  description = '',
+  labels = [],
 } = {}) {
   const ownsList = Array.isArray(owns) ? owns : [];
   const fileList = Array.isArray(files) ? files : ownsList;
@@ -777,7 +816,10 @@ export function classifyDraftPrDispatch({
       files: fileList,
     });
   }
-  if (topology === true) {
+  if (
+    topology === true ||
+    isDecommissionDispatch({ decommission, owns, files, title, brief, description, labels })
+  ) {
     return classifyActionTier({
       actionId: 'runner.dispatch.draft_pr',
       files: fileList,
