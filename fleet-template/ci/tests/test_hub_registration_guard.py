@@ -106,6 +106,40 @@ class GuardTests(unittest.TestCase):
             any("pack.roster" in item for item in guard.consistency(mismatched))
         )
 
+    def test_agents_must_match_spoke_model_profile_and_pack_version(self):
+        path = "spokes/example/hub-registration.yaml"
+        base = {
+            "slug": "example",
+            "gateway": {"policySet": "default", "servers": ["planka"]},
+            "agents": [{"id": "main", "role": "Assistant", "model": "litellm/default"}],
+        }
+        self.assertEqual(guard.check_path(path, base), [])
+
+        bad_model = {
+            **base,
+            "agents": [{"id": "main", "role": "Assistant", "model": "default"}],
+        }
+        self.assertTrue(
+            any("provider/model" in item for item in guard.check_path(path, bad_model))
+        )
+
+        bad_profile = {**base, "profile": "custom"}
+        self.assertTrue(
+            any("profile" in item for item in guard.check_path(path, bad_profile))
+        )
+
+        bad_version = {**base, "pack": {"name": "spoke-base", "version": "latest"}}
+        self.assertTrue(
+            any("version" in item for item in guard.check_path(path, bad_version))
+        )
+
+        ok_version = {
+            **base,
+            "profile": "standard",
+            "pack": {"name": "spoke-base", "version": "0.4.119"},
+        }
+        self.assertEqual(guard.check_path(path, ok_version), [])
+
 
 if __name__ == "__main__":
     unittest.main()

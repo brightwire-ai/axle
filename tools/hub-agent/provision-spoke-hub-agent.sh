@@ -10,6 +10,10 @@
 #   KUBECONFIG=~/.kube/axle-config tools/hub-agent/provision-spoke-hub-agent.sh \
 #     --registration spokes/example-tenant/hub-registration.yaml [--rotate] [--dry-run]
 #
+# --registration uses each agents[].id as the chat bot username. Persona ids and
+# Mattermost bot usernames are not always the same. When they differ, pass --personas
+# with the actual bot usernames; an explicit --personas wins over the registration ids.
+#
 # Platform debt (HA09): this runs from the coordinator seat; it becomes a platform job.
 set -euo pipefail
 # PROJECT: the GCP project that holds the hub secrets (required).
@@ -39,6 +43,7 @@ import re, sys, yaml
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}[a-z0-9]$")
 PERSONA_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
+MODEL_REF_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$")
 AGENT_KEYS = {"id", "role", "tools", "model", "skills"}
 TOOL_KEYS = {"allow", "deny"}
 MODEL_KEYS = {"primary", "fallbacks"}
@@ -107,6 +112,8 @@ if "agents" in doc and doc["agents"] is not None:
             if isinstance(model, str):
                 if not model.strip():
                     raise SystemExit(f"registration.agents.{aid}.model must be non-empty")
+                if MODEL_REF_RE.fullmatch(model) is None:
+                    raise SystemExit(f"registration.agents.{aid}.model must be a provider/model reference")
             elif isinstance(model, dict):
                 bad_m = sorted(set(model) - MODEL_KEYS)
                 if bad_m:
@@ -114,11 +121,17 @@ if "agents" in doc and doc["agents"] is not None:
                 primary = model.get("primary")
                 if not isinstance(primary, str) or not primary.strip():
                     raise SystemExit(f"registration.agents.{aid}.model.primary must be a string")
+                if isinstance(primary, str) and primary.strip() and MODEL_REF_RE.fullmatch(primary) is None:
+                    raise SystemExit(f"registration.agents.{aid}.model.primary must be a provider/model reference")
                 if "fallbacks" in model and (
                     not isinstance(model["fallbacks"], list)
                     or not all(isinstance(f, str) and f for f in model["fallbacks"])
                 ):
                     raise SystemExit(f"registration.agents.{aid}.model.fallbacks must be a list of strings")
+                if "fallbacks" in model and isinstance(model.get("fallbacks"), list) and any(
+                    isinstance(f, str) and f and MODEL_REF_RE.fullmatch(f) is None for f in model["fallbacks"]
+                ):
+                    raise SystemExit(f"registration.agents.{aid}.model.fallbacks must be provider/model references")
             else:
                 raise SystemExit(f"registration.agents.{aid}.model must be a string or mapping")
         skills = item.get("skills")

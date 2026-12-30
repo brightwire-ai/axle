@@ -31,7 +31,7 @@ The allowlist is files/hub-registration.v1.json (schemas/hub-registration.v1.jso
 {{- if or (not (kindIs "string" .)) (gt (len .) 80) }}{{ fail (printf "hubRegistration.documents.%s: displayName must be a short string" $slug) }}{{ end -}}
 {{- end -}}
 {{- with $doc.profile -}}
-{{- if not (regexMatch $allow.profile .) }}{{ fail (printf "hubRegistration.documents.%s: profile %q is not a profile name" $slug .) }}{{ end -}}
+{{- if or (not (regexMatch $allow.profile .)) (not (has . (list "lite" "standard" "regulated"))) }}{{ fail (printf "hubRegistration.documents.%s: profile %q is not a profile name" $slug .) }}{{ end -}}
 {{- end -}}
 {{- if and (hasKey $doc "agents") (not (kindIs "invalid" $doc.agents)) -}}
 {{- $agents := $doc.agents -}}
@@ -72,6 +72,7 @@ The allowlist is files/hub-registration.v1.json (schemas/hub-registration.v1.jso
 {{- $model := $agent.model -}}
 {{- if kindIs "string" $model -}}
 {{- if eq (trim $model) "" }}{{ fail (printf "hubRegistration.documents.%s: agent %s model must be non-empty" $slug $aid) }}{{ end -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$" $model) }}{{ fail (printf "hubRegistration.documents.%s: agent %s model must be a provider/model reference" $slug $aid) }}{{ end -}}
 {{- else if kindIs "map" $model -}}
 {{- $modelKeys := list "primary" "fallbacks" -}}
 {{- range $mk, $_ := $model -}}
@@ -79,10 +80,12 @@ The allowlist is files/hub-registration.v1.json (schemas/hub-registration.v1.jso
 {{- end -}}
 {{- $primary := $model.primary | default "" -}}
 {{- if or (not (kindIs "string" $primary)) (eq (trim $primary) "") }}{{ fail (printf "hubRegistration.documents.%s: agent %s model.primary must be a string" $slug $aid) }}{{ end -}}
+{{- if and (kindIs "string" $primary) (ne (trim $primary) "") (not (regexMatch "^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$" $primary)) }}{{ fail (printf "hubRegistration.documents.%s: agent %s model.primary must be a provider/model reference" $slug $aid) }}{{ end -}}
 {{- if hasKey $model "fallbacks" -}}
 {{- if not (kindIs "slice" $model.fallbacks) }}{{ fail (printf "hubRegistration.documents.%s: agent %s model.fallbacks must be a list of strings" $slug $aid) }}{{ end -}}
 {{- range $f := $model.fallbacks -}}
 {{- if or (not (kindIs "string" $f)) (eq $f "") }}{{ fail (printf "hubRegistration.documents.%s: agent %s model.fallbacks must be a list of strings" $slug $aid) }}{{ end -}}
+{{- if and (kindIs "string" $f) (ne $f "") (not (regexMatch "^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$" $f)) }}{{ fail (printf "hubRegistration.documents.%s: agent %s model.fallbacks must be provider/model references" $slug $aid) }}{{ end -}}
 {{- end -}}
 {{- end -}}
 {{- else -}}
@@ -103,7 +106,7 @@ The allowlist is files/hub-registration.v1.json (schemas/hub-registration.v1.jso
 {{- if not (has $k $allow.packKeys) }}{{ fail (printf "hubRegistration.documents.%s: unknown pack key %s" $slug $k) }}{{ end -}}
 {{- end -}}
 {{- with .name }}{{ if not (regexMatch $allow.packName .) }}{{ fail (printf "hubRegistration.documents.%s: pack.name is not a pack name" $slug) }}{{ end }}{{ end -}}
-{{- with .version }}{{ if not (regexMatch $allow.packVersion .) }}{{ fail (printf "hubRegistration.documents.%s: pack.version is not a version" $slug) }}{{ end }}{{ end -}}
+{{- with .version }}{{ if or (not (regexMatch $allow.packVersion .)) (not (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?$" .)) }}{{ fail (printf "hubRegistration.documents.%s: pack.version is not a version" $slug) }}{{ end }}{{ end -}}
 {{- end -}}
 {{- if $doc.gateway -}}
 {{- if not (kindIs "map" $doc.gateway) }}{{ fail (printf "hubRegistration.documents.%s: gateway must be a mapping" $slug) }}{{ end -}}

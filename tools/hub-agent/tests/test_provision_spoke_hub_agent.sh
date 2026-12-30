@@ -479,4 +479,44 @@ MOCK_LOG="$reg_log" MOCK_SEARCH_MODE="exit0-empty" \
   exit 1
 }
 
+
+# --registration model values must match the spoke provider/model constraint.
+bad_model_file="$TMP/hub-registration-bad-model.yaml"
+cat > "$bad_model_file" <<'YAML'
+slug: tenant-b
+agents:
+  - id: main
+    role: Primary Assistant
+    model: default
+YAML
+bad_model_log="$TMP/calls-bad-model.log"
+: > "$bad_model_log"
+bad_model_rc=0
+MOCK_LOG="$bad_model_log" MOCK_SEARCH_MODE="exit0-empty" \
+  bash "$SCRIPT" --registration "$bad_model_file" >/dev/null 2>&1 || bad_model_rc=$?
+[ "$bad_model_rc" -eq 2 ] || {
+  echo "FAIL [registration-bad-model]: expected exit 2, got $bad_model_rc" >&2
+  exit 1
+}
+[ ! -s "$bad_model_log" ] || {
+  echo "FAIL [registration-bad-model]: mmctl called despite invalid model" >&2
+  exit 1
+}
+
+# Explicit --personas overrides registration agent ids when bot usernames differ.
+override_log="$TMP/calls-personas-override.log"
+: > "$override_log"
+MOCK_LOG="$override_log" MOCK_SEARCH_MODE="exit0-empty" \
+  bash "$SCRIPT" --registration "$reg_file" --personas "main-admin" >/dev/null
+grep -q "^mmctl team users add tenant-b main-admin$" "$override_log" || {
+  echo "FAIL [registration-personas-override]: expected explicit bot username; log was:" >&2
+  cat "$override_log" >&2
+  exit 1
+}
+if grep -q "^mmctl team users add tenant-b main$" "$override_log"; then
+  echo "FAIL [registration-personas-override]: registration agent id was still added" >&2
+  cat "$override_log" >&2
+  exit 1
+fi
+
 echo "PASS: test_provision_spoke_hub_agent.sh"

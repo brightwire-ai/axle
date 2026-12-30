@@ -28,6 +28,13 @@ SPOKE_VALUES_RE = re.compile(r"^spokes/([a-z][a-z0-9-]{1,30}[a-z0-9])/values\.ya
 AGGREGATE = "hub/spoke-registrations.yaml"
 
 
+# Spoke chart constraints (charts/axle-spoke/values.schema.json). A registration that
+# passes the looser registration allowlist can still fail the spoke render.
+SPOKE_PROFILES = frozenset({"lite", "standard", "regulated"})
+SPOKE_PACK_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$")
+SPOKE_MODEL_REF = re.compile(r"^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$")
+
+
 def load_allowlist(path: Path | None = None) -> dict:
     data = json.loads((path or ALLOW_PATH).read_text())
     if not isinstance(data, dict):
@@ -115,7 +122,9 @@ def validate(doc: object, allow: dict | None = None) -> list[str]:
         errors.append("registration.displayName must be a short string")
     profile = doc.get("profile")
     if profile is not None and (
-        not isinstance(profile, str) or _rx(allow, "profile").fullmatch(profile) is None
+        not isinstance(profile, str)
+        or _rx(allow, "profile").fullmatch(profile) is None
+        or profile not in SPOKE_PROFILES
     ):
         errors.append("registration.profile must be a profile name")
     pack = doc.get("pack")
@@ -132,6 +141,7 @@ def validate(doc: object, allow: dict | None = None) -> list[str]:
             if "version" in pack and (
                 not isinstance(pack["version"], str)
                 or _rx(allow, "packVersion").fullmatch(pack["version"]) is None
+                or SPOKE_PACK_VERSION.fullmatch(pack["version"]) is None
             ):
                 errors.append("registration.pack.version must be a version")
     gateway = doc.get("gateway")
@@ -361,10 +371,18 @@ def _validate_agents(agents: object, allow: dict, errors: list[str]) -> None:
             if isinstance(model, str):
                 if not model.strip():
                     errors.append("registration.agents.model must be non-empty")
+                elif SPOKE_MODEL_REF.fullmatch(model) is None:
+                    errors.append(
+                        "registration.agents.model must be a provider/model reference"
+                    )
             elif isinstance(model, dict):
                 primary = model.get("primary")
                 if not isinstance(primary, str) or not primary.strip():
                     errors.append("registration.agents.model.primary must be a string")
+                elif SPOKE_MODEL_REF.fullmatch(primary) is None:
+                    errors.append(
+                        "registration.agents.model.primary must be a provider/model reference"
+                    )
                 unknown = set(model) - {"primary", "fallbacks"}
                 if unknown:
                     errors.append(
@@ -376,6 +394,12 @@ def _validate_agents(agents: object, allow: dict, errors: list[str]) -> None:
                 ):
                     errors.append(
                         "registration.agents.model.fallbacks must be a list of strings"
+                    )
+                elif "fallbacks" in model and any(
+                    SPOKE_MODEL_REF.fullmatch(f) is None for f in model["fallbacks"]
+                ):
+                    errors.append(
+                        "registration.agents.model.fallbacks must be provider/model references"
                     )
             else:
                 errors.append("registration.agents.model must be a string or mapping")
