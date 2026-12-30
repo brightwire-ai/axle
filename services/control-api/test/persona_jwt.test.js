@@ -280,6 +280,87 @@ test('parseRoster parses nested agents fail-safely without breaking non-strict Y
   assert.equal(Object.hasOwn(parsed[3], 'agents'), false);
 });
 
+test('parseRoster preserves comments before and between agents at the same indentation as sequence items', () => {
+  const rosterYaml = [
+    'tenants:',
+    '  - slug: "alpha"',
+    '    profile: "standard"',
+    '    agents:',
+    '    # comment before first same-indent agent',
+    '    - id: main',
+    '      role: Primary Assistant',
+    '    # comment between same-indent agents',
+    '    - id: reviewer',
+    '      role: Code Reviewer',
+    '    # comment after last agent before sibling field',
+    '    personas:',
+    '      - "main"',
+    '      - "reviewer"',
+    '  - slug: "beta"',
+    '    profile: "lite"',
+    '    agents:',
+    '    # comment at agents key indent before indented item',
+    '      # comment at sequence item indent before first item',
+    '      - id: main',
+    '        role: Primary',
+    '    # comment at agents key indent between indented items',
+    '      # comment at sequence item indent between items',
+    '# column-0 comment between items',
+    '      - id: ops',
+    '        role: Operations',
+    '  # comment before next tenant',
+    '  - agents:',
+    '    # comment before first-key same-indent agent',
+    '    - id: main',
+    '      role: First-Key Main',
+    '    # comment between first-key same-indent agents',
+    '    - id: reviewer',
+    '      role: First-Key Reviewer',
+    '    slug: "gamma"',
+    '    profile: "regulated"',
+    '  - slug: "delta"',
+    '    profile: "standard"',
+    '    agents:',
+    '    # comment before bare-dash same-indent agent',
+    '    -',
+    '      id: main',
+    '      role: Bare Dash Agent',
+    '  - slug: "epsilon"',
+    '    profile: "standard"',
+    '    agents:',
+    '    # commented-out roster only',
+    '    # - id: disabled',
+    '    #   role: Disabled',
+    '    displayName: "Epsilon"',
+    '',
+  ].join('\n');
+  const parsed = parseRoster(rosterYaml);
+  assert.deepEqual(
+    parsed.map((t) => t.slug),
+    ['alpha', 'beta', 'gamma', 'delta', 'epsilon'],
+  );
+  assert.deepEqual(parsed[0].agents, [
+    { id: 'main', role: 'Primary Assistant' },
+    { id: 'reviewer', role: 'Code Reviewer' },
+  ]);
+  assert.deepEqual(parsed[0].personas, ['main', 'reviewer']);
+  assert.equal(Object.hasOwn(parsed[0], 'role'), false);
+  assert.deepEqual(parsed[1].agents, [
+    { id: 'main', role: 'Primary' },
+    { id: 'ops', role: 'Operations' },
+  ]);
+  assert.equal(Object.hasOwn(parsed[1], 'role'), false);
+  assert.deepEqual(parsed[2].agents, [
+    { id: 'main', role: 'First-Key Main' },
+    { id: 'reviewer', role: 'First-Key Reviewer' },
+  ]);
+  assert.equal(parsed[2].profile, 'regulated');
+  assert.equal(Object.hasOwn(parsed[2], 'role'), false);
+  assert.deepEqual(parsed[3].agents, [{ id: 'main', role: 'Bare Dash Agent' }]);
+  assert.equal(parsed[4].displayName, 'Epsilon');
+  assert.equal(Object.hasOwn(parsed[4], 'agents'), false);
+});
+
 test('TenantJwtSigner.mintPersona emits EdDSA persona JWT with dedicated audience, sub, TTL cap <= min(1800, ttlSeconds), and validates PERSONA_RE', () => {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });

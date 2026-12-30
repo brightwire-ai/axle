@@ -172,18 +172,15 @@ export function parseRoster(text) {
       if (!raw.trim()) continue;
       const rawIndent = raw.match(/^ */)[0].length;
       const trimmed = raw.trimStart();
-      if (trimmed.startsWith('#')) {
-        if (rawIndent > nestedIndent) continue;
-      } else {
-        const sameIndentSeq =
-          rawIndent === nestedIndent &&
-          trimmed.startsWith('- ') &&
-          tenantIndent !== null &&
-          nestedIndent > tenantIndent;
-        if (rawIndent > nestedIndent || sameIndentSeq) {
-          agentLines.push(raw);
-          continue;
-        }
+      if (trimmed.startsWith('#')) continue;
+      const sameIndentSeq =
+        rawIndent === nestedIndent &&
+        (trimmed === '-' || trimmed.startsWith('- ')) &&
+        tenantIndent !== null &&
+        nestedIndent > tenantIndent;
+      if (rawIndent > nestedIndent || sameIndentSeq) {
+        agentLines.push(raw);
+        continue;
       }
       flushAgents();
       listField = null;

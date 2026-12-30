@@ -20,7 +20,6 @@ set -euo pipefail
 
 slug="" team="" team_display="" personas="" registration="" rotate=0 dry=0 project="${PROJECT:-}" channel="hub"
 standard_channels="town-square,off-topic"
-membership_failures=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --slug) slug="$2"; shift 2;;
@@ -248,13 +247,14 @@ add_membership() {
     rc=0
     out=$(mm "$kind" users add "$target" "$member" 2>&1) || rc=$?
     if [ "$rc" -ne 0 ]; then
-      if printf '%s' "$out" | grep -qiE 'already (a member|in the (team|channel)|exists)'; then
+      if grep -qiE 'already (a member|in the (team|channel)|exists)' <<<"$out"; then
         continue
       fi
       echo "ERROR: failed to add $member to $kind $target (exit $rc): ${out:-no output}" >&2
-      membership_failures=$((membership_failures + 1))
+      return 1
     fi
   done
+  return 0
 }
 
 # 2. Team, standard channels, and bot memberships.
@@ -293,10 +293,6 @@ if ! channel_exists "$team" "$channel"; then
 fi
 add_membership channel "$team:$channel" "${member_list[@]}"
 
-if [ "$membership_failures" -gt 0 ]; then
-  echo "ERROR: $membership_failures chat membership failure(s) for $team; aborting before token storage" >&2
-  exit 1
-fi
 echo "members of $team (standard channels + $channel): ${member_list[*]}"
 
 # 3. Token into Secret Manager.
