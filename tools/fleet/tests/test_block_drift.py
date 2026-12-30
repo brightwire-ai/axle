@@ -736,8 +736,8 @@ class TeamsAdoptionDriftTest(unittest.TestCase):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.fleet = self.tmp / "fleet"
-        answers = self.tmp / "install.yaml"
-        answers.write_text(
+        self.answers = self.tmp / "install.yaml"
+        self.answers.write_text(
             (FIX / "fleet-install.example.yaml")
             .read_text()
             .replace(
@@ -749,17 +749,17 @@ class TeamsAdoptionDriftTest(unittest.TestCase):
         inputs["teams_manifest_inputs"]["value"] = {
             "example-tenant": {"botId": "b0", "validDomains": ["x"]}
         }
-        inputs_path = self.tmp / "inputs.json"
-        inputs_path.write_text(json.dumps(inputs))
+        self.inputs_path = self.tmp / "inputs.json"
+        self.inputs_path.write_text(json.dumps(inputs))
         proc = subprocess.run(
             [
                 sys.executable,
                 str(GEN),
                 str(self.fleet),
                 "--inputs",
-                str(inputs_path),
+                str(self.inputs_path),
                 "--answers",
-                str(answers),
+                str(self.answers),
                 "--release",
                 RELEASE,
                 "--pins",
@@ -809,32 +809,21 @@ class TeamsAdoptionDriftTest(unittest.TestCase):
             path.read_text(), {"install": yamlio.dumps(values)}, str(path)
         )
         path.write_text(filled)
-        old_tools = self.tmp / "old-tools"
-        old_tools.mkdir()
-        shown = subprocess.run(
-            ["git", "show", "origin/main:tools/fleet/block-drift.py"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(shown.returncode, 0, shown.stderr)
-        old_drift = old_tools / "block-drift.py"
-        old_drift.write_text(shown.stdout)
-        shutil.copytree(ROOT / "tools/fleet/fleetlib", old_tools / "fleetlib")
-        report = self.tmp / "old-drift.md"
+        dest = self.tmp / "old-desired"
         proc = subprocess.run(
             [
                 sys.executable,
-                str(old_drift),
+                str(HERE / "fixtures" / "old-block-drift-call.py"),
                 str(self.fleet),
+                str(dest),
+                "--inputs",
+                str(self.inputs_path),
+                "--answers",
+                str(self.answers),
                 "--pins",
                 str(FIX / "fleet-pins.example.yaml"),
                 "--release",
                 RELEASE,
-                "--report",
-                str(report),
-                "--no-vault",
-                "--apply",
                 "--generator",
                 str(ROOT),
             ],
@@ -842,6 +831,19 @@ class TeamsAdoptionDriftTest(unittest.TestCase):
             text=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
+        desired = yamlio.loads(
+            blocks.body_of(
+                (dest / "spokes/example-tenant/values.yaml").read_text(),
+                "install",
+            )
+        )
+        desired_ms = desired["gateway"]["baseConfigOverrides"]["channels"]["msteams"]
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            self.assertNotIn(key, desired_ms)
+        filled, _found = blocks.fill(
+            path.read_text(), {"install": yamlio.dumps(desired)}, str(path)
+        )
+        path.write_text(filled)
         kept = self._spoke_msteams()
         for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
             self.assertNotIn(key, kept)

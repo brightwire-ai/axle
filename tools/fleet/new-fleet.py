@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 r"""new-fleet.py <path> --inputs fleet-inputs.json --answers install.yaml --release <version> [--pins <file>]
-                [--template <dir>] [--check]
+                [--template <dir>] [--check] [--new-spokes] [--new-spoke <slug>]
 
 Render (or re-render) an Azure fleet repository from the versioned fleet template (plan unit A16, PRD F18):
 
@@ -14,9 +14,14 @@ Render (or re-render) an Azure fleet repository from the versioned fleet templat
   --template    the fleet template directory (default: fleet-template/ next to tools/, or an unpacked
                 axle-fleet-template:<version> artifact)
   --check       write nothing; exit 1 when a run would change any file (CI and the no-op proof)
-  --new-spokes  mark this render as creating new spokes, so a brand-new Teams spoke
-                receives the open DM and group defaults. Without this flag the
-                generator never infers that a spoke is new.
+  --new-spokes  mark this render as creating a new fleet, so every Teams spoke
+                whose values file is missing receives the open DM and group
+                defaults. Without this flag the generator never infers that a
+                spoke is new.
+  --new-spoke   mark one spoke slug as newly added to an existing fleet. Repeat
+                for each new slug. Only those slugs can receive the open
+                defaults, and only when their values file is missing. Existing
+                spokes stay restricted.
 
 Template-owned paths (.axle-fleet.yaml `owned`) are rewritten on every run; every other file is seeded once and
 afterwards only its generated blocks change. python3 stdlib only.
@@ -212,7 +217,15 @@ def main(argv=None) -> int:
     ap.add_argument(
         "--new-spokes",
         action="store_true",
-        help="mark this render as creating new spokes (spoke-creation path)",
+        help="mark this render as creating a new fleet (spoke-creation path)",
+    )
+    ap.add_argument(
+        "--new-spoke",
+        action="append",
+        default=[],
+        dest="new_spoke",
+        metavar="SLUG",
+        help="mark one spoke as newly added to an existing fleet",
     )
     a = ap.parse_args(argv)
 
@@ -249,7 +262,16 @@ def main(argv=None) -> int:
         c.boards_block = fleet_block(boards_values, "install")
         c.spoke_blocks = {}
         c.spoke_files = set()
-        c.new_spokes = bool(a.new_spokes)
+        named_new = list(a.new_spoke or [])
+        known = {t["slug"] for t in c.tenants}
+        unknown = [slug for slug in named_new if slug not in known]
+        if unknown:
+            raise InputError(
+                "--new-spoke names a slug that is not in the answers' tenants: "
+                + ", ".join(unknown)
+            )
+        c.new_spokes = bool(a.new_spokes) or bool(named_new)
+        c.new_spoke_slugs = None if a.new_spokes else set(named_new)
         for t in c.tenants:
             spoke_values = os.path.join(fleet_root, f"spokes/{t['slug']}/values.yaml")
             if os.path.isfile(spoke_values):

@@ -2153,6 +2153,130 @@ class SpokeTeamsTest(unittest.TestCase):
         for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
             self.assertNotIn(key, kept)
 
+    def _add_tenant_outputs(self, inputs, source, dest, vault_suffix, id_base):
+        cloned = json.loads(json.dumps(inputs))
+        cloned["tenant_container_names"]["value"][dest] = {
+            purpose: name.replace(source, dest)
+            for purpose, name in cloned["tenant_container_names"]["value"][
+                source
+            ].items()
+        }
+        cloned["tenant_key_vault_names"]["value"][dest] = f"kv-ax1-t-{vault_suffix}"
+        cloned["tenant_key_vault_uris"]["value"][dest] = (
+            f"https://kv-ax1-t-{vault_suffix}.vault.azure.net/"
+        )
+        tenants = cloned["platform_cloud_azure"]["value"]["keyVaults"]["tenants"]
+        tenants[dest] = f"https://kv-ax1-t-{vault_suffix}.vault.azure.net/"
+        ids = cloned["entra_application_client_ids"]["value"]
+        ids[f"{dest}/broker"] = f"00000402-0000-4000-8000-{id_base:012d}"
+        wib = cloned["workload_identity_bindings"]["value"]
+        cloud_wib = cloned["platform_cloud_azure"]["value"]["workloadIdentity"]
+        for i, role in enumerate(
+            ("sidecar", "pulse", "external-secrets", "module-planka", "module-rag-api")
+        ):
+            src_key = f"spoke-{source}/{role}"
+            dst_key = f"spoke-{dest}/{role}"
+            client = f"0000010e-0000-4000-8000-{id_base + i:012d}"
+            wib[dst_key] = client
+            if src_key in cloud_wib:
+                cloud_wib[dst_key] = client
+        return cloned
+
+    def test_adding_a_teams_spoke_opens_only_the_new_spoke(self):
+        # Documented add-spoke path: existing fleet, one new Teams slug.
+        # Only that slug is marked new; the existing spoke keeps its restrictions.
+        inputs = self._teams_inputs()
+        r = run(self.dir, answers_path=self.answers, inputs_path=inputs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        existing_path = self.dir / "spokes/example-tenant/values.yaml"
+        values = install_block(existing_path)
+        ms = values["gateway"]["baseConfigOverrides"]["channels"]["msteams"]
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            ms.pop(key, None)
+        write_install(existing_path, values)
+
+        answers = self.dir.parent / "install-added.yaml"
+        answers.write_text(
+            self.answers.read_text()
+            + "  - slug: example-two\n"
+            + "    displayName: Example Two\n"
+            + "    modules: [planka, rag-api]\n"
+            + "    monthlyUsd: 200\n"
+            + "    teams: true\n"
+        )
+        added_inputs = self._add_tenant_outputs(
+            json.loads(inputs.read_text()),
+            "example-tenant",
+            "example-two",
+            "e2e2e2e2",
+            500,
+        )
+        added_inputs["teams_manifest_inputs"]["value"]["example-two"] = {
+            "botId": "b1",
+            "validDomains": ["y"],
+        }
+        added_path = self.dir.parent / "inputs-added.json"
+        added_path.write_text(json.dumps(added_inputs))
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(GEN),
+                str(self.dir),
+                "--inputs",
+                str(added_path),
+                "--answers",
+                str(answers),
+                "--release",
+                RELEASE,
+                "--pins",
+                str(PINS),
+                "--new-spoke",
+                "example-two",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        new_ms = self._msteams_base(
+            yamlio.load_file(str(self.dir / "spokes/example-two/values.yaml"))
+        )
+        self.assertEqual(
+            (
+                new_ms["dmPolicy"],
+                new_ms["allowFrom"],
+                new_ms["groupPolicy"],
+                new_ms["groupAllowFrom"],
+            ),
+            ("open", ["*"], "open", ["*"]),
+        )
+        kept = self._msteams_base(install_block(existing_path))
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            self.assertNotIn(key, kept)
+        # Naming an existing slug must not widen it: the values file already exists.
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(GEN),
+                str(self.dir),
+                "--inputs",
+                str(added_path),
+                "--answers",
+                str(answers),
+                "--release",
+                RELEASE,
+                "--pins",
+                str(PINS),
+                "--new-spoke",
+                "example-tenant",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        kept = self._msteams_base(install_block(existing_path))
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            self.assertNotIn(key, kept)
+
     def test_teams_without_a_bot_is_refused(self):
         r = run(self.dir, answers_path=self.answers)
         self.assertNotEqual(r.returncode, 0)

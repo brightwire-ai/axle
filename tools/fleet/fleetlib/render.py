@@ -177,8 +177,11 @@ class Ctx:
         self.spoke_files = set()
         # Open Teams defaults are written only when the caller marks the render
         # as creating new spokes. Missing files alone are not that signal:
-        # older drift tools render into an empty directory.
+        # older drift tools render into an empty directory. new_spoke_slugs is
+        # None when every missing spoke is new (--new-spokes); a set names the
+        # slugs added to an existing fleet (--new-spoke).
         self.new_spokes = False
+        self.new_spoke_slugs = None
         self.release = release
         self.template_version = template_version
         o = outputs
@@ -2736,13 +2739,14 @@ def spoke_teams_access_policy(c: Ctx, slug: str) -> dict:
     """DM/group policy keys for a Teams spoke.
 
     Open defaults are written only when the caller marks the spoke as new
-    (`new-fleet.py --new-spokes`, used by the spoke-creation path) and the
-    spoke values file does not already exist. With no explicit new-spoke
-    signal, the open defaults are left out. An existing spoke keeps whatever
-    access keys its generated block already has. That leaves a restrictive
-    flat overlay, including a converted spoke's pairing or allowlist policy,
-    in force: sibling keys beside the overlay $include win, so writing open
-    defaults on re-render or adoption would widen access.
+    (`new-fleet.py --new-spokes` for a new fleet, or `--new-spoke <slug>`
+    when adding that spoke to an existing fleet) and the spoke values file
+    does not already exist. With no explicit new-spoke signal, the open
+    defaults are left out. An existing spoke keeps whatever access keys its
+    generated block already has. That leaves a restrictive flat overlay,
+    including a converted spoke's pairing or allowlist policy, in force:
+    sibling keys beside the overlay $include win, so writing open defaults
+    on re-render or adoption would widen access.
     """
     previous = c.spoke_blocks.get(slug) or {}
 
@@ -2770,7 +2774,10 @@ def spoke_teams_access_policy(c: Ctx, slug: str) -> dict:
     kept = {k: prev_ms[k] for k in TEAMS_ACCESS_POLICY_KEYS if k in prev_ms}
     if kept:
         return kept
-    if slug in c.spoke_files or not c.new_spokes:
+    marked_new = c.new_spokes and (
+        c.new_spoke_slugs is None or slug in c.new_spoke_slugs
+    )
+    if slug in c.spoke_files or not marked_new:
         return {}
     return {
         "dmPolicy": TEAMS_OPEN_ACCESS_POLICY["dmPolicy"],

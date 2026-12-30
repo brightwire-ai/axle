@@ -125,7 +125,8 @@ The authorized infrastructure executor, in the authorized workspace:
    slug stops.
 2. Write the current Terraform outputs again beside the install answers. Add this slug to
    `tenants` in the install answers.
-3. Re-render with the fleet generator from those two files and the adopted release. One
+3. Re-render with the fleet generator from those two files and the adopted release,
+   passing `--new-spoke <slug>` so only this new spoke is marked as new. One
    pull request, one slug.
 
 The pull request must preserve existing tenants, endpoints and writers. A diff that changes
