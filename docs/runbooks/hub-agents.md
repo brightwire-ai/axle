@@ -107,7 +107,11 @@ audit `review.posted`. After it: `postedAs: review` and an `Approved` review by 
   blocking-severity labeled finding, and it does not run when independent verification failed or
   the reviewed input was incomplete. Unlabeled prose and non-blocking labels (`nit`, `minor`,
   `informational`, `non-blocking`) do not prevent dismissal. The review sweep also catches up an
-  already-decided no-blocker head that still has leftover change requests. Another reviewer's
+  already-decided no-blocker head that still has leftover change requests: non-manual hub reviews
+  with recorded `dismissEligible: true` dismiss directly, while older hub reviews without recorded
+  eligibility are never used to dismiss directly and instead trigger at most one fresh automatic
+  review of that head (audited `review.rerequested` with reason `self-dismiss-legacy-catchup`) when
+  a strictly older own `CHANGES_REQUESTED` review remains on a different commit. Another reviewer's
   review is not dismissed, and
   non-routine paths are still not approved. Branch rules that restrict who may dismiss a review
   can still refuse the call; a refusal is audited and does not fail the posted review.

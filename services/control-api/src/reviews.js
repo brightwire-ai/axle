@@ -495,6 +495,7 @@ const CHANGES_REQUESTED_FINDING_LABEL_SET = new Set(CHANGES_REQUESTED_FINDING_LA
 
 /** Catch-up dismissal of leftover change requests on an already-decided head. */
 export const SELF_DISMISS_CATCHUP_MIN_INTERVAL_MS = 5 * 60 * 1000;
+export const SELF_DISMISS_LEGACY_CATCHUP_REASON = 'self-dismiss-legacy-catchup';
 
 /** Leading explicitly delimited severity label on a finding, or null when unlabeled. */
 export function findingSeverityLabel(finding) {
@@ -525,16 +526,6 @@ export function reviewRequestsChanges(parsed) {
   return findings.some((finding) => findingRequestsChanges(finding));
 }
 
-/** Findings listed as markdown bullets on a posted review body. */
-export function findingsFromReviewBody(body) {
-  return String(body || '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith('- '))
-    .map((line) => line.slice(2).trim())
-    .filter(Boolean);
-}
-
 /** True only when the model answer is well-formed and claims no remaining blockers. */
 export function verdictClearsBlockers(parsed) {
   if (parsed?.verdictStrict !== true || parsed.findingsValid !== true) return false;
@@ -542,29 +533,6 @@ export function verdictClearsBlockers(parsed) {
   if (parsed.noBlockers !== true) return false;
   if (parsed.verdict !== 'approve' && parsed.verdict !== 'comment') return false;
   return !reviewRequestsChanges(parsed);
-}
-
-function recordedIndependenceOk(independence) {
-  if (!independence || typeof independence !== 'object') return false;
-  if (independence.sameModelFamily === true) return false;
-  // `decide()` records `caller-reported` or `gateway-config`; automatic hub
-  // reviews use LiteLLM provenance sources (`litellm-*`).
-  if (
-    independence.modelSource === 'caller-reported' ||
-    independence.modelSource === 'gateway-config'
-  ) {
-    return false;
-  }
-  if (Object.hasOwn(independence, 'ok')) return independence.ok === true;
-  if (independence.bestEffort === true) return false;
-  if (!independence.reviewerFamily) return false;
-  if (!Array.isArray(independence.coderFamilies) || independence.coderFamilies.length === 0) {
-    return false;
-  }
-  const reviewerFamily = String(independence.reviewerFamily).toLowerCase();
-  return !independence.coderFamilies.some(
-    (family) => String(family || '').toLowerCase() === reviewerFamily,
-  );
 }
 
 function reviewIsOlder(candidate, posted) {
@@ -575,6 +543,35 @@ function reviewIsOlder(candidate, posted) {
   const candidateId = Number(candidate?.id);
   const postedId = Number(posted?.id);
   return Number.isInteger(candidateId) && Number.isInteger(postedId) && candidateId < postedId;
+}
+
+function findOwnSupersededChangeRequests(
+  items,
+  { postedReview, postedId, postedCommit, ownLogin },
+) {
+  if (!Array.isArray(items) || !postedReview?.submittedAt || !postedCommit || !ownLogin) {
+    return [];
+  }
+  const newerOwn = items.some((rv) => {
+    if (!rv || Number(rv.id) === postedId) return false;
+    const author = String(rv.author || '')
+      .trim()
+      .toLowerCase();
+    return author === ownLogin && !reviewIsOlder(rv, postedReview);
+  });
+  if (newerOwn) return [];
+  return items.filter((rv) => {
+    if (!rv || String(rv.state || '').toUpperCase() !== 'CHANGES_REQUESTED') return false;
+    const author = String(rv.author || '')
+      .trim()
+      .toLowerCase();
+    if (!author || author !== ownLogin) return false;
+    const reviewId = Number(rv.id);
+    if (!Number.isInteger(reviewId) || reviewId <= 0) return false;
+    if (reviewId === postedId) return false;
+    if (!reviewIsOlder(rv, postedReview)) return false;
+    return Boolean(rv.commitId && !sameSha(rv.commitId, postedCommit));
+  });
 }
 
 /** Markdown body of a posted review; identical header for auto and manual decisions. */
@@ -776,6 +773,7 @@ export class Reviews {
     this.requestLocks = new Map(); // `${repo.toLowerCase()}#${prNumber}` -> serialized promise tail
     this.reconcileLocks = new Map(); // `${reviewId}:${sha.toLowerCase()}` -> serialized promise tail
     this.selfDismissCatchUpAt = new Map(); // `${repo}#${pr}#${sha}` -> last catch-up attempt ms
+    this.selfDismissLegacyRequested = new Set(); // `${repo}#${pr}#${sha}` -> attempted legacy fresh review
     this.litellmDeploymentCache = null; // { exp, byId: Map<string, { id, modelName, upstream, provider }> }
   }
 
@@ -1885,30 +1883,20 @@ export class Reviews {
       if (!postedReview.submittedAt) return;
       const postedCommit = postedReview.commitId || posted?.commitId || pinnedSha;
       if (!postedCommit || !sameSha(postedCommit, pinnedSha)) return;
-      const newerOwn = listed.items.some((rv) => {
-        if (!rv || Number(rv.id) === postedId) return false;
-        const author = String(rv.author || '')
-          .trim()
-          .toLowerCase();
-        return author === ownLogin && !reviewIsOlder(rv, postedReview);
+      const superseded = findOwnSupersededChangeRequests(listed.items, {
+        postedReview,
+        postedId,
+        postedCommit,
+        ownLogin,
       });
-      if (newerOwn) return;
+      if (!superseded.length) return;
       const shortSha = String(pinnedSha).slice(0, 7);
       const reviewUrl =
         posted?.url ||
         `https://github.com/${review.repo}/pull/${review.prNumber}#pullrequestreview-${postedId}`;
       const message = `Superseded by ${reviewUrl} on ${shortSha}: no blocking findings. Non-routine paths are not approved.`;
-      for (const rv of listed.items) {
-        if (!rv || String(rv.state || '').toUpperCase() !== 'CHANGES_REQUESTED') continue;
-        const author = String(rv.author || '')
-          .trim()
-          .toLowerCase();
-        if (!author || author !== ownLogin) continue;
+      for (const rv of superseded) {
         const reviewId = Number(rv.id);
-        if (!Number.isInteger(reviewId) || reviewId <= 0) continue;
-        if (reviewId === postedId) continue;
-        if (!reviewIsOlder(rv, postedReview)) continue;
-        if (!rv.commitId || sameSha(rv.commitId, postedCommit)) continue;
         try {
           if (!(await this.livePullStillPinned(review, pinnedSha))) return;
         } catch (err) {
@@ -1984,20 +1972,21 @@ export class Reviews {
   }
 
   /**
-   * True when an already-decided review on the current head is a no-blocker
-   * verdict that may clear leftover change requests. Requires the review.posted
-   * audit event; honors dismissEligible when recorded, and for older automatic
-   * hub reviews refuses manual decisions, downgrades other than
-   * non_routine_paths, sameModelFamily, and failed independence checks.
+   * Classify an already-decided review on the current head for catch-up:
+   * - `'eligible'`: recorded `dismissEligible: true` (and `manual !== true`)
+   * - `'legacy'`: `review.posted` audit event exists without `dismissEligible`
+   * - `'ineligible'`: not eligible (tenant, non-review post, wrong state/verdict,
+   *   `manual: true`, or recorded `dismissEligible: false`)
+   * - `'missing'`: `review.posted` audit event unavailable or mismatched
    */
-  async decidedReviewClearsBlockers(review, postedReview) {
-    if (!review || !postedReview) return false;
-    if (this.isTenantReview(review)) return false;
-    if (review.postedAs !== 'review') return false;
-    if (review.verdict !== 'comment' && review.verdict !== 'approve') return false;
+  async classifyDecidedReviewForCatchUp(review, postedReview) {
+    if (!review || !postedReview) return 'ineligible';
+    if (this.isTenantReview(review)) return 'ineligible';
+    if (review.postedAs !== 'review') return 'ineligible';
+    if (review.verdict !== 'comment' && review.verdict !== 'approve') return 'ineligible';
     const state = String(postedReview.state || '').toUpperCase();
-    if (state !== 'COMMENTED' && state !== 'APPROVED') return false;
-    if (typeof this.audit?.list !== 'function') return false;
+    if (state !== 'COMMENTED' && state !== 'APPROVED') return 'ineligible';
+    if (typeof this.audit?.list !== 'function') return 'missing';
     let posted;
     try {
       const events = await this.audit.list(review.slug, {
@@ -2013,79 +2002,66 @@ export class Reviews {
         review: review.id,
         error: err?.message || String(err),
       });
-      return false;
+      return 'missing';
     }
-    if (!posted?.data || typeof posted.data !== 'object') return false;
+    if (!posted?.data || typeof posted.data !== 'object') return 'missing';
     const data = posted.data;
     if (
       data.githubReviewId != null &&
       postedReview.id != null &&
       Number(data.githubReviewId) !== Number(postedReview.id)
     ) {
-      return false;
+      return 'missing';
     }
     if (Object.hasOwn(data, 'dismissEligible')) {
-      return data.manual !== true && data.dismissEligible === true;
+      return data.manual !== true && data.dismissEligible === true ? 'eligible' : 'ineligible';
     }
-    // Older automatic hub reviews predate dismissEligible. Refuse manual
-    // decisions, downgrades other than non_routine_paths, sameModelFamily, and
-    // failed independence checks.
-    if (data.manual === true) return false;
-    const expectedActor = `hub-agent:${this.cfg.persona}`;
-    if (posted.actor !== expectedActor || review.reviewer !== expectedActor) return false;
-    if (!review.model || review.model === 'n/a' || String(review.model).startsWith('rule:')) {
-      return false;
-    }
-    if (
-      Object.hasOwn(data, 'model') &&
-      (!data.model || data.model === 'n/a' || String(data.model).startsWith('rule:'))
-    ) {
-      return false;
-    }
-    if (data.model && data.model !== review.model) return false;
-    if (data.postedAs && data.postedAs !== 'review') return false;
-    if (data.verdict && data.verdict !== 'comment' && data.verdict !== 'approve') return false;
-    if (
-      Object.hasOwn(data, 'sha') &&
-      (!data.sha || (review.headSha && !sameSha(data.sha, review.headSha)))
-    ) {
-      return false;
-    }
-    if (data.downgraded === true && data.downgradedReason !== 'non_routine_paths') return false;
-    if (data.downgradedReason && data.downgradedReason !== 'non_routine_paths') return false;
-    if (data.sameModelFamily === true) return false;
-    if (data.independence != null && !recordedIndependenceOk(data.independence)) return false;
-    // Older rows predate noBlockers and do not persist incomplete-input flags
-    // (filesComplete, metaLookupFailed, diffTruncated, headMovedDuringRead)
-    // other than sha, so unlabeled non-blocking findings are still cleared.
-    const findings = findingsFromReviewBody(postedReview.body);
-    return !findings.some((finding) => findingRequestsChanges(finding));
+    if (data.manual === true) return 'ineligible';
+    return 'legacy';
   }
 
   /**
-   * When the current head already has a decided no-blocker review, dismiss this
-   * App's leftover CHANGES_REQUESTED reviews. Idempotent: dismissed reviews are
-   * no longer CHANGES_REQUESTED. Rate-limited per pull request and head.
+   * True only when an already-decided review on the current head has a recorded
+   * `dismissEligible: true` (and is not manual). Reviews posted before
+   * `dismissEligible` existed are never used to dismiss directly.
+   */
+  async decidedReviewClearsBlockers(review, postedReview) {
+    return (await this.classifyDecidedReviewForCatchUp(review, postedReview)) === 'eligible';
+  }
+
+  /**
+   * When the current head already has a decided hub review with leftover own
+   * CHANGES_REQUESTED reviews on strictly older commits:
+   * - If `dismissEligible: true` is recorded, dismiss those reviews directly.
+   * - If the review predates `dismissEligible`, request at most one fresh
+   *   automatic review of the same head so it records eligibility and runs the
+   *   normal post-time dismissal path.
+   * Returns true only when a fresh automatic review was requested.
    */
   async catchUpOwnSupersededChangeRequests(review, live) {
     try {
-      if (this.cfg.selfDismissSuperseded !== true) return;
-      if (!review || !live) return;
-      if (review.postedAs !== 'review') return;
-      if (review.verdict !== 'comment' && review.verdict !== 'approve') return;
+      if (this.cfg.selfDismissSuperseded !== true) return false;
+      if (!review || !live) return false;
+      if (this.isTenantReview(review)) return false;
+      if (review.postedAs !== 'review') return false;
+      if (review.verdict !== 'comment' && review.verdict !== 'approve') return false;
       const pinnedSha = review.headSha || live.headSha || null;
-      if (!pinnedSha || !live.headSha || !sameSha(pinnedSha, live.headSha)) return;
+      if (!pinnedSha || !live.headSha || !sameSha(pinnedSha, live.headSha)) return false;
       const postedId = Number(review.githubReviewId);
-      if (!Number.isInteger(postedId) || postedId <= 0) return;
+      if (!Number.isInteger(postedId) || postedId <= 0) return false;
       const key = `${String(review.repo || '')
         .trim()
         .toLowerCase()}#${review.prNumber}#${String(pinnedSha).toLowerCase()}`;
       const last = this.selfDismissCatchUpAt.get(key) || 0;
-      if (this.now() - last < SELF_DISMISS_CATCHUP_MIN_INTERVAL_MS) return;
+      if (this.now() - last < SELF_DISMISS_CATCHUP_MIN_INTERVAL_MS) return false;
       this.selfDismissCatchUpAt.set(key, this.now());
       const poster = this.reviewerGithub || this.github;
-      if (typeof poster?.listPullRequestReviewsAll !== 'function') return;
+      if (typeof poster?.listPullRequestReviewsAll !== 'function') return false;
       const identity = await this.postingIdentity(review);
+      const ownLogin = String(identity?.botLogin || '')
+        .trim()
+        .toLowerCase();
+      if (!ownLogin) return false;
       let listed;
       try {
         listed = await poster.listPullRequestReviewsAll(review.repo, review.prNumber, {
@@ -2097,26 +2073,77 @@ export class Reviews {
           review: review.id,
           error: err?.message || String(err),
         });
-        return;
+        return false;
       }
-      if (listed?.complete !== true || !Array.isArray(listed.items)) return;
+      if (listed?.complete !== true || !Array.isArray(listed.items)) return false;
       const postedReview = listed.items.find((rv) => Number(rv?.id) === postedId);
-      if (!postedReview) return;
-      if (!(await this.decidedReviewClearsBlockers(review, postedReview))) return;
-      await this.dismissOwnSupersededChangeRequests(review, {
-        posted: postedReview,
-        postedAs: 'review',
-        pinnedSha,
-        actor: review.reviewer || `hub-agent:${this.cfg.persona}`,
-        poster,
-        botLogin: identity.botLogin,
-        dismissEligible: true,
+      if (!postedReview) return false;
+      const postedState = String(postedReview.state || '').toUpperCase();
+      if (postedState !== 'COMMENTED' && postedState !== 'APPROVED') return false;
+      const postedCommit = postedReview.commitId || pinnedSha;
+      if (!postedReview.submittedAt || !postedCommit || !sameSha(postedCommit, pinnedSha)) {
+        return false;
+      }
+      const superseded = findOwnSupersededChangeRequests(listed.items, {
+        postedReview,
+        postedId,
+        postedCommit,
+        ownLogin,
       });
+      if (!superseded.length) return false;
+      const classification = await this.classifyDecidedReviewForCatchUp(review, postedReview);
+      if (classification === 'eligible') {
+        await this.dismissOwnSupersededChangeRequests(review, {
+          posted: postedReview,
+          postedAs: 'review',
+          pinnedSha,
+          actor: review.reviewer || `hub-agent:${this.cfg.persona}`,
+          poster,
+          botLogin: identity.botLogin,
+          dismissEligible: true,
+        });
+        return false;
+      }
+      if (classification !== 'legacy') return false;
+      if (!this.autoEnabled) {
+        log.debug('superseded review catch-up: auto review disabled, skipping legacy re-review', {
+          review: review.id,
+          repo: review.repo,
+          prNumber: review.prNumber,
+          headSha: pinnedSha,
+        });
+        return false;
+      }
+      if (this.selfDismissLegacyRequested.has(key)) return false;
+      this.selfDismissLegacyRequested.add(key);
+      try {
+        await this.requestManual({
+          repo: review.repo,
+          prNumber: review.prNumber,
+          actor: 'hub-poller',
+          principal: { kind: 'hub', persona: 'poller' },
+          fresh: true,
+          headSha: pinnedSha,
+          reason: SELF_DISMISS_LEGACY_CATCHUP_REASON,
+        });
+        return true;
+      } catch (err) {
+        log.warn('superseded review catch-up: fresh automatic review skipped', {
+          review: review.id,
+          repo: review.repo,
+          prNumber: review.prNumber,
+          headSha: pinnedSha,
+          status: err?.status ?? null,
+          error: err?.message || String(err),
+        });
+        return false;
+      }
     } catch (err) {
       log.warn('superseded review catch-up failed', {
         review: review?.id,
         error: err?.message || String(err),
       });
+      return false;
     }
   }
 
@@ -5536,7 +5563,9 @@ export class Reviews {
               await this.reconcileIndependentReviewStatus(decided, {
                 liveHeadSha: live.headSha,
               });
-              await this.catchUpOwnSupersededChangeRequests(decided, live);
+              if (await this.catchUpOwnSupersededChangeRequests(decided, live)) {
+                out.rerequested += 1;
+              }
             }
             // A hub review that failed on reviewer infrastructure is retried on the same head, with a
             // backoff and a cap. Every other decided row on an unchanged head is left alone.

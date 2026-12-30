@@ -400,9 +400,14 @@ against a different commit are dismissed. A change request on the same commit is
 automatically. Manual decisions do not dismiss earlier change requests. The head is re-read before
 each dismissal. Another reviewer's review is left in place. The review sweep also catches up an
 already-decided no-blocker head that still has leftover change requests; that catch-up is idempotent
-and rate-limited, and requires a `review.posted` audit event (honoring `dismissEligible` when
-recorded, and for older automatic hub reviews refusing manual decisions, missing audit events,
-downgrades other than `non_routine_paths`, `sameModelFamily`, or failed independence checks).
+and rate-limited, and only non-manual hub reviews with a recorded `dismissEligible: true` on their
+`review.posted` audit event dismiss directly. Older hub reviews without a recorded `dismissEligible`
+are never used to dismiss directly: when the pull request still has a strictly older own
+`CHANGES_REQUESTED` review on a different commit, the sweep requests at most one fresh automatic
+review of that head (audited `review.rerequested` with reason `self-dismiss-legacy-catchup`), which
+records `dismissEligible` and goes through the normal post-time dismissal path. Refusals (pending,
+changes requested on this head, approved head, or fresh-review limit) are skipped without retrying
+that head in the same process.
 Dismissal is audited `review.dismissed`; a failed dismissal is
 audited `review.dismiss-failed`, logged, and does not fail the review. Non-routine paths are still not approved. The review body starts with
 `**Reviewer:** ${REVIEWER_DISPLAY} (hub reviewer persona \`${REVIEWER_PERSONA}\`) · model \`<model>\` via LiteLLM · runner \`<id8>\` · review \`<id8>\``,

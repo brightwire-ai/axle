@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DIFF_CAP, Reviews } from '../src/reviews.js';
+import { DIFF_CAP, Reviews, SELF_DISMISS_LEGACY_CATCHUP_REASON } from '../src/reviews.js';
 import { FakeAudit, FakeGitHubApp, MemPool } from './fakes.js';
 
 const ROUTINE = ['docs/**', 'spokes/*/values.yaml', 'spokes/*/modules.yaml', 'versions.yaml'];
@@ -56,7 +56,9 @@ function priorChangeRequest({
 function build({
   files = ['docs/a.md', 'hub/values.yaml'],
   answer = CLEAR,
+  auto = true,
   selfDismissSuperseded,
+  maxFreshReviewsPerHead,
   prAuthor = 'pr-author',
   diff,
 } = {}) {
@@ -69,6 +71,8 @@ function build({
   });
   const reviewerGithub = new FakeGitHubApp({ slug: 'axle-reviewer', prAuthor });
   reviewerGithub.priorReviews = [priorChangeRequest()];
+  const llm = { calls: 0 };
+  const baseFetch = fakeLlm(answer);
   const reviews = new Reviews({
     pool,
     audit,
@@ -76,17 +80,21 @@ function build({
     reviewerGithub,
     config: {
       routinePaths: ROUTINE,
-      auto: true,
+      auto,
       llmKey: 'sk-reviewer-key',
       model: 'reviewer',
       persona: 'governance',
       display: 'Reviewer',
       llmProxyUrl: 'http://llm-proxy:4000',
       ...(selfDismissSuperseded === undefined ? {} : { selfDismissSuperseded }),
+      ...(maxFreshReviewsPerHead === undefined ? {} : { maxFreshReviewsPerHead }),
     },
-    fetchImpl: fakeLlm(answer),
+    fetchImpl: async (...args) => {
+      llm.calls += 1;
+      return baseFetch(...args);
+    },
   });
-  return { pool, audit, github, reviewerGithub, reviews };
+  return { pool, audit, github, reviewerGithub, reviews, llm };
 }
 
 test('no blockers on the current head: dismiss this reviewer own CHANGES_REQUESTED', async () => {
@@ -502,6 +510,7 @@ function seedDecidedHead({
   audit,
   reviewerGithub,
   reviewId = 'rev-decided-head',
+  slug = 'hub',
   findings = ['nit: rename the helper'],
   githubReviewId = 88,
   reviewer = 'hub-agent:governance',
@@ -526,7 +535,7 @@ function seedDecidedHead({
   pool.tables.reviews.push({
     id: reviewId,
     runner_id: RUNNER.id,
-    slug: 'hub',
+    slug,
     repo: RUNNER.repo,
     pr_number: 7,
     pr_url: RUNNER.pr.url,
@@ -546,7 +555,7 @@ function seedDecidedHead({
     audit.events.push({
       id: `audit-${reviewId}`,
       ts: '2026-06-01T00:00:00Z',
-      slug: 'hub',
+      slug,
       event: 'review.posted',
       actor: auditActor,
       subject: reviewId,
@@ -565,18 +574,20 @@ function seedDecidedHead({
       },
     });
   }
+  const postedReview = {
+    id: githubReviewId,
+    author: OWN,
+    state,
+    body,
+    submittedAt: '2026-06-01T00:00:00Z',
+    commitId: HEAD,
+    url: `https://github.com/your-org/fleet-repo/pull/7#pullrequestreview-${githubReviewId}`,
+  };
   reviewerGithub.priorReviews = [
     ...(priorReviews ?? [priorChangeRequest({ id: 42, author: OWN, commitId: OLD })]),
-    {
-      id: githubReviewId,
-      author: OWN,
-      state,
-      body,
-      submittedAt: '2026-06-01T00:00:00Z',
-      commitId: HEAD,
-      url: `https://github.com/your-org/fleet-repo/pull/7#pullrequestreview-${githubReviewId}`,
-    },
+    postedReview,
   ];
+  return postedReview;
 }
 
 function buildSweep(opts = {}) {
@@ -589,10 +600,13 @@ function buildSweep(opts = {}) {
 }
 
 test('the sweep catches up an already-decided no-blocker head with leftover change requests', async () => {
-  const { pool, audit, reviewerGithub, reviews } = buildSweep();
+  const { pool, audit, reviewerGithub, reviews, llm } = buildSweep();
   seedDecidedHead({ pool, audit, reviewerGithub, auditData: { dismissEligible: true } });
   const first = await reviews.sweepOpenPulls();
   assert.equal(first.errors, 0);
+  assert.equal(first.rerequested, 0);
+  assert.equal(llm.calls, 0);
+  assert.equal(pool.tables.reviews.length, 1);
   assert.equal(reviewerGithub.dismissals.length, 1);
   assert.equal(reviewerGithub.dismissals[0].id, 42);
   const dismissed = audit.events.filter((e) => e.event === 'review.dismissed');
@@ -602,8 +616,8 @@ test('the sweep catches up an already-decided no-blocker head with leftover chan
   assert.equal(dismissed[0].data.sha, HEAD);
 });
 
-test('the catch-up sweep honors dismissEligible false even with non-blocking findings', async () => {
-  const { pool, audit, reviewerGithub, reviews } = buildSweep();
+test('the catch-up sweep honors dismissEligible false without dismissing or re-reviewing', async () => {
+  const { pool, audit, reviewerGithub, reviews, llm } = buildSweep();
   seedDecidedHead({
     pool,
     audit,
@@ -611,44 +625,83 @@ test('the catch-up sweep honors dismissEligible false even with non-blocking fin
     findings: ['nit: rename the helper'],
     auditData: { dismissEligible: false },
   });
-  await reviews.sweepOpenPulls();
+  const result = await reviews.sweepOpenPulls();
+  assert.equal(result.errors, 0);
+  assert.equal(result.rerequested, 0);
   assert.equal(reviewerGithub.dismissals.length, 0);
+  assert.equal(llm.calls, 0);
+  assert.equal(pool.tables.reviews.length, 1);
+  assert.equal(audit.events.filter((e) => e.event === 'review.rerequested').length, 0);
 });
 
 test('the catch-up sweep refuses when the review.posted audit event is missing', async () => {
-  const { pool, audit, reviewerGithub, reviews } = buildSweep();
+  const { pool, audit, reviewerGithub, reviews, llm } = buildSweep();
   seedDecidedHead({ pool, audit, reviewerGithub, omitAudit: true });
   await reviews.sweepOpenPulls();
   assert.equal(reviewerGithub.dismissals.length, 0);
+  assert.equal(llm.calls, 0);
+  assert.equal(pool.tables.reviews.length, 1);
 });
 
-test('the catch-up sweep refuses legacy audit downgraded for independent verification', async () => {
-  for (const downgradedReason of [
-    'same_model_family',
-    'unknown_model_family',
-    'untrusted_model_source',
-  ]) {
-    const { pool, audit, reviewerGithub, reviews } = buildSweep();
-    seedDecidedHead({
-      pool,
-      audit,
-      reviewerGithub,
-      auditData: { downgraded: true, downgradedReason },
-    });
-    await reviews.sweepOpenPulls();
-    assert.equal(reviewerGithub.dismissals.length, 0, downgradedReason);
-  }
+test('legacy row without dismissEligible does not dismiss directly even when independence looks fine', async () => {
+  const { pool, audit, reviewerGithub, reviews, llm } = buildSweep({ auto: false });
+  const postedReview = seedDecidedHead({
+    pool,
+    audit,
+    reviewerGithub,
+    auditData: {
+      independence: {
+        seat: 'governance',
+        reviewerModel: 'anthropic/claude-x',
+        reviewerFamily: 'anthropic',
+        coderModels: ['openai/gpt-5'],
+        coderFamilies: ['openai'],
+        modelSource: 'litellm-response',
+        bestEffort: false,
+        sameModelFamily: false,
+      },
+    },
+  });
+  const row = await reviews.get('rev-decided-head');
+  assert.equal(await reviews.decidedReviewClearsBlockers(row, postedReview), false);
+  const result = await reviews.sweepOpenPulls();
+  assert.equal(result.errors, 0);
+  assert.equal(result.rerequested, 0);
+  assert.equal(reviewerGithub.dismissals.length, 0);
+  assert.equal(llm.calls, 0);
+  assert.equal(pool.tables.reviews.length, 1);
 });
 
-test('the catch-up sweep refuses legacy audit with sameModelFamily or non-ok independence', async () => {
+test('legacy row with a failed-independence shape (no ok key) does not dismiss directly', async () => {
   const cases = [
+    {
+      name: 'real failed-check shape with no ok key and no downgradedReason',
+      auditData: {
+        independence: {
+          seat: 'governance',
+          reviewerModel: 'anthropic/claude-x',
+          reviewerFamily: 'anthropic',
+          coderModels: ['openai/gpt-5'],
+          coderFamilies: ['openai'],
+          modelSource: 'litellm-response',
+          bestEffort: false,
+          sameModelFamily: false,
+        },
+      },
+    },
+    {
+      name: 'downgraded for same_model_family',
+      auditData: { downgraded: true, downgradedReason: 'same_model_family' },
+    },
     { name: 'sameModelFamily flag', auditData: { sameModelFamily: true } },
-    { name: 'independence ok false', auditData: { independence: { ok: false } } },
     {
       name: 'unknown reviewer family',
       auditData: {
         independence: {
+          seat: 'governance',
+          reviewerModel: 'unknown-model',
           reviewerFamily: null,
+          coderModels: ['openai/gpt-5'],
           coderFamilies: ['openai'],
           bestEffort: false,
           sameModelFamily: false,
@@ -660,7 +713,10 @@ test('the catch-up sweep refuses legacy audit with sameModelFamily or non-ok ind
       name: 'empty coder families',
       auditData: {
         independence: {
+          seat: 'governance',
+          reviewerModel: 'anthropic/claude-x',
           reviewerFamily: 'anthropic',
+          coderModels: [],
           coderFamilies: [],
           bestEffort: false,
           sameModelFamily: false,
@@ -672,7 +728,10 @@ test('the catch-up sweep refuses legacy audit with sameModelFamily or non-ok ind
       name: 'bestEffort independence',
       auditData: {
         independence: {
+          seat: 'governance',
+          reviewerModel: 'anthropic/claude-x',
           reviewerFamily: 'anthropic',
+          coderModels: ['openai/gpt-5'],
           coderFamilies: ['openai'],
           bestEffort: true,
           sameModelFamily: false,
@@ -680,65 +739,71 @@ test('the catch-up sweep refuses legacy audit with sameModelFamily or non-ok ind
         },
       },
     },
-    {
-      name: 'manual gateway-config independence',
-      auditData: {
-        independence: {
-          reviewerFamily: 'anthropic',
-          coderFamilies: ['openai'],
-          bestEffort: false,
-          sameModelFamily: false,
-          modelSource: 'gateway-config',
-        },
-      },
-    },
   ];
   for (const c of cases) {
-    const { pool, audit, reviewerGithub, reviews } = buildSweep();
-    seedDecidedHead({ pool, audit, reviewerGithub, auditData: c.auditData });
+    const { pool, audit, reviewerGithub, reviews } = buildSweep({ files: ['docs/runbook.md'] });
+    pool.tables.runners.push({
+      id: RUNNER.id,
+      slug: 'hub',
+      requester: 'hub',
+      task: { kind: 'llm' },
+      result: null,
+      llm_key_alias: null,
+      branch: 'card/x',
+      pr: RUNNER.pr,
+      repo: RUNNER.repo,
+    });
+    reviews.cfg.requireIndependentVerification = true;
+    const postedReview = seedDecidedHead({ pool, audit, reviewerGithub, auditData: c.auditData });
+    const row = await reviews.get('rev-decided-head');
+    assert.equal(await reviews.decidedReviewClearsBlockers(row, postedReview), false, c.name);
     await reviews.sweepOpenPulls();
     assert.equal(reviewerGithub.dismissals.length, 0, c.name);
   }
 });
 
-test('the catch-up sweep refuses legacy manual decisions regardless of model string', async () => {
-  const cases = [
-    {
-      name: 'hub actor with concrete model',
-      reviewer: 'hub',
-      auditActor: 'hub',
-      model: 'anthropic/claude-x',
+test('legacy manual decision by the reviewer seat itself does not dismiss directly', async () => {
+  const { pool, audit, reviewerGithub, reviews, llm } = buildSweep({
+    answer: {
+      verdict: 'comment',
+      summary: 'Still reviewing.',
+      findings: ['needs follow-up'],
+      no_blockers: false,
     },
-    {
-      name: 'other persona with concrete model',
-      reviewer: 'hub-agent:reviewer',
-      auditActor: 'hub-agent:reviewer',
-      model: 'anthropic/claude-x',
-    },
-    {
-      name: 'governance persona with n/a model',
-      reviewer: 'hub-agent:governance',
-      auditActor: 'hub-agent:governance',
-      model: 'n/a',
-    },
-  ];
-  for (const c of cases) {
-    const { pool, audit, reviewerGithub, reviews } = buildSweep();
-    seedDecidedHead({
-      pool,
-      audit,
-      reviewerGithub,
-      reviewer: c.reviewer,
-      auditActor: c.auditActor,
-      model: c.model,
-    });
-    await reviews.sweepOpenPulls();
-    assert.equal(reviewerGithub.dismissals.length, 0, c.name);
-  }
+  });
+  const postedReview = seedDecidedHead({
+    pool,
+    audit,
+    reviewerGithub,
+    reviewer: 'hub-agent:governance',
+    auditActor: 'hub-agent:governance',
+    model: 'anthropic/claude-x',
+  });
+  const row = await reviews.get('rev-decided-head');
+  assert.equal(await reviews.decidedReviewClearsBlockers(row, postedReview), false);
+  await reviews.sweepOpenPulls();
+  assert.equal(llm.calls, 1, 'fresh automatic review runs instead of trusting the legacy row');
+  assert.equal(reviewerGithub.dismissals.length, 0);
+
+  const autoOff = buildSweep({ auto: false });
+  const offPosted = seedDecidedHead({
+    pool: autoOff.pool,
+    audit: autoOff.audit,
+    reviewerGithub: autoOff.reviewerGithub,
+    reviewer: 'hub-agent:governance',
+    auditActor: 'hub-agent:governance',
+    model: 'anthropic/claude-x',
+  });
+  const offRow = await autoOff.reviews.get('rev-decided-head');
+  assert.equal(await autoOff.reviews.decidedReviewClearsBlockers(offRow, offPosted), false);
+  await autoOff.reviews.sweepOpenPulls();
+  assert.equal(autoOff.reviewerGithub.dismissals.length, 0);
+  assert.equal(autoOff.llm.calls, 0);
+  assert.equal(autoOff.pool.tables.reviews.length, 1);
 });
 
 test('manual decide records manual true, does not dismiss on post, and is refused by catch-up', async () => {
-  const { pool, audit, reviewerGithub, reviews } = buildSweep();
+  const { pool, audit, reviewerGithub, reviews, llm } = buildSweep();
   pool.tables.reviews.push({
     id: 'rev-manual',
     runner_id: RUNNER.id,
@@ -772,26 +837,156 @@ test('manual decide records manual true, does not dismiss on post, and is refuse
   assert.equal(reviewerGithub.dismissals.length, 0);
   await reviews.sweepOpenPulls();
   assert.equal(reviewerGithub.dismissals.length, 0);
+  assert.equal(llm.calls, 0);
+  assert.equal(pool.tables.reviews.length, 1);
 });
 
-test('legacy automatic non-routine downgrade with unlabeled non-blocking findings still dismisses', async () => {
-  const { pool, audit, reviewerGithub, reviews } = buildSweep();
+test('legacy head with a leftover own change request requests exactly one fresh automatic review', async () => {
+  let nowMs = Date.parse('2026-06-01T00:10:00Z');
+  const { pool, audit, reviewerGithub, reviews, llm } = buildSweep();
+  reviews.now = () => nowMs;
   seedDecidedHead({
     pool,
     audit,
     reviewerGithub,
-    findings: ['Consider extracting this helper.', 'Blocker from the last round is fixed.'],
+    findings: ['Consider extracting this helper.'],
     auditData: {
       downgraded: true,
       downgradedReason: 'non_routine_paths',
     },
   });
-  const result = await reviews.sweepOpenPulls();
-  assert.equal(result.errors, 0);
+
+  const first = await reviews.sweepOpenPulls();
+  assert.equal(first.errors, 0);
+  assert.equal(first.rerequested, 1);
+  assert.equal(llm.calls, 1);
+  assert.equal(pool.tables.reviews.length, 2);
+  const rerequested = audit.events.filter((e) => e.event === 'review.rerequested');
+  assert.equal(rerequested.length, 1);
+  assert.equal(rerequested[0].data.sameHead, true);
+  assert.equal(rerequested[0].data.priorReviewId, 'rev-decided-head');
+  assert.equal(rerequested[0].data.headSha, HEAD);
+  assert.equal(rerequested[0].data.reason, SELF_DISMISS_LEGACY_CATCHUP_REASON);
+  const freshPosted = audit.events.find(
+    (e) => e.event === 'review.posted' && e.subject !== 'rev-decided-head',
+  );
+  assert.ok(freshPosted);
+  assert.equal(freshPosted.data.manual, undefined);
+  assert.equal(freshPosted.data.noBlockers, true);
+  assert.equal(freshPosted.data.dismissEligible, true);
+  assert.equal(reviewerGithub.reviews.length, 1);
   assert.deepEqual(
     reviewerGithub.dismissals.map((d) => d.id),
     [42],
   );
+  const dismissed = audit.events.filter((e) => e.event === 'review.dismissed');
+  assert.equal(dismissed.length, 1);
+  assert.equal(dismissed[0].data.githubReviewId, reviewerGithub.reviews[0].id);
+
+  // Repeat immediately and after the catch-up rate-limit window: no second fresh review.
+  const second = await reviews.sweepOpenPulls();
+  assert.equal(second.errors, 0);
+  assert.equal(second.rerequested, 0);
+  nowMs += 6 * 60 * 1000;
+  const third = await reviews.sweepOpenPulls();
+  assert.equal(third.errors, 0);
+  assert.equal(third.rerequested, 0);
+  assert.equal(llm.calls, 1);
+  assert.equal(pool.tables.reviews.length, 2);
+  assert.equal(audit.events.filter((e) => e.event === 'review.rerequested').length, 1);
+  assert.equal(reviewerGithub.reviews.length, 1);
+});
+
+test('legacy head refusal from requestManual is skipped and not retried in the same process', async () => {
+  const cases = [
+    {
+      name: 'already approved head',
+      opts: {},
+      seed: { verdict: 'approve', state: 'APPROVED' },
+    },
+    {
+      name: 'fresh review cap reached',
+      opts: { maxFreshReviewsPerHead: 1 },
+      seed: {},
+    },
+  ];
+  for (const c of cases) {
+    let nowMs = Date.parse('2026-06-01T00:10:00Z');
+    const { pool, audit, reviewerGithub, reviews, llm } = buildSweep(c.opts);
+    reviews.now = () => nowMs;
+    seedDecidedHead({ pool, audit, reviewerGithub, ...c.seed });
+    let requestCalls = 0;
+    const orig = reviews.requestManual.bind(reviews);
+    reviews.requestManual = async (...args) => {
+      requestCalls += 1;
+      return orig(...args);
+    };
+    const first = await reviews.sweepOpenPulls();
+    assert.equal(first.errors, 0, c.name);
+    assert.equal(first.rerequested, 0, c.name);
+    assert.equal(requestCalls, 1, c.name);
+    assert.equal(llm.calls, 0, c.name);
+    assert.equal(reviewerGithub.dismissals.length, 0, c.name);
+    assert.equal(pool.tables.reviews.length, 1, c.name);
+
+    nowMs += 6 * 60 * 1000;
+    const second = await reviews.sweepOpenPulls();
+    assert.equal(second.errors, 0, c.name);
+    assert.equal(second.rerequested, 0, c.name);
+    assert.equal(requestCalls, 1, `${c.name}: must not retry in same process`);
+  }
+});
+
+test('legacy head with no leftover own change request requests nothing', async () => {
+  const cases = [
+    {
+      name: 'only human and other-bot change requests',
+      priorReviews: [
+        priorChangeRequest({ id: 77, author: 'other-bot[bot]', commitId: OLD }),
+        priorChangeRequest({ id: 89, author: 'human-reviewer', commitId: OLD }),
+      ],
+    },
+    {
+      name: 'own change request on the same commit',
+      priorReviews: [priorChangeRequest({ id: 42, author: OWN, commitId: HEAD })],
+    },
+  ];
+  for (const c of cases) {
+    const { pool, audit, reviewerGithub, reviews, llm } = buildSweep();
+    seedDecidedHead({ pool, audit, reviewerGithub, priorReviews: c.priorReviews });
+    const result = await reviews.sweepOpenPulls();
+    assert.equal(result.errors, 0, c.name);
+    assert.equal(result.rerequested, 0, c.name);
+    assert.equal(llm.calls, 0, c.name);
+    assert.equal(pool.tables.reviews.length, 1, c.name);
+    assert.equal(audit.events.filter((e) => e.event === 'review.rerequested').length, 0, c.name);
+    assert.equal(reviewerGithub.reviews.length, 0, c.name);
+    assert.equal(reviewerGithub.dismissals.length, 0, c.name);
+  }
+});
+
+test('legacy tenant review neither dismisses nor requests a fresh review', async () => {
+  const { pool, audit, reviewerGithub, reviews, llm } = buildSweep();
+  seedDecidedHead({ pool, audit, reviewerGithub, slug: 'tenant-a' });
+  const result = await reviews.sweepOpenPulls();
+  assert.equal(result.errors, 0);
+  assert.equal(result.rerequested, 0);
+  assert.equal(llm.calls, 0);
+  assert.equal(pool.tables.reviews.length, 1);
+  assert.equal(reviewerGithub.dismissals.length, 0);
+});
+
+test('legacy head with selfDismissSuperseded off neither dismisses nor requests a fresh review', async () => {
+  const { pool, audit, reviewerGithub, reviews, llm } = buildSweep({
+    selfDismissSuperseded: false,
+  });
+  seedDecidedHead({ pool, audit, reviewerGithub });
+  const result = await reviews.sweepOpenPulls();
+  assert.equal(result.errors, 0);
+  assert.equal(result.rerequested, 0);
+  assert.equal(llm.calls, 0);
+  assert.equal(pool.tables.reviews.length, 1);
+  assert.equal(reviewerGithub.dismissals.length, 0);
 });
 
 test('catch-up sweep never dismisses a human or other-bot CHANGES_REQUESTED', async () => {
@@ -828,16 +1023,18 @@ test('catch-up sweep never dismisses a human or other-bot CHANGES_REQUESTED', as
   assert.equal(onlyOthers.reviewerGithub.dismissals.length, 0);
 });
 
-test('the catch-up sweep does not dismiss when the decided head still has a blocking finding', async () => {
-  const { pool, audit, reviewerGithub, reviews } = buildSweep();
+test('the catch-up sweep does not dismiss when the decided head records dismissEligible false', async () => {
+  const { pool, audit, reviewerGithub, reviews, llm } = buildSweep();
   seedDecidedHead({
     pool,
     audit,
     reviewerGithub,
     findings: ['[blocking] missing caller update'],
+    auditData: { dismissEligible: false },
   });
   await reviews.sweepOpenPulls();
   assert.equal(reviewerGithub.dismissals.length, 0);
+  assert.equal(llm.calls, 0);
 });
 
 test('the catch-up sweep is idempotent and rate-limited', async () => {
