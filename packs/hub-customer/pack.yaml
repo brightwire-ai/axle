@@ -522,7 +522,7 @@ files:
   - path: skills/spoke-hibernation/SKILL.md
     sha256: 47cb7d1365032706d205014b3a4db24d36fb0de8afcbd2dfa7bfe0fa69099698
   - path: skills/spoke-onboarding/SKILL.md
-    sha256: 1db3e84fbd16c75445ab8b2fb42776972d5d5419c9491030bcc3219d334acb4f
+    sha256: 4648684f67d0fd544656a060574399a4d57ab87b5a022bbcb5f755f67999dfd4
   - path: skills/support-sso-password-reset/SKILL.md
     sha256: cd5deed358b41a18d547fa3c31b5561f168287213e715c09755b7f218b6de00d
   - path: skills/support-triage/SKILL.md
