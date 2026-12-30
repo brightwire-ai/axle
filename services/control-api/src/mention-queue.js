@@ -450,6 +450,21 @@ function realReplyId(row) {
   return id && id !== 'pending' ? id : '';
 }
 
+/**
+ * An event-bound ops post keeps its reservation across claim loss. Clearing
+ * `pending` on release would let a reclaim post a second ops root after
+ * Mattermost accepted the first one and saving the id failed.
+ */
+function keepEventDeliveryReservation(row) {
+  return (row?.kind || '') === 'event';
+}
+
+const KEEP_EVENT_PENDING_SQL = `CASE
+                WHEN reply_post_id = 'pending' AND kind = 'event' THEN reply_post_id
+                WHEN reply_post_id = 'pending' THEN NULL
+                ELSE reply_post_id
+              END`;
+
 function attemptTerminal(attempts, responder) {
   if (!responder) return false;
   return TERMINAL_ATTEMPTS.has(attemptsOf(attempts)[responder]);
@@ -1012,7 +1027,7 @@ export class MemoryMentionQueue {
     }
     if (reason) row.lastFailureReason = reason;
     if (category) row.lastFailureCategory = category;
-    if (row.replyPostId === 'pending') row.replyPostId = null;
+    if (row.replyPostId === 'pending' && !keepEventDeliveryReservation(row)) row.replyPostId = null;
     if (row.kind === 'turn') row.caps = stripTurnClaimCaps(row.caps);
     row.status = 'pending';
     row.responder = null;
@@ -1137,7 +1152,7 @@ export class MemoryMentionQueue {
     row.lastClaimOwner = responder;
     row.lastClaimedAt = nowIso;
     if (row.kind === 'turn') row.caps = { ...(capsOf(row.caps) || {}), claimedAt: nowIso };
-    if (row.replyPostId === 'pending') row.replyPostId = null;
+    if (row.replyPostId === 'pending' && !keepEventDeliveryReservation(row)) row.replyPostId = null;
     return { ok: true, id: row.id, postId: row.postId, status: row.status, responder, from };
   }
 
@@ -1991,7 +2006,7 @@ export class MentionQueue {
               last_failure_category = 'claim_timeout',
               status = 'pending', responder = NULL, waking_until = NULL, ack_kind = NULL, acked_by = NULL, acked_at = NULL,
               caps = CASE WHEN kind = 'turn' AND caps IS NOT NULL THEN NULLIF(caps - 'claimedAt' - 'progress' - 'progressSeq' - 'lastProgressAt' - 'progressUpdates', '{}'::jsonb) ELSE caps END,
-              reply_post_id = CASE WHEN reply_post_id = 'pending' THEN NULL ELSE reply_post_id END
+              reply_post_id = ${KEEP_EVENT_PENDING_SQL}
         WHERE mode = 'responders' AND status IN ('waking', 'acked')
           AND (reply_post_id IS NULL OR reply_post_id = 'pending')
           AND acked_at <= $1::timestamptz - make_interval(secs => GREATEST($2::int, COALESCE(((caps->>'minutes')::int + 2) * 60, 0)))
@@ -2022,7 +2037,7 @@ export class MentionQueue {
               last_failure_category = 'responder_removed',
               status = 'pending', responder = NULL, waking_until = NULL, ack_kind = NULL, acked_by = NULL, acked_at = NULL,
               caps = CASE WHEN kind = 'turn' AND caps IS NOT NULL THEN NULLIF(caps - 'claimedAt' - 'progress' - 'progressSeq' - 'lastProgressAt' - 'progressUpdates', '{}'::jsonb) ELSE caps END,
-              reply_post_id = CASE WHEN reply_post_id = 'pending' THEN NULL ELSE reply_post_id END
+              reply_post_id = ${KEEP_EVENT_PENDING_SQL}
         WHERE mode = 'responders' AND status IN ('waking', 'acked')
           AND (reply_post_id IS NULL OR reply_post_id = 'pending')
           AND responder IS NOT NULL
@@ -2148,7 +2163,7 @@ export class MentionQueue {
               last_failure_category = 'admin_released',
               status = 'pending', responder = NULL, waking_until = NULL, ack_kind = NULL, acked_by = NULL, acked_at = NULL,
               caps = CASE WHEN kind = 'turn' AND caps IS NOT NULL THEN NULLIF(caps - 'claimedAt' - 'progress' - 'progressSeq' - 'lastProgressAt' - 'progressUpdates', '{}'::jsonb) ELSE caps END,
-              reply_post_id = CASE WHEN reply_post_id = 'pending' THEN NULL ELSE reply_post_id END
+              reply_post_id = ${KEEP_EVENT_PENDING_SQL}
         WHERE id = $1 AND status IN ('pending', 'waking', 'acked')
           AND (reply_post_id IS NULL OR reply_post_id = 'pending')
         RETURNING id, post_id`,
@@ -2178,7 +2193,7 @@ export class MentionQueue {
                 THEN COALESCE(caps, '{}'::jsonb) || jsonb_build_object('claimedAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
                 ELSE caps
               END,
-              reply_post_id = CASE WHEN reply_post_id = 'pending' THEN NULL ELSE reply_post_id END
+              reply_post_id = ${KEEP_EVENT_PENDING_SQL}
         WHERE status IN ('pending', 'waking', 'acked')
           AND (reply_post_id IS NULL OR reply_post_id = 'pending')
           AND (($1::text <> '' AND id = $1) OR ($2::text <> '' AND post_id = $2))
@@ -2229,7 +2244,7 @@ export class MentionQueue {
               status = 'pending', responder = NULL, waking_until = NULL, ack_kind = NULL,
               acked_by = NULL, acked_at = NULL,
               caps = CASE WHEN kind = 'turn' AND caps IS NOT NULL THEN NULLIF(caps - 'claimedAt' - 'progress' - 'progressSeq' - 'lastProgressAt' - 'progressUpdates', '{}'::jsonb) ELSE caps END,
-              reply_post_id = CASE WHEN reply_post_id = 'pending' THEN NULL ELSE reply_post_id END
+              reply_post_id = ${KEEP_EVENT_PENDING_SQL}
         WHERE post_id = $1 AND responder = $2 AND status IN ('waking', 'acked')
           AND (reply_post_id IS NULL OR reply_post_id = 'pending')
         RETURNING id, post_id`,
@@ -2259,7 +2274,7 @@ export class MentionQueue {
           SET status = 'pending', responder = NULL, waking_until = NULL, ack_kind = NULL,
               acked_by = NULL, acked_at = NULL,
               caps = CASE WHEN kind = 'turn' AND caps IS NOT NULL THEN NULLIF(caps - 'claimedAt' - 'progress', '{}'::jsonb) ELSE caps END,
-              reply_post_id = CASE WHEN reply_post_id = 'pending' THEN NULL ELSE reply_post_id END
+              reply_post_id = ${KEEP_EVENT_PENDING_SQL}
         WHERE post_id = $1 AND responder = $2 AND status = 'waking'
           AND (reply_post_id IS NULL OR reply_post_id = 'pending')
         RETURNING id, post_id`,

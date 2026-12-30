@@ -2284,6 +2284,67 @@ test('an event-bound ops post fails closed without a mention queue', async () =>
   );
 });
 
+test('a responders-mode card event posts once after an id-save failure, claim loss, and reclaim', async () => {
+  for (const loseClaim of ['release', 'expire', 'reassign']) {
+    const ctx = await opsEventSetup({ event: 'card.report' });
+    try {
+      assert.equal(ctx.row.mode, 'responders', loseClaim);
+      const origFinish = ctx.queue.finishReply.bind(ctx.queue);
+      let finishCalls = 0;
+      ctx.queue.finishReply = async (principal, args, postId) => {
+        finishCalls += 1;
+        if (finishCalls === 1) throw new Error('queue write failed');
+        return origFinish(principal, args, postId);
+      };
+
+      await assert.rejects(() => ctx.post(), /queue write failed/);
+      assert.equal(ctx.rootPosts().length, 1, loseClaim);
+      assert.equal(ctx.row.replyPostId, 'pending', loseClaim);
+      assert.equal(ctx.row.status, 'acked', loseClaim);
+
+      if (loseClaim === 'release') {
+        const released = await ctx.store.adminRelease({ postId: ctx.eventId });
+        assert.equal(released.released, true, loseClaim);
+        assert.equal(ctx.row.status, 'pending', loseClaim);
+      } else if (loseClaim === 'expire') {
+        ctx.row.ackedAt = new Date(Date.now() - 601_000).toISOString();
+        const expired = await ctx.store.releaseExpired({
+          now: Date.now(),
+          claimTimeoutMs: 600_000,
+        });
+        assert.equal(expired, 1, loseClaim);
+        assert.equal(ctx.row.status, 'pending', loseClaim);
+      } else {
+        const reassigned = await ctx.store.adminReassign({
+          postId: ctx.eventId,
+          responder: 'codex',
+          actor: 'human:admin@example.test',
+        });
+        assert.equal(reassigned.ok, true, loseClaim);
+        assert.equal(ctx.row.status, 'waking', loseClaim);
+        assert.equal(ctx.row.responder, 'codex', loseClaim);
+      }
+      assert.equal(ctx.row.replyPostId, 'pending', loseClaim);
+
+      if (loseClaim !== 'reassign') {
+        ctx.row.status = 'acked';
+        ctx.row.responder = 'claude-code';
+        ctx.row.ackedBy = 'service-account:axle-responder-claude-code';
+        ctx.row.ackedAt = new Date().toISOString();
+      }
+
+      const recovered = await ctx.post(loseClaim === 'reassign' ? { responder: 'codex' } : {});
+      assert.equal(recovered.postId, 'ops-post-1', loseClaim);
+      assert.equal(recovered.reused, true, loseClaim);
+      assert.equal(ctx.rootPosts().length, 1, loseClaim);
+      assert.equal(ctx.row.status, 'handled', loseClaim);
+      assert.equal(ctx.row.replyPostId, 'ops-post-1', loseClaim);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+});
+
 test('a finishReply failure after Mattermost accepts the post reconciles on retry without duplicating', async () => {
   const ctx = await opsEventSetup({ coordinator: true });
   try {
