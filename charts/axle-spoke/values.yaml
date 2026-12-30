@@ -279,7 +279,7 @@ pack:
   # names instead of only workspace/<id>/. Needed by migrated tenants (main at workspace/, others at
   # workspace/personas/<id>/), whose pack persona files otherwise never reach the live seats. Off: first-boot layout.
   seedRosterWorkspaces: false
-  # Core agent roster (issue #2205 / #49). When unset (null), compose-config automatically inherits
+  # Core agent roster (issue #49). When unset (null), compose-config automatically inherits
   # top-level `agents` from the optional spokes/<slug>/hub-registration.yaml values file so a newly
   # registered spoke provisions each entry ({id, role, tools, model, skills}) into
   # overlay/agents.local.json5 and creates workspace/<id>/ at boot with no human step. When both

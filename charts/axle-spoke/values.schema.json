@@ -1085,7 +1085,7 @@
               }
             }
           ],
-          "description": "Core agent roster (issue #2205 / #49). When null/omitted, compose-config automatically inherits top-level `agents` from the optional spokes/<slug>/hub-registration.yaml values file and provisions each entry into overlay/agents.local.json5 and workspace/<id>/ without overwriting patched name/description fields or bypassing pack.seatModelOverrides / the coding-model standard. Conflicts between an explicit pack.roster and registration `agents` fail render closed. Unset/empty with no registration agents leaves existing spokes unchanged.",
+          "description": "Core agent roster (issue #49). When null/omitted, compose-config automatically inherits top-level `agents` from the optional spokes/<slug>/hub-registration.yaml values file and provisions each entry into overlay/agents.local.json5 and workspace/<id>/ without overwriting patched name/description fields or bypassing pack.seatModelOverrides / the coding-model standard. Conflicts between an explicit pack.roster and registration `agents` fail render closed. Unset/empty with no registration agents leaves existing spokes unchanged.",
           "default": null
         },
         "refreshPersonaPolicy": {
