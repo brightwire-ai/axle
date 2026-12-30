@@ -29,6 +29,9 @@ token straight into Secret Manager as `tenant--<slug>--MATTERMOST_HUB_AGENT_TOKE
 printed). `--rotate` writes a new token version; revoke the old token afterwards with
 `mmctl --local token list hub-agent` / `token revoke <id>`.
 
+`--registration` reads `agents[].id` and uses those ids as the chat bot usernames. A persona id is not always the Mattermost bot username. When a spoke maps a persona to a different bot username, pass `--personas` with the actual bot usernames. An explicit `--personas` overrides the ids from the registration. A membership add that names a missing user fails the script before the token is stored.
+
+
 ## Wire it into the gateway
 
 In `your-org-fleet/spokes/<slug>/values.yaml`:

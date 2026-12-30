@@ -7,12 +7,18 @@
 #
 #   KUBECONFIG=~/.kube/axle-config tools/hub-agent/provision-spoke-hub-agent.sh \
 #     --slug example-tenant --team example-team --personas main-admin [--rotate] [--dry-run]
+#   KUBECONFIG=~/.kube/axle-config tools/hub-agent/provision-spoke-hub-agent.sh \
+#     --registration spokes/example-tenant/hub-registration.yaml [--rotate] [--dry-run]
+#
+# --registration uses each agents[].id as the chat bot username. Persona ids and
+# Mattermost bot usernames are not always the same. When they differ, pass --personas
+# with the actual bot usernames; an explicit --personas wins over the registration ids.
 #
 # Platform debt (HA09): this runs from the coordinator seat; it becomes a platform job.
 set -euo pipefail
 # PROJECT: the GCP project that holds the hub secrets (required).
 
-slug="" team="" team_display="" personas="" rotate=0 dry=0 project="${PROJECT:-}" channel="hub"
+slug="" team="" team_display="" personas="" registration="" rotate=0 dry=0 project="${PROJECT:-}" channel="hub"
 standard_channels="town-square,off-topic"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -20,6 +26,7 @@ while [ $# -gt 0 ]; do
     --team) team="$2"; shift 2;;
     --team-display) team_display="$2"; shift 2;;
     --personas) personas="$2"; shift 2;;
+    --registration) registration="$2"; shift 2;;
     --channel) channel="$2"; shift 2;;
     --standard-channels) standard_channels="$2"; shift 2;;
     --rotate) rotate=1; shift;;
@@ -28,8 +35,135 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$project" ] || { echo "set PROJECT to the GCP project that holds the hub secrets" >&2; exit 2; }
-[ -n "$slug" ] && [ -n "$team" ] || { echo "--slug and --team are required" >&2; exit 2; }
-[ -n "$project" ] || { echo "PROJECT environment variable is required" >&2; exit 2; }
+if [ -n "$registration" ]; then
+  [ -f "$registration" ] || { echo "registration file not found: $registration" >&2; exit 2; }
+  reg_info=$(python3 - "$registration" <<'PY'
+import re, sys, yaml
+
+SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}[a-z0-9]$")
+PERSONA_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
+MODEL_REF_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$")
+AGENT_KEYS = {"id", "role", "tools", "model", "skills"}
+TOOL_KEYS = {"allow", "deny"}
+MODEL_KEYS = {"primary", "fallbacks"}
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        doc = yaml.safe_load(fh)
+except yaml.YAMLError as exc:
+    raise SystemExit(f"invalid registration YAML: {exc}")
+
+if not isinstance(doc, dict):
+    raise SystemExit("registration must be a mapping")
+
+slug = doc.get("slug")
+if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug) or slug == "hub":
+    raise SystemExit("registration.slug must be a valid tenant slug")
+
+raw_display = doc.get("displayName")
+if raw_display is None:
+    display = ""
+elif not isinstance(raw_display, str) or "\n" in raw_display or "\r" in raw_display or len(raw_display) > 80:
+    raise SystemExit("registration.displayName must be a single-line short string")
+else:
+    display = raw_display.strip()
+
+ids = []
+if "agents" in doc and doc["agents"] is not None:
+    agents = doc["agents"]
+    if not isinstance(agents, list) or not agents:
+        raise SystemExit("registration.agents must be a non-empty list")
+    seen = set()
+    for item in agents:
+        if not isinstance(item, dict):
+            raise SystemExit("registration.agents entries must be mappings")
+        unknown = sorted(set(item) - AGENT_KEYS)
+        if unknown:
+            raise SystemExit(f"registration.agents: unknown key(s) {', '.join(unknown)}")
+        aid = item.get("id")
+        if not isinstance(aid, str) or not PERSONA_RE.fullmatch(aid):
+            raise SystemExit(f"registration.agents.id must be a persona id, got {aid!r}")
+        if aid in seen:
+            raise SystemExit(f"registration.agents: duplicate id {aid}")
+        seen.add(aid)
+        role = item.get("role")
+        if not isinstance(role, str) or not role.strip() or len(role) > 120:
+            raise SystemExit(f"registration.agents.{aid}.role must be a short string")
+        tools = item.get("tools")
+        if tools is not None:
+            if isinstance(tools, list):
+                if not all(isinstance(t, str) and t for t in tools):
+                    raise SystemExit(f"registration.agents.{aid}.tools must be a list of strings")
+            elif isinstance(tools, dict):
+                bad_t = sorted(set(tools) - TOOL_KEYS)
+                if bad_t:
+                    raise SystemExit(f"registration.agents.{aid}.tools: unknown key(s) {', '.join(bad_t)}")
+                for key in ("allow", "deny"):
+                    if key in tools and (
+                        not isinstance(tools[key], list)
+                        or not all(isinstance(t, str) and t for t in tools[key])
+                    ):
+                        raise SystemExit(f"registration.agents.{aid}.tools.{key} must be a list of strings")
+            else:
+                raise SystemExit(f"registration.agents.{aid}.tools must be a list or mapping")
+        model = item.get("model")
+        if model is not None:
+            if isinstance(model, str):
+                if not model.strip():
+                    raise SystemExit(f"registration.agents.{aid}.model must be non-empty")
+                if MODEL_REF_RE.fullmatch(model) is None:
+                    raise SystemExit(f"registration.agents.{aid}.model must be a provider/model reference")
+            elif isinstance(model, dict):
+                bad_m = sorted(set(model) - MODEL_KEYS)
+                if bad_m:
+                    raise SystemExit(f"registration.agents.{aid}.model: unknown key(s) {', '.join(bad_m)}")
+                primary = model.get("primary")
+                if not isinstance(primary, str) or not primary.strip():
+                    raise SystemExit(f"registration.agents.{aid}.model.primary must be a string")
+                if isinstance(primary, str) and primary.strip() and MODEL_REF_RE.fullmatch(primary) is None:
+                    raise SystemExit(f"registration.agents.{aid}.model.primary must be a provider/model reference")
+                if "fallbacks" in model and (
+                    not isinstance(model["fallbacks"], list)
+                    or not all(isinstance(f, str) and f for f in model["fallbacks"])
+                ):
+                    raise SystemExit(f"registration.agents.{aid}.model.fallbacks must be a list of strings")
+                if "fallbacks" in model and isinstance(model.get("fallbacks"), list) and any(
+                    isinstance(f, str) and f and MODEL_REF_RE.fullmatch(f) is None for f in model["fallbacks"]
+                ):
+                    raise SystemExit(f"registration.agents.{aid}.model.fallbacks must be provider/model references")
+            else:
+                raise SystemExit(f"registration.agents.{aid}.model must be a string or mapping")
+        skills = item.get("skills")
+        if skills is not None and (
+            not isinstance(skills, list)
+            or not all(isinstance(s, str) and s for s in skills)
+        ):
+            raise SystemExit(f"registration.agents.{aid}.skills must be a list of strings")
+        ids.append(aid)
+
+print(f"={slug}")
+print(f"={display}")
+print(f"={','.join(ids)}")
+PY
+  ) || exit 2
+  {
+    IFS= read -r reg_slug
+    IFS= read -r reg_display
+    IFS= read -r reg_personas
+  } <<<"$reg_info"
+  reg_slug="${reg_slug#=}"
+  reg_display="${reg_display#=}"
+  reg_personas="${reg_personas#=}"
+  if [ -n "$slug" ] && [ "$slug" != "$reg_slug" ]; then
+    echo "--slug ($slug) does not match registration slug ($reg_slug)" >&2
+    exit 2
+  fi
+  [ -n "$slug" ] || slug="$reg_slug"
+  [ -n "$team" ] || team="$slug"
+  [ -n "$team_display" ] || [ -z "$reg_display" ] || team_display="$reg_display"
+  [ -n "$personas" ] || personas="$reg_personas"
+fi
+[ -n "$slug" ] && [ -n "$team" ] || { echo "--slug and --team are required (or pass --registration)" >&2; exit 2; }
 [ -n "$team_display" ] || team_display="$team"
 
 ns="spoke-$slug"
@@ -101,6 +235,28 @@ channel_exists() {
   printf '%s\n' "$out" | mm_json_has_name "$want"
 }
 
+add_membership() {
+  local kind="$1" target="$2"
+  shift 2
+  local member out rc
+  for member in "$@"; do
+    if [ "$dry" = 1 ]; then
+      echo "[dry-run] mm $kind users add $target $member" >&2
+      continue
+    fi
+    rc=0
+    out=$(mm "$kind" users add "$target" "$member" 2>&1) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      if grep -qiE 'already (a member|in the (team|channel)|exists)' <<<"$out"; then
+        continue
+      fi
+      echo "ERROR: failed to add $member to $kind $target (exit $rc): ${out:-no output}" >&2
+      return 1
+    fi
+  done
+  return 0
+}
+
 # 2. Team, standard channels, and bot memberships.
 if ! team_exists "$team"; then
   run mm team create --name "$team" --display-name "$team_display" >/dev/null
@@ -110,7 +266,7 @@ fi
 member_list=("hub-agent")
 IFS=',' read -r -a list <<<"$personas"
 for p in "${list[@]}"; do [ -n "$p" ] && member_list+=("$p"); done
-run mm team users add "$team" "${member_list[@]}" >/dev/null 2>&1 || true
+add_membership team "$team" "${member_list[@]}"
 
 channel_display_name() {
   case "$1" in
@@ -127,7 +283,7 @@ for ch in "${std_list[@]}"; do
     run mm channel create --team "$team" --name "$ch" --display-name "$(channel_display_name "$ch")" >/dev/null
     [ "$dry" = 1 ] || echo "created $team:$ch"
   fi
-  run mm channel users add "$team:$ch" "${member_list[@]}" >/dev/null 2>&1 || true
+  add_membership channel "$team:$ch" "${member_list[@]}"
 done
 
 if ! channel_exists "$team" "$channel"; then
@@ -135,7 +291,8 @@ if ! channel_exists "$team" "$channel"; then
     --header "Conversations between the hub (Axle platform) and this spoke's agents. Posts by Hub Agent come from the hub." >/dev/null
   [ "$dry" = 1 ] || echo "created $team:$channel"
 fi
-run mm channel users add "$team:$channel" "${member_list[@]}" >/dev/null 2>&1 || true
+add_membership channel "$team:$channel" "${member_list[@]}"
+
 echo "members of $team (standard channels + $channel): ${member_list[*]}"
 
 # 3. Token into Secret Manager.

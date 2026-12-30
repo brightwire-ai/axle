@@ -62,6 +62,84 @@ class GuardTests(unittest.TestCase):
         )
         self.assertTrue(errors)
 
+    def test_spoke_values_pack_roster_inherits_or_rejects_conflicts(self):
+        agents = [
+            {"id": "main", "role": "Primary Assistant"},
+            {"id": "reviewer", "role": "Reviewer"},
+        ]
+        doc = {
+            "slug": "example",
+            "gateway": {"policySet": "default", "servers": ["planka"]},
+            "agents": agents,
+        }
+        # Omitting pack.roster is valid: spoke chart inherits registration agents directly.
+        inherited = {
+            "spokes/example/hub-registration.yaml": doc,
+            "spokes/example/values.yaml": {"pack": {"name": "spoke-base"}},
+        }
+        self.assertEqual(guard.consistency(inherited), [])
+
+        # Matching explicit pack.roster is also valid.
+        matching = {
+            "spokes/example/hub-registration.yaml": doc,
+            "spokes/example/values.yaml": {"pack": {"roster": agents}},
+        }
+        self.assertEqual(guard.consistency(matching), [])
+
+        # Explicitly empty pack.roster conflicts with declared registration agents.
+        explicit_empty = {
+            "spokes/example/hub-registration.yaml": doc,
+            "spokes/example/values.yaml": {"pack": {"roster": []}},
+        }
+        self.assertTrue(
+            any("pack.roster" in item for item in guard.consistency(explicit_empty))
+        )
+
+        # Mismatched explicit pack.roster fails closed.
+        mismatched = {
+            "spokes/example/hub-registration.yaml": doc,
+            "spokes/example/values.yaml": {
+                "pack": {"roster": [{"id": "main", "role": "Different"}]}
+            },
+        }
+        self.assertTrue(
+            any("pack.roster" in item for item in guard.consistency(mismatched))
+        )
+
+    def test_agents_must_match_spoke_model_profile_and_pack_version(self):
+        path = "spokes/example/hub-registration.yaml"
+        base = {
+            "slug": "example",
+            "gateway": {"policySet": "default", "servers": ["planka"]},
+            "agents": [{"id": "main", "role": "Assistant", "model": "litellm/default"}],
+        }
+        self.assertEqual(guard.check_path(path, base), [])
+
+        bad_model = {
+            **base,
+            "agents": [{"id": "main", "role": "Assistant", "model": "default"}],
+        }
+        self.assertTrue(
+            any("provider/model" in item for item in guard.check_path(path, bad_model))
+        )
+
+        bad_profile = {**base, "profile": "custom"}
+        self.assertTrue(
+            any("profile" in item for item in guard.check_path(path, bad_profile))
+        )
+
+        bad_version = {**base, "pack": {"name": "spoke-base", "version": "latest"}}
+        self.assertTrue(
+            any("version" in item for item in guard.check_path(path, bad_version))
+        )
+
+        ok_version = {
+            **base,
+            "profile": "standard",
+            "pack": {"name": "spoke-base", "version": "0.4.119"},
+        }
+        self.assertEqual(guard.check_path(path, ok_version), [])
+
 
 if __name__ == "__main__":
     unittest.main()

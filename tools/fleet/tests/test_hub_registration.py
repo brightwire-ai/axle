@@ -314,6 +314,26 @@ class RoundTripTests(unittest.TestCase):
             )
             self.assertTrue(any(needle in item for item in errs), (bad_agents, errs))
 
+    def test_agents_round_trip_and_derive_personas(self):
+        agents = [
+            {"id": "main", "role": "Assistant"},
+            {"id": "reviewer", "role": "Reviewer"},
+        ]
+        values = spoke_values()
+        values["controlApi"]["tenants"][1]["agents"] = agents
+        stripped, doc = split_spoke(values, "example")
+        self.assertEqual(doc["agents"], agents)
+        self.assertEqual(apply_documents(stripped, [doc]), values)
+
+        no_personas_doc = dict(
+            doc, gateway={"policySet": "default", "servers": ["planka", "serpapi"]}
+        )
+        merged = apply_documents(stripped, [no_personas_doc])
+        self.assertEqual(
+            merged["governedGateway"]["tenants"]["example"]["personas"],
+            ["main", "reviewer"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

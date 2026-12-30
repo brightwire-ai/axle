@@ -120,6 +120,22 @@ export function validateRegistration(doc) {
       }
     }
   }
+  if (
+    doc.profile != null &&
+    (typeof doc.profile !== 'string' || !SPOKE_PROFILES.has(doc.profile))
+  ) {
+    throw fail('registration.profile must be a spoke profile');
+  }
+  if (
+    doc.pack != null &&
+    typeof doc.pack === 'object' &&
+    !Array.isArray(doc.pack) &&
+    doc.pack.version != null
+  ) {
+    if (typeof doc.pack.version !== 'string' || !SPOKE_PACK_VERSION.test(doc.pack.version)) {
+      throw fail('registration.pack.version must be a semantic version');
+    }
+  }
   if (doc.agents != null) {
     validateAgents(doc.agents);
   }
@@ -128,6 +144,10 @@ export function validateRegistration(doc) {
 function isStringList(value) {
   return Array.isArray(value) && value.every((item) => typeof item === 'string' && item.length > 0);
 }
+
+const SPOKE_PROFILES = new Set(['lite', 'standard', 'regulated']);
+const SPOKE_PACK_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$/;
+const SPOKE_MODEL_REF = /^[a-z0-9][a-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
 function validateAgents(agents) {
   if (!Array.isArray(agents) || agents.length === 0) {
@@ -176,9 +196,15 @@ function validateAgents(agents) {
         if (!agent.model.trim()) {
           throw fail('registration.agents.model must be non-empty');
         }
+        if (!SPOKE_MODEL_REF.test(agent.model)) {
+          throw fail('registration.agents.model must be a provider/model reference');
+        }
       } else if (typeof agent.model === 'object' && !Array.isArray(agent.model)) {
         if (typeof agent.model.primary !== 'string' || !agent.model.primary.trim()) {
           throw fail('registration.agents.model.primary must be a string');
+        }
+        if (!SPOKE_MODEL_REF.test(agent.model.primary)) {
+          throw fail('registration.agents.model.primary must be a provider/model reference');
         }
         for (const key of Object.keys(agent.model)) {
           if (!MODEL_KEYS.has(key)) {
@@ -187,6 +213,13 @@ function validateAgents(agents) {
         }
         if (Object.hasOwn(agent.model, 'fallbacks') && !isStringList(agent.model.fallbacks)) {
           throw fail('registration.agents.model.fallbacks must be a list of strings');
+        }
+        if (
+          Object.hasOwn(agent.model, 'fallbacks') &&
+          isStringList(agent.model.fallbacks) &&
+          agent.model.fallbacks.some((item) => !SPOKE_MODEL_REF.test(item))
+        ) {
+          throw fail('registration.agents.model.fallbacks must be provider/model references');
         }
       } else {
         throw fail('registration.agents.model must be a string or mapping');

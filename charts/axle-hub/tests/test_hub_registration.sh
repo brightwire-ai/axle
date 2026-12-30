@@ -238,4 +238,118 @@ else:
     raise AssertionError("realms.json not found")
 PY
 rm -f "$no_idp_reg" "$no_google_secret"
+
+# Core agent roster declared in hubRegistration.documents.<slug>.agents renders into
+# control-api-roster ConfigMap with derived personas, and split_spoke/apply_documents
+# round-trips byte-identically with agents present.
+python3 - "$work" <<PY
+import sys
+from pathlib import Path
+sys.path.insert(0, "${REPO}/tools/fleet")
+sys.path.insert(0, "${REPO}/fleet-template/ci")
+from fleetlib.hub_registration import apply_documents, split_spoke
+import yaml
+
+pub = """${PUB}"""
+img = "${IMG}"
+agents = [
+    {
+        "id": "main",
+        "role": "Primary Assistant",
+        "tools": ["read", "write"],
+        "model": "litellm/default",
+        "skills": ["docs"],
+    },
+    {
+        "id": "reviewer",
+        "role": "Code Reviewer",
+        "tools": {"allow": ["read"], "deny": ["exec"]},
+        "model": {"primary": "litellm/gemini-2.5-pro", "fallbacks": ["litellm/default"]},
+    },
+]
+inline = {
+    "gcp": {"projectId": "example-project", "cluster": {"name": "example-cluster", "location": "example-region"}},
+    "domain": "example.test",
+    "governedGateway": {
+        "enabled": True,
+        "serviceAccount": {"gsaEmail": "governed-gateway@example-project.iam.gserviceaccount.com"},
+        "signing": {"enabled": True, "publicKey": pub},
+        "tenants": {
+            "example": {
+                "policySet": "default",
+                "servers": ["planka"],
+                "personas": ["main", "reviewer"],
+                "rateLimitPerMinute": 120,
+            }
+        },
+    },
+    "mcp": {
+        "servers": {
+            "planka": {
+                "enabled": True,
+                "image": img,
+                "gsaEmail": "mcp-planka@example-project.iam.gserviceaccount.com",
+                "tenants": ["example"],
+            }
+        }
+    },
+    "controlApi": {
+        "tenants": [{
+            "slug": "example",
+            "displayName": "Example",
+            "profile": "standard",
+            "packName": "spoke-base",
+            "packVersion": "0.1.0",
+            "agents": agents,
+        }]
+    },
+}
+stripped, doc = split_spoke(inline, "example")
+assert doc["agents"] == agents, doc
+assert apply_documents(stripped, [doc]) == inline
+out = Path(sys.argv[1])
+(out / "agents-inline.yaml").write_text(yaml.safe_dump(inline, sort_keys=False))
+(out / "agents-stripped.yaml").write_text(yaml.safe_dump(stripped, sort_keys=False))
+(out / "agents-reg.yaml").write_text(yaml.safe_dump({
+    "hubRegistration": {"enabled": True, "documents": {"example": doc}},
+}, sort_keys=False))
+doc_no_personas = dict(doc, gateway={"policySet": "default", "servers": ["planka"]})
+(out / "agents-reg-derived.yaml").write_text(yaml.safe_dump({
+    "hubRegistration": {"enabled": True, "documents": {"example": doc_no_personas}},
+}, sort_keys=False))
+PY
+agents_inline=$(mktemp)
+agents_reg=$(mktemp)
+agents_derived=$(mktemp)
+render -f "$work/agents-inline.yaml" "${api[@]}" > "$agents_inline"
+render -f "$work/agents-stripped.yaml" -f "$work/agents-reg.yaml" "${api[@]}" > "$agents_reg"
+if ! cmp -s "$agents_inline" "$agents_reg"; then
+  diff -u "$agents_inline" "$agents_reg" | head -n 120 >&2
+  fail "control-api roster render with agents differs between inline and registration"
+fi
+render -f "$work/agents-stripped.yaml" -f "$work/agents-reg-derived.yaml" "${api[@]}" > "$agents_derived"
+python3 - "$agents_derived" <<'PY' || fail "control-api-roster agents/personas assertion failed"
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "control-api-roster")
+roster = {t["slug"]: t for t in yaml.safe_load(cm["data"]["roster.yaml"])["tenants"]}
+row = roster["example"]
+assert row["personas"] == ["main", "reviewer"], row
+assert row["agents"] == [
+    {
+        "id": "main",
+        "role": "Primary Assistant",
+        "tools": ["read", "write"],
+        "model": "litellm/default",
+        "skills": ["docs"],
+    },
+    {
+        "id": "reviewer",
+        "role": "Code Reviewer",
+        "tools": {"allow": ["read"], "deny": ["exec"]},
+        "model": {"primary": "litellm/gemini-2.5-pro", "fallbacks": ["litellm/default"]},
+    },
+], row
+PY
+rm -f "$agents_inline" "$agents_reg" "$agents_derived"
 pass

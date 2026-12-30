@@ -109,6 +109,8 @@ def _apply_one(out: dict, doc: dict) -> None:
         entry["packName"] = pack["name"]
     if "version" in pack:
         entry["packVersion"] = pack["version"]
+    if "agents" in doc and doc["agents"] is not None:
+        entry["agents"] = copy.deepcopy(doc["agents"])
     roster.append(entry)
 
     gateway = doc.get("gateway")
@@ -118,6 +120,8 @@ def _apply_one(out: dict, doc: dict) -> None:
         for key in ("policySet", "servers", "personas", "rateLimitPerMinute"):
             if key in gateway:
                 block[key] = copy.deepcopy(gateway[key])
+        if block.get("personas") is None and doc.get("agents"):
+            block["personas"] = [agent["id"] for agent in doc["agents"]]
         tenants[slug] = block
         servers = out.setdefault("mcp", {}).setdefault("servers", {})
         for name in gateway.get("servers") or []:
@@ -214,6 +218,8 @@ def split_spoke(values: dict, slug: str) -> tuple[dict, dict]:
             pack["version"] = roster_entry["packVersion"]
         if pack:
             doc["pack"] = pack
+        if "agents" in roster_entry and roster_entry["agents"] is not None:
+            doc["agents"] = copy.deepcopy(roster_entry["agents"])
         unknown = set(roster_entry) - set(allow["rosterKeys"])
         if unknown:
             raise RegistrationError(f"controlApi.tenants {slug} has {sorted(unknown)}")

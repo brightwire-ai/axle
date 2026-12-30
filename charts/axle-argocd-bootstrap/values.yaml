@@ -126,9 +126,13 @@ spokeApplicationSet:
   name: spokes
   syncWave: "10"
   # Value files under spokes/<slug>/ fed to the spoke chart; missing files are ignored.
+  # hub-registration.yaml is loaded first so spokes/<slug>/values.yaml always wins on
+  # overlapping keys (slug, profile, pack.name, pack.version) while declared registration
+  # `agents` flows into the spoke chart automatically without manual copying into pack.roster.
   # Do not nest a file named values.yaml under a spoke directory: the git files generator
   # matches spokes/*/values.yaml at any depth and would treat it as another spoke.
   valueFiles:
+    - hub-registration.yaml
     - values.yaml
     - modules.yaml
     - pulse-values.yaml

@@ -4,9 +4,11 @@
 // fleet snapshot is pushed at bootstrap.
 
 import { readFileSync, statSync } from 'node:fs';
+import { parse as parseYaml } from 'yaml';
 import { PERSONA_RE } from './auth.js';
 import { SLUG_RE } from './config.js';
 import { HttpError } from './http.js';
+import { rosterFromRegistration } from './hub-registration.js';
 
 function normalizePersonaList(items) {
   const seen = new Set();
@@ -25,6 +27,27 @@ function normalizePersonaList(items) {
   return out;
 }
 
+function parseAgentsBlock(lines) {
+  if (!lines.length) return null;
+  let minIndent = Infinity;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const indent = line.match(/^ */)[0].length;
+    if (indent < minIndent) minIndent = indent;
+  }
+  if (!Number.isFinite(minIndent)) return null;
+  const dedented = lines.map((line) => (line.trim() ? line.slice(minIndent) : '')).join('\n');
+  try {
+    const parsed = parseYaml(dedented);
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    const roster = rosterFromRegistration({ agents: parsed });
+    return roster.length > 0 ? roster : null;
+  } catch {
+    /* ignore malformed agents blocks so this and all other tenants still load */
+    return null;
+  }
+}
+
 function assignRosterField(current, key, rawVal) {
   if (key === 'personas') {
     const val = rawVal.trim();
@@ -40,8 +63,15 @@ function assignRosterField(current, key, rawVal) {
     current.personas = normalizePersonaList(val.replace(/^["']|["']$/g, '').split(','));
     return null;
   }
+  if (key === 'agents') {
+    const val = rawVal.trim();
+    if (!val) return 'agents';
+    const roster = parseAgentsBlock([val]);
+    if (roster) current.agents = roster;
+    return null;
+  }
   if (!rawVal.trim()) {
-    // Track any other block-list or nested key so indented `- ...` items do not clobber `current`.
+    // Track any other block-list or nested key so indented items/keys do not clobber `current`.
     return key;
   }
   const clean = rawVal.replace(/^["']|["']$/g, '');
@@ -115,9 +145,10 @@ export function shapeTenantPulseFields(tenant, principal, hubSlug = 'hub') {
 
 /**
  * Parse the minimal roster document. Accepts either
- *   tenants: [{slug, profile, displayName, namespace?, personas?, pack: {name, version}}]
+ *   tenants: [{slug, profile, displayName, namespace?, personas?, agents?, pack: {name, version}}]
  * or a flat list of slugs under `order:` (fleet roster.yaml shape).
- * A stdlib parser suffices because the document is a flat list (with optional personas list).
+ * Preserves the line-based parser so malformed YAML in one entry (or non-strict scalars)
+ * never drops unrelated tenants; only nested `agents:` sub-blocks are parsed with `yaml`.
  */
 export function parseRoster(text) {
   const tenants = new Map();
@@ -125,15 +156,47 @@ export function parseRoster(text) {
   let current = null;
   let tenantIndent = null;
   let listField = null;
-  for (const raw of text.split(/\r?\n/)) {
+  let nestedIndent = null;
+  let agentLines = [];
+
+  const flushAgents = () => {
+    if (current && agentLines.length > 0) {
+      const roster = parseAgentsBlock(agentLines);
+      if (roster) current.agents = roster;
+    }
+    agentLines = [];
+  };
+
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    if (listField === 'agents' && current && nestedIndent !== null) {
+      if (!raw.trim()) continue;
+      const rawIndent = raw.match(/^ */)[0].length;
+      const trimmed = raw.trimStart();
+      if (trimmed.startsWith('#')) continue;
+      const sameIndentSeq =
+        rawIndent === nestedIndent &&
+        (trimmed === '-' || trimmed.startsWith('- ')) &&
+        tenantIndent !== null &&
+        nestedIndent > tenantIndent;
+      if (rawIndent > nestedIndent || sameIndentSeq) {
+        agentLines.push(raw);
+        continue;
+      }
+      flushAgents();
+      listField = null;
+      nestedIndent = null;
+    }
+
     const line = raw.replace(/#.*$/, '').trimEnd();
     if (!line.trim()) continue;
     const top = /^(\w+):\s*(.*)$/.exec(line);
     if (top && !line.startsWith(' ') && !line.startsWith('-')) {
+      flushAgents();
       section = top[1];
       current = null;
       tenantIndent = null;
       listField = null;
+      nestedIndent = null;
       continue;
     }
     const item = /^(\s*)-\s*(.*)$/.exec(line);
@@ -141,10 +204,12 @@ export function parseRoster(text) {
       const indent = item[1].length;
       const rest = item[2].trim();
       if (section === 'order' && /^[a-z0-9-]+$/.test(rest)) {
+        flushAgents();
         if (!tenants.has(rest)) tenants.set(rest, { slug: rest });
         current = null;
         tenantIndent = null;
         listField = null;
+        nestedIndent = null;
       } else if (
         section === 'tenants' &&
         current &&
@@ -159,21 +224,36 @@ export function parseRoster(text) {
         }
         // Any other nested block list item under a tenant entry is ignored without starting a new tenant.
       } else if (section === 'tenants') {
+        flushAgents();
         current = {};
         tenantIndent = indent;
         listField = null;
+        nestedIndent = null;
         const kv = /^(\w+):\s*(.*)$/.exec(rest);
-        if (kv) listField = assignRosterField(current, kv[1], kv[2]);
+        if (kv) {
+          listField = assignRosterField(current, kv[1], kv[2]);
+          if (listField) {
+            const dashIdx = line.indexOf('-');
+            nestedIndent = line.indexOf(kv[1], dashIdx + 1);
+          }
+        }
         if (current.slug) tenants.set(current.slug, current);
       }
       continue;
     }
-    const kv = /^\s+(\w+):\s*(.*)$/.exec(line);
+    const kv = /^(\s+)(\w+):\s*(.*)$/.exec(line);
     if (kv && current) {
-      listField = assignRosterField(current, kv[1], kv[2]);
+      const keyIndent = kv[1].length;
+      if (listField && nestedIndent !== null && keyIndent > nestedIndent) {
+        // Ignore nested map keys inside an unparsed block field so they cannot clobber tenant fields.
+        continue;
+      }
+      listField = assignRosterField(current, kv[2], kv[3]);
+      nestedIndent = listField ? keyIndent : null;
       if (current.slug) tenants.set(current.slug, current);
     }
   }
+  flushAgents();
   return [...tenants.values()].filter((t) => SLUG_RE.test(t.slug || ''));
 }
 

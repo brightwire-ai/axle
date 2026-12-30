@@ -24,7 +24,15 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 ALLOW_PATH = Path(__file__).resolve().parent / "hub-registration.v1.json"
 REG_RE = re.compile(r"^spokes/([a-z][a-z0-9-]{1,30}[a-z0-9])/hub-registration\.yaml$")
+SPOKE_VALUES_RE = re.compile(r"^spokes/([a-z][a-z0-9-]{1,30}[a-z0-9])/values\.yaml$")
 AGGREGATE = "hub/spoke-registrations.yaml"
+
+
+# Spoke chart constraints (charts/axle-spoke/values.schema.json). A registration that
+# passes the looser registration allowlist can still fail the spoke render.
+SPOKE_PROFILES = frozenset({"lite", "standard", "regulated"})
+SPOKE_PACK_VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$")
+SPOKE_MODEL_REF = re.compile(r"^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$")
 
 
 def load_allowlist(path: Path | None = None) -> dict:
@@ -114,7 +122,9 @@ def validate(doc: object, allow: dict | None = None) -> list[str]:
         errors.append("registration.displayName must be a short string")
     profile = doc.get("profile")
     if profile is not None and (
-        not isinstance(profile, str) or _rx(allow, "profile").fullmatch(profile) is None
+        not isinstance(profile, str)
+        or _rx(allow, "profile").fullmatch(profile) is None
+        or profile not in SPOKE_PROFILES
     ):
         errors.append("registration.profile must be a profile name")
     pack = doc.get("pack")
@@ -131,6 +141,7 @@ def validate(doc: object, allow: dict | None = None) -> list[str]:
             if "version" in pack and (
                 not isinstance(pack["version"], str)
                 or _rx(allow, "packVersion").fullmatch(pack["version"]) is None
+                or SPOKE_PACK_VERSION.fullmatch(pack["version"]) is None
             ):
                 errors.append("registration.pack.version must be a version")
     gateway = doc.get("gateway")
@@ -360,10 +371,18 @@ def _validate_agents(agents: object, allow: dict, errors: list[str]) -> None:
             if isinstance(model, str):
                 if not model.strip():
                     errors.append("registration.agents.model must be non-empty")
+                elif SPOKE_MODEL_REF.fullmatch(model) is None:
+                    errors.append(
+                        "registration.agents.model must be a provider/model reference"
+                    )
             elif isinstance(model, dict):
                 primary = model.get("primary")
                 if not isinstance(primary, str) or not primary.strip():
                     errors.append("registration.agents.model.primary must be a string")
+                elif SPOKE_MODEL_REF.fullmatch(primary) is None:
+                    errors.append(
+                        "registration.agents.model.primary must be a provider/model reference"
+                    )
                 unknown = set(model) - {"primary", "fallbacks"}
                 if unknown:
                     errors.append(
@@ -375,6 +394,12 @@ def _validate_agents(agents: object, allow: dict, errors: list[str]) -> None:
                 ):
                     errors.append(
                         "registration.agents.model.fallbacks must be a list of strings"
+                    )
+                elif "fallbacks" in model and any(
+                    SPOKE_MODEL_REF.fullmatch(f) is None for f in model["fallbacks"]
+                ):
+                    errors.append(
+                        "registration.agents.model.fallbacks must be provider/model references"
                     )
             else:
                 errors.append("registration.agents.model must be a string or mapping")
@@ -411,34 +436,57 @@ def file_at(rev: str, path: str) -> object:
 
 
 def consistency(files: dict[str, object]) -> list[str]:
-    """Per-slug files must match hub/spoke-registrations.yaml when that file exists.
+    """Per-slug files must match hub/spoke-registrations.yaml and not conflict with spoke pack.roster.
 
     The hub Application lists that one class-b file. A pull request that edits a
-    spoke file and forgets the aggregate would render the old spoke.
+    spoke file and forgets the aggregate would render the old spoke. The spoke
+    ApplicationSet feeds `spokes/<slug>/hub-registration.yaml` before `values.yaml`
+    so omitting `pack.roster` automatically inherits registration `agents`; if
+    `values.yaml` explicitly sets `pack.roster`, it must match `agents` fail-closed.
     """
-    if AGGREGATE not in files:
-        return []
-    raw = files[AGGREGATE]
-    if not isinstance(raw, dict):
-        return [f"{AGGREGATE} must be a mapping"]
-    docs = ((raw.get("hubRegistration") or {}).get("documents")) or {}
-    if not isinstance(docs, dict):
-        return [f"{AGGREGATE} hubRegistration.documents must be a mapping"]
     errors: list[str] = []
-    seen: set[str] = set()
+    if AGGREGATE in files:
+        raw = files[AGGREGATE]
+        if not isinstance(raw, dict):
+            return [f"{AGGREGATE} must be a mapping"]
+        docs = ((raw.get("hubRegistration") or {}).get("documents")) or {}
+        if not isinstance(docs, dict):
+            return [f"{AGGREGATE} hubRegistration.documents must be a mapping"]
+        seen: set[str] = set()
+        for path, doc in files.items():
+            match = REG_RE.fullmatch(path)
+            if match is None:
+                continue
+            slug = match.group(1)
+            seen.add(slug)
+            if docs.get(slug) != doc:
+                errors.append(f"{path} does not match {AGGREGATE} documents.{slug}")
+        for slug in docs:
+            if slug not in seen:
+                errors.append(
+                    f"{AGGREGATE} documents.{slug} has no spokes/{slug}/hub-registration.yaml"
+                )
     for path, doc in files.items():
         match = REG_RE.fullmatch(path)
-        if match is None:
+        if match is None or not isinstance(doc, dict) or not doc.get("agents"):
             continue
         slug = match.group(1)
-        seen.add(slug)
-        if docs.get(slug) != doc:
-            errors.append(f"{path} does not match {AGGREGATE} documents.{slug}")
-    for slug in docs:
-        if slug not in seen:
-            errors.append(
-                f"{AGGREGATE} documents.{slug} has no spokes/{slug}/hub-registration.yaml"
-            )
+        values_path = f"spokes/{slug}/values.yaml"
+        if values_path not in files:
+            continue
+        spoke_values = files[values_path]
+        if not isinstance(spoke_values, dict):
+            continue
+        pack = spoke_values.get("pack")
+        if pack is not None and not isinstance(pack, dict):
+            errors.append(f"{values_path} pack must be a mapping")
+            continue
+        if isinstance(pack, dict) and "roster" in pack and pack["roster"] is not None:
+            if pack["roster"] != doc["agents"]:
+                errors.append(
+                    f"{values_path} pack.roster conflicts with {path} agents "
+                    "(omit pack.roster to inherit registration agents or keep them identical)"
+                )
     return errors
 
 
@@ -461,9 +509,23 @@ def registration_tree(rev: str) -> dict[str, object]:
         ["git", "ls-tree", "-r", "--name-only", rev], text=True
     ).splitlines()
     files: dict[str, object] = {}
+    reg_slugs: set[str] = set()
+    values_paths: dict[str, str] = {}
     for path in names:
-        if path == AGGREGATE or REG_RE.fullmatch(path):
+        if path == AGGREGATE:
             files[path] = file_at(rev, path)
+            continue
+        reg_match = REG_RE.fullmatch(path)
+        if reg_match is not None:
+            files[path] = file_at(rev, path)
+            reg_slugs.add(reg_match.group(1))
+            continue
+        val_match = SPOKE_VALUES_RE.fullmatch(path)
+        if val_match is not None:
+            values_paths[val_match.group(1)] = path
+    for slug in sorted(reg_slugs):
+        if slug in values_paths:
+            files[values_paths[slug]] = file_at(rev, values_paths[slug])
     return files
 
 
