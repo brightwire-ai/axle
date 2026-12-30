@@ -870,6 +870,19 @@ class TurnWorkTest(unittest.TestCase):
             self.assertIn(phrase, turn)
         self.assertIn("For AXLE_WORK_KIND=mention,", text)
 
+    def test_prompt_event_ops_post_passes_event_identity(self):
+        text = (Path(__file__).resolve().parents[1] / "prompt.md").read_text()
+        event = text.split("For AXLE_WORK_KIND=event,", 1)[1].split("\n\n", 1)[0]
+        for phrase in ("mattermost_post", "cardId", "eventId", "responder"):
+            self.assertIn(phrase, event)
+        skill = (
+            Path(__file__).resolve().parents[3]
+            / "docs/skills/hub-admin/mention-reply/SKILL.md"
+        ).read_text()
+        section = skill.split("## Card wake", 1)[1].split("\n## ", 1)[0]
+        for phrase in ("card.needs_admin", "eventId", "reused: true"):
+            self.assertIn(phrase, section)
+
     def test_renew_uses_generic_json_response_handling(self):
         for raw, expected in ((b"{}", {}), (b'{"ok":true}', {"ok": True})):
             with self.subTest(raw=raw):
