@@ -921,7 +921,7 @@ files:
   - path: defaults/accounts.local.json5
     sha256: 725a6a1899f96f599e3c33c48296b932141ba84e33b12768385ac7697bc9173e
   - path: defaults/agents.local.json5
-    sha256: ed79f8f8b95f36c469045fc0c302925f5d8da0b0170bed02951fea3de0297a6e
+    sha256: 5cc8df25b777d5f6da3ea3a33c6823af6410cd876629e93651f8276e1818d8b4
   - path: defaults/bindings.local.json5
     sha256: 9902fadf18e90603fc43ab67fa45afb52b2dd84e69f670301725c25051f29bfe
   - path: defaults/mcp.local.json5
@@ -1107,7 +1107,7 @@ files:
   - path: skills/msteams-comms/references/format.md
     sha256: a7aa87c1d1b2e97990b599381e5973fc3ae8c71c1113a5acae5be85210556a84
   - path: skills/office-documents/SKILL.md
-    sha256: ef1df9b37580c00413eb51d3275c6747d9831dd3510a86a116c599617f0a1bfd
+    sha256: 580b4f8ebf43c6e7a6d38c27337bc9e18c88e2bc182bfab12bb5175ee4fb17af
   - path: skills/prd-draft/SKILL.md
     sha256: bebe16b84bd171b05699df52a63174faaba82ea9fddba19036ac46137bdb365e
   - path: skills/project-close/SKILL.md

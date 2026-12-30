@@ -947,7 +947,58 @@ async function readValidatedPackage(
     }
   }
 
+  refuseUnscannedPreviewOrEmbeddedContent(members);
+
   return { members, getContentType, relReferencedWordParts };
+}
+
+function refuseUnscannedPreviewOrEmbeddedContent(members: PackageMember[]): void {
+  for (const member of members) {
+    const lower = member.name.toLowerCase();
+    if (lower.startsWith('docprops/thumbnail')) {
+      throw new SafetyError(
+        'Word package contains a thumbnail preview that cannot be checked for tracked changes',
+      );
+    }
+    if (lower.startsWith('word/embeddings/')) {
+      throw new SafetyError(
+        'Word package contains an embedded package that cannot be checked for tracked changes',
+      );
+    }
+    if (lower.endsWith('.xml')) {
+      const doc = parseXml(member.data, member.name);
+      if (containsLocalName(doc.root, 'altChunk')) {
+        throw new SafetyError(
+          'Word package contains an altChunk part that cannot be checked for tracked changes',
+        );
+      }
+    }
+    if (!lower.endsWith('.rels')) continue;
+    const rels = parseXml(member.data, member.name);
+    for (const child of rels.root.children) {
+      if (child.kind !== 'element' || child.localName !== 'Relationship') continue;
+      const relType = (getAttr(child, 'Type') ?? '').trim().toLowerCase();
+      if (relType.endsWith('/thumbnail') || relType.includes('/thumbnail')) {
+        throw new SafetyError(
+          'Word package contains a thumbnail preview that cannot be checked for tracked changes',
+        );
+      }
+      if (relType.endsWith('/altchunk') || relType.endsWith('/afchunk') || relType.includes('altchunk')) {
+        throw new SafetyError(
+          'Word package contains an altChunk part that cannot be checked for tracked changes',
+        );
+      }
+      if (
+        relType.endsWith('/package') ||
+        relType.endsWith('/oleobject') ||
+        relType.includes('/embeddings')
+      ) {
+        throw new SafetyError(
+          'Word package contains an embedded package that cannot be checked for tracked changes',
+        );
+      }
+    }
+  }
 }
 
 // ---- XML inspection helpers -------------------------------------------------------------------
@@ -1969,4 +2020,10 @@ export async function acceptWordTrackedChanges(
       textVerified: true,
     },
   };
+}
+
+function containsLocalName(node: XmlNode, localName: string): boolean {
+  if (node.kind !== 'element') return false;
+  if (node.localName === localName) return true;
+  return node.children.some((child) => containsLocalName(child, localName));
 }

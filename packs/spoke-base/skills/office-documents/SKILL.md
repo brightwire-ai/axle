@@ -117,10 +117,12 @@ package parts are preserved.
    `sharepoint_word_accept_tracked_changes` with `site_id`, `drive_id`, `item_id`,
    and an optional sibling `name` ending in `.docx` (must differ from the source;
    `conflict=fail`).
-2. Availability: requires a seat with `sharepoint/*` tool access (not available on
-   seats that only have the `office_document_*` plugin tools) and a signed-in
-   Microsoft user turn when `actorAcl` is enabled (do not delegate to a child turn
+2. Availability: the default spoke seat is allowed to call
+   `sharepoint__sharepoint_word_accept_tracked_changes`. A signed-in Microsoft user
+   turn is still required when `actorAcl` is enabled (do not delegate to a child turn
    without user identity). If the tool is unavailable on this seat, say so plainly.
+   Comments and reviewer names in `word/comments*.xml` stay in the clean copy.
+   Packages with a thumbnail preview, an `altChunk`, or an embedded package are refused.
 3. Report the new `webUrl` only when the result reports `remainingRevisions` is `0`
    and `textVerified` is `true`. On `isError`, nothing was saved — report the exact
    error and never substitute a plain-text upload.

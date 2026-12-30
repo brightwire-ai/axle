@@ -1071,8 +1071,8 @@ export function buildMcpServer(
           deletionsAccepted: accepted.summary.deletionsAccepted,
           deletedParagraphsAccepted: accepted.summary.deletedParagraphsAccepted,
           trackingDisabled: accepted.summary.trackingDisabled,
-          partsModified: accepted.summary.partsModified,
-          partsPreserved: accepted.summary.partsPreserved,
+          partsModifiedCount: accepted.summary.partsModified.length,
+          partsPreservedCount: accepted.summary.partsPreserved.length,
           remainingRevisions: accepted.summary.remainingRevisions,
           textVerified: accepted.summary.textVerified,
         };
@@ -1081,8 +1081,8 @@ export function buildMcpServer(
         );
         // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
       } catch (e: any) {
-        if (e instanceof SafetyError) return err(e.message);
-        return err(e?.message ?? String(e));
+        if (e instanceof SafetyError) return err(sanitizeToolError(e.message));
+        return err(sanitizeToolError(e?.message ?? String(e)));
       }
     },
   );
@@ -3091,4 +3091,9 @@ if (process.argv[1] && /server\.js$/.test(process.argv[1])) {
       }),
     );
   });
+}
+
+function sanitizeToolError(message: unknown): string {
+  const text = String(message ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ');
+  return text.length > 300 ? `${text.slice(0, 300)}...` : text;
 }
