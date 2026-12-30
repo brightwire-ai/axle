@@ -539,6 +539,7 @@ function appendRequestPath(path, key, gatewayToken = '') {
  */
 function requestCredentialReason(body, gatewayToken) {
   const seen = new Set();
+  let tokenInKey = false;
   const walk = (value, path) => {
     if (typeof value === 'string') {
       return includesConfiguredToken(value, gatewayToken) ? { reason: 'configured_token' } : null;
@@ -554,8 +555,7 @@ function requestCredentialReason(body, gatewayToken) {
       return null;
     }
     for (const [key, child] of Object.entries(value)) {
-      // Refuse before appendRequestPath so a token key is never copied into a path.
-      if (includesConfiguredToken(key, gatewayToken)) return { reason: 'configured_token' };
+      if (includesConfiguredToken(key, gatewayToken)) tokenInKey = true;
       const childPath = appendRequestPath(path, key, gatewayToken);
       if (REQUEST_CREDENTIAL_KEY.test(key)) return { reason: 'request_key', path: childPath };
       const found = walk(child, childPath);
@@ -563,7 +563,9 @@ function requestCredentialReason(body, gatewayToken) {
     }
     return null;
   };
-  return walk(body, '');
+  const found = walk(body, '');
+  if (found) return found;
+  return tokenInKey ? { reason: 'configured_token' } : null;
 }
 
 // JSON \\uXXXX escapes can hide a credential key or value from the literal
