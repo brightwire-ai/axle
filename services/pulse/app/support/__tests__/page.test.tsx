@@ -1,17 +1,30 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-let viewerAllowed = true;
+let adminAllowed = true;
+let signedIn = true;
 let callerState: {
   admin: boolean;
   humanToken: string | null;
   humanState: 'active' | 'reauth' | 'retry' | 'none';
 } = { admin: true, humanToken: 'eyJ.human.sig', humanState: 'active' };
-const loadSupportMock = vi.fn();
+const loadOverviewMock = vi.fn();
+const loadSettingsMock = vi.fn();
 
-vi.mock('@/lib/hub/gate', () => ({
-  hubViewer: vi.fn(async () => viewerAllowed),
-  VIEWER_REQUIRED: 'A Pulse viewer role is required to view this page.',
+vi.mock('next/navigation', () => ({
+  notFound: () => {
+    throw new Error('notFound');
+  },
+  redirect: (url: string) => {
+    throw new Error(`redirect:${url}`);
+  },
+}));
+vi.mock('@/lib/modules', () => ({ pulseMode: () => 'hub' }));
+vi.mock('@/lib/auth', () => ({
+  auth: async () =>
+    signedIn
+      ? { user: { id: 'u', roles: adminAllowed ? ['pulse-admin'] : ['pulse-viewer'] } }
+      : null,
 }));
 vi.mock('@/lib/hub/human-token', () => ({
   hubCaller: vi.fn(async () => callerState),
@@ -20,65 +33,66 @@ vi.mock('@/lib/hub/support', async () => {
   const actual = await vi.importActual<typeof import('@/lib/hub/support')>('@/lib/hub/support');
   return {
     ...actual,
-    loadSupport: (...args: unknown[]) => loadSupportMock(...args),
+    loadSupportOverview: (...args: unknown[]) => loadOverviewMock(...args),
   };
 });
+vi.mock('@/lib/hub/assistant-settings', () => ({
+  loadAssistantSettings: (...args: unknown[]) => loadSettingsMock(...args),
+}));
 
 const { default: SupportPage } = await import('../page');
 
-const EMPTY_MODEL = {
+const EMPTY_OVERVIEW = {
   now: Date.parse('2026-10-06T12:00:00Z'),
-  tickets: {
+  overview: {
     ok: true as const,
     data: {
-      rows: [],
-      metrics: {
-        open: 0,
-        needsHuman: 0,
-        unanswered: 0,
-        waitingOnOpenIssue: 0,
-        linkedIssueCount: 0,
-        unresolvedIssueCount: 0,
-        oldestOpenHours: null,
-        opened7d: 0,
-        closed7d: 0,
-        sample: 0,
+      generatedAt: '2026-10-06T12:00:00Z',
+      truncated: false,
+      tickets: [],
+      queues: { open: 0, inProgress: 0, needsAdmin: 0, resolved: 0, escalated: 0 },
+      kpis: {
+        openCount: 0,
+        awaitingAdminApproval: 0,
+        timeToFirstResponseMs: { median: null, p90: null, sample: 0 },
+        timeToResolutionMs: { median: null, p90: null, sample: 0 },
+        resolutionVolume: { autoResolved: 0, adminApproved: 0, other: 0 },
+        escalationRate: { escalated: 0, total: 0, ratio: null },
       },
     },
   },
-  platformRepo: null,
-  issueLookupNotice: null,
-  truncated: false,
 };
 
 describe('SupportPage (/support) RBAC and session handling', () => {
   beforeEach(() => {
-    viewerAllowed = true;
+    adminAllowed = true;
+    signedIn = true;
     callerState = { admin: true, humanToken: 'eyJ.human.sig', humanState: 'active' };
-    loadSupportMock.mockReset();
-    loadSupportMock.mockResolvedValue(EMPTY_MODEL);
+    loadOverviewMock.mockReset();
+    loadSettingsMock.mockReset();
+    loadOverviewMock.mockResolvedValue(EMPTY_OVERVIEW);
+    loadSettingsMock.mockResolvedValue({ ok: true, data: { needsAdminAutoMode: false } });
   });
 
-  it('denies access with VIEWER_REQUIRED when hubViewer returns false', async () => {
-    viewerAllowed = false;
+  it('denies a viewer with the admin-required notice and loads no data', async () => {
+    adminAllowed = false;
     const html = renderToStaticMarkup(await SupportPage({ searchParams: Promise.resolve({}) }));
-    expect(html).toContain('A Pulse viewer role is required to view this page.');
-    expect(loadSupportMock).not.toHaveBeenCalled();
+    expect(html).toContain('This page is for hub admins');
+    expect(loadOverviewMock).not.toHaveBeenCalled();
+    expect(loadSettingsMock).not.toHaveBeenCalled();
   });
 
-  it('reads as the human admin when active and as the service token for a viewer', async () => {
+  it('reads as the human admin when the token is active', async () => {
     await SupportPage({ searchParams: Promise.resolve({ filter: 'open' }) });
-    expect(loadSupportMock).toHaveBeenCalledWith({ humanToken: 'eyJ.human.sig' });
-
-    loadSupportMock.mockClear();
-    callerState = { admin: false, humanToken: null, humanState: 'none' };
-    await SupportPage({ searchParams: Promise.resolve({}) });
-    expect(loadSupportMock).toHaveBeenCalledWith({});
+    expect(loadOverviewMock).toHaveBeenCalledWith({ humanToken: 'eyJ.human.sig' });
+    expect(loadSettingsMock).toHaveBeenCalledWith({ humanToken: 'eyJ.human.sig' });
   });
 
-  it('shows the re-auth sign-in banner when an admin session expired', async () => {
+  it('loads no Support data when the admin token is missing or expired', async () => {
     callerState = { admin: true, humanToken: null, humanState: 'reauth' };
     const html = renderToStaticMarkup(await SupportPage({ searchParams: Promise.resolve({}) }));
+    expect(loadOverviewMock).not.toHaveBeenCalled();
+    expect(loadSettingsMock).not.toHaveBeenCalled();
     expect(html).toContain('href="/auth/signin?callbackUrl=%2Fsupport"');
     expect(html).toContain('Sign in again');
   });

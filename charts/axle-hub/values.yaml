@@ -1067,6 +1067,9 @@ controlApi:
   # Hub ticket loop (docs/plan/hub-ticket-loop-plan.md). ticketEscalation "assistant" routes ticket
   # Decision needed handoffs to the hub-admin-assistant queue even under assistantKit.humanEscalation.
   ticketEscalation: ""
+  # Keep true so an unstored Auto mode setting still follows ticketEscalation=assistant.
+  # Operators should store an explicit Auto mode value; a stored value always wins.
+  assistantAutoModeLegacyFallback: true
   # Follow-up timer for quiet tickets: a bounded follow-up wake for the triage seat after idleHours,
   # then one assistant escalation; quiet needs-human rows get at most maxReminders assistant reminders.
   ticketFollowup:

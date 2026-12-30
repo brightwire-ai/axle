@@ -190,6 +190,7 @@ describe('Header nav overflow protection at 1280px and 375px (#2296 R2)', () => 
           brandSlug: 'acme-hub',
           features: { dashboards: true, publicDashboards: false, pageforge: false },
           modules: ['fleet', 'spend', 'queue', 'projects', 'hub-admin'],
+          admin: true,
           serviceUrls: {
             chat: 'https://chat.example.test',
             argo: 'https://argocd.example.test',

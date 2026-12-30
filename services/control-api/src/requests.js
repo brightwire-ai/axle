@@ -2639,6 +2639,8 @@ export class Requests {
         note: String(note).slice(0, 1000),
         ...(channel ? { channel, decidedBy } : {}),
         ...(approval ? { approval } : {}),
+        ...(approval?.surface ? { surface: approval.surface } : {}),
+        ...(approval?.scope ? { scope: approval.scope } : {}),
         ...(application ? { application } : {}),
         ...(to === 'closed'
           ? {
@@ -3748,10 +3750,19 @@ export class Requests {
         );
       }
     }
+    const surfaceRaw = String(body?.surface || '')
+      .trim()
+      .toLowerCase();
+    const surface =
+      surfaceRaw === 'pulse-support' || surfaceRaw === 'pulse-admin' || surfaceRaw === 'pulse-queue'
+        ? surfaceRaw
+        : null;
     const approval = {
       ...approver,
       ...(delegation ? { delegation } : {}),
       ...(mcp ? { channel: 'mcp' } : {}),
+      ...(surface ? { surface } : {}),
+      scope: { slug: r.slug, kind: r.kind, requestId: r.id },
       at: new Date(this.now()).toISOString(),
       note,
       decision: 'approved',

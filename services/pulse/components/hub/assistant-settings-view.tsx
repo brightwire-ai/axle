@@ -56,7 +56,7 @@ export function AssistantSettingsView({
         method: 'PUT',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         cache: 'no-store',
-        body: JSON.stringify({ needsAdminAutoMode: selectedAutoMode }),
+        body: JSON.stringify({ needsAdminAutoMode: selectedAutoMode, surface: 'pulse-admin' }),
       });
       const body = (await res.json().catch(() => null)) as
         | HubAssistantSettings

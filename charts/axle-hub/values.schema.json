@@ -2953,6 +2953,7 @@
           }
         },
         "ticketEscalation": { "type": "string", "enum": ["", "default", "assistant"] },
+        "assistantAutoModeLegacyFallback": { "type": "boolean" },
         "ticketFollowup": {
           "type": "object",
           "additionalProperties": false,

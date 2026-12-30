@@ -377,6 +377,13 @@ components:
             is the person). It requires payloadHash and updatedAt from GET /api/requests/{id}/preview.
             A mismatch is 409. site-publish is refused. Omit it for the browser confirmation path (OP11a)
             and for hub-agent approvals.
+        surface:
+          type: string
+          enum: [pulse-support, pulse-admin, pulse-queue]
+          description: >-
+            Pulse surface that approved the request. `pulse-support` records the surface on the
+            audit event. Routine requests from that surface may skip the extra confirm step;
+            high-risk, human-only, and unknown kinds still require confirmation.
         payloadHash: { type: string, description: 'sha256 from the preview. Required when channel is mcp.' }
         updatedAt: { type: string, format: date-time, description: 'updatedAt from the preview. Required when channel is mcp.' }
         approver:
@@ -6291,12 +6298,33 @@ paths:
               properties:
                 needsAdminAutoMode:
                   type: boolean
+                surface:
+                  type: string
+                  enum: [pulse-support, pulse-admin]
+                  description: Pulse surface that changed Auto mode; recorded on assistant.settings.updated.
       responses:
         '200': { description: updated Hub Admin Assistant Needs Admin Auto mode settings }
         '400': { description: invalid request body }
         '401': { description: authentication required }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { description: assistant settings not configured }
+  /api/hub/support/overview:
+    get:
+      security: [ { bearer: [] } ]
+      summary: hub-admin Support overview with queues and KPIs (#95)
+      description: >-
+        Metadata-only Support dashboard for a human hub-admin. Returns ticket identifiers,
+        queue state, and KPIs (open count, awaiting admin approval, time to first response,
+        time to resolution, auto vs admin resolved, escalation rate). Never returns ticket
+        summaries, evidence, or comment bodies. `filter=needs-human` is accepted as an alias
+        of Needs Admin.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: filter, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Support overview metadata, queues, and KPIs }
+        '401': { description: authentication required }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/hub/assistant/jwks:
     get:
       security: []

@@ -1,19 +1,19 @@
+'use client';
+
 import { KpiCard } from '@/components/kpi-card';
-import type { PodStatus } from '@/components/status-badge';
-import { formatAge } from '@/lib/hub/control-api';
+import type { HubAssistantSettings } from '@/lib/hub/assistant-settings';
+import type { HubResult } from '@/lib/hub/control-api';
+import type { SupportOverviewModel } from '@/lib/hub/support';
 import {
-  filterSupportRows,
-  SUPPORT_TICKETS_LIMIT,
+  filterSupportTickets,
+  formatDurationMs,
+  formatEscalationPercent,
   type SupportFilter,
-  type SupportModel,
-  type SupportTicketRow,
-} from '@/lib/hub/support';
+} from '@/lib/hub/support-model';
 import { TenantLink } from './fleet-view';
 import {
   cell,
   cellLabels,
-  ExportLink,
-  ExtLink,
   HubNotice,
   HubTable,
   HubTabs,
@@ -22,6 +22,8 @@ import {
   StateBadge,
   toneOf,
 } from './hub-ui';
+import { SupportApproveButton } from './support-approve-button';
+import { SupportAutoModePanel } from './support-auto-mode';
 
 export const SUPPORT_COLUMNS = [
   'Ticket',
@@ -29,246 +31,155 @@ export const SUPPORT_COLUMNS = [
   'Category',
   'Severity',
   'Status',
-  'Age',
-  'Hub response',
-  'Outcome',
-  'GitHub issue',
+  'Queue',
+  'Approval',
 ];
 
 export const SUPPORT_SIGN_IN = '/auth/signin?callbackUrl=%2Fsupport';
-export const SUPPORT_TRUNCATED = `Only the newest ${SUPPORT_TICKETS_LIMIT} support requests were returned, so older tickets may be omitted.`;
 
 const short = (id: string) => id.slice(0, 8);
 const colL = cellLabels(SUPPORT_COLUMNS);
-
-function severityTone(severity: string): PodStatus {
-  const s = severity.toLowerCase();
-  if (s === 'critical' || s === 'high' || s === 'sev1' || s === 'p0') return 'down';
-  if (s === 'warning' || s === 'medium' || s === 'sev2' || s === 'p1') return 'degraded';
-  if (s === 'info' || s === 'low') return 'healthy';
-  return 'unknown';
-}
-
-function HubResponseCell({ row }: { row: SupportTicketRow }) {
-  const countSuffix = row.commentCount > 1 ? ` · ${row.commentCount} comments` : '';
-  const ageSuffix =
-    row.lastCommentAgeHours !== null ? ` · ${formatAge(row.lastCommentAgeHours)} ago` : '';
-  if (row.responseState === 'hub-agent') {
-    return (
-      <div className="space-y-0.5">
-        <StateBadge label="Responded" tone="healthy" />
-        <span className="block text-xs text-brand-ink-soft">
-          {row.lastCommentBy}
-          {ageSuffix}
-          {countSuffix}
-        </span>
-      </div>
-    );
-  }
-  if (row.responseState === 'hub-admin') {
-    return (
-      <div className="space-y-0.5">
-        <StateBadge label="Hub admin" tone="healthy" />
-        <span className="block text-xs text-brand-ink-soft">
-          {row.lastCommentBy}
-          {ageSuffix}
-          {countSuffix}
-        </span>
-      </div>
-    );
-  }
-  if (row.responseState === 'awaiting-hub') {
-    return (
-      <div className="space-y-0.5">
-        <StateBadge label="Awaiting hub" tone={row.isOpen ? 'degraded' : 'unknown'} />
-        <span className="block text-xs text-brand-ink-soft">
-          {row.lastCommentBy ? `Last: ${row.lastCommentBy}` : 'No hub-agent reply'}
-          {ageSuffix}
-          {row.commentCount > 0
-            ? ` · ${row.commentCount} ${row.commentCount === 1 ? 'comment' : 'comments'}`
-            : ''}
-        </span>
-      </div>
-    );
-  }
-  return <StateBadge label="None" tone={row.isOpen ? 'degraded' : 'unknown'} />;
-}
-
-function GitHubIssueCell({ row }: { row: SupportTicketRow }) {
-  const li = row.linkedIssue;
-  if (li) {
-    const stateTone: PodStatus =
-      li.state === 'open' ? 'degraded' : li.state === 'closed' ? 'healthy' : 'unknown';
-    const stateLabel = li.state ?? 'unknown';
-    return (
-      <div className="flex flex-wrap items-center gap-1.5" title={li.title ?? undefined}>
-        {li.url ? <ExtLink href={li.url}>{li.label}</ExtLink> : <code>{li.label}</code>}
-        {li.kind === 'issue' ? <StateBadge label={stateLabel} tone={stateTone} /> : null}
-      </div>
-    );
-  }
-  if (row.displayRef) {
-    return <code className="text-xs">{row.displayRef}</code>;
-  }
-  return <>—</>;
-}
 
 function emptyMessageFor(filter: SupportFilter, total: number): string {
   if (total === 0) return 'No support tickets.';
   switch (filter) {
     case 'open':
       return 'No open support tickets.';
-    case 'needs-human':
+    case 'in-progress':
+      return 'No support tickets currently in progress.';
+    case 'needs-admin':
       return 'No support tickets in Needs Admin.';
-    case 'unanswered':
-      return 'Every open support ticket has a hub response.';
+    case 'resolved':
+      return 'No resolved support tickets in this window.';
     case 'escalated':
-      return 'No support tickets are waiting on an open GitHub issue.';
-    case 'closed':
-      return 'No closed support tickets in this window.';
+      return 'No escalated support tickets.';
     default:
       return 'No support tickets.';
   }
 }
 
-/**
- * Dedicated Hub Pulse Support view (/support, issue #2332).
- * Strictly read-only, G3-compliant (never renders ticket summary or evidence bodies).
- */
 export function SupportView({
   model,
   filter = 'all',
   reauth = false,
+  settings = null,
 }: {
-  model: SupportModel;
+  model: SupportOverviewModel | null;
   filter?: SupportFilter;
   reauth?: boolean;
+  settings?: HubResult<HubAssistantSettings> | null;
 }) {
-  const { tickets, issueLookupNotice, truncated } = model;
-
   return (
     <div className="space-y-6">
       {reauth ? (
         <HubNotice>
-          Your hub sign-in has expired, so this page read with the Pulse service token.{' '}
+          Your hub admin sign-in has expired. Sign in again to view Support. No service-token
+          fallback is used.{' '}
           <a className="touch-target text-brand-purple underline" href={SUPPORT_SIGN_IN}>
             Sign in again
           </a>
         </HubNotice>
       ) : null}
 
-      {!tickets.ok ? (
-        <HubNotice what="Support tickets" notice={tickets.notice} />
+      <SupportAutoModePanel initialResult={settings} reauth={reauth} />
+
+      {!model || reauth ? null : !model.overview.ok ? (
+        <HubNotice what="Support overview" notice={model.overview.notice} />
       ) : (
         (() => {
-          const { rows, metrics } = tickets.data;
-          const visible = filterSupportRows(rows, filter);
-          const closedCount = rows.length - metrics.open;
-          const openIssueValue =
-            metrics.unresolvedIssueCount > 0 && metrics.waitingOnOpenIssue === 0
-              ? '—'
-              : metrics.waitingOnOpenIssue;
-          const openIssueSub =
-            metrics.unresolvedIssueCount > 0
-              ? metrics.unresolvedIssueCount === metrics.linkedIssueCount
-                ? `${metrics.linkedIssueCount} linked · status unavailable`
-                : `${metrics.linkedIssueCount} linked · ${metrics.unresolvedIssueCount} status unavailable`
-              : metrics.linkedIssueCount > 0
-                ? `${metrics.linkedIssueCount} linked total`
-                : 'No linked issues';
-
+          const { tickets, kpis, queues, truncated } = model.overview.data;
+          const visible = filterSupportTickets(tickets, filter);
           return (
             <>
               <section
-                aria-label="Support metrics"
-                className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+                aria-label="Support KPIs"
+                className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
               >
                 <KpiCard
                   label="Open"
-                  value={metrics.open}
-                  tone={metrics.open ? 'degraded' : 'healthy'}
+                  value={kpis.openCount}
+                  tone={kpis.openCount ? 'degraded' : 'healthy'}
                   icon="support_agent"
                 />
                 <KpiCard
-                  label="Needs Admin"
-                  value={metrics.needsHuman}
-                  tone={metrics.needsHuman ? 'down' : 'healthy'}
+                  label="Awaiting admin approval"
+                  value={kpis.awaitingAdminApproval}
+                  tone={kpis.awaitingAdminApproval ? 'down' : 'healthy'}
                   icon="pending_actions"
                 />
                 <KpiCard
-                  label="Unanswered"
-                  value={metrics.unanswered}
-                  hint="Open, no hub-agent reply"
-                  tone={metrics.unanswered ? 'degraded' : 'healthy'}
-                  icon="mark_chat_unread"
-                />
-                <KpiCard
-                  label="Open GitHub issue"
-                  value={openIssueValue}
-                  hint={openIssueSub}
-                  tone={metrics.waitingOnOpenIssue ? 'degraded' : 'healthy'}
-                  icon="bug_report"
-                />
-                <KpiCard
-                  label="Oldest open"
-                  value={formatAge(metrics.oldestOpenHours)}
+                  label="Time to first response"
+                  value={formatDurationMs(kpis.timeToFirstResponseMs.median)}
+                  hint={`p90 ${formatDurationMs(kpis.timeToFirstResponseMs.p90)}`}
                   icon="schedule"
                 />
-                <KpiCard label="Opened in 7 d" value={metrics.opened7d} icon="add_circle" />
-                <KpiCard label="Closed in 7 d" value={metrics.closed7d} icon="task_alt" />
+                <KpiCard
+                  label="Time to resolution"
+                  value={formatDurationMs(kpis.timeToResolutionMs.median)}
+                  hint={`p90 ${formatDurationMs(kpis.timeToResolutionMs.p90)}`}
+                  icon="task_alt"
+                />
+                <KpiCard
+                  label="Auto vs admin resolved"
+                  value={`${kpis.resolutionVolume.autoResolved} / ${kpis.resolutionVolume.adminApproved}`}
+                  hint="Auto-resolved vs admin-approved"
+                  icon="smart_toy"
+                />
+                <KpiCard
+                  label="Escalation rate"
+                  value={formatEscalationPercent(kpis.escalationRate)}
+                  hint={`${kpis.escalationRate.escalated} of ${kpis.escalationRate.total}`}
+                  icon="priority_high"
+                />
               </section>
 
-              {truncated ? <HubNotice>{SUPPORT_TRUNCATED}</HubNotice> : null}
-              {issueLookupNotice ? (
-                <HubNotice what="GitHub issues" notice={issueLookupNotice} />
+              {truncated ? (
+                <HubNotice>Only the newest support requests were returned.</HubNotice>
               ) : null}
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <HubTabs
-                  label="Support ticket filter"
-                  items={[
-                    { href: '/support', label: `All (${rows.length})`, current: filter === 'all' },
-                    {
-                      href: '/support?filter=open',
-                      label: `Open (${metrics.open})`,
-                      current: filter === 'open',
-                    },
-                    {
-                      href: '/support?filter=needs-human',
-                      label: `Needs Admin (${metrics.needsHuman})`,
-                      current: filter === 'needs-human',
-                    },
-                    {
-                      href: '/support?filter=unanswered',
-                      label: `Unanswered (${metrics.unanswered})`,
-                      current: filter === 'unanswered',
-                    },
-                    {
-                      href: '/support?filter=escalated',
-                      label: `Open GitHub issue (${metrics.waitingOnOpenIssue})`,
-                      current: filter === 'escalated',
-                    },
-                    {
-                      href: '/support?filter=closed',
-                      label: `Closed (${closedCount})`,
-                      current: filter === 'closed',
-                    },
-                  ]}
-                />
-                <ExportLink href="/api/hub/export/tickets" />
-              </div>
+              <HubTabs
+                label="Support ticket filter"
+                items={[
+                  { href: '/support', label: `All (${tickets.length})`, current: filter === 'all' },
+                  {
+                    href: '/support?filter=open',
+                    label: `Open (${queues.open})`,
+                    current: filter === 'open',
+                  },
+                  {
+                    href: '/support?filter=in-progress',
+                    label: `In Progress (${queues.inProgress})`,
+                    current: filter === 'in-progress',
+                  },
+                  {
+                    href: '/support?filter=needs-human',
+                    label: `Needs Admin (${queues.needsAdmin})`,
+                    current: filter === 'needs-admin',
+                  },
+                  {
+                    href: '/support?filter=resolved',
+                    label: `Resolved (${queues.resolved})`,
+                    current: filter === 'resolved',
+                  },
+                  {
+                    href: '/support?filter=escalated',
+                    label: `Escalated (${queues.escalated})`,
+                    current: filter === 'escalated',
+                  },
+                ]}
+              />
 
               <p className="text-xs text-brand-ink-soft">
-                From the latest {metrics.sample} support requests. Ticket summaries and evidence
-                stay with the tenant and the hub agents. Read-only view.
+                Metadata only. Ticket summaries and evidence stay with the tenant and the hub
+                agents.
               </p>
 
               <HubTable
-                caption="Support tickets (spoke to hub), oldest open first"
+                caption="Support tickets (spoke to hub)"
                 columns={SUPPORT_COLUMNS}
                 stack
                 count={visible.length}
-                empty={emptyMessageFor(filter, rows.length)}
+                empty={emptyMessageFor(filter, tickets.length)}
               >
                 {visible.map((t) => (
                   <tr key={t.id} className={rowCls} data-ticket={t.id}>
@@ -282,26 +193,20 @@ export function SupportView({
                       {t.category}
                     </td>
                     <td {...colL(3)} className={cell}>
-                      {t.severity !== '—' ? (
-                        <StateBadge label={t.severity} tone={severityTone(t.severity)} />
-                      ) : (
-                        '—'
-                      )}
+                      {t.severity}
                     </td>
                     <td {...colL(4)} className={cell}>
                       <StateBadge label={requestStatusLabel(t.status)} tone={toneOf(t.status)} />
                     </td>
-                    <td {...colL(5)} className={`${cell} whitespace-nowrap`}>
-                      {formatAge(t.ageHours)}
+                    <td {...colL(5)} className={cell}>
+                      {t.queueState === 'needs-admin' ? 'Needs Admin' : t.queueState}
                     </td>
                     <td {...colL(6)} className={cell}>
-                      <HubResponseCell row={t} />
-                    </td>
-                    <td {...colL(7)} className={`${cell} max-w-xs wrap-anywhere text-xs`}>
-                      {t.outcome ?? '—'}
-                    </td>
-                    <td {...colL(8)} className={cell}>
-                      <GitHubIssueCell row={t} />
+                      {t.pendingApproval ? (
+                        <SupportApproveButton approval={t.pendingApproval} disabled={reauth} />
+                      ) : (
+                        '—'
+                      )}
                     </td>
                   </tr>
                 ))}

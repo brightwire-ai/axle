@@ -233,6 +233,11 @@ export class AssistantSettings {
     if (typeof body.needsAdminAutoMode !== 'boolean') {
       throw new HttpError(400, 'needsAdminAutoMode must be a boolean');
     }
+    const surfaceRaw = String(body.surface || '')
+      .trim()
+      .toLowerCase();
+    const surface =
+      surfaceRaw === 'pulse-support' || surfaceRaw === 'pulse-admin' ? surfaceRaw : 'pulse-admin';
     const previous = await this.getEffective(this.deploymentId);
     const actor = actorOf(principal);
     const updatedAt = new Date(this.now()).toISOString();
@@ -254,6 +259,7 @@ export class AssistantSettings {
         previousMode: previous.effectiveMode,
         newMode: next.effectiveMode,
         changed: previous.needsAdminAutoMode !== next.needsAdminAutoMode,
+        surface,
       },
     });
     return next;

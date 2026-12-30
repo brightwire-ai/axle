@@ -107,6 +107,7 @@ describe('hub navigation', () => {
       features: { dashboards: true },
       modules,
       serviceUrls: {},
+      admin: true,
     });
     expect(labels(hub.filter((i) => i.group === 'primary'))).toEqual([
       'Fleet',
@@ -134,13 +135,25 @@ describe('hub navigation', () => {
     expect(hub.find((i) => i.label === 'Projects')).toMatchObject({ href: '/projects/fleet' });
     expect(
       labels(
-        buildNavItems({ mode: 'hub', features: {}, modules: ['fleet', 'queue'], serviceUrls: {} }),
+        buildNavItems({
+          mode: 'hub',
+          features: {},
+          modules: ['fleet', 'queue'],
+          serviceUrls: {},
+          admin: true,
+        }),
       ),
     ).toEqual(['Fleet', 'Models', 'Model usage', 'Queue', 'Support']);
     // Models follows `fleet`: no Fleet, no Models. Support follows `queue`.
     expect(
       labels(
-        buildNavItems({ mode: 'hub', features: {}, modules: ['queue', 'models'], serviceUrls: {} }),
+        buildNavItems({
+          mode: 'hub',
+          features: {},
+          modules: ['queue', 'models'],
+          serviceUrls: {},
+          admin: true,
+        }),
       ),
     ).toEqual(['Model usage', 'Queue', 'Support']);
     // Admin follows `hub-admin` only. Model usage stays, it is not a module. Support needs `queue`.
@@ -164,6 +177,24 @@ describe('hub navigation', () => {
         }),
       ),
     ).toEqual(['Model usage', 'Specialists', 'Admin']);
+  });
+  it('shows Support only to hub admins', () => {
+    const viewer = buildNavItems({
+      mode: 'hub',
+      features: {},
+      modules: ['queue'],
+      serviceUrls: {},
+      admin: false,
+    });
+    expect(viewer.some((i) => i.href === '/support')).toBe(false);
+    const admin = buildNavItems({
+      mode: 'hub',
+      features: {},
+      modules: ['queue'],
+      serviceUrls: {},
+      admin: true,
+    });
+    expect(admin.some((i) => i.href === '/support')).toBe(true);
   });
   it('hides Identity admin by default (viewers and admins without console access) and shows it only for authorized console operators with a safe https URL (#2380)', () => {
     const serviceUrls = {

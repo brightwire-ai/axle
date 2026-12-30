@@ -1406,6 +1406,10 @@ spec:
             - name: TICKET_ESCALATION
               value: "assistant"
             {{- end }}
+            {{- if hasKey $c "assistantAutoModeLegacyFallback" }}
+            - name: ASSISTANT_AUTO_MODE_LEGACY_FALLBACK
+              value: {{ $c.assistantAutoModeLegacyFallback | quote }}
+            {{- end }}
             {{- $tf := $c.ticketFollowup | default dict }}
             {{- if $tf.enabled }}
             # Hub ticket follow-up timer (services/control-api/src/ticket-followup.js).

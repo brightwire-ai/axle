@@ -2,6 +2,25 @@ import type { ControlApiRequest } from '@/lib/control-api-types';
 import { FAN_OUT, mapLimit } from './concurrency';
 import { ageHours, type HubClientOptions, type HubResult, hubClient } from './control-api';
 import { CLOSED_TICKET_STATUSES, TICKETS_READ, type TicketRow, ticketRows } from './queue';
+import {
+  normalizeSupportOverview,
+  SUPPORT_TICKETS_LIMIT as OVERVIEW_LIMIT,
+  type SupportOverviewPayload,
+} from './support-model';
+
+export type {
+  SupportFilter as OverviewFilter,
+  SupportOverviewKpis,
+  SupportOverviewPayload,
+  SupportOverviewTicket,
+} from './support-model';
+export {
+  filterSupportTickets,
+  formatDurationMs,
+  formatEscalationPercent,
+  parseSupportFilter as parseOverviewFilter,
+  SUPPORT_FILTERS as OVERVIEW_FILTERS,
+} from './support-model';
 
 /**
  * Hub Support read model (/support, issue #2332).
@@ -456,4 +475,45 @@ export async function loadSupport(
     issueLookupNotice,
     truncated: rawRequests.length >= SUPPORT_TICKETS_LIMIT,
   };
+}
+
+export interface SupportOverviewModel {
+  now: number;
+  overview: HubResult<SupportOverviewPayload>;
+}
+
+/**
+ * Hub-admin Support overview. Uses the signed-in admin token only (`human-only`);
+ * a missing token fails closed and never falls back to the Pulse service token.
+ */
+export async function loadSupportOverview(
+  opts: HubClientOptions & { now?: number; limit?: number } = {},
+): Promise<SupportOverviewModel> {
+  const now = opts.now ?? Date.now();
+  if (!opts.humanToken) {
+    return {
+      now,
+      overview: {
+        ok: false,
+        status: 401,
+        notice: 'Sign in again as a hub admin to view Support.',
+      },
+    };
+  }
+  const client = hubClient(opts);
+  const limit = Math.max(1, Math.min(OVERVIEW_LIMIT, Math.floor(opts.limit ?? OVERVIEW_LIMIT)));
+  const res = await client.read<unknown>(`/api/hub/support/overview?limit=${limit}`);
+  if (!res.ok) return { now, overview: res };
+  const parsed = normalizeSupportOverview(res.data);
+  if (!parsed) {
+    return {
+      now,
+      overview: {
+        ok: false,
+        status: 502,
+        notice: 'Not available: the Support overview response was malformed.',
+      },
+    };
+  }
+  return { now, overview: { ok: true, data: parsed } };
 }
