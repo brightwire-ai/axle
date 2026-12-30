@@ -9,10 +9,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 import { ACL_OFF, parseActorAcl } from '../actor-acl.js';
 import { crc32, listZipEntries, readZipMember } from '../archive.js';
@@ -21,7 +23,7 @@ import { clearTokenCache } from '../graph.js';
 import { hubAgentToolRefusal } from '../hub-agent.js';
 import { DailyQuotaTracker, loadSharePointSitePolicy, SafetyError } from '../policy.js';
 import { DOCX_MIME } from '../private-office.js';
-import { buildMcpServer } from '../server.js';
+import { buildMcpServer, createApp } from '../server.js';
 import { EnvCredSource, TenantResolver } from '../tenants.js';
 import {
   ALL_REVISION_TAGS,
@@ -1754,5 +1756,371 @@ describe('unscanned preview and embedded content', () => {
       bodyInner: '<w:altChunk r:id="rId9"/><w:p><w:r><w:t>Hello</w:t></w:r></w:p>',
     });
     await assert.rejects(() => acceptWordTrackedChanges(buf), /altChunk/);
+  });
+});
+
+describe('spoke-path redline then accept reachability', () => {
+  function installGraphPassthroughStub(sourceName: string, sourceBytes: Buffer) {
+    const uploads = new Map<string, Buffer>();
+    const mutatingPaths: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const urlStr =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      const u = new URL(urlStr);
+      if (u.hostname === '127.0.0.1') {
+        return origFetch(input, init);
+      }
+      if (u.href.includes('/oauth2/')) {
+        return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), {
+          status: 200,
+        });
+      }
+      const method = init?.method ?? 'GET';
+      if (method !== 'GET') mutatingPaths.push(`${method} ${u.pathname}${u.search}`);
+      if (method === 'GET' && u.pathname.includes('/sites/')) {
+        return new Response(
+          JSON.stringify({
+            id: 'site-1',
+            webUrl: 'https://contoso.sharepoint.com/sites/Allowed',
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === 'GET' && u.pathname.endsWith('/drives/drive-1')) {
+        return new Response(
+          JSON.stringify({ id: 'drive-1', sharePointIds: { siteId: 'site-1' } }),
+          { status: 200 },
+        );
+      }
+      if (method === 'GET' && u.pathname.endsWith('/items/redlined-item')) {
+        return new Response(
+          JSON.stringify({
+            id: 'redlined-item',
+            name: sourceName,
+            size: sourceBytes.length,
+            file: { mimeType: DOCX_MIME },
+            parentReference: { id: 'folder-parent' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === 'GET' && u.pathname.endsWith('/items/redlined-item/content')) {
+        return new Response(new Uint8Array(sourceBytes), {
+          status: 200,
+          headers: { 'content-type': DOCX_MIME },
+        });
+      }
+      if (method === 'PUT' && u.pathname.endsWith(':/content')) {
+        const body =
+          init?.body instanceof Uint8Array
+            ? Buffer.from(init.body)
+            : typeof init?.body === 'string'
+              ? Buffer.from(init.body)
+              : Buffer.alloc(0);
+        const m = /:\/([^:/]+):\/content/.exec(u.pathname);
+        const name = m?.[1] ? decodeURIComponent(m[1]) : 'clean.docx';
+        if (uploads.has(name)) {
+          return new Response(JSON.stringify({ error: { code: 'nameAlreadyExists' } }), {
+            status: 409,
+          });
+        }
+        uploads.set(name, body);
+        return new Response(
+          JSON.stringify({
+            id: `clean-${uploads.size}`,
+            name,
+            size: body.length,
+            webUrl: `https://contoso.sharepoint.com/sites/Allowed/${encodeURIComponent(name)}`,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('unexpected', { status: 500 });
+    }) as typeof fetch;
+    return { uploads, mutatingPaths };
+  }
+
+  it('serves sharepoint_word_accept_tracked_changes over HTTP for both loopback and sharepoint-main persona calls', async () => {
+    const source = makeRichDocx({
+      bodyInner:
+        '<w:p><w:r><w:t xml:space="preserve">Payment is due within </w:t></w:r>' +
+        '<w:del w:id="1"><w:r><w:delText>thirty days</w:delText></w:r></w:del>' +
+        '<w:ins w:id="2"><w:r><w:t>fifteen days</w:t></w:r></w:ins>' +
+        '<w:r><w:t>.</w:t></w:r></w:p>',
+    });
+    const stub = installGraphPassthroughStub('Agreement.docx', source);
+    const { app } = createApp({
+      SHAREPOINT_WRITES_ENABLED: 'true',
+      MSFT__ALPHA__TENANT_ID: 't',
+      MSFT__ALPHA__CLIENT_ID: 'c',
+      MSFT__ALPHA__CLIENT_SECRET: 's',
+    } as NodeJS.ProcessEnv);
+    const srv = app.listen(0, '127.0.0.1');
+    await new Promise((r) => srv.once('listening', r));
+    const port = (srv.address() as { port: number }).port;
+
+    try {
+      const postMcp = async (
+        rpcId: string,
+        args: Record<string, unknown>,
+        extraHeaders: Record<string, string> = {},
+      ) => {
+        const res = await origFetch(`http://127.0.0.1:${port}/mcp`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'x-axle-tenant': 'alpha',
+            ...extraHeaders,
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpcId,
+            method: 'tools/call',
+            params: { name: 'sharepoint_word_accept_tracked_changes', arguments: args },
+          }),
+        });
+        assert.equal(res.status, 200);
+        return res.text();
+      };
+
+      const loopbackBody = await postMcp('office-accept', {
+        site_id: 'site-1',
+        drive_id: 'drive-1',
+        item_id: 'redlined-item',
+      });
+      assert.match(loopbackBody, /"remainingRevisions":0|\\"remainingRevisions\\":0/);
+      assert.match(loopbackBody, /"textVerified":true|\\"textVerified\\":true/);
+      assert.ok(stub.uploads.has('Agreement - clean.docx'));
+      assert.deepEqual(
+        await extractWordBodyParagraphs(
+          stub.uploads.get('Agreement - clean.docx') ?? Buffer.alloc(0),
+        ),
+        ['Payment is due within fifteen days.'],
+      );
+
+      const personaBody = await postMcp(
+        'persona-accept',
+        {
+          site_id: 'site-1',
+          drive_id: 'drive-1',
+          item_id: 'redlined-item',
+          name: 'Agreement - accepted.docx',
+        },
+        { 'x-axle-persona': 'main' },
+      );
+      assert.match(personaBody, /"remainingRevisions":0|\\"remainingRevisions\\":0/);
+      assert.ok(stub.uploads.has('Agreement - accepted.docx'));
+      assert.equal(
+        stub.mutatingPaths.some((p) => p.includes('/items/redlined-item')),
+        false,
+      );
+    } finally {
+      await new Promise((r) => srv.close(r));
+    }
+  });
+
+  it('proves a default spoke seat limited to office tools can redline and accept via loopback plugin and sharepoint-main', async (t) => {
+    const writer = join(WORD_SCRIPTS_DIR, 'write_docx.py');
+    const redliner = join(WORD_SCRIPTS_DIR, 'redline_docx.py');
+    const pluginPath = join(REPO_ROOT, 'plugins/office-document-accept/dist/index.js');
+    const agentsPath = join(REPO_ROOT, 'packs/spoke-base/defaults/agents.local.json5');
+    const json5Path = join(REPO_ROOT, 'services/sidecar/src/json5.js');
+    const globsPath = join(REPO_ROOT, 'services/control-api/src/globs.js');
+
+    if (
+      !existsSync(writer) ||
+      !existsSync(redliner) ||
+      !existsSync(pluginPath) ||
+      !existsSync(agentsPath) ||
+      !existsSync(json5Path) ||
+      !existsSync(globsPath)
+    ) {
+      t.skip('monorepo spoke-base/plugin files are not present in this isolated build context');
+      return;
+    }
+
+    // 1. Verify default spoke seat tool policy allows BOTH plugin loopback and sharepoint-main paths.
+    const { parseJson5 } = (await import(pathToFileURL(json5Path).href)) as {
+      parseJson5: (text: string) => {
+        entries: Record<string, { tools?: { allow?: string[]; deny?: string[] } }>;
+      };
+    };
+    const { matchesAny } = (await import(pathToFileURL(globsPath).href)) as {
+      matchesAny: (tool: string, patterns: string[]) => boolean;
+    };
+    const agents = parseJson5(readFileSync(agentsPath, 'utf8'));
+    const mainTools = agents.entries.main?.tools;
+    assert.ok(mainTools?.allow);
+    const mainAllows = (tool: string) =>
+      matchesAny(tool, mainTools.allow ?? []) && !matchesAny(tool, mainTools.deny ?? []);
+    assert.equal(mainAllows('office_document_redline'), true);
+    assert.equal(mainAllows('office_document_accept'), true);
+    assert.equal(mainAllows('sharepoint-main__sharepoint_word_accept_tracked_changes'), true);
+    assert.equal(mainAllows('sharepoint__sharepoint_word_accept_tracked_changes'), true);
+    assert.equal(mainAllows('sharepoint-main__sharepoint_delete_item'), false);
+    assert.equal(mainAllows('sharepoint__sharepoint_delete_item'), false);
+
+    // 2. Produce a real redlined .docx using write_docx.py + redline_docx.py.
+    const work = mkdtempSync(join(tmpdir(), 'spoke-redline-accept-'));
+    let mcpSrv: ReturnType<ReturnType<typeof createApp>['app']['listen']> | null = null;
+    let proxySrv: ReturnType<typeof createServer> | null = null;
+    try {
+      const mdPath = join(work, 'engagement.md');
+      const srcPath = join(work, 'engagement.docx');
+      const editsPath = join(work, 'edits.json');
+      const redlinedPath = join(work, 'engagement-redline.docx');
+      writeFileSync(mdPath, '# Engagement\nPayment is due within thirty days.\n');
+      execFileSync('python3', [writer, srcPath, mdPath]);
+      writeFileSync(
+        editsPath,
+        JSON.stringify({
+          author: 'Counsel',
+          date: '2026-12-30T12:00:00Z',
+          edits: [{ op: 'replace', find: 'thirty days', text: 'fifteen days' }],
+        }),
+      );
+      const redlineReport = JSON.parse(
+        execFileSync('python3', [redliner, srcPath, editsPath, redlinedPath]).toString('utf8'),
+      ) as { ok: boolean; verification: { acceptMatchesEdits: boolean } };
+      assert.equal(redlineReport.ok, true);
+      assert.equal(redlineReport.verification.acceptMatchesEdits, true);
+      const redlinedBytes = readFileSync(redlinedPath);
+
+      // 3. Start real mcp-sharepoint server + sidecar-style loopback /mcp/sharepoint proxy.
+      const stub = installGraphPassthroughStub('Engagement redline.docx', redlinedBytes);
+      const { app } = createApp({
+        SHAREPOINT_WRITES_ENABLED: 'true',
+        MSFT__ALPHA__TENANT_ID: 't',
+        MSFT__ALPHA__CLIENT_ID: 'c',
+        MSFT__ALPHA__CLIENT_SECRET: 's',
+      } as NodeJS.ProcessEnv);
+      mcpSrv = app.listen(0, '127.0.0.1');
+      await new Promise((r) => mcpSrv?.once('listening', r));
+      const mcpPort = (mcpSrv.address() as { port: number }).port;
+
+      const seenProxyPaths: string[] = [];
+      proxySrv = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', async () => {
+          seenProxyPaths.push(req.url ?? '');
+          if (req.url !== '/mcp/sharepoint') {
+            res.writeHead(404).end();
+            return;
+          }
+          const upstreamHeaders: Record<string, string> = {
+            'content-type': String(req.headers['content-type'] ?? 'application/json'),
+            accept: String(req.headers.accept ?? 'application/json, text/event-stream'),
+            'x-axle-tenant': 'alpha',
+          };
+          if (typeof req.headers['x-axle-persona'] === 'string') {
+            upstreamHeaders['x-axle-persona'] = req.headers['x-axle-persona'];
+          }
+          const upstream = await origFetch(`http://127.0.0.1:${mcpPort}/mcp`, {
+            method: 'POST',
+            headers: upstreamHeaders,
+            body: Buffer.concat(chunks),
+          });
+          const body = Buffer.from(await upstream.arrayBuffer());
+          res.writeHead(upstream.status, {
+            'content-type': upstream.headers.get('content-type') ?? 'application/json',
+          });
+          res.end(body);
+        });
+      });
+      await new Promise<void>((r) => proxySrv?.listen(0, '127.0.0.1', () => r()));
+      const proxyPort = (proxySrv.address() as { port: number }).port;
+
+      // 4. Exercise office_document_accept plugin tool on a seat limited ONLY to office tools.
+      const req = createRequire(import.meta.url);
+      const acceptPlugin = req(pluginPath) as {
+        createAcceptTool: (
+          ctx: { agentId?: string },
+          allowedAgents: string[],
+          opts?: Record<string, unknown>,
+        ) => {
+          name: string;
+          execute: (
+            id: string,
+            params: Record<string, unknown>,
+          ) => Promise<{ isError?: boolean; content: { type: string; text: string }[] }>;
+        } | null;
+      };
+      assert.equal(acceptPlugin.createAcceptTool({ agentId: 'reviewer' }, ['main']), null);
+      const acceptTool = acceptPlugin.createAcceptTool({ agentId: 'main' }, ['main'], {
+        mcpUrl: `http://127.0.0.1:${proxyPort}/mcp/sharepoint`,
+        loadSdk: async () => null,
+        managedProxyActive: () => false,
+      });
+      assert.ok(acceptTool);
+      assert.equal(acceptTool.name, 'office_document_accept');
+
+      const pluginRes = await acceptTool.execute('call-accept-1', {
+        site_id: 'site-1',
+        drive_id: 'drive-1',
+        item_id: 'redlined-item',
+      });
+      assert.notEqual(pluginRes.isError, true, JSON.stringify(pluginRes));
+      const pluginText = pluginRes.content.map((c) => c.text).join('\n');
+      assert.match(pluginText, /"remainingRevisions":0/);
+      assert.match(pluginText, /"textVerified":true/);
+      assert.match(pluginText, /source unchanged id=redlined-item/);
+      assert.deepEqual(seenProxyPaths, ['/mcp/sharepoint']);
+
+      const cleanBuf = stub.uploads.get('Engagement redline - clean.docx');
+      assert.ok(cleanBuf, 'expected clean sibling copy uploaded via loopback plugin');
+      assert.deepEqual(await extractWordBodyParagraphs(cleanBuf), [
+        'Engagement',
+        'Payment is due within fifteen days.',
+      ]);
+      const cleanMembers = await readAllMembers(cleanBuf);
+      const cleanDocXml = (cleanMembers.get('word/document.xml') ?? Buffer.alloc(0)).toString(
+        'utf8',
+      );
+      assertNoRevisionTags(cleanDocXml, 'word/document.xml');
+
+      // 5. Exercise sharepoint-main persona client path through the same loopback proxy.
+      const personaRes = await origFetch(`http://127.0.0.1:${proxyPort}/mcp/sharepoint`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'x-axle-persona': 'main',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'sharepoint-main-accept',
+          method: 'tools/call',
+          params: {
+            name: 'sharepoint_word_accept_tracked_changes',
+            arguments: {
+              site_id: 'site-1',
+              drive_id: 'drive-1',
+              item_id: 'redlined-item',
+              name: 'Engagement - accepted.docx',
+            },
+          },
+        }),
+      });
+      assert.equal(personaRes.status, 200);
+      const personaText = await personaRes.text();
+      assert.match(personaText, /"remainingRevisions":0|\\"remainingRevisions\\":0/);
+      const personaBuf = stub.uploads.get('Engagement - accepted.docx');
+      assert.ok(personaBuf, 'expected clean sibling copy uploaded via sharepoint-main');
+      assert.deepEqual(await extractWordBodyParagraphs(personaBuf), [
+        'Engagement',
+        'Payment is due within fifteen days.',
+      ]);
+      // Redlined source item was never mutated on either path.
+      assert.equal(
+        stub.mutatingPaths.some((p) => p.includes('/items/redlined-item')),
+        false,
+      );
+    } finally {
+      if (proxySrv) await new Promise((r) => proxySrv?.close(r));
+      if (mcpSrv) await new Promise((r) => mcpSrv?.close(r));
+      rmSync(work, { recursive: true, force: true });
+    }
   });
 });

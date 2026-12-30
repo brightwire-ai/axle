@@ -23,13 +23,31 @@
 {{- $_ := set $pluginEntries "document-extract" (dict "enabled" true) }}
 {{- range .Values.pack.plugins }}
 {{- if eq . "codex" }}{{ fail "pack.plugins must not include codex; the gateway does not install @openclaw/codex" }}{{ end }}
-{{- if ne . "document-extract" }}
+{{- if and (ne . "document-extract") (ne . "office-document-accept") }}
 {{- $pluginPaths = append $pluginPaths (printf "/axle/plugins/%s" .) }}
 {{- $pluginAllow = append $pluginAllow . }}
 {{- $entry := dict "enabled" true "config" (index $.Values.pack.pluginConfig . | default dict) }}
 {{- with index $.Values.pack.pluginHooks . }}{{ $_ := set $entry "hooks" . }}{{ end }}
 {{- $_ := set $pluginEntries . $entry }}
 {{- end }}
+{{- end }}
+{{- /* office-document-accept (plugins/office-document-accept): companion loopback tool for
+     spokes that enable the pack's office-documents plugin. Inherits allowedAgents from
+     pack.pluginConfig.office-documents (or explicit office-document-accept config) and targets
+     the sidecar's loopback /mcp/sharepoint proxy. */}}
+{{- if or (has "office-documents" .Values.pack.plugins) (has "office-document-accept" .Values.pack.plugins) }}
+{{- $odCfg := index $.Values.pack.pluginConfig "office-documents" | default dict }}
+{{- $odaOverride := index $.Values.pack.pluginConfig "office-document-accept" | default dict }}
+{{- $odaAgents := index $odCfg "allowedAgents" | default list }}
+{{- if hasKey $odaOverride "allowedAgents" }}{{- $odaAgents = index $odaOverride "allowedAgents" }}{{- end }}
+{{- $odaCfg := dict "allowedAgents" $odaAgents }}
+{{- $mcpPort := int ((($.Values.sidecar | default dict).mcpJwt | default dict).proxyPort | default 0) }}
+{{- if and $.Values.sidecar.enabled $.Values.sidecar.mcpJwt.enabled (gt $mcpPort 0) }}
+{{- $_ := set $odaCfg "mcpUrl" (printf "http://127.0.0.1:%d/mcp/sharepoint" $mcpPort) }}
+{{- end }}
+{{- $pluginPaths = append $pluginPaths "/axle/plugins-builtin/office-document-accept" }}
+{{- $pluginAllow = append $pluginAllow "office-document-accept" }}
+{{- $_ := set $pluginEntries "office-document-accept" (dict "enabled" true "config" $odaCfg) }}
 {{- end }}
 {{- /* Bundled model providers default to openai and xai (opt out via
      gateway.bundledProviderPlugins: []): allow their plugin ids without

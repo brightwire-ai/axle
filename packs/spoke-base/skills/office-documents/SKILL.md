@@ -37,8 +37,8 @@ packaged word-docs and powerpoint-docs writers. No shell or local file is needed
 ## When an Office save fails
 
 These rules apply to `office_document_save`, `office_document_revise`,
-`office_document_redline`, and `sharepoint_word_accept_tracked_changes`, on every
-spoke.
+`office_document_redline`, `office_document_accept`, and
+`sharepoint_word_accept_tracked_changes`, on every spoke.
 
 - Tell the person the exact error text the tool returned, including any `type`,
   `code`, `reason` and `requestId`. Say plainly that the Word or PowerPoint file was
@@ -108,19 +108,23 @@ wording (omit it for `delete`). `author` is the name of the person who asked.
 
 ## Accept tracked changes into a clean copy
 
-Use `sharepoint_word_accept_tracked_changes` when someone wants tracked changes
-accepted into a separate clean `.docx` beside the source file. The source item stays
-unchanged, and untouched styles, numbering, tables, headers, footers, and other
-package parts are preserved.
+Use `office_document_accept` (or `sharepoint_word_accept_tracked_changes` when
+calling the SharePoint MCP client directly) when someone wants tracked changes
+accepted into a separate clean `.docx` beside the source file. The source item
+stays unchanged, and untouched styles, numbering, tables, headers, footers, and
+other package parts are preserved.
 
 1. If tracked edits are needed first, run `office_document_redline` first, then call
-   `sharepoint_word_accept_tracked_changes` with `site_id`, `drive_id`, `item_id`,
-   and an optional sibling `name` ending in `.docx` (must differ from the source;
-   `conflict=fail`).
-2. Availability: the default spoke seat is allowed to call
-   `sharepoint__sharepoint_word_accept_tracked_changes`. A signed-in Microsoft user
-   turn is still required when `actorAcl` is enabled (do not delegate to a child turn
-   without user identity). If the tool is unavailable on this seat, say so plainly.
+   `office_document_accept` (or `sharepoint_word_accept_tracked_changes`) with
+   `site_id`, `drive_id`, `item_id`, and an optional sibling `name` ending in
+   `.docx` (must differ from the source; `conflict=fail`).
+2. Availability: the default spoke seat allows `office_document_accept` (through
+   the governed SharePoint loopback path, with no separate SharePoint MCP client
+   required), as well as `sharepoint-main__sharepoint_word_accept_tracked_changes`
+   and `sharepoint__sharepoint_word_accept_tracked_changes` when a SharePoint MCP
+   client is wired. A signed-in Microsoft user turn is still required when
+   `actorAcl` is enabled (do not delegate to a child turn without user identity).
+   If neither tool is available on this seat, say so plainly.
    Comments and reviewer names in `word/comments*.xml` stay in the clean copy.
    Packages with a thumbnail preview, an `altChunk`, or an embedded package are refused.
 3. Report the new `webUrl` only when the result reports `remainingRevisions` is `0`

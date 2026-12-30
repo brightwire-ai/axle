@@ -1,0 +1,32 @@
+{
+  "id": "office-document-accept",
+  "name": "Office document tracked-changes accept",
+  "description": "Accept Microsoft Word tracked changes into a separate clean sibling .docx copy through the governed SharePoint loopback MCP endpoint. Explicit per-agent enablement, no shell, no file bytes or local paths, never modifies the source item.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "office_document_accept"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "allowedAgents": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,40}$"
+        },
+        "default": []
+      },
+      "mcpUrl": {
+        "type": "string",
+        "pattern": "^http://127\\.0\\.0\\.1:[1-9][0-9]{0,4}/mcp/sharepoint$",
+        "default": "http://127.0.0.1:8090/mcp/sharepoint"
+      }
+    }
+  }
+}
