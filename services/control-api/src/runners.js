@@ -1861,18 +1861,18 @@ export function resolveCardLabelNames(item, doc = null, extraLabels = []) {
       return;
     }
     if (!raw || typeof raw !== 'object') return;
+    const id = raw.labelId ?? raw.id;
+    if (id != null && String(id) !== '') {
+      const hit = byId.get(String(id));
+      if (hit) add(hit.name || hit.title);
+      else unresolved = true;
+      return;
+    }
     if (raw.name || raw.title) {
       add(raw.name || raw.title);
       return;
     }
-    const id = raw.labelId ?? raw.id;
-    if (id == null) {
-      unresolved = true;
-      return;
-    }
-    const hit = byId.get(String(id));
-    if (hit) add(hit.name || hit.title);
-    else unresolved = true;
+    unresolved = true;
   };
   for (const raw of Array.isArray(item?.labels) ? item.labels : []) consider(raw);
   for (const raw of Array.isArray(item?.labelIds) ? item.labelIds : [])
@@ -3068,16 +3068,22 @@ export class Runners {
     if (topology || decommission || protectedHit || cls.tier !== 'T1') {
       return { skippedHop: false };
     }
+    return { skippedHop: true, audit: { ...auditBase, event: 'approval.instructed' } };
+  }
+
+  async recordInstructionAudit(entry) {
+    if (!entry || entry.event !== 'approval.instructed') {
+      throw new HttpError(503, 'approval audit write failed');
+    }
     let instructed = null;
     try {
-      instructed = await this.audit?.append?.({ ...auditBase, event: 'approval.instructed' });
+      instructed = await this.audit?.append?.(entry);
     } catch {
       throw new HttpError(503, 'approval audit write failed');
     }
     if (!instructed?.id && !instructed?.auditId) {
       throw new HttpError(503, 'approval audit write failed');
     }
-    return { skippedHop: true };
   }
 
   /**
@@ -3086,7 +3092,14 @@ export class Runners {
    * skip that hop when ASSISTANT_INSTRUCTION_DISPATCH_ENABLED is true.
    * Topology owns still require the review card (C72).
    */
-  async assertReviewListHop({ spec, ref, principal, slug, skipHop = false }) {
+  async assertReviewListHop({
+    spec,
+    ref,
+    principal,
+    slug,
+    skipHop = false,
+    instructionAudit = null,
+  }) {
     if (this.cfg.instructionDispatchEnabled !== true) return;
     const hubSlug = this.cfg.hubSlug || 'hub';
     if (slug !== hubSlug) return;
@@ -3097,7 +3110,10 @@ export class Runners {
       throw new HttpError(403, `card ${ref.cardId} list could not be read`);
     }
     if (!reviewListKind(cardList)) return;
-    if (skipHop) return;
+    if (skipHop) {
+      await this.recordInstructionAudit(instructionAudit);
+      return;
+    }
     if (isVerifiedHumanHubAdmin(principal, this.cfg.assistantAccounts || [])) return;
     throw new HttpError(
       403,
@@ -3209,6 +3225,7 @@ export class Runners {
       principal,
       slug,
       skipHop: instructed?.skippedHop === true,
+      instructionAudit: instructed?.audit || null,
     });
     let runSpec = spec;
     if (previous) {

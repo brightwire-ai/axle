@@ -487,3 +487,100 @@ test('T2 merge and T2 rollout never proceed on instruction or Auto mode', async 
     false,
   );
 });
+
+test('a label object with an unknown id is unresolved even when it carries a name', async () => {
+  const { resolveCardLabelNames } = await import('../src/runners.js');
+  const resolved = resolveCardLabelNames(
+    { id: '15', labels: [{ id: 'lb-missing', name: 'coder' }] },
+    { included: { labels: [{ id: 'lb1', name: 'coder' }] } },
+  );
+  assert.equal(resolved.unresolved, true);
+  assert.deepEqual(resolved.names, []);
+});
+
+test('a label object uses the board name for its id, not a mismatched attached name', async () => {
+  const { resolveCardLabelNames } = await import('../src/runners.js');
+  const resolved = resolveCardLabelNames(
+    { id: '15', labels: [{ id: 'lb1', name: 'coder' }] },
+    { included: { labels: [{ id: 'lb1', name: 'decommission' }] } },
+  );
+  assert.equal(resolved.unresolved, false);
+  assert.deepEqual(resolved.names, ['decommission']);
+});
+
+test('an unknown labeled id with an attached name does not get an instruction skip', async () => {
+  const { runners, audit } = setup({
+    flag: true,
+    listName: 'Human Review',
+    labels: [{ id: 'lb-missing', name: 'coder' }],
+    boardLabels: [{ id: 'lb1', name: 'coder', color: 'berry-red' }],
+  });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
+});
+
+test('a mismatched label name does not hide a decommission board label', async () => {
+  const { runners, audit } = setup({
+    flag: true,
+    listName: 'Human Review',
+    labels: [{ id: 'lb1', name: 'coder' }],
+    boardLabels: [{ id: 'lb1', name: 'decommission', color: 'berry-red' }],
+  });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
+});
+
+test('instruction dispatch does not audit a skip when the card is not on review', async () => {
+  const { runners, audit } = setup({ flag: true, listName: 'In Progress' });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
+});
+
+test('instruction dispatch does not audit a skip when the card list cannot be read', async () => {
+  const { runners, audit } = setup({ flag: true, listName: 'Human Review' });
+  runners.cards = {
+    async call(_slug, tool, args) {
+      if (tool === 'planka_get_card') {
+        return { item: { id: args.cardId, description: description() } };
+      }
+      throw new Error('planka unavailable');
+    },
+  };
+  await assert.rejects(
+    () =>
+      runners.dispatchCard({ card: CARD }, ADMIN, {
+        slug: 'hub',
+        instruction: true,
+        surface: 'pulse-assistant',
+      }),
+    (err) => err.status === 403 && /could not be read/.test(err.message),
+  );
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
+});
