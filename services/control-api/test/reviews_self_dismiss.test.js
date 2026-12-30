@@ -816,7 +816,7 @@ test('catch-up sweep never dismisses a human or other-bot CHANGES_REQUESTED', as
     priorReviews: [
       priorChangeRequest({ id: 42, author: OWN, commitId: OLD }),
       priorChangeRequest({ id: 77, author: 'other-bot[bot]', commitId: OLD }),
-      priorChangeRequest({ id: 88, author: 'human-reviewer', commitId: OLD }),
+      priorChangeRequest({ id: 89, author: "human-reviewer", commitId: OLD }),
     ],
   });
   await reviews.sweepOpenPulls();
@@ -833,7 +833,7 @@ test('catch-up sweep never dismisses a human or other-bot CHANGES_REQUESTED', as
     auditData: { dismissEligible: true },
     priorReviews: [
       priorChangeRequest({ id: 77, author: 'other-bot[bot]', commitId: OLD }),
-      priorChangeRequest({ id: 88, author: 'human-reviewer', commitId: OLD }),
+      priorChangeRequest({ id: 89, author: "human-reviewer", commitId: OLD }),
     ],
   });
   await onlyOthers.reviews.sweepOpenPulls();
