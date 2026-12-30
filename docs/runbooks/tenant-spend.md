@@ -168,7 +168,7 @@ stamp those tags have rolled **and** new calls have landed (the tag table is not
 | `byPersona` / `byJob` for gateway chat, compaction, fallback, subagents, cron | control-api only. Those tags are already on spend logs |
 | `byUser` for a human turn (`kc:`, `mm:`, `msteams:`) | gateway image or the agent pack that ships `litellm-end-user` with the `human:` tag |
 | `agent:runner` (or the requesting persona) and `job:runner-<id8>` | control-api mint of the run key, then the llm-proxy hook that copies key metadata onto the call |
-| `agent:reviewer` / `agent:governance` `job:review`, `agent:control-api` `job:probe` | control-api |
+| `agent:reviewer` / `agent:governance` `job:review`, `agent:control-api` `job:probe`, `job:preflight` | control-api |
 | `agent:rag` with `job:rag-query`, `job:rag-index`, `job:rag-rerank`, `job:rag-eval` | rag-api image |
 
 No key rotation and no database edit. If `unavailable.tags` is set, the proxy did not answer `/tag/daily/activity`;

@@ -8,14 +8,17 @@ import { buildRouter, createHandler } from '../src/app.js';
 import {
   createAuthenticator,
   mintHubAgentToken,
+  mintObserverToken,
   mintRunnerBootstrapToken,
   mintTenantToken,
 } from '../src/auth.js';
 import { loadConfig } from '../src/config.js';
 import { LlmProxy, probeAttribution } from '../src/llmproxy.js';
 import { PREFLIGHT_DEFAULTS } from '../src/llmproxy-preflight.js';
+import { OidcVerifier } from '../src/oidc.js';
 import { scopesForRole } from '../src/scopes.js';
 import { FakeAudit } from './fakes.js';
+import { claims, HUB_JWKS, jwksFetch, makeKey, mint, oidcConfig } from './oidc_helpers.js';
 
 const T0 = Date.parse('2026-09-24T09:00:00Z');
 // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
@@ -105,9 +108,18 @@ function fakeLitellm({ names = LIVE_NAMES } = {}) {
     delayMs: 0,
     fail: null,
   };
-  const json = (status, body) => ({
+  const json = (status, body, headers = {}) => ({
     ok: status >= 200 && status < 300,
     status,
+    headers: {
+      get: (name) => {
+        const target = String(name).toLowerCase();
+        for (const [k, v] of Object.entries(headers)) {
+          if (k.toLowerCase() === target) return v;
+        }
+        return null;
+      },
+    },
     json: async () => body,
     text: async () => JSON.stringify(body),
   });
@@ -241,6 +253,8 @@ test('preflight: healthy catalog is adoptable, shared rung probed once, one-toke
   assert.equal(chats.filter((c) => c.body.model === 'shared-rung').length, 1);
   for (const call of chats) {
     assert.equal(call.body.max_tokens, 1);
+    assert.equal(call.body.disable_fallbacks, true);
+    assert.equal(call.body.num_retries, 0);
     assert.deepEqual(call.body.metadata.tags, [
       'agent:modelops',
       'job:preflight',
@@ -465,6 +479,7 @@ test('preflight: refused plans, dryRun and 429 make zero completions and charge 
   const catalogInvalid = await a.svc.preflight({}, principal);
   assert.equal(catalogInvalid.adoptable, false);
   assert.equal(catalogInvalid.reason, 'catalog-invalid');
+  assert.ok(Array.isArray(catalogInvalid.errors) && catalogInvalid.errors.length > 0);
   assert.equal(completions(a.litellm).length, 0);
   assert.equal(windowLen(a.svc), 0);
   assert.equal(a.audit.events[0].data.reason, 'catalog-invalid');
@@ -484,6 +499,7 @@ test('preflight: refused plans, dryRun and 429 make zero completions and charge 
   const budget = await c.svc.preflight({ aliases: names }, principal);
   assert.equal(budget.reason, 'probe-budget-exceeded');
   assert.equal(budget.adoptable, false);
+  assert.equal(budget.planned, 21);
   assert.equal(completions(live).length, 0);
   assert.equal(windowLen(c.svc), 0);
 
@@ -656,4 +672,139 @@ test('preflight routes: write scope required; unconfigured 503; tenant and runne
 
 test('preflight defaults stay at the planner ceiling', () => {
   assert.equal(PREFLIGHT_DEFAULTS.maxProbes, 20);
+});
+
+test('preflight: a 2xx served by a fallback is a fail and probe() still treats it as ok', async () => {
+  const litellm = fakeLitellm();
+  litellm.chat = () => ({
+    ok: true,
+    status: 200,
+    headers: {
+      get: (name) => (String(name).toLowerCase() === 'x-axle-failover' ? 'true' : null),
+    },
+    json: async () => ({
+      id: 'chatcmpl-fallback',
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    }),
+    text: async () => '{}',
+  });
+  const { svc } = build({ litellm, config: { probePerHour: 10 } });
+  const out = await svc.preflight({ aliases: ['alpha-large'] }, principal);
+  assert.equal(out.adoptable, false);
+  assert.equal(out.aliases[0].verdict, 'fail');
+  assert.equal(out.aliases[0].primary.ok, false);
+  assert.match(out.aliases[0].primary.error, /fallback/);
+  for (const call of completions(litellm)) {
+    assert.equal(call.body.disable_fallbacks, true);
+    assert.equal(call.body.num_retries, 0);
+  }
+
+  const probe = await svc.probe({ model: 'alpha-large' }, principal);
+  assert.equal(probe.ok, true, 'probe() still treats a failover-served 2xx as ok');
+  const probeCall = completions(litellm).at(-1);
+  assert.equal(probeCall.body.disable_fallbacks, undefined);
+  assert.equal(probeCall.body.num_retries, undefined);
+});
+
+test('preflight: chainless catalog refuses {} as no-targets and probes a named alias', async () => {
+  const names = ['alpha-large', 'alpha-small'];
+  const { svc, litellm } = build({
+    github: fakeGithub({ catalog: catalogYaml(names) }),
+    litellm: fakeLitellm({ names }),
+  });
+  const empty = await svc.preflight({}, principal);
+  assert.equal(empty.adoptable, false);
+  assert.equal(empty.reason, 'no-targets');
+  assert.equal(completions(litellm).length, 0);
+
+  const named = await svc.preflight({ aliases: ['alpha-large'] }, principal);
+  assert.equal(named.adoptable, true);
+  assert.deepEqual(
+    completions(litellm).map((c) => c.body.model),
+    ['alpha-large'],
+  );
+});
+
+test('preflight routes: unauthenticated, observer and human callers refused; policy:propose accepted', async () => {
+  const HUB = 'H'.repeat(48);
+  const tokens = {
+    policy: mintHubAgentToken('legacy-policy'),
+    observer: mintObserverToken(),
+  };
+  const rows = {
+    [tokens.policy.hash]: {
+      id: 'f',
+      slug: 'hub',
+      kind: 'hub-agent',
+      persona: 'legacy-policy',
+      role: 'governance',
+      scopes: ['policy:propose'],
+    },
+    [tokens.observer.hash]: {
+      id: 'obs',
+      slug: 'hub',
+      kind: 'observer',
+      role: 'hub-observer',
+      scopes: ['fleet:read'],
+      binding: 'hub',
+    },
+  };
+  const hubKey = makeKey('RS256', 'hub-1');
+  const oidc = new OidcVerifier({
+    config: oidcConfig(),
+    fetch: jwksFetch({ [HUB_JWKS]: [hubKey] }),
+  });
+  const authenticator = createAuthenticator({
+    hubToken: HUB,
+    lookupTenantToken: async (h) => rows[h] || null,
+    observerTokensEnabled: true,
+    oidc,
+  });
+  const tenants = {
+    mustExist: async (slug) => ({ slug }),
+    list: async () => [],
+    get: async (slug) => ({ slug }),
+  };
+  const { svc, litellm, github } = build();
+  const server = createServer(
+    createHandler({
+      router: buildRouter({
+        tenants,
+        directives: {},
+        telemetry: {},
+        requests: {},
+        tokens: {},
+        audit: {},
+        breakglass: {},
+        llmproxy: svc,
+      }),
+      authenticator,
+      readiness: async () => true,
+    }),
+  );
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (token, body = {}) =>
+    fetch(`${base}/api/llm-proxy/preflight`, {
+      method: 'POST',
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+  try {
+    assert.equal((await post(null, { dryRun: true })).status, 401);
+    assert.equal((await post(tokens.observer.token, { dryRun: true })).status, 403);
+    const human = mint(hubKey, claims());
+    assert.equal((await post(human, { dryRun: true })).status, 403);
+    assert.equal(litellm.calls.length, 0);
+    assert.equal(github.calls.length, 0);
+
+    const allowed = await post(tokens.policy.token, { dryRun: true });
+    assert.equal(allowed.status, 200);
+    assert.equal((await allowed.json()).dryRun, true);
+  } finally {
+    server.close();
+  }
 });

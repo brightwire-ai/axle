@@ -727,17 +727,25 @@ export class LlmProxy {
    */
   async completeProbe(model, principal, { job = 'probe', maxTokens = 1 } = {}) {
     const started = this.now();
+    const preflight = job === 'preflight';
     try {
       const attribution = probeAttribution(principal, job);
+      const payload = {
+        model,
+        messages: [{ role: 'user', content: 'ping' }],
+        max_tokens: maxTokens,
+        user: `agent:${attribution.seat}`,
+        metadata: { tags: attribution.tags },
+        litellm_metadata: { tags: attribution.tags, end_user: `agent:${attribution.seat}` },
+      };
+      // Preflight must observe the named alias itself. Fallbacks and retries would
+      // hide a broken primary and multiply the documented one-completion bound.
+      if (preflight) {
+        payload.disable_fallbacks = true;
+        payload.num_retries = 0;
+      }
       const res = await this.request('POST', '/chat/completions', {
-        body: {
-          model,
-          messages: [{ role: 'user', content: 'ping' }],
-          max_tokens: maxTokens,
-          user: `agent:${attribution.seat}`,
-          metadata: { tags: attribution.tags },
-          litellm_metadata: { tags: attribution.tags, end_user: `agent:${attribution.seat}` },
-        },
+        body: payload,
         timeoutMs: PROBE_TIMEOUT_MS,
         raw: true,
       });
@@ -749,6 +757,16 @@ export class LlmProxy {
         body = null;
       }
       if (res.ok) {
+        if (preflight && servedByFallback(res))
+          return {
+            ok: false,
+            status: res.status,
+            latencyMs,
+            model,
+            id: typeof body?.id === 'string' ? body.id : null,
+            usage: null,
+            error: 'llm-proxy served a fallback',
+          };
         const usage = body?.usage && typeof body.usage === 'object' ? body.usage : null;
         return {
           ok: true,
@@ -893,7 +911,11 @@ export class LlmProxy {
     }
     const liveCatalog = live.models.map((m) => m.name);
     const plan = planPreflight({ ...parsed, aliases, liveCatalog, maxProbes });
-    const planned = plan.ok ? plan.probes.length : 0;
+    const planned = plan.ok
+      ? plan.probes.length
+      : Number.isInteger(plan.planned)
+        ? plan.planned
+        : 0;
     let results = new Map();
     if (plan.ok && !dryRun) {
       try {
@@ -926,6 +948,7 @@ export class LlmProxy {
       dryRun,
       planned,
     };
+    if (parsed.errors.length) out.errors = [...parsed.errors];
     const data = {
       catalogSha: file.sha,
       dryRun,
@@ -947,4 +970,29 @@ export class LlmProxy {
     if (this.cfg.adminKey) msg = msg.split(this.cfg.adminKey).join('[redacted]');
     return redactSecrets(msg).text.slice(0, 300);
   }
+}
+
+/** Header value from a fetch Response or a plain header map. */
+function headerValue(res, name) {
+  const headers = res?.headers;
+  if (!headers) return '';
+  if (typeof headers.get === 'function') return String(headers.get(name) || '');
+  if (typeof headers === 'object') {
+    const target = String(name).toLowerCase();
+    for (const [k, v] of Object.entries(headers)) {
+      if (k.toLowerCase() === target) return String(v || '');
+    }
+  }
+  return '';
+}
+
+/**
+ * True when the proxy answered from a fallback rung. The hook sets `x-axle-failover: true`;
+ * LiteLLM may also emit `x-litellm-attempted-fallbacks`.
+ */
+function servedByFallback(res) {
+  const failover = headerValue(res, 'x-axle-failover').trim().toLowerCase();
+  if (failover === 'true' || failover === '1') return true;
+  const attempted = headerValue(res, 'x-litellm-attempted-fallbacks').trim();
+  return attempted !== '' && attempted !== '0' && attempted !== '[]';
 }
