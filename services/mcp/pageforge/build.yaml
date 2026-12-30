@@ -1,0 +1,15 @@
+# Image build manifest (schemas/build-manifest.v1.json; built by .github/workflows/build-images.yml).
+# No test block: the Dockerfile's builder stage runs `npm run build && npm test`.
+version: 1
+image: mcp-pageforge
+context: services/mcp/pageforge
+smoke:
+  - name: non-root read-only entrypoint present no test code
+    entrypoint: sh
+    args:
+      - "-c"
+      - >-
+        test "$(id -u)" = 1000 &&
+        test -f /app/dist/server.js &&
+        test ! -d /app/dist/test &&
+        test ! -w /app/dist/server.js

@@ -34,8 +34,16 @@ const TEMPLATE_DATA_ACCESS = Object.freeze([
   'gmail',
   'gcal',
   'outlook',
+  'pageforge',
 ]);
-const TEMPLATE_EXCLUSIVE_DOMAINS = Object.freeze(['books', 'bank', 'crm', 'gmail', 'outlook']);
+const TEMPLATE_EXCLUSIVE_DOMAINS = Object.freeze([
+  'books',
+  'bank',
+  'crm',
+  'gmail',
+  'outlook',
+  'pageforge',
+]);
 const LANE_CONTRACT_BOUNDS = Object.freeze({
   owns: 120,
   doesNotOwn: 120,

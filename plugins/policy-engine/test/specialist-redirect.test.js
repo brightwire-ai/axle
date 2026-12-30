@@ -258,4 +258,76 @@ describe('policy-engine specialist redirect hints (SC05)', () => {
       undefined,
     );
   });
+
+  it('redirects non-owner pageforge writes to specialist "pageforge" while allowing read tools', () => {
+    writeIndex(specialistsPath, {
+      version: 1,
+      specialists: {
+        pageforge: { status: 'active', name: 'PageForge', exclusiveDomains: ['pageforge'] },
+      },
+      claims: [
+        {
+          ownerId: 'pageforge',
+          domain: 'pageforge',
+          server: 'pageforge',
+          exclusivity: 'exclusive-write',
+          readTools: [
+            'pageforge_list_folders',
+            'pageforge_list_assets',
+            'pageforge_resolve_url',
+            'pageforge_diagram_read',
+            'pageforge_mermaid_read',
+            'pageforge_drawio_reference',
+            'pageforge_drawio_search_shapes',
+            'pageforge_drawio_validate',
+          ],
+          writeTools: [
+            'pageforge_create_folder',
+            'pageforge_move_asset',
+            'pageforge_diagram_render',
+            'pageforge_diagram_save',
+            'pageforge_mermaid_render',
+            'pageforge_mermaid_save',
+          ],
+          deleteTools: [],
+          deniedTools: [],
+        },
+      ],
+    });
+    const next = new Date(Date.now() + 6000);
+    fs.utimesSync(specialistsPath, next, next);
+    const { api, hooks } = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      specialistRedirects: true,
+      specialistsPath,
+    });
+    mod.register(api);
+    const handler = hooks.find((h) => h.event === 'before_tool_call').handler;
+
+    const blocked = handler(
+      { toolName: 'pageforge__pageforge_diagram_save', params: {} },
+      { sessionId: 'pf-s', agentId: 'main' },
+    );
+    assert.equal(blocked?.block, true, 'non-owner pageforge write must redirect');
+    assert.match(blocked.blockReason, /pageforge/);
+    assert.match(blocked.blockReason, /delegate_to_specialist\(specialist="pageforge"/);
+
+    assert.equal(
+      handler(
+        { toolName: 'pageforge__pageforge_diagram_read', params: {} },
+        { sessionId: 'pf-s', agentId: 'main' },
+      ),
+      undefined,
+      'non-owner pageforge read stays allowed',
+    );
+    assert.equal(
+      handler(
+        { toolName: 'pageforge-pageforge__pageforge_diagram_save', params: {} },
+        { sessionId: 'agent:pageforge:main', agentId: 'pageforge' },
+      ),
+      undefined,
+      'owning pageforge specialist is never redirected',
+    );
+  });
 });

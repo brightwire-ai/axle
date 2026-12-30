@@ -1,0 +1,54 @@
+{{- $s := index .Values.mcp.servers "pageforge" | default dict }}
+{{- if $s.enabled }}
+{{- $drawio := index .Values.mcp.servers "drawio" | default dict }}
+# Strict NetworkPolicy for mcp-pageforge: ingress from governed-gateway only;
+# egress strictly to control-api, internal mcp-drawio, and kube-dns (zero external egress).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-pageforge-strict
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: mcp-server
+    axle.dev/mcp-server: pageforge
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-pageforge
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: governed-gateway
+      ports:
+        - port: {{ $s.port | default 8080 }}
+          protocol: TCP
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: control-api
+      ports:
+        - port: {{ .Values.controlApi.port | default 8080 }}
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-drawio
+      ports:
+        - port: {{ $drawio.port | default 8080 }}
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+{{- end }}

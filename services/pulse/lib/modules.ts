@@ -9,10 +9,11 @@
  *   (the fleet may add modules without an image rebuild) but only ids with a
  *   service URL get a card in the console.
  * - FEATURE_<NAME>=true|false: feature flags from pulse-values.yaml
- *   (`pulse.config.featureFlags`). Dashboards and PageForge are framework
- *   features; both default off unless the flag says "true". The admin
- *   Integrations tab (FEATURE_INTEGRATIONS) is off by default too. The Wiki
- *   page has no flag: it follows the docs bucket (isWikiEnabled).
+ *   (`pulse.config.featureFlags`). Dashboards defaults off unless the flag says
+ *   "true". PageForge defaults off and turns on when either `pageforge` is in
+ *   PULSE_MODULES or FEATURE_PAGEFORGE is "true". The admin Integrations tab
+ *   (FEATURE_INTEGRATIONS) is off by default too. The Wiki page has no flag:
+ *   it follows the docs bucket (isWikiEnabled).
  */
 
 /** Framework features with URL prefixes the route gate protects. */
@@ -54,7 +55,7 @@ export function isFeatureEnabled(name: FeatureName, env: Env = process.env): boo
       // Public sharing is a subset of dashboards: never on without the parent.
       return flag(env, 'FEATURE_DASHBOARDS') && flag(env, 'FEATURE_PUBLIC_DASHBOARDS');
     case 'pageforge':
-      return flag(env, 'FEATURE_PAGEFORGE');
+      return isModuleEnabled('pageforge', env) || flag(env, 'FEATURE_PAGEFORGE');
     case 'websiteReview':
       // Website review (docs/plan/pulse-website-review-plan.md 2.4): the flag and the site module.
       return flag(env, 'FEATURE_WEBSITE_REVIEW') && hasSiteModule(env);

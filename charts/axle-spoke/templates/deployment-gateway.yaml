@@ -623,6 +623,21 @@ spec:
                   if preview and preview not in txt:
                       txt = "\n".join(l + "; preview (agents): " + preview if l.startswith("- Website:") else l
                                        for l in txt.split("\n"))
+{{- $pfModsCsv := include "axle-spoke.pulseEnabledModules" . }}
+{{- $pfMods := ternary (splitList "," $pfModsCsv) (list) (ne $pfModsCsv "") }}
+{{- $pfEnabled := or (eq (toString (dig "config" "featureFlags" "pageforge" false .Values.pulse)) "true") (has "pageforge" $pfMods) }}
+{{- if and $pfEnabled .Values.pulse.enabled .Values.pulse.hostname }}
+                  pf_url = {{ printf "https://%s/pageforge" .Values.pulse.hostname | quote }}
+                  if pf_url and "- PageForge:" not in txt:
+                      lines = txt.split("\n")
+                      pf_line = "- PageForge: " + pf_url
+                      idx = next((i for i, l in enumerate(lines) if l.startswith("- Website:")), None)
+                      if idx is not None:
+                          lines.insert(idx + 1, pf_line)
+                          txt = "\n".join(lines)
+                      else:
+                          txt = txt.rstrip("\n") + "\n" + pf_line + "\n"
+{{- end }}
                   if len(txt) > 2000:
                       print("WARNING: rendered ENVIRONMENT.md is", len(txt), "chars (> 2000 bootstrap budget)")
                   wsroot = os.path.join(state, "workspace")

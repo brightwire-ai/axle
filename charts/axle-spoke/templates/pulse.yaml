@@ -488,7 +488,11 @@ PULSE_ASSETS_BUCKET: {{ . | quote }}
 {{- with $pu.config.pageforgePrefix }}
 PULSE_PAGEFORGE_PREFIX: {{ . | quote }}
 {{- end }}
-{{- with $pu.config.drawioEditorUrl }}
+{{- $drawioEditorUrl := $pu.config.drawioEditorUrl | default "" }}
+{{- if and (not $drawioEditorUrl) .Values.drawioEditor.enabled .Values.drawioEditor.hostname }}
+{{- $drawioEditorUrl = printf "https://%s" .Values.drawioEditor.hostname }}
+{{- end }}
+{{- with $drawioEditorUrl }}
 PULSE_DRAWIO_EDITOR_URL: {{ . | quote }}
 {{- end }}
 PULSE_SCHEMA_DIR: /app/schemas

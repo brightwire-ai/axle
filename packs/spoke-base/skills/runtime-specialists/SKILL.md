@@ -85,6 +85,7 @@ A reviewed template per specialty lives in this skill directory under `templates
 | Sales | `templates/sales/` | shipped (1.1.0): the CRM seat, `crm-module` doctrine. Offer once and create only on an explicit yes. No default cron. Not a functional seat until CRM tools are projected |
 | Outlook Mail & Calendar | `templates/outlook/` | shipped (1.0.0): ADR-020 draft-only Outlook seat (14 read/draft tools, 5 explicit denies, zero SharePoint/Drive) |
 | Gmail Mail & Calendar | `templates/gmail/` | shipped (1.0.0): ADR-020 draft-only Gmail + Calendar seat (`gmail` + `gcal`, zero `gdrive`, opt-in admin-approved `gmailDraftDeletes`) |
+| PageForge | `templates/pageforge/` | shipped (2.0.0): exclusive-write `pageforge` specialist using typed `pageforge_*` MCP tools (`mcp-pageforge`, `pageforge-module`) |
 
 When a template exists, create from it. When none exists, create from the capable default plus
 the user's ask. Tell the user which you used.
@@ -398,3 +399,15 @@ The workspace files stay. Do not delete them.
 - Active: a verify turn ran and you reported ready or the gaps.
 
 Promotion hand-off: only main or engineering calls POST /api/tenants/<slug>/site-promote for an approved exact preview sha. The specialist never opens an llm runner or card brief for promote. Route404 means not pinned: STOP; no handwritten runner fallback. Publisher withdraw is terminal for that sha/round: no refile; stop any continuing runner.
+
+## The PageForge specialist
+
+A spoke with PageForge enabled has one authoritative `pageforge` seat from
+`templates/pageforge/` (version 2.0.0) with `dataAccess: ["workspace", "pageforge", ...]`
+(adding connected `sharepoint` and `gdrive`), `exclusiveDomains: ["pageforge"]`,
+`pageforge-module`, `mermaid`, and `brand-profile`. Write tools (`pageforge_create_folder`,
+`pageforge_move_asset`, `pageforge_diagram_render`, `pageforge_diagram_save`,
+`pageforge_mermaid_render`, `pageforge_mermaid_save`) are exclusive to this seat; `main` and
+other seats keep read-only `pageforge__*` tools and delegate writes via
+`delegate_to_specialist(specialist="pageforge", ...)`. No `extraTools`, no `control_api_request`,
+and no crons. `codeMode` is disabled on the seat. Verify with `pageforge_list_folders`.

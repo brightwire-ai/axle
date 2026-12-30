@@ -1490,6 +1490,8 @@ pulse:
     datasetsBucket: ""
     docsBucket: ""
     # Optional PageForge 2.0 assets bucket (falls back to docsBucket when empty), prefix, and separate-origin editor URL.
+    # When drawioEditorUrl is empty and drawioEditor.enabled=true with drawioEditor.hostname set, PULSE_DRAWIO_EDITOR_URL
+    # is auto-derived as https://<drawioEditor.hostname>. Explicit drawioEditorUrl always wins.
     assetsBucket: ""
     pageforgePrefix: ""
     drawioEditorUrl: ""

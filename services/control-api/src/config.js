@@ -841,6 +841,23 @@ export function loadConfig(env = process.env) {
   )
     throw new ConfigError('mcp-planka token must be dedicated, opaque and at least 32 characters');
 
+  const mcpPageforgeToken = env.MCP_PAGEFORGE_TOKEN_FILE
+    ? readFileSync(env.MCP_PAGEFORGE_TOKEN_FILE, 'utf8').trim()
+    : (env.MCP_PAGEFORGE_TOKEN || '').trim();
+  if (
+    (env.MCP_PAGEFORGE_TOKEN_FILE || env.MCP_PAGEFORGE_TOKEN) &&
+    (mcpPageforgeToken.length < 32 ||
+      !/^[A-Za-z0-9_~+/=-]+$/.test(mcpPageforgeToken) ||
+      /^(axh_|axt_|axr_|axo_|axm_|axp_)/.test(mcpPageforgeToken) ||
+      mcpPageforgeToken === hubToken ||
+      (gatewayAuditToken && mcpPageforgeToken === gatewayAuditToken) ||
+      (mcpGithubToken && mcpPageforgeToken === mcpGithubToken) ||
+      (mcpPlankaToken && mcpPageforgeToken === mcpPlankaToken))
+  )
+    throw new ConfigError(
+      'mcp-pageforge token must be dedicated, opaque and at least 32 characters',
+    );
+
   const db = {
     host: required(env, 'DB_HOST'),
     port: intOr(env, 'DB_PORT', 5432),
@@ -987,6 +1004,8 @@ export function loadConfig(env = process.env) {
     mcpGithubToken,
     // Optional issue-ownership-only internal service credential for mcp-planka. Never defaults to HUB_TOKEN.
     mcpPlankaToken,
+    // Optional PageForge-only internal service credential for mcp-pageforge. Never defaults to HUB_TOKEN.
+    mcpPageforgeToken,
     db,
     gcpProject: env.GCP_PROJECT || '',
     // Cloud provider for secrets (plan unit A1, PRD D6): `gcp` = Secret Manager through GcpClient (default when

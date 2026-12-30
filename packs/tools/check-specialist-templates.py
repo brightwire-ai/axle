@@ -55,8 +55,9 @@ TEMPLATE_DATA_ACCESS = (
     "gmail",
     "gcal",
     "outlook",
+    "pageforge",
 )
-TEMPLATE_EXCLUSIVE_DOMAINS = ("books", "bank", "crm", "gmail", "outlook")
+TEMPLATE_EXCLUSIVE_DOMAINS = ("books", "bank", "crm", "gmail", "outlook", "pageforge")
 LANE_CONTRACT_BOUNDS = {
     "owns": 120,
     "doesNotOwn": 120,

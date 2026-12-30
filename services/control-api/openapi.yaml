@@ -3173,6 +3173,23 @@ paths:
         '400': { description: invalid Mermaid source or missing expectedVersion }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: concurrent update conflict (draft revision preserved) }
+  /api/tenants/{slug}/pageforge/{kind}/{id}/export:
+    parameters:
+      - { name: slug, in: path, required: true, schema: { type: string } }
+      - { name: kind, in: path, required: true, schema: { type: string, enum: [diagrams, mermaid] } }
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: format, in: query, required: false, schema: { type: string, enum: [png, svg], default: png } }
+      - { name: raw, in: query, required: false, schema: { type: string, enum: ['1'] } }
+    get:
+      security: [ { bearer: [] } ]
+      summary: export a PageForge diagram or Mermaid asset revision as PNG (or SVG for Mermaid), rendering and caching on demand when missing
+      responses:
+        '200': { description: exported JSON envelope with dataBase64, or raw image bytes when raw=1 or Accept prefers image/* }
+        '400': { description: invalid kind, id, or format }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: asset not found or media missing with render service unconfigured }
+        '413': { description: exported image exceeds 2 MiB }
+        '502': { description: render service failed or returned no matching media }
   /api/tenants/{slug}/pageforge/resolve-url:
     parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
     post:

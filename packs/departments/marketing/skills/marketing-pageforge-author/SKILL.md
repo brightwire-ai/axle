@@ -1,38 +1,34 @@
 ---
 name: marketing-pageforge-author
-description: "RETIRED pending PageForge 2.0: legacy HTML authoring is stopped; personas write constrained specs, never HTML/Typst/SVG."
+description: "Legacy PageForge HTML authoring stays retired. Track A editable draw.io diagrams and Mermaid visuals are live via pageforge-module, the pageforge specialist, and mcp-pageforge."
 metadata:
   owner: sophia-marketing
-  version: 1.0.1
+  version: 2.0.0
   verification: fixtures/marketing-pageforge-author.eval.yaml
-  origin: "seed shared tier; triage KEEP"
+  origin: "seed shared tier; triage KEEP; 2.0.0 (2026-12-30): distinguish retired legacy HTML/Track B collateral from live Track A editable diagrams via mcp-pageforge"
 ---
 
-# marketing-pageforge-author — RETIRED (pending PageForge 2.0)
+# marketing-pageforge-author — Legacy HTML Retired (Track A Diagrams Live)
 
-Legacy PageForge authoring is retired pending the PageForge 2.0 redesign.
-See `docs/prd/pageforge-2-prd.md` (section 10, phase 0; section 2) and
-`docs/plans/pageforge-quality-redesign.md` (phase 0, root cause 1) in
-`brightwire-ai/axle`.
+Legacy PageForge **HTML authoring** stays retired pending PageForge 2.0 Track B
+branded collateral. See `docs/prd/pageforge-2-prd.md` and
+`docs/plan/pageforge-mcp-delegation-plan.md` in `brightwire-ai/axle`.
 
-## Status
+## What is retired
 
-- **Do not author PageForge HTML.** The old instructions (HTML in PageForge
-  grammar, manual PNG/PDF export kits, EDGE_OUT pack assembly) are obsolete
-  and must not be followed.
-- **No live `mcp-pageforge` server exists.** Any instruction directing you to
-  use PageForge tools for bucket or export operations refers to a server that
-  was never deployed. Do not attempt to call it or wait for it to appear.
+- **Do not author PageForge HTML.** The old HTML grammar, manual PNG/PDF export
+  kits, and EDGE_OUT pack assembly remain obsolete and must not be followed.
+- **Track B brochures/one-pagers** stay gated separately: produce constrained
+  specs only, never hand-built HTML, Typst, or SVG collateral masters.
 
-## What personas do instead
+## What is live instead (Track A)
 
-Personas produce **constrained specs** for pages — never HTML, Typst, or SVG
-output. Under PageForge 2.0, rendering and export are handled downstream by
-the pipeline, not by an author persona hand-building markup.
-
-## Until PageForge 2.0 lands
-
-This skill exists only to stop legacy usage. If you are asked to build a
-one-pager master or any other marketing page asset, respond that legacy
-PageForge authoring is retired pending PageForge 2.0 and point to the PRD
-above. Do not author that master as HTML.
+- Editable **draw.io diagrams** and **Mermaid visuals** are live via the
+  **`pageforge-module`** skill, the **`pageforge`** runtime specialist
+  (`DATA_DOMAINS.pageforge`, `exclusive-write`), and the hub **`mcp-pageforge`**
+  MCP server.
+- Delegate diagram creation, updates to pasted `/pageforge/<kind>/<id>` links,
+  and folder organization to the `pageforge` specialist via
+  `delegate_to_specialist(specialist="pageforge", ...)`.
+- Reuse verified diagrams in Website, Google Docs, Word, or Presentations via
+  `pageforge_fetch_image` (see `pageforge-module`).
