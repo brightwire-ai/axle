@@ -468,6 +468,22 @@ def _document_rels_part(files):
     return matches[0] if matches else None
 
 
+def _unqualified_rel_attr(rel, name):
+    matched = None
+    seen = False
+    for key, value in rel.attrib.items():
+        ns, local = _name_parts(key)
+        if local != name:
+            continue
+        if ns or seen:
+            raise RedlineError(
+                "document relationships could not be parsed; the source was not edited"
+            )
+        matched = value
+        seen = True
+    return matched
+
+
 def _document_relationships(files):
     rels_part = _document_rels_part(files)
     if rels_part is None:
@@ -480,6 +496,17 @@ def _document_relationships(files):
     rels = []
     for rel in root:
         if rel.tag != f"{{{PKG_REL_NS}}}Relationship":
+            raise RedlineError(
+                "document relationships could not be parsed; the source was not edited"
+            )
+        for name in ("Id", "Type", "Target"):
+            value = _unqualified_rel_attr(rel, name)
+            if not (value or "").strip():
+                raise RedlineError(
+                    "document relationships could not be parsed; the source was not edited"
+                )
+        mode = _unqualified_rel_attr(rel, "TargetMode")
+        if mode is not None and mode.strip().lower() not in ("internal", "external"):
             raise RedlineError(
                 "document relationships could not be parsed; the source was not edited"
             )

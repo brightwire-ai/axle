@@ -1151,6 +1151,31 @@ class RedlineAccuracyTest(unittest.TestCase):
             )
             self.assertIn(b"<w:trackRevisions/>", zin.read("word/settings.xml"))
 
+    def test_malformed_story_relationship_records_are_refused(self):
+        header = (
+            f'<w:hdr xmlns:w="{W}"><w:p>'
+            '<w:ins w:id="2" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:t>Confidential</w:t></w:r></w:ins>"
+            "</w:p></w:hdr>"
+        )
+        edit = [{"op": "replace", "find": "Body only", "text": "Body revised"}]
+        cases = (
+            '<Relationship Id="rIdHdr" Target="hdr_custom.xml"/>',
+            '<Relationship Id="rIdHdr" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+            'r:Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+            'Target="hdr_custom.xml"/>',
+        )
+        for rel in cases:
+            with self.subTest(rel=rel):
+                data = package(
+                    document(para(run("Body only."))),
+                    extra_parts={"word/hdr_custom.xml": header},
+                    extra_rels=rel,
+                )
+                with self.assertRaises(redline.RedlineError):
+                    apply(data, edit)
+
     def test_replace_noop_is_refused(self):
         original = package(document(para(run("Payment is due within thirty days."))))
         with self.assertRaises(redline.RedlineError) as refused:
