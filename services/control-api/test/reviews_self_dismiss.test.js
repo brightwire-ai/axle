@@ -231,9 +231,7 @@ test('a blocking or important finding does not dismiss earlier change requests',
   }
 });
 
-test(
-  'prose findings containing severity words do not upgrade verdict or block dismissal',
-  async () => {
+test('prose findings containing severity words do not upgrade verdict or block dismissal', async () => {
   for (const finding of [
     'Blocker from the last round is fixed.',
     'High-level structure looks good.',
@@ -604,9 +602,7 @@ test('the sweep catches up an already-decided no-blocker head with leftover chan
   assert.equal(dismissed[0].data.sha, HEAD);
 });
 
-test(
-  'the catch-up sweep honors dismissEligible false even with non-blocking findings',
-  async () => {
+test('the catch-up sweep honors dismissEligible false even with non-blocking findings', async () => {
   const { pool, audit, reviewerGithub, reviews } = buildSweep();
   seedDecidedHead({
     pool,
@@ -626,9 +622,7 @@ test('the catch-up sweep refuses when the review.posted audit event is missing',
   assert.equal(reviewerGithub.dismissals.length, 0);
 });
 
-test(
-  'the catch-up sweep refuses legacy audit downgraded for independent verification',
-  async () => {
+test('the catch-up sweep refuses legacy audit downgraded for independent verification', async () => {
   for (const downgradedReason of [
     'same_model_family',
     'unknown_model_family',
@@ -646,9 +640,7 @@ test(
   }
 });
 
-test(
-  'the catch-up sweep refuses legacy audit with sameModelFamily or non-ok independence',
-  async () => {
+test('the catch-up sweep refuses legacy audit with sameModelFamily or non-ok independence', async () => {
   const cases = [
     { name: 'sameModelFamily flag', auditData: { sameModelFamily: true } },
     { name: 'independence ok false', auditData: { independence: { ok: false } } },
@@ -745,9 +737,7 @@ test('the catch-up sweep refuses legacy manual decisions regardless of model str
   }
 });
 
-test(
-  'manual decide records manual true, does not dismiss on post, and is refused by catch-up',
-  async () => {
+test('manual decide records manual true, does not dismiss on post, and is refused by catch-up', async () => {
   const { pool, audit, reviewerGithub, reviews } = buildSweep();
   pool.tables.reviews.push({
     id: 'rev-manual',
@@ -784,9 +774,7 @@ test(
   assert.equal(reviewerGithub.dismissals.length, 0);
 });
 
-test(
-  'legacy automatic non-routine downgrade with unlabeled non-blocking findings still dismisses',
-  async () => {
+test('legacy automatic non-routine downgrade with unlabeled non-blocking findings still dismisses', async () => {
   const { pool, audit, reviewerGithub, reviews } = buildSweep();
   seedDecidedHead({
     pool,
@@ -816,7 +804,7 @@ test('catch-up sweep never dismisses a human or other-bot CHANGES_REQUESTED', as
     priorReviews: [
       priorChangeRequest({ id: 42, author: OWN, commitId: OLD }),
       priorChangeRequest({ id: 77, author: 'other-bot[bot]', commitId: OLD }),
-      priorChangeRequest({ id: 89, author: "human-reviewer", commitId: OLD }),
+      priorChangeRequest({ id: 89, author: 'human-reviewer', commitId: OLD }),
     ],
   });
   await reviews.sweepOpenPulls();
@@ -833,7 +821,7 @@ test('catch-up sweep never dismisses a human or other-bot CHANGES_REQUESTED', as
     auditData: { dismissEligible: true },
     priorReviews: [
       priorChangeRequest({ id: 77, author: 'other-bot[bot]', commitId: OLD }),
-      priorChangeRequest({ id: 89, author: "human-reviewer", commitId: OLD }),
+      priorChangeRequest({ id: 89, author: 'human-reviewer', commitId: OLD }),
     ],
   });
   await onlyOthers.reviews.sweepOpenPulls();
