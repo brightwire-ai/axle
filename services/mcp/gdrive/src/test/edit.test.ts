@@ -889,6 +889,10 @@ describe('gdrive document capabilities (fake Google)', () => {
           { presentationId: 'x', operations: [{ op: 'delete_slide', slideId: 'p' }] },
         ],
         [
+          'gdrive_slides_insert_image',
+          { presentationId: 'x', slideId: 'p', imageBase64: 'iVBORw0KGgo=' },
+        ],
+        [
           'gdrive_share',
           {
             fileId: 'doc-alpha-prd',

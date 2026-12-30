@@ -151,6 +151,8 @@ spec:
       tier: read
     - name: gdrive_slides_update
       tier: write
+    - name: gdrive_slides_insert_image
+      tier: write
     - name: meet_list_conferences
       tier: read
     - name: meet_list_transcripts

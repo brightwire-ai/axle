@@ -140,7 +140,7 @@ reads = ("gdrive_status", "gdrive_list_folder", "gdrive_get_doc", "gdrive_downlo
          "meet_list_conferences", "meet_list_transcripts", "meet_get_transcript")
 writes = ("gdrive_create_doc", "gdrive_append_doc", "gdrive_create_folder", "gdrive_comment", "gdrive_sheet_create", "gdrive_sheet_write", "gdrive_sheet_append", "gdrive_sheet_add",
           "gdrive_sheet_update", "gdrive_trash", "gdrive_restore", "gdrive_rename", "gdrive_move", "gdrive_copy", "gdrive_upload_file", "gdrive_export",
-          "gdrive_share", "gdrive_unshare", "gdrive_comment_reply", "gdrive_doc_replace_text", "gdrive_doc_section", "gdrive_doc_insert_image", "gdrive_doc_apply_brand", "gdrive_slides_create", "gdrive_slides_update")
+          "gdrive_share", "gdrive_unshare", "gdrive_comment_reply", "gdrive_doc_replace_text", "gdrive_doc_section", "gdrive_doc_insert_image", "gdrive_doc_apply_brand", "gdrive_slides_create", "gdrive_slides_update", "gdrive_slides_insert_image")
 assert set(g["tools"]) == set(reads + writes), g["tools"]
 for t in reads: assert g["tools"][t] == "read", t
 for t in writes: assert g["tools"][t] == "write", t

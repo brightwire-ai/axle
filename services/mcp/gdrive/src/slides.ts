@@ -13,13 +13,16 @@ import {
   applyDefaultShare,
   assertFolder,
   assertWithinAllowlist,
+  createLinkReaderPermission,
   type DriveFile,
   type DriveOptions,
+  deletePermission,
   driveJson,
   GSLIDES_MIME,
   googleFetch,
   withDefaultShare,
 } from './drive.js';
+import { uploadStoredFile } from './files.js';
 import { assertName, SafetyError } from './policy.js';
 import type { TenantCreds } from './tenants.js';
 
@@ -506,4 +509,152 @@ export async function slidesUpdate(
       : {}),
     note: 'Applied as one atomic change; File > Version history in Slides restores an earlier state.',
   };
+}
+
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+// Standard 16:9 Google Slides page is 720pt x 405pt (10in x 5.625in).
+const DEFAULT_IMAGE_WIDTH_PT = 540;
+const DEFAULT_IMAGE_HEIGHT_PT = 300;
+const DEFAULT_IMAGE_X_PT = 90;
+const DEFAULT_IMAGE_Y_PT = 72;
+
+function ptValue(v: unknown, field: string, fallback: number, { min = 0, max = 1440 } = {}) {
+  if (v === undefined) return fallback;
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) {
+    throw new SafetyError(`${field} must be a number between ${min} and ${max} points`);
+  }
+  return v;
+}
+
+/**
+ * Insert a PNG onto a specific slide of a Google Slides presentation. Mirrors insertImage() in
+ * docs-edit.ts: uploads the PNG to the deck's allowlisted Drive folder, grants a transient
+ * link-only "anyone with the link" reader permission on that PNG only (never on the deck),
+ * calls Slides presentations.batchUpdate createImage, and revokes the permission in finally on
+ * every exit path. Fails closed when DEFAULT_SHARE_DOMAIN is unset.
+ */
+export async function insertSlideImage(
+  creds: TenantCreds,
+  args: {
+    presentationId: string;
+    slideId: string;
+    imageBase64: string;
+    widthPt?: number;
+    heightPt?: number;
+    xPt?: number;
+    yPt?: number;
+    revisionId?: string;
+  },
+  opts: DriveOptions,
+) {
+  const b64 = typeof args.imageBase64 === 'string' ? args.imageBase64.replace(/\s+/g, '') : '';
+  if (!b64) throw new SafetyError("imageBase64 is required (the PNG's bytes, base64)");
+  if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(b64))
+    throw new SafetyError('imageBase64 is not valid base64');
+  const bytes = Buffer.from(b64, 'base64');
+  if (!bytes.length) throw new SafetyError('imageBase64 is empty');
+  if (bytes.length > MAX_IMAGE_BYTES)
+    throw new SafetyError(
+      `image is ${bytes.length} bytes, over the 2 MiB cap for gdrive_slides_insert_image`,
+    );
+  if (!bytes.subarray(0, 8).equals(PNG_SIGNATURE))
+    throw new SafetyError(
+      'imageBase64 is not a PNG (only PNG images are inserted; anything else is refused before anything is written to Drive)',
+    );
+  const slideId = typeof args.slideId === 'string' ? args.slideId.trim() : '';
+  if (!slideId || !/^[A-Za-z0-9_-]{1,128}$/.test(slideId))
+    throw new SafetyError('slideId must be a valid slide object id from gdrive_slides_read');
+
+  const widthPt = ptValue(args.widthPt, 'widthPt', DEFAULT_IMAGE_WIDTH_PT, { min: 1, max: 1440 });
+  const heightPt = ptValue(args.heightPt, 'heightPt', DEFAULT_IMAGE_HEIGHT_PT, {
+    min: 1,
+    max: 1440,
+  });
+  const xPt = ptValue(args.xPt, 'xPt', DEFAULT_IMAGE_X_PT, { min: 0, max: 1440 });
+  const yPt = ptValue(args.yPt, 'yPt', DEFAULT_IMAGE_Y_PT, { min: 0, max: 1440 });
+
+  if (!creds.defaultShare) {
+    throw new SafetyError(
+      `this tenant has no DEFAULT_SHARE_DOMAIN (int--gdrive--${creds.slug}--DEFAULT_SHARE_DOMAIN); gdrive_slides_insert_image fails closed instead of widening who can read the image. Ask the hub operator to configure it.`,
+    );
+  }
+
+  const meta = await assertPresentation(creds, args.presentationId, opts);
+  // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+  const p = await slidesJson<any>(
+    creds,
+    'GET',
+    `/presentations/${encodeURIComponent(meta.id)}`,
+    undefined,
+    opts,
+  );
+  // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+  const exists = (p?.slides ?? []).some((s: any) => s.objectId === slideId);
+  if (!exists) {
+    throw new SafetyError(
+      `slideId '${slideId.slice(0, 60)}' was not found in presentation '${meta.id}' (ids come from gdrive_slides_read)`,
+    );
+  }
+
+  const name = assertName(`${meta.name.slice(0, 60)} - slide image.png`, 'name');
+  let imageFileId: string | null = null;
+  let permissionId: string | null = null;
+  try {
+    const uploaded = await uploadStoredFile(
+      creds,
+      // biome-ignore lint/style/noNonNullAssertion: allowlist checked before upload
+      meta.parents?.[0] ?? creds.folderAllowlist[0]!,
+      name,
+      'image/png',
+      bytes,
+      opts,
+    );
+    imageFileId = uploaded.id;
+    permissionId = await createLinkReaderPermission(creds, uploaded.id, opts);
+    const url = `https://drive.google.com/uc?id=${encodeURIComponent(uploaded.id)}&export=download`;
+    // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+    const r = await slidesJson<any>(
+      creds,
+      'POST',
+      `/presentations/${encodeURIComponent(meta.id)}:batchUpdate`,
+      {
+        requests: [
+          {
+            createImage: {
+              url,
+              elementProperties: {
+                pageObjectId: slideId,
+                size: {
+                  width: { magnitude: widthPt, unit: 'PT' },
+                  height: { magnitude: heightPt, unit: 'PT' },
+                },
+                transform: {
+                  scaleX: 1,
+                  scaleY: 1,
+                  translateX: xPt,
+                  translateY: yPt,
+                  unit: 'PT',
+                },
+              },
+            },
+          },
+        ],
+        writeControl: { requiredRevisionId: args.revisionId ?? p.revisionId },
+      },
+      opts,
+    );
+    return {
+      id: meta.id,
+      name: meta.name,
+      webViewLink: meta.webViewLink,
+      slideId,
+      objectId: r?.replies?.[0]?.createImage?.objectId,
+      imageFileId: uploaded.id,
+      imageBytes: bytes.length,
+      revisionId: r?.writeControl?.requiredRevisionId,
+    };
+  } finally {
+    if (imageFileId && permissionId) await deletePermission(creds, imageFileId, permissionId, opts);
+  }
 }

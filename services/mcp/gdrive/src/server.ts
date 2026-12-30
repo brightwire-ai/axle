@@ -78,7 +78,7 @@ import {
   sheetUpdate,
   sheetWrite,
 } from './sheets.js';
-import { slidesCreate, slidesRead, slidesUpdate } from './slides.js';
+import { insertSlideImage, slidesCreate, slidesRead, slidesUpdate } from './slides.js';
 import { TenantHeader } from './tenant-header.js';
 import {
   internalDomainsFor,
@@ -132,6 +132,7 @@ export const TOOL_NAMES = [
   'gdrive_slides_create',
   'gdrive_slides_read',
   'gdrive_slides_update',
+  'gdrive_slides_insert_image',
   'meet_list_conferences',
   'meet_list_transcripts',
   'meet_get_transcript',
@@ -1227,6 +1228,44 @@ export function buildMcpServer(
           { presentationId: a.presentationId, operations: a.operations, revisionId: a.revisionId },
           policy,
         ),
+      ),
+  );
+
+  server.registerTool(
+    'gdrive_slides_insert_image',
+    {
+      description:
+        "WHAT: Insert a PNG image onto a specific slide of a Google Slides presentation (slideId from gdrive_slides_read). The image bytes (base64, PNG only, at most 2 MiB) are uploaded as a stored file in the deck's folder inside the allowlist and inserted with one conflict-checked Slides batchUpdate createImage request; returns {id, slideId, objectId, imageFileId, revisionId}. " +
+        'WHEN to use: Place a rendered diagram or chart PNG onto a slide. ' +
+        "WHEN NOT: Only PNG (other formats are refused before anything is written to Drive). Requires this tenant's DEFAULT_SHARE_DOMAIN (gdrive_status shows it); without it the tool fails closed. The uploaded image gets a transient link-only reader permission (anyone with the link, on the PNG only — never on the deck) that is revoked immediately afterwards on success and on every error. Refused outside the allowlist or when writes are disabled.",
+      inputSchema: {
+        presentationId: z.string().describe('Google Slides id'),
+        slideId: z.string().describe('Exact slide object id from gdrive_slides_read'),
+        imageBase64: z.string().describe("The PNG's bytes, base64 (at most 2 MiB)"),
+        widthPt: z
+          .number()
+          .positive()
+          .max(1440)
+          .optional()
+          .describe('Width in points (default 540)'),
+        heightPt: z
+          .number()
+          .positive()
+          .max(1440)
+          .optional()
+          .describe('Height in points (default 300)'),
+        xPt: z.number().min(0).max(1440).optional().describe('Left offset in points (default 90)'),
+        yPt: z.number().min(0).max(1440).optional().describe('Top offset in points (default 72)'),
+        revisionId: z
+          .string()
+          .optional()
+          .describe('Refuse if the deck changed since this revision (from gdrive_slides_read)'),
+      },
+    },
+    // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+    async (a: any) =>
+      write('gdrive_slides_insert_image', () =>
+        insertSlideImage(resolver.credsFor(slug), a, policy),
       ),
   );
 
