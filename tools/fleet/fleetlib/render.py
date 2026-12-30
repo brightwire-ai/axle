@@ -175,6 +175,10 @@ class Ctx:
         # an existing spoke.
         self.spoke_blocks = {}
         self.spoke_files = set()
+        # Open Teams defaults are written only when the caller marks the render
+        # as creating new spokes. Missing files alone are not that signal:
+        # older drift tools render into an empty directory.
+        self.new_spokes = False
         self.release = release
         self.template_version = template_version
         o = outputs
@@ -2731,13 +2735,14 @@ def spoke_teams(c: Ctx, t: dict) -> bool:
 def spoke_teams_access_policy(c: Ctx, slug: str) -> dict:
     """DM/group policy keys for a Teams spoke.
 
-    A brand-new spoke (no values.yaml on disk yet) gets the open defaults.
-    An existing spoke keeps whatever access keys its generated block already
-    has, and a re-render does not add the open defaults. That leaves a
-    restrictive flat overlay, including a converted spoke's pairing or
-    allowlist policy, in force: sibling keys beside the overlay $include win,
-    so writing open defaults on re-render would widen access. An existing
-    file that lacks those keys fails closed: the open defaults are not added.
+    Open defaults are written only when the caller marks the spoke as new
+    (`new-fleet.py --new-spokes`, used by the spoke-creation path) and the
+    spoke values file does not already exist. With no explicit new-spoke
+    signal, the open defaults are left out. An existing spoke keeps whatever
+    access keys its generated block already has. That leaves a restrictive
+    flat overlay, including a converted spoke's pairing or allowlist policy,
+    in force: sibling keys beside the overlay $include win, so writing open
+    defaults on re-render or adoption would widen access.
     """
     previous = c.spoke_blocks.get(slug) or {}
 
@@ -2765,7 +2770,7 @@ def spoke_teams_access_policy(c: Ctx, slug: str) -> dict:
     kept = {k: prev_ms[k] for k in TEAMS_ACCESS_POLICY_KEYS if k in prev_ms}
     if kept:
         return kept
-    if slug in c.spoke_files:
+    if slug in c.spoke_files or not c.new_spokes:
         return {}
     return {
         "dmPolicy": TEAMS_OPEN_ACCESS_POLICY["dmPolicy"],

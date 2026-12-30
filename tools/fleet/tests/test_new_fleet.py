@@ -40,6 +40,7 @@ def run(dest, *extra, inputs_path=INPUTS, answers_path=ANSWERS, pins_path=PINS):
         RELEASE,
         "--pins",
         str(pins_path),
+        "--new-spokes",
         *extra,
     ]
     return subprocess.run(args, capture_output=True, text=True)

@@ -764,6 +764,7 @@ class TeamsAdoptionDriftTest(unittest.TestCase):
                 RELEASE,
                 "--pins",
                 str(FIX / "fleet-pins.example.yaml"),
+                "--new-spokes",
             ],
             capture_output=True,
             text=True,
@@ -795,6 +796,110 @@ class TeamsAdoptionDriftTest(unittest.TestCase):
         kept = self._spoke_msteams()
         for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
             self.assertNotIn(key, kept)
+
+    def test_old_drift_tool_does_not_widen_an_existing_teams_spoke(self):
+        # Existing fleets adopt with their vendored block-drift.py, which seeds
+        # only hub and boards files. The new generator must fail closed on its own.
+        path = self.fleet / "spokes/example-tenant/values.yaml"
+        values = yamlio.loads(blocks.body_of(path.read_text(), "install"))
+        ms = values["gateway"]["baseConfigOverrides"]["channels"]["msteams"]
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            ms.pop(key, None)
+        filled, _found = blocks.fill(
+            path.read_text(), {"install": yamlio.dumps(values)}, str(path)
+        )
+        path.write_text(filled)
+        old_tools = self.tmp / "old-tools"
+        old_tools.mkdir()
+        shown = subprocess.run(
+            ["git", "show", "origin/main:tools/fleet/block-drift.py"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        old_drift = old_tools / "block-drift.py"
+        old_drift.write_text(shown.stdout)
+        shutil.copytree(ROOT / "tools/fleet/fleetlib", old_tools / "fleetlib")
+        report = self.tmp / "old-drift.md"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(old_drift),
+                str(self.fleet),
+                "--pins",
+                str(FIX / "fleet-pins.example.yaml"),
+                "--release",
+                RELEASE,
+                "--report",
+                str(report),
+                "--no-vault",
+                "--apply",
+                "--generator",
+                str(ROOT),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        kept = self._spoke_msteams()
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            self.assertNotIn(key, kept)
+
+
+class AdoptedSpokePlankaDriftTest(unittest.TestCase):
+    """An adopted spoke with Planka identities must still adopt a release."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.fleet = self.tmp / "fleet"
+        inputs = json.loads((FIX / "fleet-inputs.example.json").read_text())
+        inputs["mcp_server_tenants"]["value"] = {"planka": ["example-tenant"]}
+        inputs_path = self.tmp / "inputs.json"
+        inputs_path.write_text(json.dumps(inputs))
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(GEN),
+                str(self.fleet),
+                "--inputs",
+                str(inputs_path),
+                "--answers",
+                str(FIX / "fleet-install.example.yaml"),
+                "--release",
+                RELEASE,
+                "--pins",
+                str(FIX / "fleet-pins.example.yaml"),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_adoption_succeeds_for_an_adopted_spoke_with_planka_identities(self):
+        modules = yamlio.loads(
+            blocks.body_of(
+                (self.fleet / "spokes/example-tenant/modules.yaml").read_text(),
+                "modules",
+            )
+        )
+        planka = next(e for e in modules["modules"] if e.get("name") == "planka")
+        self.assertEqual(
+            (planka.get("values") or {}).get("identities"),
+            {"enabled": True, "personas": ["main"]},
+        )
+        values_path = self.fleet / "spokes/example-tenant/values.yaml"
+        adopted = (
+            values_path.read_text()
+            .replace("# >>> axle-generated: install\n", "")
+            .replace("# <<< axle-generated: install\n", "")
+        )
+        values_path.write_text(adopted)
+        proc = run_drift(self.fleet, "--apply")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("duplicate", (proc.stdout + proc.stderr).lower())
+        self.assertEqual(values_path.read_text(), adopted)
 
 
 if __name__ == "__main__":

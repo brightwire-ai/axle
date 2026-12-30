@@ -14,6 +14,9 @@ Render (or re-render) an Azure fleet repository from the versioned fleet templat
   --template    the fleet template directory (default: fleet-template/ next to tools/, or an unpacked
                 axle-fleet-template:<version> artifact)
   --check       write nothing; exit 1 when a run would change any file (CI and the no-op proof)
+  --new-spokes  mark this render as creating new spokes, so a brand-new Teams spoke
+                receives the open DM and group defaults. Without this flag the
+                generator never infers that a spoke is new.
 
 Template-owned paths (.axle-fleet.yaml `owned`) are rewritten on every run; every other file is seeded once and
 afterwards only its generated blocks change. python3 stdlib only.
@@ -206,6 +209,11 @@ def main(argv=None) -> int:
     ap.add_argument("--pins")
     ap.add_argument("--template")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument(
+        "--new-spokes",
+        action="store_true",
+        help="mark this render as creating new spokes (spoke-creation path)",
+    )
     a = ap.parse_args(argv)
 
     template = find_template(a.template)
@@ -241,6 +249,7 @@ def main(argv=None) -> int:
         c.boards_block = fleet_block(boards_values, "install")
         c.spoke_blocks = {}
         c.spoke_files = set()
+        c.new_spokes = bool(a.new_spokes)
         for t in c.tenants:
             spoke_values = os.path.join(fleet_root, f"spokes/{t['slug']}/values.yaml")
             if os.path.isfile(spoke_values):

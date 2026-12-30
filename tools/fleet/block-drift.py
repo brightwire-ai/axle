@@ -112,14 +112,16 @@ def generator_root(explicit: str | None) -> str | None:
 def seed_preserved_values(fleet: str, dest: str) -> None:
     """Copy fleet values the desired render must see as already present.
 
-    Drift renders into an empty directory. Seeding hub and boards files lets
-    that render keep operator Planka settings the way a re-render of the fleet
-    does. A hub or boards file with no install block is left unseeded (an
-    adopted block stays adopted). Every existing spoke values file is seeded,
-    including one whose install block is empty or whose markers are gone, so
-    an existing Teams spoke is not treated as brand-new and does not receive
-    the open DM and group defaults. A malformed block marker raises DriftError
-    fail-closed so drift never ignores or overwrites operator settings.
+    Drift renders into an empty directory. Seeding these files lets that render
+    keep bindings and write switches the way a re-render of the fleet does.
+    A file with no install block is left unseeded (an adopted block stays adopted).
+    Spoke values that still have an install block are seeded so a re-render can
+    keep access keys already in that block. A markerless spoke file is not
+    copied: the generator would append a second install block and duplicate
+    keys. The generator itself does not emit open Teams defaults unless the
+    caller passes --new-spokes, so an older drift tool that seeds no spoke
+    files still cannot widen an existing spoke. A malformed block marker raises
+    DriftError fail-closed so drift never ignores or overwrites operator settings.
     """
     rels = ["hub/values.yaml", "bootstrap/values/hub-boards.yaml"]
     spokes = os.path.join(fleet, "spokes")
@@ -138,9 +140,7 @@ def seed_preserved_values(fleet: str, dest: str) -> None:
             found = blocks.parse(text, rel)
         except blocks.BlockError as exc:
             raise drift.DriftError(drift.redact(str(exc))) from exc
-        if not rel.startswith("spokes/") and not any(
-            bid == "install" for bid, *_rest in found
-        ):
+        if not any(bid == "install" for bid, *_rest in found):
             continue
         target = os.path.join(dest, rel)
         os.makedirs(os.path.dirname(target), exist_ok=True)
