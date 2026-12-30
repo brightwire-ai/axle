@@ -3033,11 +3033,20 @@ export class Runners {
         admittedPersona,
       });
       if (replay) return replay;
-      const child =
-        this.cfg.childScope === true
-          ? await this.childBudget({ spec: runSpec, principal, slug, admittedPersona })
-          : null;
-      return this.startSubagent({ spec: runSpec, ref, slug, principal, previous, child });
+      let releaseChildBudget = null;
+      try {
+        if (this.cfg.childScope === true) {
+          const parent = await this.callerParent({ principal, slug, admittedPersona });
+          if (parent) releaseChildBudget = await this.acquireChildBudgetLock(parent.id);
+        }
+        const child =
+          this.cfg.childScope === true
+            ? await this.childBudget({ spec: runSpec, principal, slug, admittedPersona })
+            : null;
+        return await this.startSubagent({ spec: runSpec, ref, slug, principal, previous, child });
+      } finally {
+        if (releaseChildBudget) await releaseChildBudget();
+      }
     }
     this.requireEnabled();
     await this.assertBoardSeatsCodingAgent({
@@ -3910,7 +3919,14 @@ export class Runners {
   async childBudget({ spec, principal, slug, admittedPersona = '' }) {
     const parent = await this.callerParent({ principal, slug, admittedPersona });
     if (!parent) return { parent: null };
-    const remaining = remainingUsd(parent.budgetUsd, parentSpend(parent.result));
+    const reserved = await this.reservedActiveSubagentUsd({
+      slug,
+      parentRunnerId: parent.id,
+    });
+    const remaining = remainingUsd(
+      remainingUsd(parent.budgetUsd, parentSpend(parent.result)),
+      reserved,
+    );
     if (budgetExceeds(spec.budgetUsd, remaining)) {
       await this.noteChildScopeRefusal({
         slug,
@@ -3952,6 +3968,14 @@ export class Runners {
     if (principal?.kind !== 'tenant') return actorOf(principal);
     const persona = this.childCallerPersona(principal, admittedPersona);
     return persona ? `tenant:${principal.slug || slug}/${persona}` : actorOf(principal);
+  }
+
+  /** Budget already reserved by active child sub-agent directives for this parent. */
+  async reservedActiveSubagentUsd({ slug, parentRunnerId }) {
+    if (!parentRunnerId || typeof this.directives?.activeSubagentsForParent !== 'function')
+      return 0;
+    const rows = await this.directives.activeSubagentsForParent({ slug, parentRunnerId });
+    return rows.reduce((sum, row) => sum + (Number(row.params?.budgetUsd) || 0), 0);
   }
 
   /** Budget already reserved by this child's queued or running coding jobs. */

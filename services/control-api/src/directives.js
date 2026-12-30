@@ -976,6 +976,26 @@ export class Directives {
     return this.#openSubagent(slug, (params) => String(params.cardId || '') === id);
   }
 
+  /** In-flight sub-agent runs admitted against one parent runner. */
+  async activeSubagentsForParent({ slug, parentRunnerId }) {
+    const id = String(parentRunnerId || '');
+    if (!id) return [];
+    const { rows } = await this.pool.query(
+      `SELECT id, params, requester, status FROM directives WHERE slug = $1 AND type = 'run-subagent'`,
+      [slug],
+    );
+    const open = new Set(['queued', 'dispatched', 'running']);
+    const out = [];
+    for (const row of rows) {
+      if (!open.has(row.status)) continue;
+      const params = typeof row.params === 'string' ? JSON.parse(row.params) : row.params || {};
+      if (String(params.parent?.runnerId || '') === id) {
+        out.push({ id: row.id, status: row.status, params });
+      }
+    }
+    return out;
+  }
+
   async #openSubagent(slug, match) {
     const { rows } = await this.pool.query(
       `SELECT id, params, requester, status FROM directives WHERE slug = $1 AND type = 'run-subagent'`,

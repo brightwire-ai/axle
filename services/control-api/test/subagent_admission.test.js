@@ -504,7 +504,7 @@ test('replaying an active subagent card after parent spend returns the existing 
 
   await assert.rejects(
     r.runners.dispatchCard({ cardId: '16' }, MAIN),
-    (e) => e.status === 403 && /remaining 2/.test(e.message),
+    (e) => e.status === 403 && /remaining 0/.test(e.message),
   );
   assert.equal(r.directivePool.directives.length, 1, 'a different card is still refused');
 });
@@ -855,6 +855,37 @@ test('parent spend during child admission cannot oversubscribe the remainder', a
   assert.equal(coding.task.kind, 'llm');
   const parent = r.pool.tables.runners.find((row) => row.id === 'parent-runner');
   assert.equal(parent.result.spendUsd, 2);
+});
+
+test('concurrent subagent admissions cannot exceed the parent remaining budget', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+    16: description({ runner: 'subagent', agent: 'reviewer', budget: 2 }),
+  };
+  const keys = childKeys();
+  const r = rig({ texts, childScope: true, llmKeys: keys, config: { maxBudgetUsd: 25 } });
+  r.pool.tables.runners.push({
+    id: 'parent-runner',
+    slug: 'hub',
+    requester: 'hub-agent:main',
+    status: 'running',
+    card_id: '10',
+    budget_usd: 2,
+    result: { spendUsd: 0 },
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+
+  const results = await Promise.allSettled([
+    r.runners.dispatchCard({ cardId: '15' }, MAIN),
+    r.runners.dispatchCard({ cardId: '16' }, MAIN),
+  ]);
+  const admitted = results.filter((row) => row.status === 'fulfilled');
+  const refused = results.filter((row) => row.status === 'rejected');
+  assert.equal(admitted.length, 1, 'only one concurrent subagent fits the parent remainder');
+  assert.equal(refused.length, 1);
+  assert.equal(refused[0].reason.status, 403);
+  assert.equal(r.directivePool.directives.length, 1, 'the second seat does not create a directive');
 });
 
 test('a child coding job cannot exceed the child or parent budget cap', async () => {
