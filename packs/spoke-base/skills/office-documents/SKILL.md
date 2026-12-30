@@ -3,7 +3,7 @@ name: office-documents
 description: "Create Word documents and PowerPoint presentations, save a clean Word draft as the next version of an existing file, redline a Word document with tracked changes, and accept tracked changes into a clean copy in the firm's SharePoint. Use for .docx files, .pptx decks, memos, reports, presentations, a new version of a Word file, tracked changes, and accepting tracked changes. Returns a SharePoint file link. Does not accept file bytes or a path."
 metadata:
   owner: axle-platform
-  version: 1.4.0
+  version: 1.4.1
   verification: fixtures/office-documents.eval.yaml
 ---
 
@@ -93,6 +93,14 @@ wording (omit it for `delete`). `author` is the name of the person who asked.
 - A phrase must match once. If the tool says it matched more than once, pass a
   longer phrase or `occurrence` (1 is the first match). Nothing is saved until
   every phrase is unambiguous.
+- The tool refuses a source with document protection enforced, a source that
+  still has unresolved revision markup in any story part, and a `replace`
+  whose `text` equals `find`. Revision markup includes insertions, deletions,
+  moves, formatting changes, and table or cell changes in the main document,
+  headers, footers, footnotes, endnotes, comments, and the glossary. Report
+  the error and leave the original file unchanged. Word 2010 co-authoring
+  conflict insertions and deletions are refused the same way. A mixed batch
+  writes nothing when any edit is blocked.
 - Do not cross a paragraph, a line break, or a table cell. Headers, footers,
   comments, and formatting-only changes are outside this tool. If the phrase is
   only in a header or footer, say so and stop.

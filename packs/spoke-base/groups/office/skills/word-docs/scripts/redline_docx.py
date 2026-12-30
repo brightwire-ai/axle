@@ -21,6 +21,12 @@ import zipfile
 from xml.etree import ElementTree as ET
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+W_STRICT = "http://purl.oclc.org/ooxml/wordprocessingml/main"
+W_NAMESPACES = {W, W_STRICT}
+W14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+STRICT_REL_NS = "http://purl.oclc.org/ooxml/officeDocument/relationships"
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 SETTINGS_REL = (
@@ -301,6 +307,8 @@ def validate_spec(spec):
             raise RedlineError("text must stay inside one paragraph")
         elif any(ord(c) < 32 and c != "\t" for c in text):
             raise RedlineError("text contains a character Word cannot store")
+        if op == "replace" and text == find:
+            raise RedlineError("replace text must differ from find")
         occurrence = edit.get("occurrence", 1)
         if (
             not isinstance(occurrence, int)
@@ -311,6 +319,365 @@ def validate_spec(spec):
             raise RedlineError("occurrence must be a positive integer")
         clean.append({"op": op, "find": find, "text": text, "occurrence": occurrence})
     return author, date, clean
+
+
+STORY_PART_RE = re.compile(
+    r"^word/(?:document|header[^/]*|footer[^/]*|footnotes|endnotes|comments|"
+    r"glossary/[^/]+)\.xml$",
+    re.IGNORECASE,
+)
+REVISION_TAGS = (
+    "ins",
+    "del",
+    "moveFrom",
+    "moveTo",
+    "moveFromRangeStart",
+    "moveFromRangeEnd",
+    "moveToRangeStart",
+    "moveToRangeEnd",
+    "rPrChange",
+    "pPrChange",
+    "sectPrChange",
+    "tblPrChange",
+    "tblPrExChange",
+    "tblGridChange",
+    "trPrChange",
+    "tcPrChange",
+    "numberingChange",
+    "cellIns",
+    "cellDel",
+    "cellMerge",
+    "customXmlInsRangeStart",
+    "customXmlInsRangeEnd",
+    "customXmlDelRangeStart",
+    "customXmlDelRangeEnd",
+    "customXmlMoveFromRangeStart",
+    "customXmlMoveFromRangeEnd",
+    "customXmlMoveToRangeStart",
+    "customXmlMoveToRangeEnd",
+)
+REVISION_TAG_SET = set(REVISION_TAGS)
+CONFLICT_TAGS = {"conflictIns", "conflictDel"}
+STORY_REL_NAMES = (
+    "header",
+    "footer",
+    "footnotes",
+    "endnotes",
+    "comments",
+    "glossaryDocument",
+)
+STORY_REL_TYPES = {
+    f"{ns}/{name}" for ns in (REL_NS, STRICT_REL_NS) for name in STORY_REL_NAMES
+}
+SETTINGS_REL_TYPES = {f"{ns}/settings" for ns in (REL_NS, STRICT_REL_NS)}
+OFF_VALUES = {"0", "false", "off"}
+EDIT_VALUES = {"none", "readOnly", "comments", "trackedChanges", "forms"}
+PROTECTION_UNREADABLE = (
+    "document protection settings could not be parsed; the source was not edited"
+)
+
+
+def _tag_parts(tag):
+    if not isinstance(tag, str) or not tag.startswith("{"):
+        return "", ""
+    ns, _, local = tag[1:].partition("}")
+    return ns, local
+
+
+def _name_parts(name):
+    if isinstance(name, str) and name.startswith("{"):
+        return _tag_parts(name)
+    return "", name or ""
+
+
+def _document_protection(root):
+    found = []
+    for child in root:
+        ns, local = _name_parts(child.tag)
+        if local != "documentProtection":
+            continue
+        if ns not in W_NAMESPACES:
+            raise RedlineError(PROTECTION_UNREADABLE)
+        found.append(child)
+    if len(found) > 1:
+        raise RedlineError(PROTECTION_UNREADABLE)
+    return found[0] if found else None
+
+
+def _protection_attr(element, local):
+    matched = None
+    seen = False
+    for key, value in element.attrib.items():
+        ns, name = _name_parts(key)
+        if name != local:
+            continue
+        if ns not in W_NAMESPACES or seen:
+            raise RedlineError(PROTECTION_UNREADABLE)
+        matched = value
+        seen = True
+    return matched
+
+
+def is_revision_element(tag):
+    ns, local = _tag_parts(tag)
+    if ns == W14 and local in CONFLICT_TAGS:
+        return True
+    if ns not in W_NAMESPACES or not local:
+        return False
+    if local in REVISION_TAG_SET:
+        return True
+    if local.endswith("Change"):
+        return True
+    return local.startswith("customXml") and "Range" in local
+
+
+def _normalize_part_target(target, source_part="word/document.xml"):
+    raw = str(target or "").replace("\\", "/").strip()
+    if not raw:
+        return ""
+    if raw.startswith("/"):
+        parts = []
+    else:
+        base = source_part.replace("\\", "/").split("/")[:-1]
+        parts = list(base)
+    for segment in raw.lstrip("/").split("/"):
+        if segment in ("", "."):
+            continue
+        if segment == "..":
+            if not parts:
+                return ""
+            parts.pop()
+            continue
+        parts.append(segment)
+    if not parts:
+        return ""
+    return "/".join(parts)
+
+
+def _matching_parts(files, target):
+    needle = target.replace("\\", "/").lower()
+    return [name for name in files if name.replace("\\", "/").lower() == needle]
+
+
+def _document_rels_part(files):
+    matches = _matching_parts(files, "word/_rels/document.xml.rels")
+    if len(matches) > 1:
+        raise RedlineError(
+            "document relationships are ambiguous; the source was not edited"
+        )
+    return matches[0] if matches else None
+
+
+def _unqualified_rel_attr(rel, name):
+    matched = None
+    seen = False
+    for key, value in rel.attrib.items():
+        ns, local = _name_parts(key)
+        if local != name:
+            continue
+        if ns or seen:
+            raise RedlineError(
+                "document relationships could not be parsed; the source was not edited"
+            )
+        matched = value
+        seen = True
+    return matched
+
+
+def _document_relationships(files):
+    rels_part = _document_rels_part(files)
+    if rels_part is None:
+        return []
+    root = _xml_root(files[rels_part])
+    if root is None or root.tag != f"{{{PKG_REL_NS}}}Relationships":
+        raise RedlineError(
+            "document relationships could not be parsed; the source was not edited"
+        )
+    rels = []
+    for rel in root:
+        if rel.tag != f"{{{PKG_REL_NS}}}Relationship":
+            raise RedlineError(
+                "document relationships could not be parsed; the source was not edited"
+            )
+        for name in ("Id", "Type", "Target"):
+            value = _unqualified_rel_attr(rel, name)
+            if not (value or "").strip():
+                raise RedlineError(
+                    "document relationships could not be parsed; the source was not edited"
+                )
+        mode = _unqualified_rel_attr(rel, "TargetMode")
+        if mode is not None and mode.strip().lower() not in ("internal", "external"):
+            raise RedlineError(
+                "document relationships could not be parsed; the source was not edited"
+            )
+        rels.append(rel)
+    return rels
+
+
+def _resolve_rel_target(files, rel, kind):
+    mode = (rel.get("TargetMode") or "").strip().lower()
+    if mode not in ("", "internal"):
+        raise RedlineError(
+            f"a {kind} relationship target is not in the package; the source was not edited"
+        )
+    path = _normalize_part_target(rel.get("Target") or "")
+    if not path:
+        raise RedlineError(
+            f"a {kind} relationship target is not in the package; the source was not edited"
+        )
+    matches = _matching_parts(files, path)
+    if not matches:
+        raise RedlineError(
+            f"a {kind} relationship target is not in the package; the source was not edited"
+        )
+    if len(matches) > 1:
+        raise RedlineError(
+            f"a {kind} relationship target is ambiguous; the source was not edited"
+        )
+    return matches[0]
+
+
+def _related_story_parts(files):
+    parts = set()
+    for rel in _document_relationships(files):
+        if (rel.get("Type") or "").strip() not in STORY_REL_TYPES:
+            continue
+        parts.add(_resolve_rel_target(files, rel, "story"))
+    return parts
+
+
+def _settings_parts(files):
+    parts = []
+    seen = set()
+    for rel in _document_relationships(files):
+        if (rel.get("Type") or "").strip() not in SETTINGS_REL_TYPES:
+            continue
+        part = _resolve_rel_target(files, rel, "settings")
+        if part not in seen:
+            seen.add(part)
+            parts.append(part)
+    default_matches = _matching_parts(files, "word/settings.xml")
+    if len(default_matches) > 1:
+        raise RedlineError(
+            "document protection settings are ambiguous; the source was not edited"
+        )
+    if default_matches and default_matches[0] not in seen:
+        seen.add(default_matches[0])
+        parts.append(default_matches[0])
+    return parts
+
+
+def _xml_root(data):
+    if not data:
+        return None
+    payload = data[3:] if data.startswith(b"\xef\xbb\xbf") else data
+    try:
+        return ET.fromstring(payload)
+    except ET.ParseError:
+        return None
+
+
+ON_VALUES = {"1", "true", "on"}
+
+
+def _settings_protection_enforced(settings, part_name):
+    # ECMA-376 / ISO/IEC 29500-1 17.15.1.29: if w:enforcement is omitted,
+    # applications shall not enforce the protection settings. Word differs:
+    # MS-OI29500 2.1.402 says Word enforces protection when the attribute is
+    # missing. Word writes an edit restriction with that omitted attribute, so
+    # an absent enforcement plus a w:edit other than none is treated as
+    # protected. w:edit="none", or no edit restriction, stays unprotected.
+    root = _xml_root(settings)
+    ns, local = _tag_parts(root.tag) if root is not None else ("", "")
+    if root is None or local != "settings" or ns not in W_NAMESPACES:
+        raise RedlineError(
+            f"{part_name} could not be parsed; the source was not edited"
+        )
+    protection = _document_protection(root)
+    if protection is None:
+        return False
+    raw = _protection_attr(protection, "enforcement")
+    edit_raw = _protection_attr(protection, "edit")
+    edit = None if edit_raw is None else edit_raw.strip()
+    if edit is not None and edit not in EDIT_VALUES:
+        raise RedlineError(
+            "document protection edit restriction is not recognized; the source was not edited"
+        )
+    if raw is not None:
+        value = raw.strip().lower()
+        if value in ON_VALUES:
+            return True
+        if value in OFF_VALUES:
+            return False
+        raise RedlineError(
+            "document protection enforcement is not recognized; the source was not edited"
+        )
+    return bool(edit) and edit != "none"
+
+
+def document_protection_enforced(files):
+    enforced = False
+    for part in _settings_parts(files):
+        if _settings_protection_enforced(files[part], part):
+            enforced = True
+    return enforced
+
+
+def revision_history(files):
+    counts = {}
+    related = _related_story_parts(files)
+    for part, data in files.items():
+        if part not in related and not STORY_PART_RE.match(part.replace("\\", "/")):
+            continue
+        root = _xml_root(data)
+        if root is None:
+            raise RedlineError(
+                "a story part could not be parsed; the source was not edited"
+            )
+        for el in root.iter():
+            if not is_revision_element(el.tag):
+                continue
+            ns, local = _tag_parts(el.tag)
+            name = local if ns in W_NAMESPACES or ns == W14 else ""
+            if not name:
+                continue
+            counts[name] = counts.get(name, 0) + 1
+    return counts
+
+
+def admit_clean_source(files):
+    if document_protection_enforced(files):
+        raise RedlineError("document protection is enforced; the source was not edited")
+    counts = revision_history(files)
+    total = sum(counts.values())
+    if total:
+        parts = []
+        labels = {
+            "ins": "insertion",
+            "del": "deletion",
+            "moveFrom": "move-from",
+            "moveTo": "move-to",
+            "rPrChange": "run-property change",
+            "pPrChange": "paragraph-property change",
+            "sectPrChange": "section-property change",
+            "tblPrChange": "table-property change",
+            "trPrChange": "row-property change",
+            "tcPrChange": "cell-property change",
+            "tblGridChange": "table-grid change",
+            "numberingChange": "numbering change",
+            "cellIns": "cell insertion",
+            "cellDel": "cell deletion",
+            "cellMerge": "cell merge",
+        }
+        for name in sorted(counts):
+            n = counts[name]
+            label = labels.get(name, "revision")
+            parts.append(f"{n} {label}{'' if n == 1 else 's'}")
+        detail = ", ".join(parts)
+        raise RedlineError(
+            "document has unresolved revision history "
+            f"({detail}; {total} total); clean-source mode refused the edit"
+        )
 
 
 def header_footer_has(files, needle):
@@ -941,23 +1308,29 @@ def verify_serialized_xml(doc_xml, settings_xml):
 
 
 def ensure_settings(files):
-    if "word/settings.xml" in files:
-        files["word/settings.xml"] = enable_tracking(files["word/settings.xml"])
-        return
+    existing = _settings_parts(files)
+    if existing:
+        for part in existing:
+            files[part] = enable_tracking(files[part])
+        return existing
     files["word/settings.xml"] = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         f'<w:settings xmlns:w="{W}"><w:trackRevisions/></w:settings>'
     ).encode()
-    types = files.get("[Content_Types].xml", b"").decode("utf-8")
-    if "/word/settings.xml" not in types:
+    ct_matches = _matching_parts(files, "[Content_Types].xml")
+    if len(ct_matches) > 1:
+        raise RedlineError("Word package has ambiguous content types parts")
+    ct_name = ct_matches[0] if ct_matches else "[Content_Types].xml"
+    types = files.get(ct_name, b"").decode("utf-8")
+    if "/word/settings.xml" not in types.lower():
         if "</Types>" not in types:
             raise RedlineError("Word package has no content types part")
         types = types.replace(
             "</Types>",
             f'<Override PartName="/word/settings.xml" ContentType="{SETTINGS_CT}"/></Types>',
         )
-        files["[Content_Types].xml"] = types.encode("utf-8")
-    rels_name = "word/_rels/document.xml.rels"
+        files[ct_name] = types.encode("utf-8")
+    rels_name = _document_rels_part(files) or "word/_rels/document.xml.rels"
     rels = files.get(rels_name, b"").decode("utf-8")
     if SETTINGS_REL not in rels:
         if "</Relationships>" not in rels:
@@ -970,6 +1343,7 @@ def ensure_settings(files):
             f'<Relationship Id="rId{number}" Type="{SETTINGS_REL}" Target="settings.xml"/></Relationships>',
         )
         files[rels_name] = rels.encode("utf-8")
+    return ["word/settings.xml"]
 
 
 def serialize(root, root_ns_by_prefix=None):
@@ -1012,6 +1386,9 @@ def load_package(data):
     names = zin.namelist()
     if any(name.startswith("/") or ".." in name.split("/") for name in names):
         raise RedlineError("Word package has an unsafe path")
+    non_dir = [name for name in names if not name.endswith("/")]
+    if len(set(non_dir)) != len(non_dir):
+        raise RedlineError("Word package contains duplicate entries")
     if "word/vbaProject.bin" in names:
         raise RedlineError("macro-enabled Word files are not supported")
     if "EncryptedPackage" in names:
@@ -1043,6 +1420,7 @@ def _redline(data, author, date, edits):
     xml = files["word/document.xml"]
     if len(xml) > MAX_XML:
         raise RedlineError("document body exceeds 8 MiB")
+    admit_clean_source(files)
     if xml.startswith(b"\xef\xbb\xbf"):
         xml = xml[3:]
     declared = {}
@@ -1088,8 +1466,9 @@ def _redline(data, author, date, edits):
     if accept != expected or reject != texts:
         raise RedlineError("redline verification failed; the file was not saved")
     files["word/document.xml"] = serialize(root, root_ns_by_prefix)
-    ensure_settings(files)
-    verify_serialized_xml(files["word/document.xml"], files["word/settings.xml"])
+    settings_parts = ensure_settings(files)
+    for settings_part in settings_parts:
+        verify_serialized_xml(files["word/document.xml"], files[settings_part])
     insertions = sum(1 for el in root.iter(q("ins")) if el.get(q("id")) in our_ids)
     deletions = sum(1 for el in root.iter(q("del")) if el.get(q("id")) in our_ids)
     report = {
