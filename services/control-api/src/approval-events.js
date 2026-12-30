@@ -204,6 +204,7 @@ export class MemoryApprovalDecisionsStore {
       slug: String(entry.slug || 'hub'),
       createdAt: existing?.createdAt || nowIso,
       cycleKey: existing?.cycleKey || String(entry.cycleKey || existing?.createdAt || nowIso),
+      seenAt: nowIso,
     };
     this.pending.set(this.pendingKey(row.targetKind, row.targetId), row);
     return { ...row };
@@ -224,6 +225,15 @@ export class MemoryApprovalDecisionsStore {
 
   async clearPending(targetKind, targetId) {
     this.pending.delete(this.pendingKey(targetKind, targetId));
+  }
+
+  async clearPendingIfOlder(targetKind, targetId, before) {
+    const key = this.pendingKey(targetKind, targetId);
+    const row = this.pending.get(key);
+    if (!row) return false;
+    if (!(String(row.seenAt || row.createdAt || '') < String(before || ''))) return false;
+    this.pending.delete(key);
+    return true;
   }
 
   async recordDecision(entry) {
@@ -348,8 +358,8 @@ export class PgApprovalDecisionsStore {
     const nowIso = isoOf(entry.now) || new Date().toISOString();
     const { rows } = await this.pool.query(
       `INSERT INTO approval_pending (
-         target_kind, target_id, action_id, payload_hash, expires_at, card_id, thread_ref, summary, slug, cycle_key, created_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+         target_kind, target_id, action_id, payload_hash, expires_at, card_id, thread_ref, summary, slug, cycle_key, seen_at, created_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
        ON CONFLICT (target_kind, target_id) DO UPDATE SET
          action_id = EXCLUDED.action_id,
          payload_hash = EXCLUDED.payload_hash,
@@ -357,7 +367,8 @@ export class PgApprovalDecisionsStore {
          card_id = EXCLUDED.card_id,
          thread_ref = EXCLUDED.thread_ref,
          summary = EXCLUDED.summary,
-         slug = EXCLUDED.slug
+         slug = EXCLUDED.slug,
+         seen_at = EXCLUDED.seen_at
        RETURNING *`,
       [
         entry.targetKind,
@@ -370,6 +381,7 @@ export class PgApprovalDecisionsStore {
         String(entry.summary || ''),
         String(entry.slug || 'hub'),
         String(entry.cycleKey || nowIso),
+        nowIso,
         nowIso,
       ],
     );
@@ -398,6 +410,15 @@ export class PgApprovalDecisionsStore {
       'DELETE FROM approval_pending WHERE target_kind = $1 AND target_id = $2',
       [targetKind, String(targetId)],
     );
+  }
+
+  async clearPendingIfOlder(targetKind, targetId, before) {
+    const { rowCount } = await this.pool.query(
+      `DELETE FROM approval_pending
+        WHERE target_kind = $1 AND target_id = $2 AND seen_at < $3`,
+      [targetKind, String(targetId), isoOf(before) || before],
+    );
+    return rowCount > 0;
   }
 
   async recordDecision(entry) {
@@ -543,7 +564,26 @@ function mapPgPending(r) {
     summary: String(r.summary || ''),
     slug: String(r.slug || 'hub'),
     cycleKey: String(r.cycle_key || ''),
+    seenAt: isoOf(r.seen_at),
     createdAt: isoOf(r.created_at),
+  };
+}
+
+export async function listHubReviewCards(hubPlanka, { pageSize = 50, maxCards = 2000 } = {}) {
+  if (typeof hubPlanka?.humanReview !== 'function') return { cards: [], complete: false };
+  let limit = pageSize;
+  let listed = null;
+  while (limit <= maxCards) {
+    listed = await hubPlanka.humanReview({ limit });
+    const errors = Array.isArray(listed?.errors) ? listed.errors : [];
+    const cards = Array.isArray(listed?.cards) ? listed.cards : [];
+    if (errors.length) return { cards, complete: false };
+    if (listed?.truncated !== true) return { cards, complete: true };
+    limit += pageSize;
+  }
+  return {
+    cards: Array.isArray(listed?.cards) ? listed.cards : [],
+    complete: false,
   };
 }
 
@@ -683,7 +723,10 @@ export class ApprovalCoordinator {
   }
 
   async registerPending(entry) {
-    return this.store.putPending({ ...entry, now: this.now() });
+    return this.store.putPending({
+      ...entry,
+      now: this.now(),
+    });
   }
 
   async _auditEvent(event, actor, subject, data, slug = this.hubSlug, { required = false } = {}) {
@@ -905,9 +948,22 @@ export class ApprovalCoordinator {
     };
   }
 
+  _activeCardDecision(pending, decision) {
+    if (!decision) return null;
+    if (decision.state !== 'approved' && decision.state !== 'rejected') return null;
+    const cycle = pending?.cycleKey || pending?.createdAt || '';
+    if (String(decision.cycleKey || '') !== String(cycle)) return null;
+    return decision;
+  }
+
   _formatCard(pending, decision = null) {
     const cls = classifyActionTier({ actionId: pending.actionId || '' });
-    const status = decision ? (decision.state === 'rejected' ? 'rejected' : 'approved') : 'pending';
+    const status =
+      decision?.state === 'rejected'
+        ? 'rejected'
+        : decision?.state === 'approved'
+          ? 'approved'
+          : 'pending';
     return {
       approvalId: formatCompositeApprovalId('card', pending.targetId),
       targetKind: 'card',
@@ -986,13 +1042,19 @@ export class ApprovalCoordinator {
         if (filter === 'all' || formatted.status === filter) out.push(formatted);
       }
     }
-    let listedReview = false;
+    const listStartedAt = new Date(this.now()).toISOString();
+    let listingComplete = false;
     const reviewIds = new Set();
     if (typeof this.listReviewCards === 'function') {
       try {
-        const cards = await this.listReviewCards();
-        listedReview = true;
-        for (const card of Array.isArray(cards) ? cards : []) {
+        const listed = await this.listReviewCards();
+        const cards = Array.isArray(listed)
+          ? listed
+          : Array.isArray(listed?.cards)
+            ? listed.cards
+            : [];
+        const complete = Array.isArray(listed) ? true : listed?.complete === true;
+        for (const card of cards) {
           const cardId = String(card?.cardId || card?.id || '').trim();
           if (!cardId) continue;
           reviewIds.add(cardId);
@@ -1007,23 +1069,27 @@ export class ApprovalCoordinator {
             cycleKey: enteredAt ? String(enteredAt) : '',
           });
         }
+        listingComplete = complete;
       } catch (err) {
         log.warn('approval review-card registration failed', { error: err.message });
       }
     }
     if (typeof this.store.listPending === 'function') {
-      const pendingCards = await this.store.listPending({ limit: cap });
+      const pendingCards = await this.store.listPending({ limit: 200 });
       for (const pending of pendingCards) {
         if (pending.targetKind !== 'card') continue;
-        if (listedReview && !reviewIds.has(pending.targetId)) {
-          await this.store.clearPending('card', pending.targetId);
-          continue;
+        if (listingComplete && !reviewIds.has(pending.targetId)) {
+          if (typeof this.store.clearPendingIfOlder === 'function') {
+            await this.store.clearPendingIfOlder('card', pending.targetId, listStartedAt);
+          }
+          const still = await this.store.getPending('card', pending.targetId);
+          if (!still) continue;
         }
-        const decision = await this.store.findLatestByTarget('card', pending.targetId);
-        const cycle = pending.cycleKey || pending.createdAt || '';
-        const current =
-          decision && String(decision.cycleKey || '') === String(cycle) ? decision : null;
-        const formatted = this._formatCard(pending, current);
+        const decision = this._activeCardDecision(
+          pending,
+          await this.store.findLatestByTarget('card', pending.targetId),
+        );
+        const formatted = this._formatCard(pending, decision);
         if (filter === 'all' || formatted.status === filter) out.push(formatted);
       }
     }
@@ -1069,14 +1135,14 @@ export class ApprovalCoordinator {
     if (targetKind === 'card') {
       const pending = await this.store.getPending('card', targetId);
       if (!pending && !decision) throw new HttpError(404, 'approval target card not found');
-      return this._formatCard(
-        pending || {
-          targetId,
-          actionId: decision?.actionId || '',
-          payloadHash: decision?.payloadHash || '',
-        },
-        decision,
-      );
+      const view = pending || {
+        targetId,
+        actionId: decision?.actionId || '',
+        payloadHash: decision?.payloadHash || '',
+        cycleKey: decision?.cycleKey || '',
+        createdAt: decision?.createdAt || '',
+      };
+      return this._formatCard(view, this._activeCardDecision(view, decision));
     }
     if (!this.requests?.get) throw new HttpError(503, 'requests service is not configured');
     const req = await this.requests.get(targetId);

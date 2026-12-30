@@ -40,7 +40,8 @@ function makeApprovalPool() {
           summary: params[7],
           slug: params[8],
           cycle_key: existing?.cycle_key || params[9],
-          created_at: existing?.created_at || params[10],
+          seen_at: params[10],
+          created_at: existing?.created_at || params[11],
         });
         pending.set(key, row);
         return { rows: [row] };
@@ -53,8 +54,17 @@ function makeApprovalPool() {
         return { rows: [...pending.values()].slice(0, params[0]) };
       }
       if (text.startsWith('DELETE FROM approval_pending')) {
-        pending.delete(keyOf(params[0], params[1]));
-        return { rows: [] };
+        const key = keyOf(params[0], params[1]);
+        const row = pending.get(key);
+        if (
+          text.includes('seen_at <') &&
+          row &&
+          !(String(row.seen_at || row.created_at) < String(params[2]))
+        ) {
+          return { rows: [], rowCount: 0 };
+        }
+        pending.delete(key);
+        return { rows: [], rowCount: row ? 1 : 0 };
       }
       if (text.startsWith('INSERT INTO approval_decisions')) {
         const row = {

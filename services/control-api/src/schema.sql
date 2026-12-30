@@ -1683,10 +1683,12 @@ CREATE TABLE IF NOT EXISTS approval_pending (
   summary       text NOT NULL DEFAULT '',
   slug          text NOT NULL DEFAULT 'hub',
   cycle_key     text NOT NULL DEFAULT '',
+  seen_at       timestamptz NOT NULL DEFAULT now(),
   created_at    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (target_kind, target_id)
 );
 ALTER TABLE approval_pending ADD COLUMN IF NOT EXISTS cycle_key text NOT NULL DEFAULT '';
+ALTER TABLE approval_pending ADD COLUMN IF NOT EXISTS seen_at timestamptz NOT NULL DEFAULT now();
 
 
 

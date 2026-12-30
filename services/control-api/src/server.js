@@ -12,7 +12,11 @@ import {
   createTeamsAdminIntakeHook,
   createWorkflowTokenHook,
 } from './app.js';
-import { ApprovalCoordinator, PgApprovalDecisionsStore } from './approval-events.js';
+import {
+  ApprovalCoordinator,
+  listHubReviewCards,
+  PgApprovalDecisionsStore,
+} from './approval-events.js';
 import { BuiltArtefactRegister } from './artefact-register.js';
 import { HubAgentChat } from './assistant/hub-agents.js';
 import { AssistantTurns, TurnStore } from './assistant/turns.js';
@@ -1818,11 +1822,7 @@ async function main() {
     store: new PgApprovalDecisionsStore(pool),
     hubSlug,
     planka: hubPlankaClient,
-    listReviewCards: async () => {
-      if (typeof hubPlanka?.humanReview !== 'function') return [];
-      const listed = await hubPlanka.humanReview({ limit: 50 });
-      return Array.isArray(listed?.cards) ? listed.cards : [];
-    },
+    listReviewCards: () => listHubReviewCards(hubPlanka),
     wakeOutbox: async () => {
       if (typeof plans?.drainOutbox === 'function') await plans.drainOutbox();
       if (typeof mentionQueue?.sweepPending === 'function') await mentionQueue.sweepPending();

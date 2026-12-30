@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import { buildRouter, createHandler } from '../src/app.js';
-import { ApprovalCoordinator, MemoryApprovalDecisionsStore } from '../src/approval-events.js';
+import {
+  ApprovalCoordinator,
+  listHubReviewCards,
+  MemoryApprovalDecisionsStore,
+} from '../src/approval-events.js';
 import { createAuthenticator, mintHubAgentToken } from '../src/auth.js';
 import { ConfirmationStore } from '../src/confirmations.js';
 import { createPlankaHook } from '../src/hooks/planka.js';
@@ -445,6 +449,7 @@ test('re-listing a card still on review reuses the cycle and a duplicate approve
   );
   assert.equal([...queue.rows.values()].filter((r) => r.kind === 'approval.resumed').length, 1);
   onReview = false;
+  approvals.now = () => Date.parse('2026-12-30T00:00:01.000Z');
   await approvals.listApprovals(ADMIN, { status: 'pending' });
   assert.equal(await store.getPending('card', '9'), null);
   onReview = true;
@@ -458,4 +463,206 @@ test('re-listing a card still on review reuses the cycle and a duplicate approve
   const again = await approvals.decide(ADMIN, 'card:9', 'approve');
   assert.equal(again.ok, true);
   assert.equal([...queue.rows.values()].filter((r) => r.kind === 'approval.resumed').length, 2);
+});
+
+test('an incomplete review listing does not close an open card cycle', async () => {
+  const store = new MemoryApprovalDecisionsStore();
+  const queue = new MemoryMentionQueue();
+  let listing = { cards: [{ cardId: '9', name: 'Card 9' }], complete: true };
+  const approvals = new ApprovalCoordinator({
+    mentionQueue: queue,
+    audit: new FakeAudit(),
+    store,
+    listReviewCards: async () => listing,
+    now: () => Date.parse('2026-12-30T00:00:00.000Z'),
+  });
+  await approvals.listApprovals(ADMIN, { status: 'pending' });
+  const cycle = (await store.getPending('card', '9')).cycleKey;
+  await approvals.decide(ADMIN, 'card:9', 'approve');
+  listing = { cards: [], complete: false };
+  await approvals.listApprovals(ADMIN, { status: 'pending' });
+  assert.equal((await store.getPending('card', '9')).cycleKey, cycle);
+  listing = { cards: [{ cardId: '9', name: 'Card 9' }], complete: true };
+  await approvals.listApprovals(ADMIN, { status: 'pending' });
+  await assert.rejects(
+    () => approvals.decide(ADMIN, 'card:9', 'approve'),
+    (err) => err.status === 409,
+  );
+  assert.equal([...queue.rows.values()].filter((r) => r.kind === 'approval.resumed').length, 1);
+});
+
+test('a mid-loop pending write failure does not close other card cycles', async () => {
+  const store = new MemoryApprovalDecisionsStore();
+  const queue = new MemoryMentionQueue();
+  const approvals = new ApprovalCoordinator({
+    mentionQueue: queue,
+    audit: new FakeAudit(),
+    store,
+    listReviewCards: async () => ({
+      cards: [
+        { cardId: '1', name: 'Card 1' },
+        { cardId: '2', name: 'Card 2' },
+      ],
+      complete: true,
+    }),
+    now: () => Date.parse('2026-12-30T00:00:00.000Z'),
+  });
+  await approvals.listApprovals(ADMIN, { status: 'pending' });
+  await approvals.decide(ADMIN, 'card:2', 'approve');
+  const cycle = (await store.getPending('card', '2')).cycleKey;
+  const putPending = store.putPending.bind(store);
+  let failOnce = true;
+  store.putPending = async (entry) => {
+    if (failOnce && String(entry.targetId) === '1') {
+      failOnce = false;
+      throw new Error('pending write failed');
+    }
+    return putPending(entry);
+  };
+  await approvals.listApprovals(ADMIN, { status: 'pending' });
+  assert.equal((await store.getPending('card', '2')).cycleKey, cycle);
+  await assert.rejects(
+    () => approvals.decide(ADMIN, 'card:2', 'approve'),
+    (err) => err.status === 409,
+  );
+  assert.equal([...queue.rows.values()].filter((r) => r.kind === 'approval.resumed').length, 1);
+});
+
+test('review listing pages past 50 cards and keeps the later card cycle', async () => {
+  const cards = Array.from({ length: 51 }, (_, i) => ({ cardId: String(i + 1) }));
+  const listed = await listHubReviewCards({
+    async humanReview({ limit }) {
+      return {
+        cards: cards.slice(0, limit),
+        truncated: cards.length > limit,
+        errors: [],
+      };
+    },
+  });
+  assert.equal(listed.complete, true);
+  assert.equal(listed.cards.length, 51);
+  const partial = await listHubReviewCards({
+    async humanReview() {
+      return { cards: [], truncated: false, errors: [{ boardId: 'b2' }] };
+    },
+  });
+  assert.equal(partial.complete, false);
+
+  const store = new MemoryApprovalDecisionsStore();
+  const queue = new MemoryMentionQueue();
+  const approvals = new ApprovalCoordinator({
+    mentionQueue: queue,
+    audit: new FakeAudit(),
+    store,
+    listReviewCards: async () => listed,
+    now: () => Date.parse('2026-12-30T00:00:00.000Z'),
+  });
+  await approvals.listApprovals(ADMIN, { status: 'pending', limit: 200 });
+  const cycle = (await store.getPending('card', '51')).cycleKey;
+  await approvals.decide(ADMIN, 'card:51', 'approve');
+  await approvals.listApprovals(ADMIN, { status: 'pending', limit: 200 });
+  assert.equal((await store.getPending('card', '51')).cycleKey, cycle);
+  await assert.rejects(
+    () => approvals.decide(ADMIN, 'card:51', 'approve'),
+    (err) => err.status === 409,
+  );
+  assert.equal([...queue.rows.values()].filter((r) => r.kind === 'approval.resumed').length, 1);
+});
+
+test('a stale listing cannot close a card cycle opened after the listing started', async () => {
+  const store = new MemoryApprovalDecisionsStore();
+  const queue = new MemoryMentionQueue();
+  let now = Date.parse('2026-12-30T00:00:00.000Z');
+  let release;
+  const blocked = new Promise((resolve) => {
+    release = resolve;
+  });
+  let calls = 0;
+  const approvals = new ApprovalCoordinator({
+    mentionQueue: queue,
+    audit: new FakeAudit(),
+    store,
+    listReviewCards: async () => {
+      calls += 1;
+      if (calls === 1) {
+        await blocked;
+        return { cards: [], complete: true };
+      }
+      return { cards: [{ cardId: '9', name: 'Card 9' }], complete: true };
+    },
+    now: () => now,
+  });
+  const stale = approvals.listApprovals(ADMIN, { status: 'pending' });
+  now = Date.parse('2026-12-30T00:01:00.000Z');
+  await approvals.registerPending({
+    targetKind: 'card',
+    targetId: '9',
+    actionId: 'card.approve',
+    summary: 'Card 9',
+  });
+  await approvals.decide(ADMIN, 'card:9', 'approve');
+  const cycle = (await store.getPending('card', '9')).cycleKey;
+  release();
+  await stale;
+  assert.equal((await store.getPending('card', '9'))?.cycleKey, cycle);
+  await approvals.listApprovals(ADMIN, { status: 'pending' });
+  await assert.rejects(
+    () => approvals.decide(ADMIN, 'card:9', 'approve'),
+    (err) => err.status === 409,
+  );
+  assert.equal([...queue.rows.values()].filter((r) => r.kind === 'approval.resumed').length, 1);
+});
+
+test('a failed card decision stays pending and is not reported as approved', async () => {
+  const store = new MemoryApprovalDecisionsStore();
+  await store.putPending({
+    targetKind: 'card',
+    targetId: '9',
+    actionId: 'card.approve',
+    summary: 'Card 9',
+  });
+  const approvals = new ApprovalCoordinator({
+    mentionQueue: new MemoryMentionQueue(),
+    audit: {
+      async append(event) {
+        if (event.event === 'approval.approved') throw new Error('audit down');
+        return { id: 'aud-1' };
+      },
+    },
+    store,
+  });
+  await assert.rejects(
+    () => approvals.decide(ADMIN, 'card:9', 'approve'),
+    (err) => err.status === 503,
+  );
+  const listed = await approvals.listApprovals(ADMIN, { status: 'pending' });
+  assert.equal(
+    listed.approvals.some((row) => row.approvalId === 'card:9' && row.status === 'pending'),
+    true,
+  );
+  const view = await approvals.getApproval(ADMIN, 'card:9');
+  assert.equal(view.status, 'pending');
+});
+
+test('the single card view follows the current review cycle', async () => {
+  const store = new MemoryApprovalDecisionsStore();
+  let onReview = true;
+  const approvals = new ApprovalCoordinator({
+    mentionQueue: new MemoryMentionQueue(),
+    audit: new FakeAudit(),
+    store,
+    listReviewCards: async () => (onReview ? [{ cardId: '9', name: 'Card 9' }] : []),
+    now: () => Date.parse('2026-12-30T00:00:00.000Z'),
+  });
+  await approvals.listApprovals(ADMIN, { status: 'pending' });
+  await approvals.decide(ADMIN, 'card:9', 'approve');
+  onReview = false;
+  approvals.now = () => Date.parse('2026-12-30T00:00:01.000Z');
+  await approvals.listApprovals(ADMIN, { status: 'pending' });
+  onReview = true;
+  approvals.now = () => Date.parse('2026-12-30T02:00:00.000Z');
+  await approvals.listApprovals(ADMIN, { status: 'pending' });
+  const view = await approvals.getApproval(ADMIN, 'card:9');
+  assert.equal(view.status, 'pending');
+  assert.equal(view.decidedAt, null);
 });
