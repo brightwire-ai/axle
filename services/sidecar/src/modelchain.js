@@ -139,6 +139,10 @@ function collectSubscriptionRefs(lists) {
   return out;
 }
 
+const REGISTRY_DEFAULT_REFS = new Set(
+  collectSubscriptionRefs([Object.values(GATEWAY_DEFAULT_MODELS)]).map((r) => r.toLowerCase()),
+);
+
 function writtenSubscriptionRefs(state) {
   const out = [];
   if (!isObj(state?.seats)) return out;
@@ -1170,10 +1174,20 @@ export class ModelChainReconciler {
 
   async saveIfChanged(state) {
     const before = await this.readState();
-    if (!Object.keys(state.seats).length && !Object.keys(before.seats).length) return;
+    const beforeRefs = Array.isArray(before.knownSubscriptionRefs)
+      ? before.knownSubscriptionRefs
+      : [];
+    const stateRefs = Array.isArray(state.knownSubscriptionRefs) ? state.knownSubscriptionRefs : [];
     if (
       canonDeep(before.seats) === canonDeep(state.seats) &&
-      canonDeep(before.knownSubscriptionRefs ?? []) === canonDeep(state.knownSubscriptionRefs ?? [])
+      canonDeep(beforeRefs) === canonDeep(stateRefs)
+    )
+      return;
+    if (
+      !Object.keys(state.seats).length &&
+      !Object.keys(before.seats).length &&
+      !beforeRefs.length &&
+      stateRefs.every((r) => typeof r === 'string' && REGISTRY_DEFAULT_REFS.has(r.toLowerCase()))
     )
       return;
     await this.writeState(state).catch((err) =>
