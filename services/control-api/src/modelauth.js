@@ -2811,11 +2811,47 @@ export class ModelAuthStatus {
 
   saveCommitsOwnedByControlApi(compare) {
     const commits = Array.isArray(compare?.commits) ? compare.commits : [];
-    if (!commits.length) return Number(compare?.aheadBy) === 0;
+    const aheadBy = Number(compare?.aheadBy) || 0;
+    if (aheadBy >= 250 || commits.length !== aheadBy) return false;
+    if (!commits.length) return aheadBy === 0;
     return commits.every(
       (commit) =>
-        commit?.author === CONTROL_API_SAVE_AUTHOR || commit?.email === CONTROL_API_SAVE_EMAIL,
+        commit?.author === CONTROL_API_SAVE_AUTHOR &&
+        commit?.email === CONTROL_API_SAVE_EMAIL &&
+        commit?.committer === CONTROL_API_SAVE_AUTHOR &&
+        commit?.committerEmail === CONTROL_API_SAVE_EMAIL,
     );
+  }
+
+  async recordedSaveCommitShas(slug, branch) {
+    if (!slug || typeof this.audit?.list !== 'function') return new Set();
+    try {
+      const rows = await this.audit.list(slug, {
+        eventPrefix: 'model-auth.default-model.',
+        limit: 200,
+      });
+      const shas = new Set();
+      for (const row of rows || []) {
+        const data = row?.data || {};
+        const eventBranch = data.branch || data.pr?.branch || null;
+        if (eventBranch && eventBranch !== branch) continue;
+        for (const sha of [data.to, data.sha, data.pr?.sha, data.from]) {
+          if (typeof sha === 'string' && sha) shas.add(sha.toLowerCase());
+        }
+      }
+      return shas;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveCommitsAreVerified(slug, branch, compare) {
+    if (!this.saveCommitsOwnedByControlApi(compare)) return false;
+    const recorded = await this.recordedSaveCommitShas(slug, branch);
+    if (recorded === null) return false;
+    if (!recorded.size) return true;
+    const commits = Array.isArray(compare?.commits) ? compare.commits : [];
+    return commits.every((commit) => recorded.has(String(commit?.sha || '').toLowerCase()));
   }
 
   async findOpenSavePullRequest(repo, branch) {
@@ -2854,57 +2890,76 @@ export class ModelAuthStatus {
     if (typeof this.github.rebuildBranchFromBase !== 'function') {
       this.recoverDefaultModelSave(existing, 'the save branch cannot be rebuilt safely');
     }
-    const rebuilt = await this.github.rebuildBranchFromBase({
-      repo,
-      base: this.fleetCfg.base,
-      baseSha,
-      branch,
-      files: composed.files,
-      message: copy.title,
-      author: { name: CONTROL_API_SAVE_AUTHOR, email: CONTROL_API_SAVE_EMAIL },
-      expectedSha,
-    });
-    await this.audit.append({
-      slug,
-      event: 'model-auth.default-model.branch-rebuilt',
-      actor: 'control-api',
-      subject: branch,
-      data: {
+    let rebuilt;
+    try {
+      rebuilt = await this.github.rebuildBranchFromBase({
+        repo,
+        base: this.fleetCfg.base,
+        baseSha,
         branch,
-        from: rebuilt.previousSha ?? expectedSha ?? null,
-        to: rebuilt.sha,
-        baseSha: rebuilt.baseSha,
-        pr: existing ? { number: existing.number, url: existing.url } : null,
-      },
-    });
-    const open = existing || (await this.findOpenSavePullRequest(repo, branch));
-    if (open) {
-      await this.syncPullRequestMetadata(repo, open, { title: copy.title, body: copy.body });
-      return {
-        number: open.number,
-        url: open.url,
-        branch,
-        sha: rebuilt.sha,
-        reused: true,
-      };
+        files: composed.files,
+        message: copy.title,
+        author: { name: CONTROL_API_SAVE_AUTHOR, email: CONTROL_API_SAVE_EMAIL },
+        expectedSha,
+      });
+    } catch (err) {
+      this.recoverDefaultModelSave(
+        existing || { url: null, headRef: branch },
+        err?.status === 409 || err?.status === 422
+          ? 'the save branch moved while Save was rebuilding it'
+          : 'the save branch could not be rebuilt safely',
+      );
     }
-    return this.github.openPullRequest({
-      repo,
-      base: this.fleetCfg.base,
-      branch,
-      files: composed.files,
-      title: copy.title,
-      body: copy.body,
-      author: { name: CONTROL_API_SAVE_AUTHOR, email: CONTROL_API_SAVE_EMAIL },
-      draft: false,
-    });
+    try {
+      await this.audit.append({
+        slug,
+        event: 'model-auth.default-model.branch-rebuilt',
+        actor: 'control-api',
+        subject: branch,
+        data: {
+          branch,
+          from: rebuilt.previousSha ?? expectedSha ?? null,
+          to: rebuilt.sha,
+          baseSha: rebuilt.baseSha,
+          pr: existing ? { number: existing.number, url: existing.url } : null,
+        },
+      });
+      const open = existing || (await this.findOpenSavePullRequest(repo, branch));
+      if (open) {
+        await this.syncPullRequestMetadata(repo, open, { title: copy.title, body: copy.body });
+        return {
+          number: open.number,
+          url: open.url,
+          branch,
+          sha: rebuilt.sha,
+          reused: true,
+        };
+      }
+      return await this.github.openPullRequest({
+        repo,
+        base: this.fleetCfg.base,
+        branch,
+        files: composed.files,
+        title: copy.title,
+        body: copy.body,
+        author: { name: CONTROL_API_SAVE_AUTHOR, email: CONTROL_API_SAVE_EMAIL },
+        draft: false,
+      });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      this.recoverDefaultModelSave(
+        existing || { url: null, headRef: branch },
+        'the save branch was rebuilt but the pull request could not be updated',
+      );
+    }
   }
 
   /**
    * Open, reuse, or rebuild the Save pull request. The planner classifies the open pull request.
-   * A recover result is rewritten only when every unique commit is from the control-api identity
-   * and the branch ref still equals the inspected SHA. Otherwise Save returns 409 with the existing
-   * pull request link and the recovery step. The existing pull request is never closed here.
+   * A recover result is rewritten only when every unique commit is from the control-api author and
+   * committer, the commit list is complete, recorded save SHAs match when any exist, and the branch
+   * ref still equals the inspected SHA. Otherwise Save returns 409 with the existing pull request
+   * link and the recovery step. The existing pull request is never closed here.
    */
   async prepareDefaultModelSavePr({ slug = null, repo, branch, composed, copy }) {
     // Fakes and older clients without compare keep the previous open-or-reuse path.
@@ -2961,7 +3016,7 @@ export class ModelAuthStatus {
 
     if (!existing) {
       if (!tipSha) return this.openDefaultModelSavePullRequest({ repo, branch, composed, copy });
-      const owned = this.saveCommitsOwnedByControlApi(compare);
+      const owned = await this.saveCommitsAreVerified(slug, branch, compare);
       const stale =
         compare.status === 'behind' ||
         compare.status === 'diverged' ||
@@ -3027,7 +3082,7 @@ export class ModelAuthStatus {
 
     const extraFiles = (plan.extraFiles || []).filter((name) => !composedPaths.includes(name));
     const moved = !sameSha(existing.headSha, branchRefSha);
-    const owned = this.saveCommitsOwnedByControlApi(compare);
+    const owned = await this.saveCommitsAreVerified(slug, branch, compare);
     const canRebuild =
       existing.draft !== true &&
       !moved &&
@@ -3134,6 +3189,7 @@ export class ModelAuthStatus {
           number: out.pr.number,
           url: out.pr.url,
           branch: out.pr.branch,
+          sha: out.pr.sha,
           merged: out.merged,
           mergeSha: out.mergeSha ?? null,
         },
@@ -3195,26 +3251,6 @@ export class ModelAuthStatus {
       egressPath: egress?.added?.length ? egress.path : null,
       hosts: egress?.added || [],
     });
-    if (typeof this.github.compareCommits === 'function') {
-      let cmp;
-      try {
-        cmp = await this.github.compareCommits(repo, this.fleetCfg.base, fresh.headSha);
-      } catch (err) {
-        throw new HttpError(
-          502,
-          `refusing to merge: the pull request could not be compared with ${this.fleetCfg.base} (${String(err.message || err).slice(0, 200)})`,
-        );
-      }
-      if (
-        cmp &&
-        (Number(cmp.behindBy) > 0 || cmp.status === 'behind' || cmp.status === 'diverged')
-      ) {
-        throw new HttpError(
-          409,
-          'refusing to merge: the pull request is not based on the current fleet base',
-        );
-      }
-    }
     const mergePaths = [path, ...(egress?.added?.length ? [egress.path] : [])];
     const landed = await this.landWhenGreen(fresh, pr, mergePaths, 'save');
     return {

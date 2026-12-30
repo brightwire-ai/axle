@@ -979,6 +979,14 @@ export class GitHubClient {
     } catch (err) {
       if (err.status !== 404) throw err;
     }
+    if (expectedSha && !currentSha) {
+      throw Object.assign(
+        new Error(
+          `save branch ${branch} was deleted after it was inspected; refusing to recreate it`,
+        ),
+        { status: 409 },
+      );
+    }
     if (
       expectedSha &&
       currentSha &&
@@ -1562,6 +1570,8 @@ export class GitHubClient {
         date: c.commit?.committer?.date || c.commit?.author?.date || null,
         author: c.commit?.author?.name || c.author?.login || null,
         email: c.commit?.author?.email || null,
+        committer: c.commit?.committer?.name || c.committer?.login || null,
+        committerEmail: c.commit?.committer?.email || null,
       })),
     };
   }

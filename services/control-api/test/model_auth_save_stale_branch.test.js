@@ -229,7 +229,15 @@ function makeSaveGitHub({
     [STALE_SHA]: filesAt(files, STALE_SHA),
   };
   const commitMeta = {
-    [STALE_SHA]: { author: branchAuthor, email: 'control-api@axle.invalid', message: 'save' },
+    [STALE_SHA]: {
+      author: branchAuthor,
+      email:
+        branchAuthor === 'axle-control-api' ? 'control-api@axle.invalid' : 'other@example.test',
+      committer: branchAuthor,
+      committerEmail:
+        branchAuthor === 'axle-control-api' ? 'control-api@axle.invalid' : 'other@example.test',
+      message: 'save',
+    },
   };
   const prs = new Map();
   const mergeCalls = [];
@@ -264,6 +272,8 @@ function makeSaveGitHub({
     commitMeta[sha] = {
       author: 'axle-control-api',
       email: 'control-api@axle.invalid',
+      committer: 'axle-control-api',
+      committerEmail: 'control-api@axle.invalid',
       message: 'save',
     };
   };
@@ -375,6 +385,8 @@ function makeSaveGitHub({
           date: null,
           author: commitMeta[sha]?.author || null,
           email: commitMeta[sha]?.email || null,
+          committer: commitMeta[sha]?.committer || null,
+          committerEmail: commitMeta[sha]?.committerEmail || null,
         })),
       };
     },
@@ -568,6 +580,8 @@ test('saveDefaultModel: reuse on the compare path keeps the current one-key pull
           message: 'save',
           author: 'axle-control-api',
           email: 'control-api@axle.invalid',
+          committer: 'axle-control-api',
+          committerEmail: 'control-api@axle.invalid',
         },
       ],
     };
@@ -663,6 +677,8 @@ test('saveDefaultModel: a genuine multi-key merge-base diff is refused by the on
         sha: github.heads[head] || head,
         author: 'axle-control-api',
         email: 'control-api@axle.invalid',
+        committer: 'axle-control-api',
+        committerEmail: 'control-api@axle.invalid',
       },
     ],
   });
@@ -745,8 +761,20 @@ test('saveDefaultModel: a draft pull request or a moved head is recovered withou
           },
         ],
         commits: [
-          { sha: STALE_SHA, author: 'axle-control-api', email: 'control-api@axle.invalid' },
-          { sha: movedSha, author: 'other-writer', email: 'other@example.test' },
+          {
+            sha: STALE_SHA,
+            author: 'axle-control-api',
+            email: 'control-api@axle.invalid',
+            committer: 'axle-control-api',
+            committerEmail: 'control-api@axle.invalid',
+          },
+          {
+            sha: movedSha,
+            author: 'other-writer',
+            email: 'other@example.test',
+            committer: 'other-writer',
+            committerEmail: 'other@example.test',
+          },
         ],
       };
     }
@@ -773,7 +801,10 @@ test('saveDefaultModel: a refused lease does not close the pull request or open 
   await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
   await assert.rejects(
     status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
-    (e) => e.status === 422 || e.status === 409,
+    (e) =>
+      e.status === 409 &&
+      /pull\/17/.test(e.message) &&
+      String(e.message).includes(DEFAULT_MODEL_BRANCH_RECOVERY),
   );
   assert.equal(github.closed.length, 0);
   assert.equal(github.prs.get(17).state, 'open');
@@ -909,4 +940,332 @@ test('(github.js): rebuildBranchFromBase leases the inspected head and fast-forw
       c.path === '/repos/org/fleet/git/refs/heads/model-auth%2Facme%2Fopenai-model-save',
   );
   assert.equal(patch.body.force, false);
+});
+
+test('saveDefaultModel: a refused lease returns 409 with the pull request link and recovery step', async () => {
+  clearMergeClassesCache();
+  const github = makeSaveGitHub({ tipValues: COMPOSED_VALUES, resetRef: false });
+  const { status } = makeStatus(github);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
+    (e) =>
+      e.status === 409 &&
+      /pull\/17/.test(e.message) &&
+      String(e.message).includes(DEFAULT_MODEL_BRANCH_RECOVERY),
+  );
+  clearMergeClassesCache();
+});
+
+test('saveDefaultModel: a spoofed author, a foreign committer, or a capped commit list is not rebuilt', async () => {
+  for (const commits of [
+    [
+      {
+        sha: STALE_SHA,
+        author: 'someone',
+        email: 'control-api@axle.invalid',
+        committer: 'axle-control-api',
+        committerEmail: 'control-api@axle.invalid',
+      },
+    ],
+    [
+      {
+        sha: STALE_SHA,
+        author: 'axle-control-api',
+        email: 'control-api@axle.invalid',
+        committer: 'someone',
+        committerEmail: 'other@example.test',
+      },
+    ],
+  ]) {
+    clearMergeClassesCache();
+    const github = makeSaveGitHub({ tipValues: COMPOSED_VALUES });
+    const orig = github.compareCommits.bind(github);
+    github.compareCommits = async (repo, base, head) => {
+      const cmp = await orig(repo, base, head);
+      return { ...cmp, commits };
+    };
+    const { status } = makeStatus(github);
+    await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+    await assert.rejects(
+      status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
+      (e) => e.status === 409 && /pull\/17/.test(e.message),
+    );
+    assert.equal(github.rebuildCalls.length, 0);
+  }
+
+  clearMergeClassesCache();
+  const capped = makeSaveGitHub({ tipValues: COMPOSED_VALUES });
+  const orig = capped.compareCommits.bind(capped);
+  capped.compareCommits = async (repo, base, head) => {
+    const cmp = await orig(repo, base, head);
+    return { ...cmp, aheadBy: 250, commits: cmp.commits };
+  };
+  const { status } = makeStatus(capped);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
+    (e) => e.status === 409 && /pull\/17/.test(e.message),
+  );
+  assert.equal(capped.rebuildCalls.length, 0);
+  clearMergeClassesCache();
+});
+
+test('saveDefaultModel: a behind head is left for landWhenGreen instead of a pre-merge refusal', async () => {
+  clearMergeClassesCache();
+  const github = makeSaveGitHub({
+    tipValues: COMPOSED_VALUES,
+    mergeBaseValues: MAIN_VALUES,
+  });
+  github.prs.get(17).mergeableState = 'behind';
+  github.compareCommits = async (_repo, base, head) => ({
+    status: 'ahead',
+    aheadBy: 1,
+    behindBy: 0,
+    mergeBaseSha: github.heads[base] || base,
+    files: [
+      { filename: VALUES_PATH, status: 'modified', patch: patchOf(MAIN_VALUES, COMPOSED_VALUES) },
+    ],
+    commits: [
+      {
+        sha: github.heads[head] || head,
+        author: 'axle-control-api',
+        email: 'control-api@axle.invalid',
+        committer: 'axle-control-api',
+        committerEmail: 'control-api@axle.invalid',
+      },
+    ],
+  });
+  github.pullRequestFilesPage = async () => ({
+    page: 1,
+    perPage: 5,
+    files: [
+      { filename: VALUES_PATH, status: 'modified', patch: patchOf(MAIN_VALUES, COMPOSED_VALUES) },
+    ],
+  });
+  github.pullRequestQueue = async () => ({ enabled: true, inQueue: false, base: 'main' });
+  github.mergeOrEnqueue = async () => ({
+    sha: STALE_SHA,
+    merged: false,
+    queued: true,
+    position: 1,
+    message: 'enqueued in the merge queue at position 1',
+  });
+  const { status } = makeStatus(github);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  const out = await status.saveDefaultModel(
+    'acme',
+    { family: 'openai', model: 'openai/gpt-5.5' },
+    HUMAN_ADMIN,
+  );
+  assert.equal(out.merged, false);
+  assert.equal(out.queued, true);
+
+  const noQueue = makeSaveGitHub({
+    tipValues: COMPOSED_VALUES,
+    mergeBaseValues: MAIN_VALUES,
+  });
+  noQueue.prs.get(17).mergeableState = 'behind';
+  noQueue.compareCommits = github.compareCommits;
+  noQueue.pullRequestFilesPage = github.pullRequestFilesPage;
+  const noQueueStatus = makeStatus(noQueue).status;
+  await noQueueStatus.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    noQueueStatus.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    ),
+    (e) => e.status === 409 && /behind and was not merged/.test(e.message),
+  );
+  clearMergeClassesCache();
+});
+
+test('saveDefaultModel: an error after a successful rebuild returns 409 with the pull request link', async () => {
+  clearMergeClassesCache();
+  const github = makeSaveGitHub({ tipValues: COMPOSED_VALUES });
+  github.updatePullRequest = async () => {
+    throw new Error('metadata update failed');
+  };
+  github.prs.get(17).title = 'stale title';
+  const { status } = makeStatus(github);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
+    (e) =>
+      e.status === 409 &&
+      /pull\/17/.test(e.message) &&
+      String(e.message).includes(DEFAULT_MODEL_BRANCH_RECOVERY),
+  );
+  assert.equal(github.rebuildCalls.length, 1);
+  assert.equal(github.closed.length, 0);
+  clearMergeClassesCache();
+});
+
+test('saveDefaultModel: listPullRequests failure, leftover foreign branch, and recorded SHA mismatch fail closed', async () => {
+  clearMergeClassesCache();
+  const listed = makeSaveGitHub({ tipValues: COMPOSED_VALUES });
+  listed.listPullRequests = async () => {
+    throw new Error('list failed');
+  };
+  const listedStatus = makeStatus(listed).status;
+  await listedStatus.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    listedStatus.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    ),
+    (e) => e.status === 502 && /could not be listed/.test(e.message),
+  );
+
+  const leftover = makeSaveGitHub({
+    tipValues: COMPOSED_VALUES,
+    existingPr: false,
+    branchAuthor: 'other-writer',
+  });
+  leftover.heads[SAVE_BRANCH] = STALE_SHA;
+  const leftoverStatus = makeStatus(leftover).status;
+  await leftoverStatus.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    leftoverStatus.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    ),
+    (e) => e.status === 409 && /leftover save branch/.test(e.message),
+  );
+  assert.equal(leftover.rebuildCalls.length, 0);
+
+  const recorded = makeSaveGitHub({ tipValues: COMPOSED_VALUES });
+  const { status, audit } = makeStatus(recorded);
+  await audit.append({
+    slug: 'acme',
+    event: 'model-auth.default-model.saved',
+    actor: 'control-api',
+    subject: 'openai',
+    data: { pr: { branch: SAVE_BRANCH, sha: '1111111111111111111111111111111111111111' } },
+  });
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
+    (e) => e.status === 409 && /pull\/17/.test(e.message),
+  );
+  assert.equal(recorded.rebuildCalls.length, 0);
+  clearMergeClassesCache();
+});
+
+test('(github.js): rebuildBranchFromBase refuses a moved or deleted save branch', async () => {
+  const clientFor = (headSha) => {
+    const client = new GitHubClient({
+      appId: '1',
+      installationId: '2',
+      privateKeyPem: 'not-used',
+      now: () => 1_700_000_000_000,
+      fetchImpl: async (url, init = {}) => {
+        const method = init.method || 'GET';
+        const path = String(url).replace('https://api.github.com', '');
+        if (
+          method === 'GET' &&
+          path === '/repos/org/fleet/git/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+        ) {
+          return jsonResponse({
+            sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+            tree: { sha: 'base-tree' },
+          });
+        }
+        if (method === 'POST' && path === '/repos/org/fleet/git/blobs')
+          return jsonResponse({ sha: 'blob-values' });
+        if (method === 'POST' && path === '/repos/org/fleet/git/trees')
+          return jsonResponse({ sha: 'new-tree' });
+        if (
+          method === 'GET' &&
+          path === '/repos/org/fleet/git/ref/heads/model-auth%2Facme%2Fopenai-model-save'
+        ) {
+          if (!headSha) return jsonResponse({ message: 'not found' }, 404);
+          return jsonResponse({ object: { sha: headSha } });
+        }
+        throw new Error(`unexpected GitHub call: ${method} ${path}`);
+      },
+    });
+    client.installation = { token: 'ghs_cached', exp: 1_700_000_120_000 };
+    return client;
+  };
+
+  await assert.rejects(
+    clientFor('ffffffffffffffffffffffffffffffffffffffff').rebuildBranchFromBase({
+      repo: 'org/fleet',
+      base: 'main',
+      baseSha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      branch: 'model-auth/acme/openai-model-save',
+      files: { [VALUES_PATH]: COMPOSED_VALUES },
+      expectedSha: 'cccccccccccccccccccccccccccccccccccccccc',
+    }),
+    (e) => e.status === 409 && /moved from the inspected head/.test(e.message),
+  );
+  await assert.rejects(
+    clientFor(null).rebuildBranchFromBase({
+      repo: 'org/fleet',
+      base: 'main',
+      baseSha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      branch: 'model-auth/acme/openai-model-save',
+      files: { [VALUES_PATH]: COMPOSED_VALUES },
+      expectedSha: 'cccccccccccccccccccccccccccccccccccccccc',
+    }),
+    (e) => e.status === 409 && /deleted after it was inspected/.test(e.message),
+  );
+});
+
+test('(github.js): rebuildBranchFromBase surfaces a non-fast-forward 422 from the ref update', async () => {
+  const client = new GitHubClient({
+    appId: '1',
+    installationId: '2',
+    privateKeyPem: 'not-used',
+    now: () => 1_700_000_000_000,
+    fetchImpl: async (url, init = {}) => {
+      const method = init.method || 'GET';
+      const path = String(url).replace('https://api.github.com', '');
+      if (
+        method === 'GET' &&
+        path === '/repos/org/fleet/git/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+      ) {
+        return jsonResponse({
+          sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+          tree: { sha: 'base-tree' },
+        });
+      }
+      if (method === 'POST' && path === '/repos/org/fleet/git/blobs')
+        return jsonResponse({ sha: 'blob-values' });
+      if (method === 'POST' && path === '/repos/org/fleet/git/trees')
+        return jsonResponse({ sha: 'new-tree' });
+      if (
+        method === 'GET' &&
+        path === '/repos/org/fleet/git/ref/heads/model-auth%2Facme%2Fopenai-model-save'
+      ) {
+        return jsonResponse({ object: { sha: 'cccccccccccccccccccccccccccccccccccccccc' } });
+      }
+      if (method === 'POST' && path === '/repos/org/fleet/git/commits') {
+        return jsonResponse({ sha: 'dddddddddddddddddddddddddddddddddddddddd' });
+      }
+      if (
+        method === 'PATCH' &&
+        path === '/repos/org/fleet/git/refs/heads/model-auth%2Facme%2Fopenai-model-save'
+      ) {
+        return jsonResponse({ message: 'Update is not a fast forward' }, 422);
+      }
+      throw new Error(`unexpected GitHub call: ${method} ${path}`);
+    },
+  });
+  client.installation = { token: 'ghs_cached', exp: 1_700_000_120_000 };
+  await assert.rejects(
+    client.rebuildBranchFromBase({
+      repo: 'org/fleet',
+      base: 'main',
+      baseSha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      branch: 'model-auth/acme/openai-model-save',
+      files: { [VALUES_PATH]: COMPOSED_VALUES },
+      expectedSha: 'cccccccccccccccccccccccccccccccccccccccc',
+    }),
+    (e) => e.status === 422,
+  );
 });
