@@ -54,6 +54,15 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
+      # Security updates are separate from version updates; groups without
+      # applies-to only cover version updates.
+      npm-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
       npm-dependencies:
         # Keep grouped weekly PRs to minor/patch so breaking majors (e.g.
         # puppeteer@26 vs @mermaid-js/mermaid-cli peer ^25, @types/express)
@@ -90,6 +99,15 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
+      # Security updates are separate from version updates; groups without
+      # applies-to only cover version updates.
+      npm-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
       npm-dependencies:
         update-types:
           - "minor"
@@ -139,6 +157,15 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
+      # Security updates are separate from version updates; groups without
+      # applies-to only cover version updates.
+      npm-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
       npm-dependencies:
         update-types:
           - "minor"
@@ -169,6 +196,15 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
+      # Security updates are separate from version updates; groups without
+      # applies-to only cover version updates.
+      npm-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
       npm-dependencies:
         update-types:
           - "minor"
@@ -206,6 +242,15 @@ updates:
       interval: "weekly"
       day: "monday"
     groups:
+      # Security updates are separate from version updates; groups without
+      # applies-to only cover version updates.
+      pip-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
       pip-dependencies:
         patterns:
           - "*"
