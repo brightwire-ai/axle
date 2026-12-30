@@ -13,6 +13,7 @@
 //   reconcile()  PUT the allowlist on every managed key that drifted; dry-run first; never blanks
 //   poll()       the auto loop behind LLM_PROXY_SYNC_MODE=auto (replaces the shell script)
 //   probe()      one 1-token chat completion through the proxy, rate-limited per actor
+//   preflight()  catalog alias and fallback-chain check; plans, charges slots, then probes
 //
 // Managed keys are the aliases matching LLM_PROXY_MANAGED_ALIASES (`tenant-*`, `hub-agents`) minus
 // LLM_PROXY_EXCLUDE_ALIASES (`reviewer`, which keeps its own model alias map); exclusion wins even
@@ -20,6 +21,13 @@
 
 import { actorOf } from './auth.js';
 import { HttpError } from './http.js';
+import {
+  judgePreflight,
+  PREFLIGHT_DEFAULTS,
+  parseCatalogChains,
+  planPreflight,
+  runPreflight,
+} from './llmproxy-preflight.js';
 import { log } from './log.js';
 import { getPath, parseYaml } from './miniyaml.js';
 import { redactSecrets } from './redact.js';
@@ -91,13 +99,14 @@ export function providerAccountMessage({ status, body, model } = {}) {
 }
 
 /** Probe request tags. A hub-agent persona is the seat; everyone else is the control-api service seat. */
-export function probeAttribution(principal) {
+export function probeAttribution(principal, job = 'probe') {
   let seat = 'control-api';
   if (principal?.kind === 'hub-agent' && typeof principal.persona === 'string') {
     const id = principal.persona.trim().toLowerCase().replace(/_/g, '-');
     if (/^[a-z][a-z0-9-]{0,40}$/.test(id) && id !== 'unknown') seat = id;
   }
-  const tags = [`agent:${seat}`, 'job:probe', 'control-api:probe'];
+  const kind = job === 'preflight' ? 'preflight' : 'probe';
+  const tags = [`agent:${seat}`, `job:${kind}`, `control-api:${kind}`];
   if (principal?.kind === 'human') {
     const sub = typeof principal.subject === 'string' ? principal.subject.trim() : '';
     const email = typeof principal.email === 'string' ? principal.email.trim() : '';
@@ -162,6 +171,7 @@ export class LlmProxy {
         repo: c.fleet?.repo || '',
         base: c.fleet?.base || 'main',
         allowlistPath: c.fleet?.allowlistPath || c.allowlistPath || 'policies/model-allowlist.yaml',
+        catalogPath: c.fleet?.catalogPath || c.catalogPath || 'llm/models.yaml',
       },
       tier: c.tier || 'default',
       managedAliases: Array.isArray(c.managedAliases)
@@ -175,6 +185,7 @@ export class LlmProxy {
       hubSlug: c.hubSlug || 'hub',
     };
     this.allowlistCache = null;
+    this.catalogCache = null;
     this.reconciling = false;
     this.lastReconcile = null;
     this.probeWindow = new Map(); // actor -> [ms timestamps within the last hour]
@@ -645,15 +656,26 @@ export class LlmProxy {
 
   /** Sliding one-hour window per actor; throws 429 past LLM_PROXY_PROBE_PER_HOUR. */
   takeProbeSlot(actor) {
+    this.takeProbeSlots(actor, 1);
+  }
+
+  /**
+   * Charge `n` probe slots up front. All-or-nothing: a 429 records nothing, so a refused
+   * preflight cannot leak a partial charge into the actor's hour window.
+   */
+  takeProbeSlots(actor, n) {
+    const count = Number(n);
     const now = this.now();
     const recent = (this.probeWindow.get(actor) || []).filter((t) => t > now - 3600_000);
-    if (recent.length >= this.cfg.probePerHour)
+    if (!Number.isInteger(count) || count < 0 || recent.length + count > this.cfg.probePerHour)
       throw new HttpError(
         429,
         `probe rate limit reached (${this.cfg.probePerHour} per hour per actor)`,
-        { retryAfterSeconds: Math.ceil((recent[0] + 3600_000 - now) / 1000) },
+        {
+          retryAfterSeconds: recent.length ? Math.ceil((recent[0] + 3600_000 - now) / 1000) : 3600,
+        },
       );
-    recent.push(now);
+    for (let i = 0; i < count; i++) recent.push(now);
     this.probeWindow.set(actor, recent);
     if (this.probeWindow.size > 500)
       for (const [k, v] of this.probeWindow)
@@ -687,15 +709,31 @@ export class LlmProxy {
         400,
         `unknown model ${model} (not in the proxy catalog or the allowlist)`,
       );
+    const out = await this.completeProbe(model, principal, { job: 'probe', maxTokens: tokens });
+    if (this.audit)
+      await this.audit.append({
+        slug: this.cfg.hubSlug,
+        event: 'llmproxy.probe',
+        actor,
+        subject: model,
+        data: { model, ok: out.ok, status: out.status, latencyMs: out.latencyMs },
+      });
+    return this.redactOut(out, 'probe');
+  }
+
+  /**
+   * Completion half of probe(): no slot, no membership check, no audit. Preflight
+   * calls this with job `preflight` and a hard-coded one-token budget.
+   */
+  async completeProbe(model, principal, { job = 'probe', maxTokens = 1 } = {}) {
     const started = this.now();
-    let out;
     try {
-      const attribution = probeAttribution(principal);
+      const attribution = probeAttribution(principal, job);
       const res = await this.request('POST', '/chat/completions', {
         body: {
           model,
           messages: [{ role: 'user', content: 'ping' }],
-          max_tokens: tokens,
+          max_tokens: maxTokens,
           user: `agent:${attribution.seat}`,
           metadata: { tags: attribution.tags },
           litellm_metadata: { tags: attribution.tags, end_user: `agent:${attribution.seat}` },
@@ -712,7 +750,7 @@ export class LlmProxy {
       }
       if (res.ok) {
         const usage = body?.usage && typeof body.usage === 'object' ? body.usage : null;
-        out = {
+        return {
           ok: true,
           status: res.status,
           latencyMs,
@@ -727,25 +765,23 @@ export class LlmProxy {
             : null,
           error: null,
         };
-      } else {
-        out = {
-          ok: false,
-          status: res.status,
-          latencyMs,
-          model,
-          id: null,
-          usage: null,
-          error:
-            providerAccountMessage({ status: res.status, body, model }) ?? this.safeError(body),
-        };
       }
+      return {
+        ok: false,
+        status: res.status,
+        latencyMs,
+        model,
+        id: null,
+        usage: null,
+        error: providerAccountMessage({ status: res.status, body, model }) ?? this.safeError(body),
+      };
     } catch (err) {
       const latencyMs = Math.max(0, this.now() - started);
       const reason =
         err instanceof HttpError && err.details?.upstream?.reason
           ? err.details.upstream.reason
           : 'unreachable';
-      out = {
+      return {
         ok: false,
         status: null,
         latencyMs,
@@ -755,15 +791,152 @@ export class LlmProxy {
         error: `llm-proxy ${reason}`,
       };
     }
-    if (this.audit)
-      await this.audit.append({
-        slug: this.cfg.hubSlug,
-        event: 'llmproxy.probe',
-        actor,
-        subject: model,
-        data: { model, ok: out.ok, status: out.status, latencyMs: out.latencyMs },
+  }
+
+  /** Fleet catalog file for preflight. Cached like the allowlist; 503 when the source is missing. */
+  async readCatalogFile() {
+    const now = this.now();
+    if (this.catalogCache && this.catalogCache.exp > now) return { ...this.catalogCache.value };
+    const { repo, base, catalogPath } = this.cfg.fleet;
+    if (!this.github || !repo)
+      throw new HttpError(503, 'model catalog unavailable', {
+        reason: 'GitHub App or FLEET_REPO not configured',
       });
-    return this.redactOut(out, 'probe');
+    let file;
+    try {
+      file = await this.github.getFile(repo, catalogPath, base);
+    } catch (err) {
+      log.warn('model catalog read failed', { repo, path: catalogPath, error: err.message });
+      throw new HttpError(503, 'model catalog unavailable', {
+        reason: 'fleet repository read failed',
+      });
+    }
+    if (!file)
+      throw new HttpError(503, 'model catalog unavailable', {
+        reason: `${catalogPath} missing on ${repo}@${base}`,
+      });
+    const value = { text: file.text, sha: file.sha, path: catalogPath, ref: base };
+    this.catalogCache = { value, exp: now + this.cfg.cacheSeconds * 1000 };
+    return { ...value };
+  }
+
+  async auditPreflight(actor, catalogPath, data) {
+    if (!this.audit) return;
+    await this.audit.append({
+      slug: this.cfg.hubSlug,
+      event: 'llmproxy.preflight',
+      actor,
+      subject: catalogPath,
+      data,
+    });
+  }
+
+  /**
+   * Verify catalog aliases and fallback rungs. Input is validated before any I/O.
+   * A refused plan, a dry run, or a 429 charges no slots and sends no completion.
+   */
+  async preflight(
+    {
+      aliases = null,
+      maxProbes = PREFLIGHT_DEFAULTS.maxProbes,
+      dryRun = false,
+      concurrency = 2,
+    } = {},
+    principal = null,
+  ) {
+    if (!Number.isInteger(maxProbes) || maxProbes < 1 || maxProbes > PREFLIGHT_DEFAULTS.maxProbes)
+      throw new HttpError(400, `maxProbes must be an integer 1..${PREFLIGHT_DEFAULTS.maxProbes}`);
+    if (aliases !== null) {
+      if (
+        !Array.isArray(aliases) ||
+        aliases.length > 50 ||
+        !aliases.every((name) => typeof name === 'string' && MODEL_RE.test(name))
+      )
+        throw new HttpError(400, 'aliases must be an array of at most 50 model names');
+    }
+    if (typeof dryRun !== 'boolean') throw new HttpError(400, 'dryRun must be a boolean');
+
+    const actor = principal ? actorOf(principal) : 'control-api';
+    const catalogPath = this.cfg.fleet.catalogPath;
+    const aliasCount = Array.isArray(aliases) ? aliases.length : 0;
+    let file;
+    try {
+      file = await this.readCatalogFile();
+    } catch (err) {
+      await this.auditPreflight(actor, catalogPath, {
+        catalogSha: null,
+        dryRun,
+        aliases: aliasCount,
+        planned: 0,
+        reason: 'catalog-unavailable',
+        adoptable: false,
+        summary: { pass: 0, degraded: 0, fail: 0, unknown: 0 },
+      });
+      throw err;
+    }
+
+    const parsed = parseCatalogChains(file.text);
+    let live;
+    try {
+      live = await this.models();
+    } catch (err) {
+      await this.auditPreflight(actor, catalogPath, {
+        catalogSha: file.sha,
+        dryRun,
+        aliases: aliasCount,
+        planned: 0,
+        reason: 'live-catalog-unavailable',
+        adoptable: false,
+        summary: { pass: 0, degraded: 0, fail: 0, unknown: 0 },
+      });
+      throw err;
+    }
+    const liveCatalog = live.models.map((m) => m.name);
+    const plan = planPreflight({ ...parsed, aliases, liveCatalog, maxProbes });
+    const planned = plan.ok ? plan.probes.length : 0;
+    let results = new Map();
+    if (plan.ok && !dryRun) {
+      try {
+        this.takeProbeSlots(actor, plan.probes.length);
+      } catch (err) {
+        const refused = judgePreflight({ plan, results, maxProbes });
+        await this.auditPreflight(actor, catalogPath, {
+          catalogSha: file.sha,
+          dryRun,
+          aliases: aliasCount || refused.aliases.length,
+          planned,
+          reason: 'probe-rate-limit',
+          adoptable: false,
+          summary: refused.summary,
+        });
+        throw err;
+      }
+      results = await runPreflight({
+        plan,
+        probeOne: (model) =>
+          this.completeProbe(model, principal, { job: 'preflight', maxTokens: 1 }),
+        concurrency,
+        maxProbes,
+      });
+    }
+    const judged = judgePreflight({ plan, results, maxProbes });
+    const out = {
+      ...judged,
+      catalog: { path: file.path, ref: file.ref, sha: file.sha },
+      dryRun,
+      planned,
+    };
+    const data = {
+      catalogSha: file.sha,
+      dryRun,
+      aliases: aliasCount || out.aliases.length,
+      planned,
+      adoptable: out.adoptable,
+      summary: out.summary,
+    };
+    if (out.reason) data.reason = out.reason;
+    await this.auditPreflight(actor, catalogPath, data);
+    return this.redactOut(out, 'preflight');
   }
 
   /** Upstream error text for a probe answer: redacted, the admin key blanked whatever its shape, 300 chars. */

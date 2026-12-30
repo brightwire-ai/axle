@@ -1364,7 +1364,7 @@ async function main() {
     location: cfg.foundry.location || null,
   });
   // LiteLLM management (docs/plan/llm-proxy-management-plan.md; PRD 12.1 policies): typed reads, the
-  // allowlist reconciler and the probe. The allowlist comes from the fleet repo on `main` through the GitHub App.
+  // allowlist reconciler, the probe and the catalog preflight. The allowlist and catalog come from the fleet repo on `main` through the GitHub App.
   const llmproxy = new LlmProxy({
     github,
     audit,
@@ -1374,6 +1374,7 @@ async function main() {
         repo: cfg.fleet.repo,
         base: cfg.fleet.base,
         allowlistPath: cfg.llmProxy.allowlistPath,
+        catalogPath: cfg.llmProxy.catalogPath,
       },
       hubSlug: cfg.hub.tenantSlug,
     },

@@ -68,6 +68,7 @@ import { ownerIdentityForPrincipal } from './issue-ownership.js';
 import { TURN_ID_RE, TURN_TOKEN_VIA } from './jwt.js';
 import { validateLessonInput } from './lessons.js';
 import { ALIAS_RE, MODEL_RE } from './llmproxy.js';
+import { PREFLIGHT_DEFAULTS } from './llmproxy-preflight.js';
 import { log } from './log.js';
 import {
   isHubAssistantSlug,
@@ -7799,7 +7800,7 @@ export function buildRouter(svc) {
   });
 
   // ---- LiteLLM management (docs/plan/llm-proxy-management-plan.md; PRD 12.1 policies; llmproxy.js) ----
-  // Reads take `llmproxy:read` or the older `cost:read` / `directives:diagnostic`; reconcile and probe take
+  // Reads take `llmproxy:read` or the older `cost:read` / `directives:diagnostic`; reconcile, probe and preflight take
   // `llmproxy:reconcile` or the older `policy:propose` (Model Ops and Governance; persona tokens minted before
   // the scopes existed need no re-issue). Tenant and runner tokens never. Nothing here returns a key or token.
   const LLMPROXY_READ = ['llmproxy:read', 'cost:read', 'directives:diagnostic'];
@@ -7850,6 +7851,37 @@ export function buildRouter(svc) {
     if (body.maxTokens !== undefined && !Number.isInteger(body.maxTokens))
       throw new HttpError(400, 'maxTokens must be an integer');
     return svc.probe({ model: body.model, maxTokens: body.maxTokens ?? 1 }, principal);
+  });
+  r.add('POST', '/api/llm-proxy/preflight', async ({ principal, body }) => {
+    requireAny(principal, LLMPROXY_WRITE);
+    const svc = llmproxyReady();
+    if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean')
+      throw new HttpError(400, 'dryRun must be a boolean');
+    if (body.maxProbes !== undefined) {
+      if (
+        !Number.isInteger(body.maxProbes) ||
+        body.maxProbes < 1 ||
+        body.maxProbes > PREFLIGHT_DEFAULTS.maxProbes
+      )
+        throw new HttpError(400, `maxProbes must be an integer 1..${PREFLIGHT_DEFAULTS.maxProbes}`);
+    }
+    let aliases = null;
+    if (body.aliases !== undefined && body.aliases !== null) {
+      if (!Array.isArray(body.aliases) || body.aliases.length > 50)
+        throw new HttpError(400, 'aliases must be an array of at most 50 model names');
+      for (const a of body.aliases)
+        if (typeof a !== 'string' || !MODEL_RE.test(a))
+          throw new HttpError(400, `invalid model alias ${String(a).slice(0, 80)}`);
+      aliases = [...body.aliases];
+    }
+    return svc.preflight(
+      {
+        aliases,
+        maxProbes: body.maxProbes ?? PREFLIGHT_DEFAULTS.maxProbes,
+        dryRun: body.dryRun === true,
+      },
+      principal,
+    );
   });
   // Budget reconcile (docs/prd/budget-control-plane.md phase 1; llmbudget.js): GET is the dry-run plan (fleet
   // budgets vs LiteLLM teams / key caps), POST applies it (409 while LLM_BUDGET_SYNC_MODE=off) and records the
