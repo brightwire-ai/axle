@@ -56,7 +56,7 @@ vi.mock('@/lib/spoke/today', async (orig) => {
           },
           specialists: {
             ok: true as const,
-            data: { total: 0, pendingProposals: 0, approver: 'spoke-admin', proposals: [] },
+            data: { pendingProposals: 0 },
           },
         },
         workspace: {
@@ -70,7 +70,7 @@ vi.mock('@/lib/spoke/today', async (orig) => {
           },
           subscriptions: {
             ok: true as const,
-            data: { total: 0, connected: 0, stale: false, warnings: [], providers: [] },
+            data: { stale: false, warnings: [], providers: [] },
           },
         },
         dashboards: null,

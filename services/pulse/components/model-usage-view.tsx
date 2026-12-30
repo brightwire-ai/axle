@@ -13,6 +13,17 @@ import { formatUsd } from '@/lib/shared/format';
 
 const THEME = themeFromBrand('#331956', 'light');
 
+const BENIGN_NOTICE =
+  /\b(?:not configured|not set up|not enabled|not connected|not available yet)\b/i;
+
+function resolveNoticeTone(
+  notice: string,
+  explicit?: 'neutral' | 'warn' | 'error',
+): 'neutral' | 'warn' | 'error' {
+  if (explicit) return explicit;
+  return BENIGN_NOTICE.test(notice) ? 'neutral' : 'error';
+}
+
 function ChartFrame({
   title,
   subtitle,
@@ -37,10 +48,13 @@ function ChartFrame({
 export function MeteredSpendSection({
   spend,
   notice,
+  noticeTone,
 }: {
   spend: MeteredSpend | null;
   notice: string | null;
+  noticeTone?: 'neutral' | 'warn' | 'error';
 }) {
+  const resolvedTone = notice ? resolveNoticeTone(notice, noticeTone) : 'neutral';
   const agents = (spend?.byAgent ?? []).map((r) => ({ agent: r.name, spend_usd: r.spendUsd }));
   const models = (spend?.byModel ?? [])
     .slice(0, 8)
@@ -54,7 +68,13 @@ export function MeteredSpendSection({
           key, not a subscription price.
         </p>
       </header>
-      {notice ? <Notice role="alert" tone="error" notice={notice} /> : null}
+      {notice ? (
+        <Notice
+          role={resolvedTone === 'error' ? 'alert' : 'status'}
+          tone={resolvedTone}
+          notice={notice}
+        />
+      ) : null}
       {spend ? (
         <>
           <p className="text-sm font-semibold">
@@ -152,12 +172,15 @@ export function SubscriptionSection({
   warnings,
   stale,
   notice,
+  noticeTone,
 }: {
   accounts: SubscriptionAccount[];
   warnings: string[];
   stale: boolean;
   notice: string | null;
+  noticeTone?: 'neutral' | 'warn' | 'error';
 }) {
+  const resolvedTone = notice ? resolveNoticeTone(notice, noticeTone) : 'neutral';
   return (
     <section className="space-y-4" id="subscriptions" aria-labelledby="subscriptions-title">
       <header>
@@ -169,7 +192,13 @@ export function SubscriptionSection({
           dollar price. {CHAIN_FALLBACK_NOTE}
         </p>
       </header>
-      {notice ? <Notice role="alert" tone="error" notice={notice} /> : null}
+      {notice ? (
+        <Notice
+          role={resolvedTone === 'error' ? 'alert' : 'status'}
+          tone={resolvedTone}
+          notice={notice}
+        />
+      ) : null}
       {stale ? (
         <Notice tone="warn">
           The last model sign-in report is stale. Percents and token totals are from that report.

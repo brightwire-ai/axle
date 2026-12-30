@@ -34,20 +34,26 @@ import { PreviewFrameView } from '@/app/website/preview-frame';
 import { TimelineView } from '@/app/website/timeline';
 import { WebsiteReview } from '@/app/website/website-review';
 import { WebsiteSetup } from '@/app/website/website-setup';
+import { WikiView } from '@/app/wiki/wiki-view';
 import { DashboardHeader } from '@/components/dashboards/dashboard-header';
 import { DashboardManager } from '@/components/dashboards/manager';
 import { DocumentsPanel } from '@/components/documents-panel';
+import { GithubGovernanceView } from '@/components/github/github-governance-view';
+import { IntegrationCredentials } from '@/components/integration-credentials';
 import { TeamsTile } from '@/components/integrations-panel';
 import { MercuryTileView } from '@/components/mercury-tile';
 import { MicrosoftPermissionsTileView } from '@/components/microsoft-permissions-tile';
 import { MeteredSpendSection, SubscriptionSection } from '@/components/model-usage-view';
+import { PageForgeFolderBrowser } from '@/components/pageforge/folder-browser';
 import { RemoteMcpTileView } from '@/components/remote-mcp-tile';
 import { SpecialistDecision } from '@/components/specialists/decision-buttons';
 import { SpokeTodayView } from '@/components/spoke/today-view';
+import { TelemetryOptInCard } from '@/components/telemetry-opt-in-card';
 import { STATUS_FIXTURE } from '@/lib/__tests__/fixtures/site-review';
 import { BrandStyle } from '@/lib/brand';
 import { DEFAULT_BRAND } from '@/lib/brand/types';
 import { normalizeSiteReviewStatus } from '@/lib/control-api-types';
+import { tenantCredentialServer } from '@/lib/integrations/credential-catalog';
 
 const LONG_UNBROKEN = 'commerciallitigationdocumentidentifier'.repeat(2);
 
@@ -293,11 +299,125 @@ async function renderWebsiteReview(): Promise<string> {
   }
 }
 
+async function renderPageForge(): Promise<string> {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (url: RequestInfo | URL) => {
+    const u = String(url);
+    const j = (b: unknown) =>
+      new Response(JSON.stringify(b), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    if (u.startsWith('/api/pageforge/folders')) {
+      return j({
+        folders: [{ id: 'arch', name: 'Architecture & Diagrams', parentId: 'root' }],
+      });
+    }
+    if (u.startsWith('/api/pageforge/assets')) {
+      return j({
+        assets: [
+          {
+            id: 'diag-1',
+            kind: 'diagrams',
+            title: `System Architecture ${LONG_UNBROKEN}`,
+            folderId: 'arch',
+            currentRevId: 'rev-1',
+            updatedAt: '2026-10-08T12:00:00Z',
+            updatedBy: 'editor@acme.example',
+            url: '/pageforge/diagrams/diag-1',
+          },
+          {
+            id: 'mmd-1',
+            kind: 'mermaid',
+            title: 'Request Flow Overview',
+            folderId: 'root',
+            currentRevId: 'rev-2',
+            updatedAt: '2026-10-08T11:00:00Z',
+            updatedBy: 'editor@acme.example',
+            url: '/pageforge/mermaid/mmd-1',
+          },
+        ],
+      });
+    }
+    return j({});
+  }) as unknown as typeof fetch;
+
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      root.render(createElement(PageForgeFolderBrowser, { canWrite: true, spoke: true }));
+    });
+    await flush();
+    return host.innerHTML;
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    globalThis.fetch = prevFetch;
+  }
+}
+
+async function renderSpokeCredentialsAndTelemetry(): Promise<string> {
+  const server = tenantCredentialServer('outlook');
+  if (!server) throw new Error('missing outlook credential server');
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (url: RequestInfo | URL) => {
+    const u = String(url);
+    if (u.endsWith('-err')) {
+      return new Response(JSON.stringify({ error: 'Unexpected response (HTTP 502)' }), {
+        status: 502,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(
+      JSON.stringify({ slug: 'acme', telemetryOptIn: 'off', updatedAt: null, updatedBy: '' }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  }) as unknown as typeof fetch;
+
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      root.render(
+        <div className="space-y-4">
+          <IntegrationCredentials gate={{ enabled: true }} servers={[server]} spoke />
+          <IntegrationCredentials
+            gate={{ enabled: false, reason: 'Admins only.', signIn: '/auth/signin' }}
+            spoke
+          />
+          <TelemetryOptInCard apiUrl="/api/admin/telemetry-opt-in" canEdit spoke />
+          <TelemetryOptInCard apiUrl="/api/admin/telemetry-opt-in-err" canEdit spoke />
+        </div>,
+      );
+    });
+    await flush();
+    return host.innerHTML;
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    globalThis.fetch = prevFetch;
+  }
+}
+
 async function views(): Promise<Record<string, string>> {
   const adminTabs = await renderAdminTabs();
   const dashboardsPublic = await renderPublicDashboardsTab();
   const websiteReview = await renderWebsiteReview();
+  const pageforge = await renderPageForge();
+  const spokeCredentialsAndTelemetry = await renderSpokeCredentialsAndTelemetry();
   const status = normalizeSiteReviewStatus(STATUS_FIXTURE);
+  const wikiPages = [
+    { path: 'index.md', title: 'Overview', folder: '', href: '/wiki' },
+    {
+      path: 'operations/runbook.md',
+      title: 'Operations Runbook',
+      folder: 'operations',
+      href: '/wiki/operations/runbook',
+    },
+  ];
   return {
     ...adminTabs,
     'admin-integrations': renderToStaticMarkup(
@@ -516,7 +636,6 @@ async function views(): Promise<Record<string, string>> {
                   {
                     id: 'req-long-0001',
                     kind: 'support',
-                    summary: `Check quota for ${LONG_UNBROKEN}`,
                     status: 'needs-human',
                     ageHours: 36,
                   },
@@ -526,10 +645,7 @@ async function views(): Promise<Record<string, string>> {
             specialists: {
               ok: true,
               data: {
-                total: 2,
                 pendingProposals: 1,
-                approver: 'spoke-admin',
-                proposals: [{ id: 'ops', name: 'Ops Specialist' }],
               },
             },
           },
@@ -545,11 +661,9 @@ async function views(): Promise<Record<string, string>> {
             subscriptions: {
               ok: true,
               data: {
-                total: 1,
-                connected: 1,
                 stale: false,
                 warnings: [],
-                providers: [{ label: 'ChatGPT (OpenAI)', state: 'ok', connected: true }],
+                providers: [{ key: 'openai|0', label: 'ChatGPT (OpenAI)', state: 'ok' }],
               },
             },
           },
@@ -626,6 +740,96 @@ async function views(): Promise<Record<string, string>> {
         />
       </div>,
     ),
+    'github-governance': renderToStaticMarkup(
+      <div className="space-y-6">
+        <GithubGovernanceView
+          spoke
+          dashboard={{
+            enabled: true,
+            trackedRepos: [`example-org/${LONG_UNBROKEN}`],
+            canMutatePolicy: false,
+            unavailable: { velocity: 'timeout' },
+            repos: [
+              {
+                repo: `example-org/${LONG_UNBROKEN}`,
+                openIssues: {
+                  total: 5,
+                  byLabel: { 'needs-triage': 2, accepted: 2, 'agent:running': 1 },
+                },
+                openPulls: { total: 3, byLabel: { 'tier:green': 2, 'tier:yellow': 1 } },
+                ciHealth: {
+                  defaultBranch: 'passing',
+                  failingCheckPrs: 0,
+                  stalledAgentClaims: 1,
+                  blockedOnOwnerReview: 0,
+                },
+                velocity: {
+                  prsMerged24h: 1,
+                  prsMerged7d: 7,
+                  prsMergedPerDay: 1,
+                  medianTimeToMergeHours: 4,
+                  issuesOpened7d: 3,
+                  issuesClosed7d: 2,
+                  mergeQueueThroughput7d: 7,
+                },
+                recentMerges: [],
+              },
+            ],
+            rollup: {
+              repoCount: 1,
+              openIssues: {
+                total: 5,
+                byLabel: { 'needs-triage': 2, accepted: 2, 'agent:running': 1 },
+              },
+              openPulls: { total: 3, byLabel: { 'tier:green': 2, 'tier:yellow': 1 } },
+              ciHealth: { failingCheckPrs: 0, stalledAgentClaims: 1, blockedOnOwnerReview: 0 },
+              velocity: {
+                prsMerged24h: 1,
+                prsMerged7d: 7,
+                prsMergedPerDay: 1,
+                medianTimeToMergeHours: 4,
+                issuesOpened7d: 3,
+                issuesClosed7d: 2,
+                mergeQueueThroughput7d: 7,
+              },
+              recentMerges: [
+                {
+                  repo: 'example-org/example-repo',
+                  number: 123,
+                  title: `Update documentation for ${LONG_UNBROKEN}`,
+                  url: 'https://github.com/example-org/example-repo/pull/123',
+                  author: 'bot',
+                  sourceLabel: 'src:example',
+                  mergedAt: '2026-10-08T12:00:00Z',
+                },
+              ],
+            },
+            policy: null,
+            presets: [],
+          }}
+        />
+        <GithubGovernanceView spoke dashboard={null} errorNotice="Unexpected response (HTTP 502)" />
+      </div>,
+    ),
+    wiki: renderToStaticMarkup(
+      <div className="space-y-8">
+        <WikiView
+          state={{
+            status: 'ok',
+            pages: wikiPages,
+            page: {
+              ...wikiPages[1],
+              html: `<h1>Operations Runbook</h1><p>Reference id: ${LONG_UNBROKEN}</p><table><thead><tr><th>Step</th><th>Owner</th></tr></thead><tbody><tr><td>Verify deployment health</td><td>platform-team</td></tr></tbody></table>`,
+              updated: '2026-10-08T10:00:00Z',
+            },
+          }}
+        />
+        <WikiView state={{ status: 'not-found', pages: wikiPages, path: 'missing.md' }} />
+        <WikiView state={{ status: 'error', message: 'Unexpected response (HTTP 502)' }} />
+      </div>,
+    ),
+    pageforge,
+    'spoke-credentials-and-telemetry': spokeCredentialsAndTelemetry,
   };
 }
 
@@ -732,13 +936,14 @@ describe.skipIf(!PW)('spoke mobile layout (#2299)', () => {
     mkdirSync(OUT, { recursive: true });
     const from = join(process.cwd(), 'app/globals.css');
     const websiteCss = readFileSync(join(process.cwd(), 'app/website/website.css'), 'utf8');
+    const wikiCss = readFileSync(join(process.cwd(), 'app/wiki/wiki.css'), 'utf8');
     const css = `${
       (
         await postcss([tailwind({ base: process.cwd() })]).process(readFileSync(from, 'utf8'), {
           from,
         })
       ).css
-    }\n${websiteCss}`;
+    }\n${websiteCss}\n${wikiCss}`;
     for (const [name, html] of Object.entries(await views())) {
       files[name] = join(OUT, `${name}.html`);
       writeFileSync(files[name], documentHtml(css, html));
@@ -769,6 +974,10 @@ describe.skipIf(!PW)('spoke mobile layout (#2299)', () => {
     'documents-and-specialists',
     'spoke-today',
     'model-usage',
+    'github-governance',
+    'wiki',
+    'pageforge',
+    'spoke-credentials-and-telemetry',
   ].flatMap((v) => SIZES.map((s) => [v, s] as const));
 
   it.each(cases)(

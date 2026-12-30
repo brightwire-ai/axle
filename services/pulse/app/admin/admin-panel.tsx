@@ -29,6 +29,17 @@ import type { CredentialGate } from '@/lib/integrations/credential-catalog';
 import type { SpokeSubscriptionTile } from '@/lib/model-auth';
 import { SPOKE_PLAIN } from '@/lib/shared/notices';
 
+export type AdminTab = 'status' | 'documents' | 'requests' | 'audit' | 'integrations' | 'actions';
+
+export const ADMIN_TABS: readonly AdminTab[] = [
+  'status',
+  'documents',
+  'requests',
+  'audit',
+  'integrations',
+  'actions',
+];
+
 interface Props {
   isAdmin: boolean;
   tenant: { slug: string; displayName: string; profile: string };
@@ -38,6 +49,8 @@ interface Props {
   accountUrl: string;
   /** "Use your own credentials" on the Integrations tab (computed on the server; no token). */
   credentialGate?: CredentialGate;
+  /** Optional initial tab selected via `?tab=`. */
+  initialTab?: AdminTab;
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
@@ -78,7 +91,14 @@ export function AdminPanel({
   controlApiConfigured,
   accountUrl,
   credentialGate,
+  initialTab,
 }: Props) {
+  const defaultTab: AdminTab =
+    initialTab &&
+    ADMIN_TABS.includes(initialTab) &&
+    (initialTab !== 'integrations' || Boolean(features.integrations))
+      ? initialTab
+      : 'status';
   const [tenantState, setTenantState] = useState<ControlApiTenant | null>(null);
   const [tenantLoaded, setTenantLoaded] = useState(!controlApiConfigured);
   const [tenantErr, setTenantErr] = useState<string | null>(null);
@@ -253,7 +273,7 @@ export function AdminPanel({
         />
       )}
 
-      <Tabs defaultValue="status">
+      <Tabs defaultValue={defaultTab}>
         <TabsList>
           <TabsTrigger value="status">Status</TabsTrigger>
           <TabsTrigger value="documents">Documents</TabsTrigger>

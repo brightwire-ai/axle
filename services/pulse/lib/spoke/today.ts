@@ -4,7 +4,6 @@ import {
   type ControlApiTenant,
   controlApi,
   type SiteReviewStatus,
-  type SpecialistApproval,
   type SpecialistRow,
   type TenantSpend,
 } from '@/lib/control-api';
@@ -31,7 +30,6 @@ export type SpokeTile<T> =
 export interface SpokeWaitingRequest {
   id: string;
   kind: string;
-  summary: string;
   status: string;
   ageHours: number | null;
 }
@@ -44,10 +42,7 @@ export interface SpokeWaitingTile {
     top: SpokeWaitingRequest[];
   }>;
   specialists: SpokeTile<{
-    total: number;
     pendingProposals: number;
-    approver: string;
-    proposals: { id: string; name: string }[];
   }>;
 }
 
@@ -65,11 +60,9 @@ export interface SpokeModelUsageTile {
     truncated: boolean;
   }>;
   subscriptions: SpokeTile<{
-    total: number;
-    connected: number;
     stale: boolean;
     warnings: string[];
-    providers: { label: string; state: string; connected: boolean }[];
+    providers: { key: string; label: string; state: string }[];
   }>;
 }
 
@@ -80,8 +73,6 @@ export interface SpokeDashboardsTile {
 }
 
 export interface SpokeWebsiteTile {
-  liveSha: string | null;
-  devSha: string | null;
   changedCount: number;
   pendingStatus: string | null;
   hasActivePublish: boolean;
@@ -103,7 +94,7 @@ export interface SpokeTodayLoaders {
   listRequests?: () => Promise<ControlApiRequest[]>;
   listSpecialists?: () => Promise<{
     specialists: SpecialistRow[];
-    approvalSurface: SpecialistApproval | null;
+    approvalSurface: unknown;
   }>;
   getSpend?: (since: string) => Promise<TenantSpend>;
   getModelAuth?: () => Promise<ModelAuthTenant>;
@@ -184,7 +175,6 @@ function buildRequestsTile(
   const top: SpokeWaitingRequest[] = active.slice(0, SPOKE_WAITING_TOP).map((r) => ({
     id: String(r.id),
     kind: String(r.kind ?? ''),
-    summary: String(r.summary ?? ''),
     status: String(r.status ?? ''),
     ageHours: ageHours(r.createdAt, now),
   }));
@@ -201,20 +191,13 @@ function buildRequestsTile(
 
 function buildSpecialistsTile(body: {
   specialists: SpecialistRow[];
-  approvalSurface: SpecialistApproval | null;
 }): SpokeWaitingTile['specialists'] {
   const rows = Array.isArray(body.specialists) ? body.specialists : [];
   const pending = rows.filter((r) => Boolean(r.proposal));
   return {
     ok: true,
     data: {
-      total: rows.length,
       pendingProposals: pending.length,
-      approver: body.approvalSurface?.approver ?? 'spoke-admin',
-      proposals: pending.slice(0, SPOKE_WAITING_TOP).map((r) => ({
-        id: r.id,
-        name: r.spec?.name || r.id,
-      })),
     },
   };
 }
@@ -256,9 +239,6 @@ function buildDashboardsTile(items: DashboardListItem[]): SpokeTile<SpokeDashboa
 }
 
 function buildWebsiteTile(status: SiteReviewStatus): SpokeTile<SpokeWebsiteTile> {
-  const liveSha =
-    status.live?.sha ?? status.prod?.release?.sha ?? status.prod?.manifest?.source?.sha ?? null;
-  const devSha = status.dev?.manifest?.source?.sha ?? status.candidate?.sha ?? null;
   const changedCount = Array.isArray(status.candidate?.changedRoutes)
     ? status.candidate.changedRoutes.length
     : 0;
@@ -266,7 +246,7 @@ function buildWebsiteTile(status: SiteReviewStatus): SpokeTile<SpokeWebsiteTile>
   const hasActivePublish = Boolean(status.activePublish?.id);
   return {
     ok: true,
-    data: { liveSha, devSha, changedCount, pendingStatus, hasActivePublish },
+    data: { changedCount, pendingStatus, hasActivePublish },
   };
 }
 
@@ -286,28 +266,46 @@ export async function loadSpokeToday(opts: LoadSpokeTodayOptions): Promise<Spoke
     return api;
   };
 
+  const runTile = <T, R>(
+    what: string,
+    fn: () => Promise<T>,
+    map: (raw: T) => SpokeTile<R>,
+  ): Promise<SpokeTile<R>> =>
+    Promise.resolve()
+      .then(fn)
+      .then(map)
+      .catch((err) => spokeTileError(what, err));
+
   const requestsP: Promise<SpokeWaitingTile['requests']> = !opts.controlApiConfigured
     ? Promise.resolve(unconfiguredTile('Requests'))
-    : (l.listRequests ? l.listRequests() : getApi().listRequests())
-        .then((rows) => buildRequestsTile(Array.isArray(rows) ? rows : [], now))
-        .catch((err) => spokeTileError('Requests', err));
+    : runTile(
+        'Requests',
+        () => (l.listRequests ? l.listRequests() : getApi().listRequests()),
+        (rows) => buildRequestsTile(Array.isArray(rows) ? rows : [], now),
+      );
 
   const specialistsP: Promise<SpokeWaitingTile['specialists']> = !opts.controlApiConfigured
     ? Promise.resolve(unconfiguredTile('Specialists'))
-    : (l.listSpecialists ? l.listSpecialists() : getApi().listSpecialists())
-        .then((body) => buildSpecialistsTile(body))
-        .catch((err) => spokeTileError('Specialists', err));
+    : runTile(
+        'Specialists',
+        () => (l.listSpecialists ? l.listSpecialists() : getApi().listSpecialists()),
+        (body) => buildSpecialistsTile(body),
+      );
 
   const workspaceP: Promise<SpokeTile<SpokeWorkspaceStatusTile>> = !opts.controlApiConfigured
     ? Promise.resolve(unconfiguredTile('Workspace status'))
-    : (l.getTenant ? l.getTenant() : getApi().getTenant())
-        .then((tenant) => buildWorkspaceTile(tenant, opts.profile, opts.moduleCount))
-        .catch((err) => spokeTileError('Workspace status', err));
+    : runTile(
+        'Workspace status',
+        () => (l.getTenant ? l.getTenant() : getApi().getTenant()),
+        (tenant) => buildWorkspaceTile(tenant, opts.profile, opts.moduleCount),
+      );
 
   const spendP: Promise<SpokeModelUsageTile['spend']> = !opts.controlApiConfigured
     ? Promise.resolve(unconfiguredTile('LiteLLM spend'))
-    : (l.getSpend ? l.getSpend('24h') : getApi().getSpend('24h'))
-        .then((raw) => {
+    : runTile(
+        'LiteLLM spend',
+        () => (l.getSpend ? l.getSpend('24h') : getApi().getSpend('24h')),
+        (raw) => {
           const metered = meteredFromTenantSpend(raw);
           return {
             ok: true as const,
@@ -317,47 +315,54 @@ export async function loadSpokeToday(opts: LoadSpokeTodayOptions): Promise<Spoke
               truncated: metered.truncated,
             },
           };
-        })
-        .catch((err) => spokeTileError('LiteLLM spend', err));
+        },
+      );
 
   const subsP: Promise<SpokeModelUsageTile['subscriptions']> = !opts.controlApiConfigured
     ? Promise.resolve(unconfiguredTile('Subscriptions'))
-    : (l.getModelAuth ? l.getModelAuth() : getApi().getModelAuth())
-        .then((tenant) => {
+    : runTile(
+        'Subscriptions',
+        () => (l.getModelAuth ? l.getModelAuth() : getApi().getModelAuth()),
+        (tenant) => {
           // Never expose account emails on the Today overview.
           const accounts = subscriptionAccounts(tenant, { includeEmail: false });
           const warnings = quotaWarnings(accounts, [...userRoles], 'spoke');
           const providers = accounts.map((a) => ({
+            key: a.key,
             label: a.label,
             state: a.exhausted ? 'exhausted' : a.warn ? 'warning' : 'ok',
-            connected: true,
           }));
           return {
             ok: true as const,
             data: {
-              total: accounts.length,
-              connected: accounts.length,
               stale: tenant?.stale === true,
               warnings,
               providers,
             },
           };
-        })
-        .catch((err) => spokeTileError('Subscriptions', err));
+        },
+      );
 
   const dashboardsP: Promise<SpokeTile<SpokeDashboardsTile> | null> =
     opts.dashboardsEnabled && opts.userId
-      ? (l.listDashboards ? l.listDashboards(opts.userId) : listDashboards(opts.userId))
-          .then((res) => buildDashboardsTile(Array.isArray(res?.items) ? res.items : []))
-          .catch((err) => spokeTileError('Dashboards', err))
+      ? runTile(
+          'Dashboards',
+          () => {
+            const uid = opts.userId ?? '';
+            return l.listDashboards ? l.listDashboards(uid) : listDashboards(uid);
+          },
+          (res) => buildDashboardsTile(Array.isArray(res?.items) ? res.items : []),
+        )
       : Promise.resolve(null);
 
   const websiteP: Promise<SpokeTile<SpokeWebsiteTile> | null> = opts.websiteEnabled
     ? !opts.controlApiConfigured
       ? Promise.resolve(unconfiguredTile('Website'))
-      : (l.getSiteReviewStatus ? l.getSiteReviewStatus() : getApi().getSiteReviewStatus())
-          .then((status) => buildWebsiteTile(status))
-          .catch((err) => spokeTileError('Website', err))
+      : runTile(
+          'Website',
+          () => (l.getSiteReviewStatus ? l.getSiteReviewStatus() : getApi().getSiteReviewStatus()),
+          (status) => buildWebsiteTile(status),
+        )
     : Promise.resolve(null);
 
   const [requests, specialists, workspace, spend, subscriptions, dashboards, website] =

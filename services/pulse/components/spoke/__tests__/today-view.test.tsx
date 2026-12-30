@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SpokeTodayModel } from '@/lib/spoke/today';
 import { SpokeTodayView, type SpokeWorkspaceCard } from '../today-view';
 
@@ -37,7 +37,6 @@ const FULL_MODEL: SpokeTodayModel = {
           {
             id: 'req-old-0001',
             kind: 'budget',
-            summary: 'Increase cap',
             status: 'needs-human',
             ageHours: 48,
           },
@@ -47,10 +46,7 @@ const FULL_MODEL: SpokeTodayModel = {
     specialists: {
       ok: true,
       data: {
-        total: 2,
         pendingProposals: 1,
-        approver: 'spoke-admin',
-        proposals: [{ id: 'ops', name: 'Ops' }],
       },
     },
   },
@@ -63,11 +59,9 @@ const FULL_MODEL: SpokeTodayModel = {
     subscriptions: {
       ok: true,
       data: {
-        total: 1,
-        connected: 1,
         stale: true,
         warnings: ['ChatGPT (OpenAI) is at 5h 85%.'],
-        providers: [{ label: 'ChatGPT (OpenAI)', state: 'warning', connected: true }],
+        providers: [{ key: 'openai|0', label: 'ChatGPT (OpenAI)', state: 'warning' }],
       },
     },
   },
@@ -82,8 +76,6 @@ const FULL_MODEL: SpokeTodayModel = {
   website: {
     ok: true,
     data: {
-      liveSha: 'aaaaaaa',
-      devSha: 'bbbbbbb',
       changedCount: 3,
       pendingStatus: null,
       hasActivePublish: false,
@@ -106,6 +98,8 @@ describe('SpokeTodayView', () => {
 
     expect(tile(html, 'waiting')).toContain('2 open requests');
     expect(tile(html, 'waiting')).toContain('Needs Admin');
+    expect(tile(html, 'waiting')).toContain('href="/admin?tab=requests"');
+    expect(tile(html, 'waiting')).toContain('Open Requests');
     expect(tile(html, 'waiting')).toContain('1 specialist proposal waiting');
     expect(tile(html, 'workspace')).toContain('active');
     expect(tile(html, 'workspace')).toContain('0.4.2');
@@ -137,7 +131,7 @@ describe('SpokeTodayView', () => {
         },
         specialists: {
           ok: true,
-          data: { total: 0, pendingProposals: 0, approver: 'spoke-admin', proposals: [] },
+          data: { pendingProposals: 0 },
         },
       },
       workspace: {
@@ -149,15 +143,13 @@ describe('SpokeTodayView', () => {
         spend: { ok: true, data: { spend24h: 0, requests: 0, truncated: false } },
         subscriptions: {
           ok: true,
-          data: { total: 0, connected: 0, stale: false, warnings: [], providers: [] },
+          data: { stale: false, warnings: [], providers: [] },
         },
       },
       dashboards: { ok: true, data: { shared: 0, privateCount: 0, recent: [] } },
       website: {
         ok: true,
         data: {
-          liveSha: 'aaaaaaa',
-          devSha: 'aaaaaaa',
           changedCount: 0,
           pendingStatus: null,
           hasActivePublish: false,
@@ -174,5 +166,33 @@ describe('SpokeTodayView', () => {
     expect(tile(html, 'workspace')).toContain('CONTROL_API_TOKEN');
     expect(tile(html, 'dashboards')).toContain('No dashboards yet');
     expect(tile(html, 'website')).toContain('Up to date');
+  });
+
+  it('renders multiple accounts on the same provider without duplicate React key warnings', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const model: SpokeTodayModel = {
+        ...FULL_MODEL,
+        modelUsage: {
+          ...FULL_MODEL.modelUsage,
+          subscriptions: {
+            ok: true,
+            data: {
+              stale: false,
+              warnings: [],
+              providers: [
+                { key: 'openai|0', label: 'ChatGPT (OpenAI)', state: 'ok' },
+                { key: 'openai|1', label: 'ChatGPT (OpenAI)', state: 'warning' },
+              ],
+            },
+          },
+        },
+      };
+      const html = renderToStaticMarkup(<SpokeTodayView model={model} cards={[]} />);
+      expect(tile(html, 'model-usage').match(/ChatGPT \(OpenAI\)/g)).toHaveLength(2);
+      expect(spy.mock.calls.flat().join(' ')).not.toContain('same key');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

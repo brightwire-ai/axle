@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
     operatorGroup: null as string | null,
   },
   loads: [] as { filters: Record<string, string>; humanToken?: string }[],
+  adminPanelTabs: [] as (string | undefined)[],
 }));
 
 vi.mock('@/lib/auth', () => ({ auth: async () => (state.user ? { user: state.user } : null) }));
@@ -51,11 +52,15 @@ vi.mock('@/lib/config', () => ({
   issuerUrl: () => 'https://auth.example.test/realms/tenant-a-energy',
 }));
 vi.mock('../admin-panel', () => ({
-  AdminPanel: (p: { isAdmin: boolean; tenant: { slug: string } }) => (
-    <div data-testid="spoke-admin-panel">
-      spoke console {p.tenant.slug} admin={String(p.isAdmin)}
-    </div>
-  ),
+  ADMIN_TABS: ['status', 'documents', 'requests', 'audit', 'integrations', 'actions'],
+  AdminPanel: (p: { isAdmin: boolean; tenant: { slug: string }; initialTab?: string }) => {
+    state.adminPanelTabs.push(p.initialTab);
+    return (
+      <div data-testid="spoke-admin-panel">
+        spoke console {p.tenant.slug} admin={String(p.isAdmin)}
+      </div>
+    );
+  },
 }));
 vi.mock('@/lib/hub/admin', async (orig) => {
   const real = await orig<typeof import('@/lib/hub/admin')>();
@@ -98,6 +103,7 @@ afterEach(() => {
     operatorGroup: null,
   };
   state.loads = [];
+  state.adminPanelTabs = [];
 });
 
 describe('/admin on a spoke', () => {
@@ -108,6 +114,13 @@ describe('/admin on a spoke', () => {
     expect(html).toContain('spoke console tenant-a-energy admin=true');
     expect(html).not.toContain('Hub audit stream');
     expect(state.loads).toEqual([]);
+  });
+  it('passes allowlisted ?tab= values and ignores unknown ones', async () => {
+    process.env.PULSE_MODE = 'spoke';
+    state.user = { id: 'a', roles: ['pulse-admin'] };
+    await render({ tab: 'requests' });
+    await render({ tab: 'bogus' });
+    expect(state.adminPanelTabs).toEqual(['requests', undefined]);
   });
   it('still redirects a signed-out user to sign-in', async () => {
     await expect(render()).rejects.toThrow('REDIRECT /auth/signin?callbackUrl=%2Fadmin');

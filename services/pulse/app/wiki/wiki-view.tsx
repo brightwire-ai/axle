@@ -169,13 +169,13 @@ function WikiNotice({
     tone === 'error' ? 'error' : title === 'No wiki published yet' ? 'empty' : 'notice';
   return (
     <section data-wiki-state={wikiState} className="max-w-2xl">
-      <SharedNotice role={tone === 'error' ? 'alert' : 'status'} tone={tone} detail={detail}>
-        <span className="inline-flex items-center gap-1.5 font-bold text-brand-purple">
-          <span className="material-symbol text-lg" aria-hidden="true">
-            {icon}
-          </span>
-          {title}
-        </span>{' '}
+      <SharedNotice
+        role={tone === 'error' ? 'alert' : 'status'}
+        tone={tone}
+        detail={detail}
+        icon={icon}
+        heading={title}
+      >
         {children}
       </SharedNotice>
     </section>

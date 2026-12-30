@@ -142,10 +142,7 @@ describe('loadSpokeToday', () => {
     expect(adminModel.waiting.specialists).toEqual({
       ok: true,
       data: {
-        total: 2,
         pendingProposals: 1,
-        approver: 'spoke-admin',
-        proposals: [{ id: 'ops', name: 'Ops' }],
       },
     });
     expect(adminModel.workspace).toEqual({
@@ -306,6 +303,75 @@ describe('loadSpokeToday', () => {
     expect(loaders.getSiteReviewStatus).not.toHaveBeenCalled();
     expect(model.dashboards).toBeNull();
     expect(model.website).toBeNull();
+  });
+
+  it('assigns distinct non-identifying keys when two accounts share a provider', async () => {
+    const model = await loadSpokeToday({
+      now: NOW,
+      tenantName: 'Acme Corp',
+      profile: 'standard',
+      moduleCount: 1,
+      controlApiConfigured: true,
+      userId: 'u-1',
+      userRoles: ['pulse-viewer'],
+      dashboardsEnabled: false,
+      websiteEnabled: false,
+      loaders: makeLoaders({
+        getModelAuth: async () => ({
+          slug: 'acme',
+          reportedAt: '2026-10-08T11:30:00Z',
+          stale: false,
+          agents: [
+            {
+              agentId: 'main',
+              providers: [
+                { provider: 'openai-codex', status: 'ok', accountEmail: 'one@example.test' },
+                { provider: 'openai-codex', status: 'ok', accountEmail: 'two@example.test' },
+              ],
+            },
+          ],
+        }),
+      }),
+    });
+    expect(model.modelUsage.subscriptions.ok).toBe(true);
+    if (model.modelUsage.subscriptions.ok) {
+      const providers = model.modelUsage.subscriptions.data.providers;
+      expect(providers).toHaveLength(2);
+      expect(providers[0].label).toBe(providers[1].label);
+      expect(providers.map((p) => p.key)).toEqual(['openai|0', 'openai|1']);
+    }
+    const serialized = JSON.stringify(model);
+    expect(serialized).not.toContain('one@example.test');
+    expect(serialized).not.toContain('two@example.test');
+  });
+
+  it('degrades non-overridden tiles instead of rejecting on partial loader overrides', async () => {
+    const model = await loadSpokeToday({
+      now: NOW,
+      tenantName: 'Acme Corp',
+      profile: 'standard',
+      moduleCount: 2,
+      controlApiConfigured: true,
+      userId: 'u-1',
+      userRoles: ['pulse-viewer'],
+      dashboardsEnabled: false,
+      websiteEnabled: true,
+      loaders: {
+        getTenant: async () => ({
+          slug: 'acme',
+          displayName: 'Acme Corp',
+          profile: 'standard',
+          packVersion: '0.4.2',
+          status: 'active',
+        }),
+      },
+    });
+    expect(model.workspace.ok).toBe(true);
+    expect(model.waiting.requests.ok).toBe(false);
+    expect(model.waiting.specialists.ok).toBe(false);
+    expect(model.modelUsage.spend.ok).toBe(false);
+    expect(model.modelUsage.subscriptions.ok).toBe(false);
+    expect(model.website?.ok).toBe(false);
   });
 
   it('translates ControlApiError(0) to SPOKE_PLAIN and formats subtitles', () => {

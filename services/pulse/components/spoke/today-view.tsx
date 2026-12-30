@@ -29,8 +29,8 @@ function WaitingTile({ model }: { model: SpokeTodayModel }) {
       id="waiting"
       title="Waiting on you"
       icon="pending_actions"
-      href="/admin"
-      linkLabel="Open Admin"
+      href="/admin?tab=requests"
+      linkLabel="Open Requests"
     >
       <TileLine
         tile={requests}
@@ -49,7 +49,10 @@ function WaitingTile({ model }: { model: SpokeTodayModel }) {
               <ul className="space-y-1 break-words" aria-label="Oldest open requests">
                 {d.top.map((r) => (
                   <li key={r.id}>
-                    <Link href="/admin" className="touch-target text-brand-purple underline">
+                    <Link
+                      href="/admin?tab=requests"
+                      className="touch-target text-brand-purple underline"
+                    >
                       <code>{short(r.id)}</code>
                     </Link>{' '}
                     {r.kind} · {requestStatusLabel(r.status)} · {formatAge(r.ageHours)}
@@ -157,7 +160,7 @@ function ModelUsageTile({ model }: { model: SpokeTodayModel }) {
             ) : (
               <ul className="space-y-1" aria-label="Subscription providers">
                 {d.providers.map((p) => (
-                  <li key={p.label} className="flex flex-wrap items-center justify-between gap-2">
+                  <li key={p.key} className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium text-brand-ink">{p.label}</span>
                     <StateBadge
                       label={

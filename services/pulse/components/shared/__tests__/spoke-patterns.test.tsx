@@ -818,8 +818,33 @@ describe('Spoke conformance across remaining spoke surfaces', () => {
       createElement(MeteredSpendSection, { spend: null, notice: 'HTTP 503' }),
     );
     expect(errHtml).toContain('role="alert"');
+    expect(errHtml).toContain('border-red-200');
     expect(errHtml).toContain('Not available right now. Reload in a moment.');
     expect(errHtml).toContain('<summary class="touch-target cursor-pointer">Details</summary>');
+
+    const benignSpendHtml = renderToStaticMarkup(
+      createElement(MeteredSpendSection, {
+        spend: null,
+        notice: 'CONTROL_API_TOKEN not configured',
+      }),
+    );
+    expect(benignSpendHtml).toContain('role="status"');
+    expect(benignSpendHtml).toContain('border-brand-border');
+    expect(benignSpendHtml).not.toContain('role="alert"');
+    expect(benignSpendHtml).not.toContain('border-red-200');
+
+    const benignSubHtml = renderToStaticMarkup(
+      createElement(SubscriptionSection, {
+        accounts: [],
+        warnings: [],
+        stale: false,
+        notice: 'Not configured yet.',
+      }),
+    );
+    expect(benignSubHtml).toContain('role="status"');
+    expect(benignSubHtml).toContain('border-brand-border');
+    expect(benignSubHtml).not.toContain('role="alert"');
+    expect(benignSubHtml).not.toContain('border-red-200');
 
     const emptyHtml = renderToStaticMarkup(
       createElement(MeteredSpendSection, {
@@ -974,6 +999,31 @@ describe('Spoke conformance across remaining spoke surfaces', () => {
     expect(tableHtml).toContain('touch-target');
   });
 
+  it('AdminPanel honors initialTab="requests" by activating the Requests tab', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })),
+    );
+    await act(async () => {
+      root.render(
+        createElement(AdminPanel, {
+          isAdmin: true,
+          tenant: { slug: 'acme', displayName: 'Acme Corp', profile: 'standard' },
+          modules: [],
+          features: { dashboards: true, integrations: false },
+          controlApiConfigured: true,
+          accountUrl: 'https://auth.example.test/realms/client-acme/account/',
+          initialTab: 'requests',
+        }),
+      );
+    });
+    await flush();
+    const reqTab = [...container.querySelectorAll('[role="tab"]')].find(
+      (el) => el.textContent?.trim() === 'Requests',
+    );
+    expect(reqTab?.getAttribute('aria-selected')).toBe('true');
+  });
+
   it('WikiView and PageForgeFolderBrowser use shared Notices and touch-target', async () => {
     const wikiErr = renderToStaticMarkup(
       createElement(WikiView, { state: { status: 'error', message: 'HTTP 403 Forbidden' } }),
@@ -991,7 +1041,7 @@ describe('Spoke conformance across remaining spoke surfaces', () => {
       }),
     );
     await act(async () => {
-      root.render(createElement(PageForgeFolderBrowser, { canWrite: true }));
+      root.render(createElement(PageForgeFolderBrowser, { canWrite: true, spoke: true }));
     });
     await flush();
     expect(
@@ -1000,5 +1050,50 @@ describe('Spoke conformance across remaining spoke surfaces', () => {
     for (const btn of container.querySelectorAll('button')) {
       expect(btn.className).toContain('touch-target');
     }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).startsWith('/api/pageforge/folders')) {
+          return new Response(JSON.stringify({ folders: [] }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            assets: [
+              {
+                id: 'diag-1',
+                kind: 'diagrams',
+                title: 'A very long architecture diagram title that truncates cleanly on desktop',
+                folderId: 'root',
+                currentRevId: 'rev-1',
+                updatedAt: '2026-10-08T12:00:00Z',
+                updatedBy: 'editor@example.test',
+                url: '/pageforge/diagrams/diag-1',
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    await act(async () => {
+      root.render(createElement(PageForgeFolderBrowser, { canWrite: true, spoke: true }));
+    });
+    await flush();
+    const titleLink = [...container.querySelectorAll('a[href="/pageforge/diagrams/diag-1"]')].find(
+      (a) => a.textContent?.includes('very long architecture diagram title'),
+    );
+    expect(titleLink).toBeTruthy();
+    expect(titleLink?.className).toContain('touch-target');
+    expect(titleLink?.className).toContain('overflow-hidden');
+    expect(titleLink?.className).toContain('md:min-w-0');
+    const titleSpan = titleLink?.querySelector('span');
+    expect(titleSpan?.className).toContain('block');
+    expect(titleSpan?.className).toContain('min-w-0');
+    expect(titleSpan?.className).toContain('truncate');
   });
 });
