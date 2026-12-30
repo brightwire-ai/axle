@@ -19,7 +19,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok - $*"; }
 
 gen() { python3 "$root/tools/fleet/new-fleet.py" "$out" --inputs "$fix/fleet-inputs.example.json" \
-  --answers "$fix/fleet-install.example.yaml" --release v0.0.0-example --pins "$fix/fleet-pins.example.yaml" "$@"; }
+  --answers "$fix/fleet-install.example.yaml" --release v0.0.0-example --pins "$fix/fleet-pins.example.yaml" \
+  --new-spokes "$@"; }
 
 rm -rf "$out"
 gen > /dev/null || fail "generator"

@@ -1463,7 +1463,16 @@ A new spoke later:
 
 1. Terraform: add it to `tenant_slugs`, `tenant_module_names`, `entra_tenants` and to each module server it uses in
    `mcp_server_tenants`. Plan, read, apply, write `fleet-inputs.json`.
-2. Add it to `tenants` in `install.yaml`, re-render (section 5.4, step 3), merge.
+2. Add it to `tenants` in `install.yaml`, re-render, merge. Pass `--new-spoke <slug>` so only that
+   new spoke is marked as new. Existing spokes keep their current Teams restrictions. A Teams spoke
+   added this way receives the open DM and group defaults (`dmPolicy`/`groupPolicy` `open`,
+   `allowFrom`/`groupAllowFrom` `["*"]`). `*` on a SingleTenant bot admits every user in that bot's
+   Entra directory, not just one spoke's users.
+
+   ```bash
+   python3 tools/fleet/new-fleet.py <fleet checkout> --inputs ../fleet-inputs.json --answers install.yaml \
+     --release <release> --pins release.pins.yaml --new-spoke <slug>
+   ```
 3. Run the install workflow; its log line is `tenant <slug> provisioned`.
 4. Person step 3 for the spoke's Teams package, with `spokes/<slug>/teams-app.yaml`.
 5. Person step 10 for the spoke: one hub admin turn on the spoke's `main` with the spoke-acceptance skill.

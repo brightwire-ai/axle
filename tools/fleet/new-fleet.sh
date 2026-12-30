@@ -61,7 +61,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 dir="$work/${repo#*/}"
-python3 "$here/new-fleet.py" "$dir" "${args[@]}"
+python3 "$here/new-fleet.py" "$dir" --new-spokes "${args[@]}"
 git -C "$dir" init -q -b main
 git -C "$dir" add -A
 git -C "$dir" -c user.name="${GIT_AUTHOR_NAME:-axle fleet generator}" -c user.email="${GIT_AUTHOR_EMAIL:-noreply@example.invalid}" \

@@ -168,6 +168,20 @@ class Ctx:
         self.hub_block = {}
         self.boards_owned = {}
         self.boards_block = {}
+        # spokes/<slug>/values.yaml install blocks already on disk, and the slugs
+        # whose values file exists. new-fleet.py fills these so a re-render can
+        # tell a first generation from an existing spoke. Existence of the file
+        # is the test: an empty install block or a file with no markers is still
+        # an existing spoke.
+        self.spoke_blocks = {}
+        self.spoke_files = set()
+        # Open Teams defaults are written only when the caller marks the render
+        # as creating new spokes. Missing files alone are not that signal:
+        # older drift tools render into an empty directory. new_spoke_slugs is
+        # None when every missing spoke is new (--new-spokes); a set names the
+        # slugs added to an existing fleet (--new-spoke).
+        self.new_spokes = False
+        self.new_spoke_slugs = None
         self.release = release
         self.template_version = template_version
         o = outputs
@@ -2696,6 +2710,18 @@ TEAMS_SECRET_KEYS = (
 # them the bot validates nothing and stays silent (legacy incident 2026-09-14). login.microsoftonline.com is in the
 # template's microsoft-graph class.
 TEAMS_EGRESS_HOSTS = [".botframework.com", "smba.trafficmanager.net"]
+# Spoke-base triad (packs/spoke-base/defaults/agents.local.json5). The chart unions this floor with
+# specialists main creates, so a new seat still needs no fleet pull request.
+SPOKE_CORE_SEATS = ("main", "engineering", "reviewer")
+# Open DM/group defaults for a Teams spoke. "*" on a SingleTenant bot admits every
+# user in that bot's Entra directory, not just one spoke's users.
+TEAMS_ACCESS_POLICY_KEYS = ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom")
+TEAMS_OPEN_ACCESS_POLICY = {
+    "dmPolicy": "open",
+    "allowFrom": ["*"],
+    "groupPolicy": "open",
+    "groupAllowFrom": ["*"],
+}
 
 
 def spoke_teams(c: Ctx, t: dict) -> bool:
@@ -2707,6 +2733,58 @@ def spoke_teams(c: Ctx, t: dict) -> bool:
             f"set entra_tenants.{t['slug']}.teams_bot = true in terraform.tfvars and apply"
         )
     return True
+
+
+def spoke_teams_access_policy(c: Ctx, slug: str) -> dict:
+    """DM/group policy keys for a Teams spoke.
+
+    Open defaults are written only when the caller marks the spoke as new
+    (`new-fleet.py --new-spokes` for a new fleet, or `--new-spoke <slug>`
+    when adding that spoke to an existing fleet) and the spoke values file
+    does not already exist. With no explicit new-spoke signal, the open
+    defaults are left out. An existing spoke keeps whatever access keys its
+    generated block already has. That leaves a restrictive flat overlay,
+    including a converted spoke's pairing or allowlist policy, in force:
+    sibling keys beside the overlay $include win, so writing open defaults
+    on re-render or adoption would widen access.
+    """
+    previous = c.spoke_blocks.get(slug) or {}
+
+    def mapping(value, path):
+        if value in (None, {}):
+            return {}
+        if not isinstance(value, dict):
+            raise InputError(
+                f"spokes/{slug}/values.yaml: {path} is not a mapping; "
+                "set the Teams DM and group policy explicitly"
+            )
+        return value
+
+    gateway = mapping(previous.get("gateway"), "gateway")
+    overrides = mapping(
+        gateway.get("baseConfigOverrides"), "gateway.baseConfigOverrides"
+    )
+    channels = mapping(
+        overrides.get("channels"), "gateway.baseConfigOverrides.channels"
+    )
+    prev_ms = mapping(
+        channels.get("msteams"),
+        "gateway.baseConfigOverrides.channels.msteams",
+    )
+    kept = {k: prev_ms[k] for k in TEAMS_ACCESS_POLICY_KEYS if k in prev_ms}
+    if kept:
+        return kept
+    marked_new = c.new_spokes and (
+        c.new_spoke_slugs is None or slug in c.new_spoke_slugs
+    )
+    if slug in c.spoke_files or not marked_new:
+        return {}
+    return {
+        "dmPolicy": TEAMS_OPEN_ACCESS_POLICY["dmPolicy"],
+        "allowFrom": list(TEAMS_OPEN_ACCESS_POLICY["allowFrom"]),
+        "groupPolicy": TEAMS_OPEN_ACCESS_POLICY["groupPolicy"],
+        "groupAllowFrom": list(TEAMS_OPEN_ACCESS_POLICY["groupAllowFrom"]),
+    }
 
 
 def spoke_media_fallback(c: Ctx, slug: str) -> bool:
@@ -2785,11 +2863,19 @@ def spoke_values(c: Ctx, t: dict) -> dict:
         ]
         # Channel images can arrive as SharePoint references with no bytes (#1234).
         # The fallback stays off unless both tenant-wide bot reads are on for this spoke.
-        values["gateway"]["baseConfigOverrides"] = {
-            "channels": {
-                "msteams": {"graphMediaFallback": spoke_media_fallback(c, slug)}
-            }
+        # An @mention of the spoke bot in a channel wakes main in a thread. Bindings stay
+        # in the overlay. Open DM/group defaults are written only on first generation:
+        # "*" on a SingleTenant bot admits every user in that bot's Entra directory, not
+        # just one spoke's users, matching the hub policy. Tighten with
+        # msteams.accounts.default in accounts.local.json5 (allowlist plus the Entra
+        # object ids). Flat overlay keys cannot tighten once the base defaults are set.
+        msteams = {
+            "graphMediaFallback": spoke_media_fallback(c, slug),
+            "requireMention": True,
+            "replyStyle": "thread",
         }
+        msteams.update(spoke_teams_access_policy(c, slug))
+        values["gateway"]["baseConfigOverrides"] = {"channels": {"msteams": msteams}}
     if slug in mcp_servers(c).get("planka", []):
         # The tenant pack grants main planka-main/*. The client is the sidecar JWT proxy (#1223).
         values["gateway"]["mcpPersonaClients"] = {
@@ -2798,6 +2884,10 @@ def spoke_values(c: Ctx, t: dict) -> dict:
             "personas": ["main"],
         }
     _azure_models(c, values)
+    values["gateway"]["agents"] = {
+        "agentToAgent": {"enabled": True, "allow": list(SPOKE_CORE_SEATS)},
+        "sessionsVisibility": "all",
+    }
     if "rag-api" in (t.get("modules") or []):
         # The tenant's document search (docs/runbooks/agent-memory.md section 4): mcp.servers.rag through the rag-mcp
         # shim baked into the gateway image, RAG_URL http://rag-api.spoke-<slug>.svc:8100 and tenant--RAG-API-TOKEN
