@@ -255,38 +255,73 @@ export async function readPersistedTaskSnapshot({
           lastActivityAt: maxTaskTimeMs(r.last_event_at, r.started_at, r.created_at),
           hasLiveWorker: hasLiveWorkerSignal(r, activeKeys, activeRunIds),
           externalExecutionOwner: hasExternalExecutionOwner(r),
+          persisted: true,
+          accountsForAggregate: true,
         });
       }
     }
 
     if (hasSubagentRuns) {
-      // Extract only lifecycle metadata from payload_json via SQLite JSON1;
-      // never return raw payload_json or prompt/label content.
+      // Extract only lifecycle metadata from JSON-object payload_json via SQLite
+      // JSON1; never return raw payload_json or prompt/label/outcome content.
+      // Because subagent_runs is not confirmed to contribute to
+      // status.tasks.byStatus, rows from this table carry
+      // accountsForAggregate: false so stale rows cannot cancel live reported
+      // tasks, while active/unknown/malformed/statusless rows fail closed.
       const subRows = db
         .prepare(
           `SELECT run_id, child_session_key, created_at,
-                  json_valid(payload_json) AS payload_valid,
-                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.status') END AS raw_status,
-                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.execution.status') END AS exec_status,
-                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.endedAt') END AS ended_at,
-                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.execution.endedAt') END AS exec_ended_at,
-                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.outcome') END AS outcome,
-                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.execution.outcome') END AS exec_outcome,
-                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END AS started_at,
-                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.execution.startedAt') END AS exec_started_at,
-                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lastActivityAt') END AS last_activity_at,
-                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lastEventAt') END AS last_event_at,
-                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.updatedAt') END AS updated_at,
-                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.execution.updatedAt') END AS exec_updated_at
-           FROM subagent_runs`,
+                  is_obj AS payload_is_object,
+                  CASE WHEN is_obj = 1 AND json_type(payload_json, '$.status') = 'text' THEN json_extract(payload_json, '$.status') END AS raw_status,
+                  CASE WHEN is_obj = 1 AND json_type(payload_json, '$.execution.status') = 'text' THEN json_extract(payload_json, '$.execution.status') END AS exec_status,
+                  CASE WHEN is_obj = 1 THEN json_extract(payload_json, '$.endedAt') END AS ended_at,
+                  CASE WHEN is_obj = 1 THEN json_extract(payload_json, '$.execution.endedAt') END AS exec_ended_at,
+                  CASE
+                    WHEN is_obj = 1
+                      AND json_type(payload_json, '$.outcome') IS NOT NULL
+                      AND json_type(payload_json, '$.outcome') != 'null'
+                      AND NOT (
+                        json_type(payload_json, '$.outcome') = 'text'
+                        AND trim(json_extract(payload_json, '$.outcome')) = ''
+                      )
+                    THEN 1
+                    ELSE 0
+                  END AS has_outcome,
+                  CASE
+                    WHEN is_obj = 1
+                      AND json_type(payload_json, '$.execution.outcome') IS NOT NULL
+                      AND json_type(payload_json, '$.execution.outcome') != 'null'
+                      AND NOT (
+                        json_type(payload_json, '$.execution.outcome') = 'text'
+                        AND trim(json_extract(payload_json, '$.execution.outcome')) = ''
+                      )
+                    THEN 1
+                    ELSE 0
+                  END AS has_exec_outcome,
+                  CASE WHEN is_obj = 1 THEN json_extract(payload_json, '$.startedAt') END AS started_at,
+                  CASE WHEN is_obj = 1 THEN json_extract(payload_json, '$.execution.startedAt') END AS exec_started_at,
+                  CASE WHEN is_obj = 1 THEN json_extract(payload_json, '$.lastActivityAt') END AS last_activity_at,
+                  CASE WHEN is_obj = 1 THEN json_extract(payload_json, '$.lastEventAt') END AS last_event_at,
+                  CASE WHEN is_obj = 1 THEN json_extract(payload_json, '$.updatedAt') END AS updated_at,
+                  CASE WHEN is_obj = 1 THEN json_extract(payload_json, '$.execution.updatedAt') END AS exec_updated_at
+           FROM (
+             SELECT run_id, child_session_key, created_at, payload_json,
+                    CASE
+                      WHEN json_valid(payload_json) = 1 THEN
+                        CASE WHEN json_type(payload_json) = 'object' THEN 1 ELSE 0 END
+                      ELSE 0
+                    END AS is_obj
+             FROM subagent_runs
+           )`,
         )
         .all();
 
       for (const r of subRows) {
         const runId = typeof r.run_id === 'string' ? r.run_id.trim() : '';
         if (runId && (seenRunIds.has(runId) || seenTaskIds.has(runId))) continue;
-        if (r.payload_valid !== 1) {
-          // Malformed payload_json fails closed as unknown (blocking).
+        if (r.payload_is_object !== 1) {
+          // Malformed or non-object payload_json fails closed as unknown (blocking).
+          if (runId) seenRunIds.add(runId);
           tasks.push({
             id: r.run_id,
             kind: 'subagent',
@@ -299,6 +334,8 @@ export async function readPersistedTaskSnapshot({
               activeRunIds,
             ),
             externalExecutionOwner: false,
+            persisted: true,
+            accountsForAggregate: false,
           });
           continue;
         }
@@ -309,17 +346,18 @@ export async function readPersistedTaskSnapshot({
               ? r.raw_status.trim()
               : null;
         const isTerminal =
-          r.ended_at != null ||
-          r.exec_ended_at != null ||
-          r.outcome != null ||
-          r.exec_outcome != null ||
+          taskTimeMs(r.ended_at) !== null ||
+          taskTimeMs(r.exec_ended_at) !== null ||
+          r.has_outcome === 1 ||
+          r.has_exec_outcome === 1 ||
           (rawStatus !== null && SUBAGENT_TERMINAL_STATUSES.has(rawStatus));
         if (isTerminal) continue;
         if (runId) seenRunIds.add(runId);
         tasks.push({
           id: r.run_id,
           kind: 'subagent',
-          status: rawStatus || 'running',
+          // Never synthesize 'running' when status is absent: fail closed as unknown.
+          status: rawStatus,
           startedAt: r.exec_started_at ?? r.started_at ?? r.created_at ?? null,
           lastActivityAt: maxTaskTimeMs(
             r.last_activity_at,
@@ -336,6 +374,8 @@ export async function readPersistedTaskSnapshot({
             activeRunIds,
           ),
           externalExecutionOwner: false,
+          persisted: true,
+          accountsForAggregate: false,
         });
       }
     }
@@ -413,12 +453,21 @@ export function summarizeDrainTasks({
   reportedRunning = 0,
   reportedQueued = 0,
   registryUnavailableReason = null,
+  tasksFromPersisted = false,
   nowMs = Date.now(),
   suspectedStaleAgeMs = SUSPECTED_STALE_AGE_MS,
 } = {}) {
-  const taskList = Array.isArray(tasks) ? tasks : [];
+  const rawTaskList = Array.isArray(tasks) ? tasks : [];
   const safeReportedRunning = safeCount(reportedRunning);
   const safeReportedQueued = safeCount(reportedQueued);
+  const reportedTotal = safeReportedRunning + safeReportedQueued;
+  // Never let persisted rows override a gateway reporting 0 running and 0 queued tasks.
+  const taskList =
+    reportedTotal === 0
+      ? tasksFromPersisted
+        ? []
+        : rawTaskList.filter((row) => !(isPlainObject(row) && row.persisted === true))
+      : rawTaskList;
   const instanceStartMs = taskTimeMs(instanceStartedAt);
   const classified = classifyDrainTasks({
     tasks: taskList,
@@ -432,6 +481,7 @@ export function summarizeDrainTasks({
   let staleOther = 0;
   let blockingRunning = 0;
   let blockingQueued = 0;
+  const accountedStaleIds = [];
   const unclassifiedOldIds = [];
   let hasExternalOwnerReason = false;
   let hasMissingIdReason = false;
@@ -441,9 +491,18 @@ export function summarizeDrainTasks({
     const verdict = classifyDrainTaskRow(row, instanceStartedAt);
     const status = isPlainObject(row) ? row.status : null;
     if (verdict === 'stale') {
-      if (status === 'running') staleRunning++;
-      else if (status === 'queued') staleQueued++;
-      else staleOther++;
+      if (!isPlainObject(row) || row.accountsForAggregate !== false) {
+        const rowId =
+          isPlainObject(row) && typeof row.id === 'string' && row.id.trim()
+            ? row.id
+            : isPlainObject(row) && typeof row.id === 'number' && Number.isFinite(row.id)
+              ? String(row.id)
+              : `#${i}`;
+        accountedStaleIds.push(rowId);
+        if (status === 'running') staleRunning++;
+        else if (status === 'queued') staleQueued++;
+        else staleOther++;
+      }
     } else if (verdict === 'active' || verdict === 'unknown') {
       if (status === 'running') blockingRunning++;
       else if (status === 'queued') blockingQueued++;
@@ -472,11 +531,15 @@ export function summarizeDrainTasks({
     }
   }
 
-  let remRunning = Math.max(0, safeReportedRunning - staleRunning);
-  let remQueued = Math.max(0, safeReportedQueued - staleQueued);
-  const deductRunning = Math.min(remRunning, staleOther);
+  const usedRunningStale = Math.min(safeReportedRunning, staleRunning);
+  const usedQueuedStale = Math.min(safeReportedQueued, staleQueued);
+  let remRunning = safeReportedRunning - usedRunningStale;
+  let remQueued = safeReportedQueued - usedQueuedStale;
+  const excessStale =
+    staleRunning - usedRunningStale + (staleQueued - usedQueuedStale) + staleOther;
+  const deductRunning = Math.min(remRunning, excessStale);
   remRunning -= deductRunning;
-  const deductQueued = Math.min(remQueued, staleOther - deductRunning);
+  const deductQueued = Math.min(remQueued, excessStale - deductRunning);
   remQueued -= deductQueued;
 
   let runningTasks = Math.max(remRunning, blockingRunning);
@@ -528,8 +591,8 @@ export function summarizeDrainTasks({
     reportedRunning: safeReportedRunning,
     reportedQueued: safeReportedQueued,
     drainCount: classified.drainCount,
-    staleTasks: classified.stale.length,
-    staleTaskIds: classified.stale.slice(0, MAX_DIAGNOSTIC_STALE_IDS),
+    staleTasks: accountedStaleIds.length,
+    staleTaskIds: accountedStaleIds.slice(0, MAX_DIAGNOSTIC_STALE_IDS),
     staleOnly: classified.staleOnly,
     diagnostic: classified.diagnostic,
     unclassifiedDiagnostic,

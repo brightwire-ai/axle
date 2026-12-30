@@ -12,6 +12,7 @@ import {
 } from '../src/drain-task-classify.js';
 import {
   emitStaleDrainDiagnostic,
+  readPersistedTaskSnapshot,
   resolveInstanceStartedAt,
   STALE_TASKS_UNCLASSIFIED_CODE,
   summarizeDrainTasks,
@@ -352,8 +353,195 @@ test('queued-stale row is excluded from queuedTasks and drainCount', async (t) =
   assert.equal(logger.entries[0].fields.code, STALE_TASKS_DIAGNOSTIC_CODE);
 });
 
-test('subagent_runs fallback excludes stale rows, keeps active rows, skips terminal, and deduplicates task_runs', async (t) => {
+test('idle gateway (running: 0, queued: 0) skips persisted reads, stays idle, and emits no warnings', async (t) => {
+  const { stateDir } = makeStateFixture(t, {
+    boots: [{ boot_id: 'boot-1', started_at_ms: INSTANCE_START_MS }],
+    tasks: [
+      {
+        task_id: 'task-active-1',
+        status: 'running',
+        created_at: AFTER_START_MS,
+        started_at: AFTER_START_MS,
+        last_event_at: AFTER_START_MS,
+      },
+      {
+        task_id: 'task-unknown-ext',
+        status: 'running',
+        execution_owner_host: 'worker-node-2',
+        created_at: MONTHS_BEFORE_MS,
+        started_at: MONTHS_BEFORE_MS,
+        last_event_at: MONTHS_BEFORE_MS,
+      },
+      {
+        task_id: 'task-stale-1',
+        status: 'running',
+        created_at: MONTHS_BEFORE_MS,
+        started_at: MONTHS_BEFORE_MS,
+        last_event_at: MONTHS_BEFORE_MS,
+      },
+    ],
+    subagentRuns: [
+      {
+        run_id: 'sub-active-idle',
+        created_at: AFTER_START_MS,
+        payload: { execution: { status: 'running', startedAt: AFTER_START_MS } },
+      },
+      {
+        run_id: 'sub-unknown-bad-json',
+        created_at: MONTHS_BEFORE_MS,
+        payload_json: '{bad',
+      },
+      {
+        run_id: 'sub-unknown-array',
+        created_at: MONTHS_BEFORE_MS,
+        payload_json: '[]',
+      },
+      {
+        run_id: 'sub-unknown-empty',
+        created_at: MONTHS_BEFORE_MS,
+        payload_json: '{}',
+      },
+      {
+        run_id: 'sub-stale-idle',
+        created_at: MONTHS_BEFORE_MS,
+        payload: { status: 'running', startedAt: MONTHS_BEFORE_MS, lastEventAt: MONTHS_BEFORE_MS },
+      },
+      {
+        run_id: 'sub-terminal-looking',
+        created_at: MONTHS_BEFORE_MS,
+        payload: { endedAt: MONTHS_BEFORE_MS + 1000, outcome: 'ok' },
+      },
+    ],
+  });
+
+  const fake = new FakeGateway({
+    sessions: [],
+    taskCounts: { running: 0, queued: 0 },
+  });
+  const gateway = makeGateway({ fake, stateDir });
+  const logger = makeLogger();
+
+  const view = await readIdleView({ gateway, now: () => NOW_MS, logger });
+  assert.equal(view.idle, true);
+  assert.equal(view.runningTasks, 0);
+  assert.equal(view.queuedTasks, 0);
+  assert.equal(view.drainCount, 0);
+  assert.equal(view.staleTasks, 0);
+  assert.equal(view.drainDiagnostic, undefined);
+  assert.equal(view.unclassifiedDiagnostic, undefined);
+  assert.equal(logger.entries.length, 0);
+
+  const gate = await gateway.waitForIdle({
+    idleWaitSeconds: 60,
+    pollMs: 5000,
+    logger,
+    ...makeClock(),
+  });
+  assert.equal(gate.idle, true);
+  assert.equal(gate.polls, 1);
+  assert.equal(gate.activity.drainCount, 0);
+  assert.equal(gate.activity.runningTasks, 0);
+  assert.equal(gate.activity.queuedTasks, 0);
+  assert.equal(gate.activity.staleTasks, 0);
+  assert.equal(gate.diagnostic, undefined);
+  assert.equal(gate.unclassifiedDiagnostic, undefined);
+  assert.equal(logger.entries.length, 0);
+
+  // Confirm persisted registry reader is never invoked when reported total is 0.
+  let registryReads = 0;
+  const spyRpc = new GatewayRpc({
+    url: 'http://127.0.0.1:3737',
+    token: 'gw-token',
+    WebSocketImpl: fake.socketClass(),
+    timeoutMs: 2000,
+    readTaskRegistry: async () => {
+      registryReads++;
+      return { tasks: [], instanceStartedAt: INSTANCE_START_MS, reason: null };
+    },
+    now: () => NOW_MS,
+  });
+  const spyGw = new Gateway({
+    url: 'http://127.0.0.1:3737',
+    processMatch: 'x',
+    fetchImpl: okFetch,
+    rpc: spyRpc,
+  });
+  const spyView = await readIdleView({ gateway: spyGw, now: () => NOW_MS, logger });
+  assert.equal(spyView.idle, true);
+  assert.equal(registryReads, 0);
+  assert.equal(logger.entries.length, 0);
+
+  // Missing SQLite file also emits no warning when the gateway reports 0 tasks.
+  const missingDir = mkdtempSync(join(tmpdir(), 'drain-idle-missing-'));
+  t.after(() => rmSync(missingDir, { recursive: true, force: true }));
+  const missingGw = makeGateway({ fake, stateDir: missingDir });
+  const missingView = await readIdleView({ gateway: missingGw, now: () => NOW_MS, logger });
+  assert.equal(missingView.idle, true);
+  assert.equal(missingView.drainCount, 0);
+  assert.equal(logger.entries.length, 0);
+
+  // Defense-in-depth: passing persisted snapshot rows to summarizeDrainTasks
+  // with reported 0/0 still stays idle with no warnings.
+  const snap = await readPersistedTaskSnapshot({ stateDir });
+  assert.ok(Array.isArray(snap.tasks) && snap.tasks.length > 0);
+  const direct = summarizeDrainTasks({
+    tasks: snap.tasks,
+    instanceStartedAt: snap.instanceStartedAt,
+    reportedRunning: 0,
+    reportedQueued: 0,
+    nowMs: NOW_MS,
+  });
+  assert.equal(direct.drainCount, 0);
+  assert.equal(direct.runningTasks, 0);
+  assert.equal(direct.queuedTasks, 0);
+  assert.equal(direct.staleTasks, 0);
+  assert.equal(direct.diagnostic, null);
+  assert.equal(direct.unclassifiedDiagnostic, null);
+});
+
+test('subagent_runs stale rows never clear unrelated live reported tasks; active, unknown, non-object, and statusless payloads fail closed', async (t) => {
   const secretMarker = 'SUBAGENT_SECRET_PROMPT_MARKER';
+
+  // 1. Stale subagent_runs row alone must NOT clear an unrelated live reported task.
+  const staleSubOnlyFixture = makeStateFixture(t, {
+    boots: [{ boot_id: 'boot-1', started_at_ms: INSTANCE_START_MS }],
+    tasks: [],
+    subagentRuns: [
+      {
+        run_id: 'sub-stale-unconfirmed',
+        created_at: MONTHS_BEFORE_MS,
+        payload: {
+          status: 'running',
+          startedAt: MONTHS_BEFORE_MS,
+          lastEventAt: MONTHS_BEFORE_MS,
+          task: secretMarker,
+          label: 'SUBAGENT_LABEL_MARKER',
+        },
+      },
+    ],
+  });
+  const staleSubLogger = makeLogger();
+  const staleSubGw = makeGateway({
+    fake: new FakeGateway({ taskCounts: { running: 1, queued: 0 } }),
+    stateDir: staleSubOnlyFixture.stateDir,
+  });
+  const staleSubView = await readIdleView({
+    gateway: staleSubGw,
+    now: () => NOW_MS,
+    logger: staleSubLogger,
+  });
+  assert.equal(staleSubView.idle, false);
+  assert.equal(staleSubView.drainCount, 1);
+  assert.equal(staleSubView.runningTasks, 1);
+  assert.equal(staleSubView.queuedTasks, 0);
+  assert.equal(staleSubView.staleTasks, 0);
+  assert.equal(staleSubView.drainDiagnostic, undefined);
+  assert.equal(staleSubLogger.entries.length, 0);
+
+  // 2. With 1 stale task_runs row + 1 duplicate subagent_runs row + 1 extra stale
+  //    subagent_runs row + 1 terminal subagent_runs row:
+  //    - reportedRunning: 2 leaves 1 live unseen task blocking (sub-stale-1 cannot clear it).
+  //    - reportedRunning: 1 is fully accounted for by task-dup-1 -> idle: true.
   const { stateDir } = makeStateFixture(t, {
     boots: [{ boot_id: 'boot-1', started_at_ms: INSTANCE_START_MS }],
     tasks: [
@@ -393,21 +581,33 @@ test('subagent_runs fallback excludes stale rows, keeps active rows, skips termi
       },
     ],
   });
-  const fake = new FakeGateway({ taskCounts: { running: 2, queued: 0 } });
-  const gateway = makeGateway({ fake, stateDir });
-  const logger = makeLogger();
-  const view = await readIdleView({ gateway, now: () => NOW_MS, logger });
-  assert.equal(view.idle, true);
-  assert.equal(view.drainCount, 0);
-  assert.equal(view.staleTasks, 2);
-  assert.deepEqual(view.staleTaskIds, ['task-dup-1', 'sub-stale-1']);
-  assert.doesNotMatch(JSON.stringify(view), /SUBAGENT_SECRET_PROMPT_MARKER|SUBAGENT_LABEL_MARKER/);
+  const fakeTwo = new FakeGateway({ taskCounts: { running: 2, queued: 0 } });
+  const gwTwo = makeGateway({ fake: fakeTwo, stateDir });
+  const loggerTwo = makeLogger();
+  const viewTwo = await readIdleView({ gateway: gwTwo, now: () => NOW_MS, logger: loggerTwo });
+  assert.equal(viewTwo.idle, false);
+  assert.equal(viewTwo.drainCount, 1);
+  assert.equal(viewTwo.runningTasks, 1);
+  assert.equal(viewTwo.staleTasks, 1);
+  assert.deepEqual(viewTwo.staleTaskIds, ['task-dup-1']);
   assert.doesNotMatch(
-    JSON.stringify(logger.entries),
+    JSON.stringify(viewTwo),
+    /SUBAGENT_SECRET_PROMPT_MARKER|SUBAGENT_LABEL_MARKER/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(loggerTwo.entries),
     /SUBAGENT_SECRET_PROMPT_MARKER|SUBAGENT_LABEL_MARKER/,
   );
 
-  // Recent nonterminal subagent_runs row keeps the idle gate busy.
+  fakeTwo.taskCounts = { running: 1, queued: 0 };
+  const viewOne = await readIdleView({ gateway: gwTwo, now: () => NOW_MS, logger: makeLogger() });
+  assert.equal(viewOne.idle, true);
+  assert.equal(viewOne.drainCount, 0);
+  assert.equal(viewOne.runningTasks, 0);
+  assert.equal(viewOne.staleTasks, 1);
+  assert.deepEqual(viewOne.staleTaskIds, ['task-dup-1']);
+
+  // 3. Recent nonterminal subagent_runs row keeps the idle gate busy.
   const activeFixture = makeStateFixture(t, {
     boots: [{ boot_id: 'boot-1', started_at_ms: INSTANCE_START_MS }],
     subagentRuns: [
@@ -431,32 +631,67 @@ test('subagent_runs fallback excludes stale rows, keeps active rows, skips termi
   assert.equal(activeView.drainCount, 1);
   assert.equal(activeView.staleTasks, 0);
 
-  // Corrupt payload_json fails closed as unknown.
-  const corruptPayloadFixture = makeStateFixture(t, {
-    boots: [{ boot_id: 'boot-1', started_at_ms: INSTANCE_START_MS }],
-    subagentRuns: [
-      {
-        run_id: 'sub-corrupt-json',
-        created_at: MONTHS_BEFORE_MS,
-        payload_json: '{not-valid-json',
-      },
+  // 4. Malformed, non-object, and statusless payload_json all fail closed as unknown
+  //    even when task_runs has a stale row accounting for reportedRunning.
+  const badPayloads = [
+    ['corrupt-json', '{not-valid-json'],
+    ['json-array', '[]'],
+    ['json-number', '123'],
+    ['json-string', '"running"'],
+    ['json-bool', 'true'],
+    ['json-null', 'null'],
+    ['empty-object', '{}'],
+    [
+      'statusless-object',
+      JSON.stringify({ startedAt: MONTHS_BEFORE_MS, lastEventAt: MONTHS_BEFORE_MS }),
     ],
-  });
-  const corruptLogger = makeLogger();
-  const corruptGw = makeGateway({
-    fake: new FakeGateway({ taskCounts: { running: 1, queued: 0 } }),
-    stateDir: corruptPayloadFixture.stateDir,
-  });
-  const corruptView = await readIdleView({
-    gateway: corruptGw,
-    now: () => NOW_MS,
-    logger: corruptLogger,
-  });
-  assert.equal(corruptView.idle, false);
-  assert.equal(corruptView.drainCount, 1);
-  assert.equal(corruptView.staleTasks, 0);
-  assert.equal(corruptLogger.entries.length, 1);
-  assert.equal(corruptLogger.entries[0].fields.code, STALE_TASKS_UNCLASSIFIED_CODE);
+    ['empty-status', JSON.stringify({ status: '' })],
+    ['non-string-status', JSON.stringify({ status: 42 })],
+    ['object-status', JSON.stringify({ status: {} })],
+  ];
+  for (const [label, payloadJson] of badPayloads) {
+    const badFixture = makeStateFixture(t, {
+      boots: [{ boot_id: 'boot-1', started_at_ms: INSTANCE_START_MS }],
+      tasks: [
+        {
+          task_id: `stale-for-${label}`,
+          status: 'running',
+          created_at: MONTHS_BEFORE_MS,
+          started_at: MONTHS_BEFORE_MS,
+          last_event_at: MONTHS_BEFORE_MS,
+        },
+      ],
+      subagentRuns: [
+        {
+          run_id: `sub-${label}`,
+          created_at: MONTHS_BEFORE_MS,
+          payload_json: payloadJson,
+        },
+      ],
+    });
+    const badLogger = makeLogger();
+    const badGw = makeGateway({
+      fake: new FakeGateway({ taskCounts: { running: 1, queued: 0 } }),
+      stateDir: badFixture.stateDir,
+    });
+    const badView = await readIdleView({
+      gateway: badGw,
+      now: () => NOW_MS,
+      logger: badLogger,
+    });
+    assert.equal(badView.idle, false, `${label} must fail closed`);
+    assert.equal(badView.drainCount, 1, `${label} drainCount`);
+    assert.equal(badView.runningTasks, 1, `${label} runningTasks`);
+    assert.equal(
+      badView.unclassifiedDiagnostic?.code,
+      STALE_TASKS_UNCLASSIFIED_CODE,
+      `${label} unclassifiedDiagnostic`,
+    );
+    assert.ok(
+      badLogger.entries.some((e) => e.fields?.code === STALE_TASKS_UNCLASSIFIED_CODE),
+      `${label} logs stale-tasks-unclassified`,
+    );
+  }
 });
 
 test('active-only: recent subagent row blocks waitForIdle and restart directive until it finishes', async (t) => {
@@ -1012,6 +1247,62 @@ test('other blocking statuses (e.g. live dispatched) fold into runningTasks so c
   assert.equal(summary.drainCount, 1);
   assert.equal(summary.runningTasks, 1);
   assert.equal(summary.queuedTasks, 0);
+});
+
+test('stale row in mismatched status bucket carries excess deduction across buckets', () => {
+  const staleRunningForQueued = summarizeDrainTasks({
+    tasks: [
+      {
+        id: 'stale-run-1',
+        status: 'running',
+        startedAt: MONTHS_BEFORE_MS,
+        lastActivityAt: MONTHS_BEFORE_MS,
+      },
+    ],
+    instanceStartedAt: INSTANCE_START_MS,
+    reportedRunning: 0,
+    reportedQueued: 1,
+  });
+  assert.equal(staleRunningForQueued.drainCount, 0);
+  assert.equal(staleRunningForQueued.runningTasks, 0);
+  assert.equal(staleRunningForQueued.queuedTasks, 0);
+  assert.equal(staleRunningForQueued.staleTasks, 1);
+
+  const staleQueuedForRunning = summarizeDrainTasks({
+    tasks: [
+      {
+        id: 'stale-q-1',
+        status: 'queued',
+        startedAt: MONTHS_BEFORE_MS,
+        lastActivityAt: MONTHS_BEFORE_MS,
+      },
+    ],
+    instanceStartedAt: INSTANCE_START_MS,
+    reportedRunning: 1,
+    reportedQueued: 0,
+  });
+  assert.equal(staleQueuedForRunning.drainCount, 0);
+  assert.equal(staleQueuedForRunning.runningTasks, 0);
+  assert.equal(staleQueuedForRunning.queuedTasks, 0);
+  assert.equal(staleQueuedForRunning.staleTasks, 1);
+
+  const partialCarry = summarizeDrainTasks({
+    tasks: [
+      {
+        id: 'stale-run-2',
+        status: 'running',
+        startedAt: MONTHS_BEFORE_MS,
+        lastActivityAt: MONTHS_BEFORE_MS,
+      },
+    ],
+    instanceStartedAt: INSTANCE_START_MS,
+    reportedRunning: 0,
+    reportedQueued: 2,
+  });
+  assert.equal(partialCarry.drainCount, 1);
+  assert.equal(partialCarry.runningTasks, 0);
+  assert.equal(partialCarry.queuedTasks, 1);
+  assert.equal(partialCarry.staleTasks, 1);
 });
 
 test('caps stale ids at 20 plus total count and deduplicates sampler probe warnings', async (t) => {

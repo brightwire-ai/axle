@@ -640,3 +640,38 @@ test('classifyDrainTaskRow matches single-row classification', () => {
   );
   assert.equal(classifyDrainTaskRow(row('u2'), null), 'unknown');
 });
+
+test('accountsForAggregate: false stale rows never subtract from the reported aggregate', () => {
+  const unconfirmedOnly = classify([row('sub-stale-1', { accountsForAggregate: false })], {
+    reportedRunning: 1,
+    reportedQueued: 0,
+  });
+  assert.deepEqual(unconfirmedOnly.stale, ['sub-stale-1']);
+  assert.equal(unconfirmedOnly.drainCount, 1);
+  assert.equal(unconfirmedOnly.staleOnly, false);
+  assert.equal(unconfirmedOnly.diagnostic, null);
+
+  const mixed = classify(
+    [row('task-stale-1'), row('sub-stale-1', { accountsForAggregate: false })],
+    { reportedRunning: 2, reportedQueued: 0 },
+  );
+  assert.deepEqual(mixed.stale, ['task-stale-1', 'sub-stale-1']);
+  assert.equal(mixed.drainCount, 1);
+  assert.equal(mixed.staleOnly, false);
+  assert.deepEqual(mixed.diagnostic.staleIds, ['task-stale-1']);
+  assert.equal(mixed.diagnostic.staleCount, 1);
+
+  const unconfirmedBlocking = classify(
+    [
+      row('task-stale-1'),
+      row('sub-active-1', { lastActivityAt: AFTER_START, accountsForAggregate: false }),
+      row('sub-unknown-1', { status: null, accountsForAggregate: false }),
+    ],
+    { reportedRunning: 1, reportedQueued: 0 },
+  );
+  assert.deepEqual(unconfirmedBlocking.active, ['sub-active-1']);
+  assert.deepEqual(unconfirmedBlocking.unknown, ['sub-unknown-1']);
+  assert.deepEqual(unconfirmedBlocking.stale, ['task-stale-1']);
+  assert.equal(unconfirmedBlocking.drainCount, 2);
+  assert.equal(unconfirmedBlocking.staleOnly, false);
+});

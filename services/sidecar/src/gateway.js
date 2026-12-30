@@ -443,13 +443,16 @@ export class GatewayRpc {
     } catch {
       /* status optional */
     }
-    const reportedRunning = Number(st?.tasks?.byStatus?.running || 0) || 0;
-    const reportedQueued = Number(st?.tasks?.byStatus?.queued || 0) || 0;
+    const rawRunning = Number(st?.tasks?.byStatus?.running);
+    const rawQueued = Number(st?.tasks?.byStatus?.queued);
+    const reportedRunning = Number.isFinite(rawRunning) && rawRunning > 0 ? rawRunning : 0;
+    const reportedQueued = Number.isFinite(rawQueued) && rawQueued > 0 ? rawQueued : 0;
     const reportedTotal = reportedRunning + reportedQueued;
     const rpcTasks = extractRpcTaskRows(st, sessions);
     const shouldReadPersisted =
-      (rpcTasks === null || (rpcTasks.length === 0 && reportedTotal > 0)) &&
-      (this.readTaskRegistry || this.stateDbPath || this.stateDir);
+      reportedTotal > 0 &&
+      (rpcTasks === null || rpcTasks.length === 0) &&
+      Boolean(this.readTaskRegistry || this.stateDbPath || this.stateDir);
     let persisted = null;
     let registryUnavailableReason = null;
     if (shouldReadPersisted) {
@@ -467,10 +470,14 @@ export class GatewayRpc {
         }
       }
     }
+    const usedPersisted =
+      shouldReadPersisted &&
+      !(rpcTasks !== null && rpcTasks.length > 0) &&
+      Array.isArray(persisted?.tasks);
     const taskRows =
       rpcTasks !== null && (rpcTasks.length > 0 || reportedTotal === 0)
         ? rpcTasks
-        : Array.isArray(persisted?.tasks)
+        : usedPersisted
           ? persisted.tasks
           : (rpcTasks ?? []);
     const nowMs = this.now();
@@ -495,6 +502,7 @@ export class GatewayRpc {
       reportedRunning,
       reportedQueued,
       registryUnavailableReason,
+      tasksFromPersisted: usedPersisted,
       nowMs,
     });
   }
