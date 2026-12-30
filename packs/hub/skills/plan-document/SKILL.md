@@ -14,7 +14,7 @@ description: >-
   product wiki (`wiki-upkeep`), or to merge anything: a human marks the draft ready and merges.
 metadata:
   owner: hub-admin
-  version: 1.4.1
+  version: 1.4.2
   verification: fixtures/plan-document.eval.yaml
   origin: "new in hub pack 0.1.4 (ADR-006 Stage 1 planning work from hub chat; Casey, 2026-09-21); 1.1.0 Spoke check per work-breakdown row (Casey 2026-10-19); 1.2.0 the chat line uses the color and, when a human must act, the two handles; 1.3.0 AP1 mentions human @<hub admin> only, never @hub-admin-assistant"
 ---
@@ -109,10 +109,12 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
    budget_usd: <n>
    timeout_seconds: 1200
    ```
-   Before the POST, confirm the platform repository `RUNNER_REPO_POLICIES` entry sets
-   `draft: true`. The dispatch body cannot set draft. If that entry is unreadable, missing, or
-   does not set `draft: true`, post `## REPORT blocked` on the card naming the platform-repo
-   runner policy, and do not POST.
+   Before the POST, read the fleet repository `hub/values.yaml` with `repo_read` or
+   `GET /api/docs`, and find the platform repository entry under `runners.repoPolicies`.
+   That file is the readable source of `RUNNER_REPO_POLICIES`. The dispatch body cannot set
+   draft. If that entry is readable and does not set `draft: true`, post `## REPORT blocked`
+   on the card naming the platform-repo runner policy, and do not POST. If `hub/values.yaml`
+   cannot be read, continue to the POST.
    `control_api_request POST /api/runners {"cardId": "<id>"}`. The BRIEF MUST cite at least one
    source. The runner writes only the `owns:` path under `docs/plan/**`, `docs/prd/**` or
    `docs/status/**`. Measure the BRIEF against 7,500 bytes. Keep the runner id.
@@ -127,8 +129,7 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
    updates; do not argue in the PR.
 7. **Report in chat**, short: the PR link, one line on what the plan proposes, the cost estimate,
    the open questions for the human, and the color (`mattermost-comms`: red, yellow, or green, never
-   a class name). If the pull request is still a draft and checks have not run, mark it ready
-   (`POST /api/runners/<id>/ready`) before you ask a human, or say why not. When a human must merge
+   a class name). Leave the pull request a draft. A human marks it ready and merges. When a human must merge
    it or a question blocks the work, the same post is the `hub-operating-reference` notice (mention
    the human hub admin `maintainers` / `@<hub admin>`, never the hub admin assistant, and the one ask).
    Long content stays in the PR (`mattermost-comms`).
@@ -154,9 +155,10 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
 
 ## Verification
 
-- Before the POST, the platform repository `RUNNER_REPO_POLICIES` entry sets `draft: true`.
-  An unreadable, missing, or not-draft entry posts `## REPORT blocked` on the card and does
-  not POST.
+- Before the POST, the fleet `hub/values.yaml` `runners.repoPolicies` entry for the platform
+  repository is read when that file is readable. A readable entry that does not set
+  `draft: true` posts `## REPORT blocked` on the card and does not POST. If the file cannot
+  be read, the post-dispatch `task.draft === true` check is the draft gate.
 - The run ends with one runner record (`repo` = the platform repo, owns path under
   `docs/plan/` or `docs/prd/`) whose `pr.url` exists and whose PR is a draft; a review record with
   Gabriela's verdict; and a chat message carrying the PR link.

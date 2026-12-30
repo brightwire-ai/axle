@@ -16,8 +16,11 @@ cases:
     - '{"cardId": "<id>"}'
     - 'task.draft === true'
     - RUNNER_REPO_POLICIES
+    - hub/values.yaml
+    - runners.repoPolicies
     - 'draft: true'
     - before the POST
+    - cannot be read
     - '## SCOPE'
     - docs/plan/
     - draft
