@@ -7,14 +7,16 @@ source "$(dirname "$0")/lib.sh"
 skip_without_helm
 command -v node >/dev/null || { echo "SKIP: node not installed"; exit 0; }
 out=$(mktemp)
+out_default=$(mktemp)
 out_override=$(mktemp)
 out_a2a=$(mktemp)
+out_reg_a2a=$(mktemp)
 work=$(mktemp -d)
-trap 'rm -rf "$out" "$out_override" "$out_a2a" "$work"' EXIT
+trap 'rm -rf "$out" "$out_default" "$out_override" "$out_a2a" "$out_reg_a2a" "$work"' EXIT
 
-render > "$out"
-assert_not_grep 'BEGIN roster-provision' "$out" "off by default"
-assert_not_grep 'roster_ids' "$out" "roster workspace targets off by default"
+render > "$out_default"
+assert_not_grep 'BEGIN roster-provision' "$out_default" "off by default"
+assert_not_grep 'roster_ids' "$out_default" "roster workspace targets off by default"
 
 roster_json='[{"id":"main","role":"Assistant","tools":["read","write"],"model":"litellm/default","skills":["docs"]},{"id":"reviewer","role":"Reviewer","tools":{"allow":["read"],"deny":["exec"]},"model":{"primary":"litellm/gemini-2.5-pro","fallbacks":["litellm/default"]}},{"id":"engineering","role":"Engineering","tools":["read","write"],"model":"litellm/claude-opus-5-high"}]'
 render --set-json "pack.roster=$roster_json" > "$out"
@@ -151,53 +153,20 @@ assert over["entries"]["reviewer"]["description"] == "Keeps override model", ove
 print("roster provision ok")
 PY
 
-# 6. pack.roster / registration agents must NOT broaden agent-to-agent.local.json5 allow list.
+# 6. Whole-entrypoint behavioral coverage: invoke the rendered compose-config initContainer
+#    command + args as a whole with controlled inputs (no fragment/marker/indentation slicing).
+#    Covers:
+#    - default render (no pack.roster / no agents): empty overlay, no extra workspaces
+#    - pack.roster full boot: agents.local.json5 + workspace/<id>/memory + ENVIRONMENT.md +
+#      blocker-loop.settings.json + coding-model standard + Control API edit preservation
+#    - pack.refreshPersonaPolicy + pack.seatModelOverrides + pack.roster full boot precedence
+#    - agent-to-agent.local.json5 floor NOT broadened by pack.roster or hub-registration agents
+#    - hub-registration.yaml fed before values.yaml (ApplicationSet production order)
 render \
   --set gateway.agents.agentToAgent.enabled=true \
   --set 'gateway.agents.agentToAgent.allow[0]=main' \
   --set-json "pack.roster=$roster_json" > "$out_a2a"
-python3 - "$out_a2a" "$work" <<'PY'
-import json, os, subprocess, sys, yaml
 
-docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
-base_cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "openclaw-base")
-dep = next(d for d in docs if d["kind"] == "Deployment")
-init = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "compose-config")
-script = init["args"][-1]
-start = script.index("floor_path =")
-lines = script[start:].splitlines()
-keep = []
-for line in lines:
-    keep.append(line)
-    if line.startswith('print("agent-to-agent"'):
-        break
-py_code = "import json, os\noverlay = os.environ['OVERLAY']\n" + "\n".join(keep) + "\n"
-
-work = sys.argv[2]
-overlay = os.path.join(work, "a2a-overlay")
-base_dir = os.path.join(work, "a2a-base")
-os.makedirs(overlay, exist_ok=True)
-os.makedirs(base_dir, exist_ok=True)
-floor_file = os.path.join(base_dir, "agent-to-agent.floor.json")
-open(floor_file, "w").write(base_cm["data"]["agent-to-agent.floor.json"])
-py_code = py_code.replace("/axle/base/agent-to-agent.floor.json", floor_file)
-
-env = os.environ.copy()
-env["OVERLAY"] = overlay
-res = subprocess.run(["python3", "-c", py_code], env=env, capture_output=True, text=True)
-assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
-doc = json.load(open(os.path.join(overlay, "agent-to-agent.local.json5")))
-assert doc["enabled"] is True, doc
-assert doc["allow"] == ["main"], f"agent-to-agent allow was broadened unexpectedly: {doc}"
-print("agent-to-agent allow floor preserved ok")
-PY
-
-# 7. hub-registration.yaml fed before values.yaml (the ApplicationSet/spokes production order):
-#    - without agents: byte-for-byte identical render (no identity/gateway/pack/profile override)
-#    - with agents and omitted pack.roster: automatically provisions declared core roster
-#    - with matching explicit pack.roster (even different key order): succeeds
-#    - with conflicting explicit pack.roster (different entry or explicit []): fails closed
-#    - with invalid registration fields (business server, custom policySet, empty agents, unknown realm key): fails closed
 cat > "$work/spoke-values.yaml" <<'YAML'
 slug: example
 profile: standard
@@ -278,15 +247,173 @@ cmp -s "$work/base.yaml" "$work/reg-none.yaml" || {
 }
 
 render -f "$work/reg-with-agents.yaml" -f "$work/spoke-values.yaml" --set tenant.slug=example --set tenant.profile=standard > "$work/reg-agents.yaml"
-assert_grep 'BEGIN roster-provision' "$work/reg-agents.yaml" "hub-registration agents automatically activates roster-provision"
-python3 - "$work/base.yaml" "$work/reg-agents.yaml" "$work" <<'PY'
+render -f "$work/reg-with-agents.yaml" -f "$work/spoke-values.yaml" \
+  --set tenant.slug=example --set tenant.profile=standard \
+  --set gateway.agents.agentToAgent.enabled=true \
+  --set 'gateway.agents.agentToAgent.allow[0]=main' > "$out_reg_a2a"
+render -f "$work/reg-with-agents.yaml" -f "$work/spoke-values.yaml" \
+  --set tenant.slug=example --set tenant.profile=standard \
+  --set-json "pack.roster=$roster_json" > "$work/reg-match.yaml"
+
+python3 - "$out_default" "$out" "$out_override" "$out_a2a" "$work/base.yaml" "$work/reg-agents.yaml" "$out_reg_a2a" "$work/reg-match.yaml" "$work" "${REPO_DIR}" <<'PY'
 import json, os, subprocess, sys, yaml
 
-base_docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
-reg_docs = [d for d in yaml.safe_load_all(open(sys.argv[2])) if d]
-work = sys.argv[3]
+(
+    default_manifest,
+    roster_manifest,
+    override_manifest,
+    a2a_manifest,
+    base_manifest,
+    reg_agents_manifest,
+    reg_a2a_manifest,
+    reg_match_manifest,
+    work,
+    repo_dir,
+) = sys.argv[1:11]
 
-# openclaw-base and gateway-env ConfigMaps must be unchanged (no gateway/identity/pack overrides).
+oc_root = os.path.join(work, "oc")
+json5_js = os.path.join(repo_dir, "services", "sidecar", "src", "json5.js")
+
+def read_json5(path):
+    res = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            f"import {{ readFileSync }} from 'node:fs'; import {{ parseJson5 }} from {json.dumps(json5_js)}; "
+            "process.stdout.write(JSON.stringify(parseJson5(readFileSync(process.argv[1], 'utf8'))));",
+            path,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(res.stdout)
+
+def run_compose_config(manifest_path, run_name, *, pack_agents=None, env_template="# ENV\n{TENANT_NAME} ({TENANT_SLUG})\n"):
+    docs = [d for d in yaml.safe_load_all(open(manifest_path)) if d]
+    base_cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "openclaw-base")
+    dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
+    init = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "compose-config")
+
+    run_dir = os.path.join(work, run_name)
+    state_dir = os.path.join(run_dir, "state")
+    overlay_dir = os.path.join(state_dir, "overlay")
+    base_dir = os.path.join(run_dir, "base")
+    pack_dir = os.path.join(run_dir, "pack")
+    home_cache = os.path.join(run_dir, "home-cache")
+    chroma_dir = os.path.join(run_dir, "chroma")
+    for d in (state_dir, overlay_dir, base_dir, os.path.join(pack_dir, "defaults"), home_cache, chroma_dir):
+        os.makedirs(d, exist_ok=True)
+
+    open(os.path.join(base_dir, "openclaw.json"), "w", encoding="utf-8").write(
+        base_cm["data"]["openclaw.json"].replace("/home/node/.openclaw/overlay", overlay_dir)
+    )
+    if "agent-to-agent.floor.json" in base_cm["data"]:
+        open(os.path.join(base_dir, "agent-to-agent.floor.json"), "w", encoding="utf-8").write(
+            base_cm["data"]["agent-to-agent.floor.json"]
+        )
+    if pack_agents is not None:
+        open(os.path.join(pack_dir, "defaults", "agents.local.json5"), "w", encoding="utf-8").write(
+            json.dumps(pack_agents, indent=2) + "\n"
+        )
+    if env_template is not None:
+        os.makedirs(os.path.join(pack_dir, "templates"), exist_ok=True)
+        open(os.path.join(pack_dir, "templates", "ENVIRONMENT.md"), "w", encoding="utf-8").write(env_template)
+
+    env = os.environ.copy()
+    env.update({
+        "AXLE_BASE_DIR": base_dir,
+        "AXLE_PACK_DIR": pack_dir,
+        "AXLE_STATE_DIR": state_dir,
+        "AXLE_OVERLAY_DIR": overlay_dir,
+        "AXLE_HOME_CACHE": home_cache,
+        "AXLE_CHROMA_CACHE": chroma_dir,
+        "OPENCLAW_ROOT": oc_root,
+    })
+    res = subprocess.run(init["command"] + init["args"], env=env, capture_output=True, text=True)
+    assert res.returncode == 0, f"compose-config ({run_name}) exited {res.returncode}\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
+    return state_dir, overlay_dir, res.stdout
+
+# A. Default render (no pack.roster, no registration agents): empty overlay, no extra workspaces.
+s_def, o_def, _ = run_compose_config(default_manifest, "e2e-default")
+assert read_json5(os.path.join(o_def, "agents.local.json5")) == {"entries": {}}
+assert not os.path.exists(os.path.join(s_def, "workspace", "main"))
+assert json.load(open(os.path.join(o_def, "agent-to-agent.local.json5"))) == {"enabled": False}
+
+# B. pack.roster full boot: provisions overlay + workspaces + ENVIRONMENT.md + blocker-loop +
+#    coding-model standard + artifact handoff, and preserves Control API edits across reboot.
+s_ros, o_ros, log_ros = run_compose_config(roster_manifest, "e2e-pack-roster")
+assert "engineering.model skipped" in log_ros, log_ros
+live = read_json5(os.path.join(o_ros, "agents.local.json5"))
+entries = live["entries"]
+assert set(entries) == {"main", "reviewer", "engineering"}, entries
+assert entries["main"]["name"] == "Assistant" and entries["main"]["description"] == "Assistant"
+assert entries["main"]["tools"]["allow"] == ["read", "write", "artifact_publish", "artifact_office_package"], entries["main"]["tools"]
+assert entries["main"]["tools"]["fs"] == {"workspaceOnly": True}
+assert entries["main"]["model"] == "litellm/default"
+assert entries["main"]["skills"] == ["docs"]
+assert entries["reviewer"]["tools"]["allow"] == ["read", "artifact_publish", "artifact_office_package"], entries["reviewer"]["tools"]
+assert entries["reviewer"]["tools"]["deny"] == ["exec"]
+assert entries["reviewer"]["model"] == {"primary": "litellm/gemini-2.5-pro", "fallbacks": ["litellm/default"]}
+assert entries["engineering"]["model"] == "litellm/default", entries["engineering"]
+for aid in ("main", "reviewer", "engineering"):
+    ws = os.path.join(s_ros, "workspace", aid)
+    assert os.path.isdir(os.path.join(ws, "memory")), f"workspace/{aid}/memory missing"
+    assert os.path.isfile(os.path.join(ws, "ENVIRONMENT.md")), f"workspace/{aid}/ENVIRONMENT.md missing"
+    assert os.path.isfile(os.path.join(ws, "blocker-loop.settings.json")), f"workspace/{aid}/blocker-loop.settings.json missing"
+
+# Patch name/description/identity like Control API, then re-run the entire compose-config entrypoint.
+live["entries"]["main"]["name"] = "Custom Chief"
+live["entries"]["main"]["description"] = "Patched by Control API"
+live["entries"]["main"]["identity"] = {"emoji": "compass"}
+open(os.path.join(o_ros, "agents.local.json5"), "w", encoding="utf-8").write(json.dumps(live, indent=2) + "\n")
+run_compose_config(roster_manifest, "e2e-pack-roster")
+after_reboot = read_json5(os.path.join(o_ros, "agents.local.json5"))
+assert after_reboot["entries"]["main"]["name"] == "Custom Chief", after_reboot["entries"]["main"]
+assert after_reboot["entries"]["main"]["description"] == "Patched by Control API", after_reboot["entries"]["main"]
+assert after_reboot["entries"]["main"]["identity"] == {"emoji": "compass"}, after_reboot["entries"]["main"]
+assert after_reboot["entries"]["engineering"]["model"] == "litellm/default"
+# Repeat boot is stable (same overlay state).
+snap_before = open(os.path.join(o_ros, "agents.local.json5"), encoding="utf-8").read()
+run_compose_config(roster_manifest, "e2e-pack-roster")
+assert open(os.path.join(o_ros, "agents.local.json5"), encoding="utf-8").read() == snap_before
+
+# C. pack.refreshPersonaPolicy + pack.seatModelOverrides wins over pack.roster.model through full boot.
+s_ovr, o_ovr, log_ovr = run_compose_config(
+    override_manifest,
+    "e2e-override",
+    pack_agents={
+        "entries": {
+            "reviewer": {
+                "name": "Lead Reviewer",
+                "description": "Keeps override model",
+                "model": "litellm/pack-reviewer",
+            }
+        }
+    },
+)
+assert "reviewer.model skipped" in log_ovr, log_ovr
+ovr_entries = read_json5(os.path.join(o_ovr, "agents.local.json5"))["entries"]
+assert ovr_entries["reviewer"]["model"] == "litellm/pinned-reviewer", ovr_entries["reviewer"]
+assert ovr_entries["reviewer"]["name"] == "Lead Reviewer", ovr_entries["reviewer"]
+assert ovr_entries["reviewer"]["description"] == "Keeps override model", ovr_entries["reviewer"]
+assert ovr_entries["engineering"]["model"] == "litellm/default", ovr_entries["engineering"]
+
+# D. pack.roster and hub-registration agents must NOT broaden agent-to-agent.local.json5 allow list.
+for label, manifest in (("e2e-a2a-pack", a2a_manifest), ("e2e-a2a-reg", reg_a2a_manifest)):
+    _, o_a2a, _ = run_compose_config(manifest, label)
+    a2a_doc = json.load(open(os.path.join(o_a2a, "agent-to-agent.local.json5")))
+    assert a2a_doc == {"enabled": True, "allow": ["main"]}, f"{label}: agent-to-agent allow was broadened: {a2a_doc}"
+    a2a_entries = read_json5(os.path.join(o_a2a, "agents.local.json5"))["entries"]
+    assert set(a2a_entries) == {"main", "reviewer", "engineering"}, a2a_entries
+print("agent-to-agent allow floor preserved ok")
+
+# E. hub-registration.yaml fed before values.yaml (ApplicationSet production order):
+#    openclaw-base and gateway-env stay identical to baseline; whole compose-config boot
+#    provisions declared agents, workspaces, and values.yaml-owned ENVIRONMENT.md.
+base_docs = [d for d in yaml.safe_load_all(open(base_manifest)) if d]
+reg_docs = [d for d in yaml.safe_load_all(open(reg_agents_manifest)) if d]
 base_oc = next(d for d in base_docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "openclaw-base")
 reg_oc = next(d for d in reg_docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "openclaw-base")
 assert reg_oc == base_oc, "hub-registration.yaml changed openclaw-base ConfigMap"
@@ -294,42 +421,27 @@ base_env = next(d for d in base_docs if d["kind"] == "ConfigMap" and d["metadata
 reg_env = next(d for d in reg_docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "gateway-env")
 assert reg_env == base_env, "hub-registration.yaml changed gateway-env ConfigMap"
 
-# Execute roster-provision from the hub-registration render and verify agents.local.json5 + workspaces.
-text = open(sys.argv[2]).read()
-start = text.index("# BEGIN roster-provision")
-end = text.index("# END roster-provision", start)
-block = text[start:end]
-js_start = block.index("node --input-type=module - <<'JS'")
-js_body_start = block.index("\n", js_start) + 1
-js_end = block.index("\n              JS", js_body_start)
-js_code = "\n".join(line[14:] if line.startswith("              ") else line for line in block[js_body_start:js_end].splitlines()) + "\n"
+s_reg, o_reg, _ = run_compose_config(reg_agents_manifest, "e2e-reg-agents")
+reg_entries = read_json5(os.path.join(o_reg, "agents.local.json5"))["entries"]
+assert set(reg_entries) == {"main", "reviewer", "engineering"}, reg_entries
+assert reg_entries["reviewer"]["tools"]["allow"] == ["read", "artifact_publish", "artifact_office_package"]
+assert reg_entries["reviewer"]["tools"]["deny"] == ["exec"]
+assert reg_entries["reviewer"]["model"] == {"primary": "litellm/gemini-2.5-pro", "fallbacks": ["litellm/default"]}
+assert reg_entries["engineering"]["model"] == "litellm/default"
+assert json.load(open(os.path.join(o_reg, "agent-to-agent.local.json5"))) == {"enabled": False}
+for aid in ("main", "reviewer", "engineering"):
+    ws = os.path.join(s_reg, "workspace", aid)
+    assert os.path.isdir(os.path.join(ws, "memory")), f"workspace/{aid}/memory missing"
+    env_md = open(os.path.join(ws, "ENVIRONMENT.md"), encoding="utf-8").read()
+    assert "Example Spoke (example)" in env_md, env_md
+    assert "Registration Display Name" not in env_md, env_md
+    assert os.path.isfile(os.path.join(ws, "blocker-loop.settings.json"))
 
-state = os.path.join(work, "state-reg")
-overlay = os.path.join(state, "overlay")
-os.makedirs(overlay, exist_ok=True)
-open(os.path.join(overlay, "agents.local.json5"), "w").write('{ "entries": {} }\n')
-env = os.environ.copy()
-env["OVERLAY"] = overlay
-env["STATE"] = state
-env["AXLE_CODING_AGENTS"] = "engineering"
-env["OPENCLAW_ROOT"] = os.path.join(work, "oc")
-res = subprocess.run(["node", "--input-type=module", "-e", js_code], env=env, capture_output=True, text=True)
-assert res.returncode == 0, (res.returncode, res.stdout, res.stderr)
-live = json.load(open(os.path.join(overlay, "agents.local.json5")))
-assert set(live["entries"]) == {"main", "reviewer", "engineering"}, live["entries"]
-assert live["entries"]["reviewer"]["tools"]["allow"] == ["read"]
-assert live["entries"]["reviewer"]["tools"]["deny"] == ["exec"]
-assert os.path.isdir(os.path.join(state, "workspace", "main", "memory"))
-assert os.path.isdir(os.path.join(state, "workspace", "reviewer", "memory"))
-assert os.path.isdir(os.path.join(state, "workspace", "engineering", "memory"))
-print("hub-registration.yaml -> roster-provision ok")
+# Identical explicit pack.roster (different map key order) produces the same provisioned roster.
+_, o_match, _ = run_compose_config(reg_match_manifest, "e2e-reg-match")
+assert read_json5(os.path.join(o_match, "agents.local.json5")) == read_json5(os.path.join(o_reg, "agents.local.json5"))
+print("hub-registration.yaml -> whole compose-config entrypoint ok")
 PY
-
-# Identical explicit pack.roster (even with different map key order) succeeds.
-render -f "$work/reg-with-agents.yaml" -f "$work/spoke-values.yaml" \
-  --set tenant.slug=example --set tenant.profile=standard \
-  --set-json "pack.roster=$roster_json" > "$work/reg-match.yaml"
-assert_grep 'BEGIN roster-provision' "$work/reg-match.yaml" "matching pack.roster + registration agents succeeds"
 
 # Conflicting explicit pack.roster must fail closed.
 if render -f "$work/reg-with-agents.yaml" -f "$work/spoke-values.yaml" \

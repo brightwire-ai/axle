@@ -251,7 +251,9 @@ spec:
               # workspace/<id> and, unless sessions=false, runtime/agents/<id>/sessions and the memory index;
               # palace=true moves mempalace/palace. Everything lands under archive/personas/<label>/ with
               # ARCHIVE.json; nothing is deleted. The request becomes .archive-request.<label>.done.json.
-              STATE={{ $state | quote }} OVERLAY={{ $overlay | quote }} python3 - <<'ARCHIVE' || echo "archive: step failed (see above); the request stays pending"
+              _default_state={{ $state | quote }}
+              _default_overlay={{ $overlay | quote }}
+              STATE="${AXLE_STATE_DIR:-$_default_state}" OVERLAY="${AXLE_OVERLAY_DIR:-$_default_overlay}" python3 - <<'ARCHIVE' || echo "archive: step failed (see above); the request stays pending"
               import datetime, glob, json, os, re, sys
               state, overlay = os.environ["STATE"], os.environ["OVERLAY"]
               req_path = os.path.join(overlay, ".archive-request.json")
@@ -310,11 +312,11 @@ spec:
               ARCHIVE
               python3 - <<'PY'
               import json, os, shutil, stat, sys
-              base = "/axle/base/openclaw.json"
-              state = {{ $state | quote }}
-              overlay = {{ $overlay | quote }}
+              base = os.path.join(os.environ["AXLE_BASE_DIR"], "openclaw.json") if os.environ.get("AXLE_BASE_DIR") else "/axle/base/openclaw.json"
+              state = os.environ.get("AXLE_STATE_DIR") or {{ $state | quote }}
+              overlay = os.environ.get("AXLE_OVERLAY_DIR") or {{ $overlay | quote }}
               files = {{ include "axle-spoke.overlayFiles" . | fromYamlArray | toJson }}
-              defaults = "/axle/pack/defaults"
+              defaults = os.path.join(os.environ["AXLE_PACK_DIR"], "defaults") if os.environ.get("AXLE_PACK_DIR") else "/axle/pack/defaults"
               fallback = {
                   "agents.local.json5": '{ "entries": {} }\n',
                   "accounts.local.json5": '{}\n',
@@ -380,19 +382,19 @@ spec:
               if os.path.islink(link) or os.path.exists(link):
                   print("keep", link)
               else:
-                  os.symlink("/opt/mempalace/home/.cache/chroma", link); print("linked", link)
+                  os.symlink(os.environ.get("AXLE_CHROMA_CACHE") or "/opt/mempalace/home/.cache/chroma", link); print("linked", link)
               # The same link under the gateway container's own $HOME (emptyDir home-cache, mounted
               # here too): chromadb's ONNX embedder resolves its model cache from Path.home()/.cache
               # and ignores XDG_CACHE_HOME, so `mempalace ... search` run from the container shell
               # (runbook agent-memory.md) failed with "[Errno 30] Read-only file system:
               # '/home/node/.cache'" while the MCP children (HOME on the PVC) worked (hub 2026-09-21).
-              hc = "/home/node/.cache"
+              hc = os.environ.get("AXLE_HOME_CACHE") or "/home/node/.cache"
               if os.path.isdir(hc):
                   link = os.path.join(hc, "chroma")
                   if os.path.islink(link) or os.path.exists(link):
                       print("keep", link)
                   else:
-                      os.symlink("/opt/mempalace/home/.cache/chroma", link); print("linked", link)
+                      os.symlink(os.environ.get("AXLE_CHROMA_CACHE") or "/opt/mempalace/home/.cache/chroma", link); print("linked", link)
               for f in files:
                   dst = os.path.join(overlay, f)
                   if os.path.exists(dst):
@@ -406,7 +408,7 @@ spec:
               # Peer-send allow list. The base $includes this file. The fleet floor is the pack roster.
               # Active specialists (specialists.local.json5, written by the sidecar) are unioned in so a
               # seat main created is reachable after reboot without a fleet change. Rewritten every boot.
-              floor_path = "/axle/base/agent-to-agent.floor.json"
+              floor_path = os.path.join(os.environ["AXLE_BASE_DIR"], "agent-to-agent.floor.json") if os.environ.get("AXLE_BASE_DIR") else "/axle/base/agent-to-agent.floor.json"
               a2a_path = os.path.join(overlay, "agent-to-agent.local.json5")
               if os.path.isfile(floor_path):
                   floor = json.load(open(floor_path, encoding="utf-8"))
@@ -518,7 +520,7 @@ spec:
               {{- if $effectiveRoster }}
               roster_ids = [e["id"] for e in json.loads({{ $effectiveRoster | toJson | quote }})]
               {{- end }}
-              env_tpl = os.path.join("/axle/pack", "templates", "ENVIRONMENT.md")
+              env_tpl = os.path.join(os.environ["AXLE_PACK_DIR"], "templates", "ENVIRONMENT.md") if os.environ.get("AXLE_PACK_DIR") else os.path.join("/axle/pack", "templates", "ENVIRONMENT.md")
               if os.path.isfile(env_tpl):
                   builtin = {"TENANT_NAME": {{ .Values.tenant.displayName | default (include "axle-spoke.slug" .) | quote }},
                              "TENANT_SLUG": {{ include "axle-spoke.slug" . | quote }},
@@ -649,13 +651,13 @@ spec:
               # The coding-model standard below rewrites only an inherited default. A pack entry missing from the overlay is added whole (seat
               # activation is a pack change, ADR-009). Entries the pack does not declare are left alone, including a
               # Control API model on those seats. The file is rewritten only when something changed.
-              AXLE_CODING_AGENTS=engineering OVERLAY={{ $overlay | quote }} node --input-type=module - <<'JS'
+              AXLE_CODING_AGENTS=engineering OVERLAY="${AXLE_OVERLAY_DIR:-$_default_overlay}" node --input-type=module - <<'JS'
               import { createRequire } from "node:module";
               import { existsSync, readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
               import { pathToFileURL } from "node:url";
               const req = createRequire(process.env.OPENCLAW_ROOT ? `${process.env.OPENCLAW_ROOT}/package.json` : "/opt/openclaw/lib/node_modules/openclaw/package.json");
               const JSON5 = (await import(pathToFileURL(req.resolve("json5")).href)).default;
-              const seedPath = process.env.PACK_AGENTS || "/axle/pack/defaults/agents.local.json5";
+              const seedPath = process.env.PACK_AGENTS || (process.env.AXLE_PACK_DIR ? `${process.env.AXLE_PACK_DIR}/defaults/agents.local.json5` : "/axle/pack/defaults/agents.local.json5");
               const livePath = `${process.env.OVERLAY}/agents.local.json5`;
               const PACK_KEYS = ["skills", "tools", "subagents"];
               const SEAT_MODEL_OVERRIDES = {{ $seatModelOverrides | toJson }};
@@ -756,7 +758,7 @@ spec:
               # workspace directory ready with no human step. Existing non-empty name/description
               # (and identity) fields patched by Control API are kept; coding seats and
               # pack.seatModelOverrides are never bypassed.
-              AXLE_CODING_AGENTS=engineering STATE={{ $state | quote }} OVERLAY={{ $overlay | quote }} node --input-type=module - <<'JS'
+              AXLE_CODING_AGENTS=engineering STATE="${AXLE_STATE_DIR:-$_default_state}" OVERLAY="${AXLE_OVERLAY_DIR:-$_default_overlay}" node --input-type=module - <<'JS'
               import { createRequire } from "node:module";
               import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
               import { pathToFileURL } from "node:url";
@@ -824,7 +826,7 @@ spec:
               # engineering on the coder alias. Other seats keep the chain the pack copy just
               # wrote. Runs every boot, including when persona-policy refresh is off.
               {{- $keepAsWritten := ((.Values.sidecar.modelAuthChain | default dict).keepAsWritten | default list) }}
-              AXLE_CODING_MODEL={{ .Values.gateway.models.coding | default "litellm/default" | quote }} AXLE_CODING_AGENTS=engineering AXLE_MODEL_AUTH_CHAIN_KEEP_AS_WRITTEN={{ join "," $keepAsWritten | quote }} OVERLAY={{ $overlay | quote }} node --input-type=module - <<'JS'
+              AXLE_CODING_MODEL={{ .Values.gateway.models.coding | default "litellm/default" | quote }} AXLE_CODING_AGENTS=engineering AXLE_MODEL_AUTH_CHAIN_KEEP_AS_WRITTEN={{ join "," $keepAsWritten | quote }} OVERLAY="${AXLE_OVERLAY_DIR:-$_default_overlay}" node --input-type=module - <<'JS'
               import { createRequire } from "node:module";
               import { existsSync, readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
               import { pathToFileURL } from "node:url";
@@ -947,7 +949,7 @@ spec:
               # re-render reaches pack seats without a per-spoke or per-pack edit. A list that
               # already contains "*" is open. An entry with no allow list is open. Existing names,
               # deny, and fs.workspaceOnly stay. A second boot with nothing to add does not rewrite.
-              OVERLAY={{ $overlay | quote }} node --input-type=module - <<'JS'
+              OVERLAY="${AXLE_OVERLAY_DIR:-$_default_overlay}" node --input-type=module - <<'JS'
               import { createRequire } from "node:module";
               import { existsSync, readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
               import { pathToFileURL } from "node:url";
