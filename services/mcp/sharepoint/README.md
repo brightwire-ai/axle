@@ -59,7 +59,7 @@ PRD 14).
 - Tiers: reads (`sharepoint_whoami`, `_list_*`, `_get_*`, `_search`,
   `_download_file`, `_get_doc`, `_file_status`, `_list_archive`, `_read_archive_file`,
   `_excel_list_sheets`, `_excel_read_range`, `_list_permissions`); writes
-  (`_create_site`, `_create_folder`, `_upload_file`, `_replace_file`, `_extract_archive`,
+  (`_create_site`, `_create_folder`, `_upload_file`, `_replace_file`, `_word_accept_tracked_changes`, `_extract_archive`,
   `_move_item`, `_copy_item`, `_rename_item`, `_create_link`, `_delete_item`, the
   `_excel_*` edits, `_share_internal`, `_remove_permission`); destructive
   (`_delete_site` only; the gateway requires an approval, and has no approval store
@@ -142,6 +142,13 @@ PRD 14).
   `SHAREPOINT_MAX_DOC_IMAGE_PAGES` pages, default 4, rendered at 1200 px through
   pdf-parse and @napi-rs/canvas) so the model reads the picture itself.
   `_download_file` stays the raw-bytes path (base64 for Office/PDF).
+  `_word_accept_tracked_changes` (`src/word-accept.ts`, tier `write`) accepts
+  WordprocessingML insertions, deletions, and deleted/inserted paragraph marks
+  in memory and uploads a separate clean `.docx` beside the source item
+  (`conflict=fail`, never modifying or overwriting the source). Untouched
+  package parts stay byte-for-byte identical, and encrypted, macro-enabled,
+  protected, digitally signed, malformed, or unsupported revision documents
+  fail closed before any upload.
 - ZIP archives (`src/archive.ts`): `_list_archive` and `_read_archive_file`
   fetch only the central directory and the one member (HTTP Range), so an
   archive up to `MAX_ARCHIVE_BYTES` (default 250 MiB) can be browsed while a

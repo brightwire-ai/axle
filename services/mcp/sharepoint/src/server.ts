@@ -135,7 +135,17 @@ import {
   type TenantCreds,
   TenantResolver,
 } from './tenants.js';
-import { defaultContentTypeForName, isUtf8Ish, resolveUploadContent } from './upload.js';
+import {
+  defaultContentTypeForName,
+  isUtf8Ish,
+  OOXML_CONTENT_TYPES,
+  resolveUploadContent,
+} from './upload.js';
+import {
+  acceptWordTrackedChanges,
+  deriveCleanDocxName,
+  resolveBesideParentId,
+} from './word-accept.js';
 import {
   addWorksheet,
   appendRows,
@@ -172,6 +182,7 @@ export const TOOL_NAMES = [
   'sharepoint_create_folder',
   'sharepoint_upload_file',
   'sharepoint_replace_file',
+  'sharepoint_word_accept_tracked_changes',
   'sharepoint_delete_item',
   'sharepoint_move_item',
   'sharepoint_copy_item',
@@ -312,6 +323,7 @@ const SHAREPOINT_WRITE_TOOLS: ReadonlySet<string> = new Set([
   'sharepoint_create_folder',
   'sharepoint_upload_file',
   'sharepoint_replace_file',
+  'sharepoint_word_accept_tracked_changes',
   'sharepoint_delete_item',
   'sharepoint_move_item',
   'sharepoint_copy_item',
@@ -982,6 +994,93 @@ export function buildMcpServer(
       } catch (e: any) {
         if (e instanceof SafetyError || e instanceof UnsupportedDocumentError)
           return err(e.message);
+        return err(e?.message ?? String(e));
+      }
+    },
+  );
+
+  server.registerTool(
+    'sharepoint_word_accept_tracked_changes',
+    {
+      description:
+        'WHAT: Accept tracked changes (insertions, deletions, and deleted/inserted paragraph marks) in an existing Word (.docx) document ' +
+        'and save a clean copy as a NEW .docx file beside the source item (conflict=fail). ' +
+        'Untouched package parts (styles, numbering, tables, themes, media, relationships, content types, and untouched headers/footers) are preserved byte-for-byte. ' +
+        'The source item is never modified, checked out, or overwritten. ' +
+        'WHEN to use: Produce a clean accepted copy of a redlined .docx without modifying the original tracked-changes file. ' +
+        'WHEN NOT: Requires SHAREPOINT_WRITES_ENABLED=true. Fails closed on encrypted, macro-enabled, write/document-protected, or digitally signed files, ' +
+        'malformed XML/ZIP packages, or unsupported revision types (moves, property changes, table row/cell structural changes, AlternateContent revisions, comments revisions, deleted section breaks). ' +
+        'Does not overwrite the source or any existing file. Runs in-process with no disk access.',
+      inputSchema: {
+        site_id: z.string().describe('SharePoint site id'),
+        drive_id: z.string().describe('Drive id'),
+        item_id: z.string().describe('Source Word (.docx) driveItem id'),
+        name: z
+          .string()
+          .optional()
+          .describe(
+            'Optional output file name (single segment ending in .docx, must differ from source). Defaults to "<source stem> - clean.docx".',
+          ),
+      },
+    },
+    // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+    async (a: any) => {
+      try {
+        const gate = writeGate('word_accept_tracked_changes');
+        if (gate) return err(gate);
+
+        const creds = turnCreds();
+        const meta = await getItem(creds, a.site_id, a.drive_id, a.item_id);
+        if (meta.folder) {
+          return err(
+            'sharepoint_word_accept_tracked_changes accepts tracked changes on a .docx file, not a folder',
+          );
+        }
+        const outputName = deriveCleanDocxName(meta.name ?? '', a.name);
+        const parentItemId = resolveBesideParentId(meta);
+
+        const { buffer } = await downloadItem(
+          creds,
+          a.site_id,
+          a.drive_id,
+          a.item_id,
+          MAX_DOWNLOAD_BYTES,
+        );
+        const accepted = await acceptWordTrackedChanges(Buffer.from(buffer), {
+          maxOutputBytes: MAX_UPLOAD_BYTES,
+        });
+
+        const created = await uploadSmallFile(creds, {
+          siteId: a.site_id,
+          driveId: a.drive_id,
+          parentItemId,
+          name: outputName,
+          content: accepted.buffer,
+          conflict: 'fail',
+          maxBytes: MAX_UPLOAD_BYTES,
+          contentType: OOXML_CONTENT_TYPES['.docx'],
+        });
+
+        const summary = {
+          ok: true,
+          sourceItemId: a.item_id,
+          newItemId: created.id ?? null,
+          newName: created.name ?? outputName,
+          insertionsAccepted: accepted.summary.insertionsAccepted,
+          deletionsAccepted: accepted.summary.deletionsAccepted,
+          deletedParagraphsAccepted: accepted.summary.deletedParagraphsAccepted,
+          trackingDisabled: accepted.summary.trackingDisabled,
+          partsModified: accepted.summary.partsModified,
+          partsPreserved: accepted.summary.partsPreserved,
+          remainingRevisions: accepted.summary.remainingRevisions,
+          textVerified: accepted.summary.textVerified,
+        };
+        return ok(
+          `accepted tracked changes into new copy\n${fmtItem(created)}\nsource unchanged id=${a.item_id}\n${JSON.stringify(summary)}`,
+        );
+        // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+      } catch (e: any) {
+        if (e instanceof SafetyError) return err(e.message);
         return err(e?.message ?? String(e));
       }
     },
