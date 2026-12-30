@@ -882,14 +882,10 @@ export class Reviews {
 
   /** True when `repo` matches the main platform repository subject to advisory tier reviews. */
   isAdvisoryTierRepo(repo) {
-    const target = String(this.cfg.advisoryTierRepo ?? DEFAULT_ADVISORY_TIER_REPO)
-      .trim()
-      .toLowerCase();
-    if (!target) return false;
     return (
       String(repo || '')
         .trim()
-        .toLowerCase() === target
+        .toLowerCase() === DEFAULT_ADVISORY_TIER_REPO
     );
   }
 

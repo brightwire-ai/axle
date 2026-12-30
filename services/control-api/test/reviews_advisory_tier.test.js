@@ -108,6 +108,7 @@ function build({
   directives = null,
   delegatedFollowup = null,
   chat = null,
+  configOverrides = {},
 } = {}) {
   const pool = new MemPool();
   const audit = new FakeAudit();
@@ -145,6 +146,7 @@ function build({
       reviewAllSources,
       autoMerge,
       sweepRepos: [repo],
+      ...configOverrides,
     },
     fetchImpl: llm.fetchImpl,
     lessons,
@@ -673,4 +675,52 @@ test('approvals, plain comments, other repositories, and tenant reviews are unch
   );
   assert.equal(dTenant.verdict, 'request_changes');
   assert.equal(tenant.reviewerGithub.reviews[0].event, 'REQUEST_CHANGES');
+});
+
+test('advisoryTierRepo config is ignored: other repo stays blocking and brightwire-ai/axle stays advisory', async () => {
+  const other = build({
+    repo: OTHER_REPO,
+    labels: ['tier:green'],
+    configOverrides: { advisoryTierRepo: OTHER_REPO },
+  });
+  assert.equal(other.reviews.isAdvisoryTierRepo(OTHER_REPO), false);
+  assert.equal(other.reviews.isAdvisoryTierRepo(AXLE_REPO), true);
+
+  const rOther = await other.reviews.requestForRunner({
+    id: 'runner-0014',
+    slug: 'hub',
+    repo: OTHER_REPO,
+    pr: {
+      url: `https://github.com/${OTHER_REPO}/pull/${PR_NUMBER}`,
+      number: PR_NUMBER,
+      sha: SHA_A,
+    },
+  });
+  assert.equal(rOther.verdict, 'request_changes');
+  assert.equal(rOther.status, 'changes-requested');
+  assert.equal(other.reviewerGithub.reviews[0].event, 'REQUEST_CHANGES');
+  assert.ok(!other.reviewerGithub.reviews[0].body.includes('Advisory review'));
+
+  const axle = build({
+    repo: AXLE_REPO,
+    labels: ['tier:green'],
+    configOverrides: { advisoryTierRepo: OTHER_REPO },
+  });
+  const rAxle = await axle.reviews.requestForRunner({
+    id: 'runner-0015',
+    slug: 'hub',
+    repo: AXLE_REPO,
+    pr: { url: PR_URL, number: PR_NUMBER, sha: SHA_A },
+  });
+  assert.equal(rAxle.verdict, 'comment');
+  assert.equal(rAxle.status, 'commented');
+  assert.equal(axle.reviewerGithub.reviews[0].event, 'COMMENT');
+  assert.match(axle.reviewerGithub.reviews[0].body, /Advisory review \(tier:green\)/);
+
+  const emptyOverride = build({
+    repo: AXLE_REPO,
+    labels: ['tier:green'],
+    configOverrides: { advisoryTierRepo: '' },
+  });
+  assert.equal(emptyOverride.reviews.isAdvisoryTierRepo(AXLE_REPO), true);
 });
