@@ -39,7 +39,9 @@ name: hub-customer
 #   (BRIEF, BUDGET runner: subagent + budget_usd, SCOPE agent: main, control_api_request POST /api/runners;
 #   async ## REPORT comment); harness-review 1.1.0 reads gateways sequentially in-seat; hub-delegation-router 2.0.1;
 #   hub-diagnostic 2.2.1. Bakes spoke-base 0.4.118.
-version: 0.1.47
+# 0.1.48: spoke-onboarding 1.3.1 cites test-spoke.sh §3c (agent-to-agent core seats) and §3d
+#   (channel DM/group policy); any FAIL blocks Stage 5, including those checks.
+version: 0.1.48
 description: >-
   The Axle hub agent team for a customer hub, built from the gateway template (ADR-009) and composed
   from the hub pack: three role seats, Hub Ops (`main`, the only fronted seat, which also runs support,
@@ -155,7 +157,7 @@ skills:
     owner: main
     description: End-to-end installed-hub spoke onboarding across the 6-stage Planka spoke-deployment board (Terraform-first from current outputs and install answers, one fleet PR, day-1 invariants, non-bot test user @mention and DM acceptance, M10 commissioning record); stops when inputs are missing and never declares ready on Argo health or CLI-only checks alone.
     verification: fixtures/spoke-onboarding.eval.yaml
-    origin: hub spoke-deploy-lifecycle; REWRITE; 1.1.0 installed-hub repeat; 1.3.0 end-to-end human-path DoD
+    origin: hub spoke-deploy-lifecycle; REWRITE; 1.1.0 installed-hub repeat; 1.3.0 end-to-end human-path DoD; 1.3.1 test-spoke.sh §3c/§3d readiness rows
   - name: openclaw-gateway-update
     owner: main
     description: Canary-first pin bumps for images, packs, charts and modules by PR; rollback is a revert.
@@ -520,7 +522,7 @@ files:
   - path: skills/spoke-hibernation/SKILL.md
     sha256: 47cb7d1365032706d205014b3a4db24d36fb0de8afcbd2dfa7bfe0fa69099698
   - path: skills/spoke-onboarding/SKILL.md
-    sha256: 82af7ceb219fd4c63a1fcf7235ab12184c4b3f4e652fb566f3480544cc94f1cf
+    sha256: 4648684f67d0fd544656a060574399a4d57ab87b5a022bbcb5f755f67999dfd4
   - path: skills/support-sso-password-reset/SKILL.md
     sha256: cd5deed358b41a18d547fa3c31b5561f168287213e715c09755b7f218b6de00d
   - path: skills/support-triage/SKILL.md

@@ -11,9 +11,9 @@ description: >-
   Argo health, login-button rendering, or CLI-only checks alone.
 metadata:
   owner: main
-  version: 1.3.0
+  version: 1.3.1
   verification: fixtures/spoke-onboarding.eval.yaml
-  origin: "hub spoke-deploy-lifecycle; triage REWRITE (fleet PR + canary order + M10 commissioning record); hub-customer 0.1.33: installed-hub repeat, current outputs and install answers before a fleet runner, Teams sign-off; 1.3.0: end-to-end spoke-creation runbook, 6-stage Planka spoke-deployment board, day-1 invariants, real human-path Definition of Done"
+  origin: "hub spoke-deploy-lifecycle; triage REWRITE (fleet PR + canary order + M10 commissioning record); hub-customer 0.1.33: installed-hub repeat, current outputs and install answers before a fleet runner, Teams sign-off; 1.3.0: end-to-end spoke-creation runbook, 6-stage Planka spoke-deployment board, day-1 invariants, real human-path Definition of Done; 1.3.1: cite test-spoke.sh §3c agent-to-agent core seats and §3d channel DM/group policy; any FAIL blocks Stage 5, including those checks"
 ---
 
 # Spoke onboarding (Axle)
@@ -254,7 +254,9 @@ When Threads (Mattermost) is enabled for the spoke:
    never block or drop `main`.
 2. Confirm `dmPolicy` and `groupPolicy` (plus `allowFrom` / `groupAllowFrom` when
    allowlisted) are explicitly configured (`open` or populated allowlist) and NEVER left at
-   `pairing` or an empty `allowlist` by accident.
+   `pairing` or an empty `allowlist` by accident. Run `tools/migrate/test-spoke.sh <slug>`
+   and copy the `§3d channel DM/group policy` PASS or FAIL line onto the Stage 3 card. A
+   FAIL on `§3d` blocks Stage 5.
 
 ## Stage 4: Models & Agents (day-1 invariants & comms smoke test)
 
@@ -268,7 +270,9 @@ and run the comms smoke test:
    `main`).
 2. **Core trio `agentToAgent.allow`:** Confirm `agentToAgent.enabled: true`,
    `sessionsVisibility: all`, and `agentToAgent.allow` includes at least
-   `["main", "engineering", "reviewer"]` (never `["main"]` alone).
+   `["main", "engineering", "reviewer"]` (never `["main"]` alone). Run
+   `tools/migrate/test-spoke.sh <slug>` and copy the `§3c agent-to-agent core seats` PASS or
+   FAIL line onto the Stage 4 card. A FAIL on `§3c` blocks Stage 5.
 3. **Message each spoke agent on its primary model:** Send a verify-turn to each core persona
    in the spoke's declared roster via `POST /api/tenants/<slug>/verify-turns` (per
    `docs/skills/hub-agent/spoke-verification/SKILL.md`) with request body
@@ -306,9 +310,10 @@ and run the comms smoke test:
    substitute for signed-in human delivery.
 7. **Post a pass/fail report to the onboarding card:** Record each spoke agent's directive
    id, `data.result` predicates, `model-auth`/gateway/LiteLLM primary-model confirmation,
-   `agentToAgent.allow`, handoff result, and standing Planka board readback on the Stage 4
-   card. If any seat or check fails, leave the failed row visible and do not advance to
-   handoff.
+   `agentToAgent.allow`, the `§3c agent-to-agent core seats` PASS or FAIL line, handoff
+   result, and standing Planka board readback on the Stage 4 card. If any seat or check
+   fails, leave the failed row visible and do not advance to handoff. A FAIL on `§3c`
+   blocks Stage 5.
 
 ## Stage 5: Acceptance — Strict Definition of Done
 
@@ -323,15 +328,15 @@ and run the comms smoke test:
 
 Required recorded evidence on the Stage 5 cards before Stage 6 Handoff:
 
-1. **`test-spoke.sh` suite + explicit DM/group policy check:** Run
+1. **`test-spoke.sh` suite, including §3c and §3d:** Run
    `tools/migrate/test-spoke.sh <slug>` (covering `mattermost route bindings`, `policy: exec
-   denied`, Argo/gateway/telemetry/roster/MCP/modules checks) and copy every PASS, FAIL, and
-   SKIP row visibly into the Stage 5 card and commissioning record (any FAIL blocks Stage 5).
-   Because `test-spoke.sh` does not yet emit an automated DM/group policy row (tracked with
-   child defaults work), explicitly inspect and record the spoke's effective `dmPolicy`,
-   `groupPolicy`, `allowFrom`, and `groupAllowFrom` from `accounts.local.json5` / live
-   gateway config alongside the `test-spoke.sh` report table (confirming neither `pairing`
-   nor an empty `allowlist`).
+   denied`, `§3c agent-to-agent core seats`, `§3d channel DM/group policy`,
+   Argo/gateway/telemetry/roster/MCP/modules checks) and copy every PASS, FAIL, and
+   SKIP row visibly into the Stage 5 card and commissioning record. Any FAIL blocks Stage 5,
+   including `§3c` (`agent-to-agent core seats`) and `§3d` (`channel DM/group policy`).
+   Record the spoke's effective `dmPolicy`, `groupPolicy`, `allowFrom`, and
+   `groupAllowFrom` from `accounts.local.json5` / live gateway config alongside the
+   `test-spoke.sh` report table (confirming neither `pairing` nor an empty `allowlist`).
 2. **Real inbound signed-in delivery using the dedicated non-bot test user** (each in the
    original conversation, each one reply from the intended spoke bot; recheck existing apps
    for continuity and zero cross-delivery):

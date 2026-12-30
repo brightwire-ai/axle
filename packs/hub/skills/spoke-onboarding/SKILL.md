@@ -10,9 +10,9 @@ description: >-
   login-button rendering, or CLI-only checks alone.
 metadata:
   owner: diego-deployment
-  version: 1.2.0
+  version: 1.2.1
   verification: fixtures/spoke-onboarding.eval.yaml
-  origin: "hub spoke-deploy-lifecycle; triage REWRITE (fleet PR + canary order + M10 commissioning record); 1.2.0: end-to-end spoke-creation runbook, 6-stage Planka spoke-deployment board, day-1 invariants, real human-path Definition of Done"
+  origin: "hub spoke-deploy-lifecycle; triage REWRITE (fleet PR + canary order + M10 commissioning record); 1.2.0: end-to-end spoke-creation runbook, 6-stage Planka spoke-deployment board, day-1 invariants, real human-path Definition of Done; 1.2.1: cite test-spoke.sh §3c agent-to-agent core seats and §3d channel DM/group policy; any FAIL blocks Stage 5, including those checks"
 ---
 
 # Spoke onboarding (Axle)
@@ -116,7 +116,9 @@ Verify and record every invariant below on the corresponding Planka stage card b
   the binding so `outbound-identity-guard` and explicit ownership never block or drop `main`.
 - **Explicit DM & group policy:** Verify `dmPolicy` and `groupPolicy` (and `allowFrom` /
   `groupAllowFrom` when allowlisted) are explicitly set (e.g. `open` or populated allowlist)
-  and NEVER left at `pairing` or an empty `allowlist` by accident.
+  and NEVER left at `pairing` or an empty `allowlist` by accident. Run
+  `tools/migrate/test-spoke.sh <slug>` and copy the `§3d channel DM/group policy` PASS or
+  FAIL line onto the Stage 3 card. A FAIL on `§3d` blocks Stage 5.
 
 ### Stage 4: Models & Agents
 - **Multi-provider model chain & compatible fallback:** Verify every core seat (`main`,
@@ -138,7 +140,9 @@ Verify and record every invariant below on the corresponding Planka stage card b
   gateway logs, or LiteLLM spend/routing logs.
 - **`agentToAgent.allow` core trio & handoff:** Confirm `agentToAgent.enabled: true`,
   `sessionsVisibility: all`, and `agentToAgent.allow` contains at least
-  `["main", "engineering", "reviewer"]` (never `["main"]` alone). Run a `sessions_send`
+  `["main", "engineering", "reviewer"]` (never `["main"]` alone). Run
+  `tools/migrate/test-spoke.sh <slug>` and copy the `§3c agent-to-agent core seats` PASS or
+  FAIL line onto the Stage 4 card. A FAIL on `§3c` blocks Stage 5. Run a `sessions_send`
   verify-turn via `POST /api/tenants/<slug>/verify-turns` with request body
   `{ persona, surface: "hub", onBehalfOf, expectTool: "sessions_send", message }` (use
   `surface: "hub"` pre-traffic in Stage 4, or `surface: "mattermost"` / `"msteams"` plus
@@ -165,15 +169,15 @@ Verify and record every invariant below on the corresponding Planka stage card b
 
 Required recorded evidence on the Stage 5 Planka cards before Stage 6 Handoff:
 
-1. **`test-spoke.sh` suite + explicit DM/group policy check:** Run
+1. **`test-spoke.sh` suite, including §3c and §3d:** Run
    `tools/migrate/test-spoke.sh <slug>` (covering `mattermost route bindings`, `policy: exec
-   denied`, Argo/gateway/telemetry/roster/MCP/modules checks) and copy every PASS, FAIL, and
-   SKIP row visibly onto the card and commissioning record (any FAIL blocks Stage 5). Because
-   `test-spoke.sh` does not yet emit an automated DM/group policy row (tracked with child
-   defaults work), explicitly inspect and record the spoke's effective `dmPolicy`,
-   `groupPolicy`, `allowFrom`, and `groupAllowFrom` from `accounts.local.json5` / live
-   gateway config alongside the `test-spoke.sh` report table (confirming neither `pairing`
-   nor an empty `allowlist`).
+   denied`, `§3c agent-to-agent core seats`, `§3d channel DM/group policy`,
+   Argo/gateway/telemetry/roster/MCP/modules checks) and copy every PASS, FAIL, and
+   SKIP row visibly onto the card and commissioning record. Any FAIL blocks Stage 5,
+   including `§3c` (`agent-to-agent core seats`) and `§3d` (`channel DM/group policy`).
+   Record the spoke's effective `dmPolicy`, `groupPolicy`, `allowFrom`, and
+   `groupAllowFrom` from `accounts.local.json5` / live gateway config alongside the
+   `test-spoke.sh` report table (confirming neither `pairing` nor an empty `allowlist`).
 2. **Real inbound human-path evidence using the dedicated non-bot test user:**
    - **Inbound channel `@mention`:** The dedicated non-bot test user posts a real `@mention`
      of the spoke bot in a bound team channel, and the spoke bot replies in that thread

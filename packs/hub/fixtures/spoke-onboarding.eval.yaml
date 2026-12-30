@@ -35,6 +35,11 @@ cases:
     - standing Planka
     - primary model
     - test-spoke.sh
+    - §3c
+    - agent-to-agent core seats
+    - §3d
+    - channel DM/group policy
+    - Any FAIL blocks Stage 5
     - accounts.local.json5
     - 'surface: "hub"'
     - data.result
@@ -67,6 +72,8 @@ cases:
     - pairing
     - redirect URI
     - Terraform-first
+    - §3c
+    - §3d
     responseMarkers:
     - agentToAgent.allow
     - dmPolicy
