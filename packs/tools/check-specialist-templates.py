@@ -55,8 +55,9 @@ TEMPLATE_DATA_ACCESS = (
     "gmail",
     "gcal",
     "outlook",
+    "pageforge",
 )
-TEMPLATE_EXCLUSIVE_DOMAINS = ("books", "bank", "crm", "gmail", "outlook")
+TEMPLATE_EXCLUSIVE_DOMAINS = ("books", "bank", "crm", "gmail", "outlook", "pageforge")
 LANE_CONTRACT_BOUNDS = {
     "owns": 120,
     "doesNotOwn": 120,
@@ -199,6 +200,15 @@ def check_role(path, skills_known):
             errs.append(
                 f"{role}: gmail specialist defaultDataAccess must include gmail and gcal"
             )
+    if role == "pageforge":
+        if "sharepoint" in dda_set or "gdrive" in dda_set:
+            errs.append(
+                f"{role}: pageforge specialist must not bundle sharepoint or gdrive in defaultDataAccess"
+            )
+        if "pageforge" not in dda_set:
+            errs.append(
+                f"{role}: pageforge specialist defaultDataAccess must include pageforge"
+            )
     b = t["body"]
     for key in NOT_IN_BODY:
         if key in b:
@@ -316,6 +326,30 @@ def self_test():
             "toolPosture": "Read and draft",
         }
         json.dump(ot, open(os.path.join(bad_outlook, "template.json"), "w"))
+        bad_pf = os.path.join(tmp, "pageforge")
+        os.makedirs(bad_pf)
+        for name in ("AGENTS.md", "SOUL.md", "MEMORY.md"):
+            with (
+                open(os.path.join(src, name), encoding="utf-8") as fh_in,
+                open(os.path.join(bad_pf, name), "w", encoding="utf-8") as fh_out,
+            ):
+                fh_out.write(fh_in.read())
+        with open(os.path.join(src, "template.json"), encoding="utf-8") as fh_in:
+            pt = json.load(fh_in)
+        pt["role"] = "pageforge"
+        pt["defaults"] = {"id": "pageforge", "name": "PageForge"}
+        pt["defaultDataAccess"] = ["workspace", "pageforge", "sharepoint", "gdrive"]
+        pt["exclusiveDomains"] = ["pageforge"]
+        pt["laneContract"] = {
+            "owns": "draw.io diagrams",
+            "doesNotOwn": "Publish",
+            "handoffRule": "Delegate diagram briefs in one turn",
+            "toolPosture": "Typed pageforge tools",
+        }
+        with open(
+            os.path.join(bad_pf, "template.json"), "w", encoding="utf-8"
+        ) as fh_out:
+            json.dump(pt, fh_out)
         errs = run(tmp)
     want = [
         "lacks the baseline",
@@ -329,6 +363,7 @@ def self_test():
         "laneContract.doesNotOwn must be 1-120",
         "ADR-020 Outlook deny list",
         "must not bundle sharepoint or gdrive",
+        "pageforge specialist must not bundle sharepoint or gdrive",
     ]
     miss = [w for w in want if not any(w in e for e in errs)]
     if miss:

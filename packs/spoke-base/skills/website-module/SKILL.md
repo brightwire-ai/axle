@@ -535,3 +535,7 @@ that never reaches prod. Content, config, media, red checks, and approvals are n
   `.astro`, the home entry is rendered outside `Prose`. The section kit is optional.
 
 A stale `sitePublishGate: open` note is not evidence of this tenant's gate. Read the current tenant policy; agents never approve production.
+
+### PageForge diagrams
+
+Read PageForge, call `pageforge_fetch_image` (via `WEBSITE_MODULE_TOOLS`, else ask `main`), save to `site/media/diagrams/`, preview via `site_preview_push`. Delegate edits to `pageforge` (`pageforge-module`).

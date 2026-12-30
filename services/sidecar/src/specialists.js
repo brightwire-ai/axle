@@ -68,17 +68,12 @@ const WEBSITE_MODULE_TOOLS = Object.freeze([
   'brand_profile_get',
   'control_api_request',
   'site_preview_push',
+  'pageforge_fetch_image',
 ]);
-// Built-in and plugin tools for the single PageForge v1 specialist (id === 'pageforge').
+// Built-in and plugin tools for a seat whose skills include pageforge-module.
 // Keep identical to services/control-api/src/specialists.js.
-const PAGEFORGE_SPECIALIST_ID = 'pageforge';
-const PAGEFORGE_TOOLS = Object.freeze([
-  'edit',
-  'ls',
-  'view_image',
-  'brand_profile_get',
-  'control_api_request',
-]);
+const PAGEFORGE_MODULE_SKILL = 'pageforge-module';
+const PAGEFORGE_MODULE_TOOLS = Object.freeze(['edit', 'ls', 'view_image', 'brand_profile_get']);
 // Hub Firecrawl tools for every seat, not only website-module.
 // Keep identical to services/control-api/src/firecrawl-contract.js FIRECRAWL_TOOLS.
 export const FIRECRAWL_TOOLS = Object.freeze([
@@ -296,6 +291,34 @@ export const DATA_DOMAINS = Object.freeze({
     exclusivity: 'exclusive-write',
     allowSpawnOverlapOnMain: false,
   }),
+  pageforge: Object.freeze({
+    server: 'pageforge',
+    entitlementKey: 'pageforge',
+    wildcard: false,
+    projectWriteByDefault: true,
+    readTools: Object.freeze([
+      'pageforge_list_folders',
+      'pageforge_list_assets',
+      'pageforge_resolve_url',
+      'pageforge_diagram_read',
+      'pageforge_mermaid_read',
+      'pageforge_drawio_reference',
+      'pageforge_drawio_search_shapes',
+      'pageforge_drawio_validate',
+    ]),
+    writeTools: Object.freeze([
+      'pageforge_create_folder',
+      'pageforge_move_asset',
+      'pageforge_diagram_render',
+      'pageforge_diagram_save',
+      'pageforge_mermaid_render',
+      'pageforge_mermaid_save',
+    ]),
+    deleteTools: Object.freeze([]),
+    deniedTools: Object.freeze([]),
+    exclusivity: 'exclusive-write',
+    allowSpawnOverlapOnMain: false,
+  }),
 });
 const DOMAIN_SERVERS = Object.freeze([
   ...new Set(
@@ -458,8 +481,8 @@ export function toolsFor(spec, { plankaSeat = false, firecrawl = false } = {}) {
   if ((spec.skills || []).includes(WEBSITE_MODULE_SKILL)) {
     for (const tool of WEBSITE_MODULE_TOOLS) allow.add(tool);
   }
-  if (spec?.id === PAGEFORGE_SPECIALIST_ID) {
-    for (const tool of PAGEFORGE_TOOLS) allow.add(tool);
+  if ((spec.skills || []).includes(PAGEFORGE_MODULE_SKILL)) {
+    for (const tool of PAGEFORGE_MODULE_TOOLS) allow.add(tool);
   }
   if (plankaSeat && spec.plankaSeat) {
     for (const tool of [...SEAT_READ_TOOLS, ...SEAT_WRITE_TOOLS])
@@ -489,6 +512,14 @@ function domainDeniesFor(spec) {
   return deny;
 }
 
+function isPageforgeSeat(spec) {
+  return (
+    spec?.id === 'pageforge' ||
+    (spec?.dataAccess || []).includes('pageforge') ||
+    (spec?.skills || []).includes(PAGEFORGE_MODULE_SKILL)
+  );
+}
+
 export function projectEntry(spec, { plankaSeat = false, firecrawl = false } = {}) {
   const model = laneModel(spec);
   const entry = {
@@ -498,7 +529,7 @@ export function projectEntry(spec, { plankaSeat = false, firecrawl = false } = {
     tools: {
       allow: toolsFor(spec, { plankaSeat, firecrawl }),
       deny: domainDeniesFor(spec),
-      ...(spec?.id === PAGEFORGE_SPECIALIST_ID ? { codeMode: false } : {}),
+      ...(isPageforgeSeat(spec) ? { codeMode: false } : {}),
       fs: { workspaceOnly: true },
     },
     model,

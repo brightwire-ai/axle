@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { getEnabledModules, getServiceUrls, isFeatureEnabled, isGatedPath } from '../modules';
+import {
+  getEnabledModules,
+  getServiceUrls,
+  isFeatureEnabled,
+  isGatedPath,
+  isPageforgeEnabled,
+} from '../modules';
 
 const base = { PULSE_TENANT_SLUG: 't' };
 
@@ -104,6 +110,35 @@ describe('modules and service URLs', () => {
       boards: 'https://boards.example.test',
       'twenty-crm': 'https://crm.example.test/app',
     });
+  });
+});
+
+describe('pageforge module and flag gate', () => {
+  it('stays off by default and turns on for either FEATURE_PAGEFORGE=true or PULSE_MODULES containing pageforge', () => {
+    expect(isFeatureEnabled('pageforge', base)).toBe(false);
+    expect(isPageforgeEnabled(base)).toBe(false);
+    expect(isGatedPath('/pageforge', base)).toBe(true);
+    expect(isGatedPath('/api/pageforge/folders', base)).toBe(true);
+
+    const byFlag = { ...base, FEATURE_PAGEFORGE: 'true' };
+    expect(isFeatureEnabled('pageforge', byFlag)).toBe(true);
+    expect(isPageforgeEnabled(byFlag)).toBe(true);
+    expect(isGatedPath('/pageforge', byFlag)).toBe(false);
+    expect(isGatedPath('/api/pageforge/folders', byFlag)).toBe(false);
+
+    const byModule = { ...base, PULSE_MODULES: 'pageforge' };
+    expect(isFeatureEnabled('pageforge', byModule)).toBe(true);
+    expect(isPageforgeEnabled(byModule)).toBe(true);
+    expect(isGatedPath('/pageforge', byModule)).toBe(false);
+
+    const byModuleList = { ...base, PULSE_MODULES: 'planka,pageforge' };
+    expect(isFeatureEnabled('pageforge', byModuleList)).toBe(true);
+    expect(isPageforgeEnabled(byModuleList)).toBe(true);
+
+    const byModuleFlagFalse = { ...base, PULSE_MODULES: 'pageforge', FEATURE_PAGEFORGE: 'false' };
+    expect(isFeatureEnabled('pageforge', byModuleFlagFalse)).toBe(true);
+    expect(isPageforgeEnabled(byModuleFlagFalse)).toBe(true);
+    expect(isGatedPath('/pageforge', byModuleFlagFalse)).toBe(false);
   });
 });
 

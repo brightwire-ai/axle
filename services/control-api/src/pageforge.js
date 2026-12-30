@@ -23,6 +23,7 @@ export const PAGEFORGE_REV_RE = /^[a-z0-9][a-z0-9._-]{2,80}$/;
 export const PAGEFORGE_FOLDER_ID_RE = /^(root|[a-z0-9][a-z0-9-]{1,62})$/;
 export const MAX_DRAWIO_BYTES = 2 * 1024 * 1024;
 export const MAX_MERMAID_BYTES = 256 * 1024;
+export const MAX_EXPORT_BYTES = 2 * 1024 * 1024;
 export const RETENTION_MAX_REVISIONS = 50;
 
 function normalizePrefix(raw) {
@@ -611,6 +612,118 @@ export class PageforgeService {
       mermaid: { ...next, ...this.#links(slug, 'mermaid', id) },
       version: put?.version !== null && put?.version !== undefined ? String(put.version) : '',
       revId,
+    };
+  }
+
+  async exportAsset(
+    slug,
+    kindRaw,
+    idRaw,
+    { format: formatRaw = 'png', actor = 'system', render = null } = {},
+  ) {
+    const kind = String(kindRaw || '').trim();
+    if (kind !== 'diagrams' && kind !== 'mermaid') {
+      throw new HttpError(400, 'kind must be diagrams or mermaid');
+    }
+    const id = validateId(idRaw);
+    const format = String(formatRaw || 'png')
+      .trim()
+      .toLowerCase();
+    if (format !== 'png' && format !== 'svg') {
+      throw new HttpError(400, `${kind} export only supports format=png or format=svg`);
+    }
+    const ptrUrl = this.#key(slug, `${kind}/${id}/current.json`);
+    const found = await this.#readJsonVersioned(ptrUrl);
+    if (!found) throw new HttpError(404, `${kind} asset ${id} not found`);
+    const revId = validateRevId(found.value.currentRevId);
+    const contentType = format === 'svg' ? 'image/svg+xml' : 'image/png';
+    const mediaKey = this.#key(slug, `${kind}/${id}/revisions/${revId}.${format}`);
+    const existing = await this.objects.get(mediaKey);
+    let buf = existing?.data ? Buffer.from(existing.data) : null;
+
+    if (!buf?.length) {
+      if (!render && !this.renders?.enabled) {
+        throw new HttpError(
+          404,
+          `exported ${format.toUpperCase()} for ${kind}/${id} revision ${revId} is missing and render service is not configured`,
+        );
+      }
+      const sourceExt = kind === 'diagrams' ? 'drawio' : 'mmd';
+      const sourceGot = await this.objects.get(
+        this.#key(slug, `${kind}/${id}/revisions/${revId}.${sourceExt}`),
+      );
+      if (!sourceGot) {
+        throw new HttpError(404, `current ${kind} revision ${revId} source not found`);
+      }
+      const sourceText = sourceGot.data.toString('utf8');
+      const renderKind = kind === 'diagrams' ? 'drawio' : 'diagram';
+      const renderBody =
+        kind === 'diagrams'
+          ? {
+              xml: sourceText,
+              format,
+              scale: 2,
+              includeArtifact: true,
+              includePreview: false,
+            }
+          : {
+              source: sourceText,
+              format,
+              scale: 2,
+              includeArtifact: true,
+              includePreview: format === 'svg',
+            };
+      const rendered = render
+        ? await render(renderKind, renderBody)
+        : await this.renders[renderKind](slug, renderBody, { actor, caller: 'agent' });
+      const artifactBase64 =
+        rendered?.artifact?.mimeType === contentType && typeof rendered.artifact.base64 === 'string'
+          ? rendered.artifact.base64
+          : null;
+      const previewBase64 =
+        format === 'png' &&
+        rendered?.preview?.mimeType === 'image/png' &&
+        typeof rendered.preview.base64 === 'string'
+          ? rendered.preview.base64
+          : null;
+      const base64 = artifactBase64 || previewBase64;
+      if (!base64) {
+        throw new HttpError(502, `render service returned no ${format.toUpperCase()} output`);
+      }
+      buf = Buffer.from(base64, 'base64');
+      if (!buf.length) {
+        throw new HttpError(502, `render service returned empty ${format.toUpperCase()} output`);
+      }
+      if (buf.length > MAX_EXPORT_BYTES) {
+        throw new HttpError(
+          413,
+          `exported ${format.toUpperCase()} exceeds ${MAX_EXPORT_BYTES} bytes`,
+        );
+      }
+      try {
+        await this.objects.put(mediaKey, buf, { contentType, ifNoneMatch: true });
+      } catch (err) {
+        if (!isPreconditionFailed(err)) throw err;
+      }
+    }
+
+    if (buf.length > MAX_EXPORT_BYTES) {
+      throw new HttpError(
+        413,
+        `exported ${format.toUpperCase()} exceeds ${MAX_EXPORT_BYTES} bytes`,
+      );
+    }
+    const { path, url: canonicalUrl } = this.#links(slug, kind, id);
+    return {
+      kind,
+      id,
+      revId,
+      format,
+      contentType,
+      bytes: buf.length,
+      canonicalUrl,
+      path,
+      dataBase64: buf.toString('base64'),
     };
   }
 

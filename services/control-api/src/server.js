@@ -1447,6 +1447,7 @@ async function main() {
     gatewayAuditToken: cfg.gatewayAuditToken,
     mcpGithubToken: cfg.mcpGithubToken,
     mcpPlankaToken: cfg.mcpPlankaToken,
+    mcpPageforgeToken: cfg.mcpPageforgeToken,
     lookupTenantToken: (h) => tokens.lookup(h),
     lookupRunnerToken: runners.enabled ? (h) => runners.lookupBootstrap(h) : null,
     oidc,

@@ -2922,6 +2922,16 @@ mcp:
   #    tenants: []
   #    env:
   #      DRAWIO_ICON_SERVICE_URL: "off"
+  #  pageforge:
+  #    enabled: true
+  #    image: registry.example.com/axle/mcp-pageforge@sha256:...
+  #    tenants: []
+  #    env:
+  #      CONTROL_API_URL: http://control-api.platform.svc.cluster.local:8080
+  #      MCP_DRAWIO_URL: http://mcp-drawio.platform.svc.cluster.local:8080/mcp
+  #    platformSecrets:
+  #      - env: CONTROL_API_TOKEN
+  #        key: control-api--MCP_PAGEFORGE_TOKEN
   #  planka:
   #    enabled: true
   #    image: registry.example.com/axle/mcp-planka@sha256:...

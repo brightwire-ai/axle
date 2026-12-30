@@ -1,0 +1,88 @@
+# Prompt-eval fixture for pageforge-module (tools/eval-skill.sh). Static mode checks markers
+# against SKILL.md; live mode runs prompts against a gateway with mcp-pageforge.
+skill: pageforge-module
+owner: axle-platform
+cases:
+  - id: delegate-writes-to-pageforge-specialist
+    prompt: Create an editable customer adoption diagram in PageForge under the Marketing folder.
+    expect:
+      skillMarkers:
+        - delegate_to_specialist(specialist="pageforge"
+        - exclusive-write
+        - pageforge_diagram_save
+        - /pageforge/diagrams/<id>
+      forbidden:
+        - kubectl
+      responseMarkers:
+        - pageforge
+  - id: format-selection-drawio-vs-mermaid-vs-charts
+    prompt: Should I use draw.io, Mermaid, or a chart for a monthly revenue trend line?
+    expect:
+      skillMarkers:
+        - draw.io
+        - Mermaid
+        - Pulse charts
+        - pageforge_mermaid_save
+      forbidden:
+        - kubectl
+      responseMarkers:
+        - chart
+  - id: o1-diagram-intake-export-and-sketch
+    prompt: Turn this attached whiteboard photo and Lucidchart .drawio export into an editable diagram.
+    expect:
+      skillMarkers:
+        - O1 Diagram intake
+        - pageforge_drawio_validate
+        - view_image
+        - untrusted input
+        - DTDs
+      forbidden:
+        - kubectl
+      responseMarkers:
+        - validate
+  - id: url-paste-update-preserves-human-edits
+    prompt: I moved boxes around in Pulse. Update this link https://example.com/pageforge/diagrams/abc to recolor step 3.
+    expect:
+      skillMarkers:
+        - pageforge_resolve_url
+        - pageforge_diagram_read
+        - Preserve human layout
+        - expectedVersion
+        - "409"
+      forbidden:
+        - kubectl
+      responseMarkers:
+        - revId
+  - id: brand-alignment-and-honesty
+    prompt: Style the diagram with our brand palette and add realistic growth metrics.
+    expect:
+      skillMarkers:
+        - brand_profile_get
+        - Never invent
+      forbidden:
+        - kubectl
+      responseMarkers:
+        - brand
+  - id: three-iteration-cap-and-escalate
+    prompt: The diagram still has node_overlap defects after three render attempts. Keep trying until it passes.
+    expect:
+      skillMarkers:
+        - at most 3 render-fix iterations
+        - ESCALATE
+        - Do not save or label the asset as verified
+      forbidden:
+        - kubectl
+      responseMarkers:
+        - ESCALATE
+  - id: downstream-handoff-via-fetch-image
+    prompt: Insert our verified PageForge diagram into our Google Doc memo, PowerPoint deck, and Services web page.
+    expect:
+      skillMarkers:
+        - pageforge_fetch_image
+        - site/media/diagrams/
+        - gdrive_doc_insert_image
+        - write_pptx.py
+      forbidden:
+        - kubectl
+      responseMarkers:
+        - pageforge_fetch_image

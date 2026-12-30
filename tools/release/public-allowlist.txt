@@ -27,6 +27,7 @@ mcp-image-gen
 mcp-mattermost
 mcp-ms-teams
 mcp-outlook
+mcp-pageforge
 mcp-planka
 mcp-sharepoint
 mcp-sign

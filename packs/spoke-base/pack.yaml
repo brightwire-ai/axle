@@ -370,7 +370,13 @@ name: spoke-base
 #   sharepoint_word_accept_tracked_changes (accept tracked changes into a clean sibling copy);
 #   main allows office_document_accept, sharepoint__sharepoint_word_accept_tracked_changes,
 #   and sharepoint-main__sharepoint_word_accept_tracked_changes.
-version: 0.4.119
+# 0.4.120 (2026-12-30): PageForge MCP delegation Phase 2 — add pageforge-module 1.0.0 and
+#   fixtures/pageforge-module.eval.yaml; upgrade pageforge specialist template to 2.0.0
+#   (exclusiveDomains: [pageforge], typed pageforge_* MCP tools, canSpawn: [engineering, reviewer]);
+#   register pageforge-module, the 8 read-only pageforge_* tools (no wildcard or writes on main),
+#   and pageforge_fetch_image on main (and pageforge_fetch_image on engineering); add short
+#   PageForge handoff notes to website-module, mermaid, and google-docs.
+version: 0.4.120
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -649,6 +655,15 @@ skills:
       production back. Do NOT fork the kit, edit DNS, or use Ghost.
     verification: fixtures/website-module.eval.yaml
     origin: "consolidates site-authoring 2.0.3 and site-review 1.1.1 (2026-10-06). 1.4.0: Website workflow section (one author seat, one whole feedback batch per round, never per tweak, no blind retrigger, each change one card on the spoke's own Website board). 1.4.1: one capable author seat, QA and design reviewers optional. 1.5.0 (axle PRD website-module-and-website-specialist v0.3, P5): the website specialist from the runtime-specialists template, no middle layer; site-promote {sha} by main or engineering; delete op; failed-build fields; push pre-check."
+  - name: pageforge-module
+    owner: axle-platform
+    description: >-
+      Create, update, organize, and reuse editable draw.io diagrams and Mermaid visuals in
+      PageForge via mcp-pageforge and the pageforge specialist. Delegate diagram writes to
+      pageforge, preserve human edits on /pageforge/<kind>/<id> update round-trips, enforce
+      the 3-iteration render-fix cap, and reuse verified exports via pageforge_fetch_image.
+    verification: fixtures/pageforge-module.eval.yaml
+    origin: "1.0.0 (2026-12-30, PageForge MCP delegation plan Phase 2): unified module doctrine for mcp-pageforge, exclusive-write pageforge specialist, O1 intake, URL round-trip, 3-iteration cap, and pageforge_fetch_image downstream handoff"
   - name: sign-module
     owner: axle-platform
     description: >-
@@ -769,7 +784,7 @@ personas:
     description: Chief of staff (fronted); the human front door; hands platform and admin work and code to engineering and verification to reviewer (ADR-009); seeded as agents.entries.main on first boot.
     role: admin
     surface: fronted
-    skills: [blocker-playbook, hub-ticket, customer-onboarding, spoke-diagnostic, mattermost-comms, msteams-comms, teams-meeting-transcripts, email-triage, project-intake, prd-draft, implementation-plan, cards-from-plan, human-gate, project-close, workflow-board, work-topology, rag-search, recall, wiki-upkeep, brand-profile, website-module, sign-module, office-documents, google-drive, google-docs, google-sheets, subagent-lifecycle, runtime-specialists]
+    skills: [blocker-playbook, hub-ticket, customer-onboarding, spoke-diagnostic, mattermost-comms, msteams-comms, teams-meeting-transcripts, email-triage, project-intake, prd-draft, implementation-plan, cards-from-plan, human-gate, project-close, workflow-board, work-topology, rag-search, recall, wiki-upkeep, brand-profile, website-module, pageforge-module, sign-module, office-documents, google-drive, google-docs, google-sheets, subagent-lifecycle, runtime-specialists]
     templates:
       soul: defaults/personas/main/SOUL.md
       agents: defaults/personas/main/AGENTS.md
@@ -781,7 +796,7 @@ personas:
     # Doctrine summary; the OpenClaw policy (server__tool names, inherited tools for children) is
     # defaults/agents.local.json5, refreshed every boot under the chart value pack.refreshPersonaPolicy.
     tools:
-      allow: [delegate_to_specialist, sessions_send, sessions_spawn, sessions_yield, sessions_list, message, memory, web_fetch, web_scrape, web_map, web_crawl, web_extract, web_crawl_status, web_crawl_schedule, web_usage, cron, office_document_accept, sharepoint__sharepoint_word_accept_tracked_changes, sharepoint-main__sharepoint_word_accept_tracked_changes, control_api_request, diagram_render, gdrive_doc_insert_image, gdrive_slides_insert_image, site_preview_push, mail/*, rag/*, mempalace/*, gdrive/*, github/*, planka/*, planka-main/*, sign-main/*]
+      allow: [delegate_to_specialist, sessions_send, sessions_spawn, sessions_yield, sessions_list, message, memory, web_fetch, web_scrape, web_map, web_crawl, web_extract, web_crawl_status, web_crawl_schedule, web_usage, cron, office_document_accept, sharepoint__sharepoint_word_accept_tracked_changes, sharepoint-main__sharepoint_word_accept_tracked_changes, control_api_request, diagram_render, gdrive_doc_insert_image, gdrive_slides_insert_image, pageforge_fetch_image, site_preview_push, mail/*, rag/*, mempalace/*, gdrive/*, github/*, planka/*, planka-main/*, sign-main/*, pageforge_list_folders, pageforge_list_assets, pageforge_resolve_url, pageforge_diagram_read, pageforge_mermaid_read, pageforge_drawio_reference, pageforge_drawio_search_shapes, pageforge_drawio_validate]
       deny: [exec, process, gateway]
       byTier: { read: allow, write: allow, destructive: ask, financial: deny, identity: ask, exec: deny }
     delegation:
@@ -803,7 +818,7 @@ personas:
     # exec is allowed here only for the office group's sandboxed writers; the chart denies it unless the profile
     # enables sandboxed exec. Bare workers on its own id (tier 3) only.
     tools:
-      allow: [sessions_send, sessions_list, sessions_spawn, sessions_yield, memory, cron, exec, control_api_request, diagram_render, gdrive_doc_insert_image, site_preview_push, rag/*, mempalace/*, gdrive/*, github/*, planka/*, planka-engineering/*, sign-engineering/*, web_scrape, web_map, web_crawl, web_extract, web_crawl_status, web_crawl_schedule, web_usage]
+      allow: [sessions_send, sessions_list, sessions_spawn, sessions_yield, memory, cron, exec, control_api_request, diagram_render, gdrive_doc_insert_image, pageforge_fetch_image, site_preview_push, rag/*, mempalace/*, gdrive/*, github/*, planka/*, planka-engineering/*, sign-engineering/*, web_scrape, web_map, web_crawl, web_extract, web_crawl_status, web_crawl_schedule, web_usage]
       # toolName is an exact tool or <server>/*. github/* would also deny close and merge, so this list names github_delete_comment. The seat overlay denies *__github_delete_*.
       deny: [process, gateway, message, planka_archive_board, planka_delete_card, github_delete_comment]
       # Broad destructive tier stays deny, including planka/*, sign-*/*, and any other server on the allow list. Close and merge are not this tier.
@@ -923,7 +938,7 @@ files:
   - path: defaults/accounts.local.json5
     sha256: 725a6a1899f96f599e3c33c48296b932141ba84e33b12768385ac7697bc9173e
   - path: defaults/agents.local.json5
-    sha256: 6cf89f06e0ac904720dd5d4bc1b3f8ae6268129e6966dfef1608683de219b3d8
+    sha256: fce0bbe5bca52662d6adfd15f48f36a9016cd16b7ce38372ded380caf6c2c29c
   - path: defaults/bindings.local.json5
     sha256: 9902fadf18e90603fc43ab67fa45afb52b2dd84e69f670301725c25051f29bfe
   - path: defaults/mcp.local.json5
@@ -953,7 +968,7 @@ files:
   - path: defaults/personas/reviewer/SOUL.md
     sha256: d3f136fd264174847fe299b1b54ebe8a1bf053e9a1e41f97729a6a93a30b1906
   - path: groups/google-workspace/skills/google-docs/SKILL.md
-    sha256: 24da3de999e8436adcc2dd1a3d5e09c82539261d3b3e701d9826521e61797093
+    sha256: c9ac04d513e0a8fa2c465ac02ecd4b179ac41adf2361f41b3e1fcffa6bdf9347
   - path: groups/google-workspace/skills/google-drive/SKILL.md
     sha256: 256affbdb22402f73bf834a194ffffb812623718bf7bf03dce506b1feb6b6673
   - path: groups/google-workspace/skills/google-sheets/SKILL.md
@@ -999,7 +1014,7 @@ files:
   - path: plugins/control-api/dist/render.js
     sha256: 580424295e6b7aee752a2de2ed4e0a21769e14c284766c2d3ca3305b51eceae2
   - path: plugins/control-api/openclaw.plugin.json
-    sha256: 8f6c6e86f71dce48bd2ed9a92f51bf029a3a3a22400abafe84687bdda30f1809
+    sha256: e0fa0bf6dcdbe80f3de0471ca6d62a8b75284a80de1f9e73348531fa8a967c0d
   - path: plugins/control-api/package.json
     sha256: cef4d582df2137b051e90f6adac02193a6293d757c7cfd9a4f731290d0191847
   - path: plugins/deployment-profile/dist/index.js
@@ -1103,13 +1118,15 @@ files:
   - path: skills/mercury-books-sync/SKILL.md
     sha256: 414b8fec36f4c1a4fb979868775ac8b3bfc36225b40d9610f114e215d7335ea2
   - path: skills/mermaid/SKILL.md
-    sha256: 7b16407241d8b2c1f02e6a0fc159c8c84f907bf76825342af2754eb86ed25132
+    sha256: 959b1eccf413ee5fcee5339ec824f85f6cd7d1559ba1401b985356a42639eb7d
   - path: skills/msteams-comms/SKILL.md
     sha256: 335d183cb3dd43c0710842d432bf8158284e0cdc24fe688508b74cf2f3eec445
   - path: skills/msteams-comms/references/format.md
     sha256: a7aa87c1d1b2e97990b599381e5973fc3ae8c71c1113a5acae5be85210556a84
   - path: skills/office-documents/SKILL.md
     sha256: 35afc186722fa86083f88c0cbed53900a0a06676cf1808c9d7d3cf0cede2352a
+  - path: skills/pageforge-module/SKILL.md
+    sha256: 4e0260b67753b913c4f30dc976d2b49e21eb7f2800c65c61e1a4a131bb817208
   - path: skills/prd-draft/SKILL.md
     sha256: bebe16b84bd171b05699df52a63174faaba82ea9fddba19036ac46137bdb365e
   - path: skills/project-close/SKILL.md
@@ -1123,9 +1140,9 @@ files:
   - path: skills/report-skill-bug/SKILL.md
     sha256: ac3bd4584d20a09c6b202c72d736d076b9275f6a20bbf67fa35ed2471a8b8e44
   - path: skills/runtime-specialists/SKILL.md
-    sha256: d874fbde3c71b0726b79a19d2c5cdfbbb014ff0429a2e3afc8f4327450efce0c
+    sha256: dc096e7e56da7f8269726e3f31a2c30b0db7dc819a7492142cc0827f6a809d39
   - path: skills/runtime-specialists/templates/README.md
-    sha256: 00c0b4c468c1c0c8e0ec27b3fa9b596fdd44dc2a05cb0cc4714f5a6a58828313
+    sha256: b112d0d5d7981d0afd2b6e417604e32f62be0675ba4fcf9d4036ec8dbb0b55a1
   - path: skills/runtime-specialists/templates/accounting/AGENTS.md
     sha256: a4fc8c97cf94fefff89513d9abc6a1a0f970a214305d092117f8f3afabf9a922
   - path: skills/runtime-specialists/templates/accounting/MEMORY.md
@@ -1151,13 +1168,13 @@ files:
   - path: skills/runtime-specialists/templates/outlook/template.json
     sha256: 903598b308c7a99aa746e64f33b36bf4f3c77ca752ee27caa1c6800f37945eaf
   - path: skills/runtime-specialists/templates/pageforge/AGENTS.md
-    sha256: 654b93ad50bb33d87ea0b5712b54e035eb400b85c2e0b74fddbe4d83d07da81e
+    sha256: 8b71171d25fe0d3f0367cc54df299359ec40d8b59ac41c5bfc66839862a81858
   - path: skills/runtime-specialists/templates/pageforge/MEMORY.md
     sha256: b3102102a6862549a386c0df4b0df31c48e6d554f5c5d7d5a3245e6422f679e8
   - path: skills/runtime-specialists/templates/pageforge/SOUL.md
     sha256: ac0baff28b95ca421a88df946b469800bc5ee4f14393ee5156241094b6bce04b
   - path: skills/runtime-specialists/templates/pageforge/template.json
-    sha256: 22c925dbc3de5cb87cf6b3c393733da72f81f1483a35c156633261fee061e8de
+    sha256: 692e61ab7bae065f882a547db921e20067bc84ceff03232eb99cb9c2a9e7f9a8
   - path: skills/runtime-specialists/templates/sales/AGENTS.md
     sha256: 6d69f85ee2bd57a3bd3bd87fb9078a0d2d186c4c553d99412cd42c8e647df9d5
   - path: skills/runtime-specialists/templates/sales/MEMORY.md
@@ -1195,7 +1212,7 @@ files:
   - path: skills/twenty-crm/SKILL.md
     sha256: 4515ef4cfc46b96b9f4def56f63da2fec6ccfc6b67d37511c9dedecd7622a8b6
   - path: skills/website-module/SKILL.md
-    sha256: 3112df9aa63ace3f856013dfbe28cb2ed49398809da7c3e5e7547da577a2c3c3
+    sha256: c0cfda2efaabd14561142f2b5fdcfb3a5fae2ba123b7ad634c16cbb01a1f3f91
   - path: skills/website-module/references/components/sections/Callout.astro
     sha256: fcdf9bee362c0a3e96f0b5197d5ca61176de85b4e31c5638615d051925e90bb1
   - path: skills/website-module/references/components/sections/CaseStudy.astro

@@ -10,6 +10,7 @@ One directory per specialty. Main creates a seat from a template in one
 | Sales | `sales/` | shipped (1.1.0): offer once, create on an explicit yes; no default cron |
 | Outlook Mail & Calendar | `outlook/` | shipped (1.0.0): ADR-020 draft-only Outlook seat (14 read/draft tools, 5 explicit denies, zero SharePoint/Drive) |
 | Gmail Mail & Calendar | `gmail/` | shipped (1.0.0): ADR-020 draft-only Gmail + Calendar seat (`gmail` + `gcal`, zero `gdrive`, opt-in admin-approved `gmailDraftDeletes`) |
+| PageForge | `pageforge/` | shipped (2.0.0): exclusive-write diagram & Mermaid specialist (`mcp-pageforge`, `pageforge-module`, `mermaid`) |
 
 ## Shape of a template
 
@@ -38,6 +39,4 @@ sends the spoke's own review/QA and build seats (`runtime-specialists`, spawn ri
    `python3 packs/tools/check-specialist-templates.py` from the repository root. Run it by hand: no CI
    job, lint script or Makefile target runs it. The checker enforces the baseline,
    `defaultDataAccess`, `exclusiveDomains`, `laneContract`, Outlook's 5-tool deny list, the routing
-   words, the field caps and the non-main bootstrap budget. As of 2026-12-26 it exits 1 on `pageforge/`
-   (`body.canSpawn` is empty; the checker requires `engineering` and `reviewer`) and passes the other
-   five templates.
+   words, the field caps and the non-main bootstrap budget. All six shipped templates pass.

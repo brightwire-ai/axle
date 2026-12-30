@@ -391,23 +391,55 @@ test('dependency-steward projects read-only repo, RAG, memory, and scoped Planka
   assert.equal(other.includes('github__github_get_file'), false);
 });
 
-test('pageforge specialist receives control_api_request and authoring tools without site_preview_push or exec, with codeMode disabled', async () => {
+test('pageforge-module skill and pageforge data domain grant typed MCP tools and authoring tools without control_api_request, site_preview_push, or exec, with codeMode disabled', async () => {
   const pfSpec = {
     ...row().spec,
     id: 'pageforge',
-    skills: ['brand-profile', 'rag-search', 'recall'],
+    dataAccess: ['workspace', 'pageforge'],
+    skills: ['pageforge-module', 'brand-profile', 'rag-search', 'recall'],
   };
   const allow = toolsFor(pfSpec);
-  for (const tool of ['edit', 'ls', 'view_image', 'brand_profile_get', 'control_api_request']) {
+  for (const tool of [
+    'edit',
+    'ls',
+    'view_image',
+    'brand_profile_get',
+    'pageforge-pageforge__pageforge_list_folders',
+    'pageforge-pageforge__pageforge_diagram_render',
+    'pageforge-pageforge__pageforge_diagram_save',
+    'pageforge-pageforge__pageforge_mermaid_save',
+    'pageforge-pageforge__pageforge_resolve_url',
+  ]) {
     assert.ok(allow.includes(tool), `expected ${tool} in ${allow.join(',')}`);
   }
-  for (const forbidden of ['site_preview_push', 'exec', 'browser']) {
+  for (const forbidden of ['control_api_request', 'site_preview_push', 'exec', 'browser']) {
     assert.equal(allow.includes(forbidden), false, `must not include ${forbidden}`);
   }
   assert.equal(projectEntry(pfSpec).tools.codeMode, false);
+
+  const bySkillSpec = {
+    ...row().spec,
+    id: 'diagram-helper',
+    dataAccess: ['workspace'],
+    skills: ['pageforge-module'],
+  };
+  assert.equal(projectEntry(bySkillSpec).tools.codeMode, false);
+
+  const byDomainSpec = {
+    ...row().spec,
+    id: 'visual-ops',
+    dataAccess: ['workspace', 'pageforge'],
+    skills: [],
+  };
+  assert.equal(projectEntry(byDomainSpec).tools.codeMode, false);
+
+  const websiteSpec = { ...row().spec, id: 'website', skills: ['website-module'] };
+  assert.ok(toolsFor(websiteSpec).includes('pageforge_fetch_image'));
+
   const otherSpec = { ...row().spec, id: 'marketing-helper' };
   const other = toolsFor(otherSpec);
   assert.equal(other.includes('control_api_request'), false);
+  assert.equal(other.includes('pageforge-marketing-helper__pageforge_diagram_save'), false);
   assert.equal(projectEntry(otherSpec).tools.codeMode, undefined);
 
   const t = await tree();
@@ -417,8 +449,9 @@ test('pageforge specialist receives control_api_request and authoring tools with
         row({
           id: 'pageforge',
           name: 'PageForge',
-          dataAccess: ['workspace'],
-          skills: [],
+          dataAccess: ['workspace', 'pageforge'],
+          exclusiveDomains: ['pageforge'],
+          skills: ['pageforge-module'],
         }),
       ],
       overlayDir: t.overlayDir,

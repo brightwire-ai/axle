@@ -158,6 +158,7 @@ test('website-module skills project preview tools and not a publish tool', () =>
       'brand_profile_get',
       'control_api_request',
       'site_preview_push',
+      'pageforge_fetch_image',
     ],
   );
   const plain = toolsFor(normalizeSpecialist(marketing()));
@@ -796,25 +797,73 @@ test('dependencyStewardReads requires human admin approval on dependency-steward
   assert.equal(hubPending.approval, 'hub-admin');
 });
 
-test('pageforge specialist receives control_api_request and authoring tools without site_preview_push or exec, with codeMode disabled', () => {
+test('pageforge-module skill and pageforge data domain grant typed MCP tools and authoring tools without control_api_request, site_preview_push, or exec, with codeMode disabled', () => {
   const pfSpec = normalizeSpecialist(
     marketing({
       id: 'pageforge',
       name: 'PageForge',
-      dataAccess: ['workspace'],
-      skills: ['brand-profile', 'rag-search', 'recall'],
+      dataAccess: ['workspace', 'pageforge'],
+      skills: ['pageforge-module', 'brand-profile', 'rag-search', 'recall'],
     }),
   );
   const allow = toolsFor(pfSpec);
-  for (const tool of ['edit', 'ls', 'view_image', 'brand_profile_get', 'control_api_request']) {
+  for (const tool of [
+    'edit',
+    'ls',
+    'view_image',
+    'brand_profile_get',
+    'pageforge-pageforge__pageforge_list_folders',
+    'pageforge-pageforge__pageforge_diagram_render',
+    'pageforge-pageforge__pageforge_diagram_save',
+    'pageforge-pageforge__pageforge_mermaid_save',
+    'pageforge-pageforge__pageforge_resolve_url',
+  ]) {
     assert.ok(allow.includes(tool), `expected ${tool} in ${allow.join(',')}`);
   }
-  for (const forbidden of ['site_preview_push', 'exec', 'browser']) {
+  for (const forbidden of ['control_api_request', 'site_preview_push', 'exec', 'browser']) {
     assert.equal(allow.includes(forbidden), false, `must not include ${forbidden}`);
   }
   assert.equal(projectEntry(pfSpec).tools.codeMode, false);
+
+  const bySkillSpec = normalizeSpecialist(
+    marketing({
+      id: 'diagram-helper',
+      name: 'Diagram Helper',
+      dataAccess: ['workspace'],
+      skills: ['pageforge-module'],
+    }),
+  );
+  assert.equal(projectEntry(bySkillSpec).tools.codeMode, false);
+  for (const tool of ['edit', 'ls', 'view_image', 'brand_profile_get']) {
+    assert.ok(toolsFor(bySkillSpec).includes(tool), `expected ${tool} for pageforge-module skill`);
+  }
+
+  const byDomainSpec = normalizeSpecialist(
+    marketing({
+      id: 'visual-ops',
+      name: 'Visual Ops',
+      dataAccess: ['workspace', 'pageforge'],
+      skills: ['rag-search'],
+    }),
+  );
+  assert.equal(projectEntry(byDomainSpec).tools.codeMode, false);
+
   const otherSpec = normalizeSpecialist(marketing({ id: 'marketing-helper' }));
   const other = toolsFor(otherSpec);
   assert.equal(other.includes('control_api_request'), false);
+  assert.equal(other.includes('pageforge-marketing-helper__pageforge_diagram_save'), false);
   assert.equal(projectEntry(otherSpec).tools.codeMode, undefined);
+
+  const websiteSpec = normalizeSpecialist(marketing({ id: 'website', skills: ['website-module'] }));
+  assert.ok(toolsFor(websiteSpec).includes('pageforge_fetch_image'));
+
+  const ent = readSpokeEntitlement(
+    'documents:\n  provider: none\n',
+    {},
+    {
+      hubText: 'governedGateway:\n  tenants:\n    acme:\n      servers:\n        - pageforge\n',
+      slug: 'acme',
+    },
+  );
+  assert.ok(ent.dataAccess.includes('pageforge'));
 });

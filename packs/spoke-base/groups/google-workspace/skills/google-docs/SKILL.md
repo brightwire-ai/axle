@@ -211,3 +211,12 @@ Highlights, anchored comments and suggestion-mode edits cannot be created throug
 
 Refusals (outside the folder, writes disabled, text over the size cap, not configured) are
 explained in google-drive; do not retry a refused write in a loop.
+
+## PageForge PNG handoff
+
+To embed an existing verified PageForge diagram instead of rendering fresh Mermaid,
+call `pageforge_fetch_image` (returns a 2x PNG path under `diagrams/`, <= 2 MiB), look
+up the exact target heading with `gdrive_doc_outline`, and call
+`gdrive_doc_insert_image` with `docId`, `heading`, and that `file` path. Keep the
+editable `/pageforge/<kind>/<id>` link noted in the reply; delegate diagram changes to
+the `pageforge` specialist (see `pageforge-module`).

@@ -17,6 +17,7 @@ import {
   actorOf,
   hasScope,
   mcpGithubRouteScope,
+  mcpPageforgeRouteScope,
   mcpPlankaRouteScope,
   PERSONA_RE,
   parseBearer,
@@ -4252,6 +4253,15 @@ export function buildRouter(svc) {
         return;
       throw new HttpError(403, 'module credential permits own-tenant HTML only');
     }
+    if (principal.kind === 'mcp-pageforge') {
+      if (kind !== 'diagram' && kind !== 'drawio')
+        throw new HttpError(403, 'mcp-pageforge may render diagrams only; render/html is hub-only');
+      if (principal.slug !== slug)
+        throw new HttpError(403, 'mcp-pageforge renders only its own tenant');
+      if (!renderAllow.has(slug))
+        throw new HttpError(403, 'this tenant is not on the render allowlist (render.tenants)');
+      return;
+    }
     if (principal.kind === 'tenant') {
       if (kind !== 'diagram' && kind !== 'drawio')
         throw new HttpError(403, 'tenant tokens may render diagrams only; render/html is hub-only');
@@ -4276,40 +4286,46 @@ export function buildRouter(svc) {
     }
     return cur;
   };
-  for (const kind of ['diagram', 'drawio', 'html']) {
-    r.add('POST', `/api/tenants/:slug/render/${kind}`, async ({ principal, params, body }) => {
-      requireRenderer(principal, params.slug, kind);
-      if (!renders?.enabled)
+  const runAuthorizedRender = async (principal, slug, kind, body) => {
+    requireRenderer(principal, slug, kind);
+    if (!renders?.enabled)
+      throw new HttpError(
+        503,
+        renders?.disabledReason || 'render service is not configured (RENDER_URL)',
+      );
+    const tenantCaller =
+      principal.kind === 'tenant' ||
+      principal.kind === 'module' ||
+      principal.kind === 'mcp-pageforge';
+    if (tenantCaller && renderDailyCap > 0) {
+      const { count } = dayCountOf(slug);
+      if (count >= renderDailyCap) {
+        log.warn('render daily cap reached', {
+          slug,
+          cap: renderDailyCap,
+          code: 'quota',
+        });
         throw new HttpError(
-          503,
-          renders?.disabledReason || 'render service is not configured (RENDER_URL)',
+          429,
+          `daily render cap reached for ${slug} (${renderDailyCap} renders per day)`,
+          { code: 'quota', cap: renderDailyCap },
         );
-      const tenantCaller = principal.kind === 'tenant' || principal.kind === 'module';
-      if (tenantCaller && renderDailyCap > 0) {
-        const { count } = dayCountOf(params.slug);
-        if (count >= renderDailyCap) {
-          log.warn('render daily cap reached', {
-            slug: params.slug,
-            cap: renderDailyCap,
-            code: 'quota',
-          });
-          throw new HttpError(
-            429,
-            `daily render cap reached for ${params.slug} (${renderDailyCap} renders per day)`,
-            { code: 'quota', cap: renderDailyCap },
-          );
-        }
       }
-      await tenants.mustExist(params.slug);
-      const dayCount = tenantCaller ? dayCountOf(params.slug).count + 1 : null;
-      const out = await renders[kind](params.slug, body, {
-        actor: actorOf(principal),
-        dayCount,
-        caller: principal.kind === 'module' ? 'module' : 'agent',
-      });
-      if (tenantCaller) dayCountOf(params.slug).count += 1;
-      return out;
+    }
+    await tenants.mustExist(slug);
+    const dayCount = tenantCaller ? dayCountOf(slug).count + 1 : null;
+    const out = await renders[kind](slug, body, {
+      actor: actorOf(principal),
+      dayCount,
+      caller: principal.kind === 'module' ? 'module' : 'agent',
     });
+    if (tenantCaller) dayCountOf(slug).count += 1;
+    return out;
+  };
+  for (const kind of ['diagram', 'drawio', 'html']) {
+    r.add('POST', `/api/tenants/:slug/render/${kind}`, async ({ principal, params, body }) =>
+      runAuthorizedRender(principal, params.slug, kind, body),
+    );
   }
 
   // ---- PageForge 2.0 out-of-Pulse agent endpoints (D05, pageforge.js) ----
@@ -4318,6 +4334,7 @@ export function buildRouter(svc) {
     if (principal.kind === 'human' && principal.role === 'hub-admin' && principal.binding === 'hub')
       return;
     if (principal.kind === 'tenant' && principal.slug === slug) return;
+    if (principal.kind === 'mcp-pageforge' && principal.slug === slug) return;
     throw new HttpError(403, 'PageForge access is limited to the owning tenant or hub');
   };
   const ensurePageforge = async (principal, slug) => {
@@ -4326,12 +4343,66 @@ export function buildRouter(svc) {
       throw new HttpError(503, 'PageForge storage is not configured (SITE_BUCKET_TEMPLATE)');
     await tenants.mustExist(slug);
   };
+  const findPageforgeOwner = async (slug) => {
+    if (typeof specialists?.repo?.list !== 'function') return null;
+    const rows = await specialists.repo.list(slug);
+    if (!Array.isArray(rows)) return null;
+    const active = rows.filter((row) => row?.status === 'active');
+    const explicit = active.find((row) => {
+      const specDomains = Array.isArray(row?.spec?.exclusiveDomains)
+        ? row.spec.exclusiveDomains
+        : [];
+      const topDomains = Array.isArray(row?.exclusiveDomains) ? row.exclusiveDomains : [];
+      return specDomains.includes('pageforge') || topDomains.includes('pageforge');
+    });
+    if (explicit?.id) return explicit.id;
+    const byId = active.find((row) => row?.id === 'pageforge');
+    return byId?.id || null;
+  };
+  // mcp-pageforge sits behind mcp-pageforge-strict (governed-gateway only), uses hub-only
+  // MCP_PAGEFORGE_TOKEN, and sets X-Axle-Persona strictly from the Ed25519 v2
+  // X-Axle-Tenant-Signature verified in services/mcp/pageforge/src/tenant-header.ts
+  // (same internal trust boundary as mcp-github and mcp-planka).
+  const ensurePageforgeWrite = async (principal, slug) => {
+    await ensurePageforge(principal, slug);
+    const isMcpPageforge = principal.kind === 'mcp-pageforge';
+    const isTenantSpoke = principal.kind === 'tenant' && Boolean(principal.persona);
+    if (!isMcpPageforge && !isTenantSpoke) return;
+    const ownerId = await findPageforgeOwner(slug);
+    if (ownerId && principal.persona !== ownerId) {
+      throw new HttpError(
+        403,
+        `PageForge writes are owned by specialist "${ownerId}". Delegate via delegate_to_specialist(specialist="${ownerId}", ...).`,
+      );
+    }
+  };
+  const prefersImageAccept = (header) => {
+    if (typeof header !== 'string' || !header.trim()) return false;
+    let imageQ = -1;
+    let jsonQ = -1;
+    for (const part of header.split(',')) {
+      const [rawType, ...params] = part.trim().split(';');
+      const type = rawType.trim().toLowerCase();
+      let q = 1;
+      for (const p of params) {
+        const m = /^q\s*=\s*([0-9.]+)$/i.exec(p.trim());
+        if (m) {
+          const parsed = Number.parseFloat(m[1]);
+          if (Number.isFinite(parsed)) q = parsed;
+        }
+      }
+      if (q <= 0) continue;
+      if (type.startsWith('image/')) imageQ = Math.max(imageQ, q);
+      else if (type === 'application/json') jsonQ = Math.max(jsonQ, q);
+    }
+    return imageQ > 0 && imageQ > jsonQ;
+  };
   r.add('GET', '/api/tenants/:slug/pageforge/folders', async ({ principal, params }) => {
     await ensurePageforge(principal, params.slug);
     return pageforge.getFolders(params.slug);
   });
   r.add('POST', '/api/tenants/:slug/pageforge/folders', async ({ principal, params, body }) => {
-    await ensurePageforge(principal, params.slug);
+    await ensurePageforgeWrite(principal, params.slug);
     return pageforge.createFolder(params.slug, body, actorOf(principal));
   });
   r.add('GET', '/api/tenants/:slug/pageforge/assets', async ({ principal, params, query }) => {
@@ -4343,7 +4414,7 @@ export function buildRouter(svc) {
     });
   });
   r.add('POST', '/api/tenants/:slug/pageforge/assets/move', async ({ principal, params, body }) => {
-    await ensurePageforge(principal, params.slug);
+    await ensurePageforgeWrite(principal, params.slug);
     return pageforge.moveAsset(params.slug, body, actorOf(principal));
   });
   r.add('GET', '/api/tenants/:slug/pageforge/diagrams', async ({ principal, params, query }) => {
@@ -4354,7 +4425,7 @@ export function buildRouter(svc) {
     });
   });
   r.add('POST', '/api/tenants/:slug/pageforge/diagrams', async ({ principal, params, body }) => {
-    await ensurePageforge(principal, params.slug);
+    await ensurePageforgeWrite(principal, params.slug);
     return pageforge.createDiagram(params.slug, body, actorOf(principal));
   });
   r.add('GET', '/api/tenants/:slug/pageforge/diagrams/:id', async ({ principal, params }) => {
@@ -4362,14 +4433,14 @@ export function buildRouter(svc) {
     return pageforge.getDiagram(params.slug, params.id);
   });
   r.add('PUT', '/api/tenants/:slug/pageforge/diagrams/:id', async ({ principal, params, body }) => {
-    await ensurePageforge(principal, params.slug);
+    await ensurePageforgeWrite(principal, params.slug);
     return pageforge.saveDiagram(params.slug, params.id, body, actorOf(principal));
   });
   r.add(
     'POST',
     '/api/tenants/:slug/pageforge/diagrams/:id',
     async ({ principal, params, body }) => {
-      await ensurePageforge(principal, params.slug);
+      await ensurePageforgeWrite(principal, params.slug);
       return pageforge.saveDiagram(params.slug, params.id, body, actorOf(principal));
     },
   );
@@ -4381,7 +4452,7 @@ export function buildRouter(svc) {
     });
   });
   r.add('POST', '/api/tenants/:slug/pageforge/mermaid', async ({ principal, params, body }) => {
-    await ensurePageforge(principal, params.slug);
+    await ensurePageforgeWrite(principal, params.slug);
     return pageforge.createMermaid(params.slug, body, actorOf(principal));
   });
   r.add('GET', '/api/tenants/:slug/pageforge/mermaid/:id', async ({ principal, params }) => {
@@ -4389,13 +4460,43 @@ export function buildRouter(svc) {
     return pageforge.getMermaid(params.slug, params.id);
   });
   r.add('PUT', '/api/tenants/:slug/pageforge/mermaid/:id', async ({ principal, params, body }) => {
-    await ensurePageforge(principal, params.slug);
+    await ensurePageforgeWrite(principal, params.slug);
     return pageforge.saveMermaid(params.slug, params.id, body, actorOf(principal));
   });
   r.add('POST', '/api/tenants/:slug/pageforge/mermaid/:id', async ({ principal, params, body }) => {
-    await ensurePageforge(principal, params.slug);
+    await ensurePageforgeWrite(principal, params.slug);
     return pageforge.saveMermaid(params.slug, params.id, body, actorOf(principal));
   });
+  r.add(
+    'GET',
+    '/api/tenants/:slug/pageforge/:kind/:id/export',
+    async ({ req, res, principal, params, query }) => {
+      await ensurePageforge(principal, params.slug);
+      if (principal.kind === 'mcp-pageforge') {
+        const renderKind = params.kind === 'mermaid' ? 'diagram' : 'drawio';
+        requireRenderer(principal, params.slug, renderKind);
+      }
+      const exported = await pageforge.exportAsset(params.slug, params.kind, params.id, {
+        format: query.get('format') || 'png',
+        actor: actorOf(principal),
+        render: (renderKind, renderBody) =>
+          runAuthorizedRender(principal, params.slug, renderKind, renderBody),
+      });
+      if (query.get('raw') === '1' || prefersImageAccept(req.headers.accept)) {
+        const buf = Buffer.from(exported.dataBase64, 'base64');
+        res.writeHead(200, {
+          'content-type': exported.contentType,
+          'content-length': buf.length,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'x-pageforge-rev-id': exported.revId,
+        });
+        res.end(buf);
+        return;
+      }
+      return exported;
+    },
+  );
   r.add('POST', '/api/tenants/:slug/pageforge/resolve-url', async ({ principal, params, body }) => {
     await ensurePageforge(principal, params.slug);
     return pageforge.resolveUrl(params.slug, body?.url);
@@ -8224,6 +8325,7 @@ export function createHandler({
       // Keys are exact paths or patterns with `:slug` (tenant hooks, e.g. /api/tenants/:slug/hooks/planka).
       authenticator.assertGatewayAuditRoute?.(req, url.pathname);
       authenticator.assertMcpGithubRoute?.(req, url.pathname);
+      authenticator.assertMcpPageforgeRoute?.(req, url.pathname);
       const hookMatch = hookRouter.match(req.method, url.pathname);
       if (hookMatch.pathMatched && !hookMatch.route) throw new HttpError(405, 'method not allowed');
       if (hookMatch.route) {
@@ -8324,6 +8426,18 @@ export function createHandler({
         }
         if (principal.slug !== scope.slug) {
           throw new HttpError(403, 'mcp-planka X-Axle-Tenant does not match route tenant slug');
+        }
+      }
+      if (principal.kind === 'mcp-pageforge') {
+        const scope = mcpPageforgeRouteScope(url.pathname);
+        if (!scope || (scope.scope === 'render' && req.method !== 'POST')) {
+          throw new HttpError(
+            403,
+            'mcp-pageforge credential is restricted to PageForge and diagram render routes',
+          );
+        }
+        if (principal.slug !== scope.slug) {
+          throw new HttpError(403, 'mcp-pageforge X-Axle-Tenant does not match route tenant slug');
         }
       }
       const { route, params, pathMatched } = router.match(req.method, url.pathname);

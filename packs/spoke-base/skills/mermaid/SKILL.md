@@ -142,3 +142,12 @@ Mermaid renders only when the site has `@docusaurus/theme-mermaid` and
 - `checks` has no errors and a visual pass is recorded before any embed
 - Destination got the right format (PNG for Docs/Word, SVG for web)
 - No renderer invoked outside `diagram_render`
+
+## PageForge handoff
+
+When a Mermaid visual needs versioned storage, Pulse editing, a shareable
+`/pageforge/mermaid/<id>` link, or later visual updates, delegate to the `pageforge`
+specialist via `delegate_to_specialist(specialist="pageforge", ...)` (see
+`pageforge-module`). It validates, renders via `pageforge_mermaid_render`, saves with
+`pageforge_mermaid_save`, and returns the canonical URL and `revId`. Reuse verified
+exports downstream with `pageforge_fetch_image`.

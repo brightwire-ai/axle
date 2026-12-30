@@ -8,6 +8,10 @@
 //   mcp-github optional dedicated file/env credential for the internal mcp-github server;
 //              restricted to /api/tenants/:slug/hub-repo/*, /api/tenants/:slug/hub-issue,
 //              and (with X-Axle-Tenant: hub) /api/repos/*; binds slug and optional persona.
+//   mcp-pageforge  optional dedicated file/env credential for the internal mcp-pageforge server;
+//                  restricted to /api/tenants/:slug/pageforge(/*) and POST
+//                  /api/tenants/:slug/render/(drawio|diagram) with X-Axle-Tenant === :slug;
+//                  binds slug and optional persona.
 //   hub-agent  a per-persona token minted by POST /api/tokens (kind hub-agent);
 //              carries a role and its scopes; access is per scope, never per slug
 //   tenant     a per-tenant token minted by POST /api/tenants/:slug/tokens; stored
@@ -121,6 +125,37 @@ export function mcpPlankaRouteScope(pathname) {
   return { slug: routeSlug, op: m[2] };
 }
 
+/**
+ * Route scope allowed for the dedicated internal `mcp-pageforge` credential:
+ * strictly `/api/tenants/:slug/pageforge(/*)` and `/api/tenants/:slug/render/(drawio|diagram)`
+ * with `X-Axle-Tenant === :slug`. Every other route fails closed 403.
+ */
+export function mcpPageforgeRouteScope(pathname) {
+  const path = String(pathname || '');
+  const pfMatch = /^\/api\/tenants\/([^/]+)\/pageforge(\/.*)?$/.exec(path);
+  if (pfMatch) {
+    let routeSlug;
+    try {
+      routeSlug = decodeURIComponent(pfMatch[1]);
+    } catch {
+      return null;
+    }
+    if (pfMatch[2] && /(?:^|\/)\.\.(?:\/|$)/.test(pfMatch[2])) return null;
+    return { scope: 'pageforge', slug: routeSlug };
+  }
+  const renderMatch = /^\/api\/tenants\/([^/]+)\/render\/(drawio|diagram)\/?$/.exec(path);
+  if (renderMatch) {
+    let routeSlug;
+    try {
+      routeSlug = decodeURIComponent(renderMatch[1]);
+    } catch {
+      return null;
+    }
+    return { scope: 'render', slug: routeSlug, kind: renderMatch[2] };
+  }
+  return null;
+}
+
 /** Mint a hub-agent token: axh_<persona>_<43 base64url chars>. */
 export function mintHubAgentToken(persona) {
   if (!PERSONA_RE.test(persona)) throw new TypeError('invalid persona');
@@ -157,6 +192,7 @@ export function createAuthenticator({
   gatewayAuditToken = '',
   mcpGithubToken = '',
   mcpPlankaToken = '',
+  mcpPageforgeToken = '',
   lookupTenantToken,
   lookupRunnerToken = null,
   oidc = null,
@@ -196,6 +232,18 @@ export function createAuthenticator({
       (mcpGithubToken && safeEqual(mcpPlankaToken, mcpGithubToken)))
   )
     throw new Error('mcp-planka token must be dedicated, opaque and at least 32 characters');
+
+  if (
+    mcpPageforgeToken &&
+    (mcpPageforgeToken.length < 32 ||
+      !/^[A-Za-z0-9_~+/=-]+$/.test(mcpPageforgeToken) ||
+      /^(axh_|axt_|axr_|axo_|axm_|axp_)/.test(mcpPageforgeToken) ||
+      safeEqual(mcpPageforgeToken, hubToken) ||
+      (gatewayAuditToken && safeEqual(mcpPageforgeToken, gatewayAuditToken)) ||
+      (mcpGithubToken && safeEqual(mcpPageforgeToken, mcpGithubToken)) ||
+      (mcpPlankaToken && safeEqual(mcpPageforgeToken, mcpPlankaToken)))
+  )
+    throw new Error('mcp-pageforge token must be dedicated, opaque and at least 32 characters');
 
   function assertGatewayAuditRoute(
     req,
@@ -241,14 +289,65 @@ export function createAuthenticator({
     }
   }
 
+  function assertMcpPageforgeRoute(
+    req,
+    pathname = new URL(req.url || '/', 'http://localhost').pathname,
+  ) {
+    if (
+      !mcpPageforgeToken ||
+      !safeEqual(parseBearer(req.headers.authorization) || '', mcpPageforgeToken)
+    ) {
+      return;
+    }
+    const route = mcpPageforgeRouteScope(pathname);
+    if (!route || (route.scope === 'render' && req.method !== 'POST')) {
+      throw new HttpError(
+        403,
+        'mcp-pageforge credential is restricted to PageForge and diagram render routes',
+      );
+    }
+  }
+
   async function authenticate(req, { assistantDoor = null } = {}) {
     assertGatewayAuditRoute(req);
     assertMcpGithubRoute(req);
     assertMcpPlankaRoute(req);
+    assertMcpPageforgeRoute(req);
     const token = parseBearer(req.headers.authorization);
     if (!token) throw new HttpError(401, 'authentication required');
     if (gatewayAuditToken && safeEqual(token, gatewayAuditToken))
       return { kind: 'gateway-audit', slug: null };
+    if (mcpPageforgeToken && safeEqual(token, mcpPageforgeToken)) {
+      const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+      const route = mcpPageforgeRouteScope(pathname);
+      if (!route || (route.scope === 'render' && req.method !== 'POST')) {
+        throw new HttpError(
+          403,
+          'mcp-pageforge credential is restricted to PageForge and diagram render routes',
+        );
+      }
+      const rawTenant = String(req.headers['x-axle-tenant'] || '')
+        .trim()
+        .toLowerCase();
+      if (!rawTenant || (rawTenant !== 'hub' && !TENANT_SLUG_RE.test(rawTenant))) {
+        throw new HttpError(403, 'mcp-pageforge credential requires valid X-Axle-Tenant header');
+      }
+      if (rawTenant !== route.slug) {
+        throw new HttpError(403, 'mcp-pageforge X-Axle-Tenant does not match route tenant slug');
+      }
+      const rawPersona = String(req.headers['x-axle-persona'] || '')
+        .trim()
+        .toLowerCase();
+      if (rawPersona && !PERSONA_RE.test(rawPersona)) {
+        throw new HttpError(400, 'invalid X-Axle-Persona header');
+      }
+      return {
+        kind: 'mcp-pageforge',
+        slug: rawTenant,
+        persona: rawPersona || '',
+        binding: rawTenant === 'hub' ? 'hub' : `tenant:${rawTenant}`,
+      };
+    }
     if (mcpPlankaToken && safeEqual(token, mcpPlankaToken)) {
       const pathname = new URL(req.url || '/', 'http://localhost').pathname;
       const route = mcpPlankaRouteScope(pathname);
@@ -464,7 +563,7 @@ export function createAuthenticator({
     throw new HttpError(401, 'invalid token');
   }
 
-  return { authenticate, assertGatewayAuditRoute, assertMcpGithubRoute };
+  return { authenticate, assertGatewayAuditRoute, assertMcpGithubRoute, assertMcpPageforgeRoute };
 }
 
 /**
@@ -605,6 +704,10 @@ export function actorOf(principal) {
         : principal.persona
           ? `mcp-planka:${principal.slug}/${principal.persona}`
           : `mcp-planka:${principal.slug}`;
+    case 'mcp-pageforge':
+      return principal.persona
+        ? `mcp-pageforge:${principal.slug}/${principal.persona}`
+        : `mcp-pageforge:${principal.slug}`;
     case 'module':
       return `module:${principal.slug}:${principal.tokenId}`;
     case 'observer':

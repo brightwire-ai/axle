@@ -1,0 +1,50 @@
+# MCP server package manifest (PRD 14). Every exposed tool carries a risk tier
+# (PRD 14.1); the governed gateway renders this file into its policy and refuses
+# any tool that is not listed here. charts/axle-hub/files/mcp/pageforge/tools.yaml
+# must be an identical copy (chart test).
+apiVersion: axle.dev/v1alpha1
+kind: McpServerManifest
+metadata:
+  name: pageforge
+spec:
+  description: Unified PageForge 2.0 diagram authoring, storage, rendering, and offline draw.io XML tooling via Control API and internal zero-egress mcp-drawio.
+  port: 8080
+  # Uses a scoped platform service token (CONTROL_API_TOKEN / CONTROL_API_TOKEN_FILE)
+  # to reach Control API /api/tenants/:slug/pageforge/* and /render/(drawio|diagram).
+  # Zero external egress; proxies offline XML checks to internal mcp-drawio.
+  credentials:
+    keys: []
+  egress:
+    - description: Hub Control API and internal zero-egress mcp-drawio inside the platform namespace only.
+      hosts: []
+  defaults:
+    rateLimitPerMinute: 60
+  tools:
+    - name: pageforge_list_folders
+      tier: read
+    - name: pageforge_list_assets
+      tier: read
+    - name: pageforge_resolve_url
+      tier: read
+    - name: pageforge_diagram_read
+      tier: read
+    - name: pageforge_mermaid_read
+      tier: read
+    - name: pageforge_drawio_reference
+      tier: read
+    - name: pageforge_drawio_search_shapes
+      tier: read
+    - name: pageforge_drawio_validate
+      tier: read
+    - name: pageforge_create_folder
+      tier: write
+    - name: pageforge_move_asset
+      tier: write
+    - name: pageforge_diagram_render
+      tier: write
+    - name: pageforge_diagram_save
+      tier: write
+    - name: pageforge_mermaid_render
+      tier: write
+    - name: pageforge_mermaid_save
+      tier: write

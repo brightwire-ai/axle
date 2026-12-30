@@ -90,6 +90,37 @@ spec:
         - port: {{ .Values.controlApi.port }}
           protocol: TCP
 {{- end }}
+{{- $pfMcp := (((.Values.mcp).servers) | default dict).pageforge | default dict }}
+{{- if and .Values.controlApi.enabled $pfMcp.enabled }}
+---
+# mcp-pageforge -> Control API internal delegation (/api/tenants/:slug/pageforge/*,
+# /api/tenants/:slug/render/(drawio|diagram)). The platform ingress allow for
+# control-api does not name mcp-pageforge.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-ingress-control-api-mcp-pageforge
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-pageforge
+              axle.dev/component: mcp-server
+      ports:
+        - port: {{ .Values.controlApi.port }}
+          protocol: TCP
+{{- end }}
 {{- $plankaMcp := (((.Values.mcp).servers) | default dict).planka | default dict }}
 {{- $io := (((.Values.runners).issueOwnership) | default dict) }}
 {{- if and .Values.controlApi.enabled $plankaMcp.enabled (or (eq ($io.enabled | default false) true) (.Values.controlApi.mcpPlanka | default dict).enabled) }}
