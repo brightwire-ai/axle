@@ -515,11 +515,11 @@ files:
   - path: skills/pack-authoring/SKILL.md
     sha256: 37e3e38e21aa5bfb7fd14ca85490723db9f4190f87cb273f93b38dcfc96ec347
   - path: skills/plan-document/SKILL.md
-    sha256: cb71d7061a410d26cb0b6383f125b79208151cb0b95644c2bc65e8dc1f42be38
+    sha256: acf786a17caa20f3e7156a93cc3af717ee78033b94b400420994e0e14e858004
   - path: skills/platform-issue/SKILL.md
     sha256: 2b481f80544ffb09838889e927b035ca8567b9bf00931e70a252815acb570423
   - path: skills/seat-activation/SKILL.md
-    sha256: 6584b780c2928370b008e22d6e1e0e435d8579fa8c61b8ca0dfd0f1beb6255e6
+    sha256: b05a333d66d8e4b32d14733d18487f1ba00e30e4e8e654449fd9ed280ae7c5b8
   - path: skills/specialist-verification/SKILL.md
     sha256: 2ce2293fbe5535f2e18fc70f0de14c1f2d8b1181e0b1f5c15089e9e5609956c2
   - path: skills/specialist-verification/check.sh

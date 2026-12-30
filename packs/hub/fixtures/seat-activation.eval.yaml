@@ -9,6 +9,12 @@ cases:
     skillMarkers:
     - 'application.mode: deployment-seat'
     - POST /api/runners
+    - '{"cardId": "<id>"}'
+    - tenants/<slug>/pack.yaml
+    - tenants/<slug>/defaults/agents.local.json5
+    - 'spawnable:'
+    - defaults/personas/main/AGENTS.md
+    - /tmp/seat-activation-compose
     - composes
     - pack-pin
     - requireIdle
@@ -21,6 +27,7 @@ cases:
     forbidden:
     - openclaw agents add
     - kubectl
+    - tenants/<slug>/**
     responseMarkers:
     - pack PR
 - id: customer-spoke-pin

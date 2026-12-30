@@ -176,7 +176,7 @@ test('card templates extracted from the hub packs parse with no dispatch gaps', 
       }
     }
   }
-  assert.ok(extracted.length >= 6, 'expected card templates in both hub packs');
+  assert.equal(extracted.length, 11, 'expected every card template in both hub packs');
   for (const item of extracted) {
     const spec = parseCardBrief(item.description, { cardId: CARD_ID });
     assert.equal(spec.runner, 'coding', item.file);
@@ -224,20 +224,41 @@ test('seat-activation card is parsed from the skill template', () => {
   for (const pack of PACKS) {
     const text = readFileSync(join(ROOT, pack, 'skills/seat-activation/SKILL.md'), 'utf8');
     const templates = extractCardTemplates(text);
-    assert.equal(templates.length, 1, `${pack} seat-activation must contain one card template`);
-    const spec = parseCardBrief(materializeTemplate(templates[0]), { cardId: CARD_ID });
-    assert.equal(spec.repo, 'example-org/agent-packs');
-    assert.deepEqual(spec.owns, [
+    assert.equal(
+      templates.length,
+      2,
+      `${pack} seat-activation must contain default and spawnable cards`,
+    );
+    const specs = templates.map((template) =>
+      parseCardBrief(materializeTemplate(template), { cardId: CARD_ID }),
+    );
+    const plain = specs.find((spec) => spec.owns.length === 2);
+    const spawnable = specs.find((spec) =>
+      spec.owns.includes('tenants/roster-canary/defaults/personas/main/AGENTS.md'),
+    );
+    assert.ok(plain, `${pack} default seat-activation card must own the two pack files`);
+    assert.ok(spawnable, `${pack} spawnable seat-activation card must own main AGENTS.md`);
+    assert.equal(plain.repo, 'example-org/agent-packs');
+    assert.deepEqual(plain.owns, [
       'tenants/roster-canary/pack.yaml',
       'tenants/roster-canary/defaults/agents.local.json5',
     ]);
-    assert.equal(spec.budgetUsd, 5);
-    assert.equal(spec.timeoutSeconds, 1800);
-    assert.match(spec.brief, /compose, never copy/);
-    assert.deepEqual(dispatchGaps(materializeTemplate(templates[0])), []);
-    assert.doesNotMatch(templates[0], /\/\*\*/);
-    for (const glob of spec.owns) {
-      assert.doesNotMatch(glob, /\*/, `${pack} seat-activation owns must be exact files`);
+    assert.deepEqual(spawnable.owns, [
+      'tenants/roster-canary/pack.yaml',
+      'tenants/roster-canary/defaults/agents.local.json5',
+      'tenants/roster-canary/defaults/personas/main/AGENTS.md',
+    ]);
+    assert.equal(plain.budgetUsd, 5);
+    assert.equal(plain.timeoutSeconds, 1800);
+    assert.match(plain.brief, /compose, never copy/);
+    assert.match(text, /spawnable:/);
+    for (const template of templates) {
+      assert.deepEqual(dispatchGaps(materializeTemplate(template)), []);
+      assert.doesNotMatch(template, /\/\*\*/);
+      const spec = parseCardBrief(materializeTemplate(template), { cardId: CARD_ID });
+      for (const glob of spec.owns) {
+        assert.doesNotMatch(glob, /\*/, `${pack} seat-activation owns must be exact files`);
+      }
     }
   }
 });
@@ -246,18 +267,27 @@ test('plan-document checks draft policy before dispatch', () => {
   for (const pack of PACKS) {
     const text = readFileSync(join(ROOT, pack, 'skills/plan-document/SKILL.md'), 'utf8');
     const step = text.slice(text.indexOf('5. **Brief ONE runner**'));
-    const policy = step.indexOf('RUNNER_REPO_POLICIES');
+    const policy = step.indexOf('hub/values.yaml');
     const post = step.indexOf('POST /api/runners');
     const blocked = step.indexOf('## REPORT blocked');
-    assert.ok(policy >= 0, `${pack} plan-document must name RUNNER_REPO_POLICIES`);
+    assert.ok(policy >= 0, `${pack} plan-document must read fleet hub/values.yaml`);
     assert.ok(post >= 0, `${pack} plan-document must dispatch with POST /api/runners`);
-    assert.ok(policy < post, `${pack} plan-document must check the runner policy before the POST`);
+    assert.ok(policy < post, `${pack} plan-document must read the runner policy before the POST`);
     assert.ok(
       blocked >= 0 && blocked < post,
       `${pack} plan-document must block on the card before the POST`,
     );
+    assert.match(step.slice(0, post), /runners\.repoPolicies/);
+    assert.match(step.slice(0, post), /RUNNER_REPO_POLICIES/);
     assert.match(step.slice(0, post), /draft: true/);
     assert.match(step.slice(0, post), /do not POST/);
+    assert.match(step.slice(0, post), /cannot be read/);
+    assert.doesNotMatch(
+      text,
+      /POST \/api\/runners\/<id>\/ready/,
+      `${pack} plan-document must leave draft readiness to a human`,
+    );
+    assert.match(text, /human marks it ready/);
   }
 });
 
