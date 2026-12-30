@@ -2904,6 +2904,74 @@ test('sweep.run: act mode moves OWNS_OVERLAP / escalated cards to Human Review b
   }
 });
 
+test('sweep.run: act mode escalates into an Admin Review list id and holds mixed review boards with an audit', async () => {
+  const adminBoard = board([
+    card({
+      id: 'C01',
+      list: 'In Progress',
+      lastComment: { shape: 'DISPATCH', kind: null, by: 'owner-persona', at: h(9) },
+    }),
+  ]);
+  adminBoard.lists = adminBoard.lists.map((list) =>
+    list.name === 'Human Review' ? { ...list, name: 'Admin Review' } : list,
+  );
+  const mixedBoard = board(
+    [
+      card({
+        id: 'C01',
+        list: 'In Progress',
+        lastComment: { shape: 'DISPATCH', kind: null, by: 'owner-persona', at: h(9) },
+      }),
+    ],
+    { boardId: 'b2', boardName: 'Mixed review' },
+  );
+  mixedBoard.lists = [...mixedBoard.lists, { id: 'l-admin', name: 'Admin Review', cards: 0 }];
+  const pool = new MemPool({ project_findings: [] });
+  for (const boardId of ['b1', 'b2'])
+    for (let i = 0; i < 2; i++)
+      pool.tables.project_findings.push({
+        id: `${boardId}-f${i}`,
+        slug: 'canary',
+        board_id: boardId,
+        card_id: 'C01',
+        rule: 'NO_REPORT',
+        run_id: `old${boardId}${i}`,
+        action: 'turn',
+        created_at: new Date(NOW - (i + 1) * 3600_000),
+        _seq: i,
+      });
+  const gw = fakeGateway({
+    boards: { b1: adminBoard, b2: mixedBoard, b3: NO_EPIC },
+  });
+  const url = await gw.start();
+  try {
+    const { sweep, audit } = buildSweep({
+      url,
+      tenants: { canary: { enabled: true, mode: 'act' } },
+      spend: async () => 200,
+      pool,
+    });
+    await sweep.run();
+    const moves = gw.calls.filter((c) => c.name === 'planka_move_card');
+    assert.deepEqual(
+      moves.map((m) => [m.args.cardId, m.args.listId]).sort(),
+      [['C01', 'l-5']],
+      'Admin Review list keeps the same list id as the standard review column',
+    );
+    assert.ok(
+      audit.events.some(
+        (e) =>
+          e.event === 'sweep.review_escalation_held' &&
+          e.data?.boardId === 'b2' &&
+          e.data?.reason === 'mixed_review_lists',
+      ),
+      'mixed review boards record the held escalation',
+    );
+  } finally {
+    gw.stop();
+  }
+});
+
 test('sweep.run: a gateway failure on one tenant is recorded and does not stop the others; unknown tenants and disabled config are inert', async () => {
   const gw = fakeGateway();
   const url = await gw.start();

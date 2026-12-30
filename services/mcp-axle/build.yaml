@@ -10,6 +10,7 @@ extraPaths:
   - services/control-api/src/hub-chat-contract.js
   - services/control-api/src/mention-queue-contract.js
   - services/control-api/src/hub-planka-contract.js
+  - services/control-api/src/review-list-compat.js
   - services/control-api/src/hub-runners-contract.js
   - services/control-api/src/hub-repos-contract.js
   - services/control-api/src/hub-memory-contract.js

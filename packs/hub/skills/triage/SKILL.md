@@ -20,11 +20,11 @@ List map:
 | Role | List |
 |---|---|
 | ready-for-agent | Ready |
-| needs-info | Human Review |
+| needs-info | Admin Review |
 | in-progress | In Progress |
 | done | Done |
 
-`needs-triage` stays on `Backlog` (not yet evaluated). `ready-for-human` moves to `Human Review` with a comment that says why a person must do the work. `wontfix` moves to `Done` with the reason in a comment. Do not delete the card.
+`needs-triage` stays on `Backlog` (not yet evaluated). `ready-for-human` moves to `Admin Review` with a comment that says why a person must do the work. `wontfix` moves to `Done` with the reason in a comment. Do not delete the card.
 
 A card that links a pull request is a card with attached code. Read that diff with git in the repo. Use the same roles and the same lists. Discovery reads the board, not a code-host queue.
 
@@ -51,9 +51,9 @@ Two **category** roles, recorded in the triage comment (there is no separate lab
 Five **state** roles:
 
 - `needs-triage`: maintainer needs to evaluate (`Backlog`)
-- `needs-info`: waiting on the reporter (`Human Review`)
+- `needs-info`: waiting on the reporter (`Admin Review`)
 - `ready-for-agent`: fully specified, ready for an agent (`Ready`)
-- `ready-for-human`: needs a person (`Human Review`)
+- `ready-for-human`: needs a person (`Admin Review`)
 - `wontfix`: will not be actioned (`Done` plus the reason)
 
 For a card that links a pull request, the same states read against the attached code. `ready-for-agent` means a brief is attached and an agent should take the next step on the diff. `ready-for-human` means a person should merge.
@@ -77,7 +77,7 @@ On the board the user names (`planka_list_cards`), present three buckets, oldest
 
 1. **Untriaged**: cards on `Backlog` with no triage comment.
 2. **`needs-triage`**: evaluation in progress (a triage comment says so, and the card is still on `Backlog`).
-3. **`needs-info` with reporter activity since the last triage notes**: cards on `Human Review` whose latest comment is not the triage note.
+3. **`needs-info` with reporter activity since the last triage notes**: cards on `Admin Review` whose latest comment is not the triage note.
 
 Show counts and a one-line summary per card. Let the maintainer pick.
 
@@ -93,8 +93,8 @@ Show counts and a one-line summary per card. Let the maintainer pick.
 
 5. **Apply the outcome:**
    - `ready-for-agent`: `planka_create_comment` an agent brief ([AGENT-BRIEF.md](AGENT-BRIEF.md)), then `planka_move_card` to `Ready`.
-   - `ready-for-human`: the same brief structure, plus why it cannot be delegated (judgment calls, external access, design decisions, manual testing), then `planka_move_card` to `Human Review`.
-   - `needs-info`: post triage notes (template below) and `planka_move_card` to `Human Review`.
+   - `ready-for-human`: the same brief structure, plus why it cannot be delegated (judgment calls, external access, design decisions, manual testing), then `planka_move_card` to `Admin Review`.
+   - `needs-info`: post triage notes (template below) and `planka_move_card` to `Admin Review`.
    - For `wontfix`, `planka_move_card` to `Done`, with the comment depending on why:
      - **Already implemented**: the change already exists in the codebase. Point to where it lives. Do **not** write to `.out-of-scope/` (that directory is for rejected requests, not built ones).
      - **Rejected (bug)**: give a polite explanation, then move to `Done`.

@@ -496,10 +496,10 @@ does not lift that hold or authorize the work.
 includes the cards below. A list of board names includes only those boards.
 An object with `board_id` includes only that board. A hub ticket is a Hub
 Planka card this driver or the Planka
-watchdog is already reviewing: a row from `planka_list_human_review`, a
+watchdog is already reviewing: a row from `planka_list_admin_review`, a
 card on a review list, or a card the watchdog flagged `stall`,
 `human-only`, or `return` that still needs triage. Read them with the
-tools this routine already has (`planka_list_human_review`, and watchdog
+tools this routine already has (`planka_list_admin_review`, and watchdog
 flags from `tenants_projects`). Do not start a second board scan. GitHub
 issues stay later.
 

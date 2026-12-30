@@ -15,6 +15,7 @@ COPY services/mcp-axle/src ./services/mcp-axle/src
 COPY services/control-api/operator-contract.json ./services/control-api/operator-contract.json
 COPY services/control-api/src/operator-contract.js ./services/control-api/src/operator-contract.js
 COPY services/control-api/src/hub-planka-contract.js ./services/control-api/src/hub-planka-contract.js
+COPY services/control-api/src/review-list-compat.js ./services/control-api/src/review-list-compat.js
 COPY services/control-api/src/hub-mattermost-contract.js ./services/control-api/src/hub-mattermost-contract.js
 COPY services/control-api/src/hub-chat-contract.js ./services/control-api/src/hub-chat-contract.js
 COPY services/control-api/src/mention-queue-contract.js ./services/control-api/src/mention-queue-contract.js

@@ -32,7 +32,7 @@
 # 0.3.2: the same run also covers hub Applications, platform connections, LiteLLM, and the agent roster.
 # 0.3.3: hub-diagnostic discovers namespaces and Applications, then checks the hub or one spoke. No fixed inventory.
 # 0.3.4: the probe surface (plugins, channels, cron, roster) replaces the log scrape and agents_list.
-# 0.3.10: every hub persona states the fleet-topology Human Review card rule (C72). The runner
+# 0.3.10: every hub persona states the fleet-topology Admin Review card rule (C72). The runner
 # guard in the Control API is a separate change.
 # 0.3.11: module-deploy-commissioning and spoke-onboarding state the CRM Microsoft sign-in procedure (Twenty block
 # under the twenty entry, separate multi-tenant Entra app, two secrets).
@@ -85,7 +85,7 @@ name: hub
 # 0.3.42: hub-ticket on every hub seat (spoke-base 0.4.63). support-triage 1.3.0 expects
 #   the spoke main agent as filer, pushes a near-duplicate back, and merges it onto the open ticket.
 # 0.3.46: support-triage 1.4.0 follows the platform skill hub-tickets: first response within an hour in hub hours, never approve support, hand off to the hub admin assistant with a Decision needed comment plus a @hub-admin-assistant line main posts; hub-support-triage runs hourly 05:20 to 19:20 America/Chicago.
-# 0.3.47: hub-escalation 1.0.0 on every seat (sharedSkills). Blocked, Human Review, merge-needed, red-check and failed-runner
+# 0.3.47: hub-escalation 1.0.0 on every seat (sharedSkills). Blocked, Admin Review, merge-needed, red-check and failed-runner
 #   work is one @hub-admin-assistant post plus a ## ESCALATION card comment, then the human hub admin after 30 minutes in
 #   hub hours (or at once for cost, trade-off or core); dedupe per item and state, the loop guard, and the card leaves Blockers
 #   when it clears (Casey 2026-10-28). main's status shape points at it; hub-operating-reference 1.0.2.
@@ -378,7 +378,7 @@ skills:
   - name: triage
     owner: engineering
     description: >-
-      Move hub Planka cards through triage roles onto the Ready, Human Review, In Progress, and
+      Move hub Planka cards through triage roles onto the Ready, Admin Review, In Progress, and
       Done lists, and write an agent brief when a card is ready for an agent. Use when a maintainer
       asks what needs attention or names a card. Do not use any tracker but hub Planka.
     verification: skills/triage/check.sh
@@ -652,7 +652,7 @@ crons:
       Main runs the sweep itself; load any named skill via GET /api/docs if needed.
       For a blocked project, policy refusal, missing permission, failed run with no
       path forward, or a decision main cannot make: reuse/create its card, move it to
-      Blockers (leave Human Review there), assign the human hub admin, and record
+      Blockers (leave Admin Review there), assign the human hub admin, and record
       ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
       action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
       card link and exact blocker. Never mention the hub admin assistant.
@@ -681,7 +681,7 @@ crons:
       Main runs the sweep itself; load any named skill via GET /api/docs if needed.
       For a blocked project, policy refusal, missing permission, failed run with no
       path forward, or a decision main cannot make: reuse/create its card, move it to
-      Blockers (leave Human Review there), assign the human hub admin, and record
+      Blockers (leave Admin Review there), assign the human hub admin, and record
       ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
       action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
       card link and exact blocker. Never mention the hub admin assistant.
@@ -714,7 +714,7 @@ crons:
       Main runs the sweep itself; load any named skill via GET /api/docs if needed.
       For a blocked project, policy refusal, missing permission, failed run with no
       path forward, or a decision main cannot make: reuse/create its card, move it to
-      Blockers (leave Human Review there), assign the human hub admin, and record
+      Blockers (leave Admin Review there), assign the human hub admin, and record
       ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
       action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
       card link and exact blocker. Never mention the hub admin assistant.
@@ -744,7 +744,7 @@ crons:
       Main runs the sweep itself; load any named skill via GET /api/docs if needed.
       For a blocked project, policy refusal, missing permission, failed run with no
       path forward, or a decision main cannot make: reuse/create its card, move it to
-      Blockers (leave Human Review there), assign the human hub admin, and record
+      Blockers (leave Admin Review there), assign the human hub admin, and record
       ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
       action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
       card link and exact blocker. Never mention the hub admin assistant.
@@ -774,7 +774,7 @@ crons:
       Main runs the sweep itself; load any named skill via GET /api/docs if needed.
       For a blocked project, policy refusal, missing permission, failed run with no
       path forward, or a decision main cannot make: reuse/create its card, move it to
-      Blockers (leave Human Review there), assign the human hub admin, and record
+      Blockers (leave Admin Review there), assign the human hub admin, and record
       ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
       action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
       card link and exact blocker. Never mention the hub admin assistant.
@@ -804,7 +804,7 @@ crons:
       Main runs the sweep itself; load any named skill via GET /api/docs if needed.
       For a blocked project, policy refusal, missing permission, failed run with no
       path forward, or a decision main cannot make: reuse/create its card, move it to
-      Blockers (leave Human Review there), assign the human hub admin, and record
+      Blockers (leave Admin Review there), assign the human hub admin, and record
       ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
       action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
       card link and exact blocker. Never mention the hub admin assistant.
@@ -840,7 +840,7 @@ crons:
       Main runs the sweep itself; load any named skill via GET /api/docs if needed.
       For a blocked project, policy refusal, missing permission, failed run with no
       path forward, or a decision main cannot make: reuse/create its card, move it to
-      Blockers (leave Human Review there), assign the human hub admin, and record
+      Blockers (leave Admin Review there), assign the human hub admin, and record
       ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
       action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
       card link and exact blocker. Never mention the hub admin assistant.
@@ -869,7 +869,7 @@ crons:
       Main runs the sweep itself; load any named skill via GET /api/docs if needed.
       For a blocked project, policy refusal, missing permission, failed run with no
       path forward, or a decision main cannot make: reuse/create its card, move it to
-      Blockers (leave Human Review there), assign the human hub admin, and record
+      Blockers (leave Admin Review there), assign the human hub admin, and record
       ## ESCALATION with exact blocker, attempted action, sanitized evidence and needed
       action. Post maintainers (@<hub admin>) Escalation: in the origin thread with the HTTPS
       card link and exact blocker. Never mention the hub admin assistant.

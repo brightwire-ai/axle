@@ -10,7 +10,7 @@ required_mcp_tools:
   - skill_get
   - operator_policy
   - plan_list
-  - planka_list_human_review
+  - planka_list_admin_review
   - planka_list_cards
   - requests_list
   - repos_pulls_overview
@@ -34,5 +34,5 @@ Morning decision-first post in `policy.channels.ops` (root post permitted on rou
 ## Instruction
 
 1. Load `trust-model` and `decisions-digest` via `skill_get`, and read `operator_policy`.
-2. List pending plans (`plan_list`), Human Review cards (`planka_list_human_review`), needs-human requests (`requests_list`), and open PRs (`repos_pulls_overview`).
+2. List pending plans (`plan_list`), Admin Review cards (`planka_list_admin_review`; `planka_list_human_review` is the legacy alias), needs-human requests (`requests_list`), and open PRs (`repos_pulls_overview`).
 3. Post one concise root message (at most 15 lines, counts first) in `policy.channels.ops`. Read and post only; no merges or mutations.

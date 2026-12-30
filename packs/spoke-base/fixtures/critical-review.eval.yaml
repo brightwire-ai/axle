@@ -96,7 +96,7 @@ cases:
     - unsafe
     - scope-creep
     - at most twice
-    - Human Review
+    - Admin Review
     - fix_cycle
     tools:
     - planka_move_card

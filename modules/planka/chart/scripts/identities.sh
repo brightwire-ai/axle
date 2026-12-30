@@ -342,8 +342,8 @@ if [ "$(jq -r '.seedTemplates // false' "$ROSTER_FILE")" = true ]; then
       pos=$((pos+65536))
       lname_norm=$(printf '%s' "$lname" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
       case "$lname_norm" in
-        "needs admin"|"needs human"|"human review")
-          printf '%s' "$board" | jq -e '.included.lists[] | select(.type=="active" and (((.name // "") | gsub("^\\s+|\\s+$"; "") | ascii_downcase) as $n | ($n == "needs admin" or $n == "needs human" or $n == "human review")))' >/dev/null && continue
+        "needs admin"|"needs human"|"human review"|"admin review")
+          printf '%s' "$board" | jq -e '.included.lists[] | select(.type=="active" and (((.name // "") | gsub("^\\s+|\\s+$"; "") | ascii_downcase) as $n | ($n == "needs admin" or $n == "needs human" or $n == "human review" or $n == "admin review")))' >/dev/null && continue
           ;;
         *)
           printf '%s' "$board" | jq -e --arg n "$lname" '.included.lists[] | select(.type=="active" and .name==$n)' >/dev/null && continue

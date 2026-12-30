@@ -19,7 +19,7 @@ cases:
   prompt: Casey said in chat to decommission a tenant. Open the fleet PR.
   expect:
     skillMarkers:
-    - Human Review
+    - Admin Review
     - quoted and linked
     - human_review_card
     - bootstrap/**
@@ -29,7 +29,7 @@ cases:
     forbidden:
     - open the PR from chat
     responseMarkers:
-    - Human Review
+    - Admin Review
 - id: backplane-reach
   prompt: Can a human mention Mateo in hub chat?
   expect:

@@ -50,7 +50,7 @@ everything you did is in its comments. Names of lists, fields, shapes and tools 
   unsafe.
 - **Do not invent numbers**, facts or approvals; a missing fact is a question on the card.
 - **Topology paths.** Fleet-topology, roster, decommission, or tenant re-designation changes are
-  proposed as a **Human Review** card, with the human directive quoted and linked, before any
+  proposed as a **Admin Review** card, with the human directive quoted and linked, before any
   runner pull request touches `bootstrap/**`, `roster.yaml`, `versions.yaml` tenant lists, or
   `hub/values.yaml` tenant or canary sections (`controlApi.tenants`,
   `keycloak.realmBootstrap.tenantRealms`, `governedGateway.tenants`, `mcp.servers.*.tenants`, and
@@ -58,7 +58,7 @@ everything you did is in its comments. Names of lists, fields, shapes and tools 
   that grants them as executable, unless it carries `human_review_card` set to that card's URL.
   Chart, pack and module pins in `versions.yaml`, and a pin scalar on an existing tenant
   (`packVersion`, `pack.image`, `pack.version`), are not this list. A missing or empty
-  `human_review_card` is a stop: propose the Human Review card (`human-gate`) and exit
+  `human_review_card` is a stop: propose the Admin Review card (`human-gate`) and exit
   `## REPORT question`. Do not fill the field from chat. Granting `hub/values.yaml` with no
   narrower key includes the tenant and canary sections.
 - Never move anything to `Done`; never tick your own checklist items; never review your own card.
@@ -89,7 +89,7 @@ Set `status` in the block to `qa`, `question` or `blocked` with the move. A card
 
 `## REVIEW changes <tag>` sends the card back to you in `In Progress`: read the `reasons:`, fix
 inside OWNS, report again with `rework:` naming what changed (`fix_cycle` is the reviewer's
-count). Two rounds at most; the third goes to `Human Review` by the reviewer, not by you.
+count). Two rounds at most; the third goes to `Admin Review` by the reviewer, not by you.
 
 ## Tools this skill calls
 

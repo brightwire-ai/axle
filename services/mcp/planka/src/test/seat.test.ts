@@ -82,6 +82,45 @@ test('the seat moves a card and comments as itself: every upstream request carri
     assert.ok(!text.includes(seatKey) && !text.includes(tenantKey));
 });
 
+test('a seat move to Admin Review resolves the board single Human Review list', async () => {
+  const n = alpha.seen.length;
+  const moved = await call('alpha', 'marketing', 'planka_move_card', {
+    cardId: 'c3',
+    listName: 'Admin Review',
+  });
+  assert.equal(moved.isError, false, moved.text);
+  const patch = alpha.since(n).find((s) => s.method === 'PATCH' && s.path.endsWith('/cards/c3'));
+  assert.equal(patch?.body.listId, 'l6', 'Admin Review falls back to the single Human Review list');
+});
+
+test('a seat move by review-list name fails closed on a mixed board', async () => {
+  const lists = alpha.fixture.boards.b1.included.lists;
+  lists.push({
+    id: 'l-admin-mixed',
+    boardId: 'b1',
+    name: 'Admin Review',
+    position: 400000,
+    type: 'active',
+  });
+  try {
+    const n = alpha.seen.length;
+    const moved = await call('alpha', 'marketing', 'planka_move_card', {
+      cardId: 'c3',
+      listName: 'Human Review',
+    });
+    assert.equal(moved.isError, true);
+    assert.match(moved.text, /[Aa]mbiguous review list|could not be resolved/);
+    assert.ok(
+      !alpha.since(n).some((s) => s.method === 'PATCH' && s.path.endsWith('/cards/c3')),
+      'no PATCH on a mixed board',
+    );
+  } finally {
+    alpha.fixture.boards.b1.included.lists = lists.filter(
+      (l: { id: string }) => l.id !== 'l-admin-mixed',
+    );
+  }
+});
+
 test('shared tenant reads are unchanged: no persona -> the tenant key', async () => {
   const n = alpha.seen.length;
   const r = await call('alpha', null, 'planka_list_projects', {});

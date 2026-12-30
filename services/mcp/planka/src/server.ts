@@ -95,6 +95,7 @@ import {
   PROJECT_LISTS,
   planningDescription,
   positions,
+  resolveMoveTargetList,
   WORKFLOW_LISTS,
 } from './template.js';
 import { TenantHeader } from './tenant-header.js';
@@ -571,10 +572,19 @@ async function seatWriteScope(
   }
   let listId = a.listId;
   if (!listId && source && id(a.listName)) {
-    listId = source.board?.included?.lists?.find(
+    const lists = (source.board?.included?.lists || []).filter(
       // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
-      (l: any) => l.type === 'active' && String(l.name).toLowerCase() === a.listName.toLowerCase(),
-    )?.id;
+      (l: any) => l && l.type === 'active',
+    );
+    const resolved = resolveMoveTargetList(lists, String(a.listName));
+    if ('error' in resolved) {
+      if (resolved.error === 'ambiguous')
+        return refuse(
+          `ambiguous review list '${a.listName}' on mixed board with multiple review lists`,
+        );
+      return refuse('target list could not be resolved');
+    }
+    listId = resolved.list.id;
   }
   if (!id(listId)) return refuse('target list could not be resolved');
   const list = await read(() => getList(creds, listId));
@@ -1408,7 +1418,7 @@ export function buildMcpServer(
     'planka_move_card',
     {
       description:
-        "Move a card to another list, by list NAME from the board's active lists (board-conventions: Backlog, In Progress, QA, Question, Blockers, Human Review, Done; workflow boards: This Week, Review, Published) or by list id. Seat callers are held to boards they are members of, with both ends of a move on the same board and the target list active. Always after the `## REPORT` or `## REVIEW` comment. Write tier.",
+        "Move a card to another list, by list NAME from the board's active lists (board-conventions: Backlog, In Progress, QA, Question, Blockers, Admin Review [legacy alias Human Review], Done; workflow boards: This Week, Review, Published) or by list id. When the caller names either review list and the board has exactly one review list, the move resolves to that list. Mixed boards fail closed. Seat callers are held to boards they are members of, with both ends of a move on the same board and the target list active. Always after the `## REPORT` or `## REVIEW` comment. Write tier.",
       inputSchema: {
         cardId: z.string(),
         listName: z
@@ -1434,18 +1444,25 @@ export function buildMcpServer(
         if (!listId) {
           sourceCardBoard = await cardBoard(creds, a.cardId);
           const lists = listsView(sourceCardBoard.board).filter((l) => l.type === 'active');
-          const hit = lists.find(
-            // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
-            (l: any) => String(l.name).toLowerCase() === String(a.listName).toLowerCase(),
-          );
-          if (!hit)
+          const resolved = resolveMoveTargetList(lists, String(a.listName));
+          if ('error' in resolved) {
+            if (resolved.error === 'ambiguous')
+              return err(
+                `Ambiguous review list '${a.listName}' on mixed board with multiple review lists (${(
+                  resolved.matches || []
+                )
+                  // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+                  .map((l: any) => l.name)
+                  .join(', ')}). Pass listId. No data was modified.`,
+              );
             return err(
               `No active list named '${a.listName}' on this board. Lists: ${
                 // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
                 lists.map((l: any) => l.name).join(', ')
               }. No data was modified.`,
             );
-          listId = String(hit.id);
+          }
+          listId = String(resolved.list.id);
         }
         if (guardActive && ownershipGuard) {
           if (!sourceCardBoard) {
@@ -1951,7 +1968,7 @@ export function buildMcpServer(
     'planka_create_board_from_template',
     {
       description:
-        'Create a board from the board-conventions template in a project given by projectId or by its exact name (project); exactly one of the two. kind project: the seven lists (Backlog, In Progress, QA, Question, Blockers, Human Review, Done), the fixed labels with their colours, the EPIC card (`## STATE` block, status intake, label epic) and the planning cards P1-P4 (label planning) in Backlog. kind workflow: the five lists (Backlog, This Week, In Progress, Review, Published), the fixed labels and the Cadence card. members are added as board editors (never project managers), and so are the default editors main, engineering, reviewer and coding-agent. Write tier.',
+        'Create a board from the board-conventions template in a project given by projectId or by its exact name (project); exactly one of the two. kind project: the seven lists (Backlog, In Progress, QA, Question, Blockers, Admin Review, Done), the fixed labels with their colours, the EPIC card (`## STATE` block, status intake, label epic) and the planning cards P1-P4 (label planning) in Backlog. kind workflow: the five lists (Backlog, This Week, In Progress, Review, Published), the fixed labels and the Cadence card. members are added as board editors (never project managers), and so are the default editors main, engineering, reviewer and coding-agent. Write tier.',
       inputSchema: {
         projectId: z
           .string()

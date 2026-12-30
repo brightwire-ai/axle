@@ -46,7 +46,7 @@ escalation:
 decision_mention:
   prefix: "Decision needed:"
   mention: policy.handles.hub_admin
-  move_to_list: Human Review
+  move_to_list: Admin Review
   digest_until_decided: true
 delegation:
   report_by_minutes: 90  # Default local DISPATCH deadline when the comment omits report_by.

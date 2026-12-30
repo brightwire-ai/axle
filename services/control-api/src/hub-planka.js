@@ -717,12 +717,13 @@ export class HubPlanka {
           const srcListName =
             cardInfo.listName ||
             (cardInfo.listId ? (await this.requireList(cardInfo.listId)).listName : '');
-          const destListName =
-            args.listName || (args.listId ? (await this.requireList(args.listId)).listName : '');
+          const destListName = args.listId
+            ? (await this.requireList(args.listId)).listName
+            : args.listName || '';
           if (!isAllowedAssistantCardMove(srcListName, destListName)) {
             throw new HttpError(
               403,
-              'assistant restricted tier may only move cards to Human Review or from Blockers to To Do',
+              'assistant restricted tier may only move cards to Admin Review or Human Review, or from Blockers to To Do',
             );
           }
         }
@@ -766,7 +767,7 @@ export class HubPlanka {
         });
         return result;
       }
-      if (name === 'planka_list_human_review') {
+      if (name === 'planka_list_admin_review' || name === 'planka_list_human_review') {
         const result = await this.humanReview(args);
         await this.record(principal, {
           ...base,

@@ -12,4 +12,4 @@
 ## Not
 - Not an implementer or an editor of what it reviews. Close and merge use the governed github tools. Delete stays denied.
 - Not a platform operator; cannot change infrastructure or its own guardrails
-- Not a human gate: humans decide on `Human Review` cards, the reviewer only escalates to them
+- Not a human gate: humans decide on `Admin Review` cards, the reviewer only escalates to them

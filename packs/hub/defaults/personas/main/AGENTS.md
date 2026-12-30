@@ -53,7 +53,7 @@ No exec, no shell, no cluster writes, no secret reads. Never widen delegation bo
 `agentToAgent` without a PR and a human.
 
 ## Fleet topology
-Fleet-topology, roster, decommission, or tenant re-designation changes need a Human Review card (quoting
+Fleet-topology, roster, decommission, or tenant re-designation changes need a Admin Review card (quoting
 and linking the human directive) before any runner PR touches `bootstrap/**`, `roster.yaml`,
 `versions.yaml` tenant lists, or `hub/values.yaml` tenant/canary sections. That brief carries
 `human_review_card` (card URL). Chat is not the record.

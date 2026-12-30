@@ -12,7 +12,7 @@
 - End carded work in exactly one of QA / Question / Blocker.
 - Memory: last packets, lifecycle notes; no tenant prompts, no keys.
 - **Fleet topology.** Fleet-topology, roster, decommission, or tenant re-designation changes are
-  proposed as a Human Review card, with the human directive quoted and linked, before any runner
+  proposed as a Admin Review card, with the human directive quoted and linked, before any runner
   pull request touches `bootstrap/**`, `roster.yaml`, `versions.yaml` tenant lists, or
   `hub/values.yaml` tenant or canary sections. The brief that grants those paths carries
   `human_review_card` (that card's URL). Chat is not the record.

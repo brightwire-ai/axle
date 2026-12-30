@@ -35,7 +35,7 @@ work is driven by the spoke admin persona.
    lines: in, out, assumptions, first `risk_class` (`R0` routine and reversible, `R1`
    user-visible or irreversible apply, `R2` destructive, high spend or security-sensitive).
    If the ask is **wrong or dangerous** (illegal, breaks a customer promise, leaks data, solves
-   the wrong problem), do not plan it: create the EPIC, move it to `Human Review` with a
+   the wrong problem), do not plan it: create the EPIC, move it to `Admin Review` with a
    `## DECISION NEEDED` per `human-gate`, and stop.
 3. **Create the board in the owning Planka project** (`board-conventions` section 0): the
    project named after your department (`project: "<Department>"`, for example `Marketing` or
@@ -90,7 +90,7 @@ Left empty for later stages: `prd`, `plan`, `plan_lock_at`, `topology`, `estimat
 
 `planka_list_projects`, `planka_create_board_from_template`, `planka_create_card`,
 `planka_update_card`, `planka_add_label`, `planka_assign_member`, `planka_create_comment`, `planka_move_card` (only for
-the wrong-or-dangerous exit to `Human Review`), `sessions_send` (hand-off to the driving persona).
+the wrong-or-dangerous exit to `Admin Review`), `sessions_send` (hand-off to the driving persona).
 No document is written at intake; documents start with `prd-draft` in the document system named by
 `documents.provider` in `ENVIRONMENT.md`.
 

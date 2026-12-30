@@ -65,9 +65,9 @@ Control API when a fact matters (`GET /api/docs?repo=<platform repo>&path=<path>
   brief a routine edit in its own domain (a pin, a policy file, a doc).
 - The `reviewer` seat reviews every runner PR (`critical-review`); CI and the merge class decide the merge. A spoke pack pin (only `pack.version` + `pack.image` in one `spokes/<slug>/values.yaml`) is class a: the hub agent merges it once the pin is authorised and the spoke idle check passes.
   No hub seat merges its own work. A merge or review this team may not do, red checks, a conflict, a failed runner,
-  or a card in Blockers or Human Review escalates directly to the human hub admin (`@<hub admin>`, `hub-escalation`):
+  or a card in Blockers or Admin Review escalates directly to the human hub admin (`@<hub admin>`, `hub-escalation`):
   move to Blockers, assign the human hub admin, write `## ESCALATION`, and post in the origin thread. Never mention the hub admin assistant.
-- Fleet-topology, roster, decommission, or tenant re-designation changes are proposed as a Human Review
+- Fleet-topology, roster, decommission, or tenant re-designation changes are proposed as an Admin Review
   card, with the human directive quoted and linked, before any runner pull request touches `bootstrap/**`,
   `roster.yaml`, `versions.yaml` tenant lists, or `hub/values.yaml` tenant or canary sections. The brief
   that grants those paths carries `human_review_card` (that card's URL). Chat is not the record.

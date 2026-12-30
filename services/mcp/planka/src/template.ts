@@ -8,15 +8,51 @@
 
 import { resolveMaxTimeoutSeconds, runnerReadyDescription } from './plan-cards.js';
 
+export const REVIEW_LIST_CANONICAL = 'Admin Review';
+export const REVIEW_LIST_LEGACY = 'Human Review';
+
 export const PROJECT_LISTS = [
   'Backlog',
   'In Progress',
   'QA',
   'Question',
   'Blockers',
-  'Human Review',
+  REVIEW_LIST_CANONICAL,
   'Done',
 ] as const;
+
+function normalizeListName(name: unknown): string {
+  return typeof name === 'string' ? name.trim().replace(/\s+/g, ' ').toLowerCase() : '';
+}
+
+export function isReviewListName(name: unknown): boolean {
+  const norm = normalizeListName(name);
+  return norm === 'admin review' || norm === 'human review';
+}
+
+/**
+ * Resolve a move-by-name target. Either review list name maps to the board's
+ * single review list. Mixed boards fail closed.
+ */
+export function resolveMoveTargetList(
+  lists: { id?: unknown; name?: unknown; type?: unknown }[],
+  requestedName: string,
+):
+  | { list: { id?: unknown; name?: unknown; type?: unknown } }
+  | { error: 'missing' | 'ambiguous'; matches?: { id?: unknown; name?: unknown }[] } {
+  const active = (Array.isArray(lists) ? lists : []).filter(
+    (list) => list && (!list.type || String(list.type).toLowerCase() === 'active'),
+  );
+  if (isReviewListName(requestedName)) {
+    const matches = active.filter((list) => isReviewListName(list.name));
+    if (matches.length === 1 && matches[0]) return { list: matches[0] };
+    if (matches.length > 1) return { error: 'ambiguous', matches };
+    return { error: 'missing' };
+  }
+  const want = normalizeListName(requestedName);
+  const hit = active.find((list) => normalizeListName(list.name) === want);
+  return hit ? { list: hit } : { error: 'missing' };
+}
 export const WORKFLOW_LISTS = [
   'Backlog',
   'This Week',

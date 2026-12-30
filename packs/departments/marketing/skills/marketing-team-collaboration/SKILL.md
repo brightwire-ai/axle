@@ -347,7 +347,7 @@ Default width ≤4.
 ## Planka bus
 
 Lists, labels, card brief and comment shapes are `board-conventions` (the seven project-board
-lists `Backlog` · `In Progress` · `QA` · `Question` · `Blockers` · `Human Review` · `Done`; no
+lists `Backlog` · `In Progress` · `QA` · `Question` · `Blockers` · `Admin Review` · `Done`; no
 other list set). Orchestrator only moves to `Done` after verification evidence.
 
 ### Card brief minimum
@@ -431,7 +431,7 @@ Every non-trivial marketing asset / gym family:
 
 There is no registry to fill and no marker to remember: the platform's hourly **no-model sweep** reads
 lists, labels, due dates and the `## REPORT` / `## REVIEW` comment shapes on every board, posts
-`## SWEEP <rule>` on what it finds and moves a card stalled three times to Human Review. A card is
+`## SWEEP <rule>` on what it finds and moves a card stalled three times to Admin Review. A card is
 healthy when its last move came with a `## REPORT`; a card in In Progress without one is the defect.
 
 ### Same turn as board create (illegal to skip)

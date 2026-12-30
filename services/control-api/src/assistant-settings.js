@@ -401,7 +401,7 @@ export class NeedsAdminCoordinator {
 
   /**
    * Handle a single Planka card entering or residing in a Needs Admin list
-   * (`Needs Admin`, `Needs Human`, or `Human Review`).
+   * (`Needs Admin`, `Needs Human`, `Admin Review`, or `Human Review`).
    */
   async handleCardEntry({
     card,

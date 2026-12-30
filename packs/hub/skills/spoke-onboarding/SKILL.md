@@ -81,7 +81,7 @@ Stage gating & watchdog rules:
      `hub/values.yaml` `controlApi.tenants` and `tenantRealms`, `governedGateway.tenants`.
 
    `roster.yaml`, `bootstrap/**` tenant-list, and `hub/values.yaml` tenant or canary edits are
-   a fleet-topology change: open a Human Review card first with the human directive quoted and
+   a fleet-topology change: open an Admin Review card first with the human directive quoted and
    linked, and set `human_review_card` on the runner brief to that card's URL.
 6. **Infrastructure convergence (read-only):** Confirm Application `spoke-<slug>` is
    `Synced/Healthy`, gateway pod Ready with init logs `pack signature ok`,

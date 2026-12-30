@@ -48,7 +48,7 @@ Only digest-pinned images and exact chart versions; admission rejects tags.
   follows. A pin scalar (`versions.yaml` chart, pack or module pins; `packVersion`, `pack.image`,
   `pack.version` on an existing tenant) is not a tenant-list or canary-section change and does not
   need `human_review_card`. Adding or removing a tenant, or editing `roster.yaml`, `bootstrap/**`,
-  or a `hub/values.yaml` tenant or canary section, does: Human Review card first, directive quoted
+  or a `hub/values.yaml` tenant or canary section, does: Admin Review card first, directive quoted
   and linked, `human_review_card` on the brief.
 
 ## Verification

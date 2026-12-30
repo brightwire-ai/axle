@@ -9,7 +9,7 @@ schedule_human: Each hub day at the hub's day start
 required_mcp_tools:
   - docs_read
   - operator_policy
-  - planka_list_human_review
+  - planka_list_admin_review
   - planka_list_mentions
   - planka_list_cards
   - planka_create_comment
@@ -50,5 +50,5 @@ No merge, close, approve, reject, archive, or spend. Read and post only.
 ## Success criteria
 
 - One root in `policy.channels.ops`, at most 15 lines, first line the counts.
-- Every Human Review card, every `needs-human` request, and every open `Decision needed:` thread listed with a link.
+- Every Admin Review card, every `needs-human` request, and every open `Decision needed:` thread listed with a link.
 - On a harness quota or billing error: post `skipped: <harness> quota` once and exit 0.

@@ -23,7 +23,7 @@ shape the platform's PR reviewer posts). Names of lists, fields and shapes are i
   or working notes. Read the artefact whole.
 - The reviewer **never edits** what it reviews. Findings go in the verdict; the author fixes.
 - If no different model family is available to you, say so on the card and move it to
-  `Human Review` through `human-gate`; a review is never faked.
+  `Admin Review` through `human-gate`; a review is never faked.
 
 ## Procedure
 
@@ -44,7 +44,7 @@ shape the platform's PR reviewer posts). Names of lists, fields and shapes are i
    ## REVIEW <approve | changes | escalate> [reason tag]
    criteria: one line per acceptance criterion, pass | fail, what was opened
    reasons: blocking findings with evidence (file and line, link, quote), then non-blocking
-   next: Done | back to In Progress (fix_cycle N of max) | Human Review
+   next: Done | back to In Progress (fix_cycle N of max) | Admin Review
    ```
 
    - `approve`: every criterion passes on evidence you opened -> `Done`. In plan mode also set
@@ -56,7 +56,7 @@ shape the platform's PR reviewer posts). Names of lists, fields and shapes are i
      -> back to `In Progress`; the author's `fix_cycle` goes up by one. `changes` loops
      **at most twice**; the third would-be `changes`, or any `unsafe` you cannot see fixed by
      the author alone, is `escalate`.
-   - `escalate` -> `Human Review` through `human-gate` with the verdict as the decision text.
+   - `escalate` -> `Admin Review` through `human-gate` with the verdict as the decision text.
 
 ## Mode checklists
 
@@ -141,7 +141,7 @@ A **lesson PR** teaches the fleet what a run learned: its body ends with a `less
 - The reviewed card has exactly one `## REVIEW` per round, by a persona other than the author, and
   its checklist ticks match the `criteria:` lines.
 - A `changes` verdict carries a reason tag; no card has more than two `changes` rounds without a
-  `Human Review` move.
+  `Admin Review` move.
 - In code mode the Control API review record shows the same verdict as the card comment.
 
 ## The reviewer seat

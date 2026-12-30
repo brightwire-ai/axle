@@ -192,7 +192,7 @@ r = json.loads(cm["data"]["roster.json"])
 assert r["personas"] == ["default", "main", "coding-agent"], r["personas"]
 assert r["emailDomain"] == "boards.alpha.spokes.example.com" and r["seedTemplates"] is True
 assert [len(b["lists"]) for b in r["templates"]["boards"]] == [7, 5], r["templates"]["boards"]
-assert r["templates"]["boards"][0]["lists"] == ["Backlog", "In Progress", "QA", "Question", "Blockers", "Human Review", "Done"]
+assert r["templates"]["boards"][0]["lists"] == ["Backlog", "In Progress", "QA", "Question", "Blockers", "Admin Review", "Done"]
 assert r["templates"]["boards"][1]["lists"] == ["Backlog", "This Week", "In Progress", "Review", "Published"]
 names = [l["name"] for l in r["templates"]["labels"]]
 assert names == ["epic", "planning", "lane:persona", "lane:coder", "tier:budget", "tier:premium", "artifact:doc", "artifact:deck", "artifact:page", "artifact:dashboard", "artifact:dataset", "artifact:code", "risk:R0", "risk:R1", "risk:R2", "needs-human", "over-estimate", "stalled", "residual", "retro"], names

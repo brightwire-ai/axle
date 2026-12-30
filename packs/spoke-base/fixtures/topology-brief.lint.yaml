@@ -1,7 +1,7 @@
 # Lint fixture for fleet-topology briefs (card C72, tools/lint-topology-brief.py).
 # A brief that grants bootstrap/**, roster.yaml, a versions.yaml tenant list, or a
 # hub/values.yaml tenant or canary section is forbidden unless human_review_card is a link
-# to the Human Review card. Chart, pack and module pins are not that list.
+# to the Admin Review card. Chart, pack and module pins are not that list.
 skill: coder-dispatch
 cases:
   - id: docs-only

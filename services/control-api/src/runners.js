@@ -96,6 +96,7 @@ import {
   renderRunnerNote,
 } from './reporting.js';
 import { deliverResultTurn, ResultDeliveries, requesterSessionKey } from './result-delivery.js';
+import { reviewListKind } from './review-list-compat.js';
 import {
   buildEvidenceEvent,
   buildEvidenceMissingEvent,
@@ -1796,12 +1797,12 @@ function hubTopologyError(hit, { hubSlug, cardId, cardList, detail }) {
       : cardList
         ? `card ${cardId} is on ${cardList}`
         : `card ${cardId} is on an unknown list`);
-  return `owns ${hit.join(', ')} touch fleet topology, roster, decommission or tenant re-designation (${HUB_TOPOLOGY_RULE}); tenant ${hubSlug} requires a card in Human Review (${why})`;
+  return `owns ${hit.join(', ')} touch fleet topology, roster, decommission or tenant re-designation (${HUB_TOPOLOGY_RULE}); tenant ${hubSlug} requires a card in Admin Review or Human Review (${why})`;
 }
 
 /**
  * Refuses an owns list that touches the C72 paths when `slug` is the hub tenant, unless `cardList`
- * is Human Review. Other tenants are not gated. A miss returns; a hit throws 403.
+ * is Admin Review or legacy Human Review. Other tenants are not gated. A miss returns; a hit throws 403.
  */
 export function assertHubTopologyOwns(
   owns,
@@ -1809,7 +1810,7 @@ export function assertHubTopologyOwns(
 ) {
   const hit = ownsTouchingHubTopology(owns);
   if (!hit.length || slug !== hubSlug) return;
-  if (cardList === HUMAN_REVIEW_LIST) return;
+  if (reviewListKind(cardList) !== null) return;
   throw new HttpError(403, hubTopologyError(hit, { hubSlug, cardId, cardList, detail }));
 }
 
