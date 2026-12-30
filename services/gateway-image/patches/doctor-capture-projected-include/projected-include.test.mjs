@@ -481,6 +481,8 @@ test('shouldRequirePreMigrationCapture and formatRequiredCaptureRefusalMessage',
     'Cannot capture required config file /axle/policy/policy.json',
   );
   assert.match(msg, /State repair has not started/);
+  assert.match(msg, /state-volume snapshot/);
+  assert.match(msg, /sidecar backups do not include agent SQLite databases/);
   assert.match(msg, /do not relax file identity checks/);
 });
 

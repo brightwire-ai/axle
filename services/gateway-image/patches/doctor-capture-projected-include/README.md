@@ -74,3 +74,10 @@ and patched verification):
 ```bash
 OPENCLAW_DIST=<openclaw/dist> node --test services/gateway-image/patches/doctor-capture-projected-include/projected-include.test.mjs
 ```
+
+Against a patched OpenClaw install with dependencies (real `doctor --fix`
+capture of the synthetic projected layout and v21 DB):
+
+```bash
+OPENCLAW_BIN=<patched-openclaw> node --test services/gateway-image/patches/doctor-capture-projected-include/real-doctor-capture.test.mjs
+```

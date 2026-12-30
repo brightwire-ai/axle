@@ -32,6 +32,7 @@ test:
       rm -rf "services/gateway-image/plugins-builtin/${id}/test"
       test -f "services/gateway-image/plugins-builtin/${id}/dist/index.js"
     done
+    node --test services/gateway-image/patches/doctor-capture-projected-include/projected-include.test.mjs
 smoke:
   - name: xai usage failover marker
     entrypoint: sh

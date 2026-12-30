@@ -224,6 +224,14 @@ steps:
             | RAG_URL=http://rag-api.invalid:8100 /axle/bin/rag-mcp | tee /tmp/mp/rag
           grep -q rag_search /tmp/mp/rag
           echo smoke ok'
+        # Real pre-migration capture against the built image: projected policy
+        # alias, sealed doctor-<uuid>/manifest.json, rotated mount, trusted root.
+        docker run --rm --read-only --tmpfs /tmp --user 1000:1000 \
+          -v /workspace:/workspace:ro \
+          -e OPENCLAW_REQUIRE_REAL_CAPTURE=1 \
+          -e OPENCLAW_BIN=openclaw \
+          --entrypoint node "$img" \
+          --test /workspace/services/gateway-image/patches/doctor-capture-projected-include/real-doctor-capture.test.mjs
 
   # 4. Push, then resolve the digest (never sign a tag).
   - id: push

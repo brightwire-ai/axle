@@ -84,5 +84,5 @@ export function shouldRequirePreMigrationCapture(env) {
 }
 
 export function formatRequiredCaptureRefusalMessage(formattedError) {
-  return `Pre-migration original state capture failed: ${formattedError}. State repair has not started. Verify a state volume snapshot or sidecar backup exists, resolve the capture failure (for example a concurrent projected ConfigMap mount rotation or unreadable include path), and retry; do not relax file identity checks.`;
+  return `Pre-migration original state capture failed: ${formattedError}. State repair has not started. Verify a state-volume snapshot exists (sidecar backups do not include agent SQLite databases), resolve the capture failure (for example a concurrent projected ConfigMap mount rotation or unreadable include path), and retry; do not relax file identity checks.`;
 }

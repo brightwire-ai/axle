@@ -175,6 +175,38 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
+# 2b. Free space that covers one DB copy + headroom is no longer enough: capture
+#     snapshots every agent DB onto the same PVC, so the precheck requires
+#     2 * db_bytes + headroom.
+tmp = tempfile.mkdtemp()
+try:
+    rt = os.path.join(tmp, "runtime")
+    db_main = os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite")
+    make_db(db_main, 21, payload_bytes=200000)
+    db_bytes = os.path.getsize(db_main)
+    for suffix in ("-wal", "-shm"):
+        cand = db_main + suffix
+        if os.path.isfile(cand) and not os.path.islink(cand):
+            db_bytes += os.path.getsize(cand)
+    headroom = 1 * 1024 * 1024
+    # Enough for the old formula (db_bytes + headroom), not enough for 2 * db_bytes + headroom.
+    free_bytes = db_bytes + headroom + 4096
+    assert free_bytes < (2 * db_bytes) + headroom
+    call_log = os.path.join(tmp, "calls.log")
+    fake = os.path.join(tmp, "openclaw")
+    write_fake_openclaw(fake, "OpenClaw 2026.10.35 (eff307f)", "sys.exit(0)")
+
+    res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": str(free_bytes)})
+    assert res.returncode != 0, "single-copy free space must fail the capture-aware precheck"
+    combined = res.stdout + res.stderr
+    assert "insufficient free space" in combined.lower() or "free space" in combined.lower(), combined
+    assert "2 x agent DBs" in combined, combined
+    assert not os.path.exists(call_log), "doctor must not run when capture space is missing"
+    assert read_ver(db_main) == 21, "DB must be untouched"
+    print("capture-aware free-space precheck ok")
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
 # 3. Mixed PRAGMA user_version after doctor fails closed and writes no stamp.
 tmp = tempfile.mkdtemp()
 try:

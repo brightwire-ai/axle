@@ -899,8 +899,10 @@ gateway:
     enabled: true
     # Subprocess timeout in minutes (large multi-GB hubs can take ~35 min on first upgrade).
     maxMinutes: 45
-    # Free-space headroom (MiB) required on the state volume in addition to sum(agent DB sizes)
-    # because `openclaw doctor --fix` writes a .bak copy of each DB before migrating.
+    # Free-space headroom (MiB) required on the state volume in addition to
+    # 2 * sum(agent DB sizes): Doctor writes a .bak copy of each DB, and the
+    # pre-migration capture snapshots every agent DB into runtime.update-captures
+    # on the same PVC.
     minFreeHeadroomMiB: 1024
     # Sized to run `openclaw doctor --fix` on multi-GB SQLite DBs without exceeding any profile's
     # gateway request floor (lite 250m/1Gi, standard 1/6Gi, regulated 500m/2Gi).

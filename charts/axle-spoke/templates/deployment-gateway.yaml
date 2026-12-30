@@ -1158,7 +1158,9 @@ spec:
                       print(f"agent-db-migrate: openclaw {ver_str} < 2026.10.0 ({len(dbs)} DBs at v{next(iter(versions))}); skipping doctor")
                       sys.exit(0)
 
-              # 3. Free-space preflight: doctor writes a .bak copy of every DB before migrating.
+              # 3. Free-space preflight: doctor writes a .bak copy of every DB
+              #    and the pre-migration capture snapshots every agent DB into
+              #    runtime.update-captures on the same PVC.
               db_bytes = 0
               for p in dbs:
                   for cand in (p, p + "-wal", p + "-shm"):
@@ -1171,13 +1173,13 @@ spec:
                   vfs = os.statvfs(runtime)
                   free_bytes = vfs.f_bavail * vfs.f_frsize
               headroom_bytes = headroom_mib * 1024 * 1024
-              need_bytes = db_bytes + headroom_bytes
+              need_bytes = (2 * db_bytes) + headroom_bytes
               if free_bytes < need_bytes:
                   mib = 1024 * 1024
                   sys.exit(
                       f"agent-db-migrate: insufficient free space on {runtime}: "
                       f"free {free_bytes // mib} MiB, need {need_bytes // mib} MiB "
-                      f"(agent DBs {db_bytes // mib} MiB + headroom {headroom_mib} MiB); "
+                      f"(2 x agent DBs {db_bytes // mib} MiB + headroom {headroom_mib} MiB); "
                       f"refusing to migrate without touching DBs"
                   )
 
