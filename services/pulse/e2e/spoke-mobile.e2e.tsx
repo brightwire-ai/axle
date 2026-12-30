@@ -40,8 +40,10 @@ import { DocumentsPanel } from '@/components/documents-panel';
 import { TeamsTile } from '@/components/integrations-panel';
 import { MercuryTileView } from '@/components/mercury-tile';
 import { MicrosoftPermissionsTileView } from '@/components/microsoft-permissions-tile';
+import { MeteredSpendSection, SubscriptionSection } from '@/components/model-usage-view';
 import { RemoteMcpTileView } from '@/components/remote-mcp-tile';
 import { SpecialistDecision } from '@/components/specialists/decision-buttons';
+import { SpokeTodayView } from '@/components/spoke/today-view';
 import { STATUS_FIXTURE } from '@/lib/__tests__/fixtures/site-review';
 import { BrandStyle } from '@/lib/brand';
 import { DEFAULT_BRAND } from '@/lib/brand/types';
@@ -497,6 +499,133 @@ async function views(): Promise<Record<string, string>> {
         <SpecialistDecision action="/api/specialists/ops/decision" id="ops" touchTarget />
       </div>,
     ),
+    'spoke-today': renderToStaticMarkup(
+      <SpokeTodayView
+        model={{
+          now: Date.parse('2026-10-08T12:34:00Z'),
+          tenantName: 'Acme Corp',
+          features: { dashboards: true, website: true },
+          waiting: {
+            requests: {
+              ok: true,
+              data: {
+                open: 1,
+                needsAdmin: 1,
+                oldestHours: 36,
+                top: [
+                  {
+                    id: 'req-long-0001',
+                    kind: 'support',
+                    summary: `Check quota for ${LONG_UNBROKEN}`,
+                    status: 'needs-human',
+                    ageHours: 36,
+                  },
+                ],
+              },
+            },
+            specialists: {
+              ok: true,
+              data: {
+                total: 2,
+                pendingProposals: 1,
+                approver: 'spoke-admin',
+                proposals: [{ id: 'ops', name: 'Ops Specialist' }],
+              },
+            },
+          },
+          workspace: {
+            ok: true,
+            data: { status: 'active', profile: 'standard', packVersion: '0.4.1', moduleCount: 4 },
+          },
+          modelUsage: {
+            spend: {
+              ok: true,
+              data: { spend24h: 12.5, requests: 42, truncated: false },
+            },
+            subscriptions: {
+              ok: true,
+              data: {
+                total: 1,
+                connected: 1,
+                stale: false,
+                warnings: [],
+                providers: [{ label: 'ChatGPT (OpenAI)', state: 'ok', connected: true }],
+              },
+            },
+          },
+          dashboards: {
+            ok: true,
+            data: {
+              shared: 2,
+              privateCount: 1,
+              recent: [
+                {
+                  id: `overview-${LONG_UNBROKEN}`,
+                  section: 'operations',
+                  title: 'Operations Overview',
+                  visibility: 'shared',
+                },
+              ],
+            },
+          },
+          website: {
+            ok: false,
+            notice: 'Website: Not available right now.',
+            detail: 'Unexpected response (HTTP 502)',
+          },
+        }}
+        cards={[
+          {
+            title: 'Dashboards',
+            description: 'Data dashboards authored by your team and agents.',
+            icon: 'monitoring',
+            href: '/dashboards',
+            action: 'Open Dashboards',
+          },
+          {
+            title: 'Admin',
+            description: 'Tenant status, audit stream and change requests.',
+            icon: 'admin_panel_settings',
+            href: '/admin',
+            action: 'Open Admin',
+          },
+        ]}
+      />,
+    ),
+    'model-usage': renderToStaticMarkup(
+      <div className="space-y-6">
+        <MeteredSpendSection
+          spend={{
+            since: '2026-10-08T00:00:00Z',
+            until: '2026-10-08T12:00:00Z',
+            windowSpendUsd: 12.5,
+            byAgent: [{ name: 'main', spendUsd: 12.5, requests: 10 }],
+            byModel: [{ name: 'default', spendUsd: 12.5, requests: 10 }],
+            truncated: false,
+          }}
+          notice={null}
+        />
+        <SubscriptionSection
+          accounts={[
+            {
+              key: 'openai',
+              provider: 'openai',
+              label: 'ChatGPT (OpenAI)',
+              plan: 'plus',
+              email: null,
+              windows: [{ label: '5h', usedPercent: 45, resetAt: null }],
+              fallbacks: 1,
+              exhausted: false,
+              warn: false,
+              tokensByAgent: [{ agentId: 'main', prompt: 100, completion: 50, total: 150 }],
+            },
+          ]}
+          warnings={[]}
+          stale={false}
+          notice={null}
+        />
+      </div>,
+    ),
   };
 }
 
@@ -638,6 +767,8 @@ describe.skipIf(!PW)('spoke mobile layout (#2299)', () => {
     'website-review',
     'website-inventory',
     'documents-and-specialists',
+    'spoke-today',
+    'model-usage',
   ].flatMap((v) => SIZES.map((s) => [v, s] as const));
 
   it.each(cases)(

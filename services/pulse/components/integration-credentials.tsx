@@ -145,7 +145,7 @@ export function IntegrationCredentials({
                         <span className="font-mono text-xs text-brand-muted">({s.server})</span>
                       </summary>
                       <div className="pt-2">
-                        <CredentialForm server={s} />
+                        <CredentialForm server={s} spoke={spoke} />
                       </div>
                     </details>
                   ))}
@@ -162,7 +162,13 @@ export function IntegrationCredentials({
 const time = (ms: number) => new Date(ms).toISOString().slice(11, 16) + ' UTC';
 
 /** One server's two-step form. Exported for tests. */
-export function CredentialForm({ server }: { server: CredentialServer }) {
+export function CredentialForm({
+  server,
+  spoke = false,
+}: {
+  server: CredentialServer;
+  spoke?: boolean;
+}) {
   const [state, setState] = useState<State>({ at: 'idle' });
   const formRef = useRef<HTMLFormElement>(null);
   const headingRef = useRef<HTMLParagraphElement>(null);
@@ -337,20 +343,30 @@ export function CredentialForm({ server }: { server: CredentialServer }) {
         Enter credentials
       </button>
       {state.at === 'error' ? (
-        <span
-          role="alert"
-          className="mt-1 block rounded border border-brand-border bg-brand-surface-soft p-2 text-xs text-brand-ink"
-        >
-          {state.message}
-          {state.signIn ? (
-            <>
-              {' '}
+        spoke ? (
+          <Notice role="alert" tone="error" notice={state.message} className="mt-1">
+            {state.signIn ? (
               <a className="touch-target underline" href={state.signIn}>
                 Sign in again
               </a>
-            </>
-          ) : null}
-        </span>
+            ) : null}
+          </Notice>
+        ) : (
+          <span
+            role="alert"
+            className="mt-1 block rounded border border-brand-border bg-brand-surface-soft p-2 text-xs text-brand-ink"
+          >
+            {state.message}
+            {state.signIn ? (
+              <>
+                {' '}
+                <a className="touch-target underline" href={state.signIn}>
+                  Sign in again
+                </a>
+              </>
+            ) : null}
+          </span>
+        )
       ) : null}
     </div>
   );

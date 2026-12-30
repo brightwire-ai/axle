@@ -3,6 +3,7 @@ import { HubHeader } from '@/components/hub/hub-ui';
 import { ModelUsageTabs, WindowSelector } from '@/components/hub/model-usage-chrome';
 import { ModelUsageOverview } from '@/components/hub/model-usage-overview';
 import { MeteredSpendSection, SubscriptionSection } from '@/components/model-usage-view';
+import { Notice } from '@/components/shared/pulse-ui';
 import { auth } from '@/lib/auth';
 import { hasRole, isAdmin, isViewer, type PulseUser } from '@/lib/auth-types';
 import { ControlApiError, controlApi } from '@/lib/control-api';
@@ -42,7 +43,15 @@ export default async function ModelUsagePage({
   if (!user) redirect('/auth/signin?callbackUrl=%2Fmodel-usage');
   const mode = pulseMode();
   const canView = isViewer(user) || hasRole(user, 'spoke-admin') || hasRole(user, 'hub-admin');
-  if (!canView) return <p role="alert">A Pulse viewer role is required to view this page.</p>;
+  if (!canView) {
+    return mode === 'hub' ? (
+      <p role="alert">A Pulse viewer role is required to view this page.</p>
+    ) : (
+      <Notice role="alert" tone="error">
+        A Pulse viewer role is required to view this page.
+      </Notice>
+    );
+  }
 
   const includeEmail = mode === 'hub' ? hasRole(user, 'hub-admin') : isAdmin(user);
   let tenant: ModelAuthTenant | null = null;

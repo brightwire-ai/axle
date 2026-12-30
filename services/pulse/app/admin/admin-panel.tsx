@@ -4,7 +4,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { DocumentsPanel } from '@/components/documents-panel';
 import { IntegrationsPanel } from '@/components/integrations-panel';
 import { ModelSubscriptionsTile } from '@/components/model-subscriptions-tile';
-import { cell, ExportLink, Notice, rowCls, StackTable } from '@/components/shared/pulse-ui';
+import {
+  cell,
+  ExportLink,
+  Notice,
+  requestStatusLabel,
+  rowCls,
+  StackTable,
+} from '@/components/shared/pulse-ui';
 import { StatusBadge } from '@/components/status-badge';
 import { TelemetryOptInCard } from '@/components/telemetry-opt-in-card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -462,7 +469,7 @@ export function AdminPanel({
                               ? 'down'
                               : 'unknown'
                         }
-                        label={r.status}
+                        label={requestStatusLabel(r.status)}
                       />
                     </td>
                   </tr>

@@ -65,6 +65,7 @@ export default async function GithubGovernancePage() {
         dashboard={dashboard ? { ...dashboard, canMutatePolicy: false } : null}
         errorNotice={errorNotice}
         proposeUrl="/api/github/governance/propose-pr"
+        spoke
       />
     </div>
   );

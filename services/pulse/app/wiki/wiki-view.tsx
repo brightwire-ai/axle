@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { Notice as SharedNotice } from '@/components/shared/pulse-ui';
 import type { WikiPageSummary, WikiResult } from '@/lib/wiki/store';
 import './wiki.css';
 
@@ -30,19 +31,21 @@ export function WikiView({ state }: { state: WikiViewState }) {
       </div>
 
       {state.status === 'error' ? (
-        <Notice icon="error" title="The wiki could not be read" tone="error">
+        <WikiNotice
+          icon="error"
+          title="The wiki could not be read"
+          tone="error"
+          detail={state.message}
+        >
           Pulse could not read the published wiki from the workspace documents bucket. Try again in
           a minute; if it keeps failing, ask your administrator to check the documents bucket
           access.
-          <span className="mt-2 block font-mono text-xs text-brand-muted" data-wiki-error>
-            {state.message}
-          </span>
-        </Notice>
+        </WikiNotice>
       ) : state.status === 'empty' ? (
-        <Notice icon="menu_book" title="No wiki published yet">
+        <WikiNotice icon="menu_book" title="No wiki published yet">
           The wiki is published from the <code>wiki/</code> folder of your content repository each
           time a change to it is merged.
-        </Notice>
+        </WikiNotice>
       ) : (
         <div className="grid gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
           <PageList pages={pages} current={current} />
@@ -61,20 +64,20 @@ export function WikiView({ state }: { state: WikiViewState }) {
                 </p>
               </article>
             ) : state.status === 'too-large' ? (
-              <Notice icon="warning" title="This page is too large to show">
+              <WikiNotice icon="warning" title="This page is too large to show" tone="warn">
                 <span className="font-mono">{state.path}</span> is over the size Pulse renders. Open
                 it in the content repository instead.
-              </Notice>
+              </WikiNotice>
             ) : (
-              <Notice icon="search_off" title="Page not found">
+              <WikiNotice icon="search_off" title="Page not found">
                 That page is not in the published wiki.{' '}
                 <Link
                   href="/wiki"
-                  className="font-semibold text-brand-purple underline-offset-2 hover:underline"
+                  className="touch-target font-semibold text-brand-purple underline-offset-2 hover:underline"
                 >
                   Back to the overview
                 </Link>
-              </Notice>
+              </WikiNotice>
             )}
           </div>
         </div>
@@ -114,7 +117,7 @@ function PageList({ pages, current }: { pages: WikiPageSummary[]; current: strin
                     data-wiki-link={p.path}
                     aria-current={active ? 'page' : undefined}
                     className={
-                      'block rounded-xl px-3 py-2 text-sm font-semibold transition-colors ' +
+                      'touch-target block rounded-xl px-3 py-2 text-sm font-semibold transition-colors ' +
                       (active
                         ? 'bg-brand-purple text-brand-surface'
                         : 'text-brand-ink-soft hover:bg-brand-surface-mid hover:text-brand-purple')
@@ -134,7 +137,7 @@ function PageList({ pages, current }: { pages: WikiPageSummary[]; current: strin
   return (
     <aside className="min-w-0">
       <details className="rounded-[var(--radius-card)] border border-brand-border bg-brand-surface-low p-3 lg:hidden">
-        <summary className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-brand-purple">
+        <summary className="touch-target flex cursor-pointer items-center gap-2 text-sm font-semibold text-brand-purple">
           <span className="material-symbol text-lg" aria-hidden="true">
             list
           </span>
@@ -149,38 +152,32 @@ function PageList({ pages, current }: { pages: WikiPageSummary[]; current: strin
   );
 }
 
-function Notice({
+function WikiNotice({
   icon,
   title,
   children,
-  tone,
+  tone = 'neutral',
+  detail = null,
 }: {
   icon: string;
   title: string;
   children: React.ReactNode;
-  tone?: 'error';
+  tone?: 'neutral' | 'error' | 'warn';
+  detail?: string | null;
 }) {
+  const wikiState =
+    tone === 'error' ? 'error' : title === 'No wiki published yet' ? 'empty' : 'notice';
   return (
-    <section
-      role={tone === 'error' ? 'alert' : 'status'}
-      data-wiki-state={
-        tone === 'error' ? 'error' : title === 'No wiki published yet' ? 'empty' : 'notice'
-      }
-      className="max-w-2xl rounded-[var(--radius-card)] border border-brand-border bg-brand-surface-low p-6 shadow-[var(--shadow-brand-sm)]"
-    >
-      <h2 className="flex items-center gap-2 text-lg font-bold text-brand-purple">
-        <span
-          className={
-            'material-symbol text-xl ' +
-            (tone === 'error' ? 'text-red-700' : 'text-brand-gold-deep')
-          }
-          aria-hidden="true"
-        >
-          {icon}
-        </span>
-        {title}
-      </h2>
-      <p className="mt-2 text-sm text-brand-ink-soft">{children}</p>
+    <section data-wiki-state={wikiState} className="max-w-2xl">
+      <SharedNotice role={tone === 'error' ? 'alert' : 'status'} tone={tone} detail={detail}>
+        <span className="inline-flex items-center gap-1.5 font-bold text-brand-purple">
+          <span className="material-symbol text-lg" aria-hidden="true">
+            {icon}
+          </span>
+          {title}
+        </span>{' '}
+        {children}
+      </SharedNotice>
     </section>
   );
 }

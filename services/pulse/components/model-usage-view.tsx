@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { BarChartView, themeFromBrand } from '@/components/dashboards/v2/charts';
-import { formatUsd } from '@/lib/hub/control-api';
+import { cell, Notice, rowCls, StackTable } from '@/components/shared/pulse-ui';
 import { CHAIN_FALLBACK_NOTE, FALLBACK_NOTE } from '@/lib/hub/costs';
 import {
   formatPercent,
@@ -9,6 +9,7 @@ import {
   QUOTA_WARN_PERCENT,
   type SubscriptionAccount,
 } from '@/lib/model-usage';
+import { formatUsd } from '@/lib/shared/format';
 
 const THEME = themeFromBrand('#331956', 'light');
 
@@ -53,11 +54,7 @@ export function MeteredSpendSection({
           key, not a subscription price.
         </p>
       </header>
-      {notice ? (
-        <p role="status" className="dv2-unavailable">
-          {notice}
-        </p>
-      ) : null}
+      {notice ? <Notice role="alert" tone="error" notice={notice} /> : null}
       {spend ? (
         <>
           <p className="text-sm font-semibold">
@@ -68,7 +65,7 @@ export function MeteredSpendSection({
             <p className="dv2-note">The spend log walk was truncated: totals are lower bounds.</p>
           ) : null}
           {agents.length === 0 && models.length === 0 ? (
-            <p className="dv2-empty">No LiteLLM spend in this window.</p>
+            <Notice>No LiteLLM spend in this window.</Notice>
           ) : (
             <div
               className="dv2-columns"
@@ -172,32 +169,19 @@ export function SubscriptionSection({
           dollar price. {CHAIN_FALLBACK_NOTE}
         </p>
       </header>
-      {notice ? (
-        <p role="status" className="rounded-xl border border-brand-border bg-white p-3 text-sm">
-          {notice}
-        </p>
-      ) : null}
+      {notice ? <Notice role="alert" tone="error" notice={notice} /> : null}
       {stale ? (
-        <p
-          role="status"
-          className="rounded-xl border border-brand-gold bg-brand-surface-soft p-3 text-sm"
-        >
+        <Notice tone="warn">
           The last model sign-in report is stale. Percents and token totals are from that report.
-        </p>
+        </Notice>
       ) : null}
       {warnings.map((text) => (
-        <p
-          key={text}
-          role="status"
-          className="rounded-xl border border-brand-gold bg-brand-surface-soft p-3 text-sm"
-        >
+        <Notice key={text} tone="warn">
           {text}
-        </p>
+        </Notice>
       ))}
       {accounts.length === 0 && !notice ? (
-        <p className="text-sm text-brand-ink-soft">
-          No linked subscription account has been reported yet.
-        </p>
+        <Notice>No linked subscription account has been reported yet.</Notice>
       ) : null}
       <div className="grid gap-4 md:grid-cols-2">
         {accounts.map((account) => (
@@ -214,29 +198,26 @@ export function SubscriptionSection({
             </div>
             <p className="mt-3 text-sm">Quota-exhausted fallbacks: {account.fallbacks}</p>
             {account.tokensByAgent.length > 0 ? (
-              <table className="mt-2 w-full text-sm">
-                <caption className="sr-only">Tokens by agent for {account.label}</caption>
-                <thead>
-                  <tr className="text-left text-xs text-brand-ink-soft">
-                    <th scope="col">Agent</th>
-                    <th scope="col">Prompt</th>
-                    <th scope="col">Completion</th>
-                    <th scope="col">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
+              <div className="mt-2">
+                <StackTable
+                  caption={`Tokens by agent for ${account.label}`}
+                  captionSrOnly
+                  columns={['Agent', 'Prompt', 'Completion', 'Total']}
+                  count={account.tokensByAgent.length}
+                  empty="No per-agent token totals yet."
+                >
                   {account.tokensByAgent.map((row) => (
-                    <tr key={row.agentId}>
-                      <th scope="row" className="font-semibold">
+                    <tr key={row.agentId} className={rowCls}>
+                      <th scope="row" className={`${cell} font-semibold`}>
                         {row.agentId}
                       </th>
-                      <td className="tabular-nums">{row.prompt}</td>
-                      <td className="tabular-nums">{row.completion}</td>
-                      <td className="tabular-nums">{row.total}</td>
+                      <td className={`${cell} tabular-nums`}>{row.prompt}</td>
+                      <td className={`${cell} tabular-nums`}>{row.completion}</td>
+                      <td className={`${cell} tabular-nums`}>{row.total}</td>
                     </tr>
                   ))}
-                </tbody>
-              </table>
+                </StackTable>
+              </div>
             ) : (
               <p className="mt-2 text-xs text-brand-ink-soft">No per-agent token totals yet.</p>
             )}

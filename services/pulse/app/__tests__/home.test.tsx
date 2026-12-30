@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   admin: false,
   humanToken: null as string | null,
   loads: [] as Record<string, unknown>[],
+  spokeLoads: [] as Record<string, unknown>[],
   modules: [] as string[],
   serviceUrls: {} as Record<string, string>,
 }));
@@ -27,12 +28,57 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/config', () => ({
   getConfig: () => ({
     mode: state.mode,
-    tenant: { slug: 'brightwire', displayName: 'Brightwire' },
+    tenant: { slug: 'brightwire', displayName: 'Brightwire', profile: 'standard' },
     features: {},
     modules: state.modules,
     serviceUrls: state.serviceUrls,
+    controlApi: { url: 'http://control-api:8080', tokenPresent: true },
   }),
 }));
+vi.mock('@/lib/modules', async (orig) => {
+  const real = await orig<typeof import('@/lib/modules')>();
+  return { ...real, websiteMode: () => 'off' };
+});
+vi.mock('@/lib/spoke/today', async (orig) => {
+  const real = await orig<typeof import('@/lib/spoke/today')>();
+  return {
+    ...real,
+    loadSpokeToday: async (opts: Record<string, unknown>) => {
+      state.spokeLoads.push(opts);
+      return {
+        now: Date.parse('2026-10-06T12:34:00Z'),
+        tenantName: 'Brightwire',
+        features: { dashboards: false, website: false },
+        waiting: {
+          requests: {
+            ok: true as const,
+            data: { open: 0, needsAdmin: 0, oldestHours: null, top: [] },
+          },
+          specialists: {
+            ok: true as const,
+            data: { total: 0, pendingProposals: 0, approver: 'spoke-admin', proposals: [] },
+          },
+        },
+        workspace: {
+          ok: true as const,
+          data: { status: 'active', profile: 'standard', packVersion: '0.4.2', moduleCount: 0 },
+        },
+        modelUsage: {
+          spend: {
+            ok: true as const,
+            data: { spend24h: 0, requests: 0, truncated: false },
+          },
+          subscriptions: {
+            ok: true as const,
+            data: { total: 0, connected: 0, stale: false, warnings: [], providers: [] },
+          },
+        },
+        dashboards: null,
+        website: null,
+      };
+    },
+  };
+});
 vi.mock('@/lib/hub/human-token', () => ({
   hubCaller: async () => ({
     viewer: true,
@@ -86,6 +132,7 @@ afterEach(() => {
   state.admin = false;
   state.humanToken = null;
   state.loads = [];
+  state.spokeLoads = [];
   state.modules = [];
   state.serviceUrls = {};
 });
@@ -139,16 +186,36 @@ describe('/ on the hub', () => {
 });
 
 describe('/ on a spoke', () => {
-  it('keeps the spoke landing and reads nothing from the hub', async () => {
+  it('renders the spoke Today home and reads nothing from the hub loader', async () => {
     state.mode = 'spoke';
+    state.user = { id: 'v', roles: ['pulse-viewer'] };
     const html = await render();
-    expect(html).toContain('Welcome to Pulse');
-    expect(html).not.toContain('>Today</h1>');
+    expect(html).toContain('>Today</h1>');
+    expect(html).toContain('As of 12:34 UTC');
+    expect(html).toContain('dateTime="2026-10-06T12:34:00.000Z"');
+    expect(html).toContain('>Refresh</button>');
+    expect(html).toContain('data-tile="waiting"');
+    expect(html).toContain('data-tile="workspace"');
+    expect(html).toContain('data-tile="model-usage"');
+    expect(html).toContain('Nothing waiting');
+    expect(html).not.toContain('Welcome to Pulse');
     expect(state.loads).toEqual([]);
+    expect(state.spokeLoads).toHaveLength(1);
+  });
+
+  it('needs a viewer or spoke-admin role and a sign-in on a spoke', async () => {
+    state.mode = 'spoke';
+    state.user = { id: 'x', roles: [] };
+    expect(await render()).toContain('role="alert"');
+    expect(state.spokeLoads).toEqual([]);
+    state.user = null;
+    await expect(render()).rejects.toThrow('REDIRECT /auth/signin?callbackUrl=%2F');
+    expect(state.spokeLoads).toEqual([]);
   });
 
   it('gives Model usage and Specialists real descriptions instead of placeholder copy (#2296 R3)', async () => {
     state.mode = 'spoke';
+    state.user = { id: 'v', roles: ['pulse-viewer'] };
     const html = await render();
     expect(html).toContain('data-card="model usage"');
     expect(html).toContain('data-card="specialists"');
@@ -160,6 +227,7 @@ describe('/ on a spoke', () => {
 describe('Sign home tile', () => {
   it.each(['sign', 'documenso'])('renders %s with description and external URL', async (key) => {
     state.mode = 'spoke';
+    state.user = { id: 'v', roles: ['pulse-viewer'] };
     state.serviceUrls = { [key]: 'https://sign.example.test' };
     const html = await render();
     expect(html).toContain('href="https://sign.example.test"');
@@ -169,6 +237,7 @@ describe('Sign home tile', () => {
   });
   it('hides the tile without a URL', async () => {
     state.mode = 'spoke';
+    state.user = { id: 'v', roles: ['pulse-viewer'] };
     expect(await render()).not.toContain('>Sign</');
   });
 });
