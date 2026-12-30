@@ -207,16 +207,36 @@ test('verified admin T1 instruction skips the review-list hop when the flag is o
   assert.equal(created.task?.draft, true);
 });
 
-test('instruction dispatch is refused when the flag is off', async () => {
-  const { runners } = setup({ flag: false });
-  await assert.rejects(
-    () =>
-      runners.dispatchCard({ card: CARD }, ADMIN, {
-        slug: 'hub',
-        instruction: true,
-        surface: 'pulse-assistant',
-      }),
-    (err) => err.status === 403,
+test('instruction dispatch keeps the ordinary path when the flag is off', async () => {
+  const { runners, audit } = setup({ flag: false, listName: 'Human Review' });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
+});
+
+test('a human-only labeled card does not get an instruction skip', async () => {
+  const { runners, audit } = setup({
+    flag: true,
+    listName: 'Human Review',
+    cardLabels: [{ id: 'cl1', cardId: '15', labelId: 'lb1' }],
+    boardLabels: [{ id: 'lb1', name: 'human-only', color: 'berry-red' }],
+  });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
   );
 });
 

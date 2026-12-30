@@ -840,6 +840,7 @@ export function classifyDraftPrDispatch({
   return classifyActionTier({
     actionId: 'runner.dispatch.draft_pr',
     files: fileList,
+    card: { labels },
   });
 }
 

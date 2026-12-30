@@ -3063,14 +3063,7 @@ export class Runners {
     // Assistant-account and other non-verified callers keep today's gates.
     // Instruction only skips the hop for a verified human hub-admin.
     if (!verified) return { skippedHop: false };
-    if (!flagOn) {
-      await this.audit?.append?.({
-        ...auditBase,
-        event: 'approval.denied',
-        data: { ...auditBase.data, reason: 'instruction_dispatch_disabled' },
-      });
-      throw new HttpError(403, 'instruction dispatch is disabled');
-    }
+    if (!flagOn) return { skippedHop: false };
     // Topology and decommission keep the existing review-card gate. Instruction does not skip it.
     if (topology || decommission || protectedHit || cls.tier !== 'T1') {
       return { skippedHop: false };
