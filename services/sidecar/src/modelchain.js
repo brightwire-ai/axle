@@ -18,8 +18,8 @@
 // entry in the overlay agents.local.json5, including engineering and any id in AXLE_CODING_AGENTS,
 // whose model is
 //   - LiteLLM only (base = that model, exactly as written, or "inherit" when the entry has no `model`),
-//   - the shape this reconciler writes: configured subscription refs, then LiteLLM refs only (adopted:
-//     base = the LiteLLM tail), or
+//   - the shape this reconciler writes: configured, previously known, or registry-default
+//     subscription refs, then LiteLLM refs only (adopted: base = the LiteLLM tail), or
 //   - the value this reconciler wrote last (state file below).
 // Anything else (gemini/, openai-codex/, a single xai/ pin, ...) is a deliberate pin and never touched.
 // Ordinary seats, including engineering, take the signed-in subscription at the front of `model` and of
@@ -34,7 +34,9 @@
 // sets. An id with no entry inherits the gateway default. Clearing the entry restores that default.
 //
 // Base-model memory: a small JSON state file in the overlay tree (`<overlay>/.axle-model-chain.json`, the
-// state PVC). Not a marker in the overlay entry: OpenClaw's agent entry schema is strict (an unknown key
+// state PVC). It also records `knownSubscriptionRefs` (bounded, keeping current refs) so seats naming a
+// previously configured or written subscription model stay managed after a default-model change. Not a
+// marker in the overlay entry: OpenClaw's agent entry schema is strict (an unknown key
 // makes the whole config invalid) and the overlay contract refuses keys outside it. The overlay tree is
 // the one sidecar-writable tree that survives pod restarts and is backed up with the overlay.
 // compose-config refreshes skills/tools/subagents of pack entries and, when pack.refreshPersonaPolicy is
@@ -92,7 +94,7 @@ import { parseJson5 } from './json5.js';
 import { log } from './log.js';
 import { MAX_TIER_MODEL } from './model-tiers.js';
 import { MODEL_AUTH_SCOPES, providerFamily } from './modelauth.js';
-import { GATEWAY_CHAIN_ORDER } from './modelproviders.js';
+import { GATEWAY_CHAIN_ORDER, GATEWAY_DEFAULT_MODELS } from './modelproviders.js';
 import { applyOverlayPatch, rollbackOverlay } from './overlay.js';
 import { readSpawnIndex } from './specialists.js';
 
@@ -114,7 +116,45 @@ export function normalizeProviderOrder(raw) {
   return out;
 }
 export const STATE_FILE = '.axle-model-chain.json';
+const MAX_KNOWN_SUBSCRIPTION_REFS = 32;
 const AUTH_DISABLED = new Set(['auth', 'auth_permanent']);
+
+function isCleanSubscriptionRef(ref) {
+  return typeof ref === 'string' && ref === ref.trim() && isGatewaySubscriptionRef(ref);
+}
+
+function collectSubscriptionRefs(lists) {
+  const out = [];
+  const seen = new Set();
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const ref of list) {
+      if (!isCleanSubscriptionRef(ref)) continue;
+      const key = ref.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(ref);
+    }
+  }
+  return out;
+}
+
+const REGISTRY_DEFAULT_REFS = new Set(
+  collectSubscriptionRefs([Object.values(GATEWAY_DEFAULT_MODELS)]).map((r) => r.toLowerCase()),
+);
+
+function writtenSubscriptionRefs(state) {
+  const out = [];
+  if (!isObj(state?.seats)) return out;
+  for (const rec of Object.values(state.seats)) {
+    if (!isObj(rec)) continue;
+    for (const key of ['model', 'subagents']) {
+      if (!isObj(rec[key]) || !('written' in rec[key])) continue;
+      out.push(...refsOf(rec[key].written));
+    }
+  }
+  return out;
+}
 const SIGNED_STATUSES = new Set(['ok', 'expiring']);
 /** tools.effective notices that mean the session's MCP tools are not in the answer (OpenClaw 2026.9.5). */
 export const MCP_INCOMPLETE_NOTICES = Object.freeze([
@@ -403,6 +443,40 @@ export class ModelChainReconciler {
     return this.providerOrder.map((p) => this.models[p]).filter(Boolean);
   }
 
+  /**
+   * Bounded history of subscription refs to persist in the state file.
+   * Always retains the currently configured refs without evicting them.
+   */
+  persistedSubscriptionRefs(state) {
+    const all = collectSubscriptionRefs([
+      state?.knownSubscriptionRefs,
+      writtenSubscriptionRefs(state),
+      this.subscriptionRefs,
+    ]);
+    if (all.length <= MAX_KNOWN_SUBSCRIPTION_REFS) return all;
+    const current = new Set(this.subscriptionRefs.map((r) => r.toLowerCase()));
+    const keptCurrent = all.filter((r) => current.has(r.toLowerCase()));
+    const budget = Math.max(0, MAX_KNOWN_SUBSCRIPTION_REFS - keptCurrent.length);
+    const keptHistory = budget
+      ? all.filter((r) => !current.has(r.toLowerCase())).slice(-budget)
+      : [];
+    return [...keptHistory, ...keptCurrent];
+  }
+
+  /**
+   * Subscription refs recognized when inspecting existing chains: currently configured refs,
+   * persisted history, refs recorded in seat `written` entries, and registry defaults.
+   * Used only for recognition, never for selecting desired models.
+   */
+  knownSubscriptionRefs(state) {
+    return collectSubscriptionRefs([
+      this.subscriptionRefs,
+      state?.knownSubscriptionRefs,
+      writtenSubscriptionRefs(state),
+      Object.values(GATEWAY_DEFAULT_MODELS),
+    ]);
+  }
+
   async readOverlay() {
     try {
       const text = await fs.readFile(join(this.overlayDir, 'agents.local.json5'), 'utf8');
@@ -470,6 +544,7 @@ export class ModelChainReconciler {
     if (!this.enabled) return null;
     const entries = await this.readOverlay().catch(() => ({}));
     const state = await this.readState();
+    const knownRefs = this.knownSubscriptionRefs(state);
     const spawn = await readSpawnIndex(this.overlayDir).catch(() => ({}));
     const out = [];
     for (const a of Array.isArray(list?.agents) ? list.agents : []) {
@@ -488,6 +563,7 @@ export class ModelChainReconciler {
           own: entry.model,
           eff,
           adoptPureLitellm: true,
+          knownSubscriptionRefs: knownRefs,
         })
           ? 'subscription'
           : 'pinned';
@@ -502,14 +578,19 @@ export class ModelChainReconciler {
    * `rec` is the state record for that key, `own` the overlay value (undefined = absent), `eff` the
    * effective refs (agents.list) used for an absent `model`.
    */
-  resolveKey({ rec, own, eff, adoptPureLitellm }) {
+  resolveKey({ rec, own, eff, adoptPureLitellm, knownSubscriptionRefs = this.subscriptionRefs }) {
     if (rec && 'written' in rec && sameModel(rec.written, own)) return rec.base;
     if (own === undefined && !adoptPureLitellm) return null;
     const refs = own !== undefined ? refsOf(own) : eff;
     if (!refs.length) return null;
-    const shape = chainShape(refs, this.subscriptionRefs);
+    const shape = chainShape(refs, knownSubscriptionRefs);
     if (!shape) return null;
-    if (shape.prefix.length) return { value: chainValue(shape.tail), refs: shape.tail };
+    if (shape.prefix.length) {
+      if (isObj(rec?.base) && Array.isArray(rec.base.refs) && sameRefs(rec.base.refs, shape.tail)) {
+        return rec.base;
+      }
+      return { value: chainValue(shape.tail), refs: shape.tail };
+    }
     if (!adoptPureLitellm) return null;
     // LiteLLM only: remember exactly what is written; the chain keeps what the seat actually runs
     // (effective refs, which include inherited default fallbacks), LiteLLM refs only.
@@ -523,14 +604,21 @@ export class ModelChainReconciler {
    * show stays for dropAfterTicks answers in a row (count kept in rec.missing), unless it is explicitly
    * auth-disabled. Mutates rec.missing.
    */
-  debouncedSigned(rec, status, eff) {
+  debouncedSigned(rec, status, eff, knownSubscriptionRefs = this.subscriptionRefs) {
     const now = this.now();
     const signed = signedInProviders(status, now);
     const dead = deadProviders(status, now);
     const missing = isObj(rec.missing) ? rec.missing : {};
     for (const p of this.providerOrder) {
       const ref = this.models[p];
-      const inChain = Boolean(ref) && eff.some((r) => r.toLowerCase() === ref.toLowerCase());
+      const familyPrefix = `${p.toLowerCase()}/`;
+      const familySubs = new Set(
+        knownSubscriptionRefs
+          .filter((r) => typeof r === 'string' && r.toLowerCase().startsWith(familyPrefix))
+          .map((r) => r.toLowerCase()),
+      );
+      if (ref) familySubs.add(ref.toLowerCase());
+      const inChain = Boolean(ref) && eff.some((r) => familySubs.has(r.toLowerCase()));
       if (signed.has(p) || !inChain || dead.has(p)) {
         delete missing[p];
         continue;
@@ -611,6 +699,8 @@ export class ModelChainReconciler {
     const entries = await this.readOverlay();
     const base = await this.readBase();
     const state = await this.readState();
+    const knownRefs = this.knownSubscriptionRefs(state);
+    const persistedRefs = this.persistedSubscriptionRefs(state);
     const spawn = await readSpawnIndex(this.overlayDir).catch(() => ({}));
     const agents = (Array.isArray(list?.agents) ? list.agents : []).filter(
       (a) => typeof a?.id === 'string' && entries[a.id],
@@ -723,6 +813,7 @@ export class ModelChainReconciler {
         own: entry.model,
         eff,
         adoptPureLitellm: true,
+        knownSubscriptionRefs: knownRefs,
       });
       const spawnSub = spec?.modelTier === 'subscription' || spec?.modelTier === 'plan';
       let subBase = null;
@@ -734,6 +825,7 @@ export class ModelChainReconciler {
           own: subOwn,
           eff: subEff.length ? subEff : [tail],
           adoptPureLitellm: true,
+          knownSubscriptionRefs: knownRefs,
         });
       } else delete rec.subagents;
       if (!modelBase && !stripSubagents && !subBase) continue;
@@ -745,7 +837,7 @@ export class ModelChainReconciler {
         coding: false,
         spawnSub,
         subBase,
-        signed: modelBase || subBase ? this.debouncedSigned(rec, st, eff) : new Set(),
+        signed: modelBase || subBase ? this.debouncedSigned(rec, st, eff, knownRefs) : new Set(),
         modelBase,
         stripSubagents,
         subOwn,
@@ -939,7 +1031,9 @@ export class ModelChainReconciler {
     }
     for (const [id, rec] of Object.entries(state.seats))
       if (!isObj(rec) || !Object.keys(rec).length) delete state.seats[id];
-    return { changes, patch, state, alerts };
+    if (persistedRefs.length) state.knownSubscriptionRefs = persistedRefs;
+    else delete state.knownSubscriptionRefs;
+    return { changes, patch, state, alerts, knownRefs };
   }
 
   /** Tool-cap monitor bookkeeping; returns the seats that just went over toolCap. */
@@ -994,7 +1088,7 @@ export class ModelChainReconciler {
       log.warn('model-chain plan failed', { error: String(err.message).slice(0, 160) });
       return done({ status: 'failed', error: 'plan failed' });
     }
-    const { changes, patch, state, alerts = [] } = planned;
+    const { changes, patch, state, alerts = [], knownRefs = this.subscriptionRefs } = planned;
     for (const a of alerts) {
       log.warn('model-chain seat over the tool cap', a);
       await this.audit('sidecar.tools.over-cap', a);
@@ -1045,7 +1139,10 @@ export class ModelChainReconciler {
       log.warn('model-chain overlay write failed', { error: String(err.message).slice(0, 160) });
       return done({ status: 'failed', error: 'overlay write failed', changes });
     }
-    const list = await this.waitReload(changes.filter((c) => c.key === 'model'));
+    const list = await this.waitReload(
+      changes.filter((c) => c.key === 'model'),
+      knownRefs,
+    );
     if (!list) {
       const rb = await rollbackOverlay({
         overlayDir: this.overlayDir,
@@ -1077,8 +1174,22 @@ export class ModelChainReconciler {
 
   async saveIfChanged(state) {
     const before = await this.readState();
-    if (canonDeep(before.seats) === canonDeep(state.seats)) return;
-    if (!Object.keys(state.seats).length && !Object.keys(before.seats).length) return;
+    const beforeRefs = Array.isArray(before.knownSubscriptionRefs)
+      ? before.knownSubscriptionRefs
+      : [];
+    const stateRefs = Array.isArray(state.knownSubscriptionRefs) ? state.knownSubscriptionRefs : [];
+    if (
+      canonDeep(before.seats) === canonDeep(state.seats) &&
+      canonDeep(beforeRefs) === canonDeep(stateRefs)
+    )
+      return;
+    if (
+      !Object.keys(state.seats).length &&
+      !Object.keys(before.seats).length &&
+      !beforeRefs.length &&
+      stateRefs.every((r) => typeof r === 'string' && REGISTRY_DEFAULT_REFS.has(r.toLowerCase()))
+    )
+      return;
     await this.writeState(state).catch((err) =>
       log.warn('model-chain state write failed', { error: err.message }),
     );
@@ -1090,8 +1201,9 @@ export class ModelChainReconciler {
   }
 
   /** agents.list once every changed seat shows its new chain, else null after the window. */
-  async waitReload(modelChanges) {
+  async waitReload(modelChanges, knownSubscriptionRefs = this.subscriptionRefs) {
     const deadline = this.now() + this.reloadWaitSeconds * 1000;
+    const knownSubs = new Set(knownSubscriptionRefs.map((r) => r.toLowerCase()));
     for (;;) {
       try {
         const list = await this.rpc.session(
@@ -1104,7 +1216,9 @@ export class ModelChainReconciler {
         const ok = modelChanges.every((c) => {
           const effRefs = refsOf(byId.get(c.agentId)?.model);
           if (c.want === null)
-            return effRefs[0] !== c.prevPrimary || !this.subscriptionRefs.includes(effRefs[0]);
+            return (
+              effRefs[0] !== c.prevPrimary || !knownSubs.has(String(effRefs[0] || '').toLowerCase())
+            );
           const wantRefs = refsOf(c.want);
           if (typeof c.want === 'string') return effRefs[0] === wantRefs[0];
           return effRefs.length === wantRefs.length && effRefs.every((r, i) => r === wantRefs[i]);
