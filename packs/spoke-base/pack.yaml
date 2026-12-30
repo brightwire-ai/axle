@@ -376,7 +376,9 @@ name: spoke-base
 #   register pageforge-module, the 8 read-only pageforge_* tools (no wildcard or writes on main),
 #   and pageforge_fetch_image on main (and pageforge_fetch_image on engineering); add short
 #   PageForge handoff notes to website-module, mermaid, and google-docs.
-version: 0.4.120
+# 0.4.121 (2026-12-30): office-documents 1.4.1. Clean-source redline refuses
+#   protected documents, unresolved revision markup, and no-op replacements.
+version: 0.4.121
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -1002,9 +1004,9 @@ files:
   - path: groups/office/skills/word-docs/references/style-config.json
     sha256: 9526d91e95ab4a9b37f46444035adc541e16b52c99da1fc01723454ccae48111
   - path: groups/office/skills/word-docs/scripts/redline_docx.py
-    sha256: b9bfcf62ae4286b2e20fa00cafde89086aa58e72c83b9ff95e0ae60ed7ee8fe3
+    sha256: aac1919eec4783a8d14460e89d7d10d21d488a310ab556a5bb04c5fedcb6d446
   - path: groups/office/skills/word-docs/scripts/test_redline_docx.py
-    sha256: c227ba2004aa7922fc5cb57819037f8f75f6ac7a2c03091d1235c3d2b3a1349d
+    sha256: cb4cba505d39ce87ac20fb93c5be3290a358bc772fb8b8826df441f0ef8c21b0
   - path: groups/office/skills/word-docs/scripts/test_write_docx.py
     sha256: bb796ba14425018ab10bba50a56e84378af5fc7ecf70e18ce6ef20d3c015d1b5
   - path: groups/office/skills/word-docs/scripts/write_docx.py
@@ -1124,7 +1126,7 @@ files:
   - path: skills/msteams-comms/references/format.md
     sha256: a7aa87c1d1b2e97990b599381e5973fc3ae8c71c1113a5acae5be85210556a84
   - path: skills/office-documents/SKILL.md
-    sha256: 35afc186722fa86083f88c0cbed53900a0a06676cf1808c9d7d3cf0cede2352a
+    sha256: 636f32b5b3ee84f1f3f96d69077e98eadb542c40f9a1cb6210479c80c29b6dfc
   - path: skills/pageforge-module/SKILL.md
     sha256: 4e0260b67753b913c4f30dc976d2b49e21eb7f2800c65c61e1a4a131bb817208
   - path: skills/prd-draft/SKILL.md
