@@ -169,7 +169,7 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
    Pages, citations and excerpts
    - wiki/<page>.md: <owner/repo>#<n> <title>
      Excerpt: <short user-visible facts from that source>
-   - wiki/whats-new.md: every functional pull request from this run
+   - wiki/whats-new.md: <owner/repo>#<n> <title>
      Excerpt: <one line per change>
 
    Not wiki material (ignored)

@@ -96,7 +96,6 @@ function materializeTemplate(text) {
     .replaceAll('<owner/repo>', 'example-org/platform')
     .replaceAll('<title>', 'Cost tiers changed')
     .replaceAll('<short user-visible facts from that source>', 'Cost tiers changed for customers.')
-    .replaceAll('<the same PRs, final card only>', 'example-org/platform#12')
     .replaceAll('<one line per change>', 'Cost tiers changed.')
     .replaceAll('<one line: pins, CI, refactors, count>', 'pins, CI, refactors: 3')
     .replaceAll('<pages, or none>', 'none')
@@ -228,11 +227,62 @@ test('seat-activation card is parsed from the skill template', () => {
     assert.equal(templates.length, 1, `${pack} seat-activation must contain one card template`);
     const spec = parseCardBrief(materializeTemplate(templates[0]), { cardId: CARD_ID });
     assert.equal(spec.repo, 'example-org/agent-packs');
-    assert.deepEqual(spec.owns, ['tenants/roster-canary/**']);
+    assert.deepEqual(spec.owns, [
+      'tenants/roster-canary/pack.yaml',
+      'tenants/roster-canary/defaults/agents.local.json5',
+    ]);
     assert.equal(spec.budgetUsd, 5);
     assert.equal(spec.timeoutSeconds, 1800);
     assert.match(spec.brief, /compose, never copy/);
     assert.deepEqual(dispatchGaps(materializeTemplate(templates[0])), []);
+    assert.doesNotMatch(templates[0], /\/\*\*/);
+    for (const glob of spec.owns) {
+      assert.doesNotMatch(glob, /\*/, `${pack} seat-activation owns must be exact files`);
+    }
+  }
+});
+
+test('plan-document checks draft policy before dispatch', () => {
+  for (const pack of PACKS) {
+    const text = readFileSync(join(ROOT, pack, 'skills/plan-document/SKILL.md'), 'utf8');
+    const step = text.slice(text.indexOf('5. **Brief ONE runner**'));
+    const policy = step.indexOf('RUNNER_REPO_POLICIES');
+    const post = step.indexOf('POST /api/runners');
+    const blocked = step.indexOf('## REPORT blocked');
+    assert.ok(policy >= 0, `${pack} plan-document must name RUNNER_REPO_POLICIES`);
+    assert.ok(post >= 0, `${pack} plan-document must dispatch with POST /api/runners`);
+    assert.ok(policy < post, `${pack} plan-document must check the runner policy before the POST`);
+    assert.ok(
+      blocked >= 0 && blocked < post,
+      `${pack} plan-document must block on the card before the POST`,
+    );
+    assert.match(step.slice(0, post), /draft: true/);
+    assert.match(step.slice(0, post), /do not POST/);
+  }
+});
+
+test('extracted card templates do not own a subtree glob', () => {
+  for (const pack of PACKS) {
+    for (const skill of TEMPLATE_SKILLS) {
+      const file = join(ROOT, pack, skill);
+      let text;
+      try {
+        text = readFileSync(file, 'utf8');
+      } catch (err) {
+        if (err && err.code === 'ENOENT') continue;
+        throw err;
+      }
+      for (const template of extractCardTemplates(text)) {
+        const spec = parseCardBrief(materializeTemplate(template), { cardId: CARD_ID });
+        for (const glob of spec.owns) {
+          assert.doesNotMatch(
+            glob,
+            /\/\*\*/,
+            `${pack}/${skill} owns ${glob} must not be a subtree glob`,
+          );
+        }
+      }
+    }
   }
 });
 

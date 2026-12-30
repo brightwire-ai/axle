@@ -127,8 +127,9 @@ name: hub
 #   async ## REPORT comment); harness-review 1.1.0 reads gateways sequentially in-seat. Bakes spoke-base 0.4.118.
 # 0.3.106 (2026-12-29): hub runner examples dispatch with {"cardId": "<id>"}; SCOPE, BUDGET, VERIFY and
 #   BRIEF live on the card. wiki-upkeep 2.1.0 puts source excerpts on the card and checks the docs
-#   validate result on the pull request head; lesson-distiller 1.1.0 and plan-document 1.4.0 check
-#   task.draft === true.
+#   validate result on the pull request head; lesson-distiller 1.1.0 and plan-document 1.4.1 check
+#   task.draft === true, and plan-document confirms draft: true before the POST. seat-activation
+#   1.0.2 owns pack.yaml and defaults/agents.local.json5.
 version: 0.3.106
 description: >-
   The Axle hub agent team, built from the gateway template (ADR-009): Carlos (chief of staff, the only
@@ -1018,7 +1019,7 @@ files:
   - path: skills/pack-authoring/SKILL.md
     sha256: 60d627311e24bc96eef4cd612ef3ae0e412c477283969625e67a73356c4c40b2
   - path: skills/plan-document/SKILL.md
-    sha256: 57cafeb73b6cc703e3c3025aa740049e9b52e4d338dce26bedb40cfe17b8b7d8
+    sha256: 17059e8c37fde57046b16a08a4ada16faebf2e9f6402f55e19311746dcc0b3ea
   - path: skills/platform-issue/SKILL.md
     sha256: 2b481f80544ffb09838889e927b035ca8567b9bf00931e70a252815acb570423
   - path: skills/pr/CREDITS.md
@@ -1030,7 +1031,7 @@ files:
   - path: skills/pr/check.sh
     sha256: a6c6a38c0e088eb71748d10bb5451a40f3b21597973573d1dbc21feec19b4416
   - path: skills/seat-activation/SKILL.md
-    sha256: d6e31bc0f70b72d389914b62139fccb88341913748ea50a5321f1b2548930f45
+    sha256: 1d172f42f408e60f04bb9f82d6611c97aa21743e59926d362778debb54fd6acf
   - path: skills/specialist-verification/SKILL.md
     sha256: 2ce2293fbe5535f2e18fc70f0de14c1f2d8b1181e0b1f5c15089e9e5609956c2
   - path: skills/specialist-verification/check.sh
@@ -1084,4 +1085,4 @@ files:
   - path: skills/wayfinder/check.sh
     sha256: 2871fb4acde18dbf5eadf10688f5f8c1928c662a0883fa0a6316a2a8ba153303
   - path: skills/wiki-upkeep/SKILL.md
-    sha256: 634389f576fcc9255f90bcc9afa03cfecbf8cea47ba69466f1774e41677a11c4
+    sha256: 1ad43514f234573ee6c9544dd04cdf2ecf2c0e998eab805e1aa9c8d303c49055

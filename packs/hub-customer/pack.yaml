@@ -41,7 +41,9 @@ name: hub-customer
 #   hub-diagnostic 2.2.1. Bakes spoke-base 0.4.118.
 # 0.1.48 (2026-12-29): hub runner examples dispatch with {"cardId": "<id>"}; SCOPE, BUDGET, VERIFY and
 #   BRIEF live on the card. wiki-upkeep 2.1.0 puts source excerpts on the card and checks the docs
-#   validate result on the pull request head; plan-document 1.2.0 checks task.draft === true.
+#   validate result on the pull request head; plan-document 1.2.1 checks task.draft === true
+#   and confirms draft: true before the POST. seat-activation 1.0.3 owns pack.yaml and
+#   defaults/agents.local.json5.
 version: 0.1.48
 description: >-
   The Axle hub agent team for a customer hub, built from the gateway template (ADR-009) and composed
@@ -513,11 +515,11 @@ files:
   - path: skills/pack-authoring/SKILL.md
     sha256: 37e3e38e21aa5bfb7fd14ca85490723db9f4190f87cb273f93b38dcfc96ec347
   - path: skills/plan-document/SKILL.md
-    sha256: 3a57df40d2a41080d71c8df216626497656054fd7b46f1bce993e9e1f42517c3
+    sha256: cb71d7061a410d26cb0b6383f125b79208151cb0b95644c2bc65e8dc1f42be38
   - path: skills/platform-issue/SKILL.md
     sha256: 2b481f80544ffb09838889e927b035ca8567b9bf00931e70a252815acb570423
   - path: skills/seat-activation/SKILL.md
-    sha256: 0efcaea8eeb877f3e96666ffb8aeb52876ea6ff14398c890cbae362da7253f36
+    sha256: 6584b780c2928370b008e22d6e1e0e435d8579fa8c61b8ca0dfd0f1beb6255e6
   - path: skills/specialist-verification/SKILL.md
     sha256: 2ce2293fbe5535f2e18fc70f0de14c1f2d8b1181e0b1f5c15089e9e5609956c2
   - path: skills/specialist-verification/check.sh
@@ -533,6 +535,6 @@ files:
   - path: skills/support-triage/SKILL.md
     sha256: 42b11bd94dcb31f7ec472d5e3fddbec65f1294e9666d3c1b7d35f6b52be3a185
   - path: skills/wiki-upkeep/SKILL.md
-    sha256: e04ab9b923a26e9043513c750392f9edbc0165a5c09fa82a115310fd649f183a
+    sha256: e24b17b3de491656628e33b7e67b89bc49aa65194331f6ff970464e782d20d3a
   - path: templates/ENVIRONMENT.md
     sha256: 787400be3dd910f5ed0c1b87378fc0b5a2d3ca1911883c1fa8c4dea01b898995

@@ -8,7 +8,7 @@ description: >-
   runtime, edit a gateway by hand, or apply a request that is not approved.
 metadata:
   owner: diego-deployment
-  version: 1.0.1
+  version: 1.0.2
   verification: fixtures/seat-activation.eval.yaml
   origin: "new in hub 0.3.6 (gateway templates GT17, ADR-009 3: activation is a ticket, not a runtime act)"
 ---
@@ -41,14 +41,16 @@ tenant version bump; run the pack checks; push only when all pass.
 ## SCOPE
 repo: <agent-packs repo>
 owns:
-- tenants/<slug>/**
+- tenants/<slug>/pack.yaml
+- tenants/<slug>/defaults/agents.local.json5
 
 ## BUDGET
 runner: coding
 budget_usd: 5
 timeout_seconds: 1800
 ```
-Then `control_api_request POST /api/runners {"cardId": "<id>"}`. The brief says, in these words
+Then `control_api_request POST /api/runners {"cardId": "<id>"}`. The card owns those two files
+only. The brief says, in these words
 (GT18: three runner passes got this wrong), under `## BRIEF`:
 - **compose, never copy**: add `<department>` to `composes` in `pack.yaml`. Do not copy the department's skills,
   fixtures or persona `.md` files into the tenant; the department pack ships them. Composing brings every
