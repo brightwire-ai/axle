@@ -417,7 +417,7 @@ test('quietThreads lists roots quiet past the threshold, quietest first, with ca
       id: 'r-old',
       user_id: 'u-a',
       root_id: '',
-      message: 'Plan for https://boards.example.test/cards/1878524645695555285',
+      message: 'Plan for https://boards.example.test/cards/1000000000000000001',
       create_at: now - 100 * H,
     },
     {
@@ -481,7 +481,7 @@ test('quietThreads lists roots quiet past the threshold, quietest first, with ca
   assert.equal(rows[0].replyCount, 1);
   assert.equal(rows[0].lastUserId, 'u-me');
   assert.equal(rows[0].lastByMe, true);
-  assert.deepEqual(rows[0].cardIds, ['1878524645695555285']);
+  assert.deepEqual(rows[0].cardIds, ['1000000000000000001']);
   assert.deepEqual(rows[0].pullUrls, ['https://github.com/example-org/axle/pull/42']);
   assert.equal(rows[1].lastByMe, false);
   assert.equal(rows[1].excerpt.includes('ghp_'), false, 'the excerpt is redacted');
@@ -1419,7 +1419,7 @@ test('a failed reply audits the post id and releases the claim', async () => {
   );
 });
 
-const OPS_CARD_ID = '1878524645695555285';
+const OPS_CARD_ID = '1000000000000000001';
 const OPS_EVENT_ID = 'event:0123456789abcdef01234567';
 // card.needs_admin plus each card.* event cardEventRow is called with.
 const ORIGINLESS_CARD_EVENTS = [
@@ -2131,7 +2131,7 @@ test('event-bound ops post refusals post nothing and leave the claim open', asyn
     { name: 'no responder', args: { responder: undefined }, status: 400, match: /responder/ },
     {
       name: 'another card id',
-      args: { cardId: '1878524645695555286', message: 'card 1878524645695555286' },
+      args: { cardId: '1000000000000000002', message: 'card 1000000000000000002' },
       status: 409,
       match: /do not name/,
     },
