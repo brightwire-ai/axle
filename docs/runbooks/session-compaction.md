@@ -39,7 +39,7 @@ The image does not stop on that one model. The chain is:
 
 The `openai/gpt-5.6-sol` hop, and preflight compaction of a session already on
 that model, use the gateway's built-in harness. The chart sets
-`models.providers.openai.agentRuntime.id` to `openclaw`. OpenClaw 2026.9.5
+`models.providers.openai.agentRuntime.id` to `openclaw`. OpenClaw 2026.10.35
 otherwise projects that official route onto the `codex` harness, including
 the preflight check, and this image does not ship `@openclaw/codex`. A
 session whose model selection is locked to `codex` still cannot compact

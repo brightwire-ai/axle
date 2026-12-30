@@ -41,7 +41,7 @@ The serial directive manifest (`services/sidecar/src/directives.js`) is:
 
 `restart`, `reload-config`, `run-diagnostic`, `rotate-tokens`, `pause`, `resume`, `apply-overlay-patch`, `run-turn`, `archive-personas`, `chat-turn`, `hub-notice`.
 
-Anything else is rejected and never executed. `rotate-tokens` is on the list and the handler rejects it in v1. `pause` makes the sidecar refuse a restart and report `paused` in telemetry. A gateway-level suspend is still a TODO in the sidecar README. `restart` sends SIGUSR1 after an idle check, and restarts anyway when the wait expires unless the directive set `requireIdle`.
+Anything else is rejected and never executed. `rotate-tokens` is on the list and the handler rejects it in v1. `pause` makes the sidecar refuse a restart and report `paused` in telemetry. A gateway-level suspend is still a TODO in the sidecar README. `restart` sends SIGUSR2 to an OpenClaw 2026.10.35 gateway after an idle check, and restarts anyway when the wait expires unless the directive set `requireIdle`. An observed 2026.9.5 gateway still receives SIGUSR1. An unknown or unsupported observed version refuses the signal restart.
 
 `run-turn` is one bounded gateway `agent` call. Chat delivery is off and the message tool is disabled. Model `agent` leaves the seat chain in place. Any other model id is a pin. Card turns, sweep turns, and conversation turns all use this handler. `chat-turn` is the visible Mattermost path. `hub-notice` is one plain-text post as the spoke's own bot, used for announcements on Teams spokes that have no Hub Agent user.
 

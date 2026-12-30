@@ -14,7 +14,7 @@ import { readIdleView } from './idle.js';
 import { parseJson5 } from './json5.js';
 import { log } from './log.js';
 import { guardOptIn, MODEL_TIER_IDS } from './model-tiers.js';
-import { observeOpenclawVersion } from './openclaw-version.js';
+import { observeOpenclawVersion, restartSignalForOpenclawVersion } from './openclaw-version.js';
 import { applyOverlayPatch, OverlayPolicyError, rollbackOverlay } from './overlay.js';
 import { reconcileSpecialists } from './specialists.js';
 import { createVerifyTurn, toolCallFromEvent } from './verifyturn.js';
@@ -364,7 +364,24 @@ export function createHandlers({
         'gateway process not visible (shareProcessNamespace required for restart.mode=signal)',
       );
     const before = await gateway.health();
-    await gateway.signalRestart(pid, 'SIGUSR1');
+    const runtime = await observeRuntime(before);
+    const signal = restartSignalForOpenclawVersion(
+      runtime.observedVersion,
+      cfg.supportedOpenclawRange,
+    );
+    if (!signal) {
+      const observed = runtime.observedVersion || 'unknown';
+      const reason =
+        observed === 'unknown'
+          ? 'gateway OpenClaw version is unknown; refusing to guess the restart signal'
+          : `gateway OpenClaw version ${observed} is outside the supported range; refusing to guess the restart signal`;
+      return {
+        __status: 'rejected',
+        error: reason,
+        idleGate: gate,
+      };
+    }
+    await gateway.signalRestart(pid, signal);
     const after = await gateway.waitHealthy({
       timeoutSeconds: Math.min(cfg.restart.gracePeriodSeconds, 300),
     });
@@ -373,11 +390,11 @@ export function createHandlers({
       reason: d.reason,
       ticket: d.ticket,
       requester: d.requester,
-      mechanism: 'SIGUSR1',
+      mechanism: signal,
       pid,
     };
     return {
-      mechanism: 'SIGUSR1',
+      mechanism: signal,
       pid,
       idleGate: gate,
       healthBefore: before.health,
@@ -391,7 +408,7 @@ export function createHandlers({
     // ConfigMap re-projections itself; there is no reload signal on the HTTP
     // surface. The sidecar validates the mounted base and re-hashes the layers
     // so the audit record states what the gateway is now running from.
-    // params.force=true escalates to a SIGUSR1 restart.
+    // params.force=true escalates to a restart.
     const basePath = join(cfg.layers.base, 'openclaw.json');
     let baseValid = false;
     let baseError = null;
@@ -1430,7 +1447,7 @@ export function createHandlers({
               restartDeferred = true;
               restarted = { status: out.__status, error: out.error || '' };
             } else {
-              restarted = { mechanism: out.mechanism || 'SIGUSR1' };
+              restarted = { mechanism: out.mechanism || 'restart' };
             }
           } catch (err) {
             restartDeferred = true;

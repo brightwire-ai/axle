@@ -45,7 +45,7 @@ OPENCLAW_STATE_DIR=/home/node/.openclaw/runtime
 OPENCLAW_INCLUDE_ROOTS=/home/node/.openclaw/overlay:/axle/policy
 ```
 
-OpenClaw 2026.9.5 treats the config as immutable under `OPENCLAW_CONFIG_READONLY`
+OpenClaw 2026.10.35 treats the config as immutable under `OPENCLAW_CONFIG_READONLY`
 and confines `$include` to the config directory unless `OPENCLAW_INCLUDE_ROOTS`
 admits more. The base `$include`s the four tenant overlay files:
 
@@ -172,8 +172,11 @@ Channel plugins: `@openclaw/mattermost` and `@openclaw/msteams` are baked into t
 gateway image inside OpenClaw's bundled root
 (`/opt/openclaw/lib/node_modules/openclaw/dist/extensions/<id>`), so the loader
 finds them with origin `bundled` and the chart adds no `plugins.load.paths` entry
-for them (a path-loaded copy is origin `config`, which OpenClaw 2026.9.5 refuses
-`openChannelIngressQueue`; see `docs/runbooks/channels.md`). The `plugins.allow`
+for them (a path-loaded copy is origin `config`; see `docs/runbooks/channels.md`
+for the dated 2026.9.5 finding). On 2026.10.35 the package dist no longer contains
+that `openChannelIngressQueue` refusal string, so whether a path-loaded copy is
+still refused is unverified on this pin. The chart still bakes the channel
+plugins into the bundled root. The `plugins.allow`
 id, the `plugins.entries.<id>.enabled` flag, the `channels.<id>` block (`baseUrl`,
 `botToken: "${MATTERMOST_BOT_TOKEN}"`, `requireMention`, `implicitMentions`, private-network
 allowance) and the Secret key sync are rendered only while

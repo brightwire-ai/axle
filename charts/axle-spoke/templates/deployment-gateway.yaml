@@ -92,8 +92,8 @@ spec:
       serviceAccountName: {{ include "axle-spoke.podServiceAccount" . }}
       automountServiceAccountToken: false
       {{- if and .Values.sidecar.enabled .Values.sidecar.shareProcessNamespace }}
-      # Lets the sidecar deliver OpenClaw's restart signal (SIGUSR1) to the
-      # gateway process (sidecar.restart.mode=signal). Not hostPID.
+      # Lets the sidecar deliver OpenClaw's restart signal (SIGUSR2 on 2026.10.35)
+      # to the gateway process (sidecar.restart.mode=signal). Not hostPID.
       shareProcessNamespace: true
       {{- end }}
       enableServiceLinks: false
