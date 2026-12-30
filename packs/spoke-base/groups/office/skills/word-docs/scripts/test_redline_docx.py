@@ -751,6 +751,38 @@ class RedlineAccuracyTest(unittest.TestCase):
                 [{"op": "replace", "find": "Body only", "text": "Body revised"}],
             )
 
+    def test_invalid_protection_edit_or_namespace_is_refused(self):
+        body = document(para(run("Payment is due within thirty days.")))
+        edit = [{"op": "replace", "find": "thirty days", "text": "fifteen days"}]
+
+        def settings(inner, extra_ns=""):
+            return (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                f'<w:settings xmlns:w="{W}"{extra_ns}>{inner}</w:settings>'
+            )
+
+        refused = (
+            settings('<w:documentProtection w:edit="bogus" w:enforcement="0"/>'),
+            settings('<w:documentProtection w:edit="bogus"/>'),
+            settings(
+                '<x:documentProtection w:edit="readOnly" w:enforcement="1"/>',
+                extra_ns=' xmlns:x="urn:example"',
+            ),
+            settings(
+                '<w:documentProtection w:edit="readOnly" x:enforcement="1"/>',
+                extra_ns=' xmlns:x="urn:example"',
+            ),
+            settings(
+                '<w:documentProtection x:edit="readOnly"/>',
+                extra_ns=' xmlns:x="urn:example"',
+            ),
+            settings('<w:documentProtection edit="readOnly"/>'),
+        )
+        for settings_xml in refused:
+            with self.subTest(settings=settings_xml):
+                with self.assertRaises(redline.RedlineError):
+                    apply(package(body, settings_xml=settings_xml), edit)
+
     def test_replace_noop_is_refused(self):
         original = package(document(para(run("Payment is due within thirty days."))))
         with self.assertRaises(redline.RedlineError) as refused:

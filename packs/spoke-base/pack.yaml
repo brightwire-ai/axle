@@ -392,7 +392,10 @@ name: spoke-base
 # 0.4.129 (2026-12-30): office-documents skill 1.3.3. Clean-source redline
 #   refuses settings or relationship parts whose root is not the expected
 #   OOXML element.
-version: 0.4.129
+# 0.4.130 (2026-12-30): office-documents skill 1.3.3. Clean-source redline
+#   refuses unrecognized protection edit values and protection markup in an
+#   unexpected namespace.
+version: 0.4.130
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -1009,9 +1012,9 @@ files:
   - path: groups/office/skills/word-docs/references/style-config.json
     sha256: 9526d91e95ab4a9b37f46444035adc541e16b52c99da1fc01723454ccae48111
   - path: groups/office/skills/word-docs/scripts/redline_docx.py
-    sha256: 32c38d773a6947d97bff1c1eaa2ddb7c3e20b257bc3b93cd7ddc79c2cada3ff1
+    sha256: 47325d99db45112cf5c7a38ab4ca86fd9f67963a9c02f8f25ff4a2ae0ab2bebd
   - path: groups/office/skills/word-docs/scripts/test_redline_docx.py
-    sha256: 63ddc8cdc9a1eaf6e2706141a31ef31d679171b6dbc415c1ab74a455598848df
+    sha256: b793c11c8ea0e591de14c05c083e4b858eeffa55aea642eaabe50e0e70d33e96
   - path: groups/office/skills/word-docs/scripts/test_write_docx.py
     sha256: bb796ba14425018ab10bba50a56e84378af5fc7ecf70e18ce6ef20d3c015d1b5
   - path: groups/office/skills/word-docs/scripts/write_docx.py

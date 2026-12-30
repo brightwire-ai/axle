@@ -370,6 +370,10 @@ STORY_REL_TYPES = {
     f"{ns}/{name}" for ns in (REL_NS, STRICT_REL_NS) for name in STORY_REL_NAMES
 }
 OFF_VALUES = {"0", "false", "off"}
+EDIT_VALUES = {"none", "readOnly", "comments", "trackedChanges", "forms"}
+PROTECTION_UNREADABLE = (
+    "document protection settings could not be parsed; the source was not edited"
+)
 
 
 def _tag_parts(tag):
@@ -379,20 +383,38 @@ def _tag_parts(tag):
     return ns, local
 
 
-def _w_child(root, local):
-    for ns in W_NAMESPACES:
-        found = root.find(f"{{{ns}}}{local}")
-        if found is not None:
-            return found
-    return None
+def _name_parts(name):
+    if isinstance(name, str) and name.startswith("{"):
+        return _tag_parts(name)
+    return "", name or ""
 
 
-def _w_attr(element, local):
-    for ns in W_NAMESPACES:
-        value = element.get(f"{{{ns}}}{local}")
-        if value is not None:
-            return value
-    return None
+def _document_protection(root):
+    found = []
+    for child in root:
+        ns, local = _name_parts(child.tag)
+        if local != "documentProtection":
+            continue
+        if ns not in W_NAMESPACES:
+            raise RedlineError(PROTECTION_UNREADABLE)
+        found.append(child)
+    if len(found) > 1:
+        raise RedlineError(PROTECTION_UNREADABLE)
+    return found[0] if found else None
+
+
+def _protection_attr(element, local):
+    matched = None
+    seen = False
+    for key, value in element.attrib.items():
+        ns, name = _name_parts(key)
+        if name != local:
+            continue
+        if ns not in W_NAMESPACES or seen:
+            raise RedlineError(PROTECTION_UNREADABLE)
+        matched = value
+        seen = True
+    return matched
 
 
 def is_revision_element(tag):
@@ -490,10 +512,16 @@ def document_protection_enforced(files):
         raise RedlineError(
             "word/settings.xml could not be parsed; the source was not edited"
         )
-    protection = _w_child(root, "documentProtection")
+    protection = _document_protection(root)
     if protection is None:
         return False
-    raw = _w_attr(protection, "enforcement")
+    raw = _protection_attr(protection, "enforcement")
+    edit_raw = _protection_attr(protection, "edit")
+    edit = None if edit_raw is None else edit_raw.strip()
+    if edit is not None and edit not in EDIT_VALUES:
+        raise RedlineError(
+            "document protection edit restriction is not recognized; the source was not edited"
+        )
     if raw is not None:
         value = raw.strip().lower()
         if value in ON_VALUES:
@@ -503,7 +531,6 @@ def document_protection_enforced(files):
         raise RedlineError(
             "document protection enforcement is not recognized; the source was not edited"
         )
-    edit = (_w_attr(protection, "edit") or "").strip()
     return bool(edit) and edit != "none"
 
 
