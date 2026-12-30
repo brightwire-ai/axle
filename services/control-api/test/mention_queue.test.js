@@ -11,6 +11,7 @@ import {
   mattermostReactionPostId,
   mentionQueueDecision,
   orderWebhookDeliveries,
+  responderRow,
 } from '../src/mention-queue.js';
 import { DEFAULT_MENTION_QUEUE_CALLERS } from '../src/mention-router.js';
 import { scopesForHumanRole } from '../src/scopes.js';
@@ -768,7 +769,7 @@ test('mention sweep SQL lists mentions before work rows', async () => {
   await queue.listForSweep({ limit: 10 });
   assert.match(
     seen,
-    /CASE WHEN kind IN \('routine', 'event', 'issue\.watch', 'plan\.finished'\) THEN 1 ELSE 0 END/,
+    /CASE WHEN kind IN \('routine', 'event', 'issue\.watch', 'plan\.finished', 'approval\.resumed'\) THEN 1 ELSE 0 END/,
   );
 });
 
@@ -1270,4 +1271,14 @@ test('release with defer: true returns a waking hold to pending without marking 
   const reclaimed = await api.wait(caller, new URLSearchParams('responder=poller&timeout=0'));
   assert.equal(reclaimed.mentions.length, 1);
   assert.equal(reclaimed.mentions[0].postId, p1);
+});
+
+test('default webhook delivery includes approval.resumed without an opt-in kind', () => {
+  const row = responderRow(
+    {
+      responders: [{ name: 'codex', route: { type: 'webhook' }, kinds: ['mention'] }],
+    },
+    { kind: 'approval.resumed', attempts: {} },
+  );
+  assert.equal(row.attempts.codex, undefined);
 });

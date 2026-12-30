@@ -32,6 +32,12 @@ import { readFileSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
 import { dirname, join } from 'node:path';
 import { admitExecution, resolveDispatchOwner, resolveUniqueViolation } from './admission.js';
+import {
+  classifyDraftPrDispatch,
+  isDecommissionDispatch,
+  isVerifiedHumanHubAdmin,
+  matchesFloorProtectedPath,
+} from './approval-tiers.js';
 import { actorOf, mintRunnerBootstrapToken, PERSONA_RE } from './auth.js';
 import { parseTenantEntryAutoMerge } from './automerge.js';
 import {
@@ -1814,6 +1820,72 @@ export function assertHubTopologyOwns(
   throw new HttpError(403, hubTopologyError(hit, { hubSlug, cardId, cardList, detail }));
 }
 
+/** Label names from a planka_get_card document, resolving ids through included labels. */
+export function resolveCardLabelNames(item, doc = null, extraLabels = []) {
+  const names = [];
+  const seen = new Set();
+  let unresolved = false;
+  const add = (value) => {
+    const name = String(value || '').trim();
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    names.push(name);
+  };
+  const included = [
+    ...(Array.isArray(doc?.included?.labels) ? doc.included.labels : []),
+    ...(Array.isArray(item?.included?.labels) ? item.included.labels : []),
+    ...(Array.isArray(extraLabels) ? extraLabels : []),
+  ];
+  const byId = new Map();
+  for (const label of included) {
+    if (label?.id == null) continue;
+    byId.set(String(label.id), label);
+  }
+  const consider = (raw, { idOnly = false } = {}) => {
+    if (typeof raw === 'string' || typeof raw === 'number') {
+      const hit = byId.get(String(raw));
+      if (hit) {
+        add(hit.name || hit.title);
+        return;
+      }
+      if (!idOnly) {
+        const named = [...byId.values()].find(
+          (label) => String(label?.name || label?.title || '') === String(raw),
+        );
+        if (named) {
+          add(named.name || named.title);
+          return;
+        }
+      }
+      unresolved = true;
+      return;
+    }
+    if (!raw || typeof raw !== 'object') return;
+    const id = raw.labelId ?? raw.id;
+    if (id != null && String(id) !== '') {
+      const hit = byId.get(String(id));
+      if (hit) add(hit.name || hit.title);
+      else unresolved = true;
+      return;
+    }
+    if (raw.name || raw.title) {
+      add(raw.name || raw.title);
+      return;
+    }
+    unresolved = true;
+  };
+  for (const raw of Array.isArray(item?.labels) ? item.labels : []) consider(raw);
+  for (const raw of Array.isArray(item?.labelIds) ? item.labelIds : [])
+    consider(raw, { idOnly: true });
+  const links = Array.isArray(doc?.included?.cardLabels) ? doc.included.cardLabels : [];
+  const cardId = item?.id == null ? '' : String(item.id);
+  for (const link of links) {
+    if (cardId && link?.cardId != null && String(link.cardId) !== cardId) continue;
+    consider(link, { idOnly: true });
+  }
+  return { names, unresolved };
+}
+
 /** List name of a planka_get_card document, using planka_list_lists when the card document has no lists. */
 export function cardListName(cardDoc, listsDoc = null) {
   const item = cardDoc?.item && typeof cardDoc.item === 'object' ? cardDoc.item : null;
@@ -2900,6 +2972,172 @@ export class Runners {
     assertHubTopologyOwns(owns, { slug, hubSlug, cardId, cardList });
   }
 
+  /**
+   * Instruction dispatch (#70): a verified human hub admin may skip the review-list hop
+   * for a T1 draft PR when ASSISTANT_INSTRUCTION_DISPATCH_ENABLED is true.
+   */
+  /** Resolve card label links for instruction dispatch. A failed or incomplete lookup stays unresolved. */
+  async resolveInstructionLabels(spec, slug) {
+    const labels = Array.isArray(spec?.labels) ? spec.labels : [];
+    const hasLabelLinks =
+      (Array.isArray(spec?.cardLabelLinks) && spec.cardLabelLinks.length > 0) ||
+      (Array.isArray(spec?.cardItem?.labelIds) && spec.cardItem.labelIds.length > 0) ||
+      (Array.isArray(spec?.cardItem?.labels) && spec.cardItem.labels.length > 0);
+    if (spec?.labelsUnresolved !== true && !hasLabelLinks) return { labels, unresolved: false };
+    const boardId = spec?.boardId || spec?.ownershipBoardId || spec?.cardItem?.boardId;
+    const client = this.cardClient();
+    if (!boardId || typeof client?.call !== 'function') return { labels, unresolved: true };
+    try {
+      const listed = await client.call(slug, 'planka_list_labels', { boardId: String(boardId) });
+      const boardLabels = Array.isArray(listed?.labels)
+        ? listed.labels
+        : Array.isArray(listed?.included?.labels)
+          ? listed.included.labels
+          : [];
+      const resolved = resolveCardLabelNames(
+        spec.cardItem || {},
+        { included: { cardLabels: spec.cardLabelLinks || [], labels: boardLabels } },
+        boardLabels,
+      );
+      return { labels: resolved.names, unresolved: resolved.unresolved };
+    } catch {
+      return { labels, unresolved: true };
+    }
+  }
+
+  async applyInstructionDispatch({
+    spec,
+    ref,
+    principal,
+    slug,
+    instruction,
+    surface,
+    pullRequest,
+    draft,
+    runner = 'coding',
+  }) {
+    if (!instruction) return { skippedHop: false };
+    const flagOn = this.cfg.instructionDispatchEnabled === true;
+    const owns = Array.isArray(spec?.owns) ? spec.owns : [];
+    const topology = ownsTouchingHubTopology(owns).length > 0;
+    const draftPullRequest = pullRequest === true && draft === true && runner !== 'subagent';
+    const resolved = await this.resolveInstructionLabels(spec, slug);
+    if (resolved.unresolved) return { skippedHop: false };
+    const decommission = isDecommissionDispatch({
+      decommission: spec?.decommission,
+      owns,
+      files: owns,
+      title: [spec?.title, spec?.cardTitle].filter(Boolean).join(' '),
+      brief: spec?.brief,
+      description: spec?.description,
+      labels: resolved.labels,
+    });
+    const protectedHit = owns.some((p) => matchesFloorProtectedPath(p));
+    const cls = classifyDraftPrDispatch({
+      pullRequest: draftPullRequest,
+      draft: draftPullRequest,
+      owns,
+      files: owns,
+      merge: spec?.merge === true,
+      rollout: spec?.rollout === true,
+      topology,
+      decommission,
+      title: [spec?.title, spec?.cardTitle].filter(Boolean).join(' '),
+      brief: spec?.brief,
+      description: spec?.description,
+      labels: resolved.labels,
+    });
+    const verified = isVerifiedHumanHubAdmin(principal, this.cfg.assistantAccounts || []);
+    const auditBase = {
+      slug,
+      actor: principal?.email ? `human:${principal.email}` : principal?.kind || 'unknown',
+      subject: String(ref.cardId || ''),
+      data: {
+        approver: principal?.email || principal?.subject || null,
+        surface,
+        scope: { cardId: ref.cardId, repo: spec?.repo || '', paths: owns },
+        tier: cls.tier,
+        actionId: 'runner.dispatch.draft_pr',
+      },
+    };
+    // Assistant-account and other non-verified callers keep today's gates.
+    // Instruction only skips the hop for a verified human hub-admin.
+    if (!verified) return { skippedHop: false };
+    if (!flagOn) return { skippedHop: false };
+    // Topology and decommission keep the existing review-card gate. Instruction does not skip it.
+    if (topology || decommission || protectedHit || cls.tier !== 'T1') {
+      return { skippedHop: false };
+    }
+    return { skippedHop: true, audit: { ...auditBase, event: 'approval.instructed' } };
+  }
+
+  async recordInstructionAudit(entry) {
+    if (!entry || entry.event !== 'approval.instructed') {
+      throw new HttpError(503, 'approval audit write failed');
+    }
+    let instructed = null;
+    try {
+      instructed = await this.audit?.append?.(entry);
+    } catch {
+      throw new HttpError(503, 'approval audit write failed');
+    }
+    if (!instructed?.id && !instructed?.auditId) {
+      throw new HttpError(503, 'approval audit write failed');
+    }
+  }
+
+  /**
+   * Board review-list hop: a non-human dispatch of a hub card sitting on the
+   * review list is refused. A verified human instruction of a T1 draft PR may
+   * skip that hop when ASSISTANT_INSTRUCTION_DISPATCH_ENABLED is true.
+   * Topology owns still require the review card (C72).
+   */
+  async assertReviewListHop({
+    spec,
+    ref,
+    principal,
+    slug,
+    skipHop = false,
+    instructionAudit = null,
+  }) {
+    if (this.cfg.instructionDispatchEnabled !== true) return;
+    const hubSlug = this.cfg.hubSlug || 'hub';
+    if (slug !== hubSlug) return;
+    const owns = Array.isArray(spec?.owns) ? spec.owns : [];
+    if (ownsTouchingHubTopology(owns).length) return;
+    const cardList = await this.readCardListName(slug, ref.cardId);
+    if (cardList == null) {
+      throw new HttpError(403, `card ${ref.cardId} list could not be read`);
+    }
+    if (!reviewListKind(cardList)) return;
+    if (skipHop) {
+      await this.recordInstructionAudit(instructionAudit);
+      return;
+    }
+    if (isVerifiedHumanHubAdmin(principal, this.cfg.assistantAccounts || [])) return;
+    throw new HttpError(
+      403,
+      `card ${ref.cardId} is waiting on the review list; a verified hub-admin instruction is required`,
+    );
+  }
+
+  async readCardListName(slug, cardId) {
+    const client = this.cardClient();
+    if (typeof client?.call !== 'function' || !cardId) return null;
+    try {
+      const cardDoc = await client.call(slug, 'planka_get_card', { cardId });
+      let cardList = cardListName(cardDoc);
+      const boardId = cardDoc?.item?.boardId;
+      if (!cardList && boardId != null && boardId !== '') {
+        const listsDoc = await client.call(slug, 'planka_list_lists', { boardId: String(boardId) });
+        cardList = cardListName(cardDoc, listsDoc);
+      }
+      return cardList;
+    } catch {
+      return null;
+    }
+  }
+
   /** Planka client the C72 check uses: an explicit cards client, else the reporter. */
   cardClient() {
     return this.cards || this.reporter?.client || null;
@@ -2934,6 +3172,8 @@ export class Runners {
       ownershipGeneration = null,
       acceptedAt = null,
       expectedOwner = '',
+      instruction = false,
+      surface = '',
     } = {},
   ) {
     if (previous && (previous.brief || previous.task || previous.body))
@@ -2968,6 +3208,25 @@ export class Runners {
       throw err;
     }
     await this.assertRecoveryOpen(slug, ref.cardId, spec.hash);
+    const instructed = await this.applyInstructionDispatch({
+      spec,
+      ref,
+      principal,
+      slug,
+      instruction: instruction === true,
+      surface: surface || (route === 'hub' ? 'pulse-assistant' : 'mattermost'),
+      pullRequest: pullRequest !== false,
+      draft: pullRequest !== false,
+      runner: spec?.runner || 'coding',
+    });
+    await this.assertReviewListHop({
+      spec,
+      ref,
+      principal,
+      slug,
+      skipHop: instructed?.skippedHop === true,
+      instructionAudit: instructed?.audit || null,
+    });
     let runSpec = spec;
     if (previous) {
       const budgetUsd = retryBudgetUsd(spec.budgetUsd, previous.budgetUsd);
@@ -3160,6 +3419,15 @@ export class Runners {
       };
     }
     input = applyForceDraft(input, { enabled: this.cfg.forceDraft === true });
+    // An instruction skip is T1 only for a draft pull request.
+    if (
+      instructed?.skippedHop === true &&
+      input.pullRequest !== false &&
+      input.task?.kind === 'llm' &&
+      input.task.draft !== true
+    ) {
+      input = { ...input, task: { ...input.task, draft: true } };
+    }
     // F3. The dispatcher sets provenance after validation, so a task body or a
     // line in the brief cannot. The label does not make the brief trusted.
     if (runSpec.provenance) {
@@ -3629,8 +3897,15 @@ export class Runners {
         }
       }
     }
+    const cardTitle = typeof item.name === 'string' ? item.name.trim() : '';
+    const resolvedLabels = resolveCardLabelNames(item, doc);
     return {
       ...spec,
+      ...(cardTitle ? { cardTitle } : {}),
+      labels: resolvedLabels.names,
+      ...(resolvedLabels.unresolved ? { labelsUnresolved: true } : {}),
+      cardLabelLinks: Array.isArray(doc?.included?.cardLabels) ? doc.included.cardLabels : [],
+      cardItem: item,
       hash: cardContentHash(description),
       ...(canonicalIssue ? { canonicalIssue: canonicalIssue.key } : {}),
       ...(numericBoardId ? { boardId: numericBoardId } : {}),

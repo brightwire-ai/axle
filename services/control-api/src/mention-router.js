@@ -910,7 +910,11 @@ function payloadOf(event, rule, deliveryId) {
       channelName: event.channelName || '',
     };
   }
-  if (event.kind === 'issue.watch' || event.kind === 'plan.finished') {
+  if (
+    event.kind === 'issue.watch' ||
+    event.kind === 'plan.finished' ||
+    event.kind === 'approval.resumed'
+  ) {
     return {
       schema: WORK_SCHEMA,
       deliveryId,
@@ -984,9 +988,12 @@ export function createMentionHook({
   chatIdentities = null,
   rateLimiter = null,
   assistantSettings = null,
+  plans = null,
   deploymentId = '',
   now = Date.now,
 }) {
+  // Callers still pass plans. Chat text never approves; verified routes own that decision.
+  void plans;
   const seen = new Map();
   const authorHits = new Map();
   const channelHits = new Map();
@@ -1108,7 +1115,8 @@ export function createMentionHook({
       event?.kind === 'event' ||
       event?.kind === 'turn' ||
       event?.kind === 'issue.watch' ||
-      event?.kind === 'plan.finished';
+      event?.kind === 'plan.finished' ||
+      event?.kind === 'approval.resumed';
     if (work && route?.workUrl) {
       return {
         url: route.workUrl,
@@ -1154,7 +1162,8 @@ export function createMentionHook({
       event?.kind === 'routine' ||
       event?.kind === 'event' ||
       event?.kind === 'issue.watch' ||
-      event?.kind === 'plan.finished';
+      event?.kind === 'plan.finished' ||
+      event?.kind === 'approval.resumed';
     return scheduleDelivery(work ? 1 : 0, () => postHarnessNow(rule, route, event));
   }
 
@@ -1417,6 +1426,8 @@ export function createMentionHook({
                 } else {
                   authors.push(now());
                   channels.push(now());
+                  // Chat text alone never approves. Mattermost plan commands stay a hint
+                  // and the mention is routed; a verified Pulse or Planka decision is required.
                   outcome = 'routed';
                 }
               }

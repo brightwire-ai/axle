@@ -6486,6 +6486,45 @@ paths:
         '404': { description: unknown plan }
         '409': { description: plan cannot be closed in current state }
         '503': { description: assistant plans not configured }
+  /api/hub/approvals:
+    get:
+      security: [ { bearer: [] } ]
+      summary: list pending Hub Admin Assistant approvals for a verified hub-admin session
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        '200': { description: approval list }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/hub/approvals/{id}:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    get:
+      security: [ { bearer: [] } ]
+      summary: get one approval by composite id (plan, request, or card)
+      responses:
+        '200': { description: approval record }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: unknown approval }
+  /api/hub/approvals/{id}/approve:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: approve a pending item as a verified human hub admin
+      responses:
+        '200': { description: approval recorded and resume queued }
+        '403': { description: confirmation required or caller refused }
+        '409': { description: duplicate approval }
+        '410': { description: approval expired }
+  /api/hub/approvals/{id}/reject:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: reject a pending item as a verified human hub admin
+      responses:
+        '200': { description: rejection recorded }
+        '403': { description: confirmation required or caller refused }
+        '409': { description: duplicate approval }
+        '410': { description: approval expired }
   /api/hub/plans/{id}/envelope:
     parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
     post:

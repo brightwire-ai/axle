@@ -2,9 +2,11 @@ import { notFound, redirect } from 'next/navigation';
 import { ADMIN_REQUIRED, ADMIN_REQUIRED_DETAIL } from '@/components/hub/admin-view';
 import { HubAssistantView } from '@/components/hub/assistant-view';
 import { HubHeader } from '@/components/hub/hub-ui';
+import { PendingApprovals } from '@/components/hub/pending-approvals';
 import { auth } from '@/lib/auth';
 import { isAdmin, type PulseUser } from '@/lib/auth-types';
 import { getConfig } from '@/lib/config';
+import { loadApprovals } from '@/lib/hub/approvals';
 import { loadHubAssistant } from '@/lib/hub/assistant';
 import { resolveAssistantChatUrl } from '@/lib/hub/assistant-model';
 import { hubCaller } from '@/lib/hub/human-token';
@@ -45,6 +47,9 @@ export default async function HubAssistantPage() {
   });
   const chatUrl = resolveAssistantChatUrl(getServiceUrls());
   const pulsePublicUrl = getConfig().tenant.publicUrl;
+  const approvals = await loadApprovals({
+    ...(caller.humanToken ? { humanToken: caller.humanToken } : {}),
+  });
 
   return (
     <div className="space-y-6 py-6">
@@ -53,6 +58,7 @@ export default async function HubAssistantPage() {
           ← Back to Admin
         </a>
       </HubHeader>
+      <PendingApprovals initial={approvals.approvals} />
       <HubAssistantView
         initialModel={model}
         chatUrl={chatUrl}

@@ -12,6 +12,11 @@ import {
   createTeamsAdminIntakeHook,
   createWorkflowTokenHook,
 } from './app.js';
+import {
+  ApprovalCoordinator,
+  listHubReviewCards,
+  PgApprovalDecisionsStore,
+} from './approval-events.js';
 import { BuiltArtefactRegister } from './artefact-register.js';
 import { HubAgentChat } from './assistant/hub-agents.js';
 import { AssistantTurns, TurnStore } from './assistant/turns.js';
@@ -40,6 +45,7 @@ import { createCloudPowerRunner } from './cloud/power-runner.js';
 import { SpokeCodingTurn } from './coding-route.js';
 import { GatewayCodingTurn } from './coding-turn.js';
 import { assistantWorkQueueConfig, ConfigError, loadConfig } from './config.js';
+import { ConfirmationStore } from './confirmations.js';
 import {
   Conversations,
   chatSpokeLoader,
@@ -981,6 +987,8 @@ async function main() {
       tenantPolicies,
       hubSlug: cfg.hub.tenantSlug,
       softwareFactory: cfg.softwareFactory,
+      instructionDispatchEnabled: cfg.assistantKit.instructionDispatchEnabled === true,
+      assistantAccounts: cfg.assistantQueue?.assistantAccounts || [],
     },
   });
   // Machine-enforced check-fix loop (WT units 5 & 7; Spoke Build Lane L219 / PL F11).
@@ -1784,6 +1792,7 @@ async function main() {
       audit,
       independentAuditSink,
       mentionQueue,
+      assistantAccounts: cfg.assistantQueue?.assistantAccounts || [],
       hub: hubSlug,
       power,
     });
@@ -1802,6 +1811,24 @@ async function main() {
     }, 5000).unref();
     return svc;
   })();
+  const confirmations = new ConfirmationStore();
+  const approvals = new ApprovalCoordinator({
+    plans,
+    requests,
+    mentionQueue,
+    audit,
+    confirmations,
+    chatIdentities,
+    assistantAccounts: cfg.assistantQueue?.assistantAccounts || [],
+    store: new PgApprovalDecisionsStore(pool),
+    hubSlug,
+    planka: hubPlankaClient,
+    listReviewCards: () => listHubReviewCards(hubPlanka),
+    wakeOutbox: async () => {
+      if (typeof plans?.drainOutbox === 'function') await plans.drainOutbox();
+      if (typeof mentionQueue?.sweepPending === 'function') await mentionQueue.sweepPending();
+    },
+  });
   const spokeHandoffs = new SpokeHandoffs({
     pool,
     directives,
@@ -1886,6 +1913,7 @@ async function main() {
     directives,
     telemetry,
     requests,
+    confirmations,
     tokens,
     observerTokensEnabled: cfg.observerTokens.enabled,
     partnerTelemetryEnabled: cfg.partnerTelemetry.enabled,
@@ -1944,6 +1972,8 @@ async function main() {
     assistantSessions,
     chatIdentities,
     plans,
+    mentionQueueStore: mentionQueue,
+    approvals,
     kitCatalog: new KitCatalog({
       overlayDocs: docs,
       overlayRepo: cfg.hubAdminPolicy.repo,
@@ -2093,6 +2123,7 @@ async function main() {
     chatIdentities,
     rateLimiter: assistantRateLimiter,
     assistantSettings,
+    plans,
     deploymentId: cfg.hub.tenantSlug || 'hub',
   });
   const mentionListener = startMentionListener({
@@ -2269,6 +2300,7 @@ async function main() {
               chatIdentities,
               rateLimiter: assistantRateLimiter,
               plans,
+              approvals,
               audit,
               hubSlug,
             })
@@ -2279,6 +2311,9 @@ async function main() {
         audit,
         tenants,
         fastpath,
+        approvals,
+        hubSlug,
+        planka: hubPlankaClient,
         replayWindowSeconds: cfg.plankaWebhook.replayWindowSeconds,
       }),
       ...githubHooks,

@@ -28,6 +28,7 @@ import { createAuthenticator, mintHubAgentToken, mintTenantToken } from '../src/
 import { Breakglass } from '../src/breakglass.js';
 import { ConfirmationStore } from '../src/confirmations.js';
 import { Directives } from '../src/directives.js';
+import { MemoryMentionQueue } from '../src/mention-queue.js';
 import { OidcVerifier } from '../src/oidc.js';
 import { Requests } from '../src/requests.js';
 import { scopesForRole } from '../src/scopes.js';
@@ -245,6 +246,7 @@ async function withDrillServer(fn) {
     requests,
     confirmations,
     audit,
+    mentionQueue: new MemoryMentionQueue(),
     hubSlug: 'hub',
     telemetry: { latest: async () => ({}) },
     tokens: {},

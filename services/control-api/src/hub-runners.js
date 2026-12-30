@@ -225,6 +225,8 @@ export class HubRunners {
             slug: this.slug,
             route: 'hub',
             ...(args.pullRequest === false ? { pullRequest: false, branch: args.branch } : {}),
+            instruction: args.instruction === true,
+            surface: 'pulse-assistant',
           },
         );
         result = created?.kind === 'subagent' ? created : hubRunnerView(created);

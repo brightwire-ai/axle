@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { buildRouter, createHandler, HUMAN_ROUTES, requireHumanRoute } from '../src/app.js';
 import { createAuthenticator, mintHubAgentToken } from '../src/auth.js';
+import { MemoryMentionQueue } from '../src/mention-queue.js';
 import { OidcVerifier } from '../src/oidc.js';
 import { Requests } from '../src/requests.js';
 import { scopesForRole } from '../src/scopes.js';
@@ -85,7 +86,11 @@ function services(calls) {
       },
     },
     telemetry: { latest: async () => ({}) },
-    audit: { list: async (slug) => [{ slug, event: 'x.y' }], append: async (e) => e },
+    audit: {
+      list: async (slug) => [{ slug, event: 'x.y' }],
+      append: async (e) => ({ id: 'aud-1', ...e }),
+    },
+    mentionQueue: new MemoryMentionQueue(),
     requests: {
       list: async ({ slug } = {}) => Object.values(reqs).filter((r) => !slug || r.slug === slug),
       get: async (id) => reqs[id] || null,

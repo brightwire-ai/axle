@@ -2604,6 +2604,9 @@ assistantKit:
   # AX6 (PRD 7, 9.8, 9.9): enable typed assistant plans, kit-authz.v1 envelopes,
   # transactional outbox, and server-side executors (off by default).
   plansEnabled: false
+  # When true, a verified human hub-admin instruction may dispatch a T1 draft PR
+  # without a prior review-list hop. Default false.
+  instructionDispatchEnabled: false
   # AX9 (PRD 9.9): GitHub Actions OIDC audience for POST /api/hub/plans/:id/envelope.
   workflowOidcAudience: axle-plan-envelopes
   # AX8 (PRD 9.12): optional write-only external audit sink URL for durable plan outbox

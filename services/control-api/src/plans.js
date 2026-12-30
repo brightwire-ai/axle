@@ -3,6 +3,7 @@
 // (docs/prd/hub-admin-assistant-kit-prd.md sections 7.1-7.5, 7.7, 9.7-9.9, A4-A7, A11, A12).
 
 import { randomUUID } from 'node:crypto';
+import { assertApproverAllowed, classifyActionTier } from './approval-tiers.js';
 import { isRestrictedAssistantPrincipal } from './assistant-session-contract.js';
 import { actorOf } from './auth.js';
 import { createCloudPowerExecutors } from './cloud/power-runner.js';
@@ -1825,6 +1826,7 @@ export class PlansService {
     independentAuditSink = null,
     power = null,
     mentionQueue = null,
+    assistantAccounts = [],
     postPlan = null,
     postPlanCard = null,
     postReply = null,
@@ -1845,6 +1847,7 @@ export class PlansService {
     this.power = power;
     this.independentAuditSink = independentAuditSink;
     this.mentionQueue = mentionQueue;
+    this.assistantAccounts = Array.isArray(assistantAccounts) ? assistantAccounts : [];
     this.postPlan = postPlan;
     this.postPlanCard = postPlanCard;
     this.postReply = postReply;
@@ -2358,6 +2361,150 @@ export class PlansService {
   }
 
   /**
+   * Verified human hub-admin session approval for Pulse and the unified approvals API.
+   * Chat text is not an input. Duplicate decisions throw 409; expiry throws 410.
+   */
+  async approveByHumanSession(
+    principal,
+    {
+      planId,
+      planHash = '',
+      surface = 'pulse-assistant',
+      idempotencyKey = '',
+      note = '',
+      confirmationId = '',
+    } = {},
+  ) {
+    const auth = assertApproverAllowed({
+      tier: 'T2',
+      principal,
+      assistantAccounts: this.assistantAccounts || [],
+      surface,
+    });
+    if (!auth.ok) throw new HttpError(auth.status, auth.reason, { code: auth.code });
+    const plan = await this.store.getPlan(planId);
+    if (!plan) throw new HttpError(404, 'plan not found');
+    if (plan.state === 'approved' || plan.state === 'running' || plan.state === 'done') {
+      throw new HttpError(409, 'approval already decided', { code: 'duplicate_approval' });
+    }
+    if (plan.state !== 'open')
+      throw new HttpError(409, `cannot approve plan in state ${plan.state}`);
+    if (planHash && plan.planHash !== planHash) {
+      throw new HttpError(409, 'payloadHash does not match current plan revision', {
+        code: 'payload_hash_mismatch',
+      });
+    }
+    const nowMs = this.now();
+    if (Date.parse(plan.expiresAt) <= nowMs) {
+      throw new HttpError(410, 'approval expired', { code: 'approval_expired' });
+    }
+    if (!verifyEnvelopeHash(plan.envelope, plan.planHash)) {
+      throw new HttpError(409, 'stored envelope does not re-canonicalize to planHash');
+    }
+    const actionDef = this.actions?.[plan.actionId];
+    if (!actionDef || actionDef.protected_effect === true || actionDef.executor === 'attended') {
+      throw new HttpError(403, 'protected or attended plan actions cannot be approved in-hub');
+    }
+    const cls = classifyActionTier({ actionId: plan.actionId });
+    if (cls.requiresConfirmationStep && !confirmationId) {
+      throw new HttpError(409, 'confirmationId is required for this approval', {
+        code: 'confirmation_required',
+      });
+    }
+    const authorizer = auth.actor;
+    const approvalMessageRef = `${surface}:${idempotencyKey || plan.id}`;
+    const approvedData = buildPlanAuditData(plan, {
+      outcome: 'approved',
+      approver: auth.subject,
+      authorizer,
+      kitVersion: this.kitVersion,
+      extra: { approvalMessageRef, surface, note },
+    });
+    const approved = await this.store.approvePlan({
+      planId: plan.id,
+      approvalMessageRef,
+      approverSubject: auth.subject,
+      authorizer,
+      outboxEvents: [
+        { kind: 'execute', payload: { planId: plan.id, actionId: plan.actionId } },
+        this._makeAuditOutboxEvent({
+          event: 'plan.approved',
+          actor: authorizer,
+          subject: plan.id,
+          data: approvedData,
+        }),
+      ],
+      beforeCommit: async () => {
+        await this._durableAudit({
+          event: 'plan.approved',
+          actor: authorizer,
+          subject: plan.id,
+          data: approvedData,
+        });
+      },
+      now: nowMs,
+    });
+    if (!approved.ok) {
+      const status = approved.reason === 'plan_expired' ? 410 : 409;
+      throw new HttpError(status, approved.reason || 'plan approval refused', {
+        code: approved.reason === 'plan_expired' ? 'approval_expired' : 'duplicate_approval',
+      });
+    }
+    return {
+      ok: true,
+      plan: approved.plan,
+      decisionId: randomUUID(),
+      decidedBy: authorizer,
+      decidedAt: iso(nowMs),
+      tierCode: cls.tier,
+      riskTier: cls.riskTier,
+      drainScheduled: true,
+    };
+  }
+
+  async rejectByHumanSession(
+    principal,
+    { planId, planHash = '', surface = 'pulse-assistant', note = '' } = {},
+  ) {
+    const auth = assertApproverAllowed({
+      tier: 'T2',
+      principal,
+      assistantAccounts: this.assistantAccounts || [],
+      surface,
+    });
+    if (!auth.ok) throw new HttpError(auth.status, auth.reason, { code: auth.code });
+    const plan = await this.store.getPlan(planId);
+    if (!plan) throw new HttpError(404, 'plan not found');
+    if (planHash && plan.planHash !== planHash) {
+      throw new HttpError(409, 'payloadHash does not match current plan revision', {
+        code: 'payload_hash_mismatch',
+      });
+    }
+    if (plan.state !== 'open' && plan.state !== 'approved') {
+      throw new HttpError(409, 'approval already decided', { code: 'duplicate_approval' });
+    }
+    const closed = await this.store.closePlan({
+      planId: plan.id,
+      allowedStates: ['open', 'approved'],
+      targetState: 'closed',
+      reason: note || 'rejected by hub-admin',
+      actor: auth.actor,
+      now: this.now(),
+    });
+    if (!closed.ok) throw new HttpError(409, closed.reason || 'plan reject refused');
+    const cls = classifyActionTier({ actionId: plan.actionId });
+    return {
+      ok: true,
+      plan: closed.plan,
+      decisionId: randomUUID(),
+      decidedBy: auth.actor,
+      decidedAt: iso(this.now()),
+      tierCode: cls.tier,
+      riskTier: cls.riskTier,
+    };
+  }
+
+  /**
    * Intake approval / reject / change handler (PRD 7.3, 9.8, A5, A6, A12).
    * Supports both chat mentions (`approve [plan N]`, `reject [plan N]`, `change [plan N] <text>`)
    * and Planka card comments (`## APPROVE PLAN N`, `## REJECT PLAN N`).
@@ -2447,7 +2594,7 @@ export class PlansService {
           text: `Plan ${cmd.verb} refused (${reason})${detail ? `: ${detail}` : ''}.`,
         });
       }
-      return { handled: true, ok: false, reason, detail };
+      return { handled: true, ok: false, reason, detail, plan: target || null };
     };
 
     // 1. Live, uncached Keycloak hub-admins verification (PRD 7.3, 9.4, A5).

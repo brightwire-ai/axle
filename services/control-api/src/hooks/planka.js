@@ -90,6 +90,9 @@ export function createPlankaHook({
   audit,
   tenants = null,
   fastpath = null,
+  approvals = null,
+  hubSlug = 'hub',
+  planka = null,
   now = Date.now,
   replayWindowSeconds = 600,
 }) {
@@ -127,6 +130,34 @@ export function createPlankaHook({
         ran = true;
       } catch (err) {
         log.warn('planka hook: fast path failed', { slug, event, error: err.message });
+      }
+    }
+    const commentText =
+      typeof body?.data?.item?.text === 'string'
+        ? body.data.item.text
+        : typeof body?.data?.item?.content === 'string'
+          ? body.data.item.content
+          : '';
+    if (
+      !duplicate &&
+      !stale &&
+      target?.kind === 'comment' &&
+      commentText &&
+      approvals?.handlePlankaComment &&
+      slug === hubSlug
+    ) {
+      try {
+        if (planka && !approvals.planka) approvals.planka = planka;
+        await approvals.handlePlankaComment({
+          cardId: target.cardId,
+          text: commentText,
+          messageId: body?.data?.item?.id || '',
+        });
+      } catch (err) {
+        seen.delete(delivery);
+        log.warn('planka hook: approval routing failed', { slug, error: err.message });
+        if (err instanceof HttpError) throw err;
+        throw new HttpError(503, 'approval routing failed');
       }
     }
     const editor =

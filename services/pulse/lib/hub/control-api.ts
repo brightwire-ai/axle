@@ -552,6 +552,20 @@ export const HUB_ROUTES: readonly HubRoute[] = Object.freeze([
     auth: 'human-only',
     scope: 'budgets',
   },
+  { method: 'GET', pattern: '/api/hub/approvals', auth: 'human-only', scope: 'approvals' },
+  { method: 'GET', pattern: '/api/hub/approvals/:id', auth: 'human-only', scope: 'approvals' },
+  {
+    method: 'POST',
+    pattern: '/api/hub/approvals/:id/approve',
+    auth: 'human-only',
+    scope: 'approvals',
+  },
+  {
+    method: 'POST',
+    pattern: '/api/hub/approvals/:id/reject',
+    auth: 'human-only',
+    scope: 'approvals',
+  },
 ]);
 
 const routeRe = (pattern: string) =>

@@ -477,12 +477,14 @@ export class OidcVerifier {
         ? 'spoke-user'
         : CORE_APPROVAL_ROLES.find((r) => roles.has(r)) || [...roles][0];
 
+    let mfaVerified = null;
     if (this.mfaRequired) {
       const amr = Array.isArray(claims.amr) ? claims.amr.map(String) : [];
       const mfa =
         amr.some((m) => this.mfaAmr.includes(m)) ||
         (claims.acr !== undefined && this.mfaAcr.includes(String(claims.acr)));
       if (!mfa) throw forbidden('human principal needs multi-factor authentication', knownKind);
+      mfaVerified = true;
     }
 
     const rawClient =
@@ -528,6 +530,7 @@ export class OidcVerifier {
       client,
       issuer: realm.issuer,
       persona: '',
+      mfaVerified,
       ...(entraOid ? { entraOid } : {}),
       ...(entraTid ? { entraTid } : {}),
       expiresAt: new Date(claims.exp * 1000).toISOString(),

@@ -1577,6 +1577,11 @@ spec:
             - name: ASSISTANT_KIT_HUMAN_ESCALATION
               value: "true"
             {{- end }}
+            {{- if (.Values.assistantKit).instructionDispatchEnabled }}
+            # Low-risk draft-PR dispatch on a verified hub-admin instruction. Off by default.
+            - name: ASSISTANT_INSTRUCTION_DISPATCH_ENABLED
+              value: "true"
+            {{- end }}
             {{- if (.Values.assistantKit).plansEnabled }}
             # AX6/AX9 (PRD hub-admin-assistant-kit 7, 9.8, 9.9): typed plans, outbox, and server/workflow executors.
             - name: ASSISTANT_KIT_PLANS_ENABLED
