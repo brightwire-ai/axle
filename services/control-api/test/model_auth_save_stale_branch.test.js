@@ -1,8 +1,9 @@
-// Hub Pulse default-model Save: a stale save branch must not 409 when the tip
-// differs from current main by only the one subscription model key (#90).
+// Hub Pulse default-model Save: stale save branches, planner create/reuse/recover, and the merge-base guard (#90).
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { DEFAULT_MODEL_BRANCH_RECOVERY } from '../src/default-model-branch-reuse.js';
 import { GitHubClient } from '../src/github.js';
 import { clearMergeClassesCache } from '../src/mergeclasses.js';
 import { ModelAuthStatus, validateStatusInput } from '../src/modelauth.js';
@@ -20,6 +21,7 @@ const VALUES_PATH = 'spokes/acme/values.yaml';
 const EGRESS_PATH = 'spokes/acme/egress-allowlist.yaml';
 const SAVE_BRANCH = 'model-auth/acme/openai-model-save';
 const POLICY_PATH = 'policies/merge-classes.yaml';
+const OTHER_PATH = 'spokes/other/values.yaml';
 
 const OLD_VALUES = [
   'gateway:',
@@ -71,6 +73,10 @@ const POLICY_GRANT = [
   '',
 ].join('\n');
 
+const OLD_SHA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const MAIN_SHA = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const STALE_SHA = 'cccccccccccccccccccccccccccccccccccccccc';
+
 function pickerReport() {
   return validateStatusInput({
     reportedAt: new Date().toISOString(),
@@ -113,9 +119,7 @@ function fakePool() {
       const r = rows.get(params[0]);
       return { rows: r ? [r] : [] };
     }
-    if (/FROM assistant_model_prefs/i.test(q)) {
-      return { rows: [] };
-    }
+    if (/FROM assistant_model_prefs/i.test(q)) return { rows: [] };
     return origQuery(sql, params);
   };
   return pool;
@@ -138,6 +142,12 @@ function patchOf(before, after) {
   return out.length > 1 ? out.join('\n') : null;
 }
 
+function blobSha(text, mode = '100644') {
+  return createHash('sha1')
+    .update(`${mode}:${text ?? ''}`)
+    .digest('hex');
+}
+
 function filesAt(store, ref) {
   const prefix = `${ref}:`;
   const out = {};
@@ -151,45 +161,75 @@ function snapshot(store, sha, files) {
   for (const [path, text] of Object.entries(files)) store[`${sha}:${path}`] = text;
 }
 
+function mergeBaseOf(parents, left, right) {
+  if (left === right) return left;
+  const ancestors = (sha, seen = new Set()) => {
+    if (!sha || seen.has(sha)) return seen;
+    seen.add(sha);
+    for (const parent of parents[sha] || []) ancestors(parent, seen);
+    return seen;
+  };
+  const rightAnc = ancestors(right);
+  const queue = [left];
+  const seen = new Set();
+  while (queue.length) {
+    const sha = queue.shift();
+    if (!sha || seen.has(sha)) continue;
+    seen.add(sha);
+    if (rightAnc.has(sha)) return sha;
+    queue.push(...(parents[sha] || []));
+  }
+  return null;
+}
+
 /**
- * GitHub stand-in for a fleet whose save branch was opened weeks ago.
- * PR files are the merge-base three-dot list. compareCommits is tip vs current main.
+ * GitHub stand-in with three-dot compare (`base...head` from the merge base) and content-addressed blobs.
  */
-function makeStaleSaveGitHub({
-  tipValues,
+function makeSaveGitHub({
+  tipValues = COMPOSED_VALUES,
   mergeBaseValues = OLD_VALUES,
   currentMainValues = MAIN_VALUES,
   extraTipFiles = {},
+  extraTipModes = {},
+  draft = false,
+  branchAuthor = 'axle-control-api',
+  existingPr = true,
   resetRef = true,
 } = {}) {
-  const oldSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-  const mainSha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-  const staleSha = 'cccccccccccccccccccccccccccccccccccccccc';
   const files = {};
-  snapshot(files, oldSha, {
+  const modes = {};
+  snapshot(files, OLD_SHA, {
     [VALUES_PATH]: mergeBaseValues,
     [EGRESS_PATH]: ALLOWLIST,
     [POLICY_PATH]: POLICY_GRANT,
+    [OTHER_PATH]: MAIN_VALUES,
   });
-  snapshot(files, mainSha, {
+  snapshot(files, MAIN_SHA, {
     [VALUES_PATH]: currentMainValues,
     [EGRESS_PATH]: ALLOWLIST,
     [POLICY_PATH]: POLICY_GRANT,
+    [OTHER_PATH]: MAIN_VALUES,
   });
-  snapshot(files, staleSha, {
+  snapshot(files, STALE_SHA, {
     [VALUES_PATH]: tipValues,
     [EGRESS_PATH]: ALLOWLIST,
     [POLICY_PATH]: POLICY_GRANT,
+    [OTHER_PATH]: MAIN_VALUES,
     ...extraTipFiles,
   });
-  snapshot(files, 'main', filesAt(files, mainSha));
+  for (const [path, mode] of Object.entries(extraTipModes)) modes[`${STALE_SHA}:${path}`] = mode;
 
-  const heads = { main: mainSha, [SAVE_BRANCH]: staleSha };
-  const parents = { [oldSha]: [], [mainSha]: [oldSha], [staleSha]: [oldSha] };
+  const heads = { main: MAIN_SHA };
+  if (existingPr || tipValues) heads[SAVE_BRANCH] = existingPr ? STALE_SHA : undefined;
+  if (existingPr) heads[SAVE_BRANCH] = STALE_SHA;
+  const parents = { [OLD_SHA]: [], [MAIN_SHA]: [OLD_SHA], [STALE_SHA]: [OLD_SHA] };
   const trees = {
-    [oldSha]: filesAt(files, oldSha),
-    [mainSha]: filesAt(files, mainSha),
-    [staleSha]: filesAt(files, staleSha),
+    [OLD_SHA]: filesAt(files, OLD_SHA),
+    [MAIN_SHA]: filesAt(files, MAIN_SHA),
+    [STALE_SHA]: filesAt(files, STALE_SHA),
+  };
+  const commitMeta = {
+    [STALE_SHA]: { author: branchAuthor, email: 'control-api@axle.invalid', message: 'save' },
   };
   const prs = new Map();
   const mergeCalls = [];
@@ -197,28 +237,69 @@ function makeStaleSaveGitHub({
   const closed = [];
   const openCalls = [];
   let seq = 0;
-  const pr = {
-    number: 17,
-    url: 'https://github.example/org/fleet/pull/17',
-    headRef: SAVE_BRANCH,
-    headRepo: 'org/fleet',
-    headSha: staleSha,
-    baseRef: 'main',
-    state: 'open',
-    merged: false,
-    draft: false,
-    mergeable: true,
-    mergeableState: 'behind',
-    author: 'axle-control-api',
-    title: 'stale save',
-    body: 'stale save',
-  };
-  prs.set(17, pr);
+  let nextPr = 41;
+  if (existingPr) {
+    prs.set(17, {
+      number: 17,
+      url: 'https://github.example/org/fleet/pull/17',
+      headRef: SAVE_BRANCH,
+      headRepo: 'org/fleet',
+      headSha: STALE_SHA,
+      baseRef: 'main',
+      state: 'open',
+      merged: false,
+      draft,
+      mergeable: true,
+      mergeableState: 'behind',
+      author: 'axle-control-api',
+      title: 'stale save',
+      body: 'stale save',
+    });
+  }
 
-  const rememberCommit = (sha, parent, tree) => {
-    parents[sha] = [parent];
+  const rememberCommit = (sha, parentList, tree) => {
+    parents[sha] = parentList;
     trees[sha] = { ...tree };
     snapshot(files, sha, tree);
+    commitMeta[sha] = {
+      author: 'axle-control-api',
+      email: 'control-api@axle.invalid',
+      message: 'save',
+    };
+  };
+
+  const treeDiff = (left, right, leftSha, rightSha) => {
+    const names = new Set([...Object.keys(left), ...Object.keys(right)]);
+    const out = [];
+    for (const path of names) {
+      const leftMode = modes[`${leftSha}:${path}`] || '100644';
+      const rightMode = modes[`${rightSha}:${path}`] || '100644';
+      const patch = patchOf(left[path] ?? '', right[path] ?? '');
+      if (!patch && leftMode === rightMode && left[path] === right[path]) continue;
+      if (!patch && leftMode !== rightMode) {
+        out.push({
+          filename: path,
+          status: 'changed',
+          additions: 0,
+          deletions: 0,
+          sha: null,
+          patch: null,
+        });
+        continue;
+      }
+      if (patch)
+        out.push({
+          filename: path,
+          status:
+            left[path] === undefined ? 'added' : right[path] === undefined ? 'removed' : 'modified',
+          additions: 1,
+          deletions: 1,
+          sha: null,
+          patch,
+          previousFilename: null,
+        });
+    }
+    return out;
   };
 
   const gh = {
@@ -231,12 +312,17 @@ function makeStaleSaveGitHub({
     openCalls,
     resetRef,
     async headSha(_repo, branch) {
-      return heads[branch] ?? null;
+      if (!heads[branch]) {
+        const err = new Error(`missing ${branch}`);
+        err.status = 404;
+        throw err;
+      }
+      return heads[branch];
     },
     async getFile(_repo, path, ref) {
       const sha = heads[ref] || ref;
       const text = files[`${sha}:${path}`] ?? files[`${ref}:${path}`];
-      return text === undefined ? null : { text, sha: `blob-${sha}-${path}` };
+      return text === undefined ? null : { text, sha: blobSha(text, modes[`${sha}:${path}`]) };
     },
     async listPullRequests(_repo, { state = 'open', head } = {}) {
       const branch = head ? head.split(':').slice(1).join(':') : null;
@@ -250,53 +336,46 @@ function makeStaleSaveGitHub({
     },
     async pullRequestFilesPage(_repo, number, { perPage = 30, page = 1 } = {}) {
       const hit = prs.get(Number(number));
-      const tip = trees[hit.headSha] || {};
-      const base = trees[oldSha] || {};
-      const names = new Set([...Object.keys(tip), ...Object.keys(base)]);
-      const out = [];
-      for (const path of names) {
-        const patch = patchOf(base[path] ?? '', tip[path] ?? '');
-        if (patch)
-          out.push({
-            filename: path,
-            status: base[path] === undefined ? 'added' : 'modified',
-            additions: 1,
-            deletions: 1,
-            sha: null,
-            patch,
-          });
-      }
-      return { page, perPage, files: out };
+      const mergeBase = mergeBaseOf(parents, MAIN_SHA, hit.headSha) || OLD_SHA;
+      return {
+        page,
+        perPage,
+        files: treeDiff(trees[mergeBase] || {}, trees[hit.headSha] || {}, mergeBase, hit.headSha),
+      };
     },
     async compareCommits(_repo, base, head) {
       const baseSha = heads[base] || base;
       const headSha = heads[head] || head;
-      const left = trees[baseSha] || filesAt(files, baseSha);
-      const right = trees[headSha] || filesAt(files, headSha);
-      const names = new Set([...Object.keys(left), ...Object.keys(right)]);
-      const changed = [];
-      for (const path of names) {
-        const patch = patchOf(left[path] ?? '', right[path] ?? '');
-        if (patch)
-          changed.push({
-            filename: path,
-            status:
-              left[path] === undefined
-                ? 'added'
-                : right[path] === undefined
-                  ? 'removed'
-                  : 'modified',
-            previousFilename: null,
-            patch,
-          });
+      const mergeBase = mergeBaseOf(parents, baseSha, headSha);
+      const left = trees[mergeBase] || {};
+      const right = trees[headSha] || {};
+      const unique = [];
+      let cursor = headSha;
+      while (cursor && cursor !== mergeBase) {
+        unique.push(cursor);
+        cursor = (parents[cursor] || [])[0];
       }
-      const behind = headSha !== staleSha && parents[headSha]?.[0] === mainSha ? 0 : 12;
+      const behind = mergeBase !== baseSha;
       return {
-        status: behind ? 'diverged' : 'ahead',
-        aheadBy: 1,
-        behindBy: behind,
-        files: changed,
-        commits: [{ sha: headSha, message: 'save', date: null }],
+        status:
+          behind && unique.length
+            ? 'diverged'
+            : behind
+              ? 'behind'
+              : unique.length
+                ? 'ahead'
+                : 'identical',
+        aheadBy: unique.length,
+        behindBy: behind ? 1 : 0,
+        mergeBaseSha: mergeBase,
+        files: treeDiff(left, right, mergeBase, headSha),
+        commits: unique.reverse().map((sha) => ({
+          sha,
+          message: commitMeta[sha]?.message || 'save',
+          date: null,
+          author: commitMeta[sha]?.author || null,
+          email: commitMeta[sha]?.email || null,
+        })),
       };
     },
     async compareStatus(repo, base, head) {
@@ -307,25 +386,33 @@ function makeStaleSaveGitHub({
       const tree = trees[sha] || filesAt(files, sha);
       return {
         truncated: false,
-        files: Object.keys(tree).map((path) => ({ path, sha: `blob-${sha}-${path}`, size: 1 })),
+        files: Object.entries(tree).map(([path, text]) => ({
+          path,
+          sha: blobSha(text, modes[`${sha}:${path}`] || '100644'),
+          size: String(text ?? '').length,
+          mode: modes[`${sha}:${path}`] || '100644',
+        })),
       };
     },
     async openPullRequest(input) {
       openCalls.push(input);
-      const parent = heads[input.branch] || heads[input.base] || mainSha;
+      const parent = heads[input.branch] || heads[input.base] || MAIN_SHA;
       const parentTree = { ...(trees[parent] || filesAt(files, parent)) };
-      const sha = `sha-open-${++seq}`;
-      const tree = { ...parentTree, ...input.files };
-      rememberCommit(sha, parent, tree);
+      const sha = `dddddddddddddddddddddddddddddddddddddd${String(++seq).padStart(2, '0')}`.slice(
+        0,
+        40,
+      );
+      rememberCommit(sha, [parent], { ...parentTree, ...input.files });
       heads[input.branch] = sha;
       const existing = [...prs.values()].find(
         (p) => p.state === 'open' && p.headRef === input.branch,
       );
+      const mergeBase = mergeBaseOf(parents, MAIN_SHA, sha);
       if (existing) {
         existing.headSha = sha;
         existing.title = input.title;
         existing.body = input.body;
-        existing.mergeableState = parents[sha]?.[0] === mainSha ? 'clean' : 'behind';
+        existing.mergeableState = mergeBase === MAIN_SHA ? 'clean' : 'behind';
         return {
           number: existing.number,
           url: existing.url,
@@ -334,7 +421,7 @@ function makeStaleSaveGitHub({
           reused: true,
         };
       }
-      const number = 40 + prs.size;
+      const number = nextPr++;
       const url = `https://github.example/${input.repo}/pull/${number}`;
       prs.set(number, {
         number,
@@ -361,10 +448,22 @@ function makeStaleSaveGitHub({
         err.status = 422;
         throw err;
       }
-      const baseSha = heads[input.base] || mainSha;
+      const current = heads[input.branch] || null;
+      if (input.expectedSha && current && current !== input.expectedSha) {
+        const err = new Error('save branch moved from the inspected head');
+        err.status = 409;
+        throw err;
+      }
+      const baseSha = input.baseSha || heads[input.base] || MAIN_SHA;
       const baseTree = { ...(trees[baseSha] || filesAt(files, baseSha)) };
-      const sha = `sha-rebuild-${++seq}`;
-      rememberCommit(sha, baseSha, { ...baseTree, ...input.files });
+      const sha = `eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee${String(++seq).padStart(2, '0')}`.slice(
+        0,
+        40,
+      );
+      rememberCommit(sha, current ? [current, baseSha] : [baseSha], {
+        ...baseTree,
+        ...input.files,
+      });
       heads[input.branch] = sha;
       const existing = [...prs.values()].find(
         (p) => p.state === 'open' && p.headRef === input.branch,
@@ -373,7 +472,7 @@ function makeStaleSaveGitHub({
         existing.headSha = sha;
         existing.mergeableState = 'clean';
       }
-      return { branch: input.branch, sha, baseSha };
+      return { branch: input.branch, sha, baseSha, previousSha: current };
     },
     async updatePullRequest(_repo, number, patch) {
       const hit = prs.get(Number(number));
@@ -406,31 +505,108 @@ function makeStaleSaveGitHub({
 }
 
 function makeStatus(github) {
-  return new ModelAuthStatus({
+  const audit = new FakeAudit();
+  const status = new ModelAuthStatus({
     pool: fakePool(),
-    audit: new FakeAudit(),
+    audit,
     github,
     fleet: { repo: 'org/fleet', base: 'main' },
     mergeWaitSeconds: 0,
     mergePollSeconds: 1,
     sleep: async () => {},
   });
+  return { status, audit };
 }
 
-test('saveDefaultModel: a stale save branch whose tip is only the one key vs current main merges', async () => {
+test('saveDefaultModel: create on the compare path opens a new save pull request and merges', async () => {
   clearMergeClassesCache();
-  const github = makeStaleSaveGitHub({ tipValues: COMPOSED_VALUES });
-  const status = makeStatus(github);
+  const github = makeSaveGitHub({ existingPr: false, tipValues: null });
+  delete github.heads[SAVE_BRANCH];
+  const { status } = makeStatus(github);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  const out = await status.saveDefaultModel(
+    'acme',
+    { family: 'openai', model: 'openai/gpt-5.5' },
+    HUMAN_ADMIN,
+  );
+  assert.equal(out.merged, true);
+  assert.equal(out.pr.reused, false);
+  assert.equal(github.openCalls.length, 1);
+  assert.equal(github.rebuildCalls.length, 0);
+  clearMergeClassesCache();
+});
+
+test('saveDefaultModel: reuse on the compare path keeps the current one-key pull request', async () => {
+  clearMergeClassesCache();
+  const github = makeSaveGitHub({
+    tipValues: COMPOSED_VALUES,
+    mergeBaseValues: MAIN_VALUES,
+    existingPr: true,
+  });
+  github.heads[SAVE_BRANCH] = STALE_SHA;
+  github.prs.get(17).mergeableState = 'clean';
+  github.prs.get(17).headSha = STALE_SHA;
+  // Re-parent the save commit onto current main so the planner can reuse it.
+  github.compareCommits = async (_repo, base, head) => {
+    const baseSha = github.heads[base] || base;
+    const headSha = github.heads[head] || head;
+    return {
+      status: 'ahead',
+      aheadBy: 1,
+      behindBy: 0,
+      mergeBaseSha: baseSha,
+      files: [
+        {
+          filename: VALUES_PATH,
+          status: 'modified',
+          patch: patchOf(MAIN_VALUES, COMPOSED_VALUES),
+        },
+      ],
+      commits: [
+        {
+          sha: headSha,
+          message: 'save',
+          author: 'axle-control-api',
+          email: 'control-api@axle.invalid',
+        },
+      ],
+    };
+  };
+  github.pullRequestFilesPage = async () => ({
+    page: 1,
+    perPage: 5,
+    files: [
+      {
+        filename: VALUES_PATH,
+        status: 'modified',
+        patch: patchOf(MAIN_VALUES, COMPOSED_VALUES),
+      },
+    ],
+  });
+  const { status } = makeStatus(github);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  const out = await status.saveDefaultModel(
+    'acme',
+    { family: 'openai', model: 'openai/gpt-5.5' },
+    HUMAN_ADMIN,
+  );
+  assert.equal(out.merged, true);
+  assert.equal(out.pr.number, 17);
+  assert.equal(out.pr.reused, true);
+  assert.equal(github.rebuildCalls.length, 0);
+  clearMergeClassesCache();
+});
+
+test('saveDefaultModel: a stale save branch whose tip is only the one key vs current main is rebuilt and merges', async () => {
+  clearMergeClassesCache();
+  const github = makeSaveGitHub({ tipValues: COMPOSED_VALUES });
+  const { status, audit } = makeStatus(github);
   await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
 
   const mixed = await github.pullRequestFilesPage('org/fleet', 17, { perPage: 5, page: 1 });
   const mixedPatch = mixed.files.find((f) => f.filename === VALUES_PATH)?.patch || '';
-  assert.match(mixedPatch, /sha256:old/, 'the merge-base PR file list still carries the old image');
-  assert.match(
-    mixedPatch,
-    /512Mi/,
-    'the merge-base PR file list still carries the later memory change',
-  );
+  assert.match(mixedPatch, /sha256:old/);
+  assert.match(mixedPatch, /512Mi/);
 
   const out = await status.saveDefaultModel(
     'acme',
@@ -438,102 +614,213 @@ test('saveDefaultModel: a stale save branch whose tip is only the one key vs cur
     HUMAN_ADMIN,
   );
   assert.equal(out.merged, true);
-  assert.equal(github.mergeCalls.length, 1);
-  const head = github.heads[out.pr.branch];
-  const saved = await github.getFile('org/fleet', VALUES_PATH, head);
-  assert.equal(saved.text, COMPOSED_VALUES);
-  clearMergeClassesCache();
-});
-
-test('saveDefaultModel: a stale save branch with extra tip changes is rebuilt from current main, then merges', async () => {
-  clearMergeClassesCache();
-  const extraTip = COMPOSED_VALUES.replace('xaiToolCap: 350', 'xaiToolCap: 900');
-  const github = makeStaleSaveGitHub({ tipValues: extraTip });
-  const status = makeStatus(github);
-  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
-
-  const out = await status.saveDefaultModel(
-    'acme',
-    { family: 'openai', model: 'openai/gpt-5.5' },
-    HUMAN_ADMIN,
-  );
-  assert.equal(out.merged, true);
-  assert.ok(
-    github.rebuildCalls.length >= 1,
-    'the extra-change branch is rebuilt from current main',
-  );
-  assert.equal(github.rebuildCalls[0].base, 'main');
-  assert.equal(github.rebuildCalls[0].files[VALUES_PATH], COMPOSED_VALUES);
+  assert.equal(out.pr.number, 17);
+  assert.equal(github.rebuildCalls.length, 1);
+  assert.equal(github.rebuildCalls[0].expectedSha, STALE_SHA);
   const saved = await github.getFile('org/fleet', VALUES_PATH, github.heads[out.pr.branch]);
   assert.equal(saved.text, COMPOSED_VALUES);
-  assert.equal(github.mergeCalls.length, 1);
+  assert.ok(audit.events.some((e) => e.event === 'model-auth.default-model.branch-rebuilt'));
   clearMergeClassesCache();
 });
 
-test('saveDefaultModel: a genuine multi-key tip vs current main is still refused 409', async () => {
+test('saveDefaultModel: a stale save branch with extra key changes is rebuilt from current main, then merges', async () => {
   clearMergeClassesCache();
-  const github = makeStaleSaveGitHub({
-    tipValues: MAIN_VALUES,
+  const extraTip = COMPOSED_VALUES.replace('xaiToolCap: 350', 'xaiToolCap: 900');
+  const github = makeSaveGitHub({ tipValues: extraTip });
+  const { status } = makeStatus(github);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  const out = await status.saveDefaultModel(
+    'acme',
+    { family: 'openai', model: 'openai/gpt-5.5' },
+    HUMAN_ADMIN,
+  );
+  assert.equal(out.merged, true);
+  assert.equal(github.rebuildCalls.length, 1);
+  assert.equal(github.rebuildCalls[0].files[VALUES_PATH], COMPOSED_VALUES);
+  clearMergeClassesCache();
+});
+
+test('saveDefaultModel: a genuine multi-key merge-base diff is refused by the one-key guard', async () => {
+  clearMergeClassesCache();
+  const github = makeSaveGitHub({
+    tipValues: COMPOSED_VALUES,
     mergeBaseValues: MAIN_VALUES,
   });
-  const origOpen = github.openPullRequest.bind(github);
-  github.openPullRequest = async (input) => {
-    const widened = {
-      ...input,
-      files: {
-        ...input.files,
-        [VALUES_PATH]: String(input.files[VALUES_PATH]).replace(
-          'xaiToolCap: 350',
-          'xaiToolCap: 900',
-        ),
+  github.compareCommits = async (_repo, base, head) => ({
+    status: 'ahead',
+    aheadBy: 1,
+    behindBy: 0,
+    mergeBaseSha: github.heads[base] || base,
+    files: [
+      {
+        filename: VALUES_PATH,
+        status: 'modified',
+        patch: patchOf(MAIN_VALUES, COMPOSED_VALUES),
       },
-    };
-    return origOpen(widened);
-  };
-  const origRebuild = github.rebuildBranchFromBase.bind(github);
-  github.rebuildBranchFromBase = async (input) => {
-    const widened = {
-      ...input,
-      files: {
-        ...input.files,
-        [VALUES_PATH]: String(input.files[VALUES_PATH]).replace(
-          'xaiToolCap: 350',
-          'xaiToolCap: 900',
-        ),
+    ],
+    commits: [
+      {
+        sha: github.heads[head] || head,
+        author: 'axle-control-api',
+        email: 'control-api@axle.invalid',
       },
-    };
-    return origRebuild(widened);
-  };
-  const status = makeStatus(github);
+    ],
+  });
+  github.pullRequestFilesPage = async () => ({
+    page: 1,
+    perPage: 5,
+    files: [
+      {
+        filename: VALUES_PATH,
+        status: 'modified',
+        patch:
+          '@@ -2,3 +2,4 @@\n   modelAuthChain:\n-    openaiModel: openai/gpt-5.6-sol\n+    openaiModel: openai/gpt-5.5\n+    xaiToolCap: 900\n     enabled: true',
+      },
+    ],
+  });
+  const { status } = makeStatus(github);
   await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
-
   await assert.rejects(
     status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
-    (e) =>
-      e.status === 409 &&
-      (/more than the one subscription model key/.test(e.message) ||
-        /head file is not the one-key change/.test(e.message)),
+    (e) => e.status === 409 && /more than the one subscription model key/.test(e.message),
   );
   assert.equal(github.mergeCalls.length, 0);
   clearMergeClassesCache();
 });
 
-test('saveDefaultModel: a refused ref reset closes the stale pull request and opens a dated branch', async () => {
+test('saveDefaultModel: an extra file, a mode-only change, or another spoke file is recovered, not rewritten', async () => {
+  for (const over of [
+    { extraTipFiles: { 'charts/unrelated.yaml': 'x: 1\n' } },
+    { extraTipModes: { [POLICY_PATH]: '100755' } },
+    { extraTipFiles: { [OTHER_PATH]: 'changed: true\n' } },
+  ]) {
+    clearMergeClassesCache();
+    const github = makeSaveGitHub({ tipValues: COMPOSED_VALUES, ...over });
+    const before = github.heads[SAVE_BRANCH];
+    const { status } = makeStatus(github);
+    await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+    await assert.rejects(
+      status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
+      (e) =>
+        e.status === 409 &&
+        String(e.message).includes('https://github.example/org/fleet/pull/17') &&
+        String(e.message).includes(DEFAULT_MODEL_BRANCH_RECOVERY),
+    );
+    assert.equal(github.heads[SAVE_BRANCH], before);
+    assert.equal(github.rebuildCalls.length, 0);
+    assert.equal(github.closed.length, 0);
+    assert.equal(github.mergeCalls.length, 0);
+  }
   clearMergeClassesCache();
-  const extraTip = COMPOSED_VALUES.replace('xaiToolCap: 350', 'xaiToolCap: 900');
-  const github = makeStaleSaveGitHub({ tipValues: extraTip, resetRef: false });
-  const status = makeStatus(github);
-  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+});
 
-  const out = await status.saveDefaultModel(
-    'acme',
-    { family: 'openai', model: 'openai/gpt-5.5' },
-    HUMAN_ADMIN,
+test('saveDefaultModel: a draft pull request or a moved head is recovered without rewriting the branch', async () => {
+  clearMergeClassesCache();
+  const draft = makeSaveGitHub({ tipValues: COMPOSED_VALUES, draft: true });
+  const { status } = makeStatus(draft);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
+    (e) => e.status === 409 && /draft/.test(e.message) && /pull\/17/.test(e.message),
   );
-  assert.equal(out.merged, true);
-  assert.deepEqual(github.closed, [17]);
-  assert.match(out.pr.branch, /^model-auth\/acme\/openai-model-save-\d{8}/);
-  assert.equal(github.mergeCalls.length, 1);
+  assert.equal(draft.rebuildCalls.length, 0);
+  assert.equal(draft.heads[SAVE_BRANCH], STALE_SHA);
+
+  const moved = makeSaveGitHub({ tipValues: COMPOSED_VALUES });
+  const movedSha = 'ffffffffffffffffffffffffffffffffffffffff';
+  moved.heads[SAVE_BRANCH] = movedSha;
+  const origCompare = moved.compareCommits.bind(moved);
+  moved.compareCommits = async (repo, base, head) => {
+    if ((moved.heads[head] || head) === movedSha) {
+      return {
+        status: 'diverged',
+        aheadBy: 2,
+        behindBy: 1,
+        mergeBaseSha: OLD_SHA,
+        files: [
+          {
+            filename: VALUES_PATH,
+            status: 'modified',
+            patch: patchOf(OLD_VALUES, COMPOSED_VALUES),
+          },
+        ],
+        commits: [
+          { sha: STALE_SHA, author: 'axle-control-api', email: 'control-api@axle.invalid' },
+          { sha: movedSha, author: 'other-writer', email: 'other@example.test' },
+        ],
+      };
+    }
+    return origCompare(repo, base, head);
+  };
+  const movedStatus = makeStatus(moved).status;
+  await movedStatus.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    movedStatus.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    ),
+    (e) => e.status === 409 && /pull\/17/.test(e.message),
+  );
+  assert.equal(moved.rebuildCalls.length, 0);
+  clearMergeClassesCache();
+});
+
+test('saveDefaultModel: a refused lease does not close the pull request or open a dated branch', async () => {
+  clearMergeClassesCache();
+  const github = makeSaveGitHub({ tipValues: COMPOSED_VALUES, resetRef: false });
+  const { status } = makeStatus(github);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
+    (e) => e.status === 422 || e.status === 409,
+  );
+  assert.equal(github.closed.length, 0);
+  assert.equal(github.prs.get(17).state, 'open');
+  assert.equal(
+    [...github.prs.values()].some((p) => String(p.headRef).includes('2026')),
+    false,
+  );
+  clearMergeClassesCache();
+});
+
+test('saveDefaultModel: a compare error fails closed and does not rebuild', async () => {
+  clearMergeClassesCache();
+  const github = makeSaveGitHub({ tipValues: COMPOSED_VALUES });
+  github.compareCommits = async () => {
+    throw new Error('compare unavailable');
+  };
+  const { status } = makeStatus(github);
+  await status.put('acme', pickerReport(), { kind: 'tenant', slug: 'acme' });
+  await assert.rejects(
+    status.saveDefaultModel('acme', { family: 'openai', model: 'openai/gpt-5.5' }, HUMAN_ADMIN),
+    (e) => e.status === 502 && /could not be compared/.test(e.message),
+  );
+  assert.equal(github.rebuildCalls.length, 0);
+  clearMergeClassesCache();
+});
+
+test('mergeDefaultModelPr: a stale non-rebuilt pull request is refused by the merge-base file list', async () => {
+  clearMergeClassesCache();
+  const github = makeSaveGitHub({ tipValues: COMPOSED_VALUES });
+  const { status } = makeStatus(github);
+  await assert.rejects(
+    status.mergeDefaultModelPr('acme', {
+      family: 'openai',
+      model: 'openai/gpt-5.5',
+      picker: { current: 'openai/gpt-5.6-sol' },
+      path: VALUES_PATH,
+      key: 'sidecar.modelAuthChain.openaiModel',
+      text: COMPOSED_VALUES,
+      pr: {
+        number: 17,
+        url: 'https://github.example/org/fleet/pull/17',
+        branch: SAVE_BRANCH,
+        sha: STALE_SHA,
+      },
+    }),
+    (e) => e.status === 409 && /more than the one subscription model key/.test(e.message),
+  );
   clearMergeClassesCache();
 });
 
@@ -542,7 +829,7 @@ function jsonResponse(body, status = 200) {
   return { ok: status >= 200 && status < 300, status, text: async () => text };
 }
 
-test('(github.js): rebuildBranchFromBase commits on current base and moves the existing branch ref', async () => {
+test('(github.js): rebuildBranchFromBase leases the inspected head and fast-forwards the save branch', async () => {
   const calls = [];
   const client = new GitHubClient({
     appId: '1',
@@ -554,9 +841,6 @@ test('(github.js): rebuildBranchFromBase commits on current base and moves the e
       const path = String(url).replace('https://api.github.com', '');
       const body = init.body ? JSON.parse(init.body) : null;
       calls.push({ method, path, body });
-      if (method === 'GET' && path === '/repos/org/fleet/git/ref/heads/main') {
-        return jsonResponse({ object: { sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' } });
-      }
       if (
         method === 'GET' &&
         path === '/repos/org/fleet/git/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
@@ -566,12 +850,10 @@ test('(github.js): rebuildBranchFromBase commits on current base and moves the e
           tree: { sha: 'base-tree' },
         });
       }
-      if (method === 'POST' && path === '/repos/org/fleet/git/blobs') {
+      if (method === 'POST' && path === '/repos/org/fleet/git/blobs')
         return jsonResponse({ sha: 'blob-values' });
-      }
-      if (method === 'POST' && path === '/repos/org/fleet/git/trees') {
+      if (method === 'POST' && path === '/repos/org/fleet/git/trees')
         return jsonResponse({ sha: 'new-tree' });
-      }
       if (method === 'POST' && path === '/repos/org/fleet/git/commits') {
         return jsonResponse({ sha: 'dddddddddddddddddddddddddddddddddddddddd' });
       }
@@ -606,24 +888,25 @@ test('(github.js): rebuildBranchFromBase commits on current base and moves the e
   const out = await client.rebuildBranchFromBase({
     repo: 'org/fleet',
     base: 'main',
+    baseSha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
     branch: 'model-auth/acme/openai-model-save',
     files: { [VALUES_PATH]: COMPOSED_VALUES },
     message: 'rebuild save branch',
     author: { name: 'axle-control-api', email: 'control-api@axle.invalid' },
+    expectedSha: 'cccccccccccccccccccccccccccccccccccccccc',
   });
   assert.equal(out.sha, 'dddddddddddddddddddddddddddddddddddddddd');
-  assert.equal(out.baseSha, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
   const commit = calls.find(
     (c) => c.method === 'POST' && c.path === '/repos/org/fleet/git/commits',
   );
-  assert.deepEqual(commit.body.parents, ['bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb']);
-  const tree = calls.find((c) => c.method === 'POST' && c.path === '/repos/org/fleet/git/trees');
-  assert.equal(tree.body.base_tree, 'base-tree');
+  assert.deepEqual(commit.body.parents, [
+    'cccccccccccccccccccccccccccccccccccccccc',
+    'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+  ]);
   const patch = calls.find(
     (c) =>
       c.method === 'PATCH' &&
       c.path === '/repos/org/fleet/git/refs/heads/model-auth%2Facme%2Fopenai-model-save',
   );
-  assert.equal(patch.body.sha, 'dddddddddddddddddddddddddddddddddddddddd');
-  assert.equal(patch.body.force, true);
+  assert.equal(patch.body.force, false);
 });

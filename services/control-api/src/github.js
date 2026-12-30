@@ -938,13 +938,28 @@ export class GitHubClient {
   }
 
   /**
-   * Rebuild `branch` as one commit of `files` on current `base` through the Git Data API.
-   * The open pull request head moves with the branch ref. This does not clone or force-push from a
-   * local checkout. A missing branch is created. A refused ref update throws so the caller can close
-   * the stale pull request and open a dated branch.
+   * Rebuild a dedicated default-model Save branch from `baseSha` (or current `base`) through the Git
+   * Data API. The new commit's tree is current base plus `files`. When `expectedSha` is set, that
+   * commit is the first parent so the ref update is a fast-forward (`force: false`). A concurrent
+   * writer then fails the update instead of being overwritten. Only `model-auth/…-model-save`
+   * branches are accepted.
    */
-  async rebuildBranchFromBase({ repo, base, branch, files, message, author }) {
-    const baseSha = await this.headSha(repo, base);
+  async rebuildBranchFromBase({
+    repo,
+    base,
+    baseSha: pinnedBaseSha = null,
+    branch,
+    files,
+    message,
+    author,
+    expectedSha = null,
+  }) {
+    if (!/^model-auth\/[^/]+\/[^/]+-model-save$/.test(String(branch || ''))) {
+      throw Object.assign(new Error(`refusing to rebuild non-save branch ${branch}`), {
+        status: 409,
+      });
+    }
+    const baseSha = pinnedBaseSha || (await this.headSha(repo, base));
     const baseCommit = await this.api('GET', `/repos/${repo}/git/commits/${baseSha}`);
     const tree = [];
     for (const [path, content] of Object.entries(files || {})) {
@@ -958,10 +973,27 @@ export class GitHubClient {
       base_tree: baseCommit.tree.sha,
       tree,
     });
+    let currentSha = null;
+    try {
+      currentSha = await this.headSha(repo, branch);
+    } catch (err) {
+      if (err.status !== 404) throw err;
+    }
+    if (
+      expectedSha &&
+      currentSha &&
+      String(currentSha).toLowerCase() !== String(expectedSha).toLowerCase()
+    ) {
+      throw Object.assign(
+        new Error(`save branch ${branch} moved from the inspected head; refusing to rewrite it`),
+        { status: 409 },
+      );
+    }
+    const parents = currentSha ? [currentSha, baseSha] : [baseSha];
     const newCommit = await this.api('POST', `/repos/${repo}/git/commits`, {
       message: message || `rebuild ${branch} from ${base}`,
       tree: newTree.sha,
-      parents: [baseSha],
+      parents,
       ...(author
         ? {
             author: { ...author, date: new Date(this.now()).toISOString() },
@@ -969,23 +1001,15 @@ export class GitHubClient {
           }
         : {}),
     });
-    let existed = true;
-    try {
-      await this.headSha(repo, branch);
-    } catch (err) {
-      if (err.status !== 404) throw err;
-      existed = false;
-    }
-    if (!existed) {
+    if (!currentSha) {
       await this.api('POST', `/repos/${repo}/git/refs`, {
         ref: `refs/heads/${branch}`,
         sha: newCommit.sha,
       });
     } else {
-      // Diverged save branches cannot fast-forward onto a commit whose parent is current base.
       await this.api('PATCH', `/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {
         sha: newCommit.sha,
-        force: true,
+        force: false,
       });
     }
     const headSha = await this.headSha(repo, branch);
@@ -994,7 +1018,7 @@ export class GitHubClient {
         status: 409,
       });
     }
-    return { branch, sha: headSha, baseSha };
+    return { branch, sha: headSha, baseSha, previousSha: currentSha };
   }
 
   /**
@@ -1506,7 +1530,8 @@ export class GitHubClient {
 
   /**
    * Compare base...head with its files and commits (GitHub caps files at 300 and commits at 250):
-   * { status, aheadBy, behindBy, files: [{filename, status, previousFilename, patch}], commits: [{sha, message, date}] };
+   * { status, aheadBy, behindBy, mergeBaseSha, files: [{filename, status, previousFilename, patch}],
+   *   commits: [{sha, message, date, author, email}] };
    * null when either ref is unknown (404).
    */
   async compareCommits(repo, base, head) {
@@ -1524,6 +1549,7 @@ export class GitHubClient {
       status: typeof j.status === 'string' ? j.status : null,
       aheadBy: Number(j.ahead_by) || 0,
       behindBy: Number(j.behind_by) || 0,
+      mergeBaseSha: typeof j.merge_base_commit?.sha === 'string' ? j.merge_base_commit.sha : null,
       files: (Array.isArray(j.files) ? j.files : []).map((f) => ({
         filename: f.filename,
         status: String(f.status || 'modified'),
@@ -1534,11 +1560,13 @@ export class GitHubClient {
         sha: c.sha,
         message: String(c.commit?.message || ''),
         date: c.commit?.committer?.date || c.commit?.author?.date || null,
+        author: c.commit?.author?.name || c.author?.login || null,
+        email: c.commit?.author?.email || null,
       })),
     };
   }
 
-  /** Every blob at a ref (git trees API, recursive): { truncated, files: [{path, sha, size}] }. */
+  /** Every blob at a ref (git trees API, recursive): { truncated, files: [{path, sha, size, mode}] }. */
   async treeFiles(repo, ref) {
     const j = await this.api(
       'GET',
@@ -1548,7 +1576,12 @@ export class GitHubClient {
       truncated: Boolean(j.truncated),
       files: (Array.isArray(j.tree) ? j.tree : [])
         .filter((e) => e && e.type === 'blob')
-        .map((e) => ({ path: e.path, sha: e.sha, size: Number(e.size) || 0 })),
+        .map((e) => ({
+          path: e.path,
+          sha: e.sha,
+          size: Number(e.size) || 0,
+          mode: typeof e.mode === 'string' ? e.mode : null,
+        })),
     };
   }
 
