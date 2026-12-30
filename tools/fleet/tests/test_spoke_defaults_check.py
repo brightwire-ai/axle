@@ -57,6 +57,11 @@ class A2aCheckTest(unittest.TestCase):
         self.assertFalse(res["ok"], res)
         self.assertIn("enabled: false", res["line"])
 
+    def test_enabled_with_star_allow_passes(self):
+        res = check.evaluate_a2a({"enabled": True, "allow": ["*"]}, CORE)
+        self.assertTrue(res["ok"], res)
+        self.assertIn("allow *", res["line"])
+
 
 class PolicyCheckTest(unittest.TestCase):
     def _base(self, channel: str, enabled: bool = True, **policy):
@@ -110,6 +115,30 @@ class PolicyCheckTest(unittest.TestCase):
         res = check.evaluate_policy(base, {})
         self.assertFalse(res["ok"], res)
         self.assertIn("allowlist", res["line"])
+
+    def test_unrecognized_dm_policy_fails(self):
+        base = self._base(
+            "msteams",
+            dmPolicy="opn",
+            allowFrom=["*"],
+            groupPolicy="open",
+            groupAllowFrom=["*"],
+        )
+        res = check.evaluate_policy(base, {})
+        self.assertFalse(res["ok"], res)
+        self.assertIn("unrecognized", res["line"])
+
+    def test_padded_open_without_wildcard_fails(self):
+        base = self._base(
+            "msteams",
+            dmPolicy=" open ",
+            allowFrom=[],
+            groupPolicy="open",
+            groupAllowFrom=["*"],
+        )
+        res = check.evaluate_policy(base, {})
+        self.assertFalse(res["ok"], res)
+        self.assertIn("open without *", res["line"])
 
     def test_allowlist_with_sender_passes(self):
         base = self._base(

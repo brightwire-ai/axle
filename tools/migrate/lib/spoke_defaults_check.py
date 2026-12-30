@@ -50,6 +50,8 @@ CHANNELS = ("mattermost", "msteams")
 DEFAULT_ACCOUNT = "default"
 DM_DEFAULT = "pairing"
 GROUP_DEFAULT = "allowlist"
+DM_POLICIES = frozenset({"pairing", "allowlist", "open", "disabled"})
+GROUP_POLICIES = frozenset({"open", "disabled", "allowlist"})
 
 
 def load_json(path: str) -> Any:
@@ -115,12 +117,9 @@ def resolve_channels(base: Any, accounts: Any) -> dict:
 
 
 def overlay_channels(accounts: Any) -> dict:
-    if not is_plain_object(accounts):
-        return {}
-    nested = accounts.get("channels")
-    if is_plain_object(nested) and any(name in nested for name in CHANNELS):
-        return nested
-    return accounts
+    # Overlay accounts.local.json5 is keyed by channel id. The runtime does not
+    # unwrap a {"channels": ...} wrapper.
+    return accounts if is_plain_object(accounts) else {}
 
 
 def merge_account(channel: dict, account: Any) -> dict:
@@ -150,14 +149,33 @@ def has_wildcard(entries: list[str]) -> bool:
     return any(item == "*" for item in entries)
 
 
+def normalize_policy(policy: Any) -> str | None:
+    if not isinstance(policy, str):
+        return None
+    text = policy.strip()
+    return text or None
+
+
 def check_side(
-    policy: Any, allow: list[str], *, default: str, kind: str, account_id: str
+    policy: Any,
+    allow: list[str],
+    *,
+    default: str,
+    kind: str,
+    account_id: str,
+    allowed: frozenset[str],
 ) -> list[str]:
     errors = []
-    effective = policy if isinstance(policy, str) and policy.strip() else None
+    effective = normalize_policy(policy)
     if effective is None:
+        if policy is not None and not (isinstance(policy, str) and not policy.strip()):
+            errors.append(f"{kind} unrecognized")
+            return errors
         errors.append(f"{kind} unset (defaults to {default})")
         effective = default
+    elif effective not in allowed:
+        errors.append(f"{kind} unrecognized ({effective})")
+        return errors
     if effective == "pairing":
         errors.append(f"{kind} pairing")
     if effective == "disabled" and account_id == DEFAULT_ACCOUNT:
@@ -170,8 +188,11 @@ def check_side(
 
 
 def effective_policy_label(policy: Any, default: str) -> str:
-    if isinstance(policy, str) and policy.strip():
-        return policy.strip()
+    effective = normalize_policy(policy)
+    if effective:
+        return effective
+    if policy is not None and not (isinstance(policy, str) and not str(policy).strip()):
+        return "unrecognized"
     return f"unset/{default}"
 
 
@@ -197,6 +218,7 @@ def evaluate_surface(label: str, cfg: dict, account_id: str) -> tuple[bool, str]
             default=DM_DEFAULT,
             kind="dm",
             account_id=account_id,
+            allowed=DM_POLICIES,
         )
     )
     errors.extend(
@@ -206,6 +228,7 @@ def evaluate_surface(label: str, cfg: dict, account_id: str) -> tuple[bool, str]
             default=GROUP_DEFAULT,
             kind="group",
             account_id=account_id,
+            allowed=GROUP_POLICIES,
         )
     )
     dm = effective_policy_label(view["dmPolicy"], DM_DEFAULT)
@@ -287,6 +310,12 @@ def evaluate_a2a(floor: Any, core: list[str]) -> dict:
         return {
             "ok": True,
             "line": "enabled, allow empty (every agent of this gateway)",
+        }
+    # openclaw@2026.10.35 tools.agentToAgent.allow accepts * patterns; * matches every agent.
+    if any(item.strip() == "*" for item in allow_ids):
+        return {
+            "ok": True,
+            "line": "enabled, allow * (every agent of this gateway)",
         }
     missing = [seat for seat in core if seat not in allow_ids]
     if missing:

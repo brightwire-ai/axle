@@ -175,8 +175,9 @@ else res SKIP "mattermost route bindings" "no sidecar"; fi
 if [ $HAS_SIDECAR = 1 ]; then
   a2ad=$(mktemp -d); chmod 700 "$a2ad"
   axle_kubectl -n "$AXLE_NS" exec "$POD" -c sidecar -- sh -c 'cat /state/overlay/agent-to-agent.local.json5 2>/dev/null' > "$a2ad/agent-to-agent.local.json5" || true
-  json5_to_json "$a2ad/agent-to-agent.local.json5" > "$a2ad/a2a.json" 2>/dev/null || echo '{}' > "$a2ad/a2a.json"
-  if a2a_out=$(python3 "$LIB_DIR/spoke_defaults_check.py" a2a --floor "$a2ad/a2a.json" --core main,engineering,reviewer 2>&1); then
+  if ! json5_to_json "$a2ad/agent-to-agent.local.json5" > "$a2ad/a2a.json" 2>/dev/null; then
+    res FAIL "agent-to-agent core seats" "could not read or parse overlay/agent-to-agent.local.json5"
+  elif a2a_out=$(python3 "$LIB_DIR/spoke_defaults_check.py" a2a --floor "$a2ad/a2a.json" --core main,engineering,reviewer 2>&1); then
     res PASS "agent-to-agent core seats" "$a2a_out"
   else
     res FAIL "agent-to-agent core seats" "$a2a_out"
@@ -197,8 +198,9 @@ if [ $HAS_SIDECAR = 1 ]; then
       pold=$(mktemp -d); chmod 700 "$pold"
       printf '%s' "$base_json" > "$pold/openclaw.json"
       axle_kubectl -n "$AXLE_NS" exec "$POD" -c sidecar -- sh -c 'cat /state/overlay/accounts.local.json5 2>/dev/null' > "$pold/accounts.local.json5" || true
-      json5_to_json "$pold/accounts.local.json5" > "$pold/accounts.json" 2>/dev/null || echo '{}' > "$pold/accounts.json"
-      if pol_out=$(python3 "$LIB_DIR/spoke_defaults_check.py" policy --base "$pold/openclaw.json" --accounts "$pold/accounts.json" 2>&1); then
+      if ! json5_to_json "$pold/accounts.local.json5" > "$pold/accounts.json" 2>/dev/null; then
+        res FAIL "channel DM/group policy" "could not read or parse overlay/accounts.local.json5"
+      elif pol_out=$(python3 "$LIB_DIR/spoke_defaults_check.py" policy --base "$pold/openclaw.json" --accounts "$pold/accounts.json" 2>&1); then
         res PASS "channel DM/group policy" "$pol_out"
       else
         res FAIL "channel DM/group policy" "$pol_out"
