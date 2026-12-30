@@ -15,6 +15,7 @@ neutral: every hostname, project and tenant name comes from the fleet repo's
 | `runners` | Coding runners (PRD 9.3): in `runners.namespace` the `ServiceAccount/runner` (WI, no token), the Control API's `Role`/`RoleBinding` `<namePrefix>-control-api-runners`, default-deny plus DNS / platform / internet:443 egress `NetworkPolicy`s; in the platform namespace `ConfigMap/control-api-runner-job` (`job.json`, the Job template) mounted into the Control API | `runners.enabled` |
 | `controlApi.secretProvision`, `controlApi.releases` | Provision plan (axle `docs/plan/control-api-provision-plan.md`): `SECRET_PROVISION_POLICY` (allowlisted secret provision for the hub personas, metadata only) and the release catalog env (`RELEASES_SUBSCRIPTION` Pub/Sub pull on the `cloud-builds` topic, `RELEASES_SOURCES`, `RELEASES_TRIGGERS`, `RELEASE_TARGETS` for `image-pin`); no new objects, no new IAM in the chart (the subscription and the `int--` grants are Terraform `cloudbuild-events` / `identities`) | `controlApi.secretProvision.enabled`, `controlApi.releases.subscription` |
 | `controlApi.reviewer` | `ExternalSecret/control-api-reviewer-llm` (`REVIEWER_LLM_KEY` <- `platform--control-api--REVIEWER_LLM_KEY`) and the reviewer env on the Control API | `controlApi.reviewer.enabled` |
+| `controlApi.codingGateway` | `ExternalSecret/control-api-hub-gateway` (`HUB_GATEWAY_TOKEN` <- `platform--hub-agents--GATEWAY_AUTH_TOKEN`), `HUB_GATEWAY_URL` / `HUB_GATEWAY_TOKEN` on the Control API, `NetworkPolicy` egress from Control API to the hub gateway port, and matching ingress on the hub gateway | `controlApi.codingGateway.enabled` (default false) |
 | `chat.network.agentIngress` | `NetworkPolicy/<namePrefix>-ingress-<chat.service.name>-agents`: hub agent gateway pods -> chat server | `chat.network.agentIngress.enabled` |
 | `chat.network.databaseReadonlyJobs` | `NetworkPolicy/<namePrefix>-egress-<chat.service.name>-database-readonly-jobs`: pods labeled `podLabels` (default `app=ca0-psql`) may reach the chat database on the same CIDRs and port as the Mattermost server. DNS stays the namespace-wide allow | `chat.network.databaseReadonlyJobs.enabled` (default false; needs `chat.enabled` and `chat.network.enabled`) |
 | `chat.backup` | `CronJob/<chat.service.name>-backup` in `chat.namespace` (03:30 UTC, `concurrencyPolicy: Forbid`, 30 min deadline): read-only `pg_dump` of the chat database into `gs://<bucket>/chat/<hubSlug>/<timestamp>.sql.gz` plus a `.sha256` sidecar (the format `chat.restore.fromObject` / `files/chat/restore.sh` reads); the Job's GSA holds objectCreator only, so the script verifies the dump (non-empty gzip, the pg_dump header and completion footer, the same checks restore.sh applies) before uploading; the datasource is Secret `<chat.database.secretName>` key `MM_CONFIG` through `secretKeyRef` only. With it: `ServiceAccount/<chat.backup.serviceAccountName>` (Workload Identity annotation from `chat.backup.gsaEmail`), the script `ConfigMap`, and `NetworkPolicy/<namePrefix>-egress-<chat.service.name>-backup` (chat database CIDRs/port, the metadata server and the Google APIs; DNS stays the namespace-wide allow). Runbook: `docs/runbooks/chat-module.md` | `chat.backup.enabled` (default false; needs `chat.enabled`, `chat.backup.bucket` and `chat.backup.serviceAccountName`) |
@@ -570,6 +571,17 @@ PRs are authored by the fleet App, so the verdict is posted as a comment until
 Control API posts reviews as that App (`docs/runbooks/hub-agents.md`). No NetworkPolicy is
 rendered: control-api -> llm-proxy is the platform same-namespace allow
 (`axle-egress-same-namespace`).
+
+## Hub coding subscription path
+
+`controlApi.codingGateway.enabled` is off by default, so an existing hub
+keeps hub coding jobs on the LiteLLM coder alias. Turn it on only after the
+hub gateway already syncs `GATEWAY_AUTH_TOKEN`. The chart then copies that
+same remote secret into the platform namespace, mounts it on the Control
+API, and opens Control API egress plus hub gateway ingress on the gateway
+port (`3737` unless `controlApi.codingGateway.port` is set). The token value
+is never written into values or templates. Enabling the flag rolls the
+Control API so the new env is picked up.
 
 ## Hub agent gateway ingress (Phase 6)
 
