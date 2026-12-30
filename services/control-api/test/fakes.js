@@ -1177,11 +1177,46 @@ export class FakeReqPool {
       });
       return { rows: [], rowCount: 1 };
     }
+    if (
+      s.includes('FROM request_comments') &&
+      s.includes("author LIKE 'hub-agent:%'") &&
+      s.includes('body')
+    ) {
+      return {
+        rows: this.comments
+          .filter(
+            (c) => args[0].includes(c.requestId) && String(c.author || '').startsWith('hub-agent:'),
+          )
+          .map((c) => ({ requestId: c.requestId, author: c.author, body: c.body })),
+      };
+    }
     if (s.includes('FROM request_comments WHERE request_id = ANY($1::text[])')) {
+      const firstHub = s.includes('created_at ASC');
+      const hubAuthor = (author) => {
+        const a = String(author || '').toLowerCase();
+        return (
+          a.startsWith('hub-agent:') ||
+          a.startsWith('human:') ||
+          a.startsWith('hub-admin:') ||
+          a === 'control-api' ||
+          a === 'hub'
+        );
+      };
       const byId = new Map();
       for (const c of this.comments) {
         if (!args[0].includes(c.requestId)) continue;
+        if (firstHub && !hubAuthor(c.author)) continue;
         const prev = byId.get(c.requestId);
+        if (firstHub) {
+          if (!prev || c.createdAt < prev.createdAt) {
+            byId.set(c.requestId, {
+              requestId: c.requestId,
+              author: c.author,
+              createdAt: c.createdAt,
+            });
+          }
+          continue;
+        }
         const count = (prev?.count ?? 0) + 1;
         const latest = !prev || c.createdAt >= prev.createdAt ? c : prev;
         byId.set(c.requestId, {

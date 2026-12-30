@@ -377,6 +377,12 @@ components:
             is the person). It requires payloadHash and updatedAt from GET /api/requests/{id}/preview.
             A mismatch is 409. site-publish is refused. Omit it for the browser confirmation path (OP11a)
             and for hub-agent approvals.
+        surface:
+          type: string
+          enum: [pulse-support, pulse-admin, pulse-queue]
+          description: >-
+            Ignored on this route. Approval surface is derived from the verified principal and
+            the route. A client-supplied `pulse-support` never skips confirmation.
         payloadHash: { type: string, description: 'sha256 from the preview. Required when channel is mcp.' }
         updatedAt: { type: string, format: date-time, description: 'updatedAt from the preview. Required when channel is mcp.' }
         approver:
@@ -6291,12 +6297,66 @@ paths:
               properties:
                 needsAdminAutoMode:
                   type: boolean
+                surface:
+                  type: string
+                  enum: [pulse-support, pulse-admin]
+                  description: >-
+                    Recorded only when the verified principal is a Pulse hub-admin. Missing or
+                    unknown values are stored as unspecified.
       responses:
         '200': { description: updated Hub Admin Assistant Needs Admin Auto mode settings }
         '400': { description: invalid request body }
         '401': { description: authentication required }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { description: assistant settings not configured }
+  /api/hub/support/overview:
+    get:
+      security: [ { bearer: [] } ]
+      summary: hub-admin Support overview with queues and KPIs (#95)
+      description: >-
+        Metadata-only Support dashboard for a human hub-admin. Returns ticket identifiers,
+        queue state, and KPIs (open count, awaiting admin approval, time to first response,
+        time to resolution, auto vs admin resolved, escalation rate). Never returns ticket
+        summaries, evidence, or comment bodies. `filter=needs-human` is accepted as an alias
+        of Needs Admin.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: filter, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Support overview metadata, queues, and KPIs }
+        '401': { description: authentication required }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/hub/support/requests/{id}/approve:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: Resolve a Needs Admin support ticket from Pulse Support (#95)
+      description: >-
+        Human Pulse hub-admin only. Surface is derived as pulse-support from this route.
+        A client-supplied surface is refused. Only kind support in Needs Admin is accepted.
+        The call marks the ticket applied and resolves it. note is required and is the
+        admin's decision record. payloadHash and updatedAt must match the overview row
+        (409 otherwise). Routine support tickets may skip the extra confirm step. Gated
+        support tickets, including a hard limit that appears only in the Needs Admin
+        decision text, require a request.applied confirmation. Human-only kinds,
+        integration, and pack-pin are refused here and stay on the confirmed approve path.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payloadHash, updatedAt, note]
+              properties:
+                payloadHash: { type: string }
+                updatedAt: { type: string, format: date-time }
+                confirmationId: { type: string }
+                note: { type: string, minLength: 3 }
+      responses:
+        '200': { description: support ticket marked applied and resolved }
+        '400': { description: revision fields missing }
+        '401': { description: authentication required }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: request changed since the overview row }
   /api/hub/assistant/jwks:
     get:
       security: []

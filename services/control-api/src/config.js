@@ -2142,6 +2142,9 @@ export function loadConfig(env = process.env) {
     // Hub ticket loop (docs/plan/hub-ticket-loop-plan.md). TICKET_ESCALATION=assistant routes ticket
     // Decision needed handoffs to the hub-admin-assistant queue even under AX3. Default keeps AX3.
     ticketEscalation: env.TICKET_ESCALATION === 'assistant' ? 'assistant' : 'default',
+    // When true (default), an unstored Auto mode setting still follows TICKET_ESCALATION=assistant.
+    // A stored admin choice always wins. Set false to make an unstored setting resolve off.
+    assistantAutoModeLegacyFallback: env.ASSISTANT_AUTO_MODE_LEGACY_FALLBACK !== 'false',
     // Follow-up timer for quiet tickets (ticket-followup.js). Off unless TICKET_FOLLOWUP_ENABLED=true.
     ticketFollowup: {
       enabled: env.TICKET_FOLLOWUP_ENABLED === 'true',

@@ -308,6 +308,18 @@ export const HUB_ROUTES: readonly HubRoute[] = Object.freeze([
     scope: 'assistant',
   },
   {
+    method: 'GET',
+    pattern: '/api/hub/support/overview',
+    auth: 'human-only',
+    scope: 'requests:read',
+  },
+  {
+    method: 'POST',
+    pattern: '/api/hub/support/requests/:id/approve',
+    auth: 'human-only',
+    scope: 'requests:approve',
+  },
+  {
     method: 'POST',
     pattern: '/api/hub/mentions',
     auth: 'human-only',

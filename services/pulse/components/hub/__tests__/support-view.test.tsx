@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { SupportModel, SupportTicketRow } from '@/lib/hub/support';
+import type { SupportOverviewModel } from '@/lib/hub/support';
+import type { SupportOverviewTicket } from '@/lib/hub/support-model';
 import { SUPPORT_COLUMNS, SupportView } from '../support-view';
 
 function columnsOf(html: string, caption: string): string[] {
@@ -12,268 +13,148 @@ function columnsOf(html: string, caption: string): string[] {
   return [...head.matchAll(/<th scope="col"[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]);
 }
 
-const ROWS: SupportTicketRow[] = [
+const TICKETS: SupportOverviewTicket[] = [
   {
     id: 'tkt-open-11111111',
     slug: 'acme',
+    kind: 'support',
     status: 'needs-human',
+    queueState: 'needs-admin',
     isOpen: true,
     category: 'platform-bug',
     severity: 'critical',
     createdAt: '2026-10-02T12:00:00Z',
-    ageHours: 96,
+    updatedAt: '2026-10-06T10:00:00Z',
+    firstHubResponseAt: '2026-10-06T10:00:00Z',
+    resolvedAt: null,
+    resolutionSource: null,
+    escalated: true,
     commentCount: 2,
     lastCommentAt: '2026-10-06T10:00:00Z',
-    lastCommentAgeHours: 2,
     lastCommentBy: 'hub-agent:main',
-    responseState: 'hub-agent',
     outcome: 'Waiting on a human. Not a refusal.',
     closeReason: null,
-    trackingRef: 'https://github.com/example-org/axle/issues/2332',
-    linkedIssue: {
-      kind: 'issue',
-      repo: 'example-org/axle',
-      number: 2332,
-      url: 'https://github.com/example-org/axle/issues/2332',
-      label: '#2332',
-      state: 'open',
-      title: 'Dedicated Support page',
+    trackingRef: null,
+    pendingApproval: {
+      requestId: 'tkt-open-11111111',
+      kind: 'support',
+      slug: 'acme',
+      summary: 'support request tkt-open',
+      effect: 'Marks the support ticket applied after the hub admin records that the work is done.',
+      auditStream: 'acme',
+      payloadHash: 'a'.repeat(64),
+      updatedAt: '2026-10-06T10:00:00Z',
+      requiresConfirmationStep: false,
+      riskTier: 'routine',
+      routingReason: 'routine',
+      scope: { slug: 'acme', resource: 'request:tkt-open-11111111', target: 'acme:support' },
     },
-    displayRef: null,
   },
   {
     id: 'tkt-open-22222222',
-    slug: 'tenant-a',
+    slug: 'acme',
+    kind: 'support',
     status: 'open',
+    queueState: 'in-progress',
     isOpen: true,
     category: 'access',
     severity: 'warning',
     createdAt: '2026-10-05T12:00:00Z',
-    ageHours: 24,
-    commentCount: 0,
-    lastCommentAt: null,
-    lastCommentAgeHours: null,
-    lastCommentBy: null,
-    responseState: 'none',
+    updatedAt: '2026-10-06T08:00:00Z',
+    firstHubResponseAt: '2026-10-06T08:00:00Z',
+    resolvedAt: null,
+    resolutionSource: null,
+    escalated: false,
+    commentCount: 1,
+    lastCommentAt: '2026-10-06T08:00:00Z',
+    lastCommentBy: 'hub-agent:main',
     outcome: 'Open. The hub has not decided this request.',
     closeReason: null,
     trackingRef: null,
-    linkedIssue: null,
-    displayRef: null,
+    pendingApproval: null,
   },
   {
     id: 'tkt-closed-33333333',
-    slug: 'tenant-b',
+    slug: 'acme',
+    kind: 'support',
     status: 'closed',
+    queueState: 'resolved',
     isOpen: false,
     category: 'ops',
     severity: 'info',
     createdAt: '2026-09-20T12:00:00Z',
-    ageHours: 384,
+    updatedAt: '2026-09-21T12:00:00Z',
+    firstHubResponseAt: '2026-09-21T12:00:00Z',
+    resolvedAt: '2026-09-21T12:00:00Z',
+    resolutionSource: 'auto',
+    escalated: false,
     commentCount: 1,
     lastCommentAt: '2026-09-21T12:00:00Z',
-    lastCommentAgeHours: 360,
-    lastCommentBy: 'hub-admin:ops@example.test',
-    responseState: 'hub-admin',
-    outcome:
-      'Closed by Hub Admin, not refused. Reason: tracked_elsewhere. Do not re-file; see trackingRef.',
-    closeReason: 'tracked_elsewhere',
-    trackingRef: 'https://github.com/example-org/axle/issues/1999',
-    linkedIssue: {
-      kind: 'issue',
-      repo: 'example-org/axle',
-      number: 1999,
-      url: 'https://github.com/example-org/axle/issues/1999',
-      label: '#1999',
-      state: 'closed',
-      title: 'Resolved issue',
-    },
-    displayRef: null,
+    lastCommentBy: 'hub-agent:main',
+    outcome: 'Closed.',
+    closeReason: 'already_resolved',
+    trackingRef: null,
+    pendingApproval: null,
   },
 ];
 
-const METRICS = {
-  open: 2,
-  needsHuman: 1,
-  unanswered: 1,
-  waitingOnOpenIssue: 1,
-  linkedIssueCount: 2,
-  unresolvedIssueCount: 0,
-  oldestOpenHours: 96,
-  opened7d: 2,
-  closed7d: 0,
-  sample: 3,
-};
-
-const MODEL: SupportModel = {
+const MODEL: SupportOverviewModel = {
   now: Date.parse('2026-10-06T12:00:00Z'),
-  tickets: {
+  overview: {
     ok: true,
     data: {
-      rows: ROWS,
-      metrics: METRICS,
+      generatedAt: '2026-10-06T12:00:00Z',
+      truncated: false,
+      tickets: TICKETS,
+      queues: { open: 0, inProgress: 1, needsAdmin: 1, resolved: 1, escalated: 1 },
+      kpis: {
+        openCount: 2,
+        awaitingAdminApproval: 1,
+        timeToFirstResponseMs: { median: 120000, p90: 180000, sample: 2 },
+        timeToResolutionMs: { median: 86400000, p90: 86400000, sample: 1 },
+        resolutionVolume: { autoResolved: 1, adminApproved: 0, other: 0 },
+        escalationRate: { escalated: 1, total: 3, ratio: 1 / 3 },
+      },
     },
   },
-  platformRepo: 'example-org/axle',
-  issueLookupNotice: null,
-  truncated: false,
 };
 
-describe('SupportView (#2332)', () => {
-  it('renders all 7 KPI tiles, columns, agent response, outcome, and open/closed GitHub issue links', () => {
+describe('SupportView (#95)', () => {
+  it('renders the six KPIs and five queues', () => {
     const html = renderToStaticMarkup(<SupportView model={MODEL} filter="all" />);
     for (const kpi of [
       'Open',
-      'Needs Admin',
-      'Unanswered',
-      'Open GitHub issue',
-      'Oldest open',
-      'Opened in 7 d',
-      'Closed in 7 d',
+      'Awaiting admin approval',
+      'Time to first response',
+      'Time to resolution',
+      'Auto vs admin resolved',
+      'Escalation rate',
     ]) {
       expect(html).toContain(`>${kpi}<`);
     }
     expect(html).toContain('href="/support?filter=needs-human"');
-    expect(html).toContain('>Needs Admin (1)<');
-    expect(html).not.toContain('>Needs human<');
-    expect(html).not.toContain('>needs-human<');
-    expect(columnsOf(html, 'Support tickets (spoke to hub), oldest open first')).toEqual(
-      SUPPORT_COLUMNS,
-    );
-    expect(html).toContain('hub-agent:main');
-    expect(html).toContain('Responded');
-    expect(html).toContain('None');
-    expect(html).toContain('Waiting on a human. Not a refusal.');
-    expect(html).toContain('href="https://github.com/example-org/axle/issues/2332"');
-    expect(html).toContain('>#2332</a>');
-    expect(html).toContain('>open<');
-    expect(html).toContain('href="https://github.com/example-org/axle/issues/1999"');
-    expect(html).toContain('>closed<');
-    expect(html).toContain('href="/api/hub/export/tickets"');
-    // Read-only: no approve/reject decision controls.
-    expect(html).not.toContain('>Approve</button>');
-    expect(html).not.toContain('>Reject</button>');
-    expect(html).not.toContain('<button');
-    // Mobile card labels match columns.
-    const row = html.split('<tr').find((r) => r.includes('tkt-open')) ?? '';
-    expect([...row.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1])).toEqual(SUPPORT_COLUMNS);
+    expect(html).toContain('Needs Admin (1)');
+    expect(html).toContain('In Progress (1)');
+    expect(html).toContain('Resolved (1)');
+    expect(html).toContain('Escalated (1)');
+    expect(html).toContain('>Resolve</button>');
+    expect(html).toContain('Effect:');
+    expect(html).toContain('Audit stream: acme');
+    expect(html).toContain('Auto mode');
+    expect(html).toContain('Turn Auto mode on');
+    expect(columnsOf(html, 'Support tickets (spoke to hub)')).toEqual(SUPPORT_COLUMNS);
+    expect(html).not.toContain('SECRET');
   });
 
-  it('filters by tab and marks aria-current on the active filter', () => {
-    const html = renderToStaticMarkup(<SupportView model={MODEL} filter="unanswered" />);
-    expect(html).toContain('href="/support?filter=unanswered" aria-current="page"');
-    expect(html).toContain('data-ticket="tkt-open-22222222"');
-    expect(html).not.toContain('data-ticket="tkt-open-11111111"');
-    expect(html).not.toContain('data-ticket="tkt-closed-33333333"');
+  it('filters Needs Admin via the needs-human alias', () => {
+    const html = renderToStaticMarkup(<SupportView model={MODEL} filter="needs-admin" />);
+    expect(html).toContain('data-ticket="tkt-open-11111111"');
+    expect(html).not.toContain('data-ticket="tkt-open-22222222"');
   });
 
-  it('renders plain text without href for opaque refs and unresolved shorthand issues, and never leaks javascript: hrefs', () => {
-    const safeRows: SupportTicketRow[] = [
-      {
-        ...ROWS[1],
-        id: 'tkt-opaque-44444444',
-        trackingRef: 'request:abc12345',
-        linkedIssue: null,
-        displayRef: 'request:abc12345',
-      },
-      {
-        ...ROWS[1],
-        id: 'tkt-short-55555555',
-        trackingRef: '#555',
-        linkedIssue: {
-          kind: 'issue',
-          repo: null,
-          number: 555,
-          url: null,
-          label: '#555',
-          state: null,
-          title: null,
-        },
-        displayRef: null,
-      },
-    ];
-    const html = renderToStaticMarkup(
-      <SupportView
-        model={{
-          ...MODEL,
-          tickets: {
-            ok: true,
-            data: { metrics: METRICS, rows: safeRows },
-          },
-        }}
-        filter="all"
-      />,
-    );
-    expect(html).toContain('<code class="text-xs">request:abc12345</code>');
-    expect(html).toContain('<code>#555</code>');
-    expect(html).not.toContain('href="#555"');
-    expect(html).not.toContain('href="request:abc12345"');
-    expect(html).not.toContain('javascript:');
-  });
-
-  it('renders empty state cleanly when no tickets exist or match the active filter', () => {
-    const emptyModel: SupportModel = {
-      ...MODEL,
-      tickets: {
-        ok: true,
-        data: {
-          rows: [],
-          metrics: {
-            open: 0,
-            needsHuman: 0,
-            unanswered: 0,
-            waitingOnOpenIssue: 0,
-            linkedIssueCount: 0,
-            unresolvedIssueCount: 0,
-            oldestOpenHours: null,
-            opened7d: 0,
-            closed7d: 0,
-            sample: 0,
-          },
-        },
-      },
-    };
-    const html = renderToStaticMarkup(<SupportView model={emptyModel} filter="all" />);
-    expect(html).toContain('No support tickets.');
-  });
-
-  it('renders an inline error notice without a table when tickets fail to load', () => {
-    const errModel: SupportModel = {
-      ...MODEL,
-      tickets: {
-        ok: false,
-        status: 403,
-        notice: 'Not available: the Pulse token lacks `requests:read`.',
-      },
-    };
-    const html = renderToStaticMarkup(<SupportView model={errModel} filter="all" />);
-    expect(html).toContain('role="status"');
-    expect(html).toContain('Pulse needs access to requests');
-    expect(html).not.toContain('<table');
-  });
-
-  it('shows an inline GitHub lookup notice and reauth sign-in link when degraded', () => {
-    const degraded: SupportModel = {
-      ...MODEL,
-      tickets: {
-        ok: true,
-        data: {
-          rows: ROWS.map((r) =>
-            r.linkedIssue ? { ...r, linkedIssue: { ...r.linkedIssue, state: null } } : r,
-          ),
-          metrics: {
-            ...METRICS,
-            waitingOnOpenIssue: 0,
-            unresolvedIssueCount: 2,
-          },
-        },
-      },
-      issueLookupNotice: 'Not available: the Pulse token lacks `repos:read`.',
-    };
-    const html = renderToStaticMarkup(<SupportView model={degraded} filter="all" reauth />);
+  it('shows the re-auth notice and loads no ticket table when the token expired', () => {
+    const html = renderToStaticMarkup(<SupportView model={null} filter="all" reauth />);
     expect(html).toContain('href="/auth/signin?callbackUrl=%2Fsupport"');
-    expect(html).toContain('GitHub issues');
-    expect(html).toContain('unknown');
-    expect(html).toContain('href="https://github.com/example-org/axle/issues/2332"');
+    expect(html).not.toContain('<table');
   });
 });

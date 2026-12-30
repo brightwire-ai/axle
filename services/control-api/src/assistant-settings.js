@@ -233,6 +233,19 @@ export class AssistantSettings {
     if (typeof body.needsAdminAutoMode !== 'boolean') {
       throw new HttpError(400, 'needsAdminAutoMode must be a boolean');
     }
+    const pulseAdmin =
+      principal.kind === 'human' &&
+      principal.role === 'hub-admin' &&
+      principal.binding === 'hub' &&
+      principal.client === 'pulse';
+    const surfaceRaw = String(body.surface || '')
+      .trim()
+      .toLowerCase();
+    const surface = !pulseAdmin
+      ? 'unspecified'
+      : surfaceRaw === 'pulse-support' || surfaceRaw === 'pulse-admin'
+        ? surfaceRaw
+        : 'unspecified';
     const previous = await this.getEffective(this.deploymentId);
     const actor = actorOf(principal);
     const updatedAt = new Date(this.now()).toISOString();
@@ -254,6 +267,7 @@ export class AssistantSettings {
         previousMode: previous.effectiveMode,
         newMode: next.effectiveMode,
         changed: previous.needsAdminAutoMode !== next.needsAdminAutoMode,
+        surface,
       },
     });
     return next;

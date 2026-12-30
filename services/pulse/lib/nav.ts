@@ -138,6 +138,8 @@ export interface NavState {
   serviceUrls: Record<string, string>;
   /** Hub mode: true only when the signed-in human hub admin holds Keycloak console access (#2380). */
   identityAdminAccess?: boolean;
+  /** Hub mode: true only for a Pulse admin. Support is hidden unless this is true. */
+  admin?: boolean;
 }
 
 /**
@@ -210,10 +212,11 @@ export function buildNavItems(state: NavState | null): NavItem[] {
     const pages: NavItem[] = hubPages
       .filter(
         (page) =>
-          page.id === 'model-usage' ||
-          (page.id === 'dashboards'
-            ? Boolean(state.features.dashboards)
-            : enabled.has(moduleOf(page.id))),
+          (page.id !== 'support' || state.admin === true) &&
+          (page.id === 'model-usage' ||
+            (page.id === 'dashboards'
+              ? Boolean(state.features.dashboards)
+              : enabled.has(moduleOf(page.id)))),
       )
       .map((page) => ({ href: page.href, label: page.label, icon: page.icon, group: 'primary' }));
     const dedicatedAssistantUrl = safeChatUrl(

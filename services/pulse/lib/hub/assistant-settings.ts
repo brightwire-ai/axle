@@ -104,12 +104,15 @@ export async function loadAssistantSettings(
 
 export async function updateAssistantSettings(
   opts: HubWriteOptions,
-  input: { needsAdminAutoMode: boolean },
+  input: { needsAdminAutoMode: boolean; surface?: 'pulse-support' | 'pulse-admin' },
 ): Promise<HubWriteResult<HubAssistantSettings>> {
   const res = await hubWrite<unknown>(
     { ...opts, method: 'PUT' },
     '/api/hub/admin/assistant/settings',
-    { needsAdminAutoMode: Boolean(input.needsAdminAutoMode) },
+    {
+      needsAdminAutoMode: Boolean(input.needsAdminAutoMode),
+      ...(input.surface ? { surface: input.surface } : {}),
+    },
   );
   if (!res.ok) return res;
   const parsed = normalizeSettings(res.data);

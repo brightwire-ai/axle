@@ -426,8 +426,19 @@ async function main() {
     store: new PgAssistantSettingsStore(pool),
     audit,
     deploymentId: cfg.hub.tenantSlug || 'hub',
-    legacyAutoMode: cfg.ticketEscalation === 'assistant',
+    legacyAutoMode:
+      cfg.assistantAutoModeLegacyFallback !== false && cfg.ticketEscalation === 'assistant',
   });
+  try {
+    const resolved = await assistantSettings.getEffective();
+    log.info('assistant auto mode resolved', {
+      source: resolved.source,
+      needsAdminAutoMode: resolved.needsAdminAutoMode,
+      legacyFallback: cfg.assistantAutoModeLegacyFallback !== false,
+    });
+  } catch (err) {
+    log.warn('assistant auto mode resolve failed', { error: err.message });
+  }
   const requests = new Requests({
     pool,
     audit,

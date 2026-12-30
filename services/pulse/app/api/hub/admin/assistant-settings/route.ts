@@ -43,13 +43,20 @@ export async function PUT(req: Request) {
   const gate = await requireRole('admin');
   if ('response' in gate) return gate.response;
 
-  const body = (await req.json().catch(() => null)) as { needsAdminAutoMode?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as {
+    needsAdminAutoMode?: unknown;
+    surface?: unknown;
+  } | null;
   if (typeof body?.needsAdminAutoMode !== 'boolean') {
     return NextResponse.json(
       { error: 'needsAdminAutoMode must be a boolean' },
       { status: 400, headers: NO_STORE },
     );
   }
+  const surface =
+    body.surface === 'pulse-support' || body.surface === 'pulse-admin'
+      ? body.surface
+      : 'pulse-admin';
 
   const access = await getHumanAccess();
   if (!access.token && access.state === 'retry') {
@@ -57,7 +64,7 @@ export async function PUT(req: Request) {
   }
   const result = await updateAssistantSettings(
     { humanToken: access.token },
-    { needsAdminAutoMode: body.needsAdminAutoMode },
+    { needsAdminAutoMode: body.needsAdminAutoMode, surface },
   );
   if (result.ok) {
     return NextResponse.json(result.data, { headers: NO_STORE });

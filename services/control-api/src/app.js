@@ -105,6 +105,12 @@ import { recordEvalRun } from './sf-eval.js';
 import { assertSpecialistReader, assertSpecialistWriter } from './specialists.js';
 import { parseSpendQuery } from './spend.js';
 import { hubIssueCaller, SPOKE_ISSUE_MARKER, spokeIssueSummary } from './spoke-issue-contract.js';
+import {
+  isPulseHubAdmin,
+  requiresSupportConfirmation,
+  routingOptions,
+  supportOverview,
+} from './support-overview.js';
 import { validateExpectedInput, validateTelemetryInput } from './telemetry.js';
 import {
   canReadPulseUrl,
@@ -494,6 +500,8 @@ export function requireHumanRoute(principal, method, pattern, params = {}) {
     key === 'GET /api/hub/assistant/status' ||
     key === 'GET /api/hub/admin/assistant/settings' ||
     key === 'PUT /api/hub/admin/assistant/settings' ||
+    key === 'GET /api/hub/support/overview' ||
+    key === 'POST /api/hub/support/requests/:id/approve' ||
     key === 'POST /api/hub/memory/notes' ||
     key === 'GET /api/hub/memory/notes' ||
     key === 'POST /api/hub/memory/notes/:id/withdraw' ||
@@ -1861,6 +1869,45 @@ export function buildRouter(svc) {
   r.add('PUT', '/api/hub/admin/assistant/settings', async ({ principal, body }) => {
     if (!assistantSettings) throw new HttpError(503, 'hub admin assistant settings not configured');
     return assistantSettings.update(principal, body);
+  });
+  // Hub-admin Support overview (#95): metadata only, human hub-admin token only.
+  r.add('GET', '/api/hub/support/overview', async ({ principal, query }) => {
+    requireScope(principal, 'requests:read');
+    return supportOverview(principal, requests, {
+      limit: query.get('limit'),
+      filter: query.get('filter'),
+    });
+  });
+  // Support one-click is this route only. Surface is derived here, never from the body.
+  // Routine support tickets compare-and-set the overview revision. Other kinds stay on
+  // POST /api/requests/:id/approve with the existing two-step confirmation.
+  r.add('POST', '/api/hub/support/requests/:id/approve', async ({ principal, params, body }) => {
+    requireScope(principal, 'requests:approve');
+    if (!isPulseHubAdmin(principal)) {
+      throw new HttpError(403, 'Support approval is only for a Pulse hub-admin');
+    }
+    if (body?.surface != null && String(body.surface).trim() !== '') {
+      throw new HttpError(403, 'approval surface is derived server-side');
+    }
+    if (body?.channel != null && String(body.channel).trim() !== '') {
+      throw new HttpError(403, 'approval channel is derived server-side');
+    }
+    const request = await requests.get(params.id);
+    if (!request) throw new HttpError(404, 'unknown request');
+    if (request.kind !== 'support') {
+      throw new HttpError(403, 'Support approval is only for support tickets');
+    }
+    if (request.status !== 'needs-human' && request.status !== 'needs-admin') {
+      throw new HttpError(409, 'Support resolution is only for Needs Admin tickets');
+    }
+    requests.assertRevision(request, body || {});
+    const decisionBody = { ...(body || {}) };
+    delete decisionBody.channel;
+    delete decisionBody.surface;
+    if (requiresSupportConfirmation(request, routingOptions(requests))) {
+      await consumeHumanConfirmation(principal, params.id, 'request.applied', decisionBody);
+    }
+    return requests.markAppliedFromSupport(params.id, principal, decisionBody);
   });
   // hub_chat_* (plan unit A11): the hub's chat whatever the provider; the handler checks the hub-admin caller.
   r.add('POST', '/api/hub/chat', async ({ principal, body }) => {
@@ -3812,10 +3859,15 @@ export function buildRouter(svc) {
     }
     requireScope(principal, 'requests:approve');
     const action = body?.action;
-    if (action !== 'request.approve' && action !== 'request.reject' && action !== 'request.close')
+    if (
+      action !== 'request.approve' &&
+      action !== 'request.reject' &&
+      action !== 'request.close' &&
+      action !== 'request.applied'
+    )
       throw new HttpError(
         400,
-        `action must be request.approve, request.reject, request.close or ${VALUE_ACTION}`,
+        `action must be request.approve, request.reject, request.close, request.applied or ${VALUE_ACTION}`,
       );
     const request = await requests.get(body?.requestId);
     if (!request) throw new HttpError(404, 'unknown request');
