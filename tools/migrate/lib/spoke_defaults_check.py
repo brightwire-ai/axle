@@ -174,7 +174,7 @@ def check_side(
         errors.append(f"{kind} unset (defaults to {default})")
         effective = default
     elif effective not in allowed:
-        errors.append(f"{kind} unrecognized ({effective})")
+        errors.append(f"{kind} unrecognized")
         return errors
     if effective == "pairing":
         errors.append(f"{kind} pairing")
@@ -187,11 +187,13 @@ def check_side(
     return errors
 
 
-def effective_policy_label(policy: Any, default: str) -> str:
+def effective_policy_label(policy: Any, default: str, allowed: frozenset[str]) -> str:
     effective = normalize_policy(policy)
-    if effective:
+    if effective and effective in allowed:
         return effective
-    if policy is not None and not (isinstance(policy, str) and not str(policy).strip()):
+    if effective or (
+        policy is not None and not (isinstance(policy, str) and not str(policy).strip())
+    ):
         return "unrecognized"
     return f"unset/{default}"
 
@@ -231,8 +233,8 @@ def evaluate_surface(label: str, cfg: dict, account_id: str) -> tuple[bool, str]
             allowed=GROUP_POLICIES,
         )
     )
-    dm = effective_policy_label(view["dmPolicy"], DM_DEFAULT)
-    group = effective_policy_label(view["groupPolicy"], GROUP_DEFAULT)
+    dm = effective_policy_label(view["dmPolicy"], DM_DEFAULT, DM_POLICIES)
+    group = effective_policy_label(view["groupPolicy"], GROUP_DEFAULT, GROUP_POLICIES)
     status = "PASS" if not errors else "FAIL"
     detail = f"{label}: dm={dm} group={group} {status}"
     if errors:
@@ -256,12 +258,18 @@ def evaluate_policy(base: Any, accounts: Any) -> dict:
         surfaces: list[tuple[str, dict, str]] = []
         if accounts_map:
             ids = []
+            # Synthesize the implicit default only when the overlay omitted it.
             if DEFAULT_ACCOUNT not in accounts_map:
                 ids.append(DEFAULT_ACCOUNT)
             ids.extend(sorted(accounts_map))
             for account_id in ids:
                 account = accounts_map.get(account_id, {})
                 if account_id in accounts_map and not account_enabled(account):
+                    if account_id == DEFAULT_ACCOUNT:
+                        rows.append(
+                            f"{name}/{DEFAULT_ACCOUNT}: dm=disabled group=disabled FAIL (default account disabled)"
+                        )
+                        ok = False
                     continue
                 surfaces.append(
                     (
@@ -276,14 +284,9 @@ def evaluate_policy(base: Any, accounts: Any) -> dict:
             # Flat channel (Teams has no accounts map): judge the channel itself.
             surfaces.append((name, merge_account(channel, {}), DEFAULT_ACCOUNT))
         if not surfaces:
-            # Every listed account is disabled; still judge the implicit default.
-            surfaces.append(
-                (
-                    f"{name}/{DEFAULT_ACCOUNT}",
-                    merge_account(channel, {}),
-                    DEFAULT_ACCOUNT,
-                )
-            )
+            rows.append(f"{name}: no enabled account FAIL")
+            ok = False
+            continue
         for label, cfg, account_id in surfaces:
             passed, detail = evaluate_surface(label, cfg, account_id)
             rows.append(detail)

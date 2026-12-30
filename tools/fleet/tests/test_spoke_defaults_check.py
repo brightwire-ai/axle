@@ -117,9 +117,10 @@ class PolicyCheckTest(unittest.TestCase):
         self.assertIn("allowlist", res["line"])
 
     def test_unrecognized_dm_policy_fails(self):
+        secretish = "bot-token-must-never-appear-in-output"
         base = self._base(
             "msteams",
-            dmPolicy="opn",
+            dmPolicy=secretish,
             allowFrom=["*"],
             groupPolicy="open",
             groupAllowFrom=["*"],
@@ -127,6 +128,7 @@ class PolicyCheckTest(unittest.TestCase):
         res = check.evaluate_policy(base, {})
         self.assertFalse(res["ok"], res)
         self.assertIn("unrecognized", res["line"])
+        self.assertNotIn(secretish, res["line"])
 
     def test_padded_open_without_wildcard_fails(self):
         base = self._base(
@@ -179,6 +181,26 @@ class PolicyCheckTest(unittest.TestCase):
         self.assertTrue(res["ok"], res)
         self.assertIn("mattermost/default: dm=open group=open PASS", res["line"])
         self.assertNotIn(TOKEN, res["line"])
+
+    def test_disabled_default_account_is_not_resynthesized(self):
+        base = self._base(
+            "mattermost",
+            dmPolicy="open",
+            allowFrom=["*"],
+            groupPolicy="open",
+            groupAllowFrom=["*"],
+        )
+        accounts = {
+            "mattermost": {
+                "accounts": {
+                    "default": {"enabled": False},
+                }
+            }
+        }
+        res = check.evaluate_policy(base, accounts)
+        self.assertFalse(res["ok"], res)
+        self.assertIn("default account disabled", res["line"])
+        self.assertNotIn("dm=open group=open PASS", res["line"])
 
     def test_disabled_channel_is_ignored(self):
         base = {
