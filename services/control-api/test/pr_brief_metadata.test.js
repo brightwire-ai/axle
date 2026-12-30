@@ -533,6 +533,17 @@ test('validatePrMetadata=true takes precedence over legacy SF_PLAYBOOKS rules wh
   assert.equal(invalidClass.kube.jobs.length, 0);
 });
 
+test('dispatch exempt from strict validation still applies legacy SF_PLAYBOOKS rules', async () => {
+  const config = { validatePrMetadata: true, softwareFactory: { enabled: true, playbooks: true } };
+  const internal = { ...AGENT, kind: 'control-api' };
+  const rig = makeRig({ brief: BASE_NOTE, config });
+  await assert.rejects(
+    () => rig.runners.dispatchCard({ card: CARD_URL }, internal),
+    (err) => err.status === 400 && /needs a Class line/.test(err.message),
+  );
+  assert.equal(rig.kube.jobs.length, 0);
+});
+
 test('validatePrMetadata enforces Class and Playbook independently of SF_PLAYBOOKS on dispatchCard', async () => {
   const sfOff = { enabled: false, playbooks: false };
 

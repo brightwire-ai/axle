@@ -3025,6 +3025,8 @@ export class Runners {
     if (this.cfg.validatePrMetadata === true) {
       if (shouldValidatePrMetadata(input, principal)) {
         assertPullRequestBrief(input, { strict: true });
+      } else if (this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks) {
+        assertPullRequestBrief(input);
       }
     } else if (this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks) {
       assertPullRequestBrief(input);
