@@ -2404,3 +2404,417 @@ test('hubAgent.mergeWhenGreen grant skips reading PR reviews and reviewer botLog
 
   clearMergeClassesCache();
 });
+
+test('foreground Save fails closed when requiredStatusContexts throws, returns malformed data, or lacks baseRef, persists pending row, and recovers when read succeeds', async () => {
+  const observedGreenChecks = {
+    pending: 0,
+    failed: 0,
+    total: 1,
+    names: ['fleet-ci'],
+    outcomes: [{ name: 'fleet-ci', state: 'success' }],
+  };
+
+  // 1. Foreground Save when requiredStatusContexts throws: never merges, persists tracked pending row
+  //    (202 checks-unavailable), repeat Save reuses PR without merging, and background reconciler
+  //    enforces the newly-read required ruleset checks once protection metadata recovers.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      checks: observedGreenChecks,
+      expectIndependentReview: false,
+      requiredContexts: ['fleet-ci'],
+    });
+    rig.github.requiredStatusContexts = async () => {
+      const err = new Error('github GET /rules/branches/main -> 403: Forbidden');
+      err.status = 403;
+      throw err;
+    };
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+
+    await withSaveServer(rig, async ({ call }) => {
+      const first = await call('POST', '/api/tenants/acme/model-auth/default-model/save', {
+        family: 'openai',
+        model: 'openai/gpt-5.5',
+      });
+      assert.equal(first.status, 202, 'unreadable required checks must not return 200');
+      assert.equal(first.body.merged, false);
+      assert.equal(first.body.applied, false);
+      assert.equal(first.body.reconciled, false);
+      assert.equal(first.body.state, 'checks-unavailable');
+      assert.equal(first.body.continueOutsideRequest, true);
+      assert.equal(first.body.pr.number, 41);
+      assert.match(first.body.reason || '', /required status checks could not be read/);
+      assert.equal(rig.github.mergeCalls.length, 0, 'must never merge when required contexts fail');
+
+      // Pending row is persisted and visible on status reads (never stranded).
+      const savedRow = await rig.status.getPendingSave('acme', 'openai');
+      assert.ok(savedRow, 'foreground failure must persist tracked pending save row');
+      assert.equal(savedRow.prNumber, 41);
+      assert.equal(savedRow.state, 'checks-unavailable');
+      assert.equal(savedRow.merged, false);
+      assert.equal(savedRow.reconciled, false);
+
+      const statusView = await call('GET', '/api/tenants/acme/model-auth');
+      assert.equal(statusView.status, 200);
+      assert.equal(statusView.body.pendingSaves.openai.state, 'checks-unavailable');
+      assert.equal(statusView.body.pendingSaves.openai.pr.number, 41);
+
+      // Repeat Save while still unreadable reuses the PR without duplicating or merging.
+      const repeat = await call('POST', '/api/tenants/acme/model-auth/default-model/save', {
+        family: 'openai',
+        model: 'openai/gpt-5.5',
+      });
+      assert.equal(repeat.status, 202);
+      assert.equal(repeat.body.merged, false);
+      assert.equal(repeat.body.state, 'checks-unavailable');
+      assert.equal(repeat.body.pr.number, 41);
+      assert.equal(repeat.body.pr.reused, true);
+      assert.equal(rig.github.openCalls.length, 1);
+      assert.equal(rig.github.mergeCalls.length, 0);
+
+      // Protection metadata recovers and reveals a required ruleset check that has not reported yet.
+      rig.github.requiredStatusContexts = async () => ['fleet-ci', 'ruleset-gate'];
+      const gatedTick = await rig.status.reconcilePendingSaves();
+      assert.equal(gatedTick.merged, 0, 'must wait for recovered required ruleset check');
+      assert.equal(gatedTick.pending, 1);
+      assert.equal(rig.github.mergeCalls.length, 0);
+      const waitingRow = await rig.status.getPendingSave('acme', 'openai');
+      assert.equal(waitingRow.state, 'checks-not-started');
+      assert.deepEqual(waitingRow.outstanding, ['ruleset-gate']);
+
+      // Once the required ruleset check passes, background reconciler merges cleanly.
+      rig.advanceMs(20_000);
+      rig.github.checks = {
+        pending: 0,
+        failed: 0,
+        total: 2,
+        names: ['fleet-ci', 'ruleset-gate'],
+        outcomes: [
+          { name: 'fleet-ci', state: 'success' },
+          { name: 'ruleset-gate', state: 'success' },
+        ],
+      };
+      const mergedTick = await rig.status.reconcilePendingSaves();
+      assert.equal(mergedTick.merged, 1);
+      assert.equal(rig.github.mergeCalls.length, 1);
+      assert.equal(rig.github.mergeCalls[0].number, 41);
+      assert.equal((await rig.status.getPendingSave('acme', 'openai')).state, 'merged');
+    });
+  }
+
+  // 2. Malformed requiredStatusContexts results in foreground Save fail closed and never merge.
+  const sparse = new Array(1);
+  for (const [label, malformed] of [
+    ['null', null],
+    ['undefined', undefined],
+    ['object', { contexts: ['fleet-ci'] }],
+    ['string', 'fleet-ci'],
+    ['empty string entry', ['']],
+    ['whitespace string entry', ['   ']],
+    ['mixed null entry', ['fleet-ci', null]],
+    ['non-string entry', [42]],
+    ['sparse array hole', sparse],
+  ]) {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      checks: observedGreenChecks,
+      expectIndependentReview: false,
+    });
+    rig.github.requiredStatusContexts = async () => malformed;
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+
+    const out = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(out.merged, false, `${label}: must not merge`);
+    assert.equal(out.state, 'checks-unavailable', `${label}: must be checks-unavailable`);
+    assert.equal(out.continueOutsideRequest, true, `${label}: must continue in background`);
+    assert.match(out.reason || '', /malformed/, `${label}: reason should note malformed data`);
+    assert.equal(rig.github.mergeCalls.length, 0, `${label}: mergePullRequest must not be called`);
+    const row = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(row.state, 'checks-unavailable', `${label}: pending row must be persisted`);
+  }
+
+  // 3. Missing fresh.baseRef when requiredStatusContexts is present also fails closed.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      checks: observedGreenChecks,
+      expectIndependentReview: false,
+    });
+    const origPull = rig.github.pullRequest.bind(rig.github);
+    rig.github.pullRequest = async (repo, number) => {
+      const pr = await origPull(repo, number);
+      return pr ? { ...pr, baseRef: null } : null;
+    };
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    const out = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(out.merged, false);
+    assert.equal(out.state, 'checks-unavailable');
+    assert.equal(rig.github.mergeCalls.length, 0);
+  }
+
+  // 4. Unbounded landWhenGreen caller (enableProviderPlugin) refuses with 502 and never merges.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      checks: observedGreenChecks,
+      expectIndependentReview: false,
+    });
+    rig.github.requiredStatusContexts = async () => {
+      const err = new Error('github protection 503');
+      err.status = 503;
+      throw err;
+    };
+    await assert.rejects(
+      () => rig.status.enableProviderPlugin('acme', { family: 'xai' }, HUMAN_ADMIN),
+      (err) => err.status === 502 && /required status checks could not be read/.test(err.message),
+    );
+    assert.equal(rig.github.mergeCalls.length, 0);
+  }
+
+  clearMergeClassesCache();
+});
+
+test('background reconciler fails closed on requiredStatusContexts errors/malformed data, retries with backoff, isolates rows, and recovers cleanly', async () => {
+  // 1. Two rows: row A fails requiredStatusContexts (error, then malformed) while observed checks
+  //    are green and expectIndependentReview is false; row B succeeds and merges independently.
+  //    Row A stays unmerged, backs off, then enforces recovered required checks and merges once green.
+  {
+    clearMergeClassesCache();
+    const pendingChecks = {
+      pending: 1,
+      failed: 0,
+      total: 1,
+      names: ['fleet-ci'],
+      outcomes: [{ name: 'fleet-ci', state: 'pending' }],
+    };
+    const rig = makeRig({
+      checks: pendingChecks,
+      expectIndependentReview: false,
+      requiredContexts: ['fleet-ci'],
+    });
+    rig.github.files['main:spokes/beta/values.yaml'] = VALUES;
+    rig.github.files['main:spokes/beta/egress-allowlist.yaml'] = ALLOWLIST;
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+    await rig.status.put('beta', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'beta',
+    });
+
+    const saveA = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    rig.advanceMs(1_000);
+    const saveB = await rig.status.saveDefaultModel(
+      'beta',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(saveA.pr.number, 41);
+    assert.equal(saveB.pr.number, 42);
+
+    // Observed checks look green for both, including an optional skipped check.
+    rig.github.checks = {
+      pending: 0,
+      failed: 0,
+      total: 2,
+      names: ['fleet-ci', 'optional-job'],
+      outcomes: [
+        { name: 'fleet-ci', state: 'success' },
+        { name: 'optional-job', state: 'skipped' },
+      ],
+    };
+
+    // Row A (acme, PR #41) hits a 502 on requiredStatusContexts; row B (beta, PR #42) reads [].
+    let reqCalls = 0;
+    rig.github.requiredStatusContexts = async () => {
+      reqCalls += 1;
+      if (reqCalls === 1) {
+        const err = new Error('GitHub 502 Bad Gateway');
+        err.status = 502;
+        throw err;
+      }
+      return [];
+    };
+
+    const tick1 = await rig.status.reconcilePendingSaves();
+    assert.equal(tick1.merged, 1, 'beta row must still merge cleanly');
+    assert.equal(tick1.pending, 1, 'acme row must stay pending');
+    assert.equal(rig.github.mergeCalls.length, 1);
+    assert.equal(rig.github.mergeCalls[0].number, 42, 'only beta PR #42 may merge');
+
+    const rowA1 = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(rowA1.state, 'checks-unavailable');
+    assert.equal(rowA1.merged, false);
+    assert.equal(rowA1.reconciled, false);
+    assert.equal(rowA1.attempts, 1);
+    assert.ok(rowA1.nextAttemptAt, 'failing row must schedule backoff');
+    assert.match(rowA1.reason || '', /required status checks could not be read/);
+
+    // Immediate next tick defers row A without calling GitHub.
+    const callsBeforeDefer = reqCalls;
+    const deferTick = await rig.status.reconcilePendingSaves();
+    assert.equal(deferTick.deferred, 1);
+    assert.equal(reqCalls, callsBeforeDefer);
+    assert.equal(rig.github.mergeCalls.length, 1);
+
+    // After 60s backoff, malformed requiredStatusContexts result still fails closed and backs off.
+    rig.advanceMs(60_000);
+    rig.github.requiredStatusContexts = async () => {
+      reqCalls += 1;
+      return { malformed: true };
+    };
+    const tick2 = await rig.status.reconcilePendingSaves();
+    assert.equal(tick2.merged, 0);
+    assert.equal(tick2.pending, 1);
+    assert.equal(rig.github.mergeCalls.length, 1);
+    const rowA2 = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(rowA2.state, 'checks-unavailable');
+    assert.equal(rowA2.attempts, 2);
+    assert.match(rowA2.reason || '', /malformed/);
+
+    // Still deferred at +60s (2nd recoverable backoff is 120s).
+    rig.advanceMs(60_000);
+    const deferTick2 = await rig.status.reconcilePendingSaves();
+    assert.equal(deferTick2.deferred, 1);
+
+    // After 120s backoff, requiredStatusContexts recovers and reveals a required ruleset check.
+    rig.advanceMs(60_000);
+    rig.github.requiredStatusContexts = async () => ['fleet-ci', 'ruleset-required'];
+    const tick3 = await rig.status.reconcilePendingSaves();
+    assert.equal(tick3.merged, 0, 'must not merge before recovered required check reports');
+    assert.equal(tick3.pending, 1);
+    assert.equal(rig.github.mergeCalls.length, 1);
+    const rowA3 = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(rowA3.state, 'checks-not-started');
+    assert.deepEqual(rowA3.outstanding, ['ruleset-required']);
+
+    // Once ruleset-required succeeds, background reconciler merges row A after active backoff.
+    rig.advanceMs(20_000);
+    rig.github.checks = {
+      pending: 0,
+      failed: 0,
+      total: 3,
+      names: ['fleet-ci', 'optional-job', 'ruleset-required'],
+      outcomes: [
+        { name: 'fleet-ci', state: 'success' },
+        { name: 'optional-job', state: 'skipped' },
+        { name: 'ruleset-required', state: 'success' },
+      ],
+    };
+    const tick4 = await rig.status.reconcilePendingSaves();
+    assert.equal(tick4.merged, 1);
+    assert.equal(rig.github.mergeCalls.length, 2);
+    assert.equal(rig.github.mergeCalls[1].number, 41);
+    const rowA4 = await rig.status.getPendingSave('acme', 'openai');
+    assert.equal(rowA4.state, 'merged');
+    assert.equal(rowA4.merged, true);
+  }
+
+  // 2. Recovery to genuinely unprotected branch (requiredStatusContexts returns []) still tolerates
+  //    optional skipped/neutral checks and merges cleanly.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      checks: {
+        pending: 0,
+        failed: 0,
+        total: 2,
+        names: ['fleet-ci', 'optional-job'],
+        outcomes: [
+          { name: 'fleet-ci', state: 'success' },
+          { name: 'optional-job', state: 'neutral' },
+        ],
+      },
+      expectIndependentReview: false,
+    });
+    rig.github.requiredStatusContexts = async () => {
+      const err = new Error('transient 503');
+      err.status = 503;
+      throw err;
+    };
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+
+    const saved = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(saved.merged, false);
+    assert.equal(saved.state, 'checks-unavailable');
+    assert.equal(rig.github.mergeCalls.length, 0);
+
+    // Later read succeeds with empty [] (genuinely unprotected branch): optional neutral check is tolerated.
+    rig.github.requiredStatusContexts = async () => [];
+    const recoveredTick = await rig.status.reconcilePendingSaves();
+    assert.equal(recoveredTick.merged, 1);
+    assert.equal(rig.github.mergeCalls.length, 1);
+    assert.equal((await rig.status.getPendingSave('acme', 'openai')).state, 'merged');
+  }
+
+  // 3. Even when expectIndependentReview is true and axle/independent-review is already green,
+  //    failing requiredStatusContexts must still fail closed in both foreground and background.
+  {
+    clearMergeClassesCache();
+    const rig = makeRig({
+      checks: {
+        pending: 0,
+        failed: 0,
+        total: 1,
+        names: [INDEPENDENT_REVIEW_CONTEXT],
+        outcomes: [{ name: INDEPENDENT_REVIEW_CONTEXT, state: 'success' }],
+      },
+      expectIndependentReview: true,
+    });
+    rig.github.requiredStatusContexts = async () => {
+      const err = new Error('GitHub 403 Forbidden');
+      err.status = 403;
+      throw err;
+    };
+    await rig.status.put('acme', pickerReport('openai/gpt-5.6-sol', rig.now()), {
+      kind: 'tenant',
+      slug: 'acme',
+    });
+
+    const saved = await rig.status.saveDefaultModel(
+      'acme',
+      { family: 'openai', model: 'openai/gpt-5.5' },
+      HUMAN_ADMIN,
+    );
+    assert.equal(saved.merged, false);
+    assert.equal(saved.state, 'checks-unavailable');
+    assert.equal(rig.github.mergeCalls.length, 0);
+
+    const bgFail = await rig.status.reconcilePendingSaves();
+    assert.equal(bgFail.merged, 0);
+    assert.equal(bgFail.pending, 1);
+    assert.equal(rig.github.mergeCalls.length, 0);
+    assert.equal((await rig.status.getPendingSave('acme', 'openai')).state, 'checks-unavailable');
+  }
+
+  clearMergeClassesCache();
+});

@@ -2676,6 +2676,51 @@ export class ModelAuthStatus {
   }
 
   /**
+   * Read required status context names for `baseRef`, failing closed if branch protection
+   * or ruleset metadata cannot be read or returns malformed data. A successfully read empty
+   * list `[]` (an unprotected branch) returns `{ ok: true, contexts }` with
+   * `INDEPENDENT_REVIEW_CONTEXT` added when `expectIndependentReview` is enabled.
+   */
+  async readRequiredStatusContexts(repo, baseRef) {
+    const requiredSet = new Set();
+    if (typeof this.github?.requiredStatusContexts === 'function') {
+      const branch = typeof baseRef === 'string' ? baseRef.trim() : '';
+      if (!branch) {
+        return {
+          ok: false,
+          reason: 'required status checks could not be read: pull request base branch is missing',
+        };
+      }
+      try {
+        const raw = await this.github.requiredStatusContexts(repo, branch);
+        if (!Array.isArray(raw)) {
+          return {
+            ok: false,
+            reason: 'required status checks returned malformed data',
+          };
+        }
+        for (const name of raw) {
+          if (typeof name !== 'string' || !name.trim()) {
+            return {
+              ok: false,
+              reason: 'required status checks returned malformed data',
+            };
+          }
+          requiredSet.add(name);
+        }
+      } catch (err) {
+        const detail = String(err?.message || err || 'unknown error').slice(0, 200);
+        return {
+          ok: false,
+          reason: `required status checks could not be read (${detail})`,
+        };
+      }
+    }
+    if (this.expectIndependentReview) requiredSet.add(INDEPENDENT_REVIEW_CONTEXT);
+    return { ok: true, contexts: [...requiredSet] };
+  }
+
+  /**
    * Wait (bounded) for the head's checks (including initial check registration and required contexts such as
    * `axle/independent-review`), then merge under the hub-agent grant: the same gate as a hub agent's merge, so
    * spokes/** (class b) merges only under an explicit fleet grant and nothing wider ever does. Shared by the
@@ -2694,20 +2739,28 @@ export class ModelAuthStatus {
       );
     }
     const mergeClass = classOf(repo, mergePaths, policy);
-    const requiredSet = new Set();
-    if (typeof this.github.requiredStatusContexts === 'function' && fresh.baseRef) {
-      try {
-        for (const name of (await this.github.requiredStatusContexts(repo, fresh.baseRef)) || []) {
-          if (typeof name === 'string' && name) requiredSet.add(name);
-        }
-      } catch {
-        // Best-effort: continue with observed checks if protection/rulesets cannot be read.
-      }
-    }
-    if (this.expectIndependentReview) requiredSet.add(INDEPENDENT_REVIEW_CONTEXT);
-    const requiredContexts = [...requiredSet];
-
     const bounded = opts && opts.maxWaitMs != null;
+    const requiredRead = await this.readRequiredStatusContexts(repo, fresh.baseRef);
+    if (!requiredRead.ok) {
+      this.log.warn('model-auth required status contexts unreadable', {
+        repo,
+        baseRef: fresh.baseRef ?? null,
+        prNumber: pr.number,
+        error: requiredRead.reason,
+      });
+      if (bounded) {
+        return {
+          merged: false,
+          mergeSha: null,
+          reason: requiredRead.reason,
+          _checks: null,
+          _requiredContexts: [],
+        };
+      }
+      throw new HttpError(502, `merge refused: ${requiredRead.reason}`);
+    }
+    const requiredContexts = requiredRead.contexts;
+
     const waitStart = opts?.startedAt ?? this.now();
     const deadline = bounded
       ? waitStart + Math.max(0, opts.maxWaitMs)
@@ -3872,18 +3925,27 @@ export class ModelAuthStatus {
       });
       return { action: updated ? 'blocked' : 'stale' };
     }
-    const requiredSet = new Set();
-    if (typeof this.github.requiredStatusContexts === 'function' && fresh.baseRef) {
-      try {
-        for (const name of (await this.github.requiredStatusContexts(repo, fresh.baseRef)) || []) {
-          if (typeof name === 'string' && name) requiredSet.add(name);
-        }
-      } catch {
-        // Best-effort: continue with observed checks if protection/rulesets cannot be read.
-      }
+    const requiredRead = await this.readRequiredStatusContexts(repo, fresh.baseRef);
+    if (!requiredRead.ok) {
+      this.log.warn('model-auth pending save required status contexts unreadable', {
+        slug: current.slug,
+        family: current.family,
+        prNumber: current.prNumber,
+        error: requiredRead.reason,
+      });
+      const updated = await this.updatePendingSaveState(current.slug, current.family, {
+        state: 'checks-unavailable',
+        outstanding: [],
+        reason: requiredRead.reason,
+        merged: false,
+        mergeSha: null,
+        reconciled: false,
+        expectedPrSha: current.prSha,
+        ...nextBackoffFor('checks-unavailable'),
+      });
+      return { action: updated ? 'pending' : 'stale' };
     }
-    if (this.expectIndependentReview) requiredSet.add(INDEPENDENT_REVIEW_CONTEXT);
-    const requiredContexts = [...requiredSet];
+    const requiredContexts = requiredRead.contexts;
 
     const checks = await this.github.commitChecks(repo, fresh.headSha);
     const decision = decideDefaultModelSaveResponse({

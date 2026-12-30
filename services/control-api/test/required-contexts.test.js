@@ -162,3 +162,68 @@ test('500 throws', async () => {
     (err) => err.status === 500,
   );
 });
+
+test('rulesets 403 throws when classic protection yields no required contexts (404 or empty 200)', async () => {
+  for (const classicReply of [
+    jsonResponse({ message: 'Branch not protected' }, 404),
+    jsonResponse({}),
+    jsonResponse({ required_status_checks: null }),
+  ]) {
+    const client = clientFor(async (url) => {
+      if (String(url).includes('/rules/branches/')) {
+        return jsonResponse({ message: 'Resource not accessible by integration' }, 403);
+      }
+      return classicReply;
+    });
+    await assert.rejects(
+      () => client.requiredStatusContexts('example-org/axle', 'main'),
+      (err) => err.status === 403,
+    );
+  }
+
+  // Genuinely unprotected or no-check branches still return [] when both endpoints are readable/404.
+  for (const [classicReply, rulesReply] of [
+    [jsonResponse({ message: 'Branch not protected' }, 404), jsonResponse([])],
+    [jsonResponse({}), jsonResponse([])],
+    [jsonResponse({}), jsonResponse({ message: 'Not Found' }, 404)],
+  ]) {
+    const client = clientFor(async (url) => {
+      if (String(url).includes('/rules/branches/')) return rulesReply;
+      return classicReply;
+    });
+    assert.deepEqual(await client.requiredStatusContexts('example-org/axle', 'main'), []);
+  }
+});
+
+test('malformed 200 responses from branch protection or rulesets throw instead of returning []', async () => {
+  for (const badRules of [
+    jsonResponse({ message: 'not an array' }),
+    jsonResponse(null),
+    jsonResponse([null]),
+    { ok: true, status: 200, text: async () => '<html>proxy error</html>' },
+  ]) {
+    const client = clientFor(async (url) => {
+      if (String(url).includes('/rules/branches/')) return badRules;
+      return jsonResponse({ message: 'Branch not protected' }, 404);
+    });
+    await assert.rejects(
+      () => client.requiredStatusContexts('example-org/axle', 'main'),
+      /unexpected branch rules response/,
+    );
+  }
+
+  for (const badProtection of [
+    jsonResponse(null),
+    jsonResponse([]),
+    { ok: true, status: 200, text: async () => '<html>proxy error</html>' },
+  ]) {
+    const client = clientFor(async (url) => {
+      if (String(url).includes('/rules/branches/')) return jsonResponse([]);
+      return badProtection;
+    });
+    await assert.rejects(
+      () => client.requiredStatusContexts('example-org/axle', 'main'),
+      /unexpected branch protection response/,
+    );
+  }
+});

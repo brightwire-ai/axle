@@ -759,24 +759,43 @@ export class GitHubClient {
         'GET',
         `/repos/${repo}/branches/${encodeURIComponent(branch)}/protection`,
       );
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        Array.isArray(body) ||
+        typeof body.raw === 'string'
+      ) {
+        throw new Error(`unexpected branch protection response for ${repo}@${branch}`);
+      }
       for (const check of checksFromProtection(body)) push(check.context);
     } catch (err) {
       if (err.status === 403) classicErr = err;
       else if (err.status !== 404) throw err;
     }
+    let rulesErr = null;
     try {
       const rules = await this.api(
         'GET',
         `/repos/${repo}/rules/branches/${encodeURIComponent(branch)}`,
       );
-      for (const check of checksFromRuleset({ rules: Array.isArray(rules) ? rules : [] })) {
+      if (!Array.isArray(rules)) {
+        throw new Error(`unexpected branch rules response for ${repo}@${branch}`);
+      }
+      for (const rule of rules) {
+        if (!rule || typeof rule !== 'object' || Array.isArray(rule)) {
+          throw new Error(`unexpected branch rules response for ${repo}@${branch}`);
+        }
+      }
+      for (const check of checksFromRuleset({ rules })) {
         push(check.context);
       }
     } catch (err) {
-      // Rulesets API may 404/403 on repos without rulesets or older app permissions; keep classic contexts.
-      if (err.status !== 404 && err.status !== 403) throw err;
+      // Rulesets API may 404/403 on repos without rulesets or older app permissions;
+      // keep non-empty classic contexts, otherwise fail closed on 403.
+      if (err.status === 403) rulesErr = err;
+      else if (err.status !== 404) throw err;
     }
-    if (classicErr && !names.length) throw classicErr;
+    if ((classicErr || rulesErr) && !names.length) throw classicErr || rulesErr;
     return names;
   }
 
