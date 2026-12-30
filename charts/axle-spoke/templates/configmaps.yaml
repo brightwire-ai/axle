@@ -301,6 +301,24 @@
       "timeoutSeconds" $g.models.timeoutSeconds
       "models" $catalog) }}
 {{- $_ := set $providers "openai" (dict "agentRuntime" (dict "id" "openclaw")) }}
+{{- /* OpenClaw 2026.10.35 models.catalogRefresh.enabled (schema default true).
+     The hosted catalog fetch pins DNS and connects directly, so it bypasses
+     HTTP(S)_PROXY and is dropped when NetworkPolicy admits only the egress
+     proxy. Default the refresh off whenever the gateway is configured behind
+     the tenant proxy or platform.egressProxy.url. An explicit
+     gateway.models.catalogRefresh.enabled wins. With no proxy the key stays
+     omitted and OpenClaw keeps its default. gateway.baseConfigOverrides
+     merges last and can still replace the rendered value. The gateway falls
+     back to the image-bundled catalog plus models.providers. */}}
+{{- $modelsCfg := dict "providers" $providers }}
+{{- $behindEgressProxy := or .Values.egress.proxy.enabled (ne (trim (toString (.Values.platform.egressProxy.url | default ""))) "") }}
+{{- $catalogRefresh := $g.models.catalogRefresh | default dict }}
+{{- $explicitCatalogRefresh := and (kindIs "map" $catalogRefresh) (hasKey $catalogRefresh "enabled") (kindIs "bool" (index $catalogRefresh "enabled")) }}
+{{- if $explicitCatalogRefresh }}
+{{- $_ := set $modelsCfg "catalogRefresh" (dict "enabled" (index $catalogRefresh "enabled")) }}
+{{- else if $behindEgressProxy }}
+{{- $_ := set $modelsCfg "catalogRefresh" (dict "enabled" false) }}
+{{- end }}
 {{- /* ---- OpenAI-compatible server (gateway.openaiCompat): off unless a consumer (Chat module) needs it ---- */}}
 {{- $gatewayCfg := dict
       "port" $g.port
@@ -402,7 +420,7 @@
   "messages" (dict "queue" (dict "mode" "followup" "cap" $rt.queueCap "drop" "summarize"))
   "cron" (dict "enabled" true)
   "hooks" $hooksCfg
-  "models" (dict "providers" $providers)
+  "models" $modelsCfg
   "plugins" (dict "load" (dict "paths" $pluginPaths) "allow" $pluginAllow "entries" $pluginEntries)
   "skills" (dict "load" (dict "extraDirs" $skillDirs))
   "tools" $tools

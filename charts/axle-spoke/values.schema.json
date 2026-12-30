@@ -1514,6 +1514,19 @@
             "timeoutSeconds": {
               "type": "integer",
               "minimum": 1
+            },
+            "catalogRefresh": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Hosted remote model catalog refresh. Null enabled (default) disables the refresh when the gateway is behind an egress proxy. A boolean renders models.catalogRefresh.enabled as set.",
+              "properties": {
+                "enabled": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              }
             }
           }
         },

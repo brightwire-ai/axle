@@ -557,6 +557,19 @@
                   }
                 }
               }
+            },
+            "catalogRefresh": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Hosted remote model catalog refresh. Omit or leave enabled null to disable the refresh when the gateway is behind an egress proxy. Set enabled true or false to render that value.",
+              "properties": {
+                "enabled": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              }
             }
           }
         },
