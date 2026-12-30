@@ -572,10 +572,19 @@ async function seatWriteScope(
   }
   let listId = a.listId;
   if (!listId && source && id(a.listName)) {
-    listId = source.board?.included?.lists?.find(
+    const lists = (source.board?.included?.lists || []).filter(
       // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
-      (l: any) => l.type === 'active' && String(l.name).toLowerCase() === a.listName.toLowerCase(),
-    )?.id;
+      (l: any) => l && l.type === 'active',
+    );
+    const resolved = resolveMoveTargetList(lists, String(a.listName));
+    if ('error' in resolved) {
+      if (resolved.error === 'ambiguous')
+        return refuse(
+          `ambiguous review list '${a.listName}' on mixed board with multiple review lists`,
+        );
+      return refuse('target list could not be resolved');
+    }
+    listId = resolved.list.id;
   }
   if (!id(listId)) return refuse('target list could not be resolved');
   const list = await read(() => getList(creds, listId));

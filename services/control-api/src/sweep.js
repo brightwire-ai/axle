@@ -57,7 +57,7 @@ import { cardStateObject } from './model-tiers.js';
 import { resolvePersona } from './persona-alias.js';
 import { classifyRunnerFailure } from './reporting.js';
 import { reviewDisposition, workingListFor } from './review-hold.js';
-import { resolveReviewLists, reviewListKind, singleReviewListId } from './review-list-compat.js';
+import { resolveReviewLists, reviewListKind } from './review-list-compat.js';
 import { SF_COUNTER_EVENTS } from './sf-counters.js';
 import {
   DEFAULT_MACHINE_AUTHORS,
@@ -233,15 +233,19 @@ export function isHumanGate(card, list = card?.list) {
       .toLowerCase() === 'human'
   )
     return true;
-  if (
-    String(state.status ?? '')
-      .trim()
-      .toLowerCase() === 'needs-human'
-  )
-    return true;
+  const status = String(state.status ?? '')
+    .trim()
+    .toLowerCase();
+  if (status === 'needs-human' || status === 'needs-admin') return true;
   return (Array.isArray(card.labels) ? card.labels : []).some((l) => {
     const name = String(l).trim().toLowerCase();
-    return name === 'needs-human' || name === 'needs-admin' || name === 'human-only';
+    return (
+      name === 'needs-human' ||
+      name === 'needs-admin' ||
+      name === 'human-only' ||
+      name === 'protected' ||
+      name === 'hard-limit'
+    );
   });
 }
 
@@ -2794,7 +2798,9 @@ export class Sweep {
       writes += await this.applyDoneMoves(slug, summary, result.doneMoves);
       writes += await this.applyRecoveries(slug, cards, result.recoveries, { mode, runId });
       if (result.resets?.length) await this.noteResets(slug, boardId, result.resets);
-      const humanReviewListId = singleReviewListId(summary.lists);
+      const reviewResolution = resolveReviewLists(summary.lists);
+      const humanReviewListId =
+        reviewResolution.lists.length === 1 ? reviewResolution.lists[0].id : null;
       for (const f of result.findings) {
         const card = byId.get(f.cardId);
         if (isUnblockList(role(card?.list))) continue;
@@ -2805,20 +2811,39 @@ export class Sweep {
           });
           writes++;
         }
-        // Escalation only, and only into Human Review. A `stop` finding (already a human gate) is not moved.
+        // Escalation only, and only into the board's single review list. A mixed board holds the move.
         if (
           mode === 'act' &&
           f.action === 'human-review' &&
-          humanReviewListId &&
           card &&
-          reviewListKind(card.list) === null &&
-          card.list !== LISTS.humanReview
+          reviewListKind(card.list) === null
         ) {
-          await this.client.call(slug, 'planka_move_card', {
-            cardId: f.cardId,
-            listId: humanReviewListId,
-          });
-          writes++;
+          if (reviewResolution.lists.length > 1) {
+            log.warn('sweep review escalation held on mixed review lists', {
+              slug,
+              runId,
+              boardId,
+              cardId: card.id,
+            });
+            await this.audit.append({
+              slug,
+              event: 'sweep.review_escalation_held',
+              actor: 'control-api',
+              subject: String(card.id),
+              data: {
+                boardId,
+                cardId: card.id,
+                reason: 'mixed_review_lists',
+                lists: reviewResolution.lists.map((list) => list.name),
+              },
+            });
+          } else if (humanReviewListId) {
+            await this.client.call(slug, 'planka_move_card', {
+              cardId: f.cardId,
+              listId: humanReviewListId,
+            });
+            writes++;
+          }
         }
       }
       if (

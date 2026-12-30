@@ -5,7 +5,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { isAllowedAssistantCardMove } from '../src/assistant-session-contract.js';
+import {
+  AssistantSettings,
+  MemoryAssistantSettingsStore,
+  NeedsAdminCoordinator,
+} from '../src/assistant-settings.js';
 import { boardRow } from '../src/fleetprojects.js';
+import { HubPlanka } from '../src/hub-planka.js';
 import { HUB_PLANKA_TOOLS, humanReviewHold, humanReviewRows } from '../src/hub-planka-contract.js';
 import { reviewDisposition } from '../src/review-hold.js';
 import {
@@ -17,6 +23,8 @@ import { assertHubTopologyOwns } from '../src/runners.js';
 import { MANDATORY_HOLD_LABELS } from '../src/stale-drafts.js';
 import { boardProfile, isHumanGate, isUnblockList, LISTS } from '../src/sweep.js';
 import { decisionNeeded } from '../src/thread-loop.js';
+import { isNeedsAdminListName } from '../src/ticket-routing.js';
+import { FakeAudit } from './fakes.js';
 
 const STANDARD_LEGACY = [
   'Backlog',
@@ -155,6 +163,47 @@ test('human-only cards stay human gates wherever they sit', () => {
   assert.equal(isHumanGate(card, 'In Progress'), true);
 });
 
+test('protected, hard-limit, and needs-admin cues stay human gates outside the review list', () => {
+  for (const labels of [['protected'], ['hard-limit']]) {
+    const card = {
+      list: 'In Progress',
+      labels,
+      state: { status: 'in-progress', owner_type: 'persona' },
+    };
+    assert.equal(isHumanGate(card, 'In Progress'), true, labels[0]);
+  }
+  const statusCard = {
+    list: 'In Progress',
+    labels: [],
+    state: { status: 'needs-admin', owner_type: 'persona' },
+  };
+  assert.equal(isHumanGate(statusCard, 'In Progress'), true);
+});
+
+test('Admin Review is a Needs Admin routing list and reaches handleCardEntry', async () => {
+  assert.equal(isNeedsAdminListName('Admin Review'), true);
+  assert.equal(isNeedsAdminListName('Human Review'), true);
+  assert.equal(isNeedsAdminListName('Needs Admin'), true);
+  const settings = new AssistantSettings({
+    store: new MemoryAssistantSettingsStore(),
+    audit: new FakeAudit(),
+    deploymentId: 'dep-admin-review',
+  });
+  const coordinator = new NeedsAdminCoordinator({
+    assistantSettings: settings,
+    audit: new FakeAudit(),
+    deploymentId: 'dep-admin-review',
+  });
+  const result = await coordinator.handleCardEntry({
+    card: { id: 'card-admin-review', name: 'Routine decision', list: 'Admin Review' },
+    boardId: 'board-platform',
+    listName: 'Admin Review',
+    trigger: 'event',
+  });
+  assert.notEqual(result.reason, 'not_needs_admin_list');
+  assert.equal(result.action, 'auto_mode_off');
+});
+
 test('restricted assistant may move to either review list name', () => {
   assert.equal(isAllowedAssistantCardMove('In Progress', 'Admin Review'), true);
   assert.equal(isAllowedAssistantCardMove('In Progress', 'Human Review'), true);
@@ -255,4 +304,170 @@ test('canonical MCP review tool is advertised beside the legacy alias', () => {
   assert.deepEqual(canonical.args, legacy.args);
   assert.equal(REVIEW_LIST_CANONICAL, 'Admin Review');
   assert.equal(REVIEW_LIST_LEGACY, 'Human Review');
+});
+
+const ADMIN = {
+  kind: 'human',
+  role: 'hub-admin',
+  binding: 'hub',
+  email: 'admin@example.test',
+  subject: 'sub-admin',
+  client: 'mcp-axle',
+};
+const RESTRICTED = {
+  kind: 'assistant',
+  tier: 'restricted',
+  role: 'hub-admin-assistant',
+  binding: 'hub',
+  session: { cardId: '1001' },
+};
+const POLLER = {
+  kind: 'assistant',
+  tier: 'poller',
+  role: 'hub-admin-assistant',
+  binding: 'hub',
+};
+const HUB_AGENT = { kind: 'hub-agent', persona: 'main', role: 'admin' };
+
+function reviewAuthHub() {
+  const calls = [];
+  const client = {
+    async call(_slug, name, args) {
+      calls.push({ name, args });
+      if (name === 'planka_list_projects') {
+        return {
+          items: [{ id: '11', name: 'Axle platform' }],
+          included: { boards: [{ id: '101', projectId: '11', name: 'Platform' }] },
+        };
+      }
+      if (name === 'planka_board_summary') {
+        return {
+          lists: [
+            { id: '2001', name: 'In Progress' },
+            { id: '2002', name: 'Admin Review' },
+            { id: '2003', name: 'Done' },
+          ],
+          cards: [
+            {
+              id: '1001',
+              name: 'Needs a decision',
+              list: 'Admin Review',
+              listId: '2002',
+              updatedAt: '2026-12-01T00:00:00.000Z',
+            },
+          ],
+        };
+      }
+      if (name === 'planka_get_card') {
+        return {
+          item: {
+            id: String(args.cardId),
+            boardId: '101',
+            listId: '2001',
+            listName: 'In Progress',
+            name: `Card ${args.cardId}`,
+          },
+        };
+      }
+      if (name === 'planka_list_lists') {
+        return {
+          lists: [
+            { id: '2001', name: 'In Progress', type: 'active' },
+            { id: '2002', name: 'Admin Review', type: 'active' },
+            { id: '2003', name: 'Done', type: 'active' },
+          ],
+        };
+      }
+      if (name === 'planka_move_card') return { ok: true, cardId: args.cardId };
+      return { ok: true, name };
+    },
+  };
+  const humanClient = {
+    async call(_slug, name, args) {
+      calls.push({ name, args, human: true });
+      if (name === 'planka_move_card') return { ok: true, cardId: args.cardId };
+      return { ok: true, name };
+    },
+  };
+  const hub = new HubPlanka({
+    slug: 'hub',
+    config: {
+      enabled: true,
+      allowWrites: true,
+      humanWrites: true,
+      projects: ['Axle platform'],
+      bindings: [{ subject: ADMIN.subject, email: ADMIN.email }],
+    },
+    client,
+    humanClient,
+  });
+  return { hub, calls };
+}
+
+test('authorization to list or move review cards is unchanged for either list name', async () => {
+  const { hub } = reviewAuthHub();
+  for (const name of ['planka_list_admin_review', 'planka_list_human_review']) {
+    const listed = await hub.call(ADMIN, { name, arguments: {} });
+    assert.equal(listed.cards.length, 1);
+    await assert.rejects(() => hub.call(HUB_AGENT, { name, arguments: {} }), /hub-admin/);
+    await assert.rejects(() => hub.call(POLLER, { name, arguments: {} }), /hub-admin/);
+    await assert.rejects(
+      () => hub.call({ ...ADMIN, binding: 'tenant:example' }, { name, arguments: {} }),
+      /spoke principals cannot use hub Planka/,
+    );
+  }
+
+  for (const listName of ['Admin Review', 'Human Review']) {
+    const moved = await hub.call(RESTRICTED, {
+      name: 'planka_move_card',
+      arguments: { cardId: '1001', listName },
+    });
+    assert.equal(moved.ok, true);
+  }
+  await assert.rejects(
+    () =>
+      hub.call(RESTRICTED, {
+        name: 'planka_move_card',
+        arguments: { cardId: '1001', listName: 'Done' },
+      }),
+    /Admin Review or Human Review/,
+  );
+  await assert.rejects(
+    () =>
+      hub.call(RESTRICTED, {
+        name: 'planka_move_card',
+        arguments: { cardId: '2002', listName: 'Admin Review' },
+      }),
+    /not bound to this card/,
+  );
+  await assert.rejects(
+    () =>
+      hub.call(HUB_AGENT, {
+        name: 'planka_move_card',
+        arguments: { cardId: '1001', listName: 'Admin Review' },
+      }),
+    /hub-admin/,
+  );
+  const adminMove = await hub.call(ADMIN, {
+    name: 'planka_move_card',
+    arguments: { cardId: '1001', listName: 'Admin Review' },
+  });
+  assert.equal(adminMove.ok, true);
+});
+
+test('restricted assistant move uses listId when both listId and listName are sent', async () => {
+  const { hub } = reviewAuthHub();
+  await assert.rejects(
+    () =>
+      hub.call(RESTRICTED, {
+        name: 'planka_move_card',
+        arguments: { cardId: '1001', listName: 'Admin Review', listId: '2003' },
+      }),
+    /Admin Review or Human Review/,
+  );
+  const moved = await hub.call(RESTRICTED, {
+    name: 'planka_move_card',
+    arguments: { cardId: '1001', listName: 'Done', listId: '2002' },
+  });
+  assert.equal(moved.ok, true);
 });

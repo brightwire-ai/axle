@@ -233,7 +233,7 @@ Tiers match `services/mcp/planka/tools.yaml`, except `planka_archive_board`, whi
 | `planka_delete_board` | destructive | withheld | approval required |
 | `planka_delete_project` | destructive | withheld | approval required; refuses while boards remain, no cascade |
 
-Upgrade order: deploy the dual-name runtime first, then dry-run `tools/migrate/migrate-planka-admin-review.mjs`, apply it, and confirm a second run writes nothing. Keep the manifest for `--rollback`.
+Upgrade order: deploy the dual-name runtime first, then dry-run `tools/migrate/migrate-planka-admin-review.mjs`, apply it, and confirm a second run writes nothing. Keep the manifest for `--rollback`. Label rename stays off unless `--rename-labels` is passed.
 
 `operator_capabilities` always reports this matrix in `planka`, including tools that are not advertised. Withheld rows also appear in `withheld`.
 

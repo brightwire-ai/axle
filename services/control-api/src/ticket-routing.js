@@ -15,6 +15,7 @@
 import { createHash } from 'node:crypto';
 import { DEFAULT_DECISION_PREFIX } from './hub-admin-policy.js';
 import { HUB_TICKETS_DECISION_LIST_ALIASES } from './hub-tickets-board.js';
+import { isReviewListName } from './review-list-compat.js';
 import { classifySupportGap } from './support-gap.js';
 
 export const HUB_TICKET_DISPLAY_NEEDS_ADMIN = 'Needs Admin';
@@ -36,13 +37,13 @@ const CARD_GATED_LABELS = new Set([
   'budget',
 ]);
 
-/** True when a Planka list name is Needs Admin or a legacy decision list alias (Needs Human, Human Review). */
+/** True when a Planka list name is Needs Admin, a tickets alias, or a project review list (Admin Review or Human Review). */
 export function isNeedsAdminListName(name) {
   const norm = String(name || '')
     .trim()
     .toLowerCase()
     .replace(/\s+/g, ' ');
-  return Boolean(norm) && NEEDS_ADMIN_LIST_NAMES.has(norm);
+  return Boolean(norm) && (NEEDS_ADMIN_LIST_NAMES.has(norm) || isReviewListName(name));
 }
 
 /** Request kinds that always require a human approver and never route to assistant disposition. */

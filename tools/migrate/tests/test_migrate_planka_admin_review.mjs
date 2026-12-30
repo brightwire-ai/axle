@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import {
@@ -6,6 +9,7 @@ import {
   parseArgs,
   planBoardMigration,
   rollbackPlanka,
+  writeApplyManifest,
 } from '../migrate-planka-admin-review.mjs';
 
 function makeFakePlanka(seedBoards) {
@@ -175,26 +179,26 @@ test('dry-run performs zero writes across the entire board matrix', async () => 
   assert.equal(report.writesCount, 0);
   assert.equal(writes.length, 0);
   assert.deepEqual(state, before);
-  assert.equal(report.plannedWrites, 5);
+  assert.equal(report.plannedWrites, 2);
 });
 
 test('apply renames in place, holds mixed boards, skips archived, and a second apply writes nothing', async () => {
   const { client, state, writes } = makeFakePlanka(buildMatrixBoards());
   const first = await migratePlanka({ client, dryRun: false });
-  assert.equal(first.writesCount, 4);
-  assert.equal(writes.length, 4);
-  assert.equal(first.manifest.renames.length, 4);
+  assert.equal(first.writesCount, 1);
+  assert.equal(writes.length, 1);
+  assert.equal(first.manifest.renames.length, 1);
 
   const legacy = state.find((b) => b.item.id === 'b-legacy');
   assert.equal(legacy.included.lists.find((l) => l.id === 'l-leg-hr').name, 'Admin Review');
   assert.equal(legacy.included.cards[0].listId, 'l-leg-hr');
   assert.deepEqual(legacy.included.cards[0].history, ['h1']);
-  assert.equal(legacy.included.labels.find((l) => l.id === 'lb-leg-nh').name, 'needs-admin');
+  assert.equal(legacy.included.labels.find((l) => l.id === 'lb-leg-nh').name, 'needs-human');
 
   const mixedListsReport = first.boards.find((b) => b.boardId === 'b-mixed-lists');
   assert.equal(mixedListsReport.listAction, 'hold-mixed');
   const mixedLabelsReport = first.boards.find((b) => b.boardId === 'b-mixed-labels');
-  assert.equal(mixedLabelsReport.labelAction, 'hold-mixed-labels');
+  assert.equal(mixedLabelsReport.labelAction, 'none');
 
   const archived = state.find((b) => b.item.id === 'b-archived');
   assert.equal(archived.included.lists[0].name, 'Human Review');
@@ -204,7 +208,7 @@ test('apply renames in place, holds mixed boards, skips archived, and a second a
     wf.included.lists.map((l) => l.name),
     ['Backlog', 'Review', 'Published'],
   );
-  assert.equal(wf.included.labels[0].name, 'needs-admin');
+  assert.equal(wf.included.labels[0].name, 'needs-human');
 
   const tickets = state.find((b) => b.item.id === 'b-tickets');
   assert.equal(tickets.included.lists.find((l) => l.id === 'l-ht-nh').name, 'Needs Human');
@@ -212,26 +216,40 @@ test('apply renames in place, holds mixed boards, skips archived, and a second a
   const second = await migratePlanka({ client, dryRun: false });
   assert.equal(second.writesCount, 0);
   assert.equal(second.plannedWrites, 0);
+  assert.equal(writes.length, 1);
+});
+
+test('--rename-labels opts in to the needs-human rename and rollback restores those labels', async () => {
+  const { client, state, writes } = makeFakePlanka(buildMatrixBoards());
+  const first = await migratePlanka({ client, dryRun: false, renameLabels: true });
+  assert.equal(first.writesCount, 4);
   assert.equal(writes.length, 4);
+  const legacy = state.find((b) => b.item.id === 'b-legacy');
+  assert.equal(legacy.included.labels.find((l) => l.id === 'lb-leg-nh').name, 'needs-admin');
+  const mixedLabelsReport = first.boards.find((b) => b.boardId === 'b-mixed-labels');
+  assert.equal(mixedLabelsReport.labelAction, 'hold-mixed-labels');
+  const rolled = await rollbackPlanka({ client, manifest: first.manifest });
+  assert.equal(rolled.writesCount, 4);
+  assert.equal(legacy.included.labels.find((l) => l.id === 'lb-leg-nh').name, 'needs-human');
 });
 
 test('rollback restores names from the manifest and a second rollback writes nothing', async () => {
   const { client, state, writes } = makeFakePlanka(buildMatrixBoards());
   const applied = await migratePlanka({ client, dryRun: false });
   const first = await rollbackPlanka({ client, manifest: applied.manifest });
-  assert.equal(first.writesCount, 4);
+  assert.equal(first.writesCount, 1);
   const legacy = state.find((b) => b.item.id === 'b-legacy');
   assert.equal(legacy.included.lists.find((l) => l.id === 'l-leg-hr').name, 'Human Review');
   assert.equal(legacy.included.labels.find((l) => l.id === 'lb-leg-nh').name, 'needs-human');
   const second = await rollbackPlanka({ client, manifest: applied.manifest });
   assert.equal(second.writesCount, 0);
-  assert.equal(writes.length, 8);
+  assert.equal(writes.length, 2);
 });
 
 test('--include-hub-tickets renames the tickets decision list in place', async () => {
   const { client, state } = makeFakePlanka(buildMatrixBoards());
   const run1 = await migratePlanka({ client, dryRun: false, includeHubTickets: true });
-  assert.equal(run1.writesCount, 5);
+  assert.equal(run1.writesCount, 2);
   const tickets = state.find((b) => b.item.id === 'b-tickets');
   assert.equal(tickets.included.lists.find((l) => l.id === 'l-ht-nh').name, 'Needs Admin');
   assert.equal(tickets.included.cards[0].listId, 'l-ht-nh');
@@ -257,4 +275,48 @@ test('planBoardMigration holds mixed Hub tickets decision lists without merging'
   );
   assert.equal(plan.listPlan.action, 'hold-mixed');
   assert.equal(plan.writes.length, 0);
+});
+
+test('writeApplyManifest never overwrites an existing file and skips an empty rename set', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'admin-review-manifest-'));
+  const path = join(dir, 'planka-admin-review-manifest.json');
+  writeFileSync(path, `${JSON.stringify({ version: 1, renames: [{ id: 'keep-me' }] }, null, 2)}\n`);
+  const skipped = writeApplyManifest(path, { version: 1, appliedAt: null, renames: [] });
+  assert.equal(skipped, null);
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).renames[0].id, 'keep-me');
+  const written = writeApplyManifest(path, {
+    version: 1,
+    appliedAt: '2026-12-30T00:00:00.000Z',
+    renames: [{ kind: 'list', id: 'l-1', fromName: 'Human Review', toName: 'Admin Review' }],
+  });
+  assert.notEqual(written, path);
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).renames[0].id, 'keep-me');
+  assert.equal(JSON.parse(readFileSync(written, 'utf8')).renames[0].id, 'l-1');
+});
+
+test('a mid-run PATCH failure still records completed renames on the manifest', async () => {
+  const { client, state } = makeFakePlanka(buildMatrixBoards());
+  const original = client.renameList.bind(client);
+  let calls = 0;
+  client.renameList = async (listId, name) => {
+    calls += 1;
+    if (calls > 1) throw new Error('Planka PATCH failed (502)');
+    return original(listId, name);
+  };
+  const extra = {
+    item: { id: 'b-legacy-2', projectId: 'proj-platform', name: 'Second legacy board' },
+    included: {
+      lists: [{ id: 'l-leg2-hr', name: 'Human Review', type: 'active' }],
+      labels: [],
+      cards: [{ id: 'c-leg2', listId: 'l-leg2-hr', name: 'Second' }],
+      cardLabels: [],
+    },
+  };
+  state.push(extra);
+  const dir = mkdtempSync(join(tmpdir(), 'admin-review-partial-'));
+  const manifestPath = join(dir, 'partial.json');
+  await assert.rejects(() => migratePlanka({ client, dryRun: false, manifestPath }), /502/);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  assert.equal(manifest.renames.length, 1);
+  assert.equal(manifest.renames[0].fromName, 'Human Review');
 });

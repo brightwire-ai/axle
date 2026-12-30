@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // One-shot Planka migration (issue #84):
 //   - Project board review list: "Human Review" -> "Admin Review" (in-place PATCH)
-//   - Queue label: "needs-human" -> "needs-admin" (in-place PATCH)
+//   - Optional (--rename-labels): Queue label "needs-human" -> "needs-admin" (in-place PATCH)
 //   - Optional (--include-hub-tickets): Hub tickets decision list -> "Needs Admin"
 //
 // Invariants:
@@ -9,11 +9,14 @@
 // - In-place PATCH keeps list/label ids, cards, history, and active claims.
 // - Mixed boards HOLD; never merge or delete a list, label, or card.
 // - Archived boards are skipped unless --include-archived.
+// - Label rename is off unless --rename-labels is passed.
 // - --apply writes a manifest of every renamed id and previous name.
+// - An existing manifest is never overwritten; a no-op apply writes no manifest.
+// - A partial failure still writes the renames that already succeeded.
 // - --rollback <manifest> restores previous names in place and is idempotent.
 // - A second --apply or --rollback writes nothing.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import {
   normalizeListName,
@@ -250,7 +253,12 @@ function planLabels(labels) {
 /** Pure planner for one Planka board document. Performs zero I/O. */
 export function planBoardMigration(
   boardDoc,
-  { includeHubTickets = false, includeArchived = false, knownListIds = [] } = {},
+  {
+    includeHubTickets = false,
+    includeArchived = false,
+    renameLabels = false,
+    knownListIds = [],
+  } = {},
 ) {
   const board =
     boardDoc?.item && typeof boardDoc.item === 'object' ? boardDoc.item : boardDoc || {};
@@ -301,7 +309,15 @@ export function planBoardMigration(
     listPlan = planProjectList(activeLists, cards, knownListIds);
   }
 
-  const labelPlan = planLabels(labels);
+  const labelPlan = renameLabels
+    ? planLabels(labels)
+    : {
+        status: 'skipped_labels',
+        action: 'none',
+        writes: [],
+        warnings: [],
+        preservedIds: [],
+      };
   return {
     boardId,
     boardName,
@@ -349,6 +365,30 @@ export function createPlankaHttpClient({ baseUrl, apiKey = '', token = '', fetch
   };
 }
 
+export function chooseManifestPath(
+  requestedPath,
+  { exists = existsSync, now = () => new Date() } = {},
+) {
+  const path = requestedPath || DEFAULT_MANIFEST;
+  if (!exists(path)) return path;
+  const stamp = now().toISOString().replace(/[:.]/g, '-');
+  return path.endsWith('.json') ? `${path.slice(0, -5)}.${stamp}.json` : `${path}.${stamp}.json`;
+}
+
+export function writeApplyManifest(requestedPath, manifest, options = {}) {
+  const renames = Array.isArray(manifest?.renames) ? manifest.renames : [];
+  if (!renames.length) return null;
+  const path = chooseManifestPath(requestedPath, options);
+  writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
+  return path;
+}
+
+function persistManifest(path, manifest) {
+  if (!path) return;
+  if (!Array.isArray(manifest?.renames) || manifest.renames.length === 0) return;
+  writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
 function currentName(boardDoc, entry) {
   if (entry.kind === 'rename_list' || entry.kind === 'list') {
     const lists = activeListsOf(boardDoc);
@@ -365,8 +405,10 @@ export async function migratePlanka({
   dryRun = true,
   includeHubTickets = false,
   includeArchived = false,
+  renameLabels = false,
   projects = [],
   knownListIdsByBoard = {},
+  manifestPath = '',
 } = {}) {
   if (!client) throw new Error('client is required');
   const allowProjects = new Set(
@@ -385,6 +427,13 @@ export async function migratePlanka({
 
   const reportBoards = [];
   const manifestRenames = [];
+  const chosenManifestPath = !dryRun && manifestPath ? chooseManifestPath(manifestPath) : '';
+  const manifestDoc = () => ({
+    version: 1,
+    appliedAt: dryRun ? null : new Date().toISOString(),
+    renameLabels,
+    renames: dryRun ? [] : manifestRenames,
+  });
   let totalWritesPlanned = 0;
   let totalWritesExecuted = 0;
   const counts = {
@@ -397,96 +446,110 @@ export async function migratePlanka({
     labelsHeldMixed: 0,
   };
 
-  for (const boardSummary of boards) {
-    const boardId = String(boardSummary.id);
-    const project = projectMap.get(String(boardSummary.projectId));
-    const skipArchived = isArchivedBoard(boardSummary) && !includeArchived;
-    const boardDoc = skipArchived ? { item: boardSummary } : await client.getBoard(boardId);
-    const plan = planBoardMigration(boardDoc, {
-      includeHubTickets,
-      includeArchived,
-      knownListIds: knownListIdsByBoard[boardId] || [],
-    });
+  try {
+    for (const boardSummary of boards) {
+      const boardId = String(boardSummary.id);
+      const project = projectMap.get(String(boardSummary.projectId));
+      const skipArchived = isArchivedBoard(boardSummary) && !includeArchived;
+      const boardDoc = skipArchived ? { item: boardSummary } : await client.getBoard(boardId);
+      const plan = planBoardMigration(boardDoc, {
+        includeHubTickets,
+        includeArchived,
+        renameLabels,
+        knownListIds: knownListIdsByBoard[boardId] || [],
+      });
 
-    totalWritesPlanned += plan.writes.length;
-    let writesExecuted = 0;
-    if (!dryRun) {
-      for (const op of plan.writes) {
-        if (op.kind === 'rename_list') {
-          await client.renameList(op.listId, op.toName);
-          writesExecuted += 1;
-          manifestRenames.push({
-            kind: 'list',
-            id: op.listId,
-            boardId,
-            fromName: op.fromName,
-            toName: op.toName,
-          });
-        } else if (op.kind === 'rename_label') {
-          await client.renameLabel(op.labelId, op.toName);
-          writesExecuted += 1;
-          manifestRenames.push({
-            kind: 'label',
-            id: op.labelId,
-            boardId,
-            fromName: op.fromName,
-            toName: op.toName,
-          });
+      totalWritesPlanned += plan.writes.length;
+      let writesExecuted = 0;
+      if (!dryRun) {
+        for (const op of plan.writes) {
+          try {
+            if (op.kind === 'rename_list') {
+              await client.renameList(op.listId, op.toName);
+              writesExecuted += 1;
+              manifestRenames.push({
+                kind: 'list',
+                id: op.listId,
+                boardId,
+                fromName: op.fromName,
+                toName: op.toName,
+              });
+            } else if (op.kind === 'rename_label') {
+              await client.renameLabel(op.labelId, op.toName);
+              writesExecuted += 1;
+              manifestRenames.push({
+                kind: 'label',
+                id: op.labelId,
+                boardId,
+                fromName: op.fromName,
+                toName: op.toName,
+              });
+            }
+            persistManifest(chosenManifestPath, manifestDoc());
+          } catch (err) {
+            persistManifest(chosenManifestPath, manifestDoc());
+            err.manifest = manifestDoc();
+            err.manifestPath = chosenManifestPath || null;
+            throw err;
+          }
         }
       }
+      totalWritesExecuted += writesExecuted;
+
+      if (plan.skipped) counts.archivedSkipped += 1;
+      if (plan.listPlan.status === 'already_canonical') counts.listsAlreadyCanonical += 1;
+      if (plan.listPlan.status === 'rename_in_place') counts.listsRenamed += 1;
+      if (plan.listPlan.status === 'hold_mixed') counts.listsHeldMixed += 1;
+      if (plan.labelPlan.status === 'already_canonical') counts.labelsAlreadyCanonical += 1;
+      if (plan.labelPlan.status === 'rename_in_place') counts.labelsRenamed += 1;
+      if (plan.labelPlan.status === 'hold_mixed_labels') counts.labelsHeldMixed += 1;
+
+      reportBoards.push({
+        projectId: project?.id || null,
+        projectName: project?.name || null,
+        boardId: plan.boardId || boardId,
+        boardName: plan.boardName || String(boardSummary.name || ''),
+        skipped: plan.skipped,
+        skipReason: plan.skipReason,
+        listAction: plan.listPlan.action,
+        listStatus: plan.listPlan.status,
+        labelAction: plan.labelPlan.action,
+        labelStatus: plan.labelPlan.status,
+        preservedIds: {
+          lists: plan.listPlan.preservedIds,
+          labels: plan.labelPlan.preservedIds,
+        },
+        plannedWrites: plan.writes.length,
+        writesCount: writesExecuted,
+        operations: plan.writes.map(({ kind, listId, labelId, fromName, toName }) => ({
+          kind,
+          ...(listId ? { listId } : {}),
+          ...(labelId ? { labelId } : {}),
+          ...(fromName ? { fromName } : {}),
+          ...(toName ? { toName } : {}),
+        })),
+        warnings: plan.warnings,
+      });
     }
-    totalWritesExecuted += writesExecuted;
-
-    if (plan.skipped) counts.archivedSkipped += 1;
-    if (plan.listPlan.status === 'already_canonical') counts.listsAlreadyCanonical += 1;
-    if (plan.listPlan.status === 'rename_in_place') counts.listsRenamed += 1;
-    if (plan.listPlan.status === 'hold_mixed') counts.listsHeldMixed += 1;
-    if (plan.labelPlan.status === 'already_canonical') counts.labelsAlreadyCanonical += 1;
-    if (plan.labelPlan.status === 'rename_in_place') counts.labelsRenamed += 1;
-    if (plan.labelPlan.status === 'hold_mixed_labels') counts.labelsHeldMixed += 1;
-
-    reportBoards.push({
-      projectId: project?.id || null,
-      projectName: project?.name || null,
-      boardId: plan.boardId || boardId,
-      boardName: plan.boardName || String(boardSummary.name || ''),
-      skipped: plan.skipped,
-      skipReason: plan.skipReason,
-      listAction: plan.listPlan.action,
-      listStatus: plan.listPlan.status,
-      labelAction: plan.labelPlan.action,
-      labelStatus: plan.labelPlan.status,
-      preservedIds: {
-        lists: plan.listPlan.preservedIds,
-        labels: plan.labelPlan.preservedIds,
-      },
-      plannedWrites: plan.writes.length,
-      writesCount: writesExecuted,
-      operations: plan.writes.map(({ kind, listId, labelId, fromName, toName }) => ({
-        kind,
-        ...(listId ? { listId } : {}),
-        ...(labelId ? { labelId } : {}),
-        ...(fromName ? { fromName } : {}),
-        ...(toName ? { toName } : {}),
-      })),
-      warnings: plan.warnings,
-    });
+  } catch (err) {
+    persistManifest(chosenManifestPath, manifestDoc());
+    err.manifest = manifestDoc();
+    err.manifestPath = chosenManifestPath || null;
+    throw err;
   }
 
   return {
     dryRun,
     includeHubTickets,
     includeArchived,
+    renameLabels,
     boardsScanned: boards.length,
     plannedWrites: totalWritesPlanned,
     writesCount: totalWritesExecuted,
     summary: counts,
     boards: reportBoards,
-    manifest: {
-      version: 1,
-      appliedAt: dryRun ? null : new Date().toISOString(),
-      renames: dryRun ? [] : manifestRenames,
-    },
+    manifest: manifestDoc(),
+    manifestPath: chosenManifestPath || null,
   };
 }
 
@@ -535,6 +598,7 @@ export function parseArgs(argv = process.argv.slice(2), env = process.env) {
     apply: false,
     includeHubTickets: false,
     includeArchived: false,
+    renameLabels: false,
     rollback: '',
     manifest: '',
     projects: [],
@@ -551,6 +615,7 @@ export function parseArgs(argv = process.argv.slice(2), env = process.env) {
       opts.dryRun = false;
     } else if (arg === '--include-hub-tickets') opts.includeHubTickets = true;
     else if (arg === '--include-archived') opts.includeArchived = true;
+    else if (arg === '--rename-labels') opts.renameLabels = true;
     else if (arg === '--rollback') opts.rollback = String(argv[++i] || '');
     else if (arg === '--manifest') opts.manifest = String(argv[++i] || '');
     else if (arg === '--projects') {
@@ -572,7 +637,7 @@ export function parseArgs(argv = process.argv.slice(2), env = process.env) {
 
 const USAGE = `Usage: node tools/migrate/migrate-planka-admin-review.mjs [options]
 
-One-shot Planka migration for Admin Review lists and needs-admin labels.
+One-shot Planka migration for Admin Review lists. Label rename is opt-in.
 Deploy dual-name runtime first, then dry-run, then --apply.
 
 Options:
@@ -580,6 +645,7 @@ Options:
   --apply                    Execute in-place PATCH renames and write a manifest
   --rollback <manifest>      Restore previous names from a manifest (idempotent)
   --manifest <path>          Manifest path (default: ${DEFAULT_MANIFEST} on --apply)
+  --rename-labels            Also rename needs-human labels to needs-admin
   --include-hub-tickets      Also rename legacy Hub tickets decision list -> Needs Admin
   --include-archived         Include boards whose name starts with [ARCHIVED
   --projects <a,b>           Comma-separated project name allowlist
@@ -611,18 +677,18 @@ async function main() {
     dryRun: opts.dryRun,
     includeHubTickets: opts.includeHubTickets,
     includeArchived: opts.includeArchived,
+    renameLabels: opts.renameLabels,
     projects: opts.projects,
+    manifestPath: opts.dryRun ? '' : opts.manifest || DEFAULT_MANIFEST,
   });
-  if (!opts.dryRun) {
-    const path = opts.manifest || DEFAULT_MANIFEST;
-    writeFileSync(path, `${JSON.stringify(report.manifest, null, 2)}\n`);
-    report.manifestPath = path;
-  }
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((err) => {
+    if (err?.manifestPath) {
+      process.stderr.write(`migrate-planka-admin-review: manifest ${err.manifestPath}\n`);
+    }
     process.stderr.write(`migrate-planka-admin-review: ${err.message}\n`);
     process.exit(1);
   });

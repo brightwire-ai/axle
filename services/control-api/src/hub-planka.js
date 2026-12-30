@@ -717,8 +717,9 @@ export class HubPlanka {
           const srcListName =
             cardInfo.listName ||
             (cardInfo.listId ? (await this.requireList(cardInfo.listId)).listName : '');
-          const destListName =
-            args.listName || (args.listId ? (await this.requireList(args.listId)).listName : '');
+          const destListName = args.listId
+            ? (await this.requireList(args.listId)).listName
+            : args.listName || '';
           if (!isAllowedAssistantCardMove(srcListName, destListName)) {
             throw new HttpError(
               403,
