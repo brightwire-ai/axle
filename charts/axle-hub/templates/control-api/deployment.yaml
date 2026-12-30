@@ -1218,6 +1218,8 @@ spec:
                   optional: true
             - name: KEYCLOAK_ADMIN_GROUP
               value: {{ .Values.keycloak.realmBootstrap.hubRealm.adminGroup | default (first .Values.admin.groups) | quote }}
+            - name: KEYCLOAK_ADMIN_PASSKEY_REQUIRED
+              value: {{ ternary "true" "false" (.Values.keycloak.realmBootstrap.hubRealm.passkeyRequired | default false) | quote }}
             {{- end }}
             {{- $conf := $c.confirmation | default dict }}
             {{- if and $conf.issuer $conf.clientId }}

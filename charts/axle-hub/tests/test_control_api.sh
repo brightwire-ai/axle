@@ -661,10 +661,19 @@ assert raw["KEYCLOAK_ADMIN_BASE_URL"]["value"] == "http://keycloak-http.platform
 assert raw["KEYCLOAK_ADMIN_REALM"]["value"] == "hub"
 assert raw["KEYCLOAK_ADMIN_CLIENT_ID"]["value"] == "control-api-mfa"
 assert raw["KEYCLOAK_ADMIN_GROUP"]["value"] == "hub-admins"
+assert raw["KEYCLOAK_ADMIN_PASSKEY_REQUIRED"]["value"] == "false"
 sec = raw["KEYCLOAK_ADMIN_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"]
 assert sec == {"name": "keycloak-client-control-api-mfa", "key": "clientSecret", "optional": True}, sec
 print("operator env ok")
 PYO
+render "${CA_BASE[@]}" --set keycloak.realmBootstrap.hubRealm.passkeyRequired=true > "$out"
+python3 - "$out" <<'PYPK' || fail "KEYCLOAK_ADMIN_PASSKEY_REQUIRED opt-in"
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+dep = [d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "control-api"][0]
+env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+assert env["KEYCLOAK_ADMIN_PASSKEY_REQUIRED"] == "true", env.get("KEYCLOAK_ADMIN_PASSKEY_REQUIRED")
+PYPK
 render "${CA_BASE[@]}" --set controlApi.operator.enabled=true --set 'controlApi.operator.realms[0].binding=hub' --set 'controlApi.operator.realms[0].issuer=https://login.example.test/realms/ops' \
   --set-json 'controlApi.operator.mfa.amr=[]' --set 'controlApi.operator.mfa.acr={gold}' > "$out"
 assert_grep 'value: "hub=https://login.example.test/realms/ops"' "$out" "issuer override"

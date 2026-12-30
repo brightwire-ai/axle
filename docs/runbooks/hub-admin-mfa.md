@@ -31,6 +31,40 @@ In Claude Code, run `/mcp`, pick `axle` and authenticate again.
 `postBrokerLogin: otp` (the older value) still works. It asks only for an authenticator-app code and
 issues no recovery codes.
 
+## Require passkeys for hub admins
+
+`hubRealm.passkeyRequired` is opt-in (default `false`). Set it in the fleet's `hub/values.yaml`
+once existing admins are ready to register a passkey:
+
+```yaml
+keycloak:
+  realmBootstrap:
+    hubRealm:
+      passkeyRequired: true
+```
+
+On the next sync, the realm-bootstrap Job:
+
+1. Enables `webauthn-register` and names the WebAuthn relying party (if still `keycloak`).
+2. Adds `webauthn-authenticator` as `REQUIRED` in `broker-mfa-enroll` (and `operator-otp-enroll`
+   on password-mode realms). Verify sub-flows keep passkey, OTP, and recovery codes as
+   `ALTERNATIVE`, so OTP and recovery codes remain as fallbacks.
+3. Adds the `webauthn-register` required action to every enabled human member of `adminGroup`
+   (`hub-admins`) who has neither a `webauthn` nor a `webauthn-passwordless` credential.
+   `GET /api/hub/identity/mfa` reports `mfaPending: true` (`status: MFA pending`) while
+   `webauthn-register` is pending.
+
+Verify on the testbed deployment before enabling `passkeyRequired` on other hubs. Rolling
+`passkeyRequired` back to `false` disables the enroll WebAuthn execution on the next sync.
+
+## Password-mode realms (`operator-otp`)
+
+Clients bound with `requireOtp: true` use `operator-otp`. After username and password (`amr`
+`pwd`), it runs `operator-otp-verify` (passkey `hwk`, OTP `otp`, or recovery code `otp`) and
+`operator-otp-enroll` (OTP, plus passkey when `passkeyRequired: true`). Any legacy top-level
+`auth-otp-form` execution is disabled on upgrade. Hubs that use Google or Entra sign-in only
+are not affected.
+
 ## Turn it on
 
 In the fleet's `hub/values.yaml`, on the hub realm's identity provider:
@@ -176,9 +210,13 @@ they add a passkey again. Adding a new hub admin is [Hub admin onboarding](hub-a
 
 ## Verify on an installation
 
+- `GET /admin/realms/hub/authentication/flows/operator-otp/executions` (when `requireOtp: true`
+  is used) lists `auth-username-password-form`, `operator-otp-verify`, and `operator-otp-enroll`
+  (any legacy top-level `auth-otp-form` is `DISABLED`).
 - `GET /admin/realms/hub/authentication/flows/broker-mfa/executions` lists `broker-mfa-verify`
   (CONDITIONAL; condition, WebAuthn, OTP, recovery code) and `broker-mfa-enroll` (CONDITIONAL;
-  sub-flow-executed `not-executed`, OTP REQUIRED).
+  sub-flow-executed `not-executed`, OTP REQUIRED, plus WebAuthn REQUIRED when
+  `passkeyRequired: true`).
 - `GET /admin/realms/hub/identity-provider/instances/<alias>` has
   `postBrokerLoginFlowAlias: broker-mfa`.
 - A sign-in with each factor gives a token whose `amr` is `otp` or `hwk` (decode a token from a

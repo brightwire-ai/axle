@@ -241,10 +241,26 @@ environment. Two per-provider options, valid on tenant realms too, keep the hub 
   passkey but no recovery codes the Recovery Authentication Codes required
   action. Users add passkeys, move to a new phone and regenerate codes in the
   account console. The Job also creates confidential client `control-api-mfa`
-  (realm role `manage-users`, not a hub admin) for the Control API reset and
-  factor list. `manage-users` can also create a user and change group
-  membership; the Control API calls the client only for those routes. Runbook:
-  `docs/runbooks/hub-admin-mfa.md`.
+  (realm role `manage-users`, not a hub admin) for the Control API reset,
+  factor list, and invite routes. `manage-users` can also create a user and
+  change group membership; the Control API calls the client only for those
+  routes. Runbook: `docs/runbooks/hub-admin-mfa.md`.
+- `hubRealm.passkeyRequired: true` (opt-in, default `false`) requires every
+  enabled human member of `hubRealm.adminGroup` to register a passkey
+  (`webauthn-register`) and adds required WebAuthn registration to
+  `broker-mfa-enroll` and `operator-otp-enroll`. OTP and recovery codes remain
+  as fallbacks in the verify sub-flows. Setting it back to `false` disables the
+  enroll WebAuthn step.
+- `hubRealm.inviteEmail: true` (opt-in, default `false`; requires
+  `mail.enabled: true`) sends one Keycloak `execute-actions-email` onboarding
+  invite when `ensure_user` creates a new `hubRealm.users[]` account (after
+  group assignment; never re-sent on reruns). Mail failures log a warning and
+  do not fail bootstrap.
+- Clients with `requireOtp: true` use `operator-otp`, which now shares the
+  same verify/enroll sub-flow shape as `broker-mfa` after username/password
+  (`operator-otp-verify`: passkey, OTP, or recovery code;
+  `operator-otp-enroll`: OTP, plus passkey when `passkeyRequired` is `true`).
+  Any legacy top-level `auth-otp-form` execution is disabled on upgrade.
 
 `hubRealm.browserLogin.mode` is `password` (Keycloak's built-in browser flow:
 password form, conditional OTP, provider buttons) or `sso-only`, which binds

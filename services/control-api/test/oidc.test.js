@@ -304,11 +304,16 @@ test('OTP, passkey, security key and recovery-code amr values each count as MFA'
     const principal = await verifier.verify(mint(hubKey, claims({ amr: ['pwd', factor] })));
     assert.equal(principal.kind, 'human', factor);
   }
+  for (const amr of [['hwk'], ['otp'], ['pwd', 'hwk'], ['pwd', 'otp']]) {
+    const principal = await verifier.verify(mint(hubKey, claims({ amr })));
+    assert.equal(principal.kind, 'human', JSON.stringify(amr));
+  }
 });
 
 test('no MFA -> 403 (password only, no amr, acr not configured as MFA)', async () => {
   const { verifier } = setup();
   await rejects(verifier.verify(mint(hubKey, claims({ amr: ['pwd'] }))), 403, /multi-factor/);
+  await rejects(verifier.verify(mint(hubKey, claims({ amr: [] }))), 403, /multi-factor/);
   await rejects(verifier.verify(mint(hubKey, claims({ amr: undefined }))), 403, /multi-factor/);
   await rejects(
     verifier.verify(mint(hubKey, claims({ amr: 'otp' }))),

@@ -510,6 +510,7 @@ export function requireHumanRoute(principal, method, pattern, params = {}) {
     key === 'POST /api/hub/identity/mfa-resets' ||
     key === 'POST /api/hub/identity/mfa-resets/:id/approve' ||
     key === 'GET /api/hub/identity/mfa' ||
+    key === 'POST /api/hub/identity/invites' ||
     key === 'POST /api/hub/identity/enroll/teams' ||
     key === 'GET /api/hub/identity/enrollments' ||
     key === 'GET /api/hub/plans' ||
@@ -1986,6 +1987,11 @@ export function buildRouter(svc) {
   r.add('GET', '/api/hub/identity/mfa', async ({ principal }) => {
     if (!hubMfaReset) throw new HttpError(503, 'identity reset is not configured');
     return hubMfaReset.list(principal);
+  });
+  // Send an execute-actions-email onboarding invite to an unenrolled hub admin.
+  r.add('POST', '/api/hub/identity/invites', async ({ principal, body }) => {
+    if (!hubMfaReset) throw new HttpError(503, 'identity reset is not configured');
+    return hubMfaReset.invite(principal, body);
   });
   // AX7 Kit Catalog (PRD hub-admin-assistant-kit 9.11, A9, A20): baked /kit skills and vetted actions with SHA-256.
   r.add('GET', '/api/hub/kit/skills', async ({ principal }) => {

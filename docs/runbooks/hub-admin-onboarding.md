@@ -29,7 +29,19 @@ On a hub that brokers through Microsoft Entra, add them to the directory group b
 instead of `users[]`. `postBrokerLogin: mfa` is the same.
 
 Merge that change and let the realm bootstrap Job finish. The Job creates the account. It does not
-mail a password. The first sign-in is the invitation.
+mail a password.
+
+With `mail.enabled: true` and opt-in `hubRealm.inviteEmail: true` (default `false`), the Job sends
+one Keycloak `execute-actions-email` onboarding invite (per [platform mail](platform-mail.md)) when
+it creates a new `hubRealm.users[]` account, after group assignment. It never re-emails existing
+users, and mail failures log a warning without failing bootstrap. Default actions are
+`CONFIGURE_TOTP` and `CONFIGURE_RECOVERY_AUTHN_CODES` (plus `webauthn-register` for `hub-admins`
+when `passkeyRequired: true`, or the user's explicit `requiredActions` if set).
+
+To send an invite manually for an enabled hub admin who has no second factor enrolled yet, call
+`POST /api/hub/identity/invites` with `{"userId":"<keycloak user id>"}` using a hub-realm
+hub-admin token. The call is audited as `identity.mfa_invite`, refuses already-enrolled users
+(409), and never returns the target email address.
 
 Ask the identity provider to require its own phishing-resistant factor for hub admins. This
 repository does not configure that provider. Entra Conditional Access, where a hub already uses it,

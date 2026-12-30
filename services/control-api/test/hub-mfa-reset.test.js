@@ -12,6 +12,7 @@ import {
   ENROLL_ACTIONS,
   factorCreatedAt,
   HubMfaReset,
+  INVITE_ACTIONS,
   isSameAdmin,
   keycloakAdminFromEnv,
   RESET_TTL_MS,
@@ -127,6 +128,19 @@ test('keycloakAdminFromEnv stays unconfigured without a secret and refuses a bad
   });
   assert.equal(ok.configured, true);
   assert.equal(ok.baseUrl, 'http://keycloak-http.platform.svc.cluster.local:80');
+  assert.equal(ok.passkeyRequired, false);
+  const pk = keycloakAdminFromEnv({
+    KEYCLOAK_ADMIN_BASE_URL: 'http://keycloak-http.platform.svc.cluster.local:80',
+    KEYCLOAK_ADMIN_REALM: 'hub',
+    KEYCLOAK_ADMIN_CLIENT_ID: 'control-api-mfa',
+    KEYCLOAK_ADMIN_CLIENT_SECRET: 'secret',
+    KEYCLOAK_ADMIN_PASSKEY_REQUIRED: 'true',
+  });
+  assert.equal(pk.passkeyRequired, true);
+  assert.equal(
+    keycloakAdminFromEnv({ KEYCLOAK_ADMIN_PASSKEY_REQUIRED: 'true' }).passkeyRequired,
+    true,
+  );
   assert.throws(
     () =>
       keycloakAdminFromEnv({
@@ -632,4 +646,260 @@ test('the factor list is types and dates only, and uses the same caller rules', 
   );
   const dark = service({ keycloak: { configured: false } });
   await assert.rejects(dark.reset.list(admin()), (e) => e.status === 503);
+});
+
+test('list marks webauthn-register as MFA pending and empty requiredActions as enrolled', async () => {
+  const keycloak = {
+    configured: true,
+    async listAdminMembers() {
+      return [
+        { id: OTHER_ID, username: 'needs-passkey' },
+        { id: TOTP_ID, username: 'enrolled-user' },
+      ];
+    },
+    async getUser(id) {
+      return {
+        id,
+        requiredActions: id === OTHER_ID ? ['webauthn-register'] : [],
+      };
+    },
+    async credentials(id) {
+      return id === OTHER_ID
+        ? [{ type: 'otp', createdDate: 1_700_000_000_000 }]
+        : [
+            { type: 'otp', createdDate: 1_700_000_000_000 },
+            { type: 'webauthn', createdDate: 1_700_000_001_000 },
+          ];
+    },
+  };
+  const { reset } = service({ keycloak });
+  const out = await reset.list(admin());
+  const byName = Object.fromEntries(out.admins.map((a) => [a.username, a]));
+  assert.equal(byName['needs-passkey'].mfaPending, true);
+  assert.equal(byName['needs-passkey'].status, 'MFA pending');
+  assert.equal(byName['enrolled-user'].mfaPending, false);
+  assert.equal(byName['enrolled-user'].status, 'enrolled');
+});
+
+test('invite sends execute-actions-email to an unenrolled hub admin and is audited', async () => {
+  const makeKc = (over = {}) => {
+    const calls = [];
+    return {
+      configured: true,
+      group: 'hub-admins',
+      passkeyRequired: Boolean(over.passkeyRequired),
+      calls,
+      async getUser(id) {
+        calls.push(['getUser', id]);
+        return {
+          id,
+          username: 'newadmin',
+          email: 'newadmin@example.test',
+          enabled: true,
+          requiredActions: [],
+          ...(over.user || {}),
+        };
+      },
+      async groups(id) {
+        calls.push(['groups', id]);
+        return over.groups ?? [{ name: 'hub-admins', path: '/hub-admins' }];
+      },
+      async credentials(id) {
+        calls.push(['credentials', id]);
+        return over.creds ?? [];
+      },
+      async sendEnrollEmail(id, actions) {
+        calls.push(['email', id, actions]);
+        if (over.emailThrows) throw new Error('smtp timeout');
+        return over.emailOk !== false;
+      },
+    };
+  };
+
+  // Default actions (passkeyRequired=false)
+  const audit1 = new FakeAudit();
+  const kc1 = makeKc();
+  const s1 = new HubMfaReset({ audit: audit1, keycloak: kc1, hubSlug: 'hub' });
+  const out1 = await s1.invite(admin(), { userId: OTHER_ID });
+  assert.deepEqual(out1, { userId: OTHER_ID, actions: [...INVITE_ACTIONS], email: 'sent' });
+  assert.equal(JSON.stringify(out1).includes('example.test'), false);
+  assert.deepEqual(
+    audit1.events.map((e) => [e.event, e.data.outcome]),
+    [
+      ['identity.mfa_invite', 'started'],
+      ['identity.mfa_invite', 'completed'],
+    ],
+  );
+  const startedIdx = audit1.events.findIndex((e) => e.data.outcome === 'started');
+  assert.ok(startedIdx === 0);
+
+  // passkeyRequired=true appends webauthn-register
+  const audit2 = new FakeAudit();
+  const kc2 = makeKc({ passkeyRequired: true });
+  const s2 = new HubMfaReset({ audit: audit2, keycloak: kc2, hubSlug: 'hub' });
+  const out2 = await s2.invite(admin(), { userId: OTHER_ID });
+  assert.deepEqual(out2.actions, [...ENROLL_ACTIONS]);
+
+  // Refuses already enrolled (409 + refused audit)
+  const auditEnrolled = new FakeAudit();
+  const kcEnrolled = makeKc({ creds: [{ id: 'otp-1', type: 'otp' }] });
+  const sEnrolled = new HubMfaReset({ audit: auditEnrolled, keycloak: kcEnrolled, hubSlug: 'hub' });
+  await assert.rejects(sEnrolled.invite(admin(), { userId: OTHER_ID }), (e) => e.status === 409);
+  assert.ok(!kcEnrolled.calls.some((c) => c[0] === 'email'));
+  assert.ok(
+    auditEnrolled.events.some(
+      (e) =>
+        e.event === 'identity.mfa_invite' &&
+        e.data.outcome === 'refused' &&
+        e.data.reason === 'already-enrolled',
+    ),
+  );
+
+  // Refuses non-hub-admin target (403 + refused audit)
+  const auditNonAdmin = new FakeAudit();
+  const kcNonAdmin = makeKc({ groups: [{ name: 'spoke-users' }] });
+  const sNonAdmin = new HubMfaReset({ audit: auditNonAdmin, keycloak: kcNonAdmin, hubSlug: 'hub' });
+  await assert.rejects(sNonAdmin.invite(admin(), { userId: OTHER_ID }), (e) => e.status === 403);
+  assert.ok(!kcNonAdmin.calls.some((c) => c[0] === 'email'));
+  assert.ok(
+    auditNonAdmin.events.some(
+      (e) => e.data.outcome === 'refused' && e.data.reason === 'not-hub-admin',
+    ),
+  );
+
+  // Refuses service account (403), disabled (409), no email (400), bad body (400), unconfigured (503)
+  const sSa = new HubMfaReset({
+    audit: new FakeAudit(),
+    keycloak: makeKc({ user: { serviceAccountClientId: 'bot' } }),
+  });
+  await assert.rejects(sSa.invite(admin(), { userId: OTHER_ID }), (e) => e.status === 403);
+  const sDis = new HubMfaReset({
+    audit: new FakeAudit(),
+    keycloak: makeKc({ user: { enabled: false } }),
+  });
+  await assert.rejects(sDis.invite(admin(), { userId: OTHER_ID }), (e) => e.status === 409);
+  const sNoMail = new HubMfaReset({
+    audit: new FakeAudit(),
+    keycloak: makeKc({ user: { email: '' } }),
+  });
+  await assert.rejects(sNoMail.invite(admin(), { userId: OTHER_ID }), (e) => e.status === 400);
+  await assert.rejects(s1.invite(admin(), { userId: 'not-a-uuid' }), (e) => e.status === 400);
+  await assert.rejects(
+    new HubMfaReset({ audit: new FakeAudit(), keycloak: { configured: false } }).invite(admin(), {
+      userId: OTHER_ID,
+    }),
+    (e) => e.status === 503,
+  );
+
+  // Refuses non-hub-admin callers
+  await assert.rejects(
+    s1.invite({ kind: 'hub', role: 'admin', binding: 'hub' }, { userId: OTHER_ID }),
+    (e) => e.status === 403,
+  );
+  await assert.rejects(
+    s1.invite(admin({ binding: 'tenant:example' }), { userId: OTHER_ID }),
+    (e) => e.status === 403,
+  );
+  assert.doesNotThrow(() => requireHumanRoute(admin(), 'POST', '/api/hub/identity/invites'));
+  assert.throws(
+    () =>
+      requireHumanRoute(
+        admin({ binding: 'tenant:example' }),
+        'POST',
+        '/api/hub/identity/invites',
+      ),
+    (e) => e.status === 403,
+  );
+
+  // Audit unavailable -> 503 and no email sent
+  const kcAuditDown = makeKc();
+  const auditDown = new FakeAudit();
+  auditDown.append = async () => {
+    throw new Error('db down');
+  };
+  await assert.rejects(
+    new HubMfaReset({ audit: auditDown, keycloak: kcAuditDown }).invite(admin(), {
+      userId: OTHER_ID,
+    }),
+    (e) => e.status === 503,
+  );
+  assert.ok(!kcAuditDown.calls.some((c) => c[0] === 'email'));
+
+  // Mail failure -> 502 + failed audit
+  const auditFail = new FakeAudit();
+  await assert.rejects(
+    new HubMfaReset({ audit: auditFail, keycloak: makeKc({ emailOk: false }) }).invite(admin(), {
+      userId: OTHER_ID,
+    }),
+    (e) => e.status === 502,
+  );
+  assert.ok(
+    auditFail.events.some(
+      (e) => e.data.outcome === 'failed' && e.data.email === 'not-configured',
+    ),
+  );
+});
+
+test('HTTP POST /api/hub/identity/invites admits only hub-realm hub admins', async () => {
+  const audit = new FakeAudit();
+  const keycloak = {
+    configured: true,
+    group: 'hub-admins',
+    passkeyRequired: false,
+    async getUser(id) {
+      return { id, username: 'newadmin', email: 'newadmin@example.test', enabled: true };
+    },
+    async groups() {
+      return [{ name: 'hub-admins', path: '/hub-admins' }];
+    },
+    async credentials() {
+      return [];
+    },
+    async sendEnrollEmail() {
+      return true;
+    },
+  };
+  const router = buildRouter({
+    hubMfaReset: new HubMfaReset({ audit, keycloak, hubSlug: 'hub' }),
+  });
+  const principals = {
+    'Bearer admin': admin(),
+    'Bearer hub': { kind: 'hub', slug: null, role: 'admin', scopes: ['*'] },
+  };
+  const handler = createHandler({
+    router,
+    readiness: async () => true,
+    authenticator: {
+      async authenticate(req) {
+        const token = req.headers.authorization;
+        if (!token) throw new HttpError(401, 'missing bearer token');
+        return principals[token];
+      },
+    },
+  });
+  const server = createServer(handler);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const call = (authorization) =>
+    fetch(`http://127.0.0.1:${port}/api/hub/identity/invites`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        ...(authorization ? { authorization } : {}),
+      },
+      body: JSON.stringify({ userId: OTHER_ID }),
+    });
+  try {
+    assert.equal((await call(undefined)).status, 401);
+    assert.equal((await call('Bearer hub')).status, 403);
+    const ok = await call('Bearer admin');
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), {
+      userId: OTHER_ID,
+      actions: [...INVITE_ACTIONS],
+      email: 'sent',
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

@@ -48,8 +48,15 @@ export const ENROLL_ACTIONS = Object.freeze([
   'webauthn-register',
 ]);
 
-/** Either of these still on the user means enrollment is not finished. */
-export const PENDING_ACTIONS = Object.freeze(['CONFIGURE_TOTP', 'CONFIGURE_RECOVERY_AUTHN_CODES']);
+/** Required actions included in a new hub admin's onboarding invite email. */
+export const INVITE_ACTIONS = Object.freeze(['CONFIGURE_TOTP', 'CONFIGURE_RECOVERY_AUTHN_CODES']);
+
+/** Any of these still on the user means enrollment is not finished. */
+export const PENDING_ACTIONS = Object.freeze([
+  'CONFIGURE_TOTP',
+  'CONFIGURE_RECOVERY_AUTHN_CODES',
+  'webauthn-register',
+]);
 
 /** A filed reset can be approved for this long. After that it expires. */
 export const RESET_TTL_MS = 60 * 60 * 1000;
@@ -97,7 +104,12 @@ export function keycloakAdminFromEnv(env = process.env) {
   const clientId = String(env.KEYCLOAK_ADMIN_CLIENT_ID || '').trim();
   const clientSecret = String(env.KEYCLOAK_ADMIN_CLIENT_SECRET || '').trim();
   const group = String(env.KEYCLOAK_ADMIN_GROUP || 'hub-admins').trim();
-  if (!clientSecret) return { configured: false, group };
+  const passkeyRequired = ['1', 'true', 'yes', 'on'].includes(
+    String(env.KEYCLOAK_ADMIN_PASSKEY_REQUIRED || 'false')
+      .trim()
+      .toLowerCase(),
+  );
+  if (!clientSecret) return { configured: false, group, passkeyRequired };
   if (!baseUrl || !realm || !clientId) {
     throw new ConfigError(
       'KEYCLOAK_ADMIN_CLIENT_SECRET is set but the identity reset client is incomplete',
@@ -136,6 +148,7 @@ export function keycloakAdminFromEnv(env = process.env) {
     clientId,
     clientSecret,
     group,
+    passkeyRequired,
   };
 }
 
@@ -188,6 +201,7 @@ export class KeycloakAdmin {
     clientId,
     clientSecret,
     group,
+    passkeyRequired = false,
     fetch: doFetch = fetch,
     now = Date.now,
   }) {
@@ -197,6 +211,7 @@ export class KeycloakAdmin {
     this.clientId = clientId;
     this.clientSecret = clientSecret;
     this.group = group;
+    this.passkeyRequired = Boolean(passkeyRequired);
     this.fetch = doFetch;
     this.now = now;
     this.cached = null;
@@ -346,14 +361,109 @@ export class HubMfaReset {
     this.now = now;
   }
 
-  async record(principal, outcome, data) {
+  async record(principal, outcome, data, event = 'identity.mfa_reset') {
     return this.audit.append({
       slug: this.hubSlug,
-      event: 'identity.mfa_reset',
+      event,
       actor: actorOf(principal),
       subject: data.userId || principal.subject,
       data: { outcome, ...data },
     });
+  }
+
+  /**
+   * Send an onboarding execute-actions-email invite to a newly created hub admin
+   * who has no second factor enrolled yet. Audited before mail is sent; fails
+   * closed when the account is disabled, a service account, not a hub admin, or
+   * already enrolled. Never returns the target email address.
+   */
+  async invite(principal, body) {
+    if (!hubAdminCaller(principal)) {
+      throw new HttpError(403, 'human principal not accepted on this route');
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HttpError(400, 'body must be a JSON object');
+    }
+    const userId = body.userId;
+    if (typeof userId !== 'string' || !USER_ID_RE.test(userId)) {
+      throw new HttpError(400, 'userId must be the hub admin Keycloak user id');
+    }
+    if (!this.keycloak?.configured) {
+      throw new HttpError(503, 'identity reset is not configured');
+    }
+    const user = await this.keycloak.getUser(userId);
+    if (
+      user.serviceAccountClientId ||
+      String(user.username || '').startsWith('service-account-')
+    ) {
+      throw new HttpError(403, 'cannot send an onboarding invite to a service account');
+    }
+    if (user.enabled === false) {
+      throw new HttpError(409, 'hub admin account is disabled');
+    }
+    if (typeof user.email !== 'string' || !user.email.trim()) {
+      throw new HttpError(400, 'hub admin has no email address');
+    }
+    try {
+      await this.assertHubAdmin(userId);
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 403) {
+        await this.record(
+          principal,
+          'refused',
+          { userId, requester: actorOf(principal), reason: 'not-hub-admin' },
+          'identity.mfa_invite',
+        ).catch(() => {});
+      }
+      throw err;
+    }
+    const creds = await this.keycloak.credentials(userId);
+    if (creds.some((cred) => cred && SECOND_FACTOR_TYPES.includes(cred.type))) {
+      await this.record(
+        principal,
+        'refused',
+        { userId, requester: actorOf(principal), reason: 'already-enrolled' },
+        'identity.mfa_invite',
+      ).catch(() => {});
+      throw new HttpError(
+        409,
+        'hub admin already has a second factor enrolled; use mfa-resets instead',
+      );
+    }
+    const actions = this.keycloak.passkeyRequired ? [...ENROLL_ACTIONS] : [...INVITE_ACTIONS];
+    const parties = { userId, requester: actorOf(principal), actions };
+    try {
+      await this.record(principal, 'started', parties, 'identity.mfa_invite');
+    } catch {
+      throw new HttpError(503, 'identity invite audit is unavailable');
+    }
+    let sent = false;
+    try {
+      sent = Boolean(await this.keycloak.sendEnrollEmail(userId, actions));
+    } catch {
+      sent = false;
+    }
+    if (!sent) {
+      await this.record(
+        principal,
+        'failed',
+        { ...parties, email: 'not-configured' },
+        'identity.mfa_invite',
+      ).catch(() => {});
+      throw new HttpError(502, 'onboarding invite email could not be sent');
+    }
+    const result = { userId, actions, email: 'sent' };
+    try {
+      await this.record(
+        principal,
+        'completed',
+        { ...parties, email: 'sent' },
+        'identity.mfa_invite',
+      );
+    } catch {
+      throw new HttpError(500, 'invite email sent but the audit record failed');
+    }
+    return result;
   }
 
   /**

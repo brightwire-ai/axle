@@ -1963,6 +1963,15 @@ keycloak:
       # sign-ins; docs/runbooks/hub-chat.md).
       groups: []
       mfaRequired: null
+      # Opt-in (default false): require every enabled human member of adminGroup
+      # to register a passkey (webauthn-register), and require WebAuthn registration
+      # alongside OTP on new enrollments in broker-mfa-enroll and operator-otp-enroll.
+      # OTP and recovery codes remain as fallbacks in the verify sub-flows.
+      passkeyRequired: false
+      # Opt-in (default false): when mail.enabled is true, send a one-time Keycloak
+      # execute-actions-email onboarding invite when ensure_user creates a new
+      # hubRealm.users[] account (never re-sent on subsequent runs).
+      inviteEmail: false
       # From address for this realm's mail; empty = the platform SMTP_FROM
       # (mail.* above). Tenant realm entries take the same key.
       smtpFrom: ""
