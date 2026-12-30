@@ -22,8 +22,7 @@ docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
 env = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "gateway-env")["data"]
 assert env["OPENCLAW_STATE_DIR"] == "/home/node/.openclaw/runtime", env
-assert env["TMPDIR"] == "/home/node/.openclaw/runtime/tmp", env
-assert env["TMPDIR"] == f"{env['OPENCLAW_STATE_DIR']}/tmp", env
+assert env["TMPDIR"] == "/tmp", env
 
 pod_sc = dep["spec"]["template"]["spec"]["securityContext"]
 assert pod_sc.get("runAsNonRoot") is True, pod_sc
@@ -37,7 +36,7 @@ assert rt_mount and rt_mount.get("subPath") == "runtime", rt_mount
 tmp_mount = next((m for m in gw["volumeMounts"] if m["mountPath"] == "/tmp"), None)
 assert tmp_mount and tmp_mount.get("name") == "tmp", tmp_mount
 tmp_vol = next((v for v in dep["spec"]["template"]["spec"]["volumes"] if v["name"] == "tmp"), None)
-assert tmp_vol and "emptyDir" in tmp_vol, tmp_vol
+assert tmp_vol and "emptyDir" in tmp_vol and tmp_vol["emptyDir"].get("sizeLimit"), tmp_vol
 
 mig = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "agent-db-migrate")
 assert {"configMapRef": {"name": "gateway-env"}} in mig.get("envFrom", []), mig.get("envFrom")
@@ -191,5 +190,7 @@ PY
 if command -v node >/dev/null 2>&1; then
   node --test "${REPO_DIR}/services/gateway-image/patches/safe-temp-fallback-dedupe/temp-fallback.test.mjs" \
     || fail "bounded temp-fallback notification test failed"
+else
+  echo "SKIP: node not installed (skipping safe-temp-fallback-dedupe bounded notification test)"
 fi
 pass

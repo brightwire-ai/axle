@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
 """Honor a private TMPDIR and deduplicate safe temp-root fallback warnings.
 
-openclaw@2026.10.35. `resolvePreferredOpenClawTmpDir` (bundled into 11 modules
-under `dist/`) hardcodes `preferredDir: "/tmp/openclaw"`, ignoring `TMPDIR`,
-and logs `[openclaw] ... Using private state temp dir: ...` on every call when
-`/tmp` is a non-sticky, group/world-writable mount (such as a Kubernetes
-`emptyDir`). During startup that emits the same safe-fallback warning roughly a
-thousand times, drowning out distinct initialization problems.
+openclaw@2026.10.35. `resolvePreferredOpenClawTmpDir` (bundled into multiple
+modules under `dist/`) hardcodes `preferredDir: "/tmp/openclaw"`, ignoring
+`TMPDIR`, and logs `[openclaw] ... Using private state temp dir: ...` on every
+call when `/tmp` is a non-sticky, group/world-writable mount (such as a
+Kubernetes `emptyDir`). During startup that emits the same safe-fallback
+warning roughly a thousand times, drowning out distinct initialization problems.
 
 This patch updates every `resolvePreferredOpenClawTmpDir` copy in `dist/` to:
-1. Probe `process.env.TMPDIR` first when no explicit `preferredDir` or `tmpdir`
-   is passed, `purpose !== "coordination"`, on non-Windows platforms, and
-   `TMPDIR` is an absolute path other than `/tmp`.
-2. Deduplicate identical safe fallback warnings per process via a shared
+1. Deduplicate identical safe fallback warnings per process via a shared
    `globalThis[Symbol.for("axle.openclaw.safeTempFallbackWarned")]` Set (capped
-   at 64 entries) across all bundled chunks.
-3. Preserve hard failure (`No safe OpenClaw temp root is available...`) when no
+   at 64 entries) across all bundled chunks. Deduplication is process-wide by
+   key, so duplicate notices are suppressed even for caller-supplied
+   `options.warn`.
+2. Probe `process.env.TMPDIR` first when no explicit `preferredDir` or `tmpdir`
+   is passed, `purpose !== "coordination"`, on non-Windows platforms, and
+   `TMPDIR` is an absolute path other than `/tmp` (skipped for `TMPDIR=/tmp`).
+3. Move the primary `resolveRoot(rootOptions)` probe inside the `try` block for
+   non-coordination calls so primary probe errors fall through to the validated
+   `$OPENCLAW_STATE_DIR/tmp` fallback instead of aborting immediately.
+4. Preserve hard failure (`No safe OpenClaw temp root is available...`) when no
    safe directory exists.
 
 No new imports are added; only already-in-scope bindings and standard globals

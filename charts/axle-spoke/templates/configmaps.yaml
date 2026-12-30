@@ -551,10 +551,7 @@ data:
   AXLE_CONTROL_PROXY_URL: {{ printf "http://127.0.0.1:%d/control-api" (int .Values.sidecar.port) | quote }}
   {{- end }}
   HOME: /home/node
-  # Private 0700 temp directory under the state volume (created and tightened by compose-config on every boot).
-  # Kubernetes mounts /tmp as a non-sticky, world-writable emptyDir (0777), which OpenClaw rejects as an unsafe
-  # temp ancestor; pointing TMPDIR here keeps container isolation intact without weakening /tmp or PVC permissions.
-  TMPDIR: {{ printf "%s/runtime/tmp" $state | quote }}
+  TMPDIR: /tmp
   # OpenClaw stages read-only SQLite snapshot copies of every agent database under $XDG_CACHE_HOME/openclaw
   # (reclamation / canonical validation; default ~/.cache, and the root is read-only). On the state volume, not
   # the 1 GiB /tmp emptyDir: the hub's databases (~700 MB each) made /tmp pulse to 1.4 GB at boot and the pod was

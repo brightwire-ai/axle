@@ -183,6 +183,54 @@ function listFilesWithFn(distDir) {
   return hits.sort();
 }
 
+function resolveExportedAlias(source, localName) {
+  const exportBlocks = source.matchAll(/export\s*\{([^}]+)\}/g);
+  for (const [, body] of exportBlocks) {
+    for (const part of body.split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const aliasMatch = trimmed.match(/^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/);
+      if (aliasMatch) {
+        if (aliasMatch[1] === localName) return aliasMatch[2];
+        continue;
+      }
+      if (trimmed === localName) return localName;
+    }
+  }
+  return null;
+}
+
+test('resolveExportedAlias locates aliased and unaliased exports', () => {
+  assert.equal(
+    resolveExportedAlias(
+      'export { foo as a, resolvePreferredOpenClawTmpDir as n, bar as b };',
+      'resolvePreferredOpenClawTmpDir',
+    ),
+    'n',
+  );
+  assert.equal(
+    resolveExportedAlias(
+      'export { resolvePreferredOpenClawTmpDir as renamedFn };',
+      'resolvePreferredOpenClawTmpDir',
+    ),
+    'renamedFn',
+  );
+  assert.equal(
+    resolveExportedAlias(
+      'export { resolvePreferredOpenClawTmpDir };',
+      'resolvePreferredOpenClawTmpDir',
+    ),
+    'resolvePreferredOpenClawTmpDir',
+  );
+  assert.equal(
+    resolveExportedAlias(
+      'export { otherResolvePreferredOpenClawTmpDir as x };',
+      'resolvePreferredOpenClawTmpDir',
+    ),
+    null,
+  );
+});
+
 test('unpatched fixture reproduces repeated fallback warnings on group-writable non-sticky mount', async () => {
   const dirs = createTempDirs();
   try {
@@ -429,6 +477,66 @@ test('patched fixture preserves coordination purpose and explicit preferredDir p
   }
 });
 
+test('patched fixture falls through to validated state fallback when primary resolveRoot throws', async () => {
+  resetWarnedState();
+  const dirs = createTempDirs();
+  try {
+    const { fixtureDist, primary } = createFixtureDist(dirs.root);
+    assert.equal(runPatch(fixtureDist, 'apply').status, 0);
+
+    const mod = await import(`${pathToFileURL(primary).href}?v=primary-throw`);
+    const safeParent = path.join(dirs.root, 'safe-parent');
+    const symlinkPreferred = path.join(safeParent, 'openclaw');
+    fs.mkdirSync(safeParent, { recursive: true });
+    fs.chmodSync(safeParent, 0o700);
+    fs.symlinkSync(dirs.unsafeMount, symlinkPreferred);
+
+    const uid = process.getuid ? process.getuid() : 0;
+    const expected = path.join(dirs.stateTmp, `openclaw-${uid}`);
+    const warnings = [];
+    for (let i = 0; i < 10; i += 1) {
+      const got = mod.resolvePreferredOpenClawTmpDir({
+        preferredDir: symlinkPreferred,
+        stateDir: dirs.stateDir,
+        warn: (msg) => warnings.push(msg),
+      });
+      assert.equal(got, expected);
+    }
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /is not a real directory/);
+    assert.match(warnings[0], /Using private state temp dir:/);
+
+    const unsafeState = path.join(dirs.root, 'unsafe-state-primary-throw');
+    const unsafeStateTmp = path.join(unsafeState, 'tmp');
+    fs.mkdirSync(unsafeStateTmp, { recursive: true });
+    fs.chmodSync(unsafeState, 0o770);
+    fs.chmodSync(unsafeStateTmp, 0o770);
+    assert.throws(
+      () =>
+        mod.resolvePreferredOpenClawTmpDir({
+          preferredDir: symlinkPreferred,
+          stateDir: unsafeState,
+          warn: () => {},
+        }),
+      /No safe OpenClaw temp root is available/,
+    );
+
+    assert.throws(
+      () =>
+        mod.resolvePreferredOpenClawTmpDir({
+          preferredDir: symlinkPreferred,
+          purpose: 'coordination',
+          stateDir: dirs.stateDir,
+          warn: () => {},
+        }),
+      /is not a real directory/,
+    );
+  } finally {
+    resetWarnedState();
+    fs.rmSync(dirs.root, { recursive: true, force: true });
+  }
+});
+
 test('OPENCLAW_DIST: all resolvePreferredOpenClawTmpDir bundles patch cleanly and pass live checks', {
   skip: !dist,
 }, async () => {
@@ -509,9 +617,20 @@ exports.resolveSecureTempRoot = function resolveSecureTempRoot(opts = {}) {
       .find((n) => /^tmp-openclaw-dir-.*\.mjs$/.test(n));
     assert.ok(tmpDirModName, 'expected tmp-openclaw-dir-*.mjs in dist');
 
-    const tmpDirMod = await import(pathToFileURL(path.join(distCopy, tmpDirModName)).href);
-    const resolvePreferred = tmpDirMod.n;
-    assert.equal(typeof resolvePreferred, 'function');
+    const tmpDirModPath = path.join(distCopy, tmpDirModName);
+    const tmpDirModSource = fs.readFileSync(tmpDirModPath, 'utf8');
+    const exportName = resolveExportedAlias(tmpDirModSource, 'resolvePreferredOpenClawTmpDir');
+    assert.ok(
+      exportName,
+      `could not find export clause for resolvePreferredOpenClawTmpDir in ${tmpDirModName}`,
+    );
+    const tmpDirMod = await import(pathToFileURL(tmpDirModPath).href);
+    const resolvePreferred = tmpDirMod[exportName];
+    assert.equal(
+      typeof resolvePreferred,
+      'function',
+      `expected ${tmpDirModName} export ${exportName} to be a function`,
+    );
 
     const uid = process.getuid ? process.getuid() : 0;
     const expected = path.join(dirs.stateTmp, `openclaw-${uid}`);
