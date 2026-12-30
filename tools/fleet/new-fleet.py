@@ -21,7 +21,7 @@ Render (or re-render) an Azure fleet repository from the versioned fleet templat
   --new-spoke   mark one spoke slug as newly added to an existing fleet. Repeat
                 for each new slug. Only those slugs can receive the open
                 defaults, and only when their values file is missing. Existing
-                spokes stay restricted.
+                spokes stay restricted. Do not combine with --new-spokes.
 
 Template-owned paths (.axle-fleet.yaml `owned`) are rewritten on every run; every other file is seeded once and
 afterwards only its generated blocks change. python3 stdlib only.
@@ -263,6 +263,11 @@ def main(argv=None) -> int:
         c.spoke_blocks = {}
         c.spoke_files = set()
         named_new = list(a.new_spoke or [])
+        if a.new_spokes and named_new:
+            raise InputError(
+                "pass either --new-spokes for a new fleet or --new-spoke <slug> "
+                "when adding a spoke, not both"
+            )
         known = {t["slug"] for t in c.tenants}
         unknown = [slug for slug in named_new if slug not in known]
         if unknown:

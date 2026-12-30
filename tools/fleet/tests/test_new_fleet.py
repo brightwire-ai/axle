@@ -2277,6 +2277,44 @@ class SpokeTeamsTest(unittest.TestCase):
         for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
             self.assertNotIn(key, kept)
 
+    def test_combining_new_spokes_and_new_spoke_is_refused(self):
+        # --new-spokes marks every missing spoke. Combined with --new-spoke it
+        # would widen a missing existing spoke that the named flag did not select.
+        inputs = self._teams_inputs()
+        r = run(self.dir, answers_path=self.answers, inputs_path=inputs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        existing_path = self.dir / "spokes/example-tenant/values.yaml"
+        values = install_block(existing_path)
+        ms = values["gateway"]["baseConfigOverrides"]["channels"]["msteams"]
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            ms.pop(key, None)
+        write_install(existing_path, values)
+        existing_path.unlink()
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(GEN),
+                str(self.dir),
+                "--inputs",
+                str(inputs),
+                "--answers",
+                str(self.answers),
+                "--release",
+                RELEASE,
+                "--pins",
+                str(PINS),
+                "--new-spokes",
+                "--new-spoke",
+                "example-tenant",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("--new-spokes", proc.stderr)
+        self.assertIn("--new-spoke", proc.stderr)
+        self.assertFalse(existing_path.exists())
+
     def test_teams_without_a_bot_is_refused(self):
         r = run(self.dir, answers_path=self.answers)
         self.assertNotEqual(r.returncode, 0)
