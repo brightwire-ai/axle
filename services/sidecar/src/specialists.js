@@ -1106,7 +1106,8 @@ export function syncSpecialistDirectoryInAgentsMd(existingContent, rows) {
 
   const before = stripLegacyMigratedSpecialistBlock(rawBefore);
   const after = stripLegacyMigratedSpecialistBlock(rawAfter);
-  const parts = [before.trimEnd(), block.trimEnd(), after.trimStart()].filter(Boolean);
+  const trimmedAfter = after.replace(/^(?:[^\S\r\n]*(?:\r\n|\n|\r))+/, '').trimEnd();
+  const parts = [before.trimEnd(), block.trimEnd(), trimmedAfter].filter(Boolean);
   return parts.length ? `${parts.join('\n\n')}\n` : '';
 }
 
@@ -1117,7 +1118,7 @@ export function syncSpecialistDirectoryInAgentsMd(existingContent, rows) {
 export async function syncAgentsMdFile(filePath, rows, { maxRetries = 3, beforeRename } = {}) {
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     let existing = null;
-    let mode = 0o640;
+    let mode;
     try {
       const st = await fs.stat(filePath);
       mode = st.mode & 0o777;

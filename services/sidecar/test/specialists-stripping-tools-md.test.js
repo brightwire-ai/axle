@@ -1283,6 +1283,94 @@ test('syncSpecialistDirectoryInAgentsMd drops only stray/orphan markers and pres
   }
 });
 
+test('syncSpecialistDirectoryInAgentsMd and syncAgentsMdFile are idempotent when user content follows the managed block', async () => {
+  const outlook = makeRow('outlook', {
+    dataAccess: ['workspace', 'outlook'],
+    exclusiveDomains: ['outlook'],
+    laneContract: {
+      owns: 'Email triage and calendar lookups',
+      doesNotOwn: 'CRM writes',
+      handoffRule: 'Pass sender and dates',
+      toolPosture: 'read + draft only',
+    },
+  });
+  const accounting = makeRow('accounting', {
+    dataAccess: ['workspace', 'bank'],
+    exclusiveDomains: ['bank'],
+    laneContract: {
+      owns: 'Invoices, bills, and bank reads',
+      doesNotOwn: 'Email drafts',
+      handoffRule: 'Pass period and vendor',
+      toolPosture: 'bank read only',
+    },
+  });
+  const block = renderSpecialistDirectoryBlock([outlook]);
+
+  // 1. User notes after the managed block: repeated syncs must not grow trailing newlines.
+  const withTrailingNotes = `# AGENTS.md\n\n${block}\n## After notes\nKeep me.\n`;
+  const pass1 = syncSpecialistDirectoryInAgentsMd(withTrailingNotes, [outlook]);
+  assert.equal(pass1, withTrailingNotes, 'canonical file with trailing notes must not change');
+  const pass2 = syncSpecialistDirectoryInAgentsMd(pass1, [outlook]);
+  assert.equal(pass2, pass1, 'second sync with trailing notes must be idempotent');
+  assert.equal(pass2.endsWith('\n\n'), false, 'must not leave extra trailing blank lines');
+
+  // Updating the active roster with trailing notes stays idempotent across passes.
+  const updated1 = syncSpecialistDirectoryInAgentsMd(pass2, [outlook, accounting]);
+  const updated2 = syncSpecialistDirectoryInAgentsMd(updated1, [outlook, accounting]);
+  assert.equal(updated2, updated1, 'roster update with trailing notes must be idempotent');
+  assert.ok(updated2.endsWith('## After notes\nKeep me.\n'));
+  assert.equal(updated2.endsWith('\n\n'), false);
+
+  // Retiring all specialists leaves clean single trailing newline and is idempotent.
+  const retired1 = syncSpecialistDirectoryInAgentsMd(updated2, []);
+  assert.equal(retired1, '# AGENTS.md\n\n## After notes\nKeep me.\n');
+  const retired2 = syncSpecialistDirectoryInAgentsMd(retired1, []);
+  assert.equal(retired2, retired1, 'reconcile after retiring all specialists must be idempotent');
+
+  // 2. Managed block at top of file with only trailing user content.
+  const onlyAfter = `${block}\n## Tail notes\nStay.\n`;
+  assert.equal(syncSpecialistDirectoryInAgentsMd(onlyAfter, [outlook]), onlyAfter);
+  const onlyAfterRetired1 = syncSpecialistDirectoryInAgentsMd(onlyAfter, []);
+  assert.equal(onlyAfterRetired1, '## Tail notes\nStay.\n');
+  assert.equal(syncSpecialistDirectoryInAgentsMd(onlyAfterRetired1, []), onlyAfterRetired1);
+
+  // 3. Indented user content immediately following the managed block preserves indentation.
+  const withIndentedAfter = `# AGENTS.md\n\n${block}\n    indented line 1\n    indented line 2\n`;
+  const indented1 = syncSpecialistDirectoryInAgentsMd(withIndentedAfter, [outlook]);
+  const indented2 = syncSpecialistDirectoryInAgentsMd(indented1, [outlook]);
+  assert.equal(indented1, withIndentedAfter);
+  assert.equal(indented2, indented1);
+  const indentedRetired = syncSpecialistDirectoryInAgentsMd(indented2, []);
+  assert.equal(indentedRetired, '# AGENTS.md\n\n    indented line 1\n    indented line 2\n');
+  assert.equal(syncSpecialistDirectoryInAgentsMd(indentedRetired, []), indentedRetired);
+
+  // 4. File-level syncAgentsMdFile reports changed: false on second pass and after retire.
+  const dir = await mkdtemp(join(tmpdir(), 'axle-agents-trailing-'));
+  const filePath = join(dir, 'AGENTS.md');
+  try {
+    await writeFile(filePath, `# AGENTS.md\n\n${block}\n## After notes\nKeep me.\n\n`);
+    const first = await syncAgentsMdFile(filePath, [outlook]);
+    assert.equal(first.changed, true, 'normalizes pre-existing extra trailing blank line');
+    const afterFirst = await readFile(filePath, 'utf8');
+    assert.equal(afterFirst, withTrailingNotes);
+
+    const second = await syncAgentsMdFile(filePath, [outlook]);
+    assert.equal(second.changed, false, 'second file sync must report no change');
+    assert.equal(await readFile(filePath, 'utf8'), afterFirst);
+
+    const retireFirst = await syncAgentsMdFile(filePath, []);
+    assert.equal(retireFirst.changed, true, 'retiring all specialists removes managed block');
+    const afterRetire = await readFile(filePath, 'utf8');
+    assert.equal(afterRetire, '# AGENTS.md\n\n## After notes\nKeep me.\n');
+
+    const retireSecond = await syncAgentsMdFile(filePath, []);
+    assert.equal(retireSecond.changed, false, 'second sync after retire must report no change');
+    assert.equal(await readFile(filePath, 'utf8'), afterRetire);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('syncAgentsMdFile writes atomically in the same directory, preserves file mode, and retries on concurrent edits', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'axle-agents-atomic-'));
   const filePath = join(dir, 'AGENTS.md');
