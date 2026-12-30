@@ -1,7 +1,9 @@
 // Hub Mattermost proxy: hub-admin only, channel membership, assistant authorship, flags, audit.
 
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
 import { requireHumanRoute } from '../src/app.js';
 import {
   HubMattermost,
@@ -18,7 +20,7 @@ import {
   HUB_MATTERMOST_TOOLS,
   hubMattermostCapability,
 } from '../src/hub-mattermost-contract.js';
-import { MemoryMentionQueue, MentionQueueApi } from '../src/mention-queue.js';
+import { MemoryMentionQueue, MentionQueue, MentionQueueApi } from '../src/mention-queue.js';
 import { DEFAULT_MENTION_QUEUE_CALLERS } from '../src/mention-router.js';
 import { FakeAudit } from './fakes.js';
 
@@ -1444,12 +1446,13 @@ async function opsEventSetup({
   failPosts = 0,
   coordinator = false,
   callers = DEFAULT_MENTION_QUEUE_CALLERS,
+  store: providedStore = null,
 } = {}) {
   const eventId = coordinator ? OPS_DECISION_ID : OPS_EVENT_ID;
   const base = setup({ assistantToken: ASSISTANT_TOKEN });
   const { hub } = base;
   const now = Date.now();
-  const store = new MemoryMentionQueue({ now: () => now });
+  const store = providedStore || new MemoryMentionQueue({ now: () => now });
   const queueAudit = new FakeAudit();
   const queue = new MentionQueueApi({
     store,
@@ -1508,13 +1511,24 @@ async function opsEventSetup({
         : {}),
     },
   });
-  const row = store.rows.get(eventId);
   if (claim) {
-    row.status = 'acked';
-    row.responder = claim;
-    row.ackedBy = 'service-account:axle-responder-claude-code';
-    row.ackedAt = new Date(now).toISOString();
+    if (store.rows) {
+      const claimed = store.rows.get(eventId);
+      claimed.status = 'acked';
+      claimed.responder = claim;
+      claimed.ackedBy = 'service-account:axle-responder-claude-code';
+      claimed.ackedAt = new Date(now).toISOString();
+    } else {
+      const claimed = await store.ack({
+        postId: eventId,
+        action: 'ack',
+        actor: 'service-account:axle-responder-claude-code',
+        responder: claim,
+      });
+      if (!claimed.ok) throw new Error(`claim failed: ${claimed.status}`);
+    }
   }
+  const row = store.rows ? store.rows.get(eventId) : await store.get(eventId);
   // Root posts get distinct ids, are readable afterwards, and can be made to fail.
   const inner = hub.fetchImpl;
   const created = [];
@@ -2342,6 +2356,136 @@ test('a responders-mode card event posts once after an id-save failure, claim lo
     } finally {
       ctx.cleanup();
     }
+  }
+});
+
+test('an origin-thread event still drops a pending reservation when the claim is released', async () => {
+  const ctx = await opsEventSetup({
+    event: 'card.report',
+    origin: { provider: 'mattermost', rootId: 'root-origin-post-id-000001' },
+  });
+  try {
+    ctx.row.replyPostId = 'pending';
+    const released = await ctx.store.adminRelease({ postId: ctx.eventId });
+    assert.equal(released.released, true);
+    assert.equal(ctx.row.status, 'pending');
+    assert.equal(ctx.row.replyPostId ?? null, null);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+async function openPersistentOpsQueue() {
+  const db = new PGlite();
+  const pool = {
+    query: (sql, params) => db.query(sql, params),
+    connect: async () => ({
+      query: (sql, params) => db.query(sql, params),
+      release() {},
+    }),
+  };
+  const ddl = await readFile(new URL('../src/schema.sql', import.meta.url), 'utf8');
+  const start = ddl.indexOf('CREATE TABLE IF NOT EXISTS mention_queue (');
+  const end = ddl.indexOf('-- Card-to-thread bindings', start);
+  await db.exec(ddl.slice(start, end));
+  return { db, store: new MentionQueue({ pool }) };
+}
+
+test('a persistent queue posts once after an id-save failure, claim loss, and reclaim', async () => {
+  for (const loseClaim of ['release', 'expire', 'reassign']) {
+    const persistent = await openPersistentOpsQueue();
+    const ctx = await opsEventSetup({ event: 'card.report', store: persistent.store });
+    try {
+      const origFinish = ctx.queue.finishReply.bind(ctx.queue);
+      let finishCalls = 0;
+      ctx.queue.finishReply = async (principal, args, postId) => {
+        finishCalls += 1;
+        if (finishCalls === 1) throw new Error('queue write failed');
+        return origFinish(principal, args, postId);
+      };
+
+      await assert.rejects(() => ctx.post(), /queue write failed/);
+      let row = await persistent.store.get(ctx.eventId);
+      assert.equal(ctx.rootPosts().length, 1, loseClaim);
+      assert.equal(row.replyPostId, 'pending', loseClaim);
+      assert.equal(row.status, 'acked', loseClaim);
+      assert.equal(row.mode, 'responders', loseClaim);
+
+      if (loseClaim === 'release') {
+        const released = await persistent.store.adminRelease({ postId: ctx.eventId });
+        assert.equal(released.released, true, loseClaim);
+      } else if (loseClaim === 'expire') {
+        await persistent.store.pool.query(
+          `UPDATE mention_queue SET acked_at = $2::timestamptz WHERE post_id = $1`,
+          [ctx.eventId, new Date(Date.now() - 601_000).toISOString()],
+        );
+        const expired = await persistent.store.releaseExpired({
+          now: Date.now(),
+          claimTimeoutMs: 600_000,
+        });
+        assert.equal(expired, 1, loseClaim);
+      } else {
+        const reassigned = await persistent.store.adminReassign({
+          postId: ctx.eventId,
+          responder: 'codex',
+          actor: 'human:admin@example.test',
+        });
+        assert.equal(reassigned.ok, true, loseClaim);
+      }
+
+      row = await persistent.store.get(ctx.eventId);
+      assert.equal(row.replyPostId, 'pending', loseClaim);
+      if (loseClaim === 'reassign') {
+        assert.equal(row.status, 'waking', loseClaim);
+        assert.equal(row.responder, 'codex', loseClaim);
+      } else {
+        assert.equal(row.status, 'pending', loseClaim);
+        const claimed = await persistent.store.ack({
+          postId: ctx.eventId,
+          action: 'ack',
+          actor: 'service-account:axle-responder-claude-code',
+          responder: 'claude-code',
+        });
+        assert.equal(claimed.ok, true, loseClaim);
+      }
+
+      const recovered = await ctx.post(loseClaim === 'reassign' ? { responder: 'codex' } : {});
+      row = await persistent.store.get(ctx.eventId);
+      assert.equal(recovered.postId, 'ops-post-1', loseClaim);
+      assert.equal(recovered.reused, true, loseClaim);
+      assert.equal(ctx.rootPosts().length, 1, loseClaim);
+      assert.equal(row.status, 'handled', loseClaim);
+      assert.equal(row.replyPostId, 'ops-post-1', loseClaim);
+    } finally {
+      ctx.cleanup();
+      await persistent.db.close();
+    }
+  }
+});
+
+test('a persistent queue still clears a pending reservation on an origin-thread event', async () => {
+  const persistent = await openPersistentOpsQueue();
+  const ctx = await opsEventSetup({
+    event: 'card.report',
+    origin: { provider: 'mattermost', rootId: 'root-origin-post-id-000001' },
+    store: persistent.store,
+  });
+  try {
+    await persistent.store.beginReply(ctx.eventId, 'claude-code', {
+      eventId: ctx.eventId,
+      cardId: OPS_CARD_ID,
+      strict: true,
+    });
+    let row = await persistent.store.get(ctx.eventId);
+    assert.equal(row.replyPostId, 'pending');
+    const released = await persistent.store.adminRelease({ postId: ctx.eventId });
+    assert.equal(released.released, true);
+    row = await persistent.store.get(ctx.eventId);
+    assert.equal(row.status, 'pending');
+    assert.equal(row.replyPostId ?? null, null);
+  } finally {
+    ctx.cleanup();
+    await persistent.db.close();
   }
 });
 

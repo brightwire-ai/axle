@@ -28,7 +28,7 @@ import {
   isRestrictedAssistantPrincipal,
 } from './assistant-session-contract.js';
 import { actorOf } from './auth.js';
-import { eventFields } from './card-events.js';
+import { eventFields, OPS_POST_EVENTS } from './card-events.js';
 import { mattermostCall } from './chat.js';
 import { HttpError } from './http.js';
 import { messageMentionsUsername } from './hub-mattermost.js';
@@ -451,16 +451,26 @@ function realReplyId(row) {
 }
 
 /**
- * An event-bound ops post keeps its reservation across claim loss. Clearing
- * `pending` on release would let a reclaim post a second ops root after
- * Mattermost accepted the first one and saving the id failed.
+ * An originless ops-post reservation survives claim loss. Clearing `pending`
+ * on release would let a reclaim post a second ops root after Mattermost
+ * accepted the first one and saving the id failed. Other event rows keep the
+ * previous behavior and drop `pending` when the claim ends.
  */
-function keepEventDeliveryReservation(row) {
-  return (row?.kind || '') === 'event';
+function keepOpsPostDeliveryReservation(row) {
+  if ((row?.kind || '') !== 'event') return false;
+  const caps = capsOf(row.caps) || {};
+  if (row.rootResolved === true || row.root_resolved === true || caps.origin) return false;
+  return OPS_POST_EVENTS.has(caps.event);
 }
 
+const OPS_POST_EVENT_SQL = [...OPS_POST_EVENTS].map((event) => `'${event}'`).join(', ');
 const KEEP_EVENT_PENDING_SQL = `CASE
-                WHEN reply_post_id = 'pending' AND kind = 'event' THEN reply_post_id
+                WHEN reply_post_id = 'pending'
+                 AND kind = 'event'
+                 AND COALESCE(root_resolved, false) = false
+                 AND (caps->'origin' IS NULL OR jsonb_typeof(caps->'origin') = 'null')
+                 AND caps->>'event' IN (${OPS_POST_EVENT_SQL})
+                THEN reply_post_id
                 WHEN reply_post_id = 'pending' THEN NULL
                 ELSE reply_post_id
               END`;
@@ -1027,7 +1037,8 @@ export class MemoryMentionQueue {
     }
     if (reason) row.lastFailureReason = reason;
     if (category) row.lastFailureCategory = category;
-    if (row.replyPostId === 'pending' && !keepEventDeliveryReservation(row)) row.replyPostId = null;
+    if (row.replyPostId === 'pending' && !keepOpsPostDeliveryReservation(row))
+      row.replyPostId = null;
     if (row.kind === 'turn') row.caps = stripTurnClaimCaps(row.caps);
     row.status = 'pending';
     row.responder = null;
@@ -1152,7 +1163,8 @@ export class MemoryMentionQueue {
     row.lastClaimOwner = responder;
     row.lastClaimedAt = nowIso;
     if (row.kind === 'turn') row.caps = { ...(capsOf(row.caps) || {}), claimedAt: nowIso };
-    if (row.replyPostId === 'pending' && !keepEventDeliveryReservation(row)) row.replyPostId = null;
+    if (row.replyPostId === 'pending' && !keepOpsPostDeliveryReservation(row))
+      row.replyPostId = null;
     return { ok: true, id: row.id, postId: row.postId, status: row.status, responder, from };
   }
 

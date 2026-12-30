@@ -16,6 +16,7 @@ import {
   isRestrictedAssistantPrincipal,
 } from './assistant-session-contract.js';
 import { actorOf } from './auth.js';
+import { OPS_POST_EVENTS } from './card-events.js';
 import { mattermostCall } from './chat.js';
 import { HttpError } from './http.js';
 import {
@@ -51,19 +52,6 @@ const DAY_MS = 24 * HOUR_MS;
 const EXCERPT_CHARS = 280;
 const CARD_URL_RE = /\/cards\/(\d{6,32})\b/g;
 const PULL_URL_RE = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d{1,7}\b/g;
-// card.needs_admin plus each card.* event cardEventRow is called with.
-// check-run.failure and pr.green are card rows too, but they are not card.* events.
-const OPS_POST_EVENTS = new Set([
-  'card.needs_admin',
-  'card.report',
-  'card.comment',
-  'card.mention',
-  'card.stall',
-  'card.no-report',
-  'card.review-wait',
-  'card.issue',
-  'card.followup',
-]);
 
 /**
  * Root posts created after sinceMs whose thread has been quiet for at least
