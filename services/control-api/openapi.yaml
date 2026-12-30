@@ -667,9 +667,10 @@ components:
       minProperties: 1
       description: >-
         Card-only runner dispatch body enforced by assertCardOnlyDispatch on POST /api/runners and
-        POST /api/tenants/{slug}/runners (and via Axle MCP runners_create on POST /api/hub/runners).
-        Carries a Planka card URL (`card`) and/or decimal card id string (`cardId`, 1-32 ASCII digits)
-        and nothing else; JSON numbers for `cardId` and any other key are refused with HTTP 400.
+        POST /api/tenants/{slug}/runners (for Axle MCP on POST /api/hub/runners, see HubRunnersCall).
+        Carries a Planka card URL (`card`) and/or decimal card id string (`cardId`, 1-32 ASCII digits
+        after trimming surrounding whitespace) and nothing else; JSON numbers for `cardId` and any
+        other key are refused with HTTP 400.
         The card description supplies four sections enforced before Job creation:
         BRIEF (>= 20 chars, <= 7,500 UTF-8 bytes RUNNER_BRIEF_MAX_BYTES — refused with 400, never
         truncated, leaving headroom for `\n\nCard: <url>` up to 182 bytes inside the 8 KiB MAX_BODY
@@ -690,13 +691,15 @@ components:
           type: string
           description: >-
             https Planka card URL (`https://<host>/cards/<id>`, optional path prefix, trailing slash,
-            or query; normalized to `https://<host>/cards/<id>`) or a bare 1-32 decimal-digit string.
+            or query; normalized to `https://<host>/cards/<id>`) or a bare 1-32 decimal-digit string
+            (surrounding whitespace is trimmed by assertCardOnlyDispatch before matching).
         cardId:
           type: string
           pattern: '^[0-9]{1,32}$'
           description: >-
-            decimal Planka card id string (1-32 ASCII digits; JSON numbers are 400 so snowflake ids
-            are not rounded; must match `card` when both are provided)
+            decimal Planka card id string (1-32 ASCII digits; surrounding whitespace is trimmed by
+            assertCardOnlyDispatch before matching; JSON numbers are 400 so snowflake ids are not
+            rounded; must match `card` when both are provided)
     SitePreviewPush:
       type: object
       required: [pullRequest, branch, title, reason, task]
@@ -724,6 +727,102 @@ components:
           properties:
             kind: { const: edit }
             ops: { type: array, minItems: 1, maxItems: 20, items: { $ref: '#/components/schemas/RunnerTaskOp' } }
+    HubRunnersCreateArguments:
+      type: object
+      additionalProperties: false
+      required: [card]
+      description: >-
+        Arguments for the `runners_create` tool on `POST /api/hub/runners` (`HUB_RUNNERS_TOOLS` in
+        `services/control-api/src/hub-runners-contract.js`). Requires a canonical HTTPS Planka card
+        URL (`card`, max 300 chars, 1-32 decimal digits); bare `cardId` and inline brief fields are
+        refused with HTTP 400. `branch` is accepted only when `pullRequest` is `false` (and is
+        required in that case; at runtime the Control API requires `site-preview/<slug>` on that
+        tenant's primary content repository).
+      properties:
+        card:
+          type: string
+          maxLength: 300
+          pattern: '^https://[a-z0-9][a-z0-9.-]{0,120}(:[0-9]{2,5})?/cards/[0-9]{1,32}$'
+          description: 'https://<boards host>/cards/<id>. The brief, scope, verify steps and budget live on this card.'
+        pullRequest:
+          type: boolean
+          description: >-
+            false pushes site-preview/<slug> on that tenant's content repository and does not open a
+            pull request. Omit or true to open a draft pull request. The Control API refuses main,
+            tags, and any other branch.
+        branch:
+          type: string
+          maxLength: 100
+          pattern: '^[A-Za-z0-9._/-]{1,100}$'
+          description: >-
+            Required when pullRequest is false. Must be exactly site-preview/<slug>. Not accepted
+            otherwise.
+      oneOf:
+        - title: Draft pull request dispatch
+          not: { required: [branch] }
+          properties:
+            pullRequest: { const: true }
+        - title: Direct preview push dispatch
+          required: [pullRequest, branch]
+          properties:
+            pullRequest: { const: false }
+    HubRunnersGetArguments:
+      type: object
+      additionalProperties: false
+      required: [id]
+      description: Arguments for the `runners_get` tool on `POST /api/hub/runners`.
+      properties:
+        id:
+          type: string
+          maxLength: 36
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          description: lowercase UUID of a runner created by a hub admin on this edge
+    HubRunnersListArguments:
+      type: object
+      additionalProperties: false
+      description: Arguments for the `runners_list` tool on `POST /api/hub/runners`.
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: maximum number of runners to return (default 20, max 50)
+        status:
+          type: string
+          maxLength: 20
+          enum: [queued, running, succeeded, failed, timed-out, cancelled]
+          description: optional runner state filter
+    HubRunnersCreateCall:
+      type: object
+      additionalProperties: false
+      required: [name, arguments]
+      properties:
+        name: { const: runners_create }
+        arguments: { $ref: '#/components/schemas/HubRunnersCreateArguments' }
+    HubRunnersGetCall:
+      type: object
+      additionalProperties: false
+      required: [name, arguments]
+      properties:
+        name: { const: runners_get }
+        arguments: { $ref: '#/components/schemas/HubRunnersGetArguments' }
+    HubRunnersListCall:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { const: runners_list }
+        arguments: { $ref: '#/components/schemas/HubRunnersListArguments' }
+    HubRunnersCall:
+      description: >-
+        Tool-call envelope enforced by `HubRunners.call` (`services/control-api/src/hub-runners.js`)
+        on `POST /api/hub/runners`. Only `name` and `arguments` are permitted at the top level; any
+        other top-level key (including a bare `card` or `cardId`) is refused with HTTP 400
+        (`unexpected field <key>`).
+      oneOf:
+        - $ref: '#/components/schemas/HubRunnersCreateCall'
+        - $ref: '#/components/schemas/HubRunnersGetCall'
+        - $ref: '#/components/schemas/HubRunnersListCall'
     Runner:
       type: object
       description: recorded coding runner or sub-agent execution row built from a Planka card (or spoke site_preview_push)
@@ -6857,25 +6956,74 @@ paths:
   /api/hub/runners:
     post:
       security: [ { bearer: [] } ]
-      summary: dispatch a coding runner or sub-agent card for Axle MCP hub-admin (HUB_RUNNERS_ENABLED)
+      summary: hub-admin runner tool call for Axle MCP (HUB_RUNNERS_ENABLED)
       description: >-
         Card-only hub-admin runner edge via Axle MCP (`HUB_RUNNERS_ENABLED=true`,
         `HUB_RUNNERS_ALLOW_WRITES=true` for writes, and a `RUNNER_REPO_POLICIES` entry naming principal
         `human`). On the wire, Axle MCP invokes this endpoint with the tool-call envelope
-        `{ name: "runners_create" | "runners_get" | "runners_list", arguments }` (`hub-runners.js`);
-        `runners_create` `arguments` requires a strict HTTPS `card` URL (`https://<host>/cards/<id>`,
-        1-32 decimal digits, max 300 chars; no bare `cardId` and no inline brief fields) and optionally
-        accepts `pullRequest: false` with `branch: "site-preview/<slug>"` for a card-backed direct preview
-        push onto that tenant's primary content repository (never cardless; `main`, tags, and other branches
-        refused). The underlying card dispatch passes `{"card": "https://boards.example.com/cards/123456"}`
-        only, enforcing the 7,500 UTF-8-byte BRIEF limit (`RUNNER_BRIEF_MAX_BYTES`, refused with 400, never cut)
-        and source citation requirement on draft PRs.
-      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CardDispatch' } } } }
+        (`HubRunnersCall`: `name` is `"runners_create"`, `"runners_get"`, or `"runners_list"`, plus
+        tool-specific `arguments`; any other top-level key such as bare `card` or `cardId` is refused
+        with HTTP 400 `unexpected field <key>`). For `runners_create`, `arguments` requires a strict
+        HTTPS `card` URL (`https://<host>/cards/<id>`, 1-32 decimal digits, max 300 chars; no bare
+        `cardId` and no inline brief fields) and optionally accepts `pullRequest: false` with
+        `branch: "site-preview/<slug>"` for a card-backed direct preview push onto that tenant's
+        primary content repository (never cardless; `main`, tags, and other branches refused). The
+        underlying card dispatch enforces the 7,500 UTF-8-byte BRIEF limit (`RUNNER_BRIEF_MAX_BYTES`,
+        refused with 400, never cut) and source citation requirement on draft PRs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HubRunnersCall' }
+            examples:
+              createDraftPr:
+                summary: Dispatch a Planka card for a draft pull request (runners_create)
+                value:
+                  name: runners_create
+                  arguments:
+                    card: 'https://boards.example.com/cards/123456'
+              createPreviewPush:
+                summary: Dispatch a Planka card for a direct site-preview push (runners_create)
+                value:
+                  name: runners_create
+                  arguments:
+                    card: 'https://boards.example.com/cards/123456'
+                    pullRequest: false
+                    branch: site-preview/example
+              getRunner:
+                summary: Fetch one hub-admin runner by UUID (runners_get)
+                value:
+                  name: runners_get
+                  arguments:
+                    id: '00000000-0000-4000-8000-000000000001'
+              listRunners:
+                summary: List recent hub-admin runners (runners_list)
+                value:
+                  name: runners_list
+                  arguments:
+                    limit: 20
+                    status: running
       responses:
-        '201': { description: queued runner or sub-agent directive, content: { application/json: { schema: { $ref: '#/components/schemas/Runner' } } } }
-        '400': { description: dispatch requires a card or received a disallowed field }
+        '200':
+          description: >-
+            tool result (`runners_create` returns the queued runner view or sub-agent directive;
+            `runners_get` returns one runner view; `runners_list` returns `{ runners: [...] }`)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Runner'
+                  - type: object
+                    required: [runners]
+                    properties:
+                      runners:
+                        type: array
+                        items: { $ref: '#/components/schemas/Runner' }
+        '400': { description: unexpected top-level field, invalid tool arguments, or card validation failure }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { description: hub runners not configured }
+        '404': { description: unknown runners tool or unknown runner on this edge }
+        '502': { description: runner dispatch or upstream failure }
+        '503': { description: hub runners or runners service not configured }
   /api/tenants/{slug}/email-turn:
     parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
     post:

@@ -272,7 +272,7 @@ Image, command, securityContext, serviceAccount and resources are never influenc
 
 1. `POST /api/runners` (hub or `hub-agent` with `runners:create`) and `POST /api/tenants/<slug>/runners`
    (tenant token or hub) accept a card-only body enforced by `assertCardOnlyDispatch`:
-   `{"cardId": "123456"}` (1–32 ASCII decimal digits as a JSON string; JSON numbers are 400 so snowflake ids
+   `{"cardId": "123456"}` (1–32 ASCII decimal digits as a JSON string, trimmed of surrounding whitespace before matching; JSON numbers are 400 so snowflake ids
    are not rounded) and/or `{"card": "https://boards.example.com/cards/123456"}` (canonical/loose HTTPS Planka
    card URL or bare 1–32 decimal-digit string; both must match when both are provided; any extra key is 400).
    `POST /api/hub/runners` (human hub-admin via Axle MCP) receives the Axle MCP tool-call envelope (fields `name` and `arguments` for `runners_create`, `runners_get`, and `runners_list`): `runners_create` requires a strict HTTPS `card` URL (`https://<host>/cards/<id>`, max 300 chars; no bare `cardId` and no inline brief fields) and optionally takes `pullRequest: false` with `branch: "site-preview/<slug>"` for a card-backed direct preview push.

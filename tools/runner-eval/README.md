@@ -86,7 +86,9 @@ executes CLIs only when `--run --dest <dir>` is passed.
 
 ### Hub runner
 
-`hub` writes the card and prints the card-only dispatch body (`{"card": "https://boards.example.com/cards/123456"}` when `--card-id` is set to the card's canonical HTTPS Planka URL, as required by `runners_create`; on `POST /api/runners`, a 1–32 decimal-digit string `cardId` or bare `card` id is also accepted).
+`hub` writes the card and prints the bare card-only dispatch body for `POST /api/runners`
+(`{"card": "https://boards.example.com/cards/123456"}` when `--card-id` is a Planka card URL, or a
+bare 1–32 decimal-digit string).
 Put the markdown on a Planka card first. The Control API reads BRIEF, SCOPE,
 VERIFY, and BUDGET from that card and opens a draft pull request. This tool
 does not merge.
@@ -95,7 +97,9 @@ does not merge.
 python3 -m runner_eval hub replay-overlay-identity --dest /tmp/overlay-card
 ```
 
-`--dispatch` posts that body only when `RUNNER_EVAL_DISPATCH_URL`,
+`--dispatch` posts that bare `card` JSON body directly to `RUNNER_EVAL_DISPATCH_URL`
+(targeting `POST /api/runners`, not the Axle MCP `name`/`arguments` tool-call envelope
+required by `POST /api/hub/runners`) only when `RUNNER_EVAL_DISPATCH_URL`,
 `RUNNER_EVAL_TOKEN`, and `--card-id` are all set. The token is not printed.
 
 ### Baseline CLI
