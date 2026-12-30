@@ -135,6 +135,24 @@ test('flag on fails closed when the card list cannot be read', async () => {
   );
 });
 
+test('instruction dispatch does not skip the hop when approval.instructed cannot be written', async () => {
+  const { runners } = setup({ flag: true, listName: 'Human Review' });
+  runners.audit = {
+    async append() {
+      throw new Error('audit down');
+    },
+  };
+  await assert.rejects(
+    () =>
+      runners.dispatchCard({ card: CARD }, ADMIN, {
+        slug: 'hub',
+        instruction: true,
+        surface: 'pulse-assistant',
+      }),
+    (err) => err.status === 503,
+  );
+});
+
 test('verified admin T1 instruction skips the review-list hop when the flag is on', async () => {
   const { runners, audit } = setup({ flag: true, listName: 'Human Review' });
   const created = await runners.dispatchCard({ card: CARD }, ADMIN, {

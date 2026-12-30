@@ -654,10 +654,11 @@ export async function enqueueApprovalResumed(
     createdAt: ts,
   };
   const res = await enqueueFn(row);
+  const triggered = Boolean(res?.inserted || res?.id || res?.postId);
   return {
-    triggered: Boolean(res?.inserted || res?.id || res?.postId),
-    eventId: res?.id || id,
-    postId: res?.postId || postId,
+    triggered,
+    eventId: triggered ? res?.id || id : null,
+    postId: triggered ? res?.postId || postId : null,
     inserted: res?.inserted !== false,
   };
 }
@@ -750,6 +751,15 @@ export class ApprovalCoordinator {
       log.warn('approval audit append failed', { event, subject, error: err.message });
       if (required) throw new HttpError(503, 'approval audit write failed');
       return null;
+    }
+  }
+
+  async _auditRefusal(event, actor, subject, data, slug = this.hubSlug) {
+    try {
+      await this._auditEvent(event, actor, subject, data, slug, { required: true });
+    } catch (err) {
+      // A failed refusal audit must not turn the refusal into an approval.
+      log.warn('approval refusal audit failed', { event, subject, error: err.message });
     }
   }
 
@@ -996,7 +1006,7 @@ export class ApprovalCoordinator {
   async listApprovals(principal, { status = 'pending', limit = 50 } = {}) {
     const auth = this._assertHumanHubAdmin(principal, 'pulse-assistant', 'T1');
     if (!auth.ok) {
-      await this._auditEvent(
+      await this._auditRefusal(
         'approval.denied',
         principal ? actorOf(principal) : 'anonymous',
         'approvals:list',
@@ -1172,7 +1182,7 @@ export class ApprovalCoordinator {
 
     const previewAuth = this._assertHumanHubAdmin(principal, surface, 'T2');
     if (!previewAuth.ok) {
-      await this._auditEvent(
+      await this._auditRefusal(
         'approval.denied',
         principal ? actorOf(principal) : 'anonymous',
         approvalId,
@@ -1219,7 +1229,7 @@ export class ApprovalCoordinator {
     };
 
     if (!auth.ok) {
-      await this._auditEvent(
+      await this._auditRefusal(
         'approval.denied',
         principal ? actorOf(principal) : 'anonymous',
         approvalId,
@@ -1242,7 +1252,7 @@ export class ApprovalCoordinator {
     if (this.chatIdentities?.directory?.isHubAdminSubject && principal.subject) {
       const live = await this.chatIdentities.directory.isHubAdminSubject(principal.subject);
       if (!live?.ok) {
-        await this._auditEvent(
+        await this._auditRefusal(
           'approval.denied',
           actorOf(principal),
           approvalId,
@@ -1316,7 +1326,7 @@ export class ApprovalCoordinator {
     }
 
     if (payloadHash && loaded.payloadHash && payloadHash !== loaded.payloadHash) {
-      await this._auditEvent(
+      await this._auditRefusal(
         'approval.denied',
         actorOf(principal),
         approvalId,
@@ -1331,7 +1341,6 @@ export class ApprovalCoordinator {
           reason: 'payload_hash_mismatch',
         }),
         loaded.slug,
-        { required: true },
       );
       throw new HttpError(409, 'payloadHash does not match current revision', {
         code: 'payload_hash_mismatch',
@@ -1547,22 +1556,35 @@ export class ApprovalCoordinator {
 
       let resume = { triggered: false, eventId: null };
       if (decision === 'approve') {
-        resume = await enqueueApprovalResumed(this.mentionQueue, {
-          decisionId,
-          targetKind,
-          targetId,
-          planId: targetKind === 'plan' ? targetId : null,
-          requestId: targetKind === 'request' ? targetId : null,
-          cardId: loaded.cardId || (targetKind === 'card' ? targetId : null),
-          threadRef: loaded.threadRef,
-          actionId: loaded.actionId,
-          tierCode: cls.tier,
-          surface,
-          outcome: 'approved',
-          approverSubject: auth.subject,
-          approvedAt: new Date(this.now()).toISOString(),
-          now: this.now,
-        });
+        try {
+          resume = await enqueueApprovalResumed(this.mentionQueue, {
+            decisionId,
+            targetKind,
+            targetId,
+            planId: targetKind === 'plan' ? targetId : null,
+            requestId: targetKind === 'request' ? targetId : null,
+            cardId: loaded.cardId || (targetKind === 'card' ? targetId : null),
+            threadRef: loaded.threadRef,
+            actionId: loaded.actionId,
+            tierCode: cls.tier,
+            surface,
+            outcome: 'approved',
+            approverSubject: auth.subject,
+            approvedAt: new Date(this.now()).toISOString(),
+            now: this.now,
+          });
+        } catch (err) {
+          if (typeof this.store.updateResume === 'function') {
+            await this.store.updateResume(decisionId, { state: 'failed', now: this.now() });
+          }
+          throw err;
+        }
+        if (!resume.triggered || !resume.eventId) {
+          if (typeof this.store.updateResume === 'function') {
+            await this.store.updateResume(decisionId, { state: 'failed', now: this.now() });
+          }
+          throw new HttpError(503, 'approval resume was not queued');
+        }
         await this.store.updateResume(decisionId, {
           resumeEventId: resume.eventId,
           resumedAt: new Date(this.now()).toISOString(),

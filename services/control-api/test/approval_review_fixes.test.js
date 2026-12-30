@@ -666,3 +666,105 @@ test('the single card view follows the current review cycle', async () => {
   assert.equal(view.status, 'pending');
   assert.equal(view.decidedAt, null);
 });
+
+test('a refusal still happens when the refusal audit write fails', async () => {
+  const store = new MemoryApprovalDecisionsStore();
+  await store.putPending({
+    targetKind: 'card',
+    targetId: '9',
+    actionId: 'card.approve',
+    summary: 'Card 9',
+  });
+  const approvals = new ApprovalCoordinator({
+    mentionQueue: new MemoryMentionQueue(),
+    audit: {
+      async append() {
+        throw new Error('audit down');
+      },
+    },
+    store,
+    chatIdentities: {
+      directory: {
+        async isHubAdminSubject() {
+          return { ok: false, reason: 'not_hub_admin' };
+        },
+      },
+    },
+  });
+  await assert.rejects(
+    () => approvals.listApprovals({ kind: 'assistant', role: 'hub-admin', binding: 'hub' }),
+    (err) => err.status === 403,
+  );
+  await assert.rejects(
+    () =>
+      approvals.decide(
+        { kind: 'assistant', role: 'hub-admin', binding: 'hub' },
+        'card:9',
+        'approve',
+      ),
+    (err) => err.status === 403,
+  );
+  await assert.rejects(
+    () => approvals.decide(ADMIN, 'card:9', 'approve'),
+    (err) => err.status === 403 && err.details?.code === 'not_hub_admin',
+  );
+  assert.equal(await store.findLatestByTarget('card', '9'), null);
+
+  const req = {
+    id: 'req-hash',
+    slug: 'hub',
+    kind: 'budget',
+    status: 'needs-human',
+    payload: { amount: 1 },
+    updatedAt: new Date().toISOString(),
+  };
+  const requests = new ApprovalCoordinator({
+    requests: {
+      async get() {
+        return { ...req };
+      },
+      async approve() {
+        throw new Error('should not approve');
+      },
+    },
+    mentionQueue: new MemoryMentionQueue(),
+    audit: {
+      async append() {
+        throw new Error('audit down');
+      },
+    },
+    confirmations: new ConfirmationStore(),
+    store: new MemoryApprovalDecisionsStore(),
+  });
+  await assert.rejects(
+    () => requests.decide(ADMIN, 'req:req-hash', 'approve', { payloadHash: 'stale' }),
+    (err) => err.status === 409,
+  );
+  assert.equal(req.status, 'needs-human');
+});
+
+test('an approval does not report success when resume delivery fails', async () => {
+  const store = new MemoryApprovalDecisionsStore();
+  await store.putPending({
+    targetKind: 'card',
+    targetId: '9',
+    actionId: 'card.approve',
+    summary: 'Card 9',
+  });
+  const approvals = new ApprovalCoordinator({
+    mentionQueue: {
+      async enqueue() {
+        return { inserted: false, status: 'full' };
+      },
+    },
+    audit: new FakeAudit(),
+    store,
+  });
+  await assert.rejects(
+    () => approvals.decide(ADMIN, 'card:9', 'approve'),
+    (err) => err.status === 503,
+  );
+  const latest = await store.findLatestByTarget('card', '9');
+  assert.equal(latest.state, 'failed');
+  assert.equal(latest.resumeEventId, null);
+});

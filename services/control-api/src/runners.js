@@ -2961,7 +2961,15 @@ export class Runners {
     if (topology || protectedHit || cls.tier !== 'T1') {
       return { skippedHop: false };
     }
-    await this.audit?.append?.({ ...auditBase, event: 'approval.instructed' });
+    let instructed = null;
+    try {
+      instructed = await this.audit?.append?.({ ...auditBase, event: 'approval.instructed' });
+    } catch {
+      throw new HttpError(503, 'approval audit write failed');
+    }
+    if (!instructed?.id && !instructed?.auditId) {
+      throw new HttpError(503, 'approval audit write failed');
+    }
     return { skippedHop: true };
   }
 
