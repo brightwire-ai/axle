@@ -1536,6 +1536,211 @@ test('a pinned seat stays on its LiteLLM tail when that family is down, even if 
   await s.cleanup();
 });
 
+test('a chain naming the previous OpenAI subscription model stays managed across a default change', async () => {
+  const previous = 'openai/gpt-5.5';
+  const next = 'openai/gpt-5.6-terra';
+  const later = 'openai/gpt-5.6-luna';
+  const s = await setup({
+    entries: {
+      main: {
+        name: 'Main',
+        model: { primary: XAI, fallbacks: [previous, 'litellm/default'] },
+      },
+      ops: {
+        name: 'Ops',
+        model: { primary: XAI, fallbacks: [previous, 'litellm/default'] },
+      },
+    },
+    providers: [oauth('xai'), oauth('openai')],
+    reconcilerOptions: { models: { xai: XAI, openai: next } },
+  });
+  await fs.writeFile(
+    join(s.overlayDir, STATE_FILE),
+    JSON.stringify(
+      {
+        version: 1,
+        seats: {
+          main: {
+            model: {
+              base: { value: 'litellm/default', refs: ['litellm/default'] },
+              written: { primary: previous, fallbacks: ['litellm/default'] },
+            },
+          },
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  const beforeSnap = await snap(s);
+  const policies = Object.fromEntries(
+    (await s.chainer.seatPolicies(beforeSnap.list)).map((p) => [p.agentId, p.policy]),
+  );
+  assert.deepEqual(policies, { main: 'subscription', ops: 'subscription' });
+
+  const first = await s.chainer.reconcile(beforeSnap);
+  assert.equal(first.status, 'applied');
+  const e = await s.overlay();
+  const want = { primary: XAI, fallbacks: [next, 'litellm/default'] };
+  assert.deepEqual(e.main.model, want);
+  assert.deepEqual(e.ops.model, want);
+  assert.deepEqual(e.main.subagents.model, want);
+  const statePath = join(s.overlayDir, STATE_FILE);
+  const stateRaw = await fs.readFile(statePath, 'utf8');
+  const state = JSON.parse(stateRaw);
+  for (const ref of [XAI, previous, next]) {
+    assert.ok(
+      state.knownSubscriptionRefs?.includes(ref),
+      `expected ${ref} in persisted knownSubscriptionRefs`,
+    );
+  }
+
+  assert.equal((await s.chainer.reconcile(await snap(s))).status, 'noop');
+  assert.equal(
+    await fs.readFile(statePath, 'utf8'),
+    stateRaw,
+    'steady tick must not rewrite the state file',
+  );
+
+  // Move default again and reset ops to the older model even though no seat's `written` names it.
+  const doc = parseJson5(await s.raw());
+  doc.entries.ops.model = { primary: XAI, fallbacks: [previous, 'litellm/default'] };
+  await fs.writeFile(join(s.overlayDir, 'agents.local.json5'), JSON.stringify(doc));
+  const secondChainer = s.make({ models: { xai: XAI, openai: later } });
+  assert.equal((await secondChainer.reconcile(await snap(s))).status, 'applied');
+  assert.deepEqual((await s.overlay()).ops.model, {
+    primary: XAI,
+    fallbacks: [later, 'litellm/default'],
+  });
+
+  // Sign-out restores main's exact recorded string base.
+  s.gw.providers = [];
+  assert.equal((await secondChainer.reconcile(await snap(s))).status, 'applied');
+  assert.equal((await s.overlay()).main.model, 'litellm/default');
+  await s.cleanup();
+});
+
+test('foreign pins stay untouched across a subscription default change', async () => {
+  const previous = 'openai/gpt-5.5';
+  const next = 'openai/gpt-5.6-terra';
+  const entries = {
+    codexPin: {
+      name: 'CodexPin',
+      model: { primary: 'openai-codex/gpt-5.5', fallbacks: ['litellm/default'] },
+    },
+    geminiPin: {
+      name: 'GeminiPin',
+      model: { primary: 'gemini/gemini-2.5-pro', fallbacks: ['litellm/default'] },
+    },
+    unrelatedOpenai: {
+      name: 'UnrelatedOpenai',
+      model: { primary: XAI, fallbacks: ['openai/gpt-4.1', 'litellm/default'] },
+    },
+    bareSubPin: { name: 'BareSubPin', model: previous },
+    managed: {
+      name: 'Managed',
+      model: { primary: XAI, fallbacks: [previous, 'litellm/default'] },
+    },
+  };
+  const s = await setup({
+    entries,
+    providers: [oauth('xai'), oauth('openai')],
+    reconcilerOptions: { models: { xai: XAI, openai: next } },
+  });
+  await fs.writeFile(
+    join(s.overlayDir, STATE_FILE),
+    JSON.stringify(
+      {
+        version: 1,
+        seats: {
+          managed: {
+            model: {
+              base: { value: 'litellm/default', refs: ['litellm/default'] },
+              written: { primary: previous, fallbacks: ['litellm/default'] },
+            },
+          },
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  const beforeSnap = await snap(s);
+  const policies = Object.fromEntries(
+    (await s.chainer.seatPolicies(beforeSnap.list)).map((p) => [p.agentId, p.policy]),
+  );
+  assert.deepEqual(policies, {
+    codexPin: 'pinned',
+    geminiPin: 'pinned',
+    unrelatedOpenai: 'pinned',
+    bareSubPin: 'pinned',
+    managed: 'subscription',
+  });
+
+  const r = await s.chainer.reconcile(beforeSnap);
+  assert.equal(r.status, 'applied');
+  const e = await s.overlay();
+  assert.deepEqual(e.managed.model, { primary: XAI, fallbacks: [next, 'litellm/default'] });
+  assert.deepEqual(e.codexPin.model, entries.codexPin.model);
+  assert.deepEqual(e.geminiPin.model, entries.geminiPin.model);
+  assert.deepEqual(e.unrelatedOpenai.model, entries.unrelatedOpenai.model);
+  assert.equal(e.bareSubPin.model, entries.bareSubPin.model);
+  await s.cleanup();
+});
+
+test('unchanged defaults keep existing behavior, and a stateless registry default is recognized', async () => {
+  const s = await setup({
+    entries: {
+      main: { name: 'Main', model: 'litellm/default' },
+      chained: { name: 'Chained', model: { primary: XAI, fallbacks: [OPENAI, 'litellm/default'] } },
+      unrelated: {
+        name: 'Unrelated',
+        model: { primary: XAI, fallbacks: ['openai/gpt-4.1', 'litellm/default'] },
+      },
+    },
+    defaults: { primary: 'litellm/default', fallbacks: [] },
+    providers: [oauth('xai'), oauth('openai')],
+    reconcilerOptions: { models: { xai: XAI, openai: OPENAI } },
+  });
+  assert.equal((await s.chainer.reconcile(await snap(s))).status, 'applied');
+  const e = await s.overlay();
+  const want = { primary: XAI, fallbacks: [OPENAI, 'litellm/default'] };
+  assert.deepEqual(e.main.model, want);
+  assert.deepEqual(e.chained.model, want);
+  assert.deepEqual(e.unrelated.model, {
+    primary: XAI,
+    fallbacks: ['openai/gpt-4.1', 'litellm/default'],
+  });
+  const statePath = join(s.overlayDir, STATE_FILE);
+  const stateRaw = await fs.readFile(statePath, 'utf8');
+  assert.equal((await s.chainer.reconcile(await snap(s))).status, 'noop');
+  assert.equal(await fs.readFile(statePath, 'utf8'), stateRaw);
+  await s.cleanup();
+
+  // No prior state file: a chain holding the canonical registry default is still recognized.
+  const next = 'openai/gpt-5.6-terra';
+  const fresh = await setup({
+    entries: {
+      seeded: { name: 'Seeded', model: { primary: XAI, fallbacks: [OPENAI, 'litellm/default'] } },
+      unrelated: {
+        name: 'Unrelated',
+        model: { primary: XAI, fallbacks: ['openai/gpt-4.1', 'litellm/default'] },
+      },
+    },
+    defaults: { primary: 'litellm/default', fallbacks: [] },
+    providers: [oauth('xai'), oauth('openai')],
+    reconcilerOptions: { models: { xai: XAI, openai: next } },
+  });
+  assert.equal((await fresh.chainer.reconcile(await snap(fresh))).status, 'applied');
+  const fe = await fresh.overlay();
+  assert.deepEqual(fe.seeded.model, { primary: XAI, fallbacks: [next, 'litellm/default'] });
+  assert.deepEqual(fe.unrelated.model, {
+    primary: XAI,
+    fallbacks: ['openai/gpt-4.1', 'litellm/default'],
+  });
+  await fresh.cleanup();
+});
+
 function refsOfModel(value) {
   if (typeof value === 'string') return [value];
   return [value?.primary, ...(value?.fallbacks || [])].filter(Boolean);
