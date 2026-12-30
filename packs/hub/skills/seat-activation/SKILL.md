@@ -29,9 +29,26 @@ personas; anything else goes back on the card as `## REPORT blocked` and the req
 
 ## 2. Pack PR (coding runner)
 
-Create a card with `## BUDGET` `runner: coding`, `budget_usd: 5`, `timeout_seconds: 1800`, and
-`## SCOPE` `repo: <agent-packs repo>`, `owns:` `tenants/<slug>/**`, then
-`control_api_request POST /api/runners {"cardId": "<id>"}`. The brief says, in these words
+Create a card whose description is:
+```
+## BRIEF
+seat activation: compose the department pack
+compose, never copy: add the department to composes in pack.yaml.
+defaults/agents.local.json5: one entry per new seat.
+edit in place: keep every existing comment, history line and entry.
+tenant version bump; run the pack checks; push only when all pass.
+
+## SCOPE
+repo: <agent-packs repo>
+owns:
+- tenants/<slug>/**
+
+## BUDGET
+runner: coding
+budget_usd: 5
+timeout_seconds: 1800
+```
+Then `control_api_request POST /api/runners {"cardId": "<id>"}`. The brief says, in these words
 (GT18: three runner passes got this wrong), under `## BRIEF`:
 - **compose, never copy**: add `<department>` to `composes` in `pack.yaml`. Do not copy the department's skills,
   fixtures or persona `.md` files into the tenant; the department pack ships them. Composing brings every

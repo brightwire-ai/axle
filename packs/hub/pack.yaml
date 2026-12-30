@@ -1004,7 +1004,7 @@ files:
   - path: skills/k8s-fault-tree/SKILL.md
     sha256: f13dd6912042be96c825e7f807ce984ef34180b20c98df0038f53ff400391c55
   - path: skills/lesson-distiller/SKILL.md
-    sha256: 9e665c9aeb59975e38352dd600eb2c4a9c5087546e46ab8555822b07d2e924b1
+    sha256: 54e899a2b217cdad900ab3aaac6964941d057b92d4b76f31b8b76e33723b2db4
   - path: skills/mcp-tool-description-testing/SKILL.md
     sha256: 47ca2fcf4e82b4af92c6b6c624cb9a306bc7dda61ffaaa86bc947ce1acd368ac
   - path: skills/model-perf-audit/SKILL.md
@@ -1018,7 +1018,7 @@ files:
   - path: skills/pack-authoring/SKILL.md
     sha256: 60d627311e24bc96eef4cd612ef3ae0e412c477283969625e67a73356c4c40b2
   - path: skills/plan-document/SKILL.md
-    sha256: d643b8a61143145b60aeacc2c6e5ca34794a2950358946a5861155d0bdf3f1d8
+    sha256: 57cafeb73b6cc703e3c3025aa740049e9b52e4d338dce26bedb40cfe17b8b7d8
   - path: skills/platform-issue/SKILL.md
     sha256: 2b481f80544ffb09838889e927b035ca8567b9bf00931e70a252815acb570423
   - path: skills/pr/CREDITS.md
@@ -1030,7 +1030,7 @@ files:
   - path: skills/pr/check.sh
     sha256: a6c6a38c0e088eb71748d10bb5451a40f3b21597973573d1dbc21feec19b4416
   - path: skills/seat-activation/SKILL.md
-    sha256: 70362979846e695e903c3c94d8c667cdb16fd3ea69faca5fc43a979822ac02c8
+    sha256: d6e31bc0f70b72d389914b62139fccb88341913748ea50a5321f1b2548930f45
   - path: skills/specialist-verification/SKILL.md
     sha256: 2ce2293fbe5535f2e18fc70f0de14c1f2d8b1181e0b1f5c15089e9e5609956c2
   - path: skills/specialist-verification/check.sh
@@ -1084,4 +1084,4 @@ files:
   - path: skills/wayfinder/check.sh
     sha256: 2871fb4acde18dbf5eadf10688f5f8c1928c662a0883fa0a6316a2a8ba153303
   - path: skills/wiki-upkeep/SKILL.md
-    sha256: 5e404392dd4868b719d8d7ca63c42f22379c5c74fb2253778b10f77fea4ba7db
+    sha256: 634389f576fcc9255f90bcc9afa03cfecbf8cea47ba69466f1774e41677a11c4

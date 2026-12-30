@@ -654,13 +654,12 @@ Procedure (Carlos, skill `wiki-upkeep`, cron `hub-wiki-upkeep` at 13:00 UTC, age
    the sections, keep "Changed on" newest first with a dated line naming the source
    (`- <date> — <what> (<repo>#<n> / ADR-nnn)`), mark unbuilt things "planned", and add a dated
    entry to `whats-new.md`. Never paste code, hostnames, bucket names, digests or secret names.
-5. **One runner PR.** Brief exactly one runner against the docs repo:
-   `title: wiki: <YYYY-MM-DD> — <n> pages from <m> merged changes`, `reason: wiki upkeep <since>..<until>`,
-   `ticket: wiki-<YYYY-MM-DD>`, `review: true`, `task.ops` = one `write` per changed page under
-   `wiki/` (the repo policy refuses anything else; 20 ops and 64 KiB total, so keep pages small),
-   `body` = per page one line `- wiki/<page>.md: <what changed> — sources: <repo>#<n>, ADR-nnn` (the
-   reviewer needs the sources: a body that cites none gets `request_changes`), ending with the PR
-   footer the docs conventions require. No wiki change: no runner, one line in `memory/<date>.md`.
+5. **Card dispatch.** Create a card whose BRIEF carries short source excerpts, and dispatch it
+   with `control_api_request POST /api/runners {"cardId": "<id>"}`. SCOPE names the docs repo,
+   ticket `wiki-<YYYY-MM-DD>-<card n>`, and the owned wiki paths. A non-final split card does not
+   own `wiki/whats-new.md`. The final card owns it and lists every functional pull request from
+   the run. The BRIEF cites a source per page; a body that cites none gets `request_changes`.
+   No wiki change: no runner, one line in `memory/<date>.md`.
 6. **Review and merge.** Gabriela reviews (routine path `<docs repo>:wiki/**`) and checks each page
    against the cited sources, which the Control API fetches for her prompt (titles and changed files
    of the cited PRs). On `approve` the Control API waits for the head commit's checks. When the base
@@ -679,7 +678,8 @@ Procedure (Carlos, skill `wiki-upkeep`, cron `hub-wiki-upkeep` at 13:00 UTC, age
    minutes and the rag indexer follows on its schedule. Customer spokes do not receive the wiki
    unless a human enables it for that tenant (`docs/runbooks/tenant-migration.md`).
 8. **Record.** In `memory/<date>.md`: the window, pages changed, runner id, review id. Follow the
-   runner once per later turn (`GET /api/runners/<id>`, `GET /api/reviews?status=approved`).
+   runner once per later turn: `GET /api/runners/<id>`, then after mark-ready `GET /api/reviews?limit=20`,
+   using the review row whose `createdAt` is after the ready call and whose `headSha` is the current head.
 
 Keeping **this guide** current is unchanged: when `practiceChanges` is non-empty, check whether the
 section already says what the change says (`GET /api/docs` on the guide), drop the covered lines,

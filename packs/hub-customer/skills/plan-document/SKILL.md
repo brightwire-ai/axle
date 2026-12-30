@@ -24,8 +24,8 @@ metadata:
 A plan says how a change would be made and proved; a PRD says what and why. Both are documents in
 the platform repository (`{AXLE_REPO}`: `docs/plan/<topic>-plan.md`, `docs/prd/<topic>-prd.md`), so
 they are reviewed like code, versioned, and readable by every seat. You research from what is
-actually in the repositories, never from memory alone; you write the document whole from the
-template; a coding runner opens it as a **draft** PR; the `reviewer` seat reviews it against the sources you
+actually in the repositories, never from memory alone; the runner writes the document whole from the
+template and the BRIEF; a coding runner opens it as a **draft** PR; the `reviewer` seat reviews it against the sources you
 cite; a **human** marks it ready and merges. You never merge, never push, never touch code paths.
 
 ## Tools
@@ -114,7 +114,7 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
    `docs/status/**`. Measure the BRIEF against 7,500 bytes. Keep the runner id.
    After dispatch, read `GET /api/runners/<id>` and continue only when `task.draft === true`. A
    missing `task.draft` field, a non-200 response, or a read error all count as not-draft. On
-   not-draft, post `## REPORT blocked` with the runner id, and do not report the plan as opened.
+   not-draft, post `## REPORT blocked` on the dispatched card with the runner id, and do not report the plan as opened.
 6. **Follow once per later turn.** `GET /api/runners/<id>`: continue only when `task.draft === true`;
    `pr.url` when it succeeded (a `failed` runner: read `result.log`, fix the brief, resubmit once,
    then escalate). `GET /api/reviews?limit=5`: the reviewer seat's `verdict` and findings. On

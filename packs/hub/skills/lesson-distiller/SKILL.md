@@ -92,10 +92,12 @@ timeout_seconds: 1200
 
 `control_api_request POST /api/runners {"cardId": "<id>"}`. The rules the card must satisfy:
 
-- **One artefact.** One skill file, **or** one fixture, **or** one doc. Not two, not a
-  refactor, not a rename across the pack.
-- **One eval fixture case** that encodes the symptom, so the next regression fails the eval
-  instead of reaching a spoke.
+- **One proposal.** The card owns one artefact path and one eval fixture path. The artefact
+  is one skill file, one fixture, or one doc. When the artefact is that fixture, `owns:`
+  lists the fixture once. The runner changes only the owned paths: it fixes the artefact
+  and adds one eval case to the owned fixture, so the next regression fails the eval
+  instead of reaching a spoke. Not a second artefact, not a refactor, not a rename across
+  the pack.
 - **Cites a source**: `owner/repo#N`, an ADR, or a `docs/status/*.md` note. An unsourced
   proposal is refused by the reviewer by rule.
 - **Ends with the trailer** `lesson: <comma-separated lesson ids>` as the last line of the
@@ -152,7 +154,9 @@ Nothing eligible: post the note anyway (it is the evidence the run happened) and
 ## Verification
 
 - Every PR this skill opened is a draft (`task.draft === true` on `GET /api/runners/<id>`),
-  touches one artefact, adds one eval case and ends with a `lesson:` trailer.
+  owns one artefact path and one eval fixture path (the same path when the artefact is the
+  fixture), changes only those owned paths, adds one eval case, and ends with a `lesson:`
+  trailer.
 - Every lesson in a proposed cluster reads back `proposed` with the same `proposalPr`.
 - No run opened more than 5 proposals, and no rejected `dedupeKey` was re-proposed without new
   evidence.

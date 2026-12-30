@@ -109,6 +109,7 @@ function materializeTemplate(text) {
     .replaceAll('<topic>', 'site-plan')
     .replaceAll('<change>', 'replace the site module')
     .replaceAll('<human>', 'operator')
+    .replaceAll('<date>-<note>', '2026-12-29-eval-miss')
     .replaceAll('<date>', '2026-12-29')
     .replaceAll('<three lines>', 'Replace the site module.')
     .replaceAll('<short facts>', 'The current site module is documented.')
@@ -117,31 +118,6 @@ function materializeTemplate(text) {
     .replaceAll('owner/repo#N', 'example-org/platform#12')
     .replaceAll('ADR-00N', 'ADR-006')
     .replaceAll('(basis)', '(runner minutes)');
-}
-
-function seatCardFromSkill(text) {
-  if (!text.includes('budget_usd: 5') || !text.includes('timeout_seconds: 1800')) {
-    return null;
-  }
-  return [
-    '## BRIEF',
-    'seat activation: compose the department pack',
-    'compose, never copy: add the department to composes in pack.yaml.',
-    'defaults/agents.local.json5: one entry per new seat.',
-    'edit in place: keep every existing comment, history line and entry.',
-    'tenant version bump; run the pack checks; push only when all pass.',
-    '',
-    '## SCOPE',
-    'repo: example-org/agent-packs',
-    'owns:',
-    '- tenants/roster-canary/**',
-    '',
-    '## BUDGET',
-    'runner: coding',
-    'budget_usd: 5',
-    'timeout_seconds: 1800',
-    '',
-  ].join('\n');
 }
 
 test('card-only dispatch bodies are accepted and extras are refused', () => {
@@ -192,12 +168,6 @@ test('card templates extracted from the hub packs parse with no dispatch gaps', 
         throw err;
       }
       const templates = extractCardTemplates(text);
-      if (skill.endsWith('seat-activation/SKILL.md')) {
-        const card = seatCardFromSkill(text);
-        assert.ok(card, `${pack}/${skill} must name the seat-activation budget`);
-        extracted.push({ file: `${pack}/${skill}`, description: card });
-        continue;
-      }
       assert.ok(templates.length > 0, `${pack}/${skill} must contain a card template`);
       for (const template of templates) {
         extracted.push({
@@ -219,6 +189,50 @@ test('card templates extracted from the hub packs parse with no dispatch gaps', 
     );
     const body = runnerBodyFromCard(spec, { card: null, cardId: CARD_ID });
     assert.equal(body.task.kind, 'llm', item.file);
+  }
+});
+
+test('lesson-distiller owns one artefact and one eval fixture', () => {
+  const text = readFileSync(join(ROOT, 'packs/hub/skills/lesson-distiller/SKILL.md'), 'utf8');
+  assert.match(text, /owns one artefact path and one eval fixture path/);
+  assert.doesNotMatch(text, /\*\*One artefact\.\*\*/);
+  const templates = extractCardTemplates(text);
+  assert.equal(templates.length, 1);
+  const spec = parseCardBrief(materializeTemplate(templates[0]), { cardId: CARD_ID });
+  assert.deepEqual(spec.owns, [
+    'hub/skills/wiki-upkeep/SKILL.md',
+    'hub/fixtures/wiki-upkeep.eval.yaml',
+  ]);
+});
+
+test('wiki-upkeep non-final and final cards own different paths', () => {
+  for (const pack of PACKS) {
+    const text = readFileSync(join(ROOT, pack, 'skills/wiki-upkeep/SKILL.md'), 'utf8');
+    const templates = extractCardTemplates(text).map((template) => materializeTemplate(template));
+    assert.equal(templates.length, 2, `${pack} must contain non-final and final wiki cards`);
+    const specs = templates.map((template) => parseCardBrief(template, { cardId: CARD_ID }));
+    const nonFinal = specs.find((spec) => !spec.owns.includes('wiki/whats-new.md'));
+    const finalCard = specs.find((spec) => spec.owns.includes('wiki/whats-new.md'));
+    assert.ok(nonFinal, `${pack} non-final card must not own wiki/whats-new.md`);
+    assert.ok(finalCard, `${pack} final card must own wiki/whats-new.md`);
+    assert.match(nonFinal.brief, /Do not touch wiki\/whats-new\.md/);
+    assert.doesNotMatch(nonFinal.brief, /wiki\/whats-new\.md:/);
+    assert.match(finalCard.brief, /every functional pull request from this run/);
+  }
+});
+
+test('seat-activation card is parsed from the skill template', () => {
+  for (const pack of PACKS) {
+    const text = readFileSync(join(ROOT, pack, 'skills/seat-activation/SKILL.md'), 'utf8');
+    const templates = extractCardTemplates(text);
+    assert.equal(templates.length, 1, `${pack} seat-activation must contain one card template`);
+    const spec = parseCardBrief(materializeTemplate(templates[0]), { cardId: CARD_ID });
+    assert.equal(spec.repo, 'example-org/agent-packs');
+    assert.deepEqual(spec.owns, ['tenants/roster-canary/**']);
+    assert.equal(spec.budgetUsd, 5);
+    assert.equal(spec.timeoutSeconds, 1800);
+    assert.match(spec.brief, /compose, never copy/);
+    assert.deepEqual(dispatchGaps(materializeTemplate(templates[0])), []);
   }
 });
 

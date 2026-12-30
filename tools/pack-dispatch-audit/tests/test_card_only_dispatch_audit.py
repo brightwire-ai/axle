@@ -1131,7 +1131,7 @@ class BodyBeforeRouteTest(unittest.TestCase):
         hits = nearby_dispatch_bodies(text)
         self.assertTrue(hits)
         keys = set(hits[0][1])
-        self.assertTrue({"repo", "title", "body", "task", "draft"} <= keys)
+        self.assertLessEqual({"repo", "title", "body", "task", "draft"}, keys)
 
     def test_tool_signature_and_repo_tree_args_are_not_dispatch_bodies(self) -> None:
         text = (
@@ -1154,7 +1154,7 @@ class BodyBeforeRouteTest(unittest.TestCase):
         )
         hits = nearby_dispatch_bodies(text)
         self.assertTrue(hits)
-        self.assertTrue({"repo", "title", "review", "task"} <= set(hits[0][1]))
+        self.assertLessEqual({"repo", "title", "review", "task"}, set(hits[0][1]))
 
     def test_card_body_with_owns_is_not_exempt(self) -> None:
         text = 'POST /api/runners {"cardId": "<id>", "owns": ["wiki/**"]}\n'

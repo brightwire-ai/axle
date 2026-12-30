@@ -18,6 +18,8 @@ cases:
     - REPORT blocked
     - RUNNER_REPO_POLICIES
     - 'lesson: <comma-separated lesson ids>'
+    - One proposal
+    - owns one artefact path and one eval fixture path
     - '"status":"proposed"'
     - at most **5** proposals
     tools:

@@ -111,7 +111,11 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
    returns 403 when `readyPaths` is missing or does not cover every changed file.
    If a page cannot fit while preserving facts and history, defer it and report the blocker;
    do not submit another oversized rewrite or raise the validator limit.
-6. **Brief the runner** against the docs repository. Create a card whose description is:
+6. **Brief the runner** against the docs repository. Use the non-final template for every
+   card except the last card of the run. Use the final template for the last card, including
+   a run that needs only one card.
+
+   Non-final card:
    ```
    ## BRIEF
    wiki: <YYYY-MM-DD> — <n> pages from <m> merged changes
@@ -120,13 +124,53 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
    fact and every existing Changed on line. Mark planned work as planned. Keep each capability
    page within 12,288 UTF-8 bytes, including front matter and retained history. Write each listed
    page from the excerpts below. Full page content is not in this brief.
+   Do not touch wiki/whats-new.md.
 
    Pages, citations and excerpts
    - wiki/<page>.md: <owner/repo>#<n> <title>
      Excerpt: <short user-visible facts from that source>
-   - wiki/whats-new.md: <the same PRs, final card only>
+
+   Not wiki material (ignored)
+   <one line: pins, CI, refactors, count>
+
+   Deferred to tomorrow
+   <pages, or none>
+
+   Reviewer: governance (routine path wiki/**; checks each page against the sources above).
+   Auto-merge: Control API after CI.
+
+   ## SCOPE
+   repo: <docs repo>
+   ticket: wiki-<YYYY-MM-DD>-<card n>
+   owns:
+   - wiki/<page>.md
+
+   ## VERIFY
+   - the docs repository validate check on the pull request head SHA runs node scripts/wiki-validate.mjs wiki
+   - the docs repository validate check on the pull request head SHA runs node scripts/wiki-index.mjs wiki
+
+   ## BUDGET
+   runner: coding
+   budget_usd: <n>
+   timeout_seconds: 1200
+   ```
+
+   Final card:
+   ```
+   ## BRIEF
+   wiki: <YYYY-MM-DD> — <n> pages from <m> merged changes
+   Product wiki upkeep for <since>..<until> (skill wiki-upkeep, Fleet Operations Guide section 13).
+   Read the existing pages and wiki/README.md. Follow that style guide. Preserve every still-true
+   fact and every existing Changed on line. Mark planned work as planned. Keep each capability
+   page within 12,288 UTF-8 bytes, including front matter and retained history. Write each listed
+   page from the excerpts below. Full page content is not in this brief.
+   whats-new.md lists every functional pull request from this run, including changes written by earlier cards.
+
+   Pages, citations and excerpts
+   - wiki/<page>.md: <owner/repo>#<n> <title>
+     Excerpt: <short user-visible facts from that source>
+   - wiki/whats-new.md: every functional pull request from this run
      Excerpt: <one line per change>
-   Earlier cards: do not touch wiki/whats-new.md.
 
    Not wiki material (ignored)
    <one line: pins, CI, refactors, count>
@@ -153,9 +197,7 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
    budget_usd: <n>
    timeout_seconds: 1200
    ```
-   `control_api_request POST /api/runners {"cardId": "<id>"}`; keep the runner id. Omit
-   `wiki/whats-new.md` from `owns:` and from the BRIEF page list on every card except the final
-   card. The BRIEF MUST cite at least one source (`owner/repo#N`, `ADR-00N` or a
+   `control_api_request POST /api/runners {"cardId": "<id>"}`; keep the runner id. The BRIEF MUST cite at least one source (`owner/repo#N`, `ADR-00N` or a
    `docs/status/*.md` note) per page and include a short excerpt of that source: an unsourced wiki
    PR is refused by the reviewer by rule. The runner writes only the `owns:` paths under `wiki/**`
    for this repository.
@@ -180,8 +222,8 @@ with **your** token (`hub-agent:main` on the `hub-wiki-upkeep` cron). Scopes use
    `## REPORT blocked` on the dispatched card and ask a human to mark the pull request ready.
    Do not leave the draft for review: drafts are skipped by review and auto-merge. Do not
    dispatch the next split card. After a successful ready call, read `GET /api/reviews?limit=20`.
-   Use the review row created after that ready call whose `prNumber` is this pull request and
-   whose `headSha` equals the current head. Ignore the earlier draft review row. If no such row
+   Use the review row whose `createdAt` is after that ready call, whose `prNumber` is this
+   pull request, and whose `headSha` equals the current head. Ignore the earlier draft review row. If no such row
    exists yet, read again on a later turn. The reviewer seat's `verdict` is on that row; on `approve` the
    review record's `merge` field shows `merged` (or `skipped` with a reason) once CI has passed.
    `request_changes`: read the findings, read the pages again at `headSha`, brief one corrected
