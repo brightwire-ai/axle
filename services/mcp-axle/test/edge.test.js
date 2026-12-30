@@ -7,7 +7,9 @@ import {
   PREMIUM_MODEL_USE_SKILL,
   SHIPPED_SKILLS_REPO,
 } from '../../control-api/src/shipped-skills-path.js';
+import { OBSERVER_REPO_WRITE_TOOLS } from '../src/allowed-tools.js';
 import { allowedToolNames, authorize, callTool, capabilities, toolCatalog } from '../src/edge.js';
+import { EFFECTIVE_CAPABILITY_NOTE } from '../src/effective-capability-categories.js';
 import { createEdgeServer, INITIALIZE_INSTRUCTIONS, toolContent } from '../src/server.js';
 
 const principal = {
@@ -2319,13 +2321,17 @@ test('hub repo writes are catalogued for hub agents, withheld from spoke princip
   );
   assert.deepEqual(capabilities({}, spoke).repoWrites, []);
   assert.ok(capabilities({}, spoke).withheld.some((tool) => tool.name === 'repos_pull_merge'));
-  assert.ok(capabilities().repoWrites.includes('repos_comment'));
-  assert.ok(capabilities().repoWrites.includes('repos_pull_merge'));
+  assert.deepEqual(capabilities().repoWrites, []);
+  assert.equal(capabilities().catalog.authoritative, false);
+  assert.ok(capabilities().catalog.repoWrites.includes('repos_comment'));
+  assert.ok(capabilities().catalog.repoWrites.includes('repos_pull_merge'));
 
   const auth = {
     principal: { kind: 'hub-agent', role: 'admin', persona: 'carlos', binding: 'hub' },
     controlToken: 'api-token',
   };
+  assert.ok(capabilities({}, auth.principal).repoWrites.includes('repos_comment'));
+  assert.ok(capabilities({}, auth.principal).repoWrites.includes('repos_pull_merge'));
   const seen = [];
   const fetchImpl = async (url, init) => {
     seen.push({
@@ -4591,4 +4597,174 @@ test('hub agents can call requests_applied (20+ char evidence) and requests_need
   assert.equal(parked.decidedBy, 'hub-agent:sonya-support');
   assert.equal(seen[1].url, 'http://control.internal/api/requests/req-2/needs-human');
   assert.deepEqual(seen[1].body, { note: 'Delete policy requires human approval' });
+});
+
+test('operator_capabilities reconciles reads and repoWrites to effective allowedTools across observer, spoke, admin, and gated fixtures', async () => {
+  const assertReconciled = (caps, label) => {
+    const allowed = new Set(caps.allowedTools);
+    for (const name of [...caps.reads, ...caps.repoWrites]) {
+      assert.ok(allowed.has(name), `${label}: ${name} must be in allowedTools`);
+    }
+    assert.equal(caps.catalog.authoritative, false, `${label}: catalog must be non-authoritative`);
+    assert.equal(
+      caps.note,
+      EFFECTIVE_CAPABILITY_NOTE,
+      `${label}: note must state per-repository authorization`,
+    );
+  };
+  const noFetch = async () => {
+    throw new Error('must not be called');
+  };
+
+  // 1. Read-only observer (direct capabilities(), callTool(), and live HTTP /mcp)
+  const observer = {
+    kind: 'observer',
+    role: 'observer',
+    binding: 'hub',
+    subject: 'observer:obs-ro',
+    scopes: ['fleet:read', 'repos:read'],
+  };
+  const observerCaps = capabilities({}, observer);
+  const observerCallCaps = await callTool(
+    'operator_capabilities',
+    {},
+    { principal: observer, controlToken: 'obs-token' },
+    { env: {}, fetchImpl: noFetch },
+  );
+  assert.deepEqual(observerCallCaps, observerCaps);
+  assertReconciled(observerCaps, 'observer');
+  assert.deepEqual(observerCaps.repoWrites, []);
+  for (const name of ['operator_capabilities', 'repos_list', 'fleet_status']) {
+    assert.ok(observerCaps.reads.includes(name), `observer reads should include ${name}`);
+  }
+  for (const name of ['diagnostics_logs', 'secrets_list', 'tenants_teams_package']) {
+    assert.equal(observerCaps.reads.includes(name), false, `observer reads must exclude ${name}`);
+  }
+  assert.ok(observerCaps.catalog.repoWrites.includes('repos_comment'));
+  assert.ok(observerCaps.catalog.repoWrites.includes('repos_pull_merge'));
+  assert.ok(observerCaps.catalog.reads.includes('diagnostics_logs'));
+
+  const observerToken = `axo_${'a'.repeat(43)}`;
+  const server = createEdgeServer({
+    resource: 'https://mcp.example.test',
+    issuer: 'https://auth.example.test/realms/hub',
+    controlApiBase: 'http://control.internal',
+    env: { MCP_AXLE_OBSERVER_TOKENS_ENABLED: 'true' },
+    exchange: async () => {
+      throw new Error('observer must not use exchange');
+    },
+    verifyObserverToken: async (token) =>
+      token === observerToken ? { principal: observer, controlToken: 'obs-token' } : null,
+    fetchImpl: noFetch,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const listedRes = await post(
+      base,
+      { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      { authorization: `Bearer ${observerToken}` },
+    );
+    const listedTools = (await listedRes.json()).result.tools.map((tool) => tool.name);
+
+    const capsRes = await post(
+      base,
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'operator_capabilities', arguments: {} },
+      },
+      { authorization: `Bearer ${observerToken}` },
+    );
+    const httpCaps = JSON.parse((await capsRes.json()).result.content[0].text);
+    assertReconciled(httpCaps, 'observer-http');
+    assert.deepEqual(httpCaps.allowedTools, listedTools);
+    assert.deepEqual(httpCaps.repoWrites, []);
+    assert.ok(httpCaps.catalog.repoWrites.includes('repos_comment'));
+    assert.ok(httpCaps.catalog.repoWrites.includes('repos_pull_merge'));
+  } finally {
+    server.close();
+  }
+
+  // 2. Ordinary spoke
+  const spoke = {
+    kind: 'tenant',
+    role: 'spoke-admin',
+    binding: 'tenant:acme',
+    slug: 'acme',
+  };
+  const spokeCaps = capabilities({}, spoke);
+  assertReconciled(spokeCaps, 'spoke');
+  assert.deepEqual(spokeCaps.repoWrites, []);
+  assert.ok(spokeCaps.spokeIssue.includes('hub_issue_file'));
+
+  // 3. Permitted admin
+  const admin = {
+    kind: 'human',
+    role: 'hub-admin',
+    binding: 'hub',
+    subject: 'sub-admin',
+    email: 'operator@example.test',
+  };
+  const adminCaps = capabilities({}, admin);
+  assertReconciled(adminCaps, 'admin');
+  assert.ok(adminCaps.repoWrites.length > 0);
+  for (const name of ['repos_comment', 'repos_issue_create', 'repos_pull_merge']) {
+    assert.ok(adminCaps.repoWrites.includes(name), `admin repoWrites should include ${name}`);
+  }
+  assert.deepEqual(adminCaps.repoWrites, adminCaps.catalog.repoWrites);
+
+  // 4. Explicitly gated fixture
+  const gatedObserver = {
+    kind: 'observer',
+    role: 'observer',
+    binding: 'hub',
+    subject: 'observer:obs-gated',
+    scopes: ['fleet:read', 'repos:read', 'repos:write'],
+  };
+  for (const gatedOffEnv of [
+    {},
+    { HUB_DEPLOYMENT_TIER: 'production', MCP_AXLE_OBSERVER_REPO_WRITES: 'true' },
+    { HUB_DEPLOYMENT_TIER: 'testbed' },
+  ]) {
+    const offCaps = capabilities(gatedOffEnv, gatedObserver);
+    assertReconciled(offCaps, `gated-off:${JSON.stringify(gatedOffEnv)}`);
+    assert.deepEqual(offCaps.repoWrites, []);
+    assert.ok(offCaps.catalog.repoWrites.includes('repos_pull_merge'));
+  }
+
+  const gatedOnEnv = {
+    HUB_DEPLOYMENT_TIER: 'testbed',
+    MCP_AXLE_OBSERVER_REPO_WRITES: 'true',
+  };
+  const gatedOnCaps = await callTool(
+    'operator_capabilities',
+    {},
+    { principal: gatedObserver, controlToken: 'obs-token' },
+    { env: gatedOnEnv, fetchImpl: noFetch },
+  );
+  assertReconciled(gatedOnCaps, 'gated-on');
+  assert.deepEqual(
+    gatedOnCaps.repoWrites,
+    gatedOnCaps.catalog.repoWrites.filter((name) => OBSERVER_REPO_WRITE_TOOLS.has(name)),
+  );
+  for (const name of ['repos_comment', 'repos_pull_open', 'repos_labels', 'repos_pull_merge']) {
+    assert.ok(gatedOnCaps.repoWrites.includes(name), `gated-on repoWrites should include ${name}`);
+  }
+  for (const name of ['repos_issue_create', 'repos_issue_comment']) {
+    assert.equal(
+      gatedOnCaps.repoWrites.includes(name),
+      false,
+      `gated-on repoWrites must exclude ${name}`,
+    );
+    assert.ok(
+      gatedOnCaps.catalog.repoWrites.includes(name),
+      `gated-on catalog.repoWrites should retain ${name}`,
+    );
+  }
+  assert.deepEqual(
+    gatedOnCaps.allowedTools,
+    toolCatalog(gatedOnEnv, gatedObserver).map((tool) => tool.name),
+  );
 });
