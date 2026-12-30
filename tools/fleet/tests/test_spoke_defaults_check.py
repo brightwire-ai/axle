@@ -130,17 +130,30 @@ class PolicyCheckTest(unittest.TestCase):
         self.assertIn("unrecognized", res["line"])
         self.assertNotIn(secretish, res["line"])
 
-    def test_padded_open_without_wildcard_fails(self):
+    def test_padded_open_fails_even_with_wildcard(self):
         base = self._base(
             "msteams",
             dmPolicy=" open ",
-            allowFrom=[],
+            allowFrom=["*"],
             groupPolicy="open",
             groupAllowFrom=["*"],
         )
         res = check.evaluate_policy(base, {})
         self.assertFalse(res["ok"], res)
-        self.assertIn("open without *", res["line"])
+        self.assertIn("unrecognized", res["line"])
+        self.assertNotIn(" open ", res["line"])
+
+    def test_blank_group_policy_fails_even_with_wildcard(self):
+        base = self._base(
+            "msteams",
+            dmPolicy="open",
+            allowFrom=["*"],
+            groupPolicy="",
+            groupAllowFrom=["*"],
+        )
+        res = check.evaluate_policy(base, {})
+        self.assertFalse(res["ok"], res)
+        self.assertIn("unrecognized", res["line"])
 
     def test_allowlist_with_sender_passes(self):
         base = self._base(

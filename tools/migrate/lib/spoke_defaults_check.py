@@ -149,13 +149,6 @@ def has_wildcard(entries: list[str]) -> bool:
     return any(item == "*" for item in entries)
 
 
-def normalize_policy(policy: Any) -> str | None:
-    if not isinstance(policy, str):
-        return None
-    text = policy.strip()
-    return text or None
-
-
 def check_side(
     policy: Any,
     allow: list[str],
@@ -166,16 +159,14 @@ def check_side(
     allowed: frozenset[str],
 ) -> list[str]:
     errors = []
-    effective = normalize_policy(policy)
-    if effective is None:
-        if policy is not None and not (isinstance(policy, str) and not policy.strip()):
-            errors.append(f"{kind} unrecognized")
-            return errors
+    if policy is None:
         errors.append(f"{kind} unset (defaults to {default})")
         effective = default
-    elif effective not in allowed:
+    elif not isinstance(policy, str) or policy not in allowed:
         errors.append(f"{kind} unrecognized")
         return errors
+    else:
+        effective = policy
     if effective == "pairing":
         errors.append(f"{kind} pairing")
     if effective == "disabled" and account_id == DEFAULT_ACCOUNT:
@@ -188,14 +179,11 @@ def check_side(
 
 
 def effective_policy_label(policy: Any, default: str, allowed: frozenset[str]) -> str:
-    effective = normalize_policy(policy)
-    if effective and effective in allowed:
-        return effective
-    if effective or (
-        policy is not None and not (isinstance(policy, str) and not str(policy).strip())
-    ):
-        return "unrecognized"
-    return f"unset/{default}"
+    if policy is None:
+        return f"unset/{default}"
+    if isinstance(policy, str) and policy in allowed:
+        return policy
+    return "unrecognized"
 
 
 def account_enabled(account: Any) -> bool:
