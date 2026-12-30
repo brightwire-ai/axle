@@ -505,6 +505,59 @@ function includesConfiguredToken(text, token) {
   return typeof token === 'string' && token.length > 0 && text.includes(token);
 }
 
+// Same exact credential keys as services/control-api/src/coding-turn.js
+// (CREDENTIAL_KEY) and services/runner/src/coding-turn.mjs. Keep those files
+// in sync. Request admission matches only these keys, not the response-side
+// tokenizer in isCredentialKey.
+const REQUEST_CREDENTIAL_KEY =
+  /^(?:access_token|refresh_token|id_token|api_key|apikey|authorization|auth_token|oauth_token|auth_profile|authprofile|client_secret|private_key|reveal)$/i;
+const REQUEST_PATH_MAX = 120;
+const REQUEST_PATH_UNSAFE_RE = /[^A-Za-z0-9_.\[\]-]/g;
+
+function sanitizeRequestPath(path) {
+  return String(path || '')
+    .replace(REQUEST_PATH_UNSAFE_RE, '_')
+    .slice(0, REQUEST_PATH_MAX);
+}
+
+function appendRequestPath(path, key) {
+  if (typeof key === 'number') return sanitizeRequestPath(`${path}[${key}]`);
+  const safe = String(key).replace(REQUEST_PATH_UNSAFE_RE, '_');
+  return sanitizeRequestPath(path ? `${path}.${safe}` : safe);
+}
+
+/**
+ * Request admission: an exact credential key, or the configured gateway token
+ * as a substring. Prose and value heuristics stay on the response path.
+ * Returns null, or { reason, path? }. Never includes a string value.
+ */
+function requestCredentialReason(body, gatewayToken) {
+  const seen = new Set();
+  const walk = (value, path) => {
+    if (typeof value === 'string') {
+      return includesConfiguredToken(value, gatewayToken) ? { reason: 'configured_token' } : null;
+    }
+    if (!value || typeof value !== 'object') return null;
+    if (seen.has(value)) return null;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        const found = walk(value[i], appendRequestPath(path, i));
+        if (found) return found;
+      }
+      return null;
+    }
+    for (const [key, child] of Object.entries(value)) {
+      const childPath = appendRequestPath(path, key);
+      if (REQUEST_CREDENTIAL_KEY.test(key)) return { reason: 'request_key', path: childPath };
+      const found = walk(child, childPath);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(body, '');
+}
+
 // JSON \\uXXXX escapes can hide a credential key or value from the literal
 // checks (for example in truncated JSON that never parses). Decode them for
 // detection; callers fail closed rather than returning the escaped form.
@@ -682,8 +735,16 @@ export async function runSpokeCodingTurn({
   customNames = null,
   timeoutMs = 600_000,
 } = {}) {
-  if (containsCredential(body))
-    return { status: 400, body: { error: 'coding turn does not accept or return a credential' } };
+  const refused = requestCredentialReason(body, gatewayToken);
+  if (refused)
+    return {
+      status: 400,
+      body: {
+        error: 'coding turn does not accept or return a credential',
+        reason: refused.reason,
+        ...(refused.path ? { path: refused.path } : {}),
+      },
+    };
   // Live auth status is not a claim. A missing chain stays off the gateway.
   const chain = Array.isArray(claimedChain) ? claimedChain : [];
   if (!chain.length || !chain.every((ref) => isGatewaySubscriptionRef(ref))) {
