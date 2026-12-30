@@ -980,11 +980,26 @@ export class Directives {
    * List `run-subagent` directives for a tenant (and optionally lookup one by directive id across
    * tenants so cross-tenant mismatches are surfaced to `classifyDispatchOutcome`).
    */
-  async listSubagents({ slug, runnerId = null } = {}) {
-    const { rows } = await this.pool.query(
-      `SELECT id, slug, params, requester, status, result FROM directives WHERE slug = $1 AND type = 'run-subagent'`,
-      [String(slug || '')],
-    );
+  async listSubagents({
+    slug,
+    runnerId = null,
+    cardId = null,
+    rootCardId = null,
+    limit = 201,
+  } = {}) {
+    const slugStr = String(slug || '');
+    const cardStr = cardId == null ? '' : String(cardId);
+    const rootStr = rootCardId == null || rootCardId === '' ? cardStr : String(rootCardId);
+    const cap = Number.isInteger(limit) && limit > 0 ? limit : 201;
+    const { rows } = cardStr
+      ? await this.pool.query(
+          `SELECT id, slug, params, requester, status, result FROM directives WHERE slug = $1 AND type = 'run-subagent' AND (params->>'cardId' = $2 OR params->>'rootCardId' = $2 OR params->>'cardId' = $3 OR params->>'rootCardId' = $3) ORDER BY created_at DESC LIMIT $4`,
+          [slugStr, cardStr, rootStr, cap],
+        )
+      : await this.pool.query(
+          `SELECT id, slug, params, requester, status, result FROM directives WHERE slug = $1 AND type = 'run-subagent' ORDER BY created_at DESC LIMIT $2`,
+          [slugStr, cap],
+        );
     const out = Array.isArray(rows) ? [...rows] : [];
     const targetId = typeof runnerId === 'string' && runnerId.trim() ? runnerId.trim() : null;
     if (targetId && !targetId.startsWith('subagent:')) {

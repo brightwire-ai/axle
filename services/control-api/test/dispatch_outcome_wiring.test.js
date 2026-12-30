@@ -719,19 +719,14 @@ test('confirmed terminal failure proceeds once, blocks second retry, and holds o
 // ---------------------------------------------------------------- 6. B1: Metadata-omitted resubmissions
 
 test('B1: metadata-omitted resubmits hold on late success, stale inventory, resume:false active, and terminal failure', async () => {
-  // (a) Late success without submission metadata holds with 409.
+  // (a) Late success without submission metadata starts the next generation.
+  // Lost-response metadata still holds succeeded rows (see the late-success route test).
   const lateSuccessRig = setupRig();
   const first = await lateSuccessRig.runners.dispatchCard({ card: CARD_URL }, HUB_AGENT);
   lateSuccessRig.pool.tables.runners.find((r) => r.id === first.id).status = 'succeeded';
-  await assert.rejects(
-    lateSuccessRig.runners.dispatchCard({ card: CARD_URL }, HUB_AGENT),
-    (err) =>
-      err.status === 409 &&
-      err.details?.code === 'dispatch_outcome_hold' &&
-      err.details?.classification?.outcome === 'succeeded' &&
-      err.details?.classification?.action === 'done',
-  );
-  assert.equal(lateSuccessRig.kube.jobs.length, 1);
+  const next = await lateSuccessRig.runners.dispatchCard({ card: CARD_URL }, HUB_AGENT);
+  assert.notEqual(next.id, first.id);
+  assert.equal(lateSuccessRig.kube.jobs.length, 2);
 
   // (b) Stale/unreadable empty inventory without submission metadata holds with unknown counts.
   const staleRig = setupRig({
@@ -881,11 +876,12 @@ test('I1: multi-replica race enforcing runners_active_card_idx admits at most on
       // then enforce Postgres runners_active_card_idx atomically at insert time.
       await new Promise((r) => setTimeout(r, 15));
       const slug = args[1];
-      const rootCardId = args[18];
+      const cardId = args[17];
+      const rootCardId = args[18] || cardId;
       const activeExists = (sharedPool.tables.runners || []).some(
         (r) =>
           r.slug === slug &&
-          r.root_card_id === rootCardId &&
+          (r.root_card_id || r.card_id) === rootCardId &&
           ['queued', 'running', 'partial'].includes(r.status),
       );
       if (rootCardId && activeExists) {
@@ -1551,4 +1547,158 @@ test('coder-dispatch SKILL.md distinguishes submission transport timeout from te
   assert.match(skill, /distinct authoritative/i);
   assert.match(skill, /unknown/i);
   assert.match(skill, /retry budget/i);
+});
+
+test('N2: metadata-omitted re-dispatch proceeds after succeeded, cancelled, and needs-input', async () => {
+  for (const status of ['succeeded', 'cancelled', 'needs-input']) {
+    const rig = setupRig();
+    const first = await rig.runners.dispatchCard({ card: CARD_URL }, HUB_AGENT);
+    rig.pool.tables.runners.find((r) => r.id === first.id).status = status;
+    const second = await rig.runners.dispatchCard({ card: CARD_URL }, HUB_AGENT);
+    assert.notEqual(second.id, first.id, `${status} starts the next generation`);
+    assert.equal(rig.kube.jobs.length, 2);
+  }
+});
+
+test('N2: hash-less create() is not held forever after a succeeded run', async () => {
+  const { pool, kube, runners } = setupRig();
+  const baseInput = validateRunnerInput(
+    {
+      repo: REPO,
+      title: 'hashless run',
+      body: 'Source: example-org/sample-repo:docs/note.md',
+      reason: 'n2 hashless',
+      card: CARD_URL,
+      cardId: CARD_ID,
+      owns: ['docs/**'],
+      task: { kind: 'llm', brief: 'Update the sample doc note carefully.' },
+    },
+    { allowedRepos: [REPO], llmEnabled: true },
+  );
+  const first = await runners.create(baseInput, HUB_AGENT);
+  pool.tables.runners.find((r) => r.id === first.id).status = 'succeeded';
+  const second = await runners.create(baseInput, HUB_AGENT);
+  assert.notEqual(second.id, first.id);
+  assert.equal(kube.jobs.length, 2);
+});
+
+test('N2: hash-less create() still holds after failed or timed-out', async () => {
+  for (const status of ['failed', 'timed-out']) {
+    const { pool, kube, runners } = setupRig();
+    const baseInput = validateRunnerInput(
+      {
+        repo: REPO,
+        title: 'hashless fail',
+        body: 'Source: example-org/sample-repo:docs/note.md',
+        reason: 'n2 hashless fail',
+        card: CARD_URL,
+        cardId: CARD_ID,
+        owns: ['docs/**'],
+        task: { kind: 'llm', brief: 'Update the sample doc note carefully.' },
+      },
+      { allowedRepos: [REPO], llmEnabled: true },
+    );
+    const first = await runners.create(baseInput, HUB_AGENT);
+    pool.tables.runners.find((r) => r.id === first.id).status = status;
+    await assert.rejects(
+      runners.create(baseInput, HUB_AGENT),
+      (err) =>
+        err.status === 409 &&
+        err.details?.code === 'dispatch_outcome_hold' &&
+        err.details?.classification?.reason === 'unacknowledged-terminal-failure',
+    );
+    assert.equal(kube.jobs.length, 1);
+  }
+});
+
+test('N4: a changed card hash after a terminal run is a new generation with its own recovery budget', async () => {
+  const rig = setupRig({
+    descriptions: {
+      [CARD_ID]: cardDescription(),
+    },
+  });
+  const first = await rig.runners.dispatchCard({ card: CARD_URL }, HUB_AGENT);
+  rig.pool.tables.runners.find((r) => r.id === first.id).status = 'failed';
+  rig.cardMap[CARD_ID] = cardDescription({
+    brief: 'Edited brief after a confirmed failure.\nSource: example-org/sample-repo:docs/note.md',
+  });
+  const edited = await rig.runners.dispatchCard({ card: CARD_URL }, HUB_AGENT);
+  assert.notEqual(edited.id, first.id);
+  assert.equal(rig.kube.jobs.length, 2);
+  assert.equal((rig.pool.tables.runner_recovery || []).length, 0);
+});
+
+test('N3: unknown subagent directive status is classified as failed and inventory reads are bounded', async () => {
+  const dirPool = new FakePool();
+  const directives = new Directives({
+    pool: dirPool,
+    kube: null,
+    audit: new FakeAudit(),
+    k8sConfig: {
+      namespacePrefix: 'spoke-',
+      directivesConfigMap: 'axle-directives',
+      directiveAnnotation: 'axle.dev/directive',
+    },
+    timeoutSeconds: 900,
+  });
+  const subDesc = cardDescription({ runner: 'subagent' });
+  const { runners } = setupRig({
+    descriptions: { [CARD_ID]: subDesc },
+    directives,
+  });
+  const first = await runners.dispatchCard({ card: CARD_URL }, HUB_AGENT);
+  dirPool.directives[0].status = 'mystery-state';
+  await assert.rejects(
+    runners.dispatchCard({ card: CARD_URL }, HUB_AGENT),
+    (err) =>
+      err.status === 409 &&
+      err.details?.classification?.reason === 'unacknowledged-terminal-failure',
+  );
+  // An acknowledged retry is classified as a confirmed failure rather than an
+  // unrecognized-status hold. The open unknown row still occupies the unique slot
+  // until it is marked terminal.
+  const retry = await runners.dispatchCard(
+    { card: CARD_URL, submission: ACKED(first.id) },
+    HUB_AGENT,
+  );
+  assert.notEqual(retry.id, first.id);
+
+  const listed = await directives.listSubagents({ slug: 'hub', cardId: CARD_ID, limit: 201 });
+  assert.ok(listed.length <= 201);
+  const schema = readFileSync(new URL('../src/schema.sql', import.meta.url), 'utf8');
+  assert.match(schema, /directives_active_subagent_card_idx/);
+  assert.match(schema, /LIMIT|SUBAGENT|params->>'cardId'/);
+});
+
+test('N3: subagent recovery is recorded before the directive is created', async () => {
+  const dirPool = new FakePool();
+  const directives = new Directives({
+    pool: dirPool,
+    kube: null,
+    audit: new FakeAudit(),
+    k8sConfig: {
+      namespacePrefix: 'spoke-',
+      directivesConfigMap: 'axle-directives',
+      directiveAnnotation: 'axle.dev/directive',
+    },
+    timeoutSeconds: 900,
+  });
+  const subDesc = cardDescription({ runner: 'subagent' });
+  const { pool, runners } = setupRig({
+    descriptions: { [CARD_ID]: subDesc },
+    directives,
+  });
+  const first = await runners.dispatchCard({ card: CARD_URL }, HUB_AGENT);
+  dirPool.directives[0].status = 'failed';
+  dirPool.directives[0].result = { status: 'failed' };
+  const origQuery = pool.query.bind(pool);
+  pool.query = async (sql, args = []) => {
+    if (/INSERT INTO runner_recovery/i.test(sql)) throw new Error('recovery table unavailable');
+    return origQuery(sql, args);
+  };
+  await assert.rejects(
+    runners.dispatchCard({ card: CARD_URL, submission: ACKED(first.id) }, HUB_AGENT),
+    /recovery table unavailable/,
+  );
+  assert.equal(dirPool.directives.length, 1, 'failed recovery write creates no second directive');
 });

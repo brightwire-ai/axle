@@ -227,8 +227,10 @@ so its outcome is **unknown**.
   (`{"cardId": "<id>", "submission": {"acknowledged": true, "runnerId": "<original-runner-id>", "transport": "response"}}`)
   or via `X-Axle-Dispatch-Acknowledged` / `X-Axle-Dispatch-Runner-Id` / `X-Axle-Dispatch-Transport`
   headers (optional `X-Axle-Dispatch-Id` correlates the dispatch). Omitting reconciliation metadata
-  still triggers server-side enforcement: active runs across all branches, late completions, and
-  unacknowledged terminal failures hold with HTTP `409`.
+  still triggers server-side enforcement: active runs across all branches and unacknowledged
+  `failed` or `timed-out` rows hold with HTTP `409`. A plain re-dispatch after `succeeded`,
+  `cancelled`, or `needs-input` starts the next generation. Lost-response `submission` metadata
+  still holds a late completion.
 
 On a later turn (an event wakes you, or the sweep's turn): `control_api_request GET
 /api/tenants/<slug>/runners/<id>`. The runner's `status` is one of **queued**, **running**,
