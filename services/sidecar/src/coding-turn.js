@@ -512,7 +512,7 @@ function includesConfiguredToken(text, token) {
 const REQUEST_CREDENTIAL_KEY =
   /^(?:access_token|refresh_token|id_token|api_key|apikey|authorization|auth_token|oauth_token|auth_profile|authprofile|client_secret|private_key|reveal)$/i;
 const REQUEST_PATH_MAX = 120;
-const REQUEST_PATH_UNSAFE_RE = /[^A-Za-z0-9_.\[\]-]/g;
+const REQUEST_PATH_UNSAFE_RE = /[^A-Za-z0-9_.[\]-]/g;
 
 function sanitizeRequestPath(path) {
   return String(path || '')
@@ -520,19 +520,26 @@ function sanitizeRequestPath(path) {
     .slice(0, REQUEST_PATH_MAX);
 }
 
-function appendRequestPath(path, key) {
+function appendRequestPath(path, key, gatewayToken = '') {
   if (typeof key === 'number') return sanitizeRequestPath(`${path}[${key}]`);
-  const safe = String(key).replace(REQUEST_PATH_UNSAFE_RE, '_');
-  return sanitizeRequestPath(path ? `${path}.${safe}` : safe);
+  const raw = String(key);
+  const safe = raw.replace(REQUEST_PATH_UNSAFE_RE, '_');
+  const segment =
+    includesConfiguredToken(raw, gatewayToken) || includesConfiguredToken(safe, gatewayToken)
+      ? '[redacted]'
+      : safe;
+  return sanitizeRequestPath(path ? `${path}.${segment}` : segment);
 }
 
 /**
  * Request admission: an exact credential key, or the configured gateway token
- * as a substring. Prose and value heuristics stay on the response path.
- * Returns null, or { reason, path? }. Never includes a string value.
+ * as a substring of a string value or object key. Prose and value heuristics
+ * stay on the response path. Returns null, or { reason, path? }. Never
+ * includes a string value or a key that contains the gateway token.
  */
 function requestCredentialReason(body, gatewayToken) {
   const seen = new Set();
+  let tokenInKey = false;
   const walk = (value, path) => {
     if (typeof value === 'string') {
       return includesConfiguredToken(value, gatewayToken) ? { reason: 'configured_token' } : null;
@@ -542,20 +549,23 @@ function requestCredentialReason(body, gatewayToken) {
     seen.add(value);
     if (Array.isArray(value)) {
       for (let i = 0; i < value.length; i++) {
-        const found = walk(value[i], appendRequestPath(path, i));
+        const found = walk(value[i], appendRequestPath(path, i, gatewayToken));
         if (found) return found;
       }
       return null;
     }
     for (const [key, child] of Object.entries(value)) {
-      const childPath = appendRequestPath(path, key);
+      if (includesConfiguredToken(key, gatewayToken)) tokenInKey = true;
+      const childPath = appendRequestPath(path, key, gatewayToken);
       if (REQUEST_CREDENTIAL_KEY.test(key)) return { reason: 'request_key', path: childPath };
       const found = walk(child, childPath);
       if (found) return found;
     }
     return null;
   };
-  return walk(body, '');
+  const found = walk(body, '');
+  if (found) return found;
+  return tokenInKey ? { reason: 'configured_token' } : null;
 }
 
 // JSON \\uXXXX escapes can hide a credential key or value from the literal

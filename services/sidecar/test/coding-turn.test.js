@@ -175,6 +175,55 @@ test('a credential refusal path never includes a sibling string value', async ()
   assert.equal(calls.length, 0);
 });
 
+test('a spoke coding turn refuses a request whose object key contains the gateway token', async () => {
+  const calls = [];
+  const gatewayToken = 'gw-token-fixture';
+  const out = await runSpokeCodingTurn({
+    gatewayUrl: 'http://127.0.0.1:3737',
+    gatewayToken,
+    claimedChain: [grok],
+    body: {
+      messages: [{ role: 'user', content: 'edit', [`meta-${gatewayToken}`]: 'ok' }],
+    },
+    fetchImpl: okGateway(calls),
+  });
+  assert.equal(out.status, 400);
+  assert.equal(out.body.error, 'coding turn does not accept or return a credential');
+  assert.equal(out.body.reason, 'configured_token');
+  assert.equal('path' in out.body, false);
+  assert.equal(calls.length, 0);
+  assert.equal(JSON.stringify(out).includes(gatewayToken), false);
+});
+
+test('a credential refusal path redacts a key segment that contains the gateway token', async () => {
+  const calls = [];
+  const gatewayToken = 'gw-token-fixture';
+  const secret = 'nested-secret-must-not-appear';
+  const out = await runSpokeCodingTurn({
+    gatewayUrl: 'http://127.0.0.1:3737',
+    gatewayToken,
+    claimedChain: [grok],
+    body: {
+      messages: [
+        {
+          role: 'user',
+          content: 'edit',
+          [`wrap-${gatewayToken}`]: { api_key: secret },
+        },
+      ],
+    },
+    fetchImpl: okGateway(calls),
+  });
+  assert.equal(out.status, 400);
+  assert.equal(out.body.error, 'coding turn does not accept or return a credential');
+  assert.equal(out.body.reason, 'request_key');
+  assert.equal(out.body.path, 'messages[0].[redacted].api_key');
+  assert.equal(String(out.body.path).includes(gatewayToken), false);
+  assert.equal(calls.length, 0);
+  assert.equal(JSON.stringify(out).includes(gatewayToken), false);
+  assert.equal(JSON.stringify(out).includes(secret), false);
+});
+
 test('a spoke coding turn restores the coder tool name before returning', async () => {
   const patch = '*** Begin Patch\n*** End Patch';
   const out = await codingTurnRoute({
