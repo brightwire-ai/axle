@@ -1844,9 +1844,15 @@ export function resolveCardLabelNames(item, doc = null, extraLabels = []) {
   const consider = (raw) => {
     if (typeof raw === 'string' || typeof raw === 'number') {
       const hit = byId.get(String(raw));
-      if (hit) add(hit.name || hit.title);
-      else if (byId.size) unresolved = true;
-      else add(raw);
+      if (hit) {
+        add(hit.name || hit.title);
+        return;
+      }
+      const named = [...byId.values()].find(
+        (label) => String(label?.name || label?.title || '') === String(raw),
+      );
+      if (named) add(named.name || named.title);
+      else unresolved = true;
       return;
     }
     if (!raw || typeof raw !== 'object') return;
@@ -2967,7 +2973,11 @@ export class Runners {
   /** Resolve card label links for instruction dispatch. A failed or incomplete lookup stays unresolved. */
   async resolveInstructionLabels(spec, slug) {
     const labels = Array.isArray(spec?.labels) ? spec.labels : [];
-    if (spec?.labelsUnresolved !== true) return { labels, unresolved: false };
+    const hasLabelLinks =
+      (Array.isArray(spec?.cardLabelLinks) && spec.cardLabelLinks.length > 0) ||
+      (Array.isArray(spec?.cardItem?.labelIds) && spec.cardItem.labelIds.length > 0) ||
+      (Array.isArray(spec?.cardItem?.labels) && spec.cardItem.labels.length > 0);
+    if (spec?.labelsUnresolved !== true && !hasLabelLinks) return { labels, unresolved: false };
     const boardId = spec?.boardId || spec?.ownershipBoardId || spec?.cardItem?.boardId;
     const client = this.cardClient();
     if (!boardId || typeof client?.call !== 'function') return { labels, unresolved: true };
@@ -2998,11 +3008,13 @@ export class Runners {
     surface,
     pullRequest,
     draft,
+    runner = 'coding',
   }) {
     if (!instruction) return { skippedHop: false };
     const flagOn = this.cfg.instructionDispatchEnabled === true;
     const owns = Array.isArray(spec?.owns) ? spec.owns : [];
     const topology = ownsTouchingHubTopology(owns).length > 0;
+    const draftPullRequest = pullRequest === true && draft === true && runner !== 'subagent';
     const resolved = await this.resolveInstructionLabels(spec, slug);
     if (resolved.unresolved) return { skippedHop: false };
     const decommission = isDecommissionDispatch({
@@ -3016,8 +3028,8 @@ export class Runners {
     });
     const protectedHit = owns.some((p) => matchesFloorProtectedPath(p));
     const cls = classifyDraftPrDispatch({
-      pullRequest: pullRequest === true,
-      draft: draft === true,
+      pullRequest: draftPullRequest,
+      draft: draftPullRequest,
       owns,
       files: owns,
       merge: spec?.merge === true,
@@ -3190,6 +3202,7 @@ export class Runners {
       surface: surface || (route === 'hub' ? 'pulse-assistant' : 'mattermost'),
       pullRequest: pullRequest !== false,
       draft: pullRequest !== false,
+      runner: spec?.runner || 'coding',
     });
     await this.assertReviewListHop({
       spec,

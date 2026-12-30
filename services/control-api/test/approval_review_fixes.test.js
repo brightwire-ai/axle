@@ -934,6 +934,84 @@ test('legacy request approve does not report success when resume is not queued',
   }
 });
 
+test('legacy request approve retries only the missing resume after apply', async () => {
+  const authenticator = createAuthenticator({
+    hubToken: 'H'.repeat(48),
+    lookupTenantToken: async () => null,
+  });
+  const req = {
+    id: 'req-legacy-retry',
+    slug: 'hub',
+    kind: 'budget',
+    status: 'needs-human',
+    payload: { monthlyUsd: 1 },
+    updatedAt: new Date().toISOString(),
+  };
+  let approveCalls = 0;
+  let failResume = true;
+  const queued = [];
+  const requests = {
+    async get(id) {
+      return id === req.id ? { ...req } : null;
+    },
+    async approve(id) {
+      approveCalls += 1;
+      if (req.status === 'approved') {
+        const err = new Error('cannot move request from approved to approved');
+        err.status = 409;
+        throw err;
+      }
+      req.status = 'approved';
+      return { ...req, id };
+    },
+  };
+  const approvals = new ApprovalCoordinator({
+    requests,
+    mentionQueue: {
+      async enqueue(row) {
+        if (failResume) return { inserted: false, status: 'full' };
+        queued.push(row);
+        return { inserted: true, id: row.id, postId: row.postId };
+      },
+    },
+    audit: new FakeAudit(),
+    confirmations: new ConfirmationStore(),
+    store: new MemoryApprovalDecisionsStore(),
+  });
+  const router = buildRouter({
+    approvals,
+    confirmations: approvals.confirmations,
+    requests,
+    audit: approvals.audit,
+    mentionQueue: approvals.mentionQueue,
+  });
+  const server = createServer(createHandler({ router, authenticator }));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const approve = () =>
+    fetch(`${base}/api/requests/${req.id}/approve`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${'H'.repeat(48)}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ note: 'legacy approve' }),
+    });
+  try {
+    const first = await approve();
+    assert.equal(first.status, 503);
+    assert.equal(req.status, 'approved');
+    assert.equal(approveCalls, 1);
+    failResume = false;
+    const retry = await approve();
+    assert.equal(retry.status, 200);
+    assert.equal(approveCalls, 1);
+    assert.equal(queued.filter((row) => row.kind === 'approval.resumed').length, 1);
+  } finally {
+    server.close();
+  }
+});
+
 test('an approval does not report success when resume delivery fails', async () => {
   const store = new MemoryApprovalDecisionsStore();
   await store.putPending({

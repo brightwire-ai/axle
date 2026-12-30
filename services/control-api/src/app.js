@@ -3960,6 +3960,13 @@ export function buildRouter(svc) {
     ) {
       throw new HttpError(503, 'approval coordinator is not configured');
     }
+    if (current.status === 'approved' || current.status === 'applied') {
+      await approvalCoordinator.requireResumeApprovedRequest(current, {
+        surface: 'pulse-assistant',
+        principal,
+      });
+      return current;
+    }
     await approvalCoordinator.auditLegacyRequestApproval(current, principal, {
       surface: 'pulse-assistant',
     });

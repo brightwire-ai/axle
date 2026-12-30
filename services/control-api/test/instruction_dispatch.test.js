@@ -37,7 +37,7 @@ const ASSISTANT_HUMAN = {
   subject: 'bot-sub',
 };
 
-function description(owns = 'docs/**') {
+function description(owns = 'docs/**', runner = 'coding') {
   return [
     '## BRIEF',
     'Write the release note for the card.',
@@ -54,7 +54,7 @@ function description(owns = 'docs/**') {
     'budget_usd: 8',
     'timeout_seconds: 900',
     'tier: budget',
-    'runner: coding',
+    `runner: ${runner}`,
   ].join('\n');
 }
 
@@ -68,6 +68,8 @@ function setup({
   cardLabels = null,
   boardLabels = null,
   labelLookupFails = false,
+  labelIds = null,
+  runner = 'coding',
 } = {}) {
   const pool = new MemPool();
   const audit = new FakeAudit();
@@ -86,9 +88,10 @@ function setup({
           id: args.cardId,
           boardId: 'b1',
           listId: 'l1',
-          description: description(owns),
+          description: description(owns, runner),
           ...(cardName ? { name: cardName } : {}),
           ...(labels.length ? { labels } : {}),
+          ...(labelIds ? { labelIds } : {}),
         },
         included: {
           lists: [{ id: 'l1', name: listName }],
@@ -290,6 +293,70 @@ test('a decommission-labeled card does not get an instruction skip', async () =>
     surface: 'pulse-assistant',
   });
   assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
+});
+
+test('an unresolved label id is not treated as a label name', async () => {
+  const { resolveCardLabelNames } = await import('../src/runners.js');
+  const resolved = resolveCardLabelNames({ id: '15', labelIds: ['lb-decom'] }, { included: {} });
+  assert.equal(resolved.unresolved, true);
+  assert.deepEqual(resolved.names, []);
+});
+
+test('a label id that the board names decommission does not get an instruction skip', async () => {
+  const { runners, audit } = setup({
+    flag: true,
+    listName: 'Human Review',
+    labelIds: ['lb-decom'],
+    boardLabels: [{ id: 'lb-decom', name: 'decommission', color: 'berry-red' }],
+  });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
+});
+
+test('an empty board label lookup does not get an instruction skip', async () => {
+  const { runners, audit } = setup({
+    flag: true,
+    listName: 'Human Review',
+    labelIds: ['lb1'],
+    boardLabels: [],
+  });
+  const created = await runners.dispatchCard({ card: CARD }, ADMIN, {
+    slug: 'hub',
+    instruction: true,
+    surface: 'pulse-assistant',
+  });
+  assert.ok(created?.id);
+  assert.equal(
+    audit.events.some((e) => e.event === 'approval.instructed'),
+    false,
+  );
+});
+
+test('a subagent instruction does not skip the review-list hop', async () => {
+  const { runners, audit } = setup({
+    flag: true,
+    listName: 'Human Review',
+    runner: 'subagent',
+  });
+  await runners
+    .dispatchCard({ card: CARD }, ADMIN, {
+      slug: 'hub',
+      instruction: true,
+      surface: 'pulse-assistant',
+    })
+    .catch(() => {});
   assert.equal(
     audit.events.some((e) => e.event === 'approval.instructed'),
     false,
