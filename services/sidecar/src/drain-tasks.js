@@ -1,21 +1,35 @@
-// Runtime adapter around drain-task-classify.js.
+// Runtime adapter around drain-task-classify.js for the sidecar idle gate
+// (Gateway.waitForIdle) and idle-status views (directive and GET /idle-status).
+// Does not modify OpenClaw's own internal SIGTERM drain.
 //
 // Reads nonterminal task rows from the gateway status RPC payload when present,
-// or read-only from OpenClaw's persisted state SQLite database (task_runs and
-// gateway_boot_lifecycle). Never mutates, deletes, or marks any persisted row
-// terminal, and never reads task content columns.
+// or read-only from OpenClaw's persisted state SQLite database (task_runs,
+// subagent_runs, and gateway_boot_lifecycle). Never mutates, deletes, or marks
+// any persisted row terminal, and never reads task prompts or labels.
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  classifyDrainTaskRow,
   classifyDrainTasks,
+  MAX_DIAGNOSTIC_STALE_IDS,
   STALE_TASKS_DIAGNOSTIC_CODE,
   TERMINAL_TASK_STATUSES,
   taskTimeMs,
 } from './drain-task-classify.js';
 import { log } from './log.js';
 
+export const STALE_TASKS_UNCLASSIFIED_CODE = 'stale-tasks-unclassified';
+export const SUSPECTED_STALE_AGE_MS = 60 * 60 * 1000;
+
 const TERMINAL_PLACEHOLDERS = TERMINAL_TASK_STATUSES.map(() => '?').join(', ');
+const SUBAGENT_TERMINAL_STATUSES = new Set([
+  ...TERMINAL_TASK_STATUSES,
+  'terminal',
+  'done',
+  'ok',
+  'error',
+]);
 const TASK_ROW_KEYS = ['records', 'rows', 'items', 'tasks', 'list'];
 
 function isPlainObject(value) {
@@ -33,6 +47,33 @@ function maxTaskTimeMs(...values) {
     if (ms !== null && (best === null || ms > best)) best = ms;
   }
   return best;
+}
+
+function isNonNullValue(value) {
+  if (value === null || value === undefined) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  return true;
+}
+
+function isGatewayOwnerLabel(value) {
+  return typeof value === 'string' && value.trim().toLowerCase() === 'gateway';
+}
+
+/**
+ * True when a row carries an execution owner signal other than the gateway
+ * itself. Pre-start timestamps do not prove an externally owned task is dead.
+ */
+function hasExternalExecutionOwner(row) {
+  if (!isPlainObject(row)) return false;
+  if (row.externalExecutionOwner === true) return true;
+  const pid = row.executionOwnerPid ?? row.execution_owner_pid;
+  const startId = row.executionOwnerStartIdentity ?? row.execution_owner_start_identity;
+  if (isNonNullValue(pid) || isNonNullValue(startId)) return true;
+  const host = row.executionOwnerHost ?? row.execution_owner_host;
+  if (isNonNullValue(host) && !isGatewayOwnerLabel(host)) return true;
+  const owner = row.executionOwner ?? row.execution_owner;
+  if (isNonNullValue(owner) && !isGatewayOwnerLabel(owner)) return true;
+  return false;
 }
 
 /**
@@ -109,15 +150,26 @@ export function extractRpcTaskRows(statusPayload, sessions = []) {
             row.created_at,
           ),
       hasLiveWorker: liveWorker ? true : row.hasLiveWorker,
+      externalExecutionOwner: hasExternalExecutionOwner(row),
     };
   });
+}
+
+function tableColumns(db, tableName) {
+  const cols = new Set();
+  for (const col of db.prepare(`PRAGMA table_info(${tableName})`).all()) {
+    if (typeof col?.name === 'string') cols.add(col.name);
+  }
+  return cols;
 }
 
 /**
  * Read nonterminal metadata rows from OpenClaw's persisted state SQLite store.
  * Opens read-only with PRAGMA query_only = ON (never immutable=1, so WAL stays
- * visible). Reads metadata columns only; never reads task prompts or labels.
- * Returns null when absent or unreadable so callers fail closed.
+ * visible). Reads metadata columns only from task_runs and subagent_runs; never
+ * reads task prompts, labels, or raw payload_json. Returns `{ tasks: null,
+ * instanceStartedAt, reason }` when absent or unreadable so callers fail closed
+ * and can emit an unclassified diagnostic with the reason.
  */
 export async function readPersistedTaskSnapshot({
   stateDir = '',
@@ -126,7 +178,10 @@ export async function readPersistedTaskSnapshot({
 } = {}) {
   const dbPath =
     stateDbPath || (stateDir ? join(stateDir, 'runtime', 'state', 'openclaw.sqlite') : '');
-  if (!dbPath || !existsSync(dbPath)) return null;
+  if (!dbPath) return { tasks: null, instanceStartedAt: null, reason: null };
+  if (!existsSync(dbPath)) {
+    return { tasks: null, instanceStartedAt: null, reason: 'task-registry-missing' };
+  }
 
   let db;
   try {
@@ -134,38 +189,161 @@ export async function readPersistedTaskSnapshot({
     db = new DatabaseSync(dbPath, { readOnly: true });
     db.exec('PRAGMA query_only = ON;');
 
-    const rows = db
-      .prepare(
-        `SELECT task_id, runtime, task_kind, status, child_session_key, run_id,
-                created_at, started_at, last_event_at
-         FROM task_runs
-         WHERE status NOT IN (${TERMINAL_PLACEHOLDERS})`,
-      )
-      .all(...TERMINAL_TASK_STATUSES);
+    const tables = new Set(
+      db
+        .prepare(
+          `SELECT name FROM sqlite_master
+           WHERE type = 'table' AND name IN ('task_runs', 'subagent_runs', 'gateway_boot_lifecycle')`,
+        )
+        .all()
+        .map((r) => r.name),
+    );
 
     let instanceStartedAt = null;
-    try {
-      const bootRow = db
-        .prepare('SELECT MAX(started_at_ms) AS started_at_ms FROM gateway_boot_lifecycle')
-        .get();
-      instanceStartedAt = taskTimeMs(bootRow?.started_at_ms);
-    } catch {
-      /* gateway_boot_lifecycle optional */
+    if (tables.has('gateway_boot_lifecycle')) {
+      try {
+        const bootRow = db
+          .prepare('SELECT MAX(started_at_ms) AS started_at_ms FROM gateway_boot_lifecycle')
+          .get();
+        instanceStartedAt = taskTimeMs(bootRow?.started_at_ms);
+      } catch {
+        /* gateway_boot_lifecycle optional */
+      }
+    }
+
+    const hasTaskRuns = tables.has('task_runs');
+    const hasSubagentRuns = tables.has('subagent_runs');
+    if (!hasTaskRuns && !hasSubagentRuns) {
+      return { tasks: null, instanceStartedAt, reason: 'task-registry-missing-tables' };
     }
 
     const { activeKeys, activeRunIds } = liveSessionSignals(sessions);
-    const tasks = rows.map((r) => ({
-      id: r.task_id,
-      kind: r.task_kind || r.runtime || undefined,
-      status: r.status,
-      startedAt: r.started_at ?? r.created_at ?? null,
-      lastActivityAt: maxTaskTimeMs(r.last_event_at, r.started_at, r.created_at),
-      hasLiveWorker: hasLiveWorkerSignal(r, activeKeys, activeRunIds),
-    }));
-    return { tasks, instanceStartedAt };
+    const tasks = [];
+    const seenTaskIds = new Set();
+    const seenRunIds = new Set();
+
+    if (hasTaskRuns) {
+      const cols = tableColumns(db, 'task_runs');
+      const ownerHostExpr = cols.has('execution_owner_host')
+        ? 'execution_owner_host'
+        : 'NULL AS execution_owner_host';
+      const ownerPidExpr = cols.has('execution_owner_pid')
+        ? 'execution_owner_pid'
+        : 'NULL AS execution_owner_pid';
+      const ownerStartExpr = cols.has('execution_owner_start_identity')
+        ? 'execution_owner_start_identity'
+        : 'NULL AS execution_owner_start_identity';
+
+      const rows = db
+        .prepare(
+          `SELECT task_id, runtime, task_kind, status, child_session_key, run_id,
+                  ${ownerHostExpr}, ${ownerPidExpr}, ${ownerStartExpr},
+                  created_at, started_at, last_event_at
+           FROM task_runs
+           WHERE status NOT IN (${TERMINAL_PLACEHOLDERS})`,
+        )
+        .all(...TERMINAL_TASK_STATUSES);
+
+      for (const r of rows) {
+        if (typeof r.task_id === 'string' && r.task_id.trim()) seenTaskIds.add(r.task_id.trim());
+        if (typeof r.run_id === 'string' && r.run_id.trim()) seenRunIds.add(r.run_id.trim());
+        tasks.push({
+          id: r.task_id,
+          kind: r.task_kind || r.runtime || undefined,
+          status: r.status,
+          startedAt: r.started_at ?? r.created_at ?? null,
+          lastActivityAt: maxTaskTimeMs(r.last_event_at, r.started_at, r.created_at),
+          hasLiveWorker: hasLiveWorkerSignal(r, activeKeys, activeRunIds),
+          externalExecutionOwner: hasExternalExecutionOwner(r),
+        });
+      }
+    }
+
+    if (hasSubagentRuns) {
+      // Extract only lifecycle metadata from payload_json via SQLite JSON1;
+      // never return raw payload_json or prompt/label content.
+      const subRows = db
+        .prepare(
+          `SELECT run_id, child_session_key, created_at,
+                  json_valid(payload_json) AS payload_valid,
+                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.status') END AS raw_status,
+                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.execution.status') END AS exec_status,
+                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.endedAt') END AS ended_at,
+                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.execution.endedAt') END AS exec_ended_at,
+                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.outcome') END AS outcome,
+                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.execution.outcome') END AS exec_outcome,
+                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END AS started_at,
+                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.execution.startedAt') END AS exec_started_at,
+                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lastActivityAt') END AS last_activity_at,
+                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.lastEventAt') END AS last_event_at,
+                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.updatedAt') END AS updated_at,
+                  CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.execution.updatedAt') END AS exec_updated_at
+           FROM subagent_runs`,
+        )
+        .all();
+
+      for (const r of subRows) {
+        const runId = typeof r.run_id === 'string' ? r.run_id.trim() : '';
+        if (runId && (seenRunIds.has(runId) || seenTaskIds.has(runId))) continue;
+        if (r.payload_valid !== 1) {
+          // Malformed payload_json fails closed as unknown (blocking).
+          tasks.push({
+            id: r.run_id,
+            kind: 'subagent',
+            status: null,
+            startedAt: r.created_at ?? null,
+            lastActivityAt: taskTimeMs(r.created_at),
+            hasLiveWorker: hasLiveWorkerSignal(
+              { child_session_key: r.child_session_key, run_id: r.run_id },
+              activeKeys,
+              activeRunIds,
+            ),
+            externalExecutionOwner: false,
+          });
+          continue;
+        }
+        const rawStatus =
+          typeof r.exec_status === 'string' && r.exec_status.trim()
+            ? r.exec_status.trim()
+            : typeof r.raw_status === 'string' && r.raw_status.trim()
+              ? r.raw_status.trim()
+              : null;
+        const isTerminal =
+          r.ended_at != null ||
+          r.exec_ended_at != null ||
+          r.outcome != null ||
+          r.exec_outcome != null ||
+          (rawStatus !== null && SUBAGENT_TERMINAL_STATUSES.has(rawStatus));
+        if (isTerminal) continue;
+        if (runId) seenRunIds.add(runId);
+        tasks.push({
+          id: r.run_id,
+          kind: 'subagent',
+          status: rawStatus || 'running',
+          startedAt: r.exec_started_at ?? r.started_at ?? r.created_at ?? null,
+          lastActivityAt: maxTaskTimeMs(
+            r.last_activity_at,
+            r.last_event_at,
+            r.exec_updated_at,
+            r.updated_at,
+            r.exec_started_at,
+            r.started_at,
+            r.created_at,
+          ),
+          hasLiveWorker: hasLiveWorkerSignal(
+            { child_session_key: r.child_session_key, run_id: r.run_id },
+            activeKeys,
+            activeRunIds,
+          ),
+          externalExecutionOwner: false,
+        });
+      }
+    }
+
+    return { tasks, instanceStartedAt, reason: null };
   } catch (err) {
     log.debug('persisted task registry unreadable', { error: err.message });
-    return null;
+    return { tasks: null, instanceStartedAt: null, reason: 'task-registry-unreadable' };
   } finally {
     try {
       db?.close();
@@ -177,8 +355,8 @@ export async function readPersistedTaskSnapshot({
 
 /**
  * Resolve the current gateway instance start timestamp as epoch ms, or null.
- * Prefers explicit RPC timestamps, then boot lifecycle, then the verified
- * gateway version stamp, then RPC uptimeMs.
+ * Returns the minimum (earliest / safest) of all resolvable candidates so a
+ * stale or too-late timestamp can never misclassify live work as stale.
  */
 export function resolveInstanceStartedAt({
   statusPayload = null,
@@ -187,6 +365,7 @@ export function resolveInstanceStartedAt({
   versionStamp = null,
   nowMs = Date.now(),
 } = {}) {
+  const candidates = [];
   const explicitCandidates = [
     statusPayload?.instanceStartedAt,
     statusPayload?.startedAt,
@@ -200,7 +379,7 @@ export function resolveInstanceStartedAt({
   ];
   for (const candidate of explicitCandidates) {
     const ms = taskTimeMs(candidate);
-    if (ms !== null) return ms;
+    if (ms !== null) candidates.push(ms);
   }
 
   const uptimeCandidates = [
@@ -217,10 +396,11 @@ export function resolveInstanceStartedAt({
       Number.isFinite(nowMs) &&
       nowMs - uptime > 0
     ) {
-      return Math.floor(nowMs - uptime);
+      candidates.push(Math.floor(nowMs - uptime));
     }
   }
-  return null;
+
+  return candidates.length > 0 ? Math.min(...candidates) : null;
 }
 
 /**
@@ -232,10 +412,14 @@ export function summarizeDrainTasks({
   instanceStartedAt = null,
   reportedRunning = 0,
   reportedQueued = 0,
+  registryUnavailableReason = null,
+  nowMs = Date.now(),
+  suspectedStaleAgeMs = SUSPECTED_STALE_AGE_MS,
 } = {}) {
   const taskList = Array.isArray(tasks) ? tasks : [];
   const safeReportedRunning = safeCount(reportedRunning);
   const safeReportedQueued = safeCount(reportedQueued);
+  const instanceStartMs = taskTimeMs(instanceStartedAt);
   const classified = classifyDrainTasks({
     tasks: taskList,
     instanceStartedAt,
@@ -248,21 +432,42 @@ export function summarizeDrainTasks({
   let staleOther = 0;
   let blockingRunning = 0;
   let blockingQueued = 0;
-  if (
-    classified.stale.length > 0 ||
-    classified.active.length > 0 ||
-    classified.unknown.length > 0
-  ) {
-    for (const row of taskList) {
-      const single = classifyDrainTasks({ tasks: [row], instanceStartedAt });
-      const status = isPlainObject(row) ? row.status : null;
-      if (single.stale.length > 0) {
-        if (status === 'running') staleRunning++;
-        else if (status === 'queued') staleQueued++;
-        else staleOther++;
-      } else if (single.active.length > 0 || single.unknown.length > 0) {
-        if (status === 'running') blockingRunning++;
-        else if (status === 'queued') blockingQueued++;
+  const unclassifiedOldIds = [];
+  let hasExternalOwnerReason = false;
+  let hasMissingIdReason = false;
+
+  for (let i = 0; i < taskList.length; i++) {
+    const row = taskList[i];
+    const verdict = classifyDrainTaskRow(row, instanceStartedAt);
+    const status = isPlainObject(row) ? row.status : null;
+    if (verdict === 'stale') {
+      if (status === 'running') staleRunning++;
+      else if (status === 'queued') staleQueued++;
+      else staleOther++;
+    } else if (verdict === 'active' || verdict === 'unknown') {
+      if (status === 'running') blockingRunning++;
+      else if (status === 'queued') blockingQueued++;
+      if (verdict === 'unknown') {
+        const lastMs = isPlainObject(row) ? maxTaskTimeMs(row.lastActivityAt, row.startedAt) : null;
+        const isOld =
+          lastMs !== null &&
+          (instanceStartMs !== null
+            ? lastMs < instanceStartMs
+            : Number.isFinite(nowMs) && nowMs - lastMs >= suspectedStaleAgeMs);
+        if (isOld) {
+          const rowId =
+            isPlainObject(row) && typeof row.id === 'string' && row.id.trim()
+              ? row.id
+              : isPlainObject(row) && typeof row.id === 'number' && Number.isFinite(row.id)
+                ? String(row.id)
+                : null;
+          unclassifiedOldIds.push(rowId ?? `#${i}`);
+          if (isPlainObject(row) && row.externalExecutionOwner === true) {
+            hasExternalOwnerReason = true;
+          } else if (rowId === null) {
+            hasMissingIdReason = true;
+          }
+        }
       }
     }
   }
@@ -274,8 +479,48 @@ export function summarizeDrainTasks({
   const deductQueued = Math.min(remQueued, staleOther - deductRunning);
   remQueued -= deductQueued;
 
-  const runningTasks = Math.max(remRunning, blockingRunning);
+  let runningTasks = Math.max(remRunning, blockingRunning);
   const queuedTasks = Math.max(remQueued, blockingQueued);
+  // Fold blocking rows with other statuses (e.g. live dispatched or unknown)
+  // into runningTasks so idle-status never reports idle: false with zero counts.
+  const shortfall = Math.max(0, classified.drainCount - (runningTasks + queuedTasks));
+  runningTasks += shortfall;
+
+  let unclassifiedDiagnostic = null;
+  if (classified.drainCount > 0 && registryUnavailableReason && taskList.length === 0) {
+    unclassifiedDiagnostic = {
+      code: STALE_TASKS_UNCLASSIFIED_CODE,
+      count: classified.drainCount,
+      blockingCount: classified.drainCount,
+      reason: registryUnavailableReason,
+      message:
+        `${classified.drainCount} blocking task(s) could not be classified as stale ` +
+        `(${registryUnavailableReason}) and continue to block the sidecar idle gate`,
+    };
+  } else if (classified.drainCount > 0 && unclassifiedOldIds.length > 0) {
+    const reason =
+      instanceStartMs === null
+        ? 'instance-start-unresolved'
+        : hasExternalOwnerReason
+          ? 'external-execution-owner'
+          : hasMissingIdReason
+            ? 'missing-task-id'
+            : 'unclassified-old-rows';
+    const cappedIds = unclassifiedOldIds.slice(0, MAX_DIAGNOSTIC_STALE_IDS);
+    const overflow = unclassifiedOldIds.length - cappedIds.length;
+    const idSummary =
+      overflow > 0 ? `${cappedIds.join(', ')} (+${overflow} more)` : cappedIds.join(', ');
+    unclassifiedDiagnostic = {
+      code: STALE_TASKS_UNCLASSIFIED_CODE,
+      count: unclassifiedOldIds.length,
+      blockingCount: classified.drainCount,
+      reason,
+      taskIds: cappedIds,
+      message:
+        `${unclassifiedOldIds.length} old blocking task row(s) could not be classified as stale ` +
+        `(${reason}) and continue to block the sidecar idle gate: ${idSummary}`,
+    };
+  }
 
   return {
     runningTasks,
@@ -284,9 +529,10 @@ export function summarizeDrainTasks({
     reportedQueued: safeReportedQueued,
     drainCount: classified.drainCount,
     staleTasks: classified.stale.length,
-    staleTaskIds: classified.stale,
+    staleTaskIds: classified.stale.slice(0, MAX_DIAGNOSTIC_STALE_IDS),
     staleOnly: classified.staleOnly,
     diagnostic: classified.diagnostic,
+    unclassifiedDiagnostic,
     classification: classified,
   };
 }
@@ -302,6 +548,9 @@ export function emitStaleDrainDiagnostic(source, { logger = log, context = 'drai
   if (!diagnostic || !Array.isArray(diagnostic.staleIds) || diagnostic.staleIds.length === 0) {
     return false;
   }
+  const staleCount =
+    typeof diagnostic.staleCount === 'number' ? diagnostic.staleCount : diagnostic.staleIds.length;
+  const cappedIds = diagnostic.staleIds.slice(0, MAX_DIAGNOSTIC_STALE_IDS);
   const drainCount =
     source && typeof source === 'object' && typeof source.drainCount === 'number'
       ? source.drainCount
@@ -313,11 +562,123 @@ export function emitStaleDrainDiagnostic(source, { logger = log, context = 'drai
   logger.warn('excluding stale drain tasks from earlier gateway instance', {
     code: diagnostic.code || STALE_TASKS_DIAGNOSTIC_CODE,
     context,
-    staleCount: diagnostic.staleIds.length,
-    staleIds: [...diagnostic.staleIds],
+    staleCount,
+    staleIds: cappedIds,
     ...(drainCount !== undefined ? { drainCount } : {}),
     ...(staleOnly !== undefined ? { staleOnly } : {}),
     message: diagnostic.message,
   });
   return true;
+}
+
+/**
+ * Emit a structured warning when old or unreadable blocking rows keep blocking
+ * the sidecar idle gate because stale classification was not possible.
+ */
+export function emitUnclassifiedDrainDiagnostic(source, { logger = log, context = 'drain' } = {}) {
+  const diagnostic =
+    source && typeof source === 'object' && 'unclassifiedDiagnostic' in source
+      ? source.unclassifiedDiagnostic
+      : source;
+  if (!diagnostic || typeof diagnostic.count !== 'number' || diagnostic.count <= 0) {
+    return false;
+  }
+  const cappedIds = Array.isArray(diagnostic.taskIds)
+    ? diagnostic.taskIds.slice(0, MAX_DIAGNOSTIC_STALE_IDS)
+    : null;
+  logger.warn('blocking drain tasks could not be classified as stale', {
+    code: diagnostic.code || STALE_TASKS_UNCLASSIFIED_CODE,
+    context,
+    count: diagnostic.count,
+    ...(typeof diagnostic.blockingCount === 'number'
+      ? { blockingCount: diagnostic.blockingCount }
+      : {}),
+    reason: diagnostic.reason || 'unknown',
+    ...(cappedIds && cappedIds.length > 0 ? { taskIds: cappedIds } : {}),
+    message: diagnostic.message,
+  });
+  return true;
+}
+
+/** Stable deduplication key for either stale or unclassified drain diagnostics. */
+export function diagnosticDedupKey(diagnostic) {
+  if (!diagnostic || typeof diagnostic !== 'object') return '';
+  if (Array.isArray(diagnostic.staleIds) && diagnostic.staleIds.length > 0) {
+    const count =
+      typeof diagnostic.staleCount === 'number'
+        ? diagnostic.staleCount
+        : diagnostic.staleIds.length;
+    return `${diagnostic.code || STALE_TASKS_DIAGNOSTIC_CODE}:${count}:${diagnostic.staleIds.slice(0, MAX_DIAGNOSTIC_STALE_IDS).join(',')}`;
+  }
+  if (typeof diagnostic.count === 'number' && diagnostic.count > 0) {
+    const ids = Array.isArray(diagnostic.taskIds)
+      ? diagnostic.taskIds.slice(0, MAX_DIAGNOSTIC_STALE_IDS).join(',')
+      : '';
+    return `${diagnostic.code || STALE_TASKS_UNCLASSIFIED_CODE}:${diagnostic.reason || 'unknown'}:${diagnostic.count}:${ids}`;
+  }
+  return '';
+}
+
+/**
+ * Shared deduplicator for stale and unclassified idle-gate diagnostic warnings.
+ * Tracks each channel independently and clears a channel when it disappears so
+ * a subsequent re-occurrence emits again.
+ */
+export function createDrainDiagnosticDeduper() {
+  let lastStaleKey = '';
+  let lastUnclassifiedKey = '';
+
+  return {
+    emit(source, { logger = log, context = 'drain' } = {}) {
+      let emitted = false;
+      const staleDiag = source?.diagnostic ?? source?.drainDiagnostic ?? null;
+      const staleKey = diagnosticDedupKey(staleDiag);
+      if (!staleKey) {
+        lastStaleKey = '';
+      } else if (staleKey !== lastStaleKey) {
+        lastStaleKey = staleKey;
+        const drainCount = typeof source?.drainCount === 'number' ? source.drainCount : undefined;
+        const staleOnly =
+          typeof source?.staleOnly === 'boolean'
+            ? source.staleOnly
+            : typeof source?.staleTasksOnly === 'boolean'
+              ? source.staleTasksOnly
+              : undefined;
+        if (
+          emitStaleDrainDiagnostic(
+            {
+              diagnostic: staleDiag,
+              ...(drainCount !== undefined ? { drainCount } : {}),
+              ...(staleOnly !== undefined ? { staleOnly } : {}),
+            },
+            { logger, context },
+          )
+        ) {
+          emitted = true;
+        }
+      }
+
+      const unclassifiedDiag = source?.unclassifiedDiagnostic ?? null;
+      const unclassifiedKey = diagnosticDedupKey(unclassifiedDiag);
+      if (!unclassifiedKey) {
+        lastUnclassifiedKey = '';
+      } else if (unclassifiedKey !== lastUnclassifiedKey) {
+        lastUnclassifiedKey = unclassifiedKey;
+        if (
+          emitUnclassifiedDrainDiagnostic(
+            { unclassifiedDiagnostic: unclassifiedDiag },
+            { logger, context },
+          )
+        ) {
+          emitted = true;
+        }
+      }
+
+      return emitted;
+    },
+    reset() {
+      lastStaleKey = '';
+      lastUnclassifiedKey = '';
+    },
+  };
 }

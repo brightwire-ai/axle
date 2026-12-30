@@ -20,7 +20,7 @@
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import {
-  emitStaleDrainDiagnostic,
+  createDrainDiagnosticDeduper,
   extractRpcTaskRows,
   readPersistedTaskSnapshot,
   resolveInstanceStartedAt,
@@ -445,43 +445,57 @@ export class GatewayRpc {
     }
     const reportedRunning = Number(st?.tasks?.byStatus?.running || 0) || 0;
     const reportedQueued = Number(st?.tasks?.byStatus?.queued || 0) || 0;
+    const reportedTotal = reportedRunning + reportedQueued;
     const rpcTasks = extractRpcTaskRows(st, sessions);
+    const shouldReadPersisted =
+      (rpcTasks === null || (rpcTasks.length === 0 && reportedTotal > 0)) &&
+      (this.readTaskRegistry || this.stateDbPath || this.stateDir);
     let persisted = null;
-    if (rpcTasks === null && (this.readTaskRegistry || this.stateDbPath || this.stateDir)) {
-      persisted = this.readTaskRegistry
+    let registryUnavailableReason = null;
+    if (shouldReadPersisted) {
+      const result = this.readTaskRegistry
         ? await this.readTaskRegistry({ sessions })
         : await readPersistedTaskSnapshot({
             stateDir: this.stateDir,
             stateDbPath: this.stateDbPath,
             sessions,
           });
+      if (result && typeof result === 'object') {
+        persisted = result;
+        if (result.tasks === null && typeof result.reason === 'string') {
+          registryUnavailableReason = result.reason;
+        }
+      }
     }
-    const taskRows = rpcTasks ?? persisted?.tasks ?? [];
-    let instanceStartedAt = resolveInstanceStartedAt({
-      statusPayload: st,
-      helloPayload: hello,
-      bootStartedAt: persisted?.instanceStartedAt ?? null,
-      nowMs: this.now(),
-    });
-    if (instanceStartedAt === null && this.gatewayVersionFile) {
+    const taskRows =
+      rpcTasks !== null && (rpcTasks.length > 0 || reportedTotal === 0)
+        ? rpcTasks
+        : Array.isArray(persisted?.tasks)
+          ? persisted.tasks
+          : (rpcTasks ?? []);
+    const nowMs = this.now();
+    let versionStamp = null;
+    if (this.gatewayVersionFile && (taskRows.length > 0 || reportedTotal > 0)) {
       const gatewayPid = this.findGatewayPid ? await this.findGatewayPid().catch(() => null) : null;
-      const versionStamp = await readGatewayVersionStamp(this.gatewayVersionFile, {
+      versionStamp = await readGatewayVersionStamp(this.gatewayVersionFile, {
         procRoot: this.procRoot,
         gatewayPid,
       });
-      instanceStartedAt = resolveInstanceStartedAt({
-        statusPayload: st,
-        helloPayload: hello,
-        bootStartedAt: persisted?.instanceStartedAt ?? null,
-        versionStamp,
-        nowMs: this.now(),
-      });
     }
+    const instanceStartedAt = resolveInstanceStartedAt({
+      statusPayload: st,
+      helloPayload: hello,
+      bootStartedAt: persisted?.instanceStartedAt ?? null,
+      versionStamp,
+      nowMs,
+    });
     return summarizeDrainTasks({
       tasks: taskRows,
       instanceStartedAt,
       reportedRunning,
       reportedQueued,
+      registryUnavailableReason,
+      nowMs,
     });
   }
 
@@ -504,6 +518,7 @@ export class GatewayRpc {
         staleTaskIds: summary.staleTaskIds,
         staleTasksOnly: summary.staleOnly,
         drainDiagnostic: summary.diagnostic,
+        unclassifiedDiagnostic: summary.unclassifiedDiagnostic,
         sessions: sessions.length,
       };
     });
@@ -529,6 +544,7 @@ export class GatewayRpc {
         staleTaskIds: summary.staleTaskIds,
         staleOnly: summary.staleOnly,
         diagnostic: summary.diagnostic,
+        unclassifiedDiagnostic: summary.unclassifiedDiagnostic,
       };
       let crons = [];
       try {
@@ -789,6 +805,7 @@ export class Gateway {
     now = Date.now,
     sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
     logger = log,
+    diagnosticDeduper = createDrainDiagnosticDeduper(),
   }) {
     const started = now();
     const deadline = started + Math.max(0, idleWaitSeconds) * 1000;
@@ -796,7 +813,6 @@ export class Gateway {
     let rpcError = null;
     let polls = 0;
     let lastActivity = null;
-    let lastDiagKey = '';
     for (;;) {
       polls++;
       if (last.health !== 'down' && this.rpc?.enabled) {
@@ -807,20 +823,15 @@ export class Gateway {
             typeof lastActivity.drainCount === 'number'
               ? lastActivity.drainCount
               : (Number(lastActivity.runningTasks) || 0) + (Number(lastActivity.queuedTasks) || 0);
-          if (lastActivity.drainDiagnostic) {
-            const diagKey = lastActivity.drainDiagnostic.staleIds.join(',');
-            if (diagKey && diagKey !== lastDiagKey) {
-              lastDiagKey = diagKey;
-              emitStaleDrainDiagnostic(
-                {
-                  diagnostic: lastActivity.drainDiagnostic,
-                  drainCount: blockingTasks,
-                  staleOnly: Boolean(lastActivity.staleTasksOnly),
-                },
-                { logger, context: 'wait-for-idle' },
-              );
-            }
-          }
+          diagnosticDeduper.emit(
+            {
+              diagnostic: lastActivity.drainDiagnostic,
+              unclassifiedDiagnostic: lastActivity.unclassifiedDiagnostic,
+              drainCount: blockingTasks,
+              staleOnly: Boolean(lastActivity.staleTasksOnly),
+            },
+            { logger, context: 'wait-for-idle' },
+          );
           if (lastActivity.activeRuns === 0 && blockingTasks === 0) {
             return {
               idle: true,
@@ -830,6 +841,9 @@ export class Gateway {
               polls,
               activity: lastActivity,
               ...(lastActivity.drainDiagnostic ? { diagnostic: lastActivity.drainDiagnostic } : {}),
+              ...(lastActivity.unclassifiedDiagnostic
+                ? { unclassifiedDiagnostic: lastActivity.unclassifiedDiagnostic }
+                : {}),
             };
           }
         } catch (err) {
@@ -867,6 +881,9 @@ export class Gateway {
       activity: lastActivity,
       timedOut: true,
       ...(lastActivity?.drainDiagnostic ? { diagnostic: lastActivity.drainDiagnostic } : {}),
+      ...(lastActivity?.unclassifiedDiagnostic
+        ? { unclassifiedDiagnostic: lastActivity.unclassifiedDiagnostic }
+        : {}),
     };
   }
 

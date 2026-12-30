@@ -25,6 +25,8 @@ export const TERMINAL_TASK_STATUSES = Object.freeze([
 
 export const STALE_TASKS_DIAGNOSTIC_CODE = 'stale-tasks-in-drain-count';
 
+export const MAX_DIAGNOSTIC_STALE_IDS = 20;
+
 /**
  * Epoch ms, or null. Second-resolution numbers (under 1e12) are scaled up,
  * matching usableUpdatedAt in idle.js.
@@ -69,8 +71,14 @@ function classifyRow(row, hasId, instanceStartMs) {
   const startedMs = taskTimeMs(row.startedAt);
   if (startedMs !== null && startedMs >= instanceStartMs) return 'active';
   // A stale row is reported by id. A row that cannot be named is never stale.
+  if (row.externalExecutionOwner === true) return 'unknown';
   if (lastActivityMs < instanceStartMs && hasId) return 'stale';
   return 'unknown';
+}
+
+/** Classify a single task row into 'terminal', 'active', 'stale', or 'unknown'. */
+export function classifyDrainTaskRow(row, instanceStartedAt) {
+  return classifyRow(row, usableId(row) !== null, taskTimeMs(instanceStartedAt));
 }
 
 /**
@@ -110,14 +118,19 @@ export function classifyDrainTasks(input) {
   const unseen = Math.max(0, running + queued - listedNonterminal);
 
   const drainCount = active.length + unknown.length + unseen;
+  const cappedIds = stale.slice(0, MAX_DIAGNOSTIC_STALE_IDS);
+  const overflow = stale.length - cappedIds.length;
+  const idSummary =
+    overflow > 0 ? `${cappedIds.join(', ')} (+${overflow} more)` : cappedIds.join(', ');
   const diagnostic =
     stale.length > 0
       ? {
           code: STALE_TASKS_DIAGNOSTIC_CODE,
-          staleIds: [...stale],
+          staleCount: stale.length,
+          staleIds: cappedIds,
           message:
             `${stale.length} persisted nonterminal task row(s) from an earlier gateway instance ` +
-            `are excluded from the drain count and kept in history: ${stale.join(', ')}`,
+            `are excluded from the drain count and kept in history: ${idSummary}`,
         }
       : null;
 

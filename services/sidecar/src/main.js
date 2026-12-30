@@ -11,13 +11,12 @@ import { ControlApiClient } from './controlapi.js';
 import { ControlApiProxy, readBodyCapped } from './controlproxy.js';
 import { cronMatches, minuteKey, parseCron } from './cron.js';
 import { DirectiveLoop } from './directives.js';
-import { emitStaleDrainDiagnostic } from './drain-tasks.js';
 import { Gateway, GatewayRpc } from './gateway.js';
 import { createHandlers } from './handlers.js';
 import { diffHashes, hashLayers } from './hash.js';
 import { HubChatTurn } from './hubchat-turn.js';
 import { createIdentity } from './identity.js';
-import { ActivitySampler, idleStatusResponse, readIdleView } from './idle.js';
+import { ActivitySampler, createIdleSamplerProbe, idleStatusResponse } from './idle.js';
 import { imageArtifact } from './image-artifact.js';
 import { KubeClient } from './k8s.js';
 import { log } from './log.js';
@@ -524,25 +523,7 @@ async function main() {
   server.listen(cfg.listenPort, '0.0.0.0', () =>
     log.info('sidecar listening', { port: cfg.listenPort }),
   );
-  let lastSamplerDiagKey = '';
-  idleSampler.start(async () => {
-    const view = await readIdleView({ gateway, sampler: null, emitDiagnostic: false });
-    if (view.drainDiagnostic) {
-      const diagKey = view.drainDiagnostic.staleIds.join(',');
-      if (diagKey && diagKey !== lastSamplerDiagKey) {
-        lastSamplerDiagKey = diagKey;
-        emitStaleDrainDiagnostic(
-          {
-            diagnostic: view.drainDiagnostic,
-            drainCount: view.drainCount,
-            staleOnly: view.staleTasks > 0 && view.drainCount === 0,
-          },
-          { logger: log, context: 'idle-sampler' },
-        );
-      }
-    }
-    return view.idle;
-  });
+  idleSampler.start(createIdleSamplerProbe({ gateway, logger: log }));
 
   // pending before any overlay projection, ready after it (including a failed
   // reconcile). The gateway waits on this emptyDir file before exec'ing OpenClaw.

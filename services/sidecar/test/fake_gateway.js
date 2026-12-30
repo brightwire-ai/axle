@@ -23,6 +23,7 @@ export class FakeGateway {
     crons = [],
     taskCounts = null,
     tasks = null,
+    tasksKey = 'records',
     instanceStartedAt = null,
     uptimeMs = null,
     serverVersion = null,
@@ -46,6 +47,7 @@ export class FakeGateway {
     this.crons = crons;
     this.taskCounts = taskCounts || { running: 0, queued: 0 };
     this.tasks = tasks;
+    this.tasksKey = tasksKey;
     this.instanceStartedAt = instanceStartedAt;
     this.uptimeMs = uptimeMs;
     this.serverVersion = serverVersion;
@@ -197,7 +199,7 @@ export class FakeGateway {
             running: this.taskCounts?.running || 0,
             queued: this.taskCounts?.queued || 0,
           },
-          ...(Array.isArray(this.tasks) ? { records: this.tasks } : {}),
+          ...(Array.isArray(this.tasks) ? { [this.tasksKey]: this.tasks } : {}),
         },
       });
     if (method === 'cron.list') return ws.res(id, true, { jobs: this.crons || [] });
