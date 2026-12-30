@@ -148,3 +148,7 @@ parent-tool-call-id-cap
 # with a failover-classified provider error. Explicit overrides, bad requests
 # and context overflow stay strict. Hop logs carry callKind, reason and from.
 housekeeping-fallback-coverage
+#
+# Honor a private non-/tmp TMPDIR on the first probe and deduplicate identical
+# safe temp-root fallback warnings per process across all bundled chunks.
+safe-temp-fallback-dedupe
