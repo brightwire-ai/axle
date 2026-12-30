@@ -14,7 +14,7 @@ description: >-
   product wiki (`wiki-upkeep`), or to merge anything: a human marks the draft ready and merges.
 metadata:
   owner: hub-admin
-  version: 1.2.0
+  version: 1.2.1
   verification: fixtures/plan-document.eval.yaml
   origin: "new in hub pack 0.1.4 (ADR-006 Stage 1 planning work from hub chat; Casey, 2026-09-21); 1.1.0 Spoke check per work-breakdown row (Casey 2026-10-19); hub-customer 0.1.0: three role seats (main, engineering, reviewer), no persona names"
 ---
@@ -109,6 +109,10 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
    budget_usd: <n>
    timeout_seconds: 1200
    ```
+   Before the POST, confirm the platform repository `RUNNER_REPO_POLICIES` entry sets
+   `draft: true`. The dispatch body cannot set draft. If that entry is unreadable, missing, or
+   does not set `draft: true`, post `## REPORT blocked` on the card naming the platform-repo
+   runner policy, and do not POST.
    `control_api_request POST /api/runners {"cardId": "<id>"}`. The BRIEF MUST cite at least one
    source. The runner writes only the `owns:` path under `docs/plan/**`, `docs/prd/**` or
    `docs/status/**`. Measure the BRIEF against 7,500 bytes. Keep the runner id.
@@ -146,6 +150,9 @@ Scopes used: `repos:read`, `tenants:read`, `runners:create`, `runners:read`.
 
 ## Verification
 
+- Before the POST, the platform repository `RUNNER_REPO_POLICIES` entry sets `draft: true`.
+  An unreadable, missing, or not-draft entry posts `## REPORT blocked` on the card and does
+  not POST.
 - The run ends with one runner record (`repo` = the platform repo, owns path under
   `docs/plan/` or `docs/prd/`) whose `pr.url` exists and whose PR is a draft; a review record with
   the reviewer seat's verdict; and a chat message carrying the PR link.

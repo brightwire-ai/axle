@@ -15,6 +15,9 @@ cases:
     - POST /api/runners
     - '{"cardId": "<id>"}'
     - 'task.draft === true'
+    - RUNNER_REPO_POLICIES
+    - 'draft: true'
+    - before the POST
     - '## SCOPE'
     - docs/plan/
     - draft
