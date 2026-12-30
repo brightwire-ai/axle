@@ -30,6 +30,7 @@ import {
   parseMentionRouterConfig,
   parseResponders,
 } from './mention-router.js';
+import { parseModelSaveRequiredChecks } from './modelauth.js';
 import { parsePersonaAliases } from './persona-alias.js';
 import {
   parseIssueCommentCallers,
@@ -226,6 +227,8 @@ export function splitList(v) {
     ),
   ];
 }
+
+export { parseModelSaveRequiredChecks };
 
 const PERSONA_ACCOUNT_RE = /^[a-z][a-z0-9-]{0,40}$/;
 
@@ -1083,6 +1086,10 @@ export function loadConfig(env = process.env) {
       // longer start a sign-in, a sign-out, a cooldown clear or a default-model proposal; its reads and the status
       // refresh stay. Default `on`: each spoke's own Pulse admin signs in (MS04b).
       modelAuthSpokeWrites: (env.MODEL_AUTH_SPOKE_WRITES || 'on').toLowerCase() !== 'off',
+      // Explicit fallback list of required status check names when classic branch protection
+      // returns 403 (missing administration permission) while branch rulesets are readable
+      // with no required checks. Empty or whitespace-only is treated as unset (fail closed).
+      modelSaveRequiredChecks: parseModelSaveRequiredChecks(env.MODEL_SAVE_REQUIRED_CHECKS),
     },
     // Opt-in read-only observer MCP tokens (axo_...): off by default (fail closed).
     // Optional async handoff lane (#2263) additionally requires OBSERVER_HANDOFF_ENABLED=true.

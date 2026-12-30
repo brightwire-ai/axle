@@ -315,6 +315,7 @@ async function main() {
     coderCommand: cfg.runners.llm.coderCommand,
     runnerModel: cfg.runners.llm.model,
     spokeWrites: cfg.directives.modelAuthSpokeWrites,
+    saveRequiredChecks: cfg.directives.modelSaveRequiredChecks,
     expectIndependentReview: Boolean(
       cfg.reviews?.requireIndependentVerification && cfg.reviews?.reviewAllSources,
     ),

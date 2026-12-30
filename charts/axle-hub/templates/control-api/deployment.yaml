@@ -383,6 +383,12 @@ spec:
             - name: MODEL_AUTH_SPOKE_WRITES
               value: "off"
             {{- end }}
+            {{- if $.Values.controlApi.modelSaveRequiredChecks }}
+            # Explicit fallback required status checks when classic branch protection returns 403
+            # (missing administration permission) while branch rulesets are readable with no checks.
+            - name: MODEL_SAVE_REQUIRED_CHECKS
+              value: {{ join "," $.Values.controlApi.modelSaveRequiredChecks | quote }}
+            {{- end }}
             {{- $ot := $.Values.observerTokens | default dict }}
             {{- $hubTier := ($.Values.hub | default dict).deploymentTier | default "production" }}
             {{- if eq $hubTier "testbed" }}

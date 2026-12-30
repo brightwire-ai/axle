@@ -22,9 +22,10 @@ export const CLASSIC_BRANCH_PROTECTION_FORBIDDEN_CODE = 'CLASSIC_BRANCH_PROTECTI
  * (`GET /branches/:branch/protection`) returns a non-rate-limit 403 while the App
  * lacks `administration` permission and branch rulesets (`GET /rules/branches/:branch`)
  * were read successfully (200) with no required status checks. Keeps `status = 403`
- * for callers that treat any throw as an error, while letting callers that support a
- * strict all-checks-green fallback distinguish this exact condition without matching
- * error message text.
+ * for callers that treat any throw as an error, while letting callers distinguish
+ * this permission error (for explicit fallback check lists such as
+ * `MODEL_SAVE_REQUIRED_CHECKS` or actionable permission diagnostics) without
+ * matching error message text.
  */
 export class ClassicBranchProtectionPermissionError extends Error {
   constructor(cause, { repo = null, branch = null, rulesetContexts = [] } = {}) {
