@@ -14,7 +14,23 @@
 // is scanned in that job's timezone, not UTC.
 
 import { parseCron } from './cron.js';
+import { createDrainDiagnosticDeduper } from './drain-tasks.js';
 import { sessionHasLiveRun } from './gateway.js';
+import { log } from './log.js';
+
+const idleViewDedupers = new WeakMap();
+
+function deduperForGateway(gateway) {
+  if (!gateway || (typeof gateway !== 'object' && typeof gateway !== 'function')) {
+    return createDrainDiagnosticDeduper();
+  }
+  let deduper = idleViewDedupers.get(gateway);
+  if (!deduper) {
+    deduper = createDrainDiagnosticDeduper();
+    idleViewDedupers.set(gateway, deduper);
+  }
+  return deduper;
+}
 
 const WEEKDAYS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 const SCAN_MINUTES = 8 * 24 * 60;
@@ -176,11 +192,24 @@ function counters(sessions, tasks) {
   const activeRuns = sessions.filter(sessionHasLiveRun).length;
   const runningTasks = Number(tasks?.running || 0) || 0;
   const queuedTasks = Number(tasks?.queued || 0) || 0;
+  const drainCount =
+    typeof tasks?.drainCount === 'number' ? tasks.drainCount : runningTasks + queuedTasks;
+  const staleTasks = Number(tasks?.staleTasks || 0) || 0;
+  const staleTaskIds = Array.isArray(tasks?.staleTaskIds) ? tasks.staleTaskIds : [];
+  const staleOnly = Boolean(tasks?.staleOnly);
+  const diagnostic = tasks?.diagnostic || null;
+  const unclassifiedDiagnostic = tasks?.unclassifiedDiagnostic || null;
   return {
     activeRuns,
     runningTasks,
     queuedTasks,
-    idle: activeRuns === 0 && runningTasks === 0 && queuedTasks === 0,
+    drainCount,
+    staleTasks,
+    staleTaskIds,
+    staleOnly,
+    diagnostic,
+    unclassifiedDiagnostic,
+    idle: activeRuns === 0 && drainCount === 0,
   };
 }
 
@@ -188,7 +217,14 @@ function counters(sessions, tasks) {
  * One idle view. `sampler` is updated when the session list has no usable
  * timestamp. Pass null from the sampler's own tick so it does not recurse.
  */
-export async function readIdleView({ gateway, sampler = null, now = Date.now } = {}) {
+export async function readIdleView({
+  gateway,
+  sampler = null,
+  now = Date.now,
+  logger = log,
+  emitDiagnostic = true,
+  diagnosticDeduper = null,
+} = {}) {
   const at = now();
   const health = await gateway.health();
   if (health.health === 'down') {
@@ -197,6 +233,8 @@ export async function readIdleView({ gateway, sampler = null, now = Date.now } =
       activeRuns: 0,
       runningTasks: 0,
       queuedTasks: 0,
+      drainCount: 0,
+      staleTasks: 0,
       lastActivityAt: null,
       nextCronAt: null,
       source: 'health',
@@ -209,6 +247,8 @@ export async function readIdleView({ gateway, sampler = null, now = Date.now } =
       activeRuns: null,
       runningTasks: null,
       queuedTasks: null,
+      drainCount: null,
+      staleTasks: null,
       lastActivityAt: null,
       nextCronAt: null,
       source: 'health-only',
@@ -220,6 +260,18 @@ export async function readIdleView({ gateway, sampler = null, now = Date.now } =
     const snap = await gateway.rpc.idleSnapshot();
     const sessions = Array.isArray(snap?.sessions) ? snap.sessions : [];
     const counts = counters(sessions, snap?.tasks);
+    if (emitDiagnostic) {
+      const deduper = diagnosticDeduper || deduperForGateway(gateway);
+      deduper.emit(
+        {
+          diagnostic: counts.diagnostic,
+          unclassifiedDiagnostic: counts.unclassifiedDiagnostic,
+          drainCount: counts.drainCount,
+          staleOnly: counts.staleOnly,
+        },
+        { logger, context: 'idle-status' },
+      );
+    }
     const stamps = sessions.map((s) => usableUpdatedAt(s?.updatedAt)).filter((n) => n != null);
     let lastActivityAt = null;
     let source = 'sessions.list';
@@ -236,6 +288,14 @@ export async function readIdleView({ gateway, sampler = null, now = Date.now } =
       activeRuns: counts.activeRuns,
       runningTasks: counts.runningTasks,
       queuedTasks: counts.queuedTasks,
+      drainCount: counts.drainCount,
+      staleTasks: counts.staleTasks,
+      ...(counts.diagnostic
+        ? { staleTaskIds: counts.staleTaskIds, drainDiagnostic: counts.diagnostic }
+        : {}),
+      ...(counts.unclassifiedDiagnostic
+        ? { unclassifiedDiagnostic: counts.unclassifiedDiagnostic }
+        : {}),
       lastActivityAt,
       nextCronAt: earliestNextCron(snap?.crons, new Date(at)),
       source,
@@ -247,6 +307,8 @@ export async function readIdleView({ gateway, sampler = null, now = Date.now } =
       activeRuns: null,
       runningTasks: null,
       queuedTasks: null,
+      drainCount: null,
+      staleTasks: null,
       lastActivityAt: null,
       nextCronAt: null,
       source: 'health-only',
@@ -263,8 +325,39 @@ export async function idleStatusResponse({
   gateway,
   sampler,
   now,
+  logger = log,
+  emitDiagnostic = true,
+  diagnosticDeduper = null,
 } = {}) {
   if (method !== 'GET') return { status: 405, body: { error: 'method not allowed' } };
   if (!isLoopback(remoteAddress)) return { status: 403, body: { error: 'loopback only' } };
-  return { status: 200, body: await readIdleView({ gateway, sampler, now }) };
+  return {
+    status: 200,
+    body: await readIdleView({ gateway, sampler, now, logger, emitDiagnostic, diagnosticDeduper }),
+  };
+}
+
+/**
+ * Create the probe callback for ActivitySampler. Shares the same deduplicated
+ * stale/unclassified diagnostic emitter as waitForIdle and readIdleView.
+ */
+export function createIdleSamplerProbe({
+  gateway,
+  logger = log,
+  now = Date.now,
+  diagnosticDeduper = createDrainDiagnosticDeduper(),
+} = {}) {
+  return async () => {
+    const view = await readIdleView({ gateway, sampler: null, now, emitDiagnostic: false });
+    diagnosticDeduper.emit(
+      {
+        diagnostic: view.drainDiagnostic,
+        unclassifiedDiagnostic: view.unclassifiedDiagnostic,
+        drainCount: view.drainCount,
+        staleOnly: Boolean(view.staleTasks > 0 && view.drainCount === 0),
+      },
+      { logger, context: 'idle-sampler' },
+    );
+    return view.idle;
+  };
 }

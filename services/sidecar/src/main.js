@@ -16,7 +16,7 @@ import { createHandlers } from './handlers.js';
 import { diffHashes, hashLayers } from './hash.js';
 import { HubChatTurn } from './hubchat-turn.js';
 import { createIdentity } from './identity.js';
-import { ActivitySampler, idleStatusResponse, readIdleView } from './idle.js';
+import { ActivitySampler, createIdleSamplerProbe, idleStatusResponse } from './idle.js';
 import { imageArtifact } from './image-artifact.js';
 import { KubeClient } from './k8s.js';
 import { log } from './log.js';
@@ -57,12 +57,15 @@ async function main() {
     url: cfg.gatewayUrl,
     token: cfg.gatewayToken,
     clientVersion: `sidecar/${cfg.packVersion || 'dev'}`,
+    stateDir: cfg.stateDir,
+    gatewayVersionFile: cfg.gatewayVersionFile,
   });
   const gateway = new Gateway({
     url: cfg.gatewayUrl,
     processMatch: cfg.restart.processMatch,
     rpc: rpc.enabled ? rpc : null,
   });
+  rpc.findGatewayPid = () => gateway.findPid();
   // Cloud identity (identity.js): the tenant GSA through STS on GCP, Entra Workload Identity on Azure.
   let identity = null;
   try {
@@ -520,7 +523,7 @@ async function main() {
   server.listen(cfg.listenPort, '0.0.0.0', () =>
     log.info('sidecar listening', { port: cfg.listenPort }),
   );
-  idleSampler.start(async () => (await readIdleView({ gateway, sampler: null })).idle);
+  idleSampler.start(createIdleSamplerProbe({ gateway, logger: log }));
 
   // pending before any overlay projection, ready after it (including a failed
   // reconcile). The gateway waits on this emptyDir file before exec'ing OpenClaw.

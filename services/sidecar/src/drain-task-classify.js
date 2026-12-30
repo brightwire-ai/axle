@@ -25,6 +25,8 @@ export const TERMINAL_TASK_STATUSES = Object.freeze([
 
 export const STALE_TASKS_DIAGNOSTIC_CODE = 'stale-tasks-in-drain-count';
 
+export const MAX_DIAGNOSTIC_STALE_IDS = 20;
+
 /**
  * Epoch ms, or null. Second-resolution numbers (under 1e12) are scaled up,
  * matching usableUpdatedAt in idle.js.
@@ -69,8 +71,14 @@ function classifyRow(row, hasId, instanceStartMs) {
   const startedMs = taskTimeMs(row.startedAt);
   if (startedMs !== null && startedMs >= instanceStartMs) return 'active';
   // A stale row is reported by id. A row that cannot be named is never stale.
+  if (row.externalExecutionOwner === true) return 'unknown';
   if (lastActivityMs < instanceStartMs && hasId) return 'stale';
   return 'unknown';
+}
+
+/** Classify a single task row into 'terminal', 'active', 'stale', or 'unknown'. */
+export function classifyDrainTaskRow(row, instanceStartedAt) {
+  return classifyRow(row, usableId(row) !== null, taskTimeMs(instanceStartedAt));
 }
 
 /**
@@ -91,33 +99,47 @@ export function classifyDrainTasks(input) {
   const instanceStartMs = taskTimeMs(source.instanceStartedAt);
 
   const buckets = { active: [], stale: [], unknown: [], terminal: [] };
+  const accountedStale = [];
   for (let i = 0; i < tasks.length; i++) {
     const row = tasks[i];
     const id = usableId(row);
-    buckets[classifyRow(row, id !== null, instanceStartMs)].push(id ?? `#${i}`);
+    const label = id ?? `#${i}`;
+    const verdict = classifyRow(row, id !== null, instanceStartMs);
+    buckets[verdict].push(label);
+    if (verdict === 'stale' && (!isRow(row) || row.accountsForAggregate !== false)) {
+      accountedStale.push(label);
+    }
   }
   const { active, stale, unknown, terminal } = buckets;
 
   // A partial row list never lowers the count below what the aggregate shows,
-  // except for rows classified stale: the unseen remainder counts as active.
+  // except for rows classified stale that actually account for the aggregate:
+  // the unseen remainder counts as active. Rows with accountsForAggregate ===
+  // false still block when active or unknown, but their stale rows never
+  // reduce the reported aggregate.
   // The aggregate is known when at least one counter is a valid count. A
   // missing, null, or invalid counter contributes 0, so the known counter is a
   // lower bound. Only when neither is valid is the aggregate unknown, and then
   // nothing is added.
   const running = isCount(source.reportedRunning) ? source.reportedRunning : 0;
   const queued = isCount(source.reportedQueued) ? source.reportedQueued : 0;
-  const listedNonterminal = active.length + stale.length + unknown.length;
-  const unseen = Math.max(0, running + queued - listedNonterminal);
+  const listedCounted = active.length + accountedStale.length + unknown.length;
+  const unseen = Math.max(0, running + queued - listedCounted);
 
   const drainCount = active.length + unknown.length + unseen;
+  const cappedIds = accountedStale.slice(0, MAX_DIAGNOSTIC_STALE_IDS);
+  const overflow = accountedStale.length - cappedIds.length;
+  const idSummary =
+    overflow > 0 ? `${cappedIds.join(', ')} (+${overflow} more)` : cappedIds.join(', ');
   const diagnostic =
-    stale.length > 0
+    accountedStale.length > 0
       ? {
           code: STALE_TASKS_DIAGNOSTIC_CODE,
-          staleIds: [...stale],
+          staleCount: accountedStale.length,
+          staleIds: cappedIds,
           message:
-            `${stale.length} persisted nonterminal task row(s) from an earlier gateway instance ` +
-            `are excluded from the drain count and kept in history: ${stale.join(', ')}`,
+            `${accountedStale.length} persisted nonterminal task row(s) from an earlier gateway instance ` +
+            `are excluded from the drain count and kept in history: ${idSummary}`,
         }
       : null;
 
@@ -127,7 +149,7 @@ export function classifyDrainTasks(input) {
     unknown,
     terminal,
     drainCount,
-    staleOnly: stale.length > 0 && drainCount === 0,
+    staleOnly: accountedStale.length > 0 && drainCount === 0,
     diagnostic,
   };
 }

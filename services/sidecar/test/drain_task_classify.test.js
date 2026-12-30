@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  classifyDrainTaskRow,
   classifyDrainTasks,
+  MAX_DIAGNOSTIC_STALE_IDS,
   NONTERMINAL_TASK_STATUSES,
   TERMINAL_TASK_STATUSES,
   taskTimeMs,
@@ -85,7 +87,12 @@ test('diagnostic message carries ids only, no task content', () => {
   ]);
   assert.deepEqual(result.stale, ['task-a']);
   assert.doesNotMatch(result.diagnostic.message, /marker/);
-  assert.deepEqual(Object.keys(result.diagnostic).sort(), ['code', 'message', 'staleIds']);
+  assert.deepEqual(Object.keys(result.diagnostic).sort(), [
+    'code',
+    'message',
+    'staleCount',
+    'staleIds',
+  ]);
 });
 
 test('mixed: the stale row is excluded and the active row is counted', () => {
@@ -586,4 +593,85 @@ test('a terminal row without an id is still terminal and uncounted', () => {
   const result = classify([row(null, { status: 'lost' })]);
   assert.deepEqual(result.terminal, ['#0']);
   assert.equal(result.drainCount, 0);
+});
+
+test('diagnostic staleIds are capped at MAX_DIAGNOSTIC_STALE_IDS with total staleCount', () => {
+  const tasks = Array.from({ length: 35 }, (_, i) => row(`stale-${String(i).padStart(2, '0')}`));
+  const result = classify(tasks);
+  assert.equal(result.stale.length, 35);
+  assert.equal(result.drainCount, 0);
+  assert.equal(result.staleOnly, true);
+  assert.equal(result.diagnostic.staleCount, 35);
+  assert.equal(result.diagnostic.staleIds.length, MAX_DIAGNOSTIC_STALE_IDS);
+  assert.deepEqual(
+    result.diagnostic.staleIds,
+    Array.from({ length: 20 }, (_, i) => `stale-${String(i).padStart(2, '0')}`),
+  );
+  assert.match(result.diagnostic.message, /35 persisted nonterminal task row/);
+  assert.match(result.diagnostic.message, /\(\+15 more\)/);
+  assert.doesNotMatch(result.diagnostic.message, /stale-20/);
+});
+
+test('externalExecutionOwner marks old rows unknown while keeping recent rows active', () => {
+  const result = classify([
+    row('ext-old', { externalExecutionOwner: true }),
+    row('ext-fresh', { externalExecutionOwner: true, lastActivityAt: AFTER_START }),
+    row('ext-false', { externalExecutionOwner: false }),
+  ]);
+  assert.deepEqual(result.unknown, ['ext-old']);
+  assert.deepEqual(result.active, ['ext-fresh']);
+  assert.deepEqual(result.stale, ['ext-false']);
+  assert.equal(result.drainCount, 2);
+});
+
+test('classifyDrainTaskRow matches single-row classification', () => {
+  assert.equal(classifyDrainTaskRow(row('s1'), INSTANCE_START), 'stale');
+  assert.equal(
+    classifyDrainTaskRow(row('a1', { lastActivityAt: AFTER_START }), INSTANCE_START),
+    'active',
+  );
+  assert.equal(
+    classifyDrainTaskRow(row('u1', { externalExecutionOwner: true }), INSTANCE_START),
+    'unknown',
+  );
+  assert.equal(
+    classifyDrainTaskRow(row('t1', { status: 'succeeded' }), INSTANCE_START),
+    'terminal',
+  );
+  assert.equal(classifyDrainTaskRow(row('u2'), null), 'unknown');
+});
+
+test('accountsForAggregate: false stale rows never subtract from the reported aggregate', () => {
+  const unconfirmedOnly = classify([row('sub-stale-1', { accountsForAggregate: false })], {
+    reportedRunning: 1,
+    reportedQueued: 0,
+  });
+  assert.deepEqual(unconfirmedOnly.stale, ['sub-stale-1']);
+  assert.equal(unconfirmedOnly.drainCount, 1);
+  assert.equal(unconfirmedOnly.staleOnly, false);
+  assert.equal(unconfirmedOnly.diagnostic, null);
+
+  const mixed = classify(
+    [row('task-stale-1'), row('sub-stale-1', { accountsForAggregate: false })],
+    { reportedRunning: 2, reportedQueued: 0 },
+  );
+  assert.deepEqual(mixed.stale, ['task-stale-1', 'sub-stale-1']);
+  assert.equal(mixed.drainCount, 1);
+  assert.equal(mixed.staleOnly, false);
+  assert.deepEqual(mixed.diagnostic.staleIds, ['task-stale-1']);
+  assert.equal(mixed.diagnostic.staleCount, 1);
+
+  const unconfirmedBlocking = classify(
+    [
+      row('task-stale-1'),
+      row('sub-active-1', { lastActivityAt: AFTER_START, accountsForAggregate: false }),
+      row('sub-unknown-1', { status: null, accountsForAggregate: false }),
+    ],
+    { reportedRunning: 1, reportedQueued: 0 },
+  );
+  assert.deepEqual(unconfirmedBlocking.active, ['sub-active-1']);
+  assert.deepEqual(unconfirmedBlocking.unknown, ['sub-unknown-1']);
+  assert.deepEqual(unconfirmedBlocking.stale, ['task-stale-1']);
+  assert.equal(unconfirmedBlocking.drainCount, 2);
+  assert.equal(unconfirmedBlocking.staleOnly, false);
 });
