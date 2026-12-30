@@ -913,7 +913,9 @@ gateway:
         cpu: "1"
         memory: 2Gi
         ephemeral-storage: 2Gi
-  # Temporary filesystem for the gateway (/tmp).
+  # Bounded emptyDir for gateway-pod containers that still mount /tmp
+  # (init, sidecar, helpers). The gateway and agent-db-migrate mount the
+  # private runtime temp at /tmp instead, so OpenClaw's first probe succeeds.
   tmpSizeLimit: 1Gi
   # Extra pod annotations. On cloud.provider azure the chart also sets
   # cluster-autoscaler.kubernetes.io/safe-to-evict: "false" so a scale-down does

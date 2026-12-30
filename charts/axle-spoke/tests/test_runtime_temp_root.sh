@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # OpenClaw 2026.10.35 rejects temp workspace ancestors that are group/world
 # writable without the sticky bit (assertSafeTempAncestors, issue #2135).
-# On Kubernetes, /tmp is an emptyDir (0777, no +t, root-owned) so OpenClaw
-# falls back to $OPENCLAW_STATE_DIR/tmp (/home/node/.openclaw/runtime/tmp),
-# while kubelet fsGroup: 1000 sets g+ws (2775/2770) on PVC dirs before
-# initContainers run. compose-config must tighten runtime (0750) and
-# runtime/tmp (0700) on every boot, and refuse symlinks.
+# compose-config must tighten runtime (0750) and runtime/tmp (0700) on every
+# boot, and refuse symlinks. The gateway mounts that private directory at
+# /tmp so the first OpenClaw probe succeeds (issue #56).
 source "$(dirname "$0")/lib.sh"
 skip_without_helm
 
