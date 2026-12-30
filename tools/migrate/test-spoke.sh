@@ -8,7 +8,8 @@
 # axle-conformance tenant-acceptance check reads its table there). Exit 1 when any check FAILs.
 #
 # Checks (plan 9, PRD 25): Argo Synced/Healthy; gateway health; sidecar telemetry; persona roster ==
-# expected; overlay files present; every enabled Mattermost account has a route binding; memory parity (sha256 manifest from import-state.sh); memorySearch
+# expected; overlay files present; every enabled Mattermost account has a route binding; agent-to-agent
+# core seats; channel DM/group policy; memory parity (sha256 manifest from import-state.sh); memorySearch
 # index rebuilt; recall test (3 facts from the legacy MEMORY.md through chat completions; token never
 # printed); skill list == pack + tenant skills; policy engine denies exec; MCP tool call through the
 # governed gateway (200), with the tenant token and through the sidecar's tenant-JWT proxy (the gateway's own
@@ -168,6 +169,46 @@ PY
   else res FAIL "mattermost route bindings" "unbound accounts: $missing (add {type: route, agentId: <id>, match: {channel: mattermost, accountId: <account>}} to bindings.local.json5 and issue the restart directive)"; fi
 elif [ $HAS_SIDECAR = 1 ]; then res SKIP "mattermost route bindings" "channels.mattermost not enabled in the base"
 else res SKIP "mattermost route bindings" "no sidecar"; fi
+# 3c. agent-to-agent core seats. The live allow list is overlay/agent-to-agent.local.json5
+# ({enabled, allow}), rewritten at boot from the fleet floor. An empty allow list admits every
+# agent of this gateway. Core seats must be listed when the list is non-empty.
+if [ $HAS_SIDECAR = 1 ]; then
+  a2ad=$(mktemp -d); chmod 700 "$a2ad"
+  axle_kubectl -n "$AXLE_NS" exec "$POD" -c sidecar -- sh -c 'cat /state/overlay/agent-to-agent.local.json5 2>/dev/null' > "$a2ad/agent-to-agent.local.json5" || true
+  json5_to_json "$a2ad/agent-to-agent.local.json5" > "$a2ad/a2a.json" 2>/dev/null || echo '{}' > "$a2ad/a2a.json"
+  if a2a_out=$(python3 "$LIB_DIR/spoke_defaults_check.py" a2a --floor "$a2ad/a2a.json" --core main,engineering,reviewer 2>&1); then
+    res PASS "agent-to-agent core seats" "$a2a_out"
+  else
+    res FAIL "agent-to-agent core seats" "$a2a_out"
+  fi
+  rm -rf "$a2ad"
+else res SKIP "agent-to-agent core seats" "no sidecar"; fi
+# 3d. channel DM/group policy. Base ConfigMap owns enable flags (and Teams policy when the fleet
+# sets it); overlay accounts own Mattermost account policy. The helper applies the verified
+# OpenClaw $include sibling merge and reports each enabled channel/account.
+if [ $HAS_SIDECAR = 1 ]; then
+  base_json=$(axle_kubectl -n "$AXLE_NS" get cm openclaw-base -o jsonpath='{.data.openclaw\.json}' 2>/dev/null || true)
+  if [ -z "$base_json" ]; then
+    res FAIL "channel DM/group policy" "could not read ConfigMap openclaw-base"
+  else
+    mm_on=$(jq -r '.channels.mattermost.enabled // false' <<<"$base_json" 2>/dev/null || echo false)
+    ms_on=$(jq -r '.channels.msteams.enabled // false' <<<"$base_json" 2>/dev/null || echo false)
+    if [ "$mm_on" = true ] || [ "$ms_on" = true ]; then
+      pold=$(mktemp -d); chmod 700 "$pold"
+      printf '%s' "$base_json" > "$pold/openclaw.json"
+      axle_kubectl -n "$AXLE_NS" exec "$POD" -c sidecar -- sh -c 'cat /state/overlay/accounts.local.json5 2>/dev/null' > "$pold/accounts.local.json5" || true
+      json5_to_json "$pold/accounts.local.json5" > "$pold/accounts.json" 2>/dev/null || echo '{}' > "$pold/accounts.json"
+      if pol_out=$(python3 "$LIB_DIR/spoke_defaults_check.py" policy --base "$pold/openclaw.json" --accounts "$pold/accounts.json" 2>&1); then
+        res PASS "channel DM/group policy" "$pol_out"
+      else
+        res FAIL "channel DM/group policy" "$pol_out"
+      fi
+      rm -rf "$pold"
+    else
+      res SKIP "channel DM/group policy" "no enabled mattermost or msteams channel in the base"
+    fi
+  fi
+else res SKIP "channel DM/group policy" "no sidecar"; fi
 if [ -n "$GWT" ]; then
   roster=$(GATEWAY_TOKEN="$GWT" node "$LIB_DIR/gateway-rpc.mjs" ws://127.0.0.1:$P_GW agents.list '{}' 2>/dev/null || true)
   n=$(jq -r '.agents|length' <<<"$roster" 2>/dev/null || echo -1)
