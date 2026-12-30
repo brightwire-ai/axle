@@ -1,7 +1,9 @@
 // Hub Mattermost proxy: hub-admin only, channel membership, assistant authorship, flags, audit.
 
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
 import { requireHumanRoute } from '../src/app.js';
 import {
   HubMattermost,
@@ -18,7 +20,7 @@ import {
   HUB_MATTERMOST_TOOLS,
   hubMattermostCapability,
 } from '../src/hub-mattermost-contract.js';
-import { MemoryMentionQueue, MentionQueueApi } from '../src/mention-queue.js';
+import { MemoryMentionQueue, MentionQueue, MentionQueueApi } from '../src/mention-queue.js';
 import { DEFAULT_MENTION_QUEUE_CALLERS } from '../src/mention-router.js';
 import { FakeAudit } from './fakes.js';
 
@@ -1419,6 +1421,18 @@ test('a failed reply audits the post id and releases the claim', async () => {
 
 const OPS_CARD_ID = '1878524645695555285';
 const OPS_EVENT_ID = 'event:0123456789abcdef01234567';
+// card.needs_admin plus each card.* event cardEventRow is called with.
+const ORIGINLESS_CARD_EVENTS = [
+  'card.needs_admin',
+  'card.report',
+  'card.comment',
+  'card.mention',
+  'card.stall',
+  'card.no-report',
+  'card.review-wait',
+  'card.issue',
+  'card.followup',
+];
 // The id the Needs Admin coordinator gives its row: card-dec:<card id>:<24 hex fingerprint>.
 const OPS_DECISION_ID = `card-dec:${OPS_CARD_ID}:0123456789abcdef01234567`;
 const OPS_MESSAGE = `Needs admin: https://boards.example.test/cards/${OPS_CARD_ID} ops-secret-body`;
@@ -1432,12 +1446,13 @@ async function opsEventSetup({
   failPosts = 0,
   coordinator = false,
   callers = DEFAULT_MENTION_QUEUE_CALLERS,
+  store: providedStore = null,
 } = {}) {
   const eventId = coordinator ? OPS_DECISION_ID : OPS_EVENT_ID;
   const base = setup({ assistantToken: ASSISTANT_TOKEN });
   const { hub } = base;
   const now = Date.now();
-  const store = new MemoryMentionQueue({ now: () => now });
+  const store = providedStore || new MemoryMentionQueue({ now: () => now });
   const queueAudit = new FakeAudit();
   const queue = new MentionQueueApi({
     store,
@@ -1496,13 +1511,24 @@ async function opsEventSetup({
         : {}),
     },
   });
-  const row = store.rows.get(eventId);
   if (claim) {
-    row.status = 'acked';
-    row.responder = claim;
-    row.ackedBy = 'service-account:axle-responder-claude-code';
-    row.ackedAt = new Date(now).toISOString();
+    if (store.rows) {
+      const claimed = store.rows.get(eventId);
+      claimed.status = 'acked';
+      claimed.responder = claim;
+      claimed.ackedBy = 'service-account:axle-responder-claude-code';
+      claimed.ackedAt = new Date(now).toISOString();
+    } else {
+      const claimed = await store.ack({
+        postId: eventId,
+        action: 'ack',
+        actor: 'service-account:axle-responder-claude-code',
+        responder: claim,
+      });
+      if (!claimed.ok) throw new Error(`claim failed: ${claimed.status}`);
+    }
   }
+  const row = store.rows ? store.rows.get(eventId) : await store.get(eventId);
   // Root posts get distinct ids, are readable afterwards, and can be made to fail.
   const inner = hub.fetchImpl;
   const created = [];
@@ -1926,6 +1952,144 @@ test('an unbound root post is still refused while the caller holds a mention cla
   }
 });
 
+test('an event-bound ops post delivers once for each claimed originless card event', async () => {
+  for (const event of ORIGINLESS_CARD_EVENTS) {
+    const ctx = await opsEventSetup({ event });
+    try {
+      const first = await ctx.post();
+      assert.equal(first.postId, 'ops-post-1', event);
+      assert.equal(first.reused, false, event);
+      assert.equal(ctx.rootPosts().length, 1, event);
+      assert.equal(ctx.row.status, 'handled', event);
+      assert.equal(ctx.row.replyPostId, 'ops-post-1', event);
+
+      const again = await ctx.post();
+      assert.equal(again.postId, 'ops-post-1', event);
+      assert.equal(again.reused, true, event);
+      assert.equal(ctx.rootPosts().length, 1, event);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+});
+
+test('a failed event-bound ops post on each originless card event recovers and posts once', async () => {
+  for (const event of ORIGINLESS_CARD_EVENTS) {
+    const ctx = await opsEventSetup({ event, failPosts: 1 });
+    try {
+      await assert.rejects(
+        () => ctx.post(),
+        (err) => err.status === 502,
+      );
+      assert.equal(ctx.rootPosts().length, 0, event);
+      assert.equal(ctx.row.replyPostId ?? null, null, event);
+      assert.equal(ctx.row.status, 'acked', event);
+      assert.equal(ctx.row.responder, 'claude-code', event);
+
+      const retry = await ctx.post();
+      assert.equal(retry.postId, 'ops-post-1', event);
+      assert.equal(retry.reused, false, event);
+      assert.equal(ctx.rootPosts().length, 1, event);
+      assert.equal(ctx.row.status, 'handled', event);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+});
+
+test('an originless card.report event delivers once and a retry reuses the post', async () => {
+  const ctx = await opsEventSetup({ event: 'card.report' });
+  try {
+    const first = await ctx.post();
+    assert.equal(first.postId, 'ops-post-1');
+    assert.equal(first.reused, false);
+    assert.equal(ctx.rootPosts().length, 1);
+    assert.equal(ctx.row.status, 'handled');
+
+    const again = await ctx.post();
+    assert.equal(again.postId, 'ops-post-1');
+    assert.equal(again.reused, true);
+    assert.equal(ctx.rootPosts().length, 1);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('a card.report event with an origin thread is refused and posts nothing', async () => {
+  const ctx = await opsEventSetup({
+    event: 'card.report',
+    origin: { provider: 'mattermost', rootId: 'root-origin-post-id-000001' },
+  });
+  try {
+    await assert.rejects(
+      () => ctx.post(),
+      (err) => err.status === 409 && /reply in that thread/.test(err.message),
+    );
+    assert.equal(ctx.rootPosts().length, 0);
+    assert.equal(ctx.row.status, 'acked');
+    assert.equal(ctx.row.replyPostId ?? null, null);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('a plain mattermost_post without cardId and eventId is still refused for an ordinary mention', async () => {
+  const ctx = await opsEventSetup({ event: 'card.report' });
+  try {
+    const mentionId = 'mention-held-post-id-00002';
+    await ctx.store.enqueue({
+      id: 'id-held-mention-plain',
+      postId: mentionId,
+      rule: 'hub-admin-assistant',
+      mention: 'hub-admin-assistant',
+      rootId: mentionId,
+      channelId: 'ch-gates',
+      channelName: 'hub-gates',
+      userId: 'mm-other',
+      userName: 'other',
+      text: '@hub-assistant please',
+      createdAt: Date.now(),
+      mode: 'responders',
+    });
+    const held = ctx.store.rows.get(mentionId);
+    held.status = 'acked';
+    held.responder = 'claude-code';
+    held.ackedBy = 'human:casey@example.test via mcp-axle';
+    held.ackedAt = new Date().toISOString();
+    await assert.rejects(
+      () => ctx.post({ cardId: undefined, eventId: undefined, responder: undefined }),
+      (err) => err.status === 409 && /holds an unhandled mention claim/.test(err.message),
+    );
+    assert.equal(ctx.rootPosts().length, 0);
+    assert.equal(ctx.row.status, 'acked');
+    assert.equal(held.status, 'acked');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test('a failed event-bound ops post on a card.report row releases the reservation and the retry posts once', async () => {
+  const ctx = await opsEventSetup({ event: 'card.report', failPosts: 1 });
+  try {
+    await assert.rejects(
+      () => ctx.post(),
+      (err) => err.status === 502,
+    );
+    assert.equal(ctx.rootPosts().length, 0);
+    assert.equal(ctx.row.replyPostId ?? null, null);
+    assert.equal(ctx.row.status, 'acked');
+    assert.equal(ctx.row.responder, 'claude-code');
+
+    const retry = await ctx.post();
+    assert.equal(retry.postId, 'ops-post-1');
+    assert.equal(retry.reused, false);
+    assert.equal(ctx.rootPosts().length, 1);
+    assert.equal(ctx.row.status, 'handled');
+  } finally {
+    ctx.cleanup();
+  }
+});
+
 test('event-bound ops post refusals post nothing and leave the claim open', async () => {
   const cases = [
     {
@@ -1941,16 +2105,10 @@ test('event-bound ops post refusals post nothing and leave the claim open', asyn
       match: /origin thread/,
     },
     {
-      name: 'card.report event',
-      setup: { event: 'card.report' },
+      name: 'non-card event',
+      setup: { event: 'check-run.failure' },
       status: 409,
-      match: /card\.needs_admin/,
-    },
-    {
-      name: 'card.stall event',
-      setup: { event: 'card.stall' },
-      status: 409,
-      match: /card\.needs_admin/,
+      match: /originless card event/,
     },
     {
       name: 'another responder holds the claim',
@@ -2138,6 +2296,197 @@ test('an event-bound ops post fails closed without a mention queue', async () =>
     calls.some((call) => call.method === 'POST' && call.path === '/posts'),
     false,
   );
+});
+
+test('a responders-mode card event posts once after an id-save failure, claim loss, and reclaim', async () => {
+  for (const loseClaim of ['release', 'expire', 'reassign']) {
+    const ctx = await opsEventSetup({ event: 'card.report' });
+    try {
+      assert.equal(ctx.row.mode, 'responders', loseClaim);
+      const origFinish = ctx.queue.finishReply.bind(ctx.queue);
+      let finishCalls = 0;
+      ctx.queue.finishReply = async (principal, args, postId) => {
+        finishCalls += 1;
+        if (finishCalls === 1) throw new Error('queue write failed');
+        return origFinish(principal, args, postId);
+      };
+
+      await assert.rejects(() => ctx.post(), /queue write failed/);
+      assert.equal(ctx.rootPosts().length, 1, loseClaim);
+      assert.equal(ctx.row.replyPostId, 'pending', loseClaim);
+      assert.equal(ctx.row.status, 'acked', loseClaim);
+
+      if (loseClaim === 'release') {
+        const released = await ctx.store.adminRelease({ postId: ctx.eventId });
+        assert.equal(released.released, true, loseClaim);
+        assert.equal(ctx.row.status, 'pending', loseClaim);
+      } else if (loseClaim === 'expire') {
+        ctx.row.ackedAt = new Date(Date.now() - 601_000).toISOString();
+        const expired = await ctx.store.releaseExpired({
+          now: Date.now(),
+          claimTimeoutMs: 600_000,
+        });
+        assert.equal(expired, 1, loseClaim);
+        assert.equal(ctx.row.status, 'pending', loseClaim);
+      } else {
+        const reassigned = await ctx.store.adminReassign({
+          postId: ctx.eventId,
+          responder: 'codex',
+          actor: 'human:admin@example.test',
+        });
+        assert.equal(reassigned.ok, true, loseClaim);
+        assert.equal(ctx.row.status, 'waking', loseClaim);
+        assert.equal(ctx.row.responder, 'codex', loseClaim);
+      }
+      assert.equal(ctx.row.replyPostId, 'pending', loseClaim);
+
+      if (loseClaim !== 'reassign') {
+        ctx.row.status = 'acked';
+        ctx.row.responder = 'claude-code';
+        ctx.row.ackedBy = 'service-account:axle-responder-claude-code';
+        ctx.row.ackedAt = new Date().toISOString();
+      }
+
+      const recovered = await ctx.post(loseClaim === 'reassign' ? { responder: 'codex' } : {});
+      assert.equal(recovered.postId, 'ops-post-1', loseClaim);
+      assert.equal(recovered.reused, true, loseClaim);
+      assert.equal(ctx.rootPosts().length, 1, loseClaim);
+      assert.equal(ctx.row.status, 'handled', loseClaim);
+      assert.equal(ctx.row.replyPostId, 'ops-post-1', loseClaim);
+    } finally {
+      ctx.cleanup();
+    }
+  }
+});
+
+test('an origin-thread event still drops a pending reservation when the claim is released', async () => {
+  const ctx = await opsEventSetup({
+    event: 'card.report',
+    origin: { provider: 'mattermost', rootId: 'root-origin-post-id-000001' },
+  });
+  try {
+    ctx.row.replyPostId = 'pending';
+    const released = await ctx.store.adminRelease({ postId: ctx.eventId });
+    assert.equal(released.released, true);
+    assert.equal(ctx.row.status, 'pending');
+    assert.equal(ctx.row.replyPostId ?? null, null);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+async function openPersistentOpsQueue() {
+  const db = new PGlite();
+  const pool = {
+    query: (sql, params) => db.query(sql, params),
+    connect: async () => ({
+      query: (sql, params) => db.query(sql, params),
+      release() {},
+    }),
+  };
+  const ddl = await readFile(new URL('../src/schema.sql', import.meta.url), 'utf8');
+  const start = ddl.indexOf('CREATE TABLE IF NOT EXISTS mention_queue (');
+  const end = ddl.indexOf('-- Card-to-thread bindings', start);
+  await db.exec(ddl.slice(start, end));
+  return { db, store: new MentionQueue({ pool }) };
+}
+
+test('a persistent queue posts once after an id-save failure, claim loss, and reclaim', async () => {
+  for (const loseClaim of ['release', 'expire', 'reassign']) {
+    const persistent = await openPersistentOpsQueue();
+    const ctx = await opsEventSetup({ event: 'card.report', store: persistent.store });
+    try {
+      const origFinish = ctx.queue.finishReply.bind(ctx.queue);
+      let finishCalls = 0;
+      ctx.queue.finishReply = async (principal, args, postId) => {
+        finishCalls += 1;
+        if (finishCalls === 1) throw new Error('queue write failed');
+        return origFinish(principal, args, postId);
+      };
+
+      await assert.rejects(() => ctx.post(), /queue write failed/);
+      let row = await persistent.store.get(ctx.eventId);
+      assert.equal(ctx.rootPosts().length, 1, loseClaim);
+      assert.equal(row.replyPostId, 'pending', loseClaim);
+      assert.equal(row.status, 'acked', loseClaim);
+      assert.equal(row.mode, 'responders', loseClaim);
+
+      if (loseClaim === 'release') {
+        const released = await persistent.store.adminRelease({ postId: ctx.eventId });
+        assert.equal(released.released, true, loseClaim);
+      } else if (loseClaim === 'expire') {
+        await persistent.store.pool.query(
+          `UPDATE mention_queue SET acked_at = $2::timestamptz WHERE post_id = $1`,
+          [ctx.eventId, new Date(Date.now() - 601_000).toISOString()],
+        );
+        const expired = await persistent.store.releaseExpired({
+          now: Date.now(),
+          claimTimeoutMs: 600_000,
+        });
+        assert.equal(expired, 1, loseClaim);
+      } else {
+        const reassigned = await persistent.store.adminReassign({
+          postId: ctx.eventId,
+          responder: 'codex',
+          actor: 'human:admin@example.test',
+        });
+        assert.equal(reassigned.ok, true, loseClaim);
+      }
+
+      row = await persistent.store.get(ctx.eventId);
+      assert.equal(row.replyPostId, 'pending', loseClaim);
+      if (loseClaim === 'reassign') {
+        assert.equal(row.status, 'waking', loseClaim);
+        assert.equal(row.responder, 'codex', loseClaim);
+      } else {
+        assert.equal(row.status, 'pending', loseClaim);
+        const claimed = await persistent.store.ack({
+          postId: ctx.eventId,
+          action: 'ack',
+          actor: 'service-account:axle-responder-claude-code',
+          responder: 'claude-code',
+        });
+        assert.equal(claimed.ok, true, loseClaim);
+      }
+
+      const recovered = await ctx.post(loseClaim === 'reassign' ? { responder: 'codex' } : {});
+      row = await persistent.store.get(ctx.eventId);
+      assert.equal(recovered.postId, 'ops-post-1', loseClaim);
+      assert.equal(recovered.reused, true, loseClaim);
+      assert.equal(ctx.rootPosts().length, 1, loseClaim);
+      assert.equal(row.status, 'handled', loseClaim);
+      assert.equal(row.replyPostId, 'ops-post-1', loseClaim);
+    } finally {
+      ctx.cleanup();
+      await persistent.db.close();
+    }
+  }
+});
+
+test('a persistent queue still clears a pending reservation on an origin-thread event', async () => {
+  const persistent = await openPersistentOpsQueue();
+  const ctx = await opsEventSetup({
+    event: 'card.report',
+    origin: { provider: 'mattermost', rootId: 'root-origin-post-id-000001' },
+    store: persistent.store,
+  });
+  try {
+    await persistent.store.beginReply(ctx.eventId, 'claude-code', {
+      eventId: ctx.eventId,
+      cardId: OPS_CARD_ID,
+      strict: true,
+    });
+    let row = await persistent.store.get(ctx.eventId);
+    assert.equal(row.replyPostId, 'pending');
+    const released = await persistent.store.adminRelease({ postId: ctx.eventId });
+    assert.equal(released.released, true);
+    row = await persistent.store.get(ctx.eventId);
+    assert.equal(row.status, 'pending');
+    assert.equal(row.replyPostId ?? null, null);
+  } finally {
+    ctx.cleanup();
+    await persistent.db.close();
+  }
 });
 
 test('a finishReply failure after Mattermost accepts the post reconciles on retry without duplicating', async () => {

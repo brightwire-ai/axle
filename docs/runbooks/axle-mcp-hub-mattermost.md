@@ -177,7 +177,7 @@ Destructive Mattermost actions (channel delete, user deactivate, permanent post 
 
 ### Event-bound ops post
 
-A `card.needs_admin` queue event for a card with no origin thread has no thread to reply in. The responder that claimed it delivers its one card link with `mattermost_post` and the event identity:
+An originless card event (`card.needs_admin`, `card.report`, `card.comment`, `card.mention`, `card.stall`, `card.no-report`, `card.review-wait`, `card.issue`, `card.followup`) for a card with no origin thread has no thread to reply in. The responder that claimed it delivers its one card link with `mattermost_post` and the event identity:
 
 | Argument | Required | Value |
 | --- | --- | --- |
@@ -189,15 +189,15 @@ A `card.needs_admin` queue event for a card with no origin thread has no thread 
 
 The server posts only when all of these hold:
 
-- The queue row is an event whose type is `card.needs_admin` and whose card is `cardId`.
+- The queue row is an event whose type is an originless card event (`card.needs_admin`, …) and whose card is `cardId`.
 - The event has no origin thread.
 - The row is claimed (`acked` or `waking`) by the caller's responder.
 - The hub admin policy is enabled, valid, and not stale, and `channel` is exactly its `channels.ops`.
 - The message contains the card id.
 
-The post skips the root-post mention guard, so another mention claim held by the same caller does not block it. The server reserves the event before it posts, stores the post id on the event, and marks the event handled. The reservation is strict: it holds for a `fanout` row, the mode the Needs Admin coordinator enqueues, as it does for a `responders` row. The result has `postId` and `reused: false`.
+The post skips the root-post mention guard, so another mention claim held by the same caller does not block it. The server reserves the event before it posts, stores the post id on the event, and marks the event handled. The reservation is strict: it holds for a `fanout` row, the mode the Needs Admin coordinator enqueues, as it does for a `responders` row used by the other originless card events. The result has `postId` and `reused: false`.
 
-A retry with the same `cardId` and `eventId` returns the stored `postId` with `reused: true` and posts nothing. The server reads the stored post first and reuses it only when it is a root in the ops channel and the event is still held by the caller's responder. A caller that lost the claim gets 409 and never the post another responder delivered. Two calls at the same time produce one post; the other call gets 409 `delivery in progress` and succeeds as reused on the next try. When the Mattermost post fails, the reservation is released, the claim stays with the responder, and a retry posts. A call that did not take the reservation never releases it. Event-bound posts carry event metadata in Mattermost `props`, so if storing the post id fails after Mattermost accepts the post, a retry by the same responder (even after a restart or on another API instance) finds the accepted post, finalizes the event, and returns `reused: true` without posting a duplicate; if Mattermost returns a post whose author does not match the assistant credential, the reservation stays pending so a retry does not duplicate it.
+A retry with the same `cardId` and `eventId` returns the stored `postId` with `reused: true` and posts nothing. The server reads the stored post first and reuses it only when it is a root in the ops channel and the event is still held by the caller's responder. A caller that lost the claim gets 409 and never the post another responder delivered. Two calls at the same time produce one post; the other call gets 409 `delivery in progress` and succeeds as reused on the next try. When the Mattermost post fails, the reservation is released, the claim stays with the responder, and a retry posts. A call that did not take the reservation never releases it. Event-bound posts carry event metadata in Mattermost `props`, so if storing the post id fails after Mattermost accepts the post, a retry by the same responder (even after a restart or on another API instance) finds the accepted post, finalizes the event, and returns `reused: true` without posting a duplicate. The pending reservation stays on that originless ops-post event if the claim expires, is released, or is reassigned, so a later reclaim reconciles against that post instead of posting again. Other event rows still drop a pending reservation when the claim ends. If Mattermost returns a post whose author does not match the assistant credential, the reservation stays pending so a retry does not duplicate it.
 
 Refusals post nothing:
 
@@ -209,7 +209,7 @@ Refusals post nothing:
 | `channel` is not `channels.ops` | 403 |
 | `responder` is not the caller's bound responder | 403 |
 | The event has an origin thread. Use `mattermost_reply` in that thread | 409 |
-| The event is not `card.needs_admin` (for example `card.report` or a stall event), or `cardId` and `eventId` do not match a queue event | 409 |
+| The event is not an originless card event (`card.needs_admin`, …), or `cardId` and `eventId` do not match a queue event | 409 |
 | The event is unclaimed, claimed by another responder, or already handled without an ops post | 409 |
 | The hub admin policy is disabled, unreadable, invalid, stale, or has no `channels.ops` | 409 |
 | The mention queue is not configured | 503 |

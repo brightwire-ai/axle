@@ -16,6 +16,7 @@ import {
   isRestrictedAssistantPrincipal,
 } from './assistant-session-contract.js';
 import { actorOf } from './auth.js';
+import { OPS_POST_EVENTS } from './card-events.js';
 import { mattermostCall } from './chat.js';
 import { HttpError } from './http.js';
 import {
@@ -506,7 +507,7 @@ export class HubMattermost {
 
   /**
    * Admit an event-bound ops post: one root in the policy ops channel for a claimed
-   * card.needs_admin event that has no origin thread. Every refusal happens before
+   * originless card event that has no origin thread. Every refusal happens before
    * Mattermost is written. Returns the queue row and the responder that holds it.
    */
   async admitOpsEventPost(principal, args) {
@@ -531,14 +532,14 @@ export class HubMattermost {
     if (
       !row ||
       row.kind !== 'event' ||
-      caps.event !== 'card.needs_admin' ||
+      !OPS_POST_EVENTS.has(caps.event) ||
       !caps.cardId ||
       String(caps.cardId) !== args.cardId ||
       !eventIds.includes(args.eventId)
     ) {
       throw new HttpError(
         409,
-        'event-bound ops post refused: cardId and eventId do not name a card.needs_admin event',
+        'event-bound ops post refused: cardId and eventId do not name an originless card event',
       );
     }
     if (row.rootResolved !== false || caps.origin) {

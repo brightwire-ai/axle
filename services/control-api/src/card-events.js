@@ -3,6 +3,19 @@ import { createHash, randomUUID } from 'node:crypto';
 import { normalizeRequestId } from './mention-queue-contract.js';
 
 export const ASSISTANT_RULE = 'hub-admin-assistant';
+// card.needs_admin plus each card.* event cardEventRow is called with.
+// Originless rows of these types may deliver one ops-channel root while claimed.
+export const OPS_POST_EVENTS = new Set([
+  'card.needs_admin',
+  'card.report',
+  'card.comment',
+  'card.mention',
+  'card.stall',
+  'card.no-report',
+  'card.review-wait',
+  'card.issue',
+  'card.followup',
+]);
 export const assistantOwned = (card) =>
   String(card?.state?.owner_type || '')
     .trim()
