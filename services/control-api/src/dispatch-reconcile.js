@@ -22,6 +22,7 @@ const KNOWN_STATES = new Set([
 ]);
 const DISPATCH_TOKEN_RE = /^\S{1,128}$/;
 const DISPATCH_TRANSPORT_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+export const SUBAGENT_INVENTORY_LIMIT = 201;
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -29,6 +30,20 @@ function isPlainObject(value) {
 
 function sameBrief(a, b) {
   return (a == null ? '' : String(a)) === (b == null ? '' : String(b));
+}
+
+function briefHash(value) {
+  if (value == null) return null;
+  const text = String(value);
+  return text === '' ? null : text;
+}
+
+// Two missing hashes are not evidence of the same brief. Active-row adoption still
+// uses sameBrief so a hash-less re-dispatch of a running card returns that runner.
+function sameKnownBrief(a, b) {
+  const left = briefHash(a);
+  const right = briefHash(b);
+  return left != null && right != null && left === right;
 }
 
 /**
@@ -261,7 +276,10 @@ function mapDirectiveStatus(directiveStatus, result) {
   if (status === 'failed') return 'failed';
   if (status === 'timed-out' || status === 'timed_out') return 'timed-out';
   if (status === 'rejected' || status === 'cancelled') return 'cancelled';
-  return status;
+  // Unknown directive statuses are classified as failed so a card is not held
+  // forever on an unrecognized value. Open unknown rows still occupy the
+  // directives_active_subagent_card_idx slot until they become terminal.
+  return 'failed';
 }
 
 function parseParamsJson(raw) {
@@ -621,11 +639,17 @@ export async function readAuthoritativeSubagentInventory(
   let rawRows = null;
   try {
     if (directives && typeof directives.listSubagents === 'function') {
-      rawRows = await directives.listSubagents({ slug: slugStr, runnerId: targetRunnerId });
+      rawRows = await directives.listSubagents({
+        slug: slugStr,
+        runnerId: targetRunnerId,
+        cardId: rawCardStr,
+        rootCardId: effectiveCardId,
+        limit: SUBAGENT_INVENTORY_LIMIT,
+      });
     } else if (directives?.pool && typeof directives.pool.query === 'function') {
       const res = await directives.pool.query(
-        `SELECT id, slug, params, requester, status, result FROM directives WHERE slug = $1 AND type = 'run-subagent'`,
-        [slugStr],
+        `SELECT id, slug, params, requester, status, result FROM directives WHERE slug = $1 AND type = 'run-subagent' AND (params->>'cardId' = $2 OR params->>'rootCardId' = $2 OR params->>'cardId' = $3 OR params->>'rootCardId' = $3) ORDER BY created_at DESC LIMIT $4`,
+        [slugStr, rawCardStr, effectiveCardId, SUBAGENT_INVENTORY_LIMIT],
       );
       rawRows = Array.isArray(res?.rows) ? [...res.rows] : [];
       if (targetRunnerId) {
@@ -648,8 +672,8 @@ export async function readAuthoritativeSubagentInventory(
       );
     } else if (pool && typeof pool.query === 'function') {
       const res = await pool.query(
-        `SELECT id, slug, params, requester, status, result FROM directives WHERE slug = $1 AND type = 'run-subagent'`,
-        [slugStr],
+        `SELECT id, slug, params, requester, status, result FROM directives WHERE slug = $1 AND type = 'run-subagent' AND (params->>'cardId' = $2 OR params->>'rootCardId' = $2 OR params->>'cardId' = $3 OR params->>'rootCardId' = $3) ORDER BY created_at DESC LIMIT $4`,
+        [slugStr, rawCardStr, effectiveCardId, SUBAGENT_INVENTORY_LIMIT],
       );
       rawRows = Array.isArray(res?.rows) ? res.rows : [];
     } else {
@@ -660,6 +684,9 @@ export async function readAuthoritativeSubagentInventory(
   }
 
   if (!Array.isArray(rawRows)) {
+    return { inventory: null, inventoryComplete: false };
+  }
+  if (rawRows.length >= SUBAGENT_INVENTORY_LIMIT) {
     return { inventory: null, inventoryComplete: false };
   }
 
@@ -1061,34 +1088,54 @@ async function evaluateInventoryGate(
     throw buildDispatchHoldError(decision, { cardId: rawCardId });
   }
 
-  // No active rows on the card: check prior rows matching this cardHash (or dispatchId).
-  const matchedPrior = lineageRows.filter(
-    (r) =>
-      sameBrief(r.cardHash, cardHash) ||
-      (correlationDispatchId && r.dispatchId === correlationDispatchId),
-  );
+  // No active rows on the card: match prior rows by a known cardHash or dispatchId.
+  // A missing hash is not treated as the same brief. When the caller omitted the
+  // hash, prior lineage rows stay in scope so a failed or timed-out run cannot be
+  // skipped by dropping cardHash.
+  const hashKnown = briefHash(cardHash) != null;
+  const matchedPrior = lineageRows.filter((r) => {
+    if (correlationDispatchId && r.dispatchId === correlationDispatchId) return true;
+    if (!hashKnown) return true;
+    return sameKnownBrief(r.cardHash, cardHash);
+  });
+  const newGeneration = () => ({
+    proceed: true,
+    isRetry: false,
+    decision: null,
+    onOwnershipError: (err) =>
+      attachOwnershipClassification(err, {
+        cardId: effectiveCardId,
+        submission: probeSub,
+        inventory: normalizedInventory,
+        inventoryComplete: true,
+        recoveryAttempts: null,
+        policyOk: policyOk === true,
+      }),
+  });
   if (matchedPrior.length === 0) {
-    // Card was edited (new cardHash) after terminal run(s): legitimate new generation.
-    return {
-      proceed: true,
-      isRetry: false,
-      decision: null,
-      onOwnershipError: (err) =>
-        attachOwnershipClassification(err, {
-          cardId: effectiveCardId,
-          submission: probeSub,
-          inventory: normalizedInventory,
-          inventoryComplete: true,
-          recoveryAttempts: null,
-          policyOk: policyOk === true,
-        }),
-    };
+    // Changed brief after terminal run(s): new generation. runner_recovery is keyed
+    // by card hash, so an edited card opens a new budget. That exception is the
+    // existing "edit the card before dispatching again" contract; lineage attempts
+    // from the previous hash are not counted against the new brief.
+    return newGeneration();
+  }
+
+  // Metadata-omitted holds apply to failed or timed-out rows. succeeded, cancelled,
+  // and needs-input release the lease so an unchanged re-dispatch can start the
+  // next generation. Lost-response holds still apply when submission metadata is
+  // present, including late success after a client timeout.
+  const holdPrior = matchedPrior.filter((r) => {
+    const status = normalizeRunnerStatus(r.status);
+    return status === 'failed' || status === 'timed-out';
+  });
+  if (holdPrior.length === 0) {
+    return newGeneration();
   }
 
   const decision = classifyDispatchOutcome({
     cardId: effectiveCardId,
     submission: probeSub,
-    inventory: matchedPrior,
+    inventory: holdPrior,
     inventoryComplete: true,
     recoveryAttempts: null,
     ownershipOk: true,

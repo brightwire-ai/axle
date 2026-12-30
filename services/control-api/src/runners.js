@@ -3115,48 +3115,36 @@ export class Runners {
             this.cfg.childScope === true
               ? await this.childBudget({ spec: runSpec, principal, slug })
               : null;
-          const started = await this.startSubagent({
-            spec: runSpec,
-            ref,
-            slug,
-            principal,
-            previous,
-            child,
-            rootCardId: reconcileCardId,
-            dispatchId: effectiveDispatchId,
-          });
+          const recoveryCardId = gateResult?.recoveryCardId || reconcileCardId;
+          const recoveryCardHash = gateResult?.recoveryCardHash || spec.hash;
+          const recoveryPrev = previous || {
+            id: effectiveSubmission?.runnerId || null,
+            errorClass: null,
+          };
+          // Record the retry before the directive exists so a failed recovery write
+          // cannot leave a delivered run-subagent behind.
           if (isRetry) {
-            try {
-              await this.markRecoveryAttempt(
-                slug,
-                gateResult?.recoveryCardId || reconcileCardId,
-                gateResult?.recoveryCardHash || spec.hash,
-                previous || { id: effectiveSubmission?.runnerId || null, errorClass: null },
-              );
-            } catch (recErr) {
-              // Roll back best-effort so a failed recovery write leaves no active directive behind.
-              if (started?.directiveId && this.directives?.pool?.query) {
-                await this.directives.pool
-                  .query(
-                    `UPDATE directives SET status = 'failed', result = $3, completed_at = now() WHERE slug = $1 AND id = $2`,
-                    [
-                      slug,
-                      started.directiveId,
-                      JSON.stringify({ status: 'failed', error: 'recovery record failed' }),
-                    ],
-                  )
-                  .catch(() => {});
-              }
-              if (started?.runId && this.reportScopes) {
-                await this.reportScopes.revoke(started.runId).catch(() => {});
-              }
-              if (started?.llmKeyAlias && this.llmKeys) {
-                await this.llmKeys.revoke(started.llmKeyAlias).catch(() => {});
-              }
-              throw recErr;
-            }
+            await this.markRecoveryAttempt(slug, recoveryCardId, recoveryCardHash, recoveryPrev);
           }
-          return started;
+          try {
+            return await this.startSubagent({
+              spec: runSpec,
+              ref,
+              slug,
+              principal,
+              previous,
+              child,
+              rootCardId: reconcileCardId,
+              dispatchId: effectiveDispatchId,
+            });
+          } catch (startErr) {
+            if (isRetry) {
+              await this.rollbackRecoveryAttempt(slug, recoveryCardId, recoveryCardHash).catch(
+                () => {},
+              );
+            }
+            throw startErr;
+          }
         },
       );
       if (admitted.kind === 'existing') {
@@ -3625,6 +3613,15 @@ export class Runners {
         { cardId },
       );
     }
+  }
+
+  /** Undo a recovery reservation when the following subagent start fails. */
+  async rollbackRecoveryAttempt(slug, cardId, hash, db = this.pool) {
+    await db.query(
+      `UPDATE runner_recovery SET attempts = 0, updated_at = now()
+       WHERE slug = $1 AND card_id = $2 AND card_hash = $3 AND attempts = 1 AND handed_off = false`,
+      [slug, cardId, hash],
+    );
   }
 
   /**
@@ -4175,6 +4172,24 @@ export class Runners {
     } catch (err) {
       if (llm) await this.llmKeys.revoke(llm.alias);
       if (params.reportScope) await this.reportScopes.revoke(runId).catch(() => {});
+      if (err?.code === '23505' && err?.constraint === 'directives_active_subagent_card_idx') {
+        throw new HttpError(
+          409,
+          `dispatch held for card ${ref.cardId} (an open subagent already holds this card)`,
+          {
+            code: 'dispatch_outcome_hold',
+            hold: true,
+            action: 'wait',
+            outcome: 'active',
+            reason: 'runner-active',
+            runnerId: null,
+            attempts: null,
+            retriesLeft: null,
+            attemptsStatus: 'unknown',
+            retriesLeftStatus: 'unknown',
+          },
+        );
+      }
       throw err;
     }
     const run = {
