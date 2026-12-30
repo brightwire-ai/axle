@@ -135,9 +135,9 @@ function createIndexCache() {
 }
 
 function buildDescription(seats) {
+  const ids = seats.map((s) => s.id).join(', ');
   const lines = [
-    'Delegate domain-owned work to an active specialist seat with a structured SS33 handoff packet. Never refuse a request owned by an active specialist below.',
-    'Active specialists:',
+    `Delegate to active specialists (${ids}). Never refuse domain work owned by a seat below.`,
   ];
   for (const s of seats) {
     const extra = s.doesNotOwn ? ` (not: ${s.doesNotOwn})` : '';

@@ -504,6 +504,17 @@ spec:
                       txt = open(os.path.join(src_dir, f), encoding="utf-8").read()
                       for k, v in placeholders.items():
                           txt = txt.replace("{" + k + "}", str(v))
+                      # Preserve sidecar-managed live Specialist Directory in main/AGENTS.md across
+                      # pack.refreshPersonaFiles refreshes (sidecar still reconciles before gateway starts).
+                      if pid == "main" and f == "AGENTS.md" and existed and os.path.isfile(dst):
+                          cur_dst = open(dst, encoding="utf-8").read()
+                          s_mark = "<!-- axle:specialist-directory:start -->"
+                          e_mark = "<!-- axle:specialist-directory:end -->"
+                          s_idx = cur_dst.find(s_mark)
+                          e_idx = cur_dst.find(e_mark, s_idx + len(s_mark)) if s_idx >= 0 else -1
+                          if s_idx >= 0 and e_idx > s_idx:
+                              dir_block = cur_dst[s_idx:e_idx + len(e_mark)]
+                              txt = txt.rstrip() + "\n\n" + dir_block + "\n"
                       if existed and os.path.isfile(dst) and open(dst, encoding="utf-8").read() == txt:
                           print("keep", dst); continue
                       open(dst, "w", encoding="utf-8").write(txt)

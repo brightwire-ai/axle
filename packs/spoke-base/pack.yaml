@@ -480,9 +480,9 @@ skills:
     origin: "seed shared; REWRITE to the PRD v0.2 5.7 catalogue (plan C04); scripts and tests unchanged"
   - name: delegation-tiers
     owner: axle-platform
-    description: Four gateway delegation tiers with one rubric for every persona (self, persistent specialist, harnessed ephemeral, bare worker / leaf); six routing rules plus Slim-main Specialist Cohort routing (TOOLS.md directory, delegate_to_specialist, 1-hop parallel fan-out, anti-refusal rule). A pack persona is still a ticket (subagent-lifecycle). A runtime specialist is runtime-specialists; extra tools wait for an admin.
+    description: Four gateway delegation tiers with one rubric for every persona (self, persistent specialist, harnessed ephemeral, bare worker / leaf); six routing rules plus Slim-main Specialist Cohort routing (AGENTS.md Specialists directory, delegate_to_specialist, 1-hop parallel fan-out, anti-refusal rule). A pack persona is still a ticket (subagent-lifecycle). A runtime specialist is runtime-specialists; extra tools wait for an admin.
     verification: fixtures/delegation-tiers.eval.yaml
-    origin: "gateway templates ADR-009 / PRD four tiers (GT03); 1.4.0 (2026-12-11, SC08): Slim-main Specialist Cohort delegation, TOOLS.md directory, delegate_to_specialist, anti-refusal rule, and policy-engine redirect hints"
+    origin: "gateway templates ADR-009 / PRD four tiers (GT03); 1.4.0 (2026-12-11, SC08): Slim-main Specialist Cohort delegation, TOOLS.md directory, delegate_to_specialist, anti-refusal rule, and policy-engine redirect hints; 1.4.2 (2026-12-30): route live Specialist Directory through AGENTS.md (TOOLS.md retired in OpenClaw 2026.10.35)"
   - name: subagent-lifecycle
     owner: axle-platform
     description: Decide skill on main versus a runtime specialist versus a pack persona versus a bare worker. A pack persona is still a ticket (this skill, then a fleet pull request). A runtime specialist is runtime-specialists. Identity is an object. A persona request only renames or re-models an existing seat.
@@ -933,13 +933,13 @@ files:
   - path: defaults/personas/engineering/SOUL.md
     sha256: 26ddc5c436af5cd31627c9576fe80ee26acd6fad0c99391298e3634e450e3fac
   - path: defaults/personas/main/AGENTS.md
-    sha256: 89d03e99ca538c036bd429b9b58bdeb2cd2c7be59c9a8fa51991d6fc8fc92044
+    sha256: eb89f169a9aa9cc4b4f9916d452f53cb582016cb9c91c4f06f27d8871eba1f83
   - path: defaults/personas/main/IDENTITY.md
     sha256: fb873d733e570faddba1ce61dce85e696738b2fe9c6ec7c3bb3eb488ffd4ff36
   - path: defaults/personas/main/MEMORY.md
-    sha256: f4f519bd65d1d7f59425fba349ca7de85b59daa6ef2d7e887a5222e7b154d488
+    sha256: 9bba6775070cfc05cca033d71310bec824538a6d43f65ac50d8d135f9bb7d72a
   - path: defaults/personas/main/SOUL.md
-    sha256: 328401785b7cea80d3949ac5f8867de1a24ac78e8da72498c7ff49506caa7980
+    sha256: 41fdd30c8dcb85de6034a4a0742044a1afc18e8a5b24a5ba5ca24e2ee018b818
   - path: defaults/personas/reviewer/AGENTS.md
     sha256: 675e177ae494427baa8cdb613105c2ddcbd0543787839d09972108782accf45b
   - path: defaults/personas/reviewer/IDENTITY.md
@@ -1069,7 +1069,7 @@ files:
   - path: skills/customer-onboarding/references/law-firm.md
     sha256: af12c89ee84c7b99eddf5996ed404ff3f3045b9c275673a46c822aeba209b54b
   - path: skills/delegation-tiers/SKILL.md
-    sha256: 7c196ccd40932a41479ae73773e77fd9b244c12ad6d9fa294b2056ef1a98a743
+    sha256: ac6102861c60b1972b1f5295598974035edda0d4767552d3fd6789d00a16f02b
   - path: skills/delegation-tiers/fixtures/delegation-tiers.eval.yaml
     sha256: 78bd0fd4740678d749aed42b432525a751d98417da4db5846ae1f884cf9880c0
   - path: skills/email-triage/SKILL.md

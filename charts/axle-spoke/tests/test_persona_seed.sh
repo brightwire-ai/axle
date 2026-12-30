@@ -113,4 +113,42 @@ assert open(os.path.join(state, "workspace", "main", "ENVIRONMENT.md")).read() =
 assert open(soul).read() == "edited by the agent\n", "persona files still untouched"
 print("environment notice ok (root + pack personas + imported personas; refreshed when changed)")
 PY
+
+# pack.refreshPersonaFiles: ["AGENTS.md"] refreshes main's pack AGENTS.md while preserving an existing
+# sidecar-managed live Specialist Directory block so a temporary Control API miss never blanks it.
+render --set 'pack.refreshPersonaFiles[0]=AGENTS.md' > "$out"
+python3 - "$out" <<'PY'
+import json, os, subprocess, sys, tempfile, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "gateway")
+cc = next(c for c in dep["spec"]["template"]["spec"]["initContainers"] if c["name"] == "compose-config")
+body = cc["args"][0].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+tmp = tempfile.mkdtemp()
+state, defaults = os.path.join(tmp, "state"), os.path.join(tmp, "pack", "defaults")
+base = os.path.join(tmp, "base.json")
+body = body.replace('"/axle/base/openclaw.json"', json.dumps(base)).replace('"/home/node/.openclaw"', json.dumps(state)) \
+           .replace('"/home/node/.openclaw/overlay"', json.dumps(os.path.join(state, "overlay"))) \
+           .replace('"/axle/pack/defaults"', json.dumps(defaults)) \
+           .replace('"/opt/mempalace/home/.cache/chroma"', json.dumps(os.path.join(tmp, "chroma"))) \
+           .replace('"/home/node/.cache"', json.dumps(os.path.join(tmp, "home-cache")))
+os.makedirs(os.path.join(defaults, "personas", "main")); os.makedirs(os.path.join(state, "overlay"))
+os.makedirs(os.path.join(state, "workspace", "main")); os.makedirs(os.path.join(tmp, "home-cache"))
+cfgsrc = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "openclaw-base")["data"]["openclaw.json"]
+open(base, "w").write(cfgsrc.replace("/home/node/.openclaw/overlay", os.path.join(state, "overlay")))
+open(os.path.join(defaults, "personas", "main", "AGENTS.md"), "w").write("# Fresh pack AGENTS.md\n\nUpdated instructions.\n")
+dir_block = (
+    "<!-- axle:specialist-directory:start -->\n"
+    "## Specialists\n\n| Seat | Owns | Do not send |\n|---|---|---|\n| `outlook` | Mail | CRM |\n"
+    "<!-- axle:specialist-directory:end -->"
+)
+main_agents = os.path.join(state, "workspace", "main", "AGENTS.md")
+open(main_agents, "w").write("# Old pack AGENTS.md\n\n" + dir_block + "\n")
+subprocess.run([sys.executable, "-c", body], check=True, stdout=subprocess.DEVNULL)
+got = open(main_agents, encoding="utf-8").read()
+assert got == "# Fresh pack AGENTS.md\n\nUpdated instructions.\n\n" + dir_block + "\n", got
+# Second boot is a no-op with identical output.
+subprocess.run([sys.executable, "-c", body], check=True, stdout=subprocess.DEVNULL)
+assert open(main_agents, encoding="utf-8").read() == got
+print("refreshPersonaFiles preserves main specialist directory block ok")
+PY
 pass

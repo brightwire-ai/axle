@@ -671,4 +671,24 @@ describe('plugins/specialist-router (SC04)', () => {
       assert.match(parsed.error, /timed out/);
     }
   });
+
+  it('leads description with active specialist IDs inside OpenClaw Tool Search 180-char truncation cap', () => {
+    writeSpecialists(specialistsPath, {
+      version: 1,
+      specialists: {
+        outlook: { status: 'active', name: 'Mail & Calendar', owns: 'Inbox triage and drafts' },
+        accounting: { status: 'active', name: 'Accounting', owns: 'Invoices and ledger reads' },
+        website: { status: 'active', name: 'Website', owns: 'Site previews and copy edits' },
+      },
+    });
+    const { api, registered } = mockApi({ enabled: true, specialistsPath });
+    plugin.register(api);
+    const tool = registered[0].toolOrFactory({ agentId: 'main', sessionKey: 'agent:main:main' });
+    const head180 = tool.description.slice(0, 180);
+    for (const id of ['accounting', 'outlook', 'website']) {
+      assert.ok(head180.includes(id), `expected "${id}" in first 180 chars: ${head180}`);
+    }
+    const head64 = tool.description.slice(0, 64);
+    assert.ok(head64.includes('accounting'), `expected first seat id in first 64 chars: ${head64}`);
+  });
 });

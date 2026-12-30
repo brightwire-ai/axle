@@ -11,12 +11,18 @@ import { createHandlers } from '../src/handlers.js';
 import { parseJson5 } from '../src/json5.js';
 import {
   applySpecialistRegistry,
+  isSidecarToolsMd,
   reconcileSpecialists,
   renderSpecialistDetailMd,
-  renderToolsMd,
+  renderSpecialistDirectory,
+  renderSpecialistDirectoryBlock,
+  SPECIALIST_DIRECTORY_END,
+  SPECIALIST_DIRECTORY_MAX,
+  SPECIALIST_DIRECTORY_ROW_MAX,
+  SPECIALIST_DIRECTORY_START,
   SPECIALISTS_FILE,
-  TOOLS_MD_MAX,
-  TOOLS_MD_ROW_MAX,
+  stripLegacyMigratedSpecialistBlock,
+  syncSpecialistDirectoryInAgentsMd,
 } from '../src/specialists.js';
 
 const require = createRequire(import.meta.url);
@@ -393,7 +399,7 @@ test('dropClaimedBaseClients removes exclusive-all base MCP client only when fla
   }
 });
 
-test('renderToolsMd fits 12 seats within 1,500 chars and <= 95 chars/row, writes TOOLS.md and specialists/<id>.md', async () => {
+test('renderSpecialistDirectory fits 12 seats within 1,500 chars (including markers) and <= 95 chars/row, writes AGENTS.md and specialists/<id>.md, never TOOLS.md', async () => {
   const rows = Array.from({ length: 12 }, (_, i) =>
     makeRow(`specialist-${i + 1}`, {
       description: `Send domain ${i + 1} research, triage, drafting, and reporting work with complete context. Do not send publishing, credential changes, or unrelated departments.`,
@@ -410,22 +416,27 @@ test('renderToolsMd fits 12 seats within 1,500 chars and <= 95 chars/row, writes
     }),
   );
 
-  const toolsMd = renderToolsMd(rows);
+  const dirMd = renderSpecialistDirectory(rows);
+  const block = renderSpecialistDirectoryBlock(rows);
   assert.ok(
-    toolsMd.length <= TOOLS_MD_MAX,
-    `12-seat TOOLS.md (${toolsMd.length} chars) must be <= ${TOOLS_MD_MAX}`,
+    block.length <= SPECIALIST_DIRECTORY_MAX,
+    `12-seat directory block (${block.length} chars) must be <= ${SPECIALIST_DIRECTORY_MAX}`,
   );
-  assert.match(toolsMd, /Never say you lack a tool/i);
-  assert.match(toolsMd, /\| Seat \| Owns \| Do not send \|/);
-  const tableRows = toolsMd.split('\n').filter((line) => line.startsWith('| `'));
+  assert.ok(block.startsWith(`${SPECIALIST_DIRECTORY_START}\n`));
+  assert.ok(block.endsWith(`${SPECIALIST_DIRECTORY_END}\n`));
+  assert.match(dirMd, /Never say you lack a tool/i);
+  assert.match(dirMd, /\| Seat \| Owns \| Do not send \|/);
+  const tableRows = dirMd.split('\n').filter((line) => line.startsWith('| `'));
   assert.equal(tableRows.length, 12, 'all 12 seats must appear with zero silent truncation');
   for (const line of tableRows) {
     assert.ok(
-      line.length <= TOOLS_MD_ROW_MAX,
-      `row length ${line.length} exceeds ${TOOLS_MD_ROW_MAX}: ${line}`,
+      line.length <= SPECIALIST_DIRECTORY_ROW_MAX,
+      `row length ${line.length} exceeds ${SPECIALIST_DIRECTORY_ROW_MAX}: ${line}`,
     );
   }
   assert.match(tableRows[0], /Email triage/);
+  assert.equal(renderSpecialistDirectory([]), '');
+  assert.equal(renderSpecialistDirectoryBlock([]), '');
 
   const detail = renderSpecialistDetailMd(rows[0]);
   assert.match(detail, /^# specialist-1/m);
@@ -442,14 +453,16 @@ test('renderToolsMd fits 12 seats within 1,500 chars and <= 95 chars/row, writes
       mcpProxyPort: 8090,
       knownSkills: new Set(),
     });
-    assert.equal(await readFile(join(env.workspaceDir, 'main', 'TOOLS.md'), 'utf8'), toolsMd);
-    assert.equal(await readFile(join(env.workspaceDir, 'TOOLS.md'), 'utf8'), toolsMd);
+    assert.equal(await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8'), block);
+    assert.equal(await readFile(join(env.workspaceDir, 'AGENTS.md'), 'utf8'), block);
+    await assert.rejects(() => access(join(env.workspaceDir, 'main', 'TOOLS.md')));
+    await assert.rejects(() => access(join(env.workspaceDir, 'TOOLS.md')));
     assert.equal(
       await readFile(join(env.workspaceDir, 'main', 'specialists', 'specialist-1.md'), 'utf8'),
       detail,
     );
 
-    // Retiring specialist-1 deletes its detail file cleanly
+    // Retiring specialist-1 deletes its detail file cleanly and updates AGENTS.md in place
     await applySpecialistRegistry({
       rows: [{ ...rows[0], status: 'retired' }, ...rows.slice(1)],
       overlayDir: env.overlayDir,
@@ -462,12 +475,163 @@ test('renderToolsMd fits 12 seats within 1,500 chars and <= 95 chars/row, writes
     await assert.rejects(() =>
       access(join(env.workspaceDir, 'main', 'specialists', 'specialist-1.md')),
     );
+    const updatedAgents = await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8');
+    assert.doesNotMatch(updatedAgents, /\| `specialist-1` \|/);
+    assert.match(updatedAgents, /\| `specialist-2` \|/);
   } finally {
     await rm(env.dir, { recursive: true, force: true });
   }
 });
 
-test('boot convergence: refreshPersonaFiles (AGENTS.md) + refreshPersonaPolicy preserves TOOLS.md and re-applies stripped denies', async () => {
+test('empty roster at migration time followed by registered specialists cleans frozen doctor --fix block and updates AGENTS.md live', async () => {
+  const emptyLegacyTools = '# Specialists\n\nNo runtime specialists are active.\n';
+  const legacyTableTools =
+    '# Specialists\n\nNever say you lack a tool for a domain below; delegate to the owning seat. Details: specialists/<id>.md.\n\n| Seat | Owns | Do not send |\n|---|---|---|\n| `old` | Old tasks | Other domains |\n';
+  const customTools = '# My local tool notes\n\n- camera: hallway\n';
+  assert.equal(isSidecarToolsMd(emptyLegacyTools), true);
+  assert.equal(isSidecarToolsMd(legacyTableTools), true);
+  assert.equal(isSidecarToolsMd(customTools), false);
+
+  // Doctor --fix output when AGENTS.md had no prior `## Tools` section.
+  const migratedNoPriorTools =
+    '# AGENTS.md — example workspace\n\n## Role\nChief of staff.\n\n## Tools\n\n### Local notes (migrated from TOOLS.md)\n\n# Specialists\n\nNo runtime specialists are active.\n';
+  const cleanedNoPrior = stripLegacyMigratedSpecialistBlock(migratedNoPriorTools);
+  assert.doesNotMatch(cleanedNoPrior, /No runtime specialists are active/);
+  assert.doesNotMatch(cleanedNoPrior, /### Local notes \(migrated from TOOLS\.md\)/);
+  assert.doesNotMatch(cleanedNoPrior, /^## Tools$/m);
+  assert.match(cleanedNoPrior, /Chief of staff\./);
+
+  // Doctor --fix output when AGENTS.md already had a custom `## Tools` section and user notes.
+  const migratedWithCustomTools =
+    '# AGENTS.md\n\n## Tools\n\nUse approved tools only.\n\n### Local notes (migrated from TOOLS.md)\n\nKeep SSH alias note.\n\n# Specialists\n\nNo runtime specialists are active.\n\n## Red lines\nStay safe.\n';
+  const cleanedWithCustom = stripLegacyMigratedSpecialistBlock(migratedWithCustomTools);
+  assert.doesNotMatch(cleanedWithCustom, /No runtime specialists are active/);
+  assert.match(cleanedWithCustom, /^## Tools$/m);
+  assert.match(cleanedWithCustom, /Use approved tools only\./);
+  assert.match(cleanedWithCustom, /### Local notes \(migrated from TOOLS\.md\)/);
+  assert.match(cleanedWithCustom, /Keep SSH alias note\./);
+  assert.match(cleanedWithCustom, /## Red lines\nStay safe\./);
+
+  // Fenced code blocks quoting the legacy text must never be stripped.
+  const fencedExample =
+    '# AGENTS.md\n\n## Tools\n\n### Local notes (migrated from TOOLS.md)\n\n```markdown\n# Specialists\n\nNo runtime specialists are active.\n```\n';
+  assert.equal(stripLegacyMigratedSpecialistBlock(fencedExample), fencedExample);
+
+  // Idempotency helper check
+  const outlook = makeRow('outlook', {
+    dataAccess: ['workspace', 'outlook'],
+    exclusiveDomains: ['outlook'],
+    laneContract: {
+      owns: 'Email triage and calendar lookups',
+      doesNotOwn: 'CRM writes',
+      handoffRule: 'Pass sender and dates',
+      toolPosture: 'read + draft only',
+    },
+  });
+  const accounting = makeRow('accounting', {
+    dataAccess: ['workspace', 'bank'],
+    exclusiveDomains: ['bank'],
+    laneContract: {
+      owns: 'Invoices, bills, and bank reads',
+      doesNotOwn: 'Email drafts',
+      handoffRule: 'Pass period and vendor',
+      toolPosture: 'bank read only',
+    },
+  });
+  const once = syncSpecialistDirectoryInAgentsMd(migratedNoPriorTools, [outlook]);
+  const twice = syncSpecialistDirectoryInAgentsMd(once, [outlook]);
+  assert.equal(twice, once, 'syncSpecialistDirectoryInAgentsMd must be idempotent');
+
+  const env = await makeEnv({ mainEntry: { name: 'Main' } });
+  try {
+    await mkdir(join(env.workspaceDir, 'main'), { recursive: true });
+    // Main has frozen doctor --fix empty-roster block + stale sidecar TOOLS.md.
+    await writeFile(join(env.workspaceDir, 'main', 'AGENTS.md'), migratedNoPriorTools);
+    await writeFile(join(env.workspaceDir, 'main', 'TOOLS.md'), emptyLegacyTools);
+    // Root has custom ## Tools + custom non-sidecar TOOLS.md (must be preserved).
+    await writeFile(join(env.workspaceDir, 'AGENTS.md'), migratedWithCustomTools);
+    await writeFile(join(env.workspaceDir, 'TOOLS.md'), customTools);
+
+    const baseOpts = {
+      overlayDir: env.overlayDir,
+      workspaceDir: env.workspaceDir,
+      packDir: env.packDir,
+      baseConfig: env.baseConfig,
+      mcpProxyPort: 8090,
+      knownSkills: new Set(),
+    };
+
+    // 1. Reconcile with empty roster: frozen empty-roster block & stale sidecar TOOLS.md removed.
+    await applySpecialistRegistry({ rows: [], ...baseOpts });
+    const mainAfterEmpty = await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8');
+    assert.doesNotMatch(mainAfterEmpty, /No runtime specialists are active/);
+    assert.doesNotMatch(mainAfterEmpty, /axle:specialist-directory/);
+    assert.doesNotMatch(mainAfterEmpty, /^## Tools$/m);
+    await assert.rejects(() => access(join(env.workspaceDir, 'main', 'TOOLS.md')));
+    assert.equal(await readFile(join(env.workspaceDir, 'TOOLS.md'), 'utf8'), customTools);
+    const rootAfterEmpty = await readFile(join(env.workspaceDir, 'AGENTS.md'), 'utf8');
+    assert.match(rootAfterEmpty, /Keep SSH alias note\./);
+    assert.doesNotMatch(rootAfterEmpty, /No runtime specialists are active/);
+
+    // 2. Register outlook after empty migration: live directory appears in AGENTS.md (no TOOLS.md).
+    await applySpecialistRegistry({ rows: [outlook], ...baseOpts });
+    const mainWithOutlook = await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8');
+    assert.match(mainWithOutlook, /\| `outlook` \|/);
+    assert.doesNotMatch(mainWithOutlook, /No runtime specialists are active/);
+    await assert.rejects(() => access(join(env.workspaceDir, 'main', 'TOOLS.md')));
+
+    // 3. Add accounting: both seats appear once with no duplicate markers.
+    await applySpecialistRegistry({ rows: [outlook, accounting], ...baseOpts });
+    const mainWithTwo = await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8');
+    assert.match(mainWithTwo, /\| `outlook` \|/);
+    assert.match(mainWithTwo, /\| `accounting` \|/);
+    assert.equal(
+      mainWithTwo.split(SPECIALIST_DIRECTORY_START).length - 1,
+      1,
+      'single managed start marker',
+    );
+    assert.equal(
+      mainWithTwo.split(SPECIALIST_DIRECTORY_END).length - 1,
+      1,
+      'single managed end marker',
+    );
+
+    // 4. Retire outlook: outlook removed, accounting stays.
+    await applySpecialistRegistry({
+      rows: [{ ...outlook, status: 'retired' }, accounting],
+      ...baseOpts,
+    });
+    const mainWithOne = await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8');
+    assert.doesNotMatch(mainWithOne, /\| `outlook` \|/);
+    assert.match(mainWithOne, /\| `accounting` \|/);
+
+    // 5. Retire accounting: managed block removed cleanly, zero empty-roster text left.
+    await applySpecialistRegistry({
+      rows: [
+        { ...outlook, status: 'retired' },
+        { ...accounting, status: 'retired' },
+      ],
+      ...baseOpts,
+    });
+    const mainAfterAllRetired = await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8');
+    assert.doesNotMatch(mainAfterAllRetired, /axle:specialist-directory/);
+    assert.doesNotMatch(mainAfterAllRetired, /No runtime specialists are active/);
+    assert.match(mainAfterAllRetired, /Chief of staff\./);
+
+    // 6. Direct jump: frozen doctor --fix empty-roster block -> single reconcile with [outlook].
+    await writeFile(join(env.workspaceDir, 'main', 'AGENTS.md'), migratedNoPriorTools);
+    await applySpecialistRegistry({ rows: [outlook], ...baseOpts });
+    const mainDirectJump = await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8');
+    assert.doesNotMatch(mainDirectJump, /No runtime specialists are active/);
+    assert.doesNotMatch(mainDirectJump, /### Local notes \(migrated from TOOLS\.md\)/);
+    assert.match(mainDirectJump, /\| `outlook` \|/);
+    assert.match(mainDirectJump, /Chief of staff\./);
+  } finally {
+    await rm(env.dir, { recursive: true, force: true });
+  }
+});
+
+test('boot convergence: refreshPersonaFiles (AGENTS.md) + refreshPersonaPolicy re-injects Specialist Directory and stripped denies', async () => {
   const packAgents = {
     entries: {
       main: {
@@ -490,7 +654,7 @@ test('boot convergence: refreshPersonaFiles (AGENTS.md) + refreshPersonaPolicy p
       exclusiveDomains: ['outlook'],
     });
 
-    // Boot 1: sidecar projects TOOLS.md and strips outlook from main & engineering
+    // Boot 1: sidecar injects Specialist Directory into AGENTS.md and strips outlook from main & engineering
     await applySpecialistRegistry({
       rows: [outlook],
       overlayDir: env.overlayDir,
@@ -501,11 +665,12 @@ test('boot convergence: refreshPersonaFiles (AGENTS.md) + refreshPersonaPolicy p
       knownSkills: new Set(),
       stripExclusiveTools: true,
     });
-    const toolsBeforeReboot = await readFile(join(env.workspaceDir, 'main', 'TOOLS.md'), 'utf8');
-    assert.match(toolsBeforeReboot, /\| `outlook` \|/);
+    const dirBeforeReboot = await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8');
+    assert.match(dirBeforeReboot, /\| `outlook` \|/);
+    await assert.rejects(() => access(join(env.workspaceDir, 'main', 'TOOLS.md')));
 
     // Simulate compose-config reboot:
-    // 1) pack.refreshPersonaFiles: ["AGENTS.md"] overwrites workspace/main/AGENTS.md only (never TOOLS.md)
+    // 1) pack.refreshPersonaFiles: ["AGENTS.md"] overwrites workspace/main/AGENTS.md with fresh pack body
     await writeFile(join(env.workspaceDir, 'main', 'AGENTS.md'), '# Main pack refreshed\n');
     // 2) pack.refreshPersonaPolicy: true resets main & engineering tools from pack defaults
     const currentAgents = parseJson5(
@@ -530,15 +695,11 @@ test('boot convergence: refreshPersonaFiles (AGENTS.md) + refreshPersonaPolicy p
       stripExclusiveTools: true,
     });
 
-    assert.equal(
-      await readFile(join(env.workspaceDir, 'main', 'TOOLS.md'), 'utf8'),
-      toolsBeforeReboot,
-      'TOOLS.md survives refreshPersonaFiles',
-    );
-    assert.equal(
-      await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8'),
-      '# Main pack refreshed\n',
-    );
+    const agentsAfterBoot = await readFile(join(env.workspaceDir, 'main', 'AGENTS.md'), 'utf8');
+    assert.match(agentsAfterBoot, /^# Main pack refreshed/m);
+    assert.match(agentsAfterBoot, /\| `outlook` \|/);
+    assert.match(agentsAfterBoot, /axle:specialist-directory:start/);
+    assert.match(agentsAfterBoot, /axle:specialist-directory:end/);
     const afterBoot = parseJson5(
       await readFile(join(env.overlayDir, 'agents.local.json5'), 'utf8'),
     );

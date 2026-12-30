@@ -78,7 +78,14 @@ workspace files (`defaults/personas/<id>/{SOUL,AGENTS,IDENTITY,MEMORY}.md` into
 `workspace/<id>/`) with `{KEY}` placeholders filled from `pack.placeholders` (fleet-owned
 operator facts such as `HUB_OPERATOR`, `AXLE_PROJECT`, `TENANT_ROSTER`; the pack itself names no
 tenant, project or hostname), again only when the file does not exist: the agent's own edits, an
-imported state tree and OpenClaw's bootstrap templates are never replaced.
+imported state tree and OpenClaw's bootstrap templates are never replaced. When `pack.refreshPersonaFiles`
+refreshes `main`'s `AGENTS.md`, `compose-config` preserves any existing sidecar-managed
+`<!-- axle:specialist-directory:start -->`...`<!-- axle:specialist-directory:end -->` block.
+OpenClaw 2026.10.35 retired `TOOLS.md` from `WORKSPACE_BOOTSTRAP_FILENAMES`, so the sidecar maintains
+the live Specialist Directory inside that marker-delimited `## Specialists` section of `AGENTS.md` /
+`main/AGENTS.md` (reloaded from disk on every turn), removes stale sidecar-authored `TOOLS.md` files,
+and strips any frozen empty-roster or legacy directory block that `openclaw doctor --fix` merged into
+`AGENTS.md`.
 
 `tools.agentToAgent` is off and `tools.sessions.visibility` is `self` unless the fleet sets
 `gateway.agents.agentToAgent.enabled: true` with the pack roster ids in `allow` and
@@ -104,7 +111,7 @@ When `gateway.agentDbMigrate.enabled` is true (the default), the pod runs an `ag
 - It runs `openclaw doctor --fix --non-interactive` with a timeout of `gateway.agentDbMigrate.maxMinutes` (default `45` minutes).
 - It verifies every agent DB reports the same `PRAGMA user_version` (`> 21`) before writing the versioned stamp. Subsequent boots skip `doctor`.
 
-Take a snapshot of the `openclaw-state` persistent volume before the first `2026.9.5` -> `2026.10.35` rollout. A large multi-GB state volume can take 30–40 minutes on that first boot while `openclaw doctor --fix` runs integrity checks and writes `.bak` copies beside each database (kept for operator cleanup).
+Take a snapshot of the `openclaw-state` persistent volume before the first `2026.9.5` -> `2026.10.35` rollout. A large multi-GB state volume can take 30–40 minutes on that first boot while `openclaw doctor --fix` runs integrity checks and writes `.bak` copies beside each database (kept for operator cleanup). On OpenClaw `2026.10.35`, `doctor --fix` also migrates any remaining `TOOLS.md` into `AGENTS.md` under `## Tools` -> `### Local notes (migrated from TOOLS.md)` and removes `TOOLS.md`; the sidecar reconciles `AGENTS.md` / `main/AGENTS.md` afterwards, stripping any legacy sidecar-authored block so no frozen empty-roster text remains.
 
 ## Web fetch through the operator proxy
 

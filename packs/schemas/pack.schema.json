@@ -745,7 +745,7 @@
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,
-      "description": "Bootstrap budgets (gateway templates PRD F6, cohort PRD F6): validate-pack fails a persona whose template files render over 8000 characters (main, reserving 1500 characters for sidecar-owned TOOLS.md whenever main loads runtime-specialists) or 16000 (others). A pack not yet rebuilt from the template sets `exempt` to the reason and the card that removes it; a pack already under 8000 that predates the 1500-char TOOLS.md reserve may set `toolsReserveExempt` while staying enforced at 8000.",
+      "description": "Bootstrap budgets (gateway templates PRD F6, cohort PRD F6): validate-pack fails a persona whose template files render over 8000 characters (main, reserving 1500 characters for the sidecar-managed Specialist Directory section in AGENTS.md — formerly TOOLS.md, retired in OpenClaw 2026.10.35 — whenever main loads runtime-specialists) or 16000 (others). A pack not yet rebuilt from the template sets `exempt` to the reason and the card that removes it; a pack already under 8000 that predates the 1500-char reserve may set `toolsReserveExempt` while staying enforced at 8000.",
       "properties": {
         "exempt": {
           "type": "string",
