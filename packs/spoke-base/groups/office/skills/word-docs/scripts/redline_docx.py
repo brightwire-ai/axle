@@ -432,9 +432,9 @@ def _normalize_part_target(target, source_part="word/document.xml"):
 
 def _related_story_parts(files):
     parts = set()
-    rels = files.get("word/_rels/document.xml.rels")
-    if not rels:
+    if "word/_rels/document.xml.rels" not in files:
         return parts
+    rels = files["word/_rels/document.xml.rels"]
     root = _xml_root(rels)
     if root is None:
         raise RedlineError(
@@ -443,9 +443,16 @@ def _related_story_parts(files):
     for rel in root:
         if (rel.get("Type") or "") not in STORY_REL_TYPES:
             continue
+        if (rel.get("TargetMode") or "").strip().lower() == "external":
+            raise RedlineError(
+                "a story relationship target is not in the package; the source was not edited"
+            )
         path = _normalize_part_target(rel.get("Target") or "")
-        if path and path in files:
-            parts.add(path)
+        if not path or path not in files:
+            raise RedlineError(
+                "a story relationship target is not in the package; the source was not edited"
+            )
+        parts.add(path)
     return parts
 
 
@@ -469,9 +476,9 @@ def document_protection_enforced(files):
     # missing. Word writes an edit restriction with that omitted attribute, so
     # an absent enforcement plus a w:edit other than none is treated as
     # protected. w:edit="none", or no edit restriction, stays unprotected.
-    settings = files.get("word/settings.xml")
-    if not settings:
+    if "word/settings.xml" not in files:
         return False
+    settings = files["word/settings.xml"]
     root = _xml_root(settings)
     if root is None:
         raise RedlineError(

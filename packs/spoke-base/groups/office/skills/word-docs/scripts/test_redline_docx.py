@@ -651,6 +651,60 @@ class RedlineAccuracyTest(unittest.TestCase):
                 [{"op": "replace", "find": "Body only", "text": "Body revised"}],
             )
 
+    def test_empty_parts_and_unresolved_story_targets_are_refused(self):
+        body = document(para(run("Payment is due within thirty days.")))
+        edit = [{"op": "replace", "find": "thirty days", "text": "fifteen days"}]
+        base = package(body)
+
+        def rewrite(data, replacements):
+            buf = io.BytesIO()
+            with (
+                zipfile.ZipFile(io.BytesIO(data)) as zin,
+                zipfile.ZipFile(buf, "w") as zout,
+            ):
+                for info in zin.infolist():
+                    payload = replacements.get(info.filename, zin.read(info.filename))
+                    zout.writestr(info, payload)
+            return buf.getvalue()
+
+        with self.assertRaises(redline.RedlineError):
+            apply(rewrite(base, {"word/settings.xml": b""}), edit)
+        with self.assertRaises(redline.RedlineError):
+            apply(rewrite(base, {"word/_rels/document.xml.rels": b""}), edit)
+
+        header = (
+            f'<w:hdr xmlns:w="{W}"><w:p>'
+            '<w:ins w:id="2" w:author="Prior" w:date="2020-01-01T00:00:00Z">'
+            "<w:r><w:t>Confidential</w:t></w:r></w:ins>"
+            "</w:p></w:hdr>"
+        )
+        for target, mode in (
+            ("missing.xml", ""),
+            ("../../hdr_first.xml", ""),
+            ("https://example.com/hdr_first.xml", ' TargetMode="External"'),
+        ):
+            with self.subTest(target=target):
+                related = package(
+                    document(para(run("Body only."))),
+                    extra_parts={"word/hdr_first.xml": header},
+                    extra_rels=(
+                        '<Relationship Id="rIdHdrBad" '
+                        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" '
+                        f'Target="{target}"{mode}/>'
+                    ),
+                )
+                with self.assertRaises(redline.RedlineError):
+                    apply(
+                        related,
+                        [
+                            {
+                                "op": "replace",
+                                "find": "Body only",
+                                "text": "Body revised",
+                            }
+                        ],
+                    )
+
     def test_replace_noop_is_refused(self):
         original = package(document(para(run("Payment is due within thirty days."))))
         with self.assertRaises(redline.RedlineError) as refused:
