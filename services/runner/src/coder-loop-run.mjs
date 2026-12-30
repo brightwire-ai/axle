@@ -152,17 +152,16 @@ export async function runTypedReviewLoop({ runReview } = {}) {
   if (typeof runReview !== 'function') {
     return { action: 'fail', reason: 'invalid-input', attempts: 0, review: null, blocking: true };
   }
-  let lastParsed = { ok: false, error: 'not-a-string' };
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const text = await runReview({ attempt });
-    lastParsed = parseTypedReview(text);
-    const decision = decideReviewRetry({ attempt, parsed: lastParsed });
+    const parsed = parseTypedReview(text);
+    const decision = decideReviewRetry({ attempt, parsed });
     if (decision.action === 'accept') {
       return {
         action: 'accept',
         reason: 'accepted',
         attempts: attempt,
-        review: lastParsed.review,
+        review: parsed.review,
         blocking: decision.blocking === true,
       };
     }
@@ -173,7 +172,7 @@ export async function runTypedReviewLoop({ runReview } = {}) {
         attempts: attempt,
         review: null,
         blocking: true,
-        error: lastParsed.error || decision.reason,
+        error: parsed.error || decision.reason,
       };
     }
   }
