@@ -667,3 +667,82 @@ test('a spoke coding turn keeps a sidecar 401 or 403', async () => {
     (err) => err.status === 403 && err.message === 'coding turn is not this job',
   );
 });
+
+test('a spoke coding turn keeps a sidecar 400 admission refusal and its reason', async () => {
+  const client = new SpokeCodingTurn({
+    sidecarUrlTemplate: 'http://gateway.{namespace}.svc:9090',
+    fetchImpl: async () => ({
+      ok: false,
+      status: 400,
+      text: async () =>
+        JSON.stringify({
+          error: 'coding turn does not accept or return a credential',
+          reason: 'request_key',
+          path: 'messages[0].api_key',
+        }),
+    }),
+  });
+  await assert.rejects(
+    () =>
+      client.run(
+        'spoke-a',
+        { messages: [{ role: 'user', content: 'acme' }] },
+        { token: BOOT, runnerId: JOB, model: terra, chain: [terra] },
+      ),
+    (err) =>
+      err.status === 400 &&
+      /reason: request_key/.test(err.message) &&
+      /messages\[0\]\.api_key/.test(err.message) &&
+      err.status !== 409 &&
+      err.details?.fallback !== 'litellm',
+  );
+});
+
+test('a spoke coding turn drops a sidecar 400 path that is not a safe JSON path', async () => {
+  const client = new SpokeCodingTurn({
+    sidecarUrlTemplate: 'http://gateway.{namespace}.svc:9090',
+    fetchImpl: async () => ({
+      ok: false,
+      status: 400,
+      text: async () =>
+        JSON.stringify({
+          error: 'coding turn does not accept or return a credential',
+          reason: 'request_key',
+          path: 'messages[0].api key"',
+        }),
+    }),
+  });
+  await assert.rejects(
+    () => client.run('spoke-a', {}, { token: BOOT, runnerId: JOB, model: terra, chain: [terra] }),
+    (err) =>
+      err.status === 400 &&
+      /reason: request_key/.test(err.message) &&
+      !err.message.includes('messages[0].api key') &&
+      !err.message.includes('"') &&
+      err.details?.fallback !== 'litellm',
+  );
+});
+
+test('a spoke coding turn credential refusal does not fall back to LiteLLM', async () => {
+  const client = new SpokeCodingTurn({
+    sidecarUrlTemplate: 'http://gateway.{namespace}.svc:9090',
+    fetchImpl: async () => ({
+      ok: false,
+      status: 400,
+      text: async () =>
+        JSON.stringify({
+          error: 'coding turn does not accept or return a credential',
+          reason: 'configured_token',
+        }),
+    }),
+  });
+  await assert.rejects(
+    () => client.run('spoke-a', {}, { token: BOOT, runnerId: JOB, model: terra, chain: [terra] }),
+    (err) =>
+      err.status === 400 &&
+      /reason: configured_token/.test(err.message) &&
+      err.status !== 409 &&
+      err.details?.fallback !== 'litellm' &&
+      err.details?.model !== 'coder',
+  );
+});

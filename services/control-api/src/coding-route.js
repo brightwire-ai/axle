@@ -460,16 +460,41 @@ export class SpokeCodingTurn {
         this.capability.set(String(slug), { ok: false, at: Date.now() });
         throw this.litellmCoderFallback('spoke sidecar does not serve the coding turn');
       }
-      const detail =
+      let detail =
         typeof json?.error === 'string' ? json.error : 'spoke gateway coding turn failed';
+      // A sidecar 400 is an admission refusal. Keep that status and the reason
+      // class; do not rewrite it as 502 and do not fall back to LiteLLM.
+      if (res.status === 400) detail = spokeAdmissionDetail(detail, json);
       const status =
-        res.status === 401 || res.status === 403 || res.status === 409 ? res.status : 502;
+        res.status === 400 || res.status === 401 || res.status === 403 || res.status === 409
+          ? res.status
+          : 502;
       throw new HttpError(status, detail.slice(0, 300));
     }
     if (!spokeAnswerMatchesClaim(json, refs))
       throw new HttpError(502, 'spoke coding turn did not use the subscription');
     return json;
   }
+}
+
+const ADMISSION_REASONS = new Set(['request_key', 'configured_token']);
+const ADMISSION_PATH = /^[A-Za-z0-9_.[\]-]{1,120}$/;
+
+/**
+ * Append a sidecar admission reason and a safe JSON path. A path that is not
+ * a short key/index string is dropped so a value cannot ride along.
+ */
+function spokeAdmissionDetail(detail, json) {
+  let out = detail;
+  const reason = json?.reason;
+  if (typeof reason === 'string' && ADMISSION_REASONS.has(reason)) {
+    out = `${out} (reason: ${reason})`;
+  }
+  const path = json?.path;
+  if (typeof path === 'string' && ADMISSION_PATH.test(path)) {
+    out = `${out} (path: ${path})`;
+  }
+  return out;
 }
 
 /**
