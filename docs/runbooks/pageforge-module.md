@@ -28,18 +28,30 @@ In the fleet hub values (`hub/values.yaml` or equivalent):
 
 Open a fleet PR, merge, and confirm Argo CD syncs `mcp-drawio`, `mcp-pageforge`, `governed-gateway`, and `control-api` healthy.
 
-## 2. Spoke enablement
+## 2. Spoke enablement (chart-only for Track A)
 
-In the fleet spoke config (`spokes/<slug>/modules.yaml` and `spokes/<slug>/values.yaml`):
+Track A PageForge has no standalone `modules/pageforge/module.yaml` chart (deferred until Track B); enable it directly in the spoke chart values (`spokes/<slug>/values.yaml`):
 
-1. Add `pageforge` to `spokes/<slug>/modules.yaml`:
+1. Enable PageForge in **either** form (verified by `charts/axle-spoke/tests/test_drawio_editor.sh` and `services/pulse/lib/__tests__/modules.test.ts`):
 
-   ```yaml
-   - name: pageforge
-     enabled: true
-   ```
+   - **Feature flag (simplest chart-only toggle):**
 
-   Pulse enables `/pageforge` whenever `pageforge` is in `PULSE_MODULES` **or** `pulse.config.featureFlags.pageforge: true`.
+     ```yaml
+     pulse:
+       config:
+         featureFlags:
+           pageforge: true
+     ```
+
+   - **Or `modules` entry in chart values (list or map form, which populates `PULSE_MODULES` without installing a standalone module chart):**
+
+     ```yaml
+     modules:
+       - name: pageforge
+         enabled: true
+     ```
+
+   Pulse enables `/pageforge` whenever `pageforge` is in `PULSE_MODULES` **or** `FEATURE_PAGEFORGE=true` (`pulse.config.featureFlags.pageforge: true`).
 
 2. *(Optional, for in-browser draw.io editing)* Enable `drawioEditor` in `spokes/<slug>/values.yaml` on a separate, cookie-free origin:
 
@@ -72,7 +84,7 @@ In the fleet spoke config (`spokes/<slug>/modules.yaml` and `spokes/<slug>/value
 
 ## Rollback
 
-1. Remove `pageforge` from `spokes/<slug>/modules.yaml` (and ensure `pulse.config.featureFlags.pageforge: false`) and set `drawioEditor.enabled: false` in `spokes/<slug>/values.yaml`.
+1. Set `pulse.config.featureFlags.pageforge: false` (and remove any `pageforge` entry from `modules` in spoke values so `PULSE_MODULES` omits it) and set `drawioEditor.enabled: false` in `spokes/<slug>/values.yaml`.
 2. Remove `pageforge` from `governedGateway.tenants.<slug>.servers` and, if no other spoke uses it, disable `mcp.servers.pageforge` in hub values.
 3. Revert any fleet pin changes and let Argo CD reconcile.
 
