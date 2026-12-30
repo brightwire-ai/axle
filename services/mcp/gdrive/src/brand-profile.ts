@@ -54,7 +54,7 @@ export const brandProfileSchema = z
   .superRefine((p, ctx) => {
     if ((p.status === 'LOCKED') !== !!p.approval)
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: 'custom',
         message: 'LOCKED requires recorded owner approval; DRAFT must clear it',
       });
   });

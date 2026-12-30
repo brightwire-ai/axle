@@ -8,30 +8,27 @@ import { Identity } from './identity.js';
 import { handoffOutlookEvent, type StoredInbound } from './outlook-handoff.js';
 
 const file = z.string().refine(isAbsolute, 'expected absolute path');
-const endpoint = z
-  .string()
-  .url()
-  .refine((value) => {
-    const url = new URL(value);
-    return (
-      url.protocol === 'https:' &&
-      !url.username &&
-      !url.password &&
-      url.pathname === '/' &&
-      !url.search &&
-      !url.hash
-    );
-  }, 'a trusted HTTPS origin is required');
-const configSchema = z
+const endpoint = z.url().refine((value) => {
+  const url = new URL(value);
+  return (
+    url.protocol === 'https:' &&
+    !url.username &&
+    !url.password &&
+    url.pathname === '/' &&
+    !url.search &&
+    !url.hash
+  );
+}, 'a trusted HTTPS origin is required');
+export const configSchema = z
   .object({
     slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
-    tenantId: z.string().uuid(),
-    mailboxId: z.string().uuid(),
-    mailbox: z.string().email(),
+    tenantId: z.guid(),
+    mailboxId: z.guid(),
+    mailbox: z.email(),
     orgDomains: z.array(z.string().min(1)).min(1),
     database: file,
-    mailClientId: z.string().uuid(),
-    directoryClientId: z.string().uuid(),
+    mailClientId: z.guid(),
+    directoryClientId: z.guid(),
     mailFederatedFile: file,
     directoryFederatedFile: file,
     recordsOrigin: endpoint,
@@ -146,8 +143,10 @@ async function main() {
   }
 }
 
-main().catch(() => {
-  // Keep mail content, identifiers, addresses and bearer values out of logs.
-  console.error(JSON.stringify({ type: 'graph-inbound.worker', status: 'error' }));
-  process.exitCode = 1;
-});
+if (process.argv[1]?.endsWith('outlook-worker.js')) {
+  main().catch(() => {
+    // Keep mail content, identifiers, addresses and bearer values out of logs.
+    console.error(JSON.stringify({ type: 'graph-inbound.worker', status: 'error' }));
+    process.exitCode = 1;
+  });
+}

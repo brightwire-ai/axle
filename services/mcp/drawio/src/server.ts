@@ -16,6 +16,11 @@ export const TOOL_NAMES = [
   'drawio_validate_and_repair',
 ];
 
+export const searchShapesSchema = z.object({
+  query: z.string().max(120).default(''),
+  limit: z.number().int().min(1).max(20).default(8),
+});
+
 export function createApp(env: NodeJS.ProcessEnv = process.env) {
   const publicKey = env.AXLE_TENANT_PUBLIC_KEY_FILE
     ? readFileSync(env.AXLE_TENANT_PUBLIC_KEY_FILE, 'utf8')
@@ -64,10 +69,7 @@ export function createApp(env: NodeJS.ProcessEnv = process.env) {
       'drawio_search_shapes',
       {
         description: 'Search the bundled offline draw.io shape style catalog. Zero network egress.',
-        inputSchema: {
-          query: z.string().max(120).default(''),
-          limit: z.number().int().min(1).max(20).default(8),
-        },
+        inputSchema: searchShapesSchema.shape,
       },
       async ({ query, limit }) => ({
         content: [{ type: 'text', text: JSON.stringify(searchOfflineShapes(query, limit)) }],

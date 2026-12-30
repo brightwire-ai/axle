@@ -161,8 +161,8 @@ updates:
       # Loader packages are paired with OPENCLAW_VERSION in services/gateway-image/Dockerfile (#2820).
       - dependency-name: "@openclaw/*"
 
-  # Split from the shared npm entry so the Zod 4 ignore stays scoped to the
-  # directory that still uses z.record(z.any()) (#2700).
+  # Split from the shared npm entry so the @types/node ignore stays scoped to
+  # this directory (#2810, #2849).
   - package-ecosystem: "npm"
     directory: "/services/mcp/crm"
     schedule:
@@ -188,9 +188,6 @@ updates:
       - dependency-name: "puppeteer"
         versions:
           - ">= 26.0.0"
-      # zod 4 breaks z.record(z.any()) in this package (#2700).
-      - dependency-name: "zod"
-        versions: [">= 4.0.0"]
       # Keep @types/node aligned with node:24-bookworm-slim runtime (#2810, #2849).
       - dependency-name: "@types/node"
         versions: [">= 25.0.0"]

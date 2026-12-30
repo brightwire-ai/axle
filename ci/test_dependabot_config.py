@@ -237,12 +237,12 @@ class DependabotConfigTest(unittest.TestCase):
         self.assertEqual(
             len(crm_entries),
             1,
-            "zod >= 4.0.0 must be ignored only on a dedicated /services/mcp/crm npm entry",
+            "@types/node >= 25.0.0 must be ignored only on a dedicated /services/mcp/crm npm entry",
         )
-        self.assertIn(
+        self.assertNotIn(
             ">= 4.0.0",
             _ignore_versions(crm_entries[0], "zod"),
-            "crm npm entry must ignore zod >= 4.0.0 while z.record(z.any()) still breaks on zod 4",
+            "crm npm entry must not ignore zod >= 4.0.0 after the Zod 4 migration",
         )
         self.assertIn(
             ">= 25.0.0",

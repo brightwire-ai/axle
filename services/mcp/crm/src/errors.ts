@@ -5,7 +5,7 @@
  * self-correct" is ALREADY covered for mcp-crm's typed inputs by zod + the MCP
  * SDK (a bad `object`/`limit`/`id` is rejected with a structured JSON-RPC
  * validation error before the handler runs). The ONE place that escapes that is
- * the dynamic write payload `data: z.record(z.any())` on create/update — zod
+ * the dynamic write payload `data: z.record(z.string(), z.any())` on create/update — zod
  * can't validate it because the real shape is per-object and discovered at
  * runtime. When such a write is malformed, Twenty returns a 400 whose raw body
  * we currently pass back truncated to 300 chars.

@@ -94,6 +94,8 @@ import {
 } from './tenants.js';
 
 export const VERSION = '0.5.5';
+export const sheetOpSchema = z.looseObject({ op: z.string() });
+export const slideOpSchema = z.looseObject({ op: z.string() });
 export const TOOL_NAMES = [
   'gdrive_status',
   'gdrive_list_folder',
@@ -670,7 +672,7 @@ export function buildMcpServer(
 
   // ─── Structure and formatting of Sheets ──────────────────────────────────────
 
-  const sheetOp = z.object({ op: z.string() }).passthrough();
+  const sheetOp = sheetOpSchema;
   server.registerTool(
     'gdrive_sheet_update',
     {
@@ -1211,7 +1213,7 @@ export function buildMcpServer(
       inputSchema: {
         presentationId: z.string().describe('Google Slides id'),
         operations: z
-          .array(z.object({ op: z.string() }).passthrough())
+          .array(slideOpSchema)
           .describe(`Operations in order (at most ${policy.maxOperations})`),
         revisionId: z
           .string()

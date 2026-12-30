@@ -10,7 +10,7 @@ const confirmed = z
   );
 const recipient = z
   .object({
-    email: z.string().email().max(254),
+    email: z.email().max(254),
     name: z.string().min(1).max(255),
     role: z.enum(['SIGNER', 'APPROVER', 'VIEWER', 'CC', 'ASSISTANT']),
   })

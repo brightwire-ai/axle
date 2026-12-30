@@ -11,14 +11,14 @@ export interface GraphSyncOptions {
   now?: () => number;
 }
 const root = 'https://graph.microsoft.com/v1.0/';
-const subscriptionRow = z.object({
-  id: z.string().uuid(),
-  expirationDateTime: z.string().datetime({ offset: true }),
+export const subscriptionRow = z.object({
+  id: z.guid(),
+  expirationDateTime: z.iso.datetime({ offset: true }),
   notificationUrl: z.string(),
   resource: z.string(),
   changeType: z.string(),
 });
-const pageSchema = z.object({
+export const pageSchema = z.object({
   value: z.array(
     z.object({
       id: z
@@ -26,7 +26,7 @@ const pageSchema = z.object({
         .min(1)
         .max(2048)
         .regex(/^[A-Za-z0-9+/_=-]+$/),
-      receivedDateTime: z.string().datetime({ offset: true }).optional(),
+      receivedDateTime: z.iso.datetime({ offset: true }).optional(),
       '@removed': z.object({}).optional(),
     }),
   ),
