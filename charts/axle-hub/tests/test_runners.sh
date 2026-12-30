@@ -126,10 +126,7 @@ for path, expected in ((sys.argv[1], False), (sys.argv[2], True)):
     cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "control-api-runner-job")
     job = json.loads(cm["data"]["job.json"])
     jenv = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"] if "name" in e}
-    if expected:
-        assert jenv.get("RUNNER_VALIDATE_PR_METADATA") == "true", jenv
-    else:
-        assert "RUNNER_VALIDATE_PR_METADATA" not in jenv, jenv
+    assert "RUNNER_VALIDATE_PR_METADATA" not in jenv, jenv
 print("validatePrMetadata chart checks ok")
 PY
 rm -f "$meta_on"

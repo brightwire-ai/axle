@@ -1,5 +1,6 @@
 // Opt-in pull-request Class and Playbook metadata validation for the runner image.
 // Zero npm dependencies; runs before cloning or starting any coding/edit work.
+// Keep strict validation rules in sync with services/control-api/src/pr-brief-metadata.js.
 
 /** Merge-class tokens a pull-request brief may name. Exact, lowercase. */
 export const PULL_REQUEST_CLASSES = Object.freeze(['green', 'a', 'b', 'core']);
@@ -309,6 +310,18 @@ function validatePlaybook(claim, lineSources, errors) {
 export function validatePullRequestMetadata(claim) {
   if (!claim || claim.pullRequest === false) {
     return { ok: true, skipped: true, skipReason: 'non-pr', errors: [], message: '' };
+  }
+  if (claim.task?.kind === 'edit') {
+    return { ok: true, skipped: true, skipReason: 'edit-task', errors: [], message: '' };
+  }
+  if (typeof claim.reviewId === 'string' && claim.reviewId.trim()) {
+    return {
+      ok: true,
+      skipped: true,
+      skipReason: 'review-continuation',
+      errors: [],
+      message: '',
+    };
   }
   const lineSources = [];
   if (claim.task?.brief != null && typeof claim.task.brief === 'string') {

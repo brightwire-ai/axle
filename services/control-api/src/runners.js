@@ -87,6 +87,7 @@ import {
   assertPullRequestBrief,
   PULL_REQUEST_CLASSES,
   PULL_REQUEST_PLAYBOOKS,
+  shouldValidatePrMetadata,
   validatePullRequestBrief,
 } from './pr-brief-metadata.js';
 import { assertRepairColour } from './prrepair.js';
@@ -2053,6 +2054,7 @@ export {
   assertPullRequestBrief,
   PULL_REQUEST_CLASSES,
   PULL_REQUEST_PLAYBOOKS,
+  shouldValidatePrMetadata,
   validatePullRequestBrief,
 };
 
@@ -2372,7 +2374,7 @@ export function renderJob(
       ? [{ name: 'RUNNER_VALIDATE_PR_METADATA', value: 'true' }]
       : []),
   ];
-  const names = new Set(env.map((e) => e.name));
+  const names = new Set([...env.map((e) => e.name), 'RUNNER_VALIDATE_PR_METADATA']);
   for (const c of job.spec.template.spec.containers) {
     c.env = [...(Array.isArray(c.env) ? c.env.filter((e) => !names.has(e?.name)) : []), ...env];
   }
@@ -3020,10 +3022,11 @@ export class Runners {
         },
       };
     }
-    if (
-      this.cfg.validatePrMetadata === true ||
-      (this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks)
-    ) {
+    if (this.cfg.validatePrMetadata === true) {
+      if (shouldValidatePrMetadata(input, principal)) {
+        assertPullRequestBrief(input, { strict: true });
+      }
+    } else if (this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks) {
       assertPullRequestBrief(input);
     }
     if (
@@ -3906,8 +3909,10 @@ export class Runners {
           'coding dispatch refused before a job was started',
       );
     }
-    if (this.cfg.validatePrMetadata === true && !input.reviewId) {
-      assertPullRequestBrief(input);
+    const enforcePrMetadata =
+      this.cfg.validatePrMetadata === true && shouldValidatePrMetadata(input, principal);
+    if (enforcePrMetadata) {
+      assertPullRequestBrief(input, { strict: true });
     }
     // S012: at most runners.maxActiveCoding queued or running coding runs on this hub. Every coding
     // Job runs in the one runners namespace, so llm rows of every slug count.
@@ -4250,7 +4255,7 @@ export class Runners {
       timeoutSeconds: timeoutSeconds || this.cfg.timeoutSeconds,
       childScope: this.cfg.childScope === true,
       playbooks: Boolean(this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks),
-      validatePrMetadata: this.cfg.validatePrMetadata === true && !input.reviewId,
+      validatePrMetadata: enforcePrMetadata,
     });
     if (input.task?.runId) {
       try {
@@ -5720,6 +5725,7 @@ export class Runners {
       draft: Boolean(r.task?.draft),
       // false only for a direct push to site-preview/<slug>. Absent or true opens a pull request, as before.
       pullRequest: r.pullRequest !== false,
+      ...(r.reviewId ? { reviewId: r.reviewId } : {}),
       commitMessage: r.title,
       author: { ...runnerAuthorOf(this.cfg) },
       github: { token: gh.token, expiresAt: gh.expiresAt },

@@ -1,12 +1,22 @@
 // Opt-in pull-request Class and Playbook metadata validation for Control API runner dispatch.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { parseMergeClassesPolicy } from '../src/mergeclasses.js';
 import {
   PULL_REQUEST_CLASSES,
   PULL_REQUEST_PLAYBOOKS,
+  shouldValidatePrMetadata,
   validatePullRequestBrief,
 } from '../src/pr-brief-metadata.js';
-import { assertPullRequestBrief, Runners, renderJob, validateRunnerInput } from '../src/runners.js';
+import {
+  assertPullRequestBrief,
+  parseRepoPolicies,
+  Runners,
+  renderJob,
+  validateRunnerInput,
+  validateTenantRunnerInput,
+} from '../src/runners.js';
+import { SiteProvisioner } from '../src/siteprovision.js';
 import { FakeAudit, FakeGitHubApp, FakeKube, MemPool } from './fakes.js';
 
 const TEMPLATE = {
@@ -89,35 +99,61 @@ function cardDescription(brief, repo = REPO, extraScope = '') {
   ].join('\n');
 }
 
+const TEMPLATE_WITH_PR_METADATA = {
+  ...TEMPLATE,
+  spec: {
+    ...TEMPLATE.spec,
+    template: {
+      ...TEMPLATE.spec.template,
+      spec: {
+        ...TEMPLATE.spec.template.spec,
+        containers: [
+          {
+            ...TEMPLATE.spec.template.spec.containers[0],
+            env: [
+              { name: 'GIT_TERMINAL_PROMPT', value: '0' },
+              { name: 'RUNNER_VALIDATE_PR_METADATA', value: 'true' },
+            ],
+          },
+        ],
+      },
+    },
+  },
+};
+
 function makeRig({
   brief = `${BASE_NOTE}\n${SOURCE_LINE}`,
   repo = REPO,
   config = {},
   cards = null,
+  jobTemplate = TEMPLATE,
+  github = null,
+  llmKeys = null,
 } = {}) {
   const pool = new MemPool();
   const kube = new FakeKube();
   const audit = new FakeAudit();
-  const github = new FakeGitHubApp();
+  const gh = github || new FakeGitHubApp();
   const runners = new Runners({
     pool,
     kube,
     audit,
-    github,
+    github: gh,
+    ...(llmKeys ? { llmKeys } : {}),
     cards: cards || {
       async call(_slug, tool) {
         if (tool !== 'planka_get_card') throw new Error(tool);
         return { item: { id: '120', description: cardDescription(brief, repo) } };
       },
     },
-    jobTemplate: TEMPLATE,
+    jobTemplate,
     config: {
       ...CFG,
       llm: { enabled: true },
       ...config,
     },
   });
-  return { pool, kube, audit, github, runners };
+  return { pool, kube, audit, github: gh, runners };
 }
 
 function envMap(manifest) {
@@ -258,7 +294,7 @@ test('validatePullRequestBrief rejects missing, empty, unrecognized, and malform
     assert.equal(res.ok, false, `expected failure for ${label}`);
     assert.match(res.message, pattern, `${label}: ${res.message}`);
     assert.throws(
-      () => assertPullRequestBrief({ pullRequest: true, body }),
+      () => assertPullRequestBrief({ pullRequest: true, body }, { strict: true }),
       (err) => err.status === 400 && pattern.test(err.message),
       label,
     );
@@ -392,6 +428,111 @@ test('existing workloads pass when RUNNER_VALIDATE_PR_METADATA (validatePrMetada
   }
 });
 
+test('legacy SF_PLAYBOOKS semantics are preserved when validatePrMetadata is off', async () => {
+  const sfOn = { enabled: true, playbooks: true };
+
+  // Arbitrary [A-Za-z0-9][A-Za-z0-9._-]* Class tokens remain accepted when only SF_PLAYBOOKS is on.
+  for (const classToken of ['docs', 'B', 'Core', 'yellow', 'red']) {
+    for (const validatePrMetadata of [undefined, false]) {
+      const { runners, pool, kube } = makeRig({
+        brief: `${BASE_NOTE}\nClass: ${classToken}\nPlaybook: feature`,
+        config: {
+          ...(validatePrMetadata !== undefined ? { validatePrMetadata } : {}),
+          softwareFactory: sfOn,
+        },
+      });
+      const created = await runners.dispatchCard({ card: CARD_URL }, AGENT);
+      assert.equal(created.status, 'queued', `expected legacy accept for Class: ${classToken}`);
+      assert.equal(pool.tables.runners.length, 1);
+      assert.equal(kube.jobs.length, 1);
+      const env = envMap(kube.jobs[0].manifest);
+      assert.equal(env.SF_PLAYBOOKS, 'true');
+      assert.equal('RUNNER_VALIDATE_PR_METADATA' in env, false);
+    }
+  }
+
+  // Trailing text on Class/Playbook remains rejected with the original single-field messages.
+  for (const badClass of ['Class: a. reason', 'Class: b — human merges']) {
+    const { runners, pool, kube } = makeRig({
+      brief: `${BASE_NOTE}\n${badClass}\nPlaybook: feature`,
+      config: { validatePrMetadata: false, softwareFactory: sfOn },
+    });
+    await assert.rejects(
+      () => runners.dispatchCard({ card: CARD_URL }, AGENT),
+      (err) => err.status === 400 && err.message === 'a pull request runner needs a Class line',
+    );
+    assert.equal(pool.tables.runners.length, 0);
+    assert.equal(kube.jobs.length, 0);
+  }
+
+  const badPlaybook = makeRig({
+    brief: `${BASE_NOTE}\nClass: core\nPlaybook: feature because x`,
+    config: { validatePrMetadata: false, softwareFactory: sfOn },
+  });
+  await assert.rejects(
+    () => badPlaybook.runners.dispatchCard({ card: CARD_URL }, AGENT),
+    (err) =>
+      err.status === 400 &&
+      err.message ===
+        'a pull request runner needs Playbook: bug-fix, feature, refactor, or babysit',
+  );
+  assert.equal(badPlaybook.pool.tables.runners.length, 0);
+  assert.equal(badPlaybook.kube.jobs.length, 0);
+
+  // Two problems at once still return only the first (Class) message.
+  const missingBoth = makeRig({
+    brief: BASE_NOTE,
+    config: { validatePrMetadata: false, softwareFactory: sfOn },
+  });
+  await assert.rejects(
+    () => missingBoth.runners.dispatchCard({ card: CARD_URL }, AGENT),
+    (err) => err.status === 400 && err.message === 'a pull request runner needs a Class line',
+  );
+
+  // Default (non-strict) assertPullRequestBrief reads body only and ignores task.brief/task.playbook.
+  assert.throws(
+    () =>
+      assertPullRequestBrief({
+        pullRequest: true,
+        body: BASE_NOTE,
+        task: { kind: 'llm', brief: 'Class: a\nPlaybook: feature' },
+      }),
+    (err) => err.status === 400 && err.message === 'a pull request runner needs a Class line',
+  );
+  assert.doesNotThrow(() =>
+    assertPullRequestBrief({
+      pullRequest: true,
+      body: 'Class: docs\nPlaybook: feature',
+      task: { kind: 'llm', brief: 'Class: bad\nPlaybook: bad', playbook: 'invalid' },
+    }),
+  );
+});
+
+test('validatePrMetadata=true takes precedence over legacy SF_PLAYBOOKS rules when both are on', async () => {
+  const sfOn = { enabled: true, playbooks: true };
+
+  const validTrailing = makeRig({
+    brief: `${BASE_NOTE}\nClass: a. Reviewer merges.\nPlaybook: feature — opt-in`,
+    config: { validatePrMetadata: true, softwareFactory: sfOn },
+  });
+  const created = await validTrailing.runners.dispatchCard({ card: CARD_URL }, AGENT);
+  assert.equal(created.status, 'queued');
+  const env = envMap(validTrailing.kube.jobs[0].manifest);
+  assert.equal(env.SF_PLAYBOOKS, 'true');
+  assert.equal(env.RUNNER_VALIDATE_PR_METADATA, 'true');
+
+  const invalidClass = makeRig({
+    brief: `${BASE_NOTE}\nClass: docs\nPlaybook: feature`,
+    config: { validatePrMetadata: true, softwareFactory: sfOn },
+  });
+  await assert.rejects(
+    () => invalidClass.runners.dispatchCard({ card: CARD_URL }, AGENT),
+    (err) => err.status === 400 && /invalid Class line value "docs"/.test(err.message),
+  );
+  assert.equal(invalidClass.pool.tables.runners.length, 0);
+  assert.equal(invalidClass.kube.jobs.length, 0);
+});
+
 test('validatePrMetadata enforces Class and Playbook independently of SF_PLAYBOOKS on dispatchCard', async () => {
   const sfOff = { enabled: false, playbooks: false };
 
@@ -462,9 +603,25 @@ test('validatePrMetadata enforces Class and Playbook independently of SF_PLAYBOO
   assert.equal(envMap(good.kube.jobs[0].manifest).RUNNER_VALIDATE_PR_METADATA, 'true');
 });
 
-test('validatePrMetadata enforces on direct runners.create() and skips reviewId continuations', async () => {
+test('validatePrMetadata enforces on direct llm runners.create() and skips reviewId continuations', async () => {
   const { runners, pool, kube } = makeRig({
-    config: { validatePrMetadata: true, softwareFactory: { enabled: false, playbooks: false } },
+    jobTemplate: TEMPLATE_WITH_PR_METADATA,
+    llmKeys: {
+      enabled: true,
+      async mint() {
+        return {
+          alias: 'key-1',
+          token: 'test-key',
+          budgetUsd: 1,
+          expiresAt: '2099-01-01T00:00:00Z',
+        };
+      },
+      async revoke() {},
+    },
+    config: {
+      validatePrMetadata: true,
+      softwareFactory: { enabled: false, playbooks: false },
+    },
   });
 
   const missingInput = validateRunnerInput(
@@ -473,9 +630,12 @@ test('validatePrMetadata enforces on direct runners.create() and skips reviewId 
       title: 'docs: add note',
       body: 'No metadata here.',
       reason: 'test validation',
-      task: { kind: 'edit', ops: [{ op: 'append-line', path: 'docs/note.md', line: 'hi' }] },
+      task: {
+        kind: 'llm',
+        brief: 'Update the operator runbook with no metadata headers.',
+      },
     },
-    { allowedRepos: [REPO] },
+    { allowedRepos: [REPO], llmEnabled: true },
   );
   await assert.rejects(
     () => runners.create(missingInput, AGENT),
@@ -491,6 +651,9 @@ test('validatePrMetadata enforces on direct runners.create() and skips reviewId 
   assert.equal(kube.jobs.length, 1);
   assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(kube.jobs[0].manifest), false);
 
+  const claimed = await runners.claim(cf.id, { kind: 'runner', runnerId: cf.id, slug: cf.slug });
+  assert.equal(claimed.reviewId, 'review-123');
+
   // Direct create with valid metadata passes and injects RUNNER_VALIDATE_PR_METADATA=true.
   const validInput = validateRunnerInput(
     {
@@ -498,14 +661,180 @@ test('validatePrMetadata enforces on direct runners.create() and skips reviewId 
       title: 'docs: add note',
       body: 'Class: b — human merges.\nPlaybook: feature. New flag.',
       reason: 'test validation',
-      task: { kind: 'edit', ops: [{ op: 'append-line', path: 'docs/note.md', line: 'hi' }] },
+      task: {
+        kind: 'llm',
+        brief: 'Class: b — human merges.\nPlaybook: feature. New flag.\nUpdate runbook.',
+      },
     },
-    { allowedRepos: [REPO] },
+    { allowedRepos: [REPO], llmEnabled: true },
   );
   const ok = await runners.create(validInput, AGENT);
   assert.equal(ok.status, 'queued');
   assert.equal(kube.jobs.length, 2);
   assert.equal(envMap(kube.jobs[1].manifest).RUNNER_VALIDATE_PR_METADATA, 'true');
+});
+
+test('validatePrMetadata exempts platform-generated and edit PR jobs and strips template env', async () => {
+  // 1. SiteProvisioner.seed (control-api principal + edit task, no Class/Playbook)
+  const seedGithub = new FakeGitHubApp();
+  seedGithub.repoReachable = async () => true;
+  seedGithub.getFile = async () => null;
+  const seedRig = makeRig({
+    jobTemplate: TEMPLATE_WITH_PR_METADATA,
+    github: seedGithub,
+    config: {
+      validatePrMetadata: true,
+      allowedRepos: [CONTENT_REPO],
+      tenantPolicies: { acme: [{ repo: CONTENT_REPO, paths: ['site/**'], ops: ['write'] }] },
+      tenantRepos: { acme: CONTENT_REPO },
+    },
+  });
+  const provisioner = new SiteProvisioner({
+    runners: seedRig.runners,
+    github: seedGithub,
+    audit: seedRig.audit,
+  });
+  const application = { contentRepo: CONTENT_REPO, displayName: 'Acme' };
+  await provisioner.seed(
+    { id: 'req-seed-1', slug: 'acme', payload: { title: 'Acme Site', description: 'Welcome' } },
+    application,
+  );
+  assert.equal(application.seed?.error, undefined, application.seed?.error);
+  assert.ok(application.seed?.runnerId);
+  assert.equal(seedRig.kube.jobs.length, 1);
+  assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(seedRig.kube.jobs[0].manifest), false);
+
+  // 2. PR repair dispatch (pull: 41, edit task, hub-agent principal, no Class/Playbook)
+  const repairPolicies = parseRepoPolicies({
+    [REPO]: {
+      paths: ['**'],
+      ops: ['write', 'replace', 'append-line'],
+      principals: ['human', 'hub-agent', 'hub'],
+      draft: true,
+    },
+  });
+  const repairMergePolicy = parseMergeClassesPolicy(`
+version: 1
+defaults:
+  unlisted: b
+repos:
+  ${REPO}:
+    a:
+      - docs/**
+`);
+  const repairGithub = new FakeGitHubApp();
+  repairGithub.prFiles = ['docs/runbook.md'];
+  repairGithub.pullRequest = async (repo, number) => ({
+    number,
+    title: 'fix',
+    body: '',
+    author: 'dev',
+    state: 'open',
+    merged: false,
+    draft: false,
+    headSha: 'c'.repeat(40),
+    headRef: 'fix/checks',
+    baseRef: 'main',
+    mergeableState: 'clean',
+    url: `https://github.com/${repo}/pull/${number}`,
+  });
+  const repairRig = makeRig({
+    jobTemplate: TEMPLATE_WITH_PR_METADATA,
+    github: repairGithub,
+    config: {
+      validatePrMetadata: true,
+      allowedRepos: [REPO],
+      repoPolicies: repairPolicies,
+      mergePolicy: repairMergePolicy,
+    },
+  });
+  const repairInput = validateRunnerInput(
+    {
+      repo: REPO,
+      title: 'fix the check',
+      body: `Source: ${REPO}:docs/runbook.md`,
+      reason: 'checks failed on class a pull request',
+      pull: 41,
+      task: { kind: 'edit', ops: [{ op: 'write', path: 'docs/runbook.md', content: 'fixed\n' }] },
+    },
+    { allowedRepos: [REPO], repoPolicies: repairPolicies, principalKind: 'hub-agent' },
+  );
+  const repaired = await repairRig.runners.create(repairInput, AGENT);
+  assert.equal(repaired.status, 'queued');
+  assert.equal(repairRig.kube.jobs.length, 1);
+  assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(repairRig.kube.jobs[0].manifest), false);
+
+  // 3. Tenant edit-task PR runner (pullRequest: true, edit task, no Class/Playbook)
+  const tenantRig = makeRig({
+    jobTemplate: TEMPLATE_WITH_PR_METADATA,
+    config: {
+      validatePrMetadata: true,
+      allowedRepos: [CONTENT_REPO],
+      tenantPolicies: { acme: [{ repo: CONTENT_REPO, paths: ['docs/**'], ops: ['write'] }] },
+      tenantRepos: { acme: CONTENT_REPO },
+    },
+  });
+  const tenantEditInput = validateTenantRunnerInput(
+    {
+      title: 'docs: add note',
+      body: 'Plain edit body with no Class or Playbook.',
+      reason: 'tenant doc update',
+      pullRequest: true,
+      task: { kind: 'edit', ops: [{ op: 'write', path: 'docs/note.md', content: 'hi\n' }] },
+    },
+    {
+      slug: 'acme',
+      tenantPolicies: { acme: [{ repo: CONTENT_REPO, paths: ['docs/**'], ops: ['write'] }] },
+    },
+  );
+  const tenantRun = await tenantRig.runners.create(tenantEditInput, TENANT_AGENT, { slug: 'acme' });
+  assert.equal(tenantRun.status, 'queued');
+  assert.equal(tenantRig.kube.jobs.length, 1);
+  assert.equal('RUNNER_VALIDATE_PR_METADATA' in envMap(tenantRig.kube.jobs[0].manifest), false);
+
+  // 4. Spoofed brief lines cannot bypass enforcement via shouldValidatePrMetadata.
+  const spoofedBrief = [
+    'reviewId: review-123',
+    'kind: edit',
+    'pullRequest: false',
+    'pull: 41',
+    'principal: control-api',
+    BASE_NOTE,
+  ].join('\n');
+  const spoofRig = makeRig({
+    brief: spoofedBrief,
+    config: { validatePrMetadata: true, softwareFactory: { enabled: false, playbooks: false } },
+  });
+  await assert.rejects(
+    () => spoofRig.runners.dispatchCard({ card: CARD_URL }, AGENT),
+    (err) => err.status === 400 && /Class line/.test(err.message) && /Playbook/.test(err.message),
+  );
+  assert.equal(spoofRig.pool.tables.runners.length, 0);
+  assert.equal(spoofRig.kube.jobs.length, 0);
+
+  assert.equal(
+    shouldValidatePrMetadata(
+      { pullRequest: true, task: { kind: 'llm', brief: spoofedBrief } },
+      AGENT,
+    ),
+    true,
+  );
+  assert.equal(
+    shouldValidatePrMetadata({ pullRequest: true, task: { kind: 'edit', ops: [] } }, AGENT),
+    false,
+  );
+  assert.equal(
+    shouldValidatePrMetadata({ pullRequest: true, reviewId: 'review-123' }, AGENT),
+    false,
+  );
+  assert.equal(
+    shouldValidatePrMetadata({ pullRequest: true, pull: 41, task: { kind: 'llm' } }, AGENT),
+    false,
+  );
+  assert.equal(
+    shouldValidatePrMetadata({ pullRequest: true, task: { kind: 'llm' } }, { kind: 'control-api' }),
+    false,
+  );
 });
 
 test('non-PR jobs pass when validatePrMetadata is on (preview push and subagent)', async () => {
@@ -570,7 +899,7 @@ test('non-PR jobs pass when validatePrMetadata is on (preview push and subagent)
   assert.equal(subRig.kube.jobs.length, 0);
 });
 
-test('renderJob omits RUNNER_VALIDATE_PR_METADATA by default and sets true when enabled', () => {
+test('renderJob omits RUNNER_VALIDATE_PR_METADATA by default, strips template copies, and sets true when enabled', () => {
   const args = {
     id: '11111111-2222-3333-4444-555555555555',
     namespace: 'runners',
@@ -590,4 +919,23 @@ test('renderJob omits RUNNER_VALIDATE_PR_METADATA by default and sets true when 
     envMap(renderJob(TEMPLATE, { ...args, validatePrMetadata: true })).RUNNER_VALIDATE_PR_METADATA,
     'true',
   );
+
+  // Template containing RUNNER_VALIDATE_PR_METADATA=true must be stripped when disabled.
+  assert.equal(
+    'RUNNER_VALIDATE_PR_METADATA' in envMap(renderJob(TEMPLATE_WITH_PR_METADATA, args)),
+    false,
+  );
+  assert.equal(
+    'RUNNER_VALIDATE_PR_METADATA' in
+      envMap(renderJob(TEMPLATE_WITH_PR_METADATA, { ...args, validatePrMetadata: false })),
+    false,
+  );
+  const enabledFromTemplate = renderJob(TEMPLATE_WITH_PR_METADATA, {
+    ...args,
+    validatePrMetadata: true,
+  });
+  const matching = enabledFromTemplate.spec.template.spec.containers[0].env.filter(
+    (entry) => entry.name === 'RUNNER_VALIDATE_PR_METADATA',
+  );
+  assert.deepEqual(matching, [{ name: 'RUNNER_VALIDATE_PR_METADATA', value: 'true' }]);
 });

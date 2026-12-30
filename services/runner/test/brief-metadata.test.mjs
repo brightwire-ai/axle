@@ -29,11 +29,16 @@ function makeClaim(overrides = {}) {
     commitMessage: 'docs: update runbook',
     pullRequest: true,
     task: {
-      kind: 'edit',
-      ops: [{ op: 'append-line', path: 'docs/runbook.md', line: '- note' }],
+      kind: 'llm',
+      brief: 'Update the operator runbook.',
+    },
+    llm: {
+      model: 'coder',
+      baseUrl: 'http://127.0.0.1:9',
+      key: 'test-key',
     },
     author: { name: 'axle-runner[bot]', email: 'axle-runner@noreply.invalid' },
-    github: { token: 'ghs_test_token_value', expiresAt: '2099-01-01T00:00:00Z' },
+    github: { token: 'test-token', expiresAt: '2099-01-01T00:00:00Z' },
     ...overrides,
   };
 }
@@ -100,6 +105,42 @@ test('non-PR claims skip validation even when enforcement is enabled', () => {
     errors: [],
     message: '',
   });
+});
+
+test('edit-task PR claims and review continuations skip validation when enforcement is enabled', () => {
+  const editClaim = makeClaim({
+    pullRequest: true,
+    body: 'No Class or Playbook line.',
+    task: {
+      kind: 'edit',
+      ops: [{ op: 'append-line', path: 'docs/runbook.md', line: '- note' }],
+    },
+  });
+  const editResult = {
+    ok: true,
+    skipped: true,
+    skipReason: 'edit-task',
+    errors: [],
+    message: '',
+  };
+  assert.deepEqual(validatePullRequestMetadata(editClaim), editResult);
+  assert.deepEqual(assertPullRequestMetadata(editClaim, { enabled: true }), editResult);
+
+  const reviewClaim = makeClaim({
+    pullRequest: true,
+    reviewId: 'review-123',
+    body: 'Fix failing lint check.',
+    task: { kind: 'llm', brief: 'Fix failing lint check.' },
+  });
+  const reviewResult = {
+    ok: true,
+    skipped: true,
+    skipReason: 'review-continuation',
+    errors: [],
+    message: '',
+  };
+  assert.deepEqual(validatePullRequestMetadata(reviewClaim), reviewResult);
+  assert.deepEqual(assertPullRequestMetadata(reviewClaim, { enabled: true }), reviewResult);
 });
 
 test('valid Class and Playbook values pass including trailing prose', () => {
@@ -323,12 +364,13 @@ test('runtime: default-off runner does not refuse PR claim missing Class/Playboo
   const res = await runRunnerAgainstMock({
     claimPayload: makeClaim({ body: 'No Class or Playbook line.' }),
     envOverrides: {
-      // Point git at an empty PATH? No, let it fail at clone with non-metadata error.
       PATH: '/usr/local/bin:/usr/bin:/bin',
+      RUNNER_CODER_COMMAND: 'axle-missing-coder-for-test',
     },
   });
   assert.equal(res.results.length, 1);
   assert.equal(res.results[0].status, 'failed');
+  assert.match(res.results[0].error, /axle-missing-coder-for-test/);
   assert.doesNotMatch(
     res.results[0].error,
     /Class line|Playbook|pull request brief metadata invalid/,
@@ -341,6 +383,52 @@ test('runtime: RUNNER_VALIDATE_PR_METADATA=true allows non-PR preview claim with
       pullRequest: false,
       branch: 'site-preview/acme',
       body: 'No Class or Playbook line.',
+    }),
+    envOverrides: {
+      RUNNER_VALIDATE_PR_METADATA: 'true',
+      RUNNER_CODER_COMMAND: 'axle-missing-coder-for-test',
+    },
+  });
+  assert.equal(res.results.length, 1);
+  assert.equal(res.results[0].status, 'failed');
+  assert.match(res.results[0].error, /axle-missing-coder-for-test/);
+  assert.doesNotMatch(
+    res.results[0].error,
+    /Class line|Playbook|pull request brief metadata invalid/,
+  );
+});
+
+test('runtime: RUNNER_VALIDATE_PR_METADATA=true allows reviewId check-fix continuation without Class/Playbook', async () => {
+  const res = await runRunnerAgainstMock({
+    claimPayload: makeClaim({
+      pullRequest: true,
+      reviewId: 'review-123',
+      body: 'Fix failing lint check.',
+      task: { kind: 'llm', brief: 'Fix failing lint check.' },
+    }),
+    envOverrides: {
+      RUNNER_VALIDATE_PR_METADATA: 'true',
+      RUNNER_CODER_COMMAND: 'axle-missing-coder-for-test',
+    },
+  });
+  assert.equal(res.results.length, 1);
+  assert.equal(res.results[0].status, 'failed');
+  assert.match(res.results[0].error, /axle-missing-coder-for-test/);
+  assert.doesNotMatch(
+    res.results[0].error,
+    /Class line|Playbook|pull request brief metadata invalid/,
+  );
+});
+
+test('runtime: RUNNER_VALIDATE_PR_METADATA=true allows edit-task PR claim without Class/Playbook', async () => {
+  const res = await runRunnerAgainstMock({
+    claimPayload: makeClaim({
+      pullRequest: true,
+      body: 'No Class or Playbook line.',
+      task: {
+        kind: 'edit',
+        ops: [{ op: 'append-line', path: 'docs/runbook.md', line: '- note' }],
+      },
     }),
     envOverrides: { RUNNER_VALIDATE_PR_METADATA: 'true' },
   });

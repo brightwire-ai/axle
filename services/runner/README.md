@@ -16,7 +16,7 @@ Environment provided by the Job:
 | `RUNNER_JOB_ID` | uuid of the `runners` record |
 | `RUNNER_BOOTSTRAP_TOKEN` | single-purpose bearer, expires in about 15 minutes; used for the claim and the result post only |
 | `RUNNER_REPO` | informational (`owner/name`); the claim is authoritative |
-| `RUNNER_VALIDATE_PR_METADATA` | optional opt-in enforcement (default off); when `true`, validates pull-request `Class` and `Playbook` brief metadata after claim and before cloning or running work; non-PR claims (`pullRequest: false`) are skipped |
+| `RUNNER_VALIDATE_PR_METADATA` | optional opt-in enforcement (default off); injected per applicable Job by the Control API (which is the primary gate). When `true`, validates pull-request coding (`llm`) `Class` and `Playbook` brief metadata after claim and before cloning or running work; non-PR claims (`pullRequest: false`), edit tasks (`task.kind: 'edit'`), and review continuations (`reviewId`) are skipped |
 | `HOME=/tmp`, cwd `/work` | `/tmp` and `/work` are emptyDir volumes; everything else is read-only |
 
 Flow (`src/runner.mjs`):
@@ -25,7 +25,7 @@ Flow (`src/runner.mjs`):
    bootstrap bearer and body `{}`. Response:
    `{id, repo, base, branch, title, body, task: {kind: 'edit', ops: [...]}, commitMessage, author: {name, email}, github: {token, expiresAt}, controlApiUrl}`.
    Non-2xx: the status is logged (never the body) and the process exits **3**.
-   When `RUNNER_VALIDATE_PR_METADATA=true` and `pullRequest` is not `false`, the runner validates `Class` (`green`, `a`, `b`, or `core`, with optional trailing reason) and `Playbook` (`bug-fix`, `feature`, `refactor`, or `babysit`, with optional trailing reason, plus `bug-fix` failing command or waiver) before cloning or running work, posting a failed result with actionable refusal details and exiting **1** on mismatch.
+   When `RUNNER_VALIDATE_PR_METADATA=true` and the claim is a pull-request coding (`llm`) brief (not `pullRequest: false`, not `task.kind: 'edit'`, and no `reviewId`), the runner validates `Class` (`green`, `a`, `b`, or `core`, with optional trailing reason) and `Playbook` (`bug-fix`, `feature`, `refactor`, or `babysit`, with optional trailing reason, plus `bug-fix` failing command or waiver) as defense in depth before cloning or running work, posting a failed result with actionable refusal details and exiting **1** on mismatch.
 2. `git clone --depth 50 --branch <base> https://github.com/<repo>.git /work/repo`.
    The GitHub token is passed only as
    `-c http.https://github.com/.extraheader=AUTHORIZATION: basic base64(x-access-token:<token>)`;

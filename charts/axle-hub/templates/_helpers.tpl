@@ -753,9 +753,6 @@ The pod mounts two emptyDirs and no Secret.
 {{- if $r.spendCeiling }}
 {{- $env = append $env (dict "name" "RUNNER_SPEND_CEILING" "value" "true") }}
 {{- end }}
-{{- if $r.validatePrMetadata }}
-{{- $env = append $env (dict "name" "RUNNER_VALIDATE_PR_METADATA" "value" "true") }}
-{{- end }}
 {{- range include "axle-hub.runnerPackageMirrorEnv" . | fromJsonArray }}
 {{- $env = append $env . }}
 {{- end }}

@@ -4058,7 +4058,7 @@
         },
         "validatePrMetadata": {
           "type": "boolean",
-          "description": "Opt-in pull-request brief metadata validation (RUNNER_VALIDATE_PR_METADATA). When true, the Control API and runner Jobs validate Class (green, a, b, or core with optional reason) and Playbook (bug-fix, feature, refactor, or babysit with optional reason, plus bug-fix repro/waiver) before work starts. Default false. Non-PR jobs are unchanged. Rollback is false."
+          "description": "Opt-in pull-request brief metadata validation (RUNNER_VALIDATE_PR_METADATA). When true, the Control API validates Class (green, a, b, or core with optional reason) and Playbook (bug-fix, feature, refactor, or babysit with optional reason, plus bug-fix repro/waiver) on pull-request coding (llm) brief jobs before work starts and injects RUNNER_VALIDATE_PR_METADATA=true onto those Jobs as defense in depth. Default false. Non-PR jobs, edit tasks (site seed, PR repairs, tenant edit-task runners), internal control-api dispatches, and review continuations (reviewId) are unchanged. Rollback is false."
         },
         "egressAllowlist": {
           "type": "boolean",

@@ -1,5 +1,6 @@
 // Opt-in validation for pull-request Class and Playbook brief metadata.
 // Used by Control API dispatch paths before any runner row or Job exists.
+// Keep strict validation rules in sync with services/runner/src/brief-metadata.mjs.
 import { HttpError } from './http.js';
 
 /** Merge-class tokens a pull-request brief may name. Exact, lowercase. */
@@ -208,18 +209,7 @@ function validateClass(lineSources, errors) {
     });
     return null;
   }
-  if (parsed.kind === 'malformed') {
-    const safeToken = sanitizeToken(parsed.token);
-    errors.push({
-      field: 'Class',
-      code: 'invalid',
-      message:
-        `invalid Class line value "${safeToken}"; expected one of green, a, b, or core, ` +
-        'optionally followed by a reason (e.g. "Class: b — human merges")',
-    });
-    return null;
-  }
-  if (!PULL_REQUEST_CLASSES.includes(parsed.token)) {
+  if (parsed.kind === 'malformed' || !PULL_REQUEST_CLASSES.includes(parsed.token)) {
     const safeToken = sanitizeToken(parsed.token);
     errors.push({
       field: 'Class',
@@ -308,12 +298,86 @@ function validatePlaybook(input, lineSources, errors) {
 }
 
 /**
+ * True when strict opt-in PR metadata validation applies to this dispatch.
+ * Relies solely on trusted server-side input fields and principal kind, never
+ * on brief text.
+ */
+export function shouldValidatePrMetadata(input, principal = null) {
+  if (!input || input.pullRequest === false) return false;
+  if (principal?.kind === 'control-api') return false;
+  if (input.task?.kind === 'edit') return false;
+  if (input.repair || input.pull) return false;
+  if (typeof input.reviewId === 'string' && input.reviewId.trim()) return false;
+  return true;
+}
+
+function legacyClassLinePresent(lines) {
+  return lines.some((line) => /^[ \t]*Class:[ \t]*[A-Za-z0-9][A-Za-z0-9._-]*[ \t]*$/.test(line));
+}
+
+/** The first `Playbook:` line, or null when it is missing or not an allowed value. */
+function legacyPlaybookLine(lines) {
+  for (const line of lines) {
+    const match = /^[ \t]*Playbook:[ \t]*(.*)[ \t]*$/.exec(line);
+    if (!match) continue;
+    const value = match[1].trim();
+    return PULL_REQUEST_PLAYBOOKS.includes(value) ? value : null;
+  }
+  return null;
+}
+
+/**
+ * Legacy Software Factory (`SF_PLAYBOOKS`) validator preserved verbatim for
+ * deployments where `RUNNER_VALIDATE_PR_METADATA` is off. Reads `input.body`
+ * only, accepts any `[A-Za-z0-9][A-Za-z0-9._-]*` Class token, requires an exact
+ * Playbook token, and returns the original single-field error messages.
+ */
+function assertLegacyPullRequestBrief(input) {
+  if (!input || input.pullRequest === false) return input;
+  const lines = stripFencedCodeBlocks(input.body == null ? '' : String(input.body));
+  if (!legacyClassLinePresent(lines))
+    throw new HttpError(400, 'a pull request runner needs a Class line');
+  const playbook = legacyPlaybookLine(lines);
+  if (!playbook) {
+    throw new HttpError(
+      400,
+      'a pull request runner needs Playbook: bug-fix, feature, refactor, or babysit',
+    );
+  }
+  const bugFixOk =
+    playbook !== 'bug-fix' ||
+    acceptanceStartsWithCommand(lines) ||
+    recordedRepro(lines) ||
+    noAutomatedRepro(lines);
+  if (!bugFixOk) {
+    throw new HttpError(
+      400,
+      'a bug-fix pull request needs ACCEPTANCE to start with a failing command, ' +
+        'or a waiver (repro: recorded plus a link, or no-automated-repro plus a reason)',
+    );
+  }
+  return input;
+}
+
+/**
  * Validate pull-request Class and Playbook metadata without throwing.
  * Returns `{ ok, skipped, skipReason?, errors, message }`.
  */
 export function validatePullRequestBrief(input) {
   if (!input || input.pullRequest === false) {
     return { ok: true, skipped: true, skipReason: 'non-pr', errors: [], message: '' };
+  }
+  if (input.task?.kind === 'edit') {
+    return { ok: true, skipped: true, skipReason: 'edit-task', errors: [], message: '' };
+  }
+  if (typeof input.reviewId === 'string' && input.reviewId.trim()) {
+    return {
+      ok: true,
+      skipped: true,
+      skipReason: 'review-continuation',
+      errors: [],
+      message: '',
+    };
   }
   const lineSources = [];
   if (input.task?.brief != null && typeof input.task.brief === 'string') {
@@ -354,10 +418,13 @@ export function validatePullRequestBrief(input) {
 }
 
 /**
- * Throw HTTP 400 with actionable details when pull-request brief metadata is invalid.
+ * Throw HTTP 400 when pull-request brief metadata is invalid.
+ * Defaults to the legacy `SF_PLAYBOOKS` semantics unless `{ strict: true }` is
+ * passed (used when `RUNNER_VALIDATE_PR_METADATA=true`).
  * Non-PR inputs (`pullRequest: false`) are unchanged.
  */
-export function assertPullRequestBrief(input) {
+export function assertPullRequestBrief(input, { strict = false } = {}) {
+  if (!strict) return assertLegacyPullRequestBrief(input);
   const result = validatePullRequestBrief(input);
   if (!result.ok) throw new HttpError(400, result.message);
   return input;
