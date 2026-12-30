@@ -10,9 +10,9 @@ description: >-
   login-button rendering, or CLI-only checks alone.
 metadata:
   owner: diego-deployment
-  version: 1.2.1
+  version: 1.2.2
   verification: fixtures/spoke-onboarding.eval.yaml
-  origin: "hub spoke-deploy-lifecycle; triage REWRITE (fleet PR + canary order + M10 commissioning record); 1.2.0: end-to-end spoke-creation runbook, 6-stage Planka spoke-deployment board, day-1 invariants, real human-path Definition of Done; 1.2.1: cite test-spoke.sh §3c agent-to-agent core seats and §3d channel DM/group policy; any FAIL blocks Stage 5, including those checks"
+  origin: "hub spoke-deploy-lifecycle; triage REWRITE (fleet PR + canary order + M10 commissioning record); 1.2.0: end-to-end spoke-creation runbook, 6-stage Planka spoke-deployment board, day-1 invariants, real human-path Definition of Done; 1.2.1: cite test-spoke.sh §3c agent-to-agent core seats and §3d channel DM/group policy; any FAIL blocks Stage 5, including those checks; 1.2.2: pass --new-spoke when rendering a new spoke"
 ---
 
 # Spoke onboarding (Axle)
@@ -67,7 +67,9 @@ Stage gating & watchdog rules:
    The `main` spoke agent comes preconfigured for `LLM_PROXY_KEY` and `litellm/default`.
    OpenAI and xAI subscription sign-ins are optional upgrades, not a gate to using the spoke —
    never ask a human to sign in to a model subscription to unblock onboarding.
-5. **Fleet PR (runner brief) & signed pack pin:** One PR, one slug under the fleet repository:
+5. **Fleet PR (runner brief) & signed pack pin:** One PR, one slug under the fleet repository.
+   When the fleet generator renders this new spoke, pass `--new-spoke <slug>` so a brand-new
+   Teams spoke receives the open DM and group defaults:
    - `spokes/<slug>/values.yaml`: slug, profile, display name, hostname pattern, signed
      `pack.name`/`pack.version`/`pack.image` digest from `versions.yaml` (never `0.0.0-dev`),
      budgets, egress allowlist ref, sidecar enabled with the tenant backup bucket.

@@ -2461,6 +2461,37 @@ class McpTenantGrantsTest(unittest.TestCase):
             planka()["identities"], {"enabled": True, "personas": ["main"]}
         )
 
+    def test_a_served_planka_tenant_gets_a_standing_project(self):
+        # Day-1 invariant: main can list a standing board only when the module
+        # provisions one. Chart default leaves projects.enabled false.
+        def planka():
+            return next(
+                e
+                for e in yamlio.load_file(
+                    str(self.dir / "spokes/example-tenant/modules.yaml")
+                )["modules"]
+                if e["name"] == "planka"
+            )["values"]
+
+        r = run(self.dir)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("projects", planka())
+
+        d = json.loads(INPUTS.read_text())
+        d["mcp_server_tenants"]["value"] = {"planka": ["example-tenant"]}
+        inputs = self.dir.parent / "inputs-planka.json"
+        inputs.write_text(json.dumps(d))
+        r = run(self.dir, inputs_path=inputs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            planka()["projects"],
+            {
+                "enabled": True,
+                "items": [{"name": "Standing", "managers": ["main"]}],
+                "boardRole": "editor",
+            },
+        )
+
     def test_generated_hub_signs_and_accepts_tenant_jwts(self):
         # The chart default (off) left every sidecar's POST /api/tenants/<slug>/mcp-token at
         # 503 "tenant JWT signing is not configured", so no tenant mcp.local.json5 server (all on the sidecar's

@@ -3039,6 +3039,13 @@ def module_entry(c: Ctx, t: dict, m: str) -> dict:
             "enabled": True,
             "personas": [p for p in DEFAULT_PERSONAS if p != "coding-agent"],
         }
+        # Standing shared project so main can list a board on day 1. Chart default
+        # leaves projects.enabled false, which left a new spoke with an empty board list.
+        v["projects"] = {
+            "enabled": True,
+            "items": [{"name": "Standing", "managers": ["main"]}],
+            "boardRole": "editor",
+        }
     if m == "planka" and c.admin_emails:
         # Match tenant_realm's spoke-admins membership. Otherwise the tenant's declared
         # administrators sign in as ordinary Planka users with no shared projects.

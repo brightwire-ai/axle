@@ -245,6 +245,7 @@ spec:
             prose alone and zero tool calls is a FAIL).
           checklist:
             - Core agent roster active (main, engineering, reviewer) and agentToAgent.allow includes all three seats
+            - §3c agent-to-agent core seats row in test-spoke.sh is PASS
             - Standing Planka project exists on the spoke with main granted editor access
             - Core-seat handoff verify-turn (expectTool sessions_send, surface "hub" pre-traffic or channel surface once a channel session exists) returns directive data.result with non-empty toolCalls, passed true, channelPostAttempted false, and expected expectToolReply
             - main lists the standing Planka project and board via Planka MCP tool (verify-turn with read-only Planka expectTool) with verified readback (not prose alone)
@@ -264,25 +265,21 @@ spec:
           description: >
             Run tools/migrate/test-spoke.sh <slug> (which checks Argo, gateway,
             sidecar telemetry, overlay files, mattermost route bindings, persona
-            roster, policy exec denied, MCP, modules, Pulse, LiteLLM, backups,
+            roster, policy exec denied, §3c agent-to-agent core seats, §3d
+            channel DM/group policy, MCP, modules, Pulse, LiteLLM, backups,
             audit, and secrets). Copy every PASS, FAIL, and SKIP row visibly into
             a comment on this card and into the commissioning record; any FAIL
-            blocks Stage 5 and every SKIP must carry an accepted reason. Because
-            tools/migrate/test-spoke.sh does not yet emit an automated row for
-            dmPolicy/groupPolicy/allowFrom/groupAllowFrom (tracked with child
-            defaults work), explicitly inspect and record the spoke's effective
-            DM/group policy values from accounts.local.json5 / live gateway
-            config alongside the test-spoke.sh report table.
+            blocks Stage 5 and every SKIP must carry an accepted reason.
           checklist:
             - tools/migrate/test-spoke.sh <slug> executed against the live spoke
             - mattermost route bindings row in test-spoke.sh is PASS (or Teams binding equivalent verified)
-            - Effective dmPolicy, groupPolicy, allowFrom, and groupAllowFrom explicitly verified from accounts.local.json5 / live gateway config alongside the test-spoke.sh report (no accidental pairing or empty allowlist)
+            - §3c agent-to-agent core seats row in test-spoke.sh is PASS
+            - §3d channel DM/group policy row in test-spoke.sh is PASS
             - Every PASS, FAIL, and SKIP row from test-spoke.sh copied visibly onto this card (zero hidden failures)
           verify:
             id: spoke-test-suite
             evidence:
-              - test-spoke.sh <slug> report table with PASS/FAIL/SKIP counts and mattermost route bindings PASS
-              - Explicit DM/group policy verification record from accounts.local.json5 / live gateway config (dmPolicy, groupPolicy, allowFrom/groupAllowFrom confirming neither pairing nor empty allowlist) alongside the test-spoke.sh report
+              - test-spoke.sh <slug> report table with PASS/FAIL/SKIP counts, mattermost route bindings PASS, §3c agent-to-agent core seats PASS, and §3d channel DM/group policy PASS
         - key: s5-human-path
           title: Mandatory real human-path acceptance (non-bot test user @mention and DM)
           owner: hub-agent

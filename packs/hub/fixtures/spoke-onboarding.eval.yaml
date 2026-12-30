@@ -74,6 +74,7 @@ cases:
     - Terraform-first
     - §3c
     - §3d
+    - --new-spoke
     responseMarkers:
     - agentToAgent.allow
     - dmPolicy
