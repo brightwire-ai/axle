@@ -1558,6 +1558,7 @@ export class GitHubClient {
       aheadBy: Number(j.ahead_by) || 0,
       behindBy: Number(j.behind_by) || 0,
       mergeBaseSha: typeof j.merge_base_commit?.sha === 'string' ? j.merge_base_commit.sha : null,
+      filesComplete: Array.isArray(j.files) && j.files.length < 300,
       files: (Array.isArray(j.files) ? j.files : []).map((f) => ({
         filename: f.filename,
         status: String(f.status || 'modified'),
