@@ -268,9 +268,29 @@ test('prose findings containing severity words do not upgrade verdict or block d
   }
 });
 
+test('a later explicit blocking label is not hidden by a leading non-blocking label', async () => {
+  for (const finding of [
+    '[nit] [blocking] exploitable auth bypass',
+    'non-blocking: [critical] auth bypass',
+    '[nit] later blocking: caller broken',
+    'minor: (important) secret logged',
+  ]) {
+    const { reviewerGithub, reviews } = build({
+      answer: {
+        verdict: 'comment',
+        summary: 'Needs another look.',
+        findings: [finding],
+        no_blockers: true,
+      },
+    });
+    await reviews.requestForRunner(RUNNER);
+    assert.equal(reviewerGithub.reviews[0].event, 'REQUEST_CHANGES', finding);
+    assert.equal(reviewerGithub.dismissals.length, 0, finding);
+  }
+});
+
 test('leading non-blocking labels stay non-blocking even if prose mentions blocking', async () => {
   for (const finding of [
-    'non-blocking: [blocking] check is tracked separately',
     '[nit] blocker from earlier is resolved',
     'Severity: low — minor cleanup',
     'P2: optional refactor',

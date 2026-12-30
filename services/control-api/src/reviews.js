@@ -492,6 +492,34 @@ const DELIMITED_LABEL_PATTERNS = Object.freeze([
   },
 ]);
 const CHANGES_REQUESTED_FINDING_LABEL_SET = new Set(CHANGES_REQUESTED_FINDING_LABELS);
+const BLOCKING_LABELS_PATTERN = CHANGES_REQUESTED_FINDING_LABELS.join('|');
+// Explicitly delimited blocking-severity labels anywhere in a finding. A leading
+// non-blocking label must not hide a later explicit blocking label.
+const ANY_BLOCKING_LABEL_RES = Object.freeze([
+  new RegExp(
+    `\\[\\s*[*_\`]{0,4}\\s*(?:severity\\s*:\\s*)?(${BLOCKING_LABELS_PATTERN})\\s*[*_\`]{0,4}\\s*:?\\s*\\]`,
+    'i',
+  ),
+  new RegExp(
+    `\\(\\s*[*_\`]{0,4}\\s*(?:severity\\s*:\\s*)?(${BLOCKING_LABELS_PATTERN})\\s*[*_\`]{0,4}\\s*:?\\s*\\)`,
+    'i',
+  ),
+  new RegExp(`(\\*\\*|__)\\s*(?:${BLOCKING_LABELS_PATTERN})\\s*:?\\s*\\1(?![a-z0-9_-])`, 'i'),
+  new RegExp(
+    `(?:^|[\\s*_\`([{,;])(?:${BLOCKING_LABELS_PATTERN})\\s*(?:[*_\`]{0,4}\\s*:|:\\s*[*_\`]{0,4})`,
+    'i',
+  ),
+  new RegExp(
+    `(?:^|[^a-z0-9_-])severity\\s*(?:[*_\`]{0,4}\\s*:|:\\s*[*_\`]{0,4})\\s*[*_\`(\\[\\]]{0,4}\\s*(?:${BLOCKING_LABELS_PATTERN})(?![a-z0-9_-])`,
+    'i',
+  ),
+]);
+
+/** True when a finding contains an explicitly delimited blocking-severity label anywhere. */
+export function findingHasBlockingLabelAnywhere(finding) {
+  if (typeof finding !== 'string') return false;
+  return ANY_BLOCKING_LABEL_RES.some((re) => re.test(finding));
+}
 
 /** Catch-up dismissal of leftover change requests on an already-decided head. */
 export const SELF_DISMISS_CATCHUP_MIN_INTERVAL_MS = 5 * 60 * 1000;
@@ -515,7 +543,8 @@ export function findingSeverityLabel(finding) {
  */
 export function findingRequestsChanges(finding) {
   const label = findingSeverityLabel(finding);
-  return Boolean(label && CHANGES_REQUESTED_FINDING_LABEL_SET.has(label));
+  if (label && CHANGES_REQUESTED_FINDING_LABEL_SET.has(label)) return true;
+  return findingHasBlockingLabelAnywhere(finding);
 }
 
 /** True when the parsed verdict or any finding would itself produce CHANGES_REQUESTED. */
