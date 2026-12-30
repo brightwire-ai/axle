@@ -346,7 +346,9 @@ def self_test():
             "handoffRule": "Delegate diagram briefs in one turn",
             "toolPosture": "Typed pageforge tools",
         }
-        with open(os.path.join(bad_pf, "template.json"), "w", encoding="utf-8") as fh_out:
+        with open(
+            os.path.join(bad_pf, "template.json"), "w", encoding="utf-8"
+        ) as fh_out:
             json.dump(pt, fh_out)
         errs = run(tmp)
     want = [

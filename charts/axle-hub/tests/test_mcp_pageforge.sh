@@ -84,13 +84,16 @@ for rule in egress:
 egress_pods = {
     rule["to"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/name"]
     for rule in egress
-    if "podSelector" in rule["to"][0]
+    if "podSelector" in rule["to"][0] and "namespaceSelector" not in rule["to"][0]
 }
 assert egress_pods == {"control-api", "mcp-drawio"}, egress_pods
 dns_rule = next(r for r in egress if "namespaceSelector" in r["to"][0])
 assert dns_rule["to"][0]["namespaceSelector"]["matchLabels"] == {
     "kubernetes.io/metadata.name": "kube-system"
 }
+assert dns_rule["to"][0].get("podSelector", {}).get("matchLabels") == {
+    "k8s-app": "kube-dns"
+}, f"DNS egress must not be namespace-only: {dns_rule}"
 assert {(p["port"], p["protocol"]) for p in dns_rule["ports"]} == {(53, "UDP"), (53, "TCP")}
 
 # 3. mcp-drawio-strict keeps egress: [] and admits governed-gateway + mcp-pageforge.
