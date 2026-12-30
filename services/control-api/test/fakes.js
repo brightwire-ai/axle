@@ -540,8 +540,9 @@ export class FakeGitHubApp {
     const posted = this.reviews.map((r) => ({
       id: r.id,
       author: `${this.slug}[bot]`,
-      state:
-        r.event === 'APPROVE'
+      state: r.dismissed
+        ? 'DISMISSED'
+        : r.event === 'APPROVE'
           ? 'APPROVED'
           : r.event === 'REQUEST_CHANGES'
             ? 'CHANGES_REQUESTED'
@@ -559,7 +560,15 @@ export class FakeGitHubApp {
       throw new Error(`github dismiss refused for ${reviewId}`);
     }
     this.dismissals.push({ repo, number, id: reviewId, message });
+    const prior = this.priorReviews.find((r) => Number(r.id) === Number(reviewId));
+    if (prior) prior.state = 'DISMISSED';
+    const posted = this.reviews.find((r) => Number(r.id) === Number(reviewId));
+    if (posted) posted.dismissed = true;
     return { id: reviewId, state: 'DISMISSED', url: null };
+  }
+  async listPullRequests(repo, { state = 'open' } = {}) {
+    if (Array.isArray(this.openPulls?.[repo])) return state === 'open' ? this.openPulls[repo] : [];
+    return [];
   }
   async createCommitStatus(repo, sha, input) {
     this.statuses = this.statuses || [];

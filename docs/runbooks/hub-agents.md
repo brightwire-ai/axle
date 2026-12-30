@@ -100,9 +100,11 @@ audit `review.posted`. After it: `postedAs: review` and an `Approved` review by 
 - After a well-formed no-blocker review on the current head, the reviewer dismisses its own
   earlier `CHANGES_REQUESTED` reviews that are strictly older and were submitted against a
   different commit (`REVIEWS_SELF_DISMISS_SUPERSEDED`, chart
-  `controlApi.reviewer.selfDismissSuperseded`, default on). Dismissal requires an empty valid
-  `findings` array and `no_blockers: true`, and it does not run when independent verification
-  failed or the reviewed input was incomplete. Another reviewer's review is not dismissed, and
+  `controlApi.reviewer.selfDismissSuperseded`, default on). Dismissal requires `no_blockers: true`
+  and no finding labeled blocking or important, and it does not run when independent verification
+  failed or the reviewed input was incomplete. Nit, minor, and informational findings do not
+  prevent dismissal. The review sweep also catches up an already-decided no-blocker head that
+  still has leftover change requests. Another reviewer's review is not dismissed, and
   non-routine paths are still not approved. Branch rules that restrict who may dismiss a review
   can still refuse the call; a refusal is audited and does not fail the posted review.
 - Both GitHub Apps' credentials live only in Secret Manager under `platform--control-api--*`;

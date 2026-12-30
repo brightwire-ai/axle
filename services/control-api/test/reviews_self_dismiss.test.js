@@ -157,12 +157,11 @@ test('nothing is dismissed when no_blockers is omitted', async () => {
   assert.equal(reviewerGithub.dismissals.length, 0);
 });
 
-test('nothing is dismissed when findings are missing, malformed, or non-empty', async () => {
+test('nothing is dismissed when findings are missing or malformed', async () => {
   for (const answer of [
     { verdict: 'comment', summary: 'Looks fine.', no_blockers: true },
     { verdict: 'comment', summary: 'Looks fine.', findings: [1], no_blockers: true },
     { verdict: 'comment', summary: 'Looks fine.', findings: ['keep me', 1], no_blockers: true },
-    { verdict: 'comment', summary: 'Looks fine.', findings: ['note'], no_blockers: true },
     { verdict: 'approve', summary: 'Looks fine.', findings: [], no_blockers: false },
   ]) {
     const { reviewerGithub, reviews } = build({
@@ -171,6 +170,49 @@ test('nothing is dismissed when findings are missing, malformed, or non-empty', 
     });
     await reviews.requestForRunner(RUNNER);
     assert.equal(reviewerGithub.dismissals.length, 0, JSON.stringify(answer));
+  }
+});
+
+test('a non-blocking-only review on the current head dismisses superseded change requests', async () => {
+  for (const findings of [
+    ['note'],
+    ['nit: rename the helper'],
+    ['[minor] wrap the log line'],
+    ['informational: docs already cover this'],
+    ['non-blocking: consider a shorter name'],
+  ]) {
+    const { reviewerGithub, reviews } = build({
+      answer: {
+        verdict: 'comment',
+        summary: 'Blockers are fixed.',
+        findings,
+        no_blockers: true,
+      },
+    });
+    await reviews.requestForRunner(RUNNER);
+    assert.equal(reviewerGithub.reviews[0].event, 'COMMENT', JSON.stringify(findings));
+    assert.equal(reviewerGithub.dismissals.length, 1, JSON.stringify(findings));
+    assert.equal(reviewerGithub.dismissals[0].id, 42);
+  }
+});
+
+test('a blocking or important finding does not dismiss earlier change requests', async () => {
+  for (const findings of [
+    ['[blocking] missing caller update'],
+    ['important: leaked credential in the diff'],
+    ['nit: rename the helper', '[blocking] broken caller'],
+  ]) {
+    const { reviewerGithub, reviews } = build({
+      answer: {
+        verdict: 'comment',
+        summary: 'Needs another look.',
+        findings,
+        no_blockers: true,
+      },
+    });
+    await reviews.requestForRunner(RUNNER);
+    assert.equal(reviewerGithub.reviews[0].event, 'REQUEST_CHANGES', JSON.stringify(findings));
+    assert.equal(reviewerGithub.dismissals.length, 0, JSON.stringify(findings));
   }
 });
 
@@ -193,6 +235,26 @@ test('another reviewer CHANGES_REQUESTED is never dismissed', async () => {
   reviewerGithub.priorReviews = [
     priorChangeRequest({ id: 42, author: OWN }),
     priorChangeRequest({ id: 77, author: 'other-reviewer' }),
+  ];
+  await reviews.requestForRunner(RUNNER);
+  assert.deepEqual(
+    reviewerGithub.dismissals.map((d) => d.id),
+    [42],
+  );
+});
+
+test('a human CHANGES_REQUESTED is never dismissed', async () => {
+  const { reviewerGithub, reviews } = build({
+    answer: {
+      verdict: 'comment',
+      summary: 'Blockers are fixed.',
+      findings: ['nit: rename the helper'],
+      no_blockers: true,
+    },
+  });
+  reviewerGithub.priorReviews = [
+    priorChangeRequest({ id: 42, author: OWN }),
+    priorChangeRequest({ id: 88, author: 'human-reviewer' }),
   ];
   await reviews.requestForRunner(RUNNER);
   assert.deepEqual(
@@ -366,6 +428,120 @@ test('reviews from a complete multi-item listing are all considered', async () =
   assert.deepEqual(
     reviewerGithub.dismissals.map((d) => d.id).sort((a, b) => a - b),
     [41, 42],
+  );
+});
+
+function seedDecidedHead({
+  pool,
+  reviewerGithub,
+  findings = ['nit: rename the helper'],
+  githubReviewId = 88,
+} = {}) {
+  const body = [
+    '**Reviewer:** Reviewer (hub reviewer persona `governance`) · model `reviewer` via LiteLLM · runner `runner-u` · review `rev-deci`',
+    '',
+    'Blockers are fixed.',
+    '',
+    ...findings.map((f) => `- ${f}`),
+    '',
+    'Routine paths: no — approval counts only for routine paths. This review never merges.',
+  ].join('\n');
+  pool.tables.reviews.push({
+    id: 'rev-decided-head',
+    runner_id: RUNNER.id,
+    slug: 'hub',
+    repo: RUNNER.repo,
+    pr_number: 7,
+    pr_url: RUNNER.pr.url,
+    routine: false,
+    status: 'commented',
+    reviewer: 'hub-agent:governance',
+    model: 'reviewer',
+    summary: 'Blockers are fixed.',
+    github_review_id: githubReviewId,
+    head_sha: HEAD,
+    verdict: 'comment',
+    posted_as: 'review',
+    created_at: new Date('2026-06-01T00:00:00Z'),
+    decided_at: new Date('2026-06-01T00:00:00Z'),
+  });
+  reviewerGithub.priorReviews = [
+    priorChangeRequest({ id: 42, author: OWN, commitId: OLD }),
+    {
+      id: githubReviewId,
+      author: OWN,
+      state: 'COMMENTED',
+      body,
+      submittedAt: '2026-06-01T00:00:00Z',
+      commitId: HEAD,
+      url: `https://github.com/your-org/fleet-repo/pull/7#pullrequestreview-${githubReviewId}`,
+    },
+  ];
+}
+
+function buildSweep(opts = {}) {
+  const built = build(opts);
+  built.reviews.cfg.sweepRepos = [RUNNER.repo];
+  built.github.listPullRequests = async () => [
+    { number: 7, draft: false, author: 'pr-author', state: 'open', url: RUNNER.pr.url },
+  ];
+  return built;
+}
+
+test('the sweep catches up an already-decided no-blocker head with leftover change requests', async () => {
+  const { pool, audit, reviewerGithub, reviews } = buildSweep();
+  seedDecidedHead({ pool, reviewerGithub });
+  const first = await reviews.sweepOpenPulls();
+  assert.equal(first.errors, 0);
+  assert.equal(reviewerGithub.dismissals.length, 1);
+  assert.equal(reviewerGithub.dismissals[0].id, 42);
+  const dismissed = audit.events.filter((e) => e.event === 'review.dismissed');
+  assert.equal(dismissed.length, 1);
+  assert.equal(dismissed[0].data.dismissedReviewId, 42);
+  assert.equal(dismissed[0].data.githubReviewId, 88);
+  assert.equal(dismissed[0].data.sha, HEAD);
+});
+
+test('the catch-up sweep does not dismiss when the decided head still has a blocking finding', async () => {
+  const { pool, reviewerGithub, reviews } = buildSweep();
+  seedDecidedHead({
+    pool,
+    reviewerGithub,
+    findings: ['[blocking] missing caller update'],
+  });
+  await reviews.sweepOpenPulls();
+  assert.equal(reviewerGithub.dismissals.length, 0);
+});
+
+test('the catch-up sweep is idempotent and rate-limited', async () => {
+  let nowMs = Date.parse('2026-06-01T00:10:00Z');
+  const { pool, reviewerGithub, reviews } = buildSweep();
+  reviews.now = () => nowMs;
+  seedDecidedHead({ pool, reviewerGithub });
+  await reviews.sweepOpenPulls();
+  assert.equal(reviewerGithub.dismissals.length, 1);
+  await reviews.sweepOpenPulls();
+  assert.equal(reviewerGithub.dismissals.length, 1, 'repeat sweep does not dismiss again');
+  reviewerGithub.priorReviews[0].state = 'CHANGES_REQUESTED';
+  await reviews.sweepOpenPulls();
+  assert.equal(
+    reviewerGithub.dismissals.length,
+    1,
+    'inside the rate-limit window a restored change request is left alone',
+  );
+  nowMs += 6 * 60 * 1000;
+  await reviews.sweepOpenPulls();
+  assert.equal(
+    reviewerGithub.dismissals.length,
+    2,
+    'after the window the leftover request is dismissed',
+  );
+  nowMs += 6 * 60 * 1000;
+  await reviews.sweepOpenPulls();
+  assert.equal(
+    reviewerGithub.dismissals.length,
+    2,
+    'after the rate-limit window a dismissed review stays dismissed',
   );
 });
 
