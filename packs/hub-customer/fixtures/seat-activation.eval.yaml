@@ -9,6 +9,7 @@ cases:
     skillMarkers:
     - 'application.mode: deployment-seat'
     - POST /api/runners
+    - '{"cardId": "<id>"}'
     - composes
     - pack-pin
     - requireIdle

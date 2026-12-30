@@ -9,7 +9,7 @@ description: >-
   or to act on a single one-off lesson that no other spoke has seen.
 metadata:
   owner: engineering
-  version: 1.0.0
+  version: 1.1.0
   verification: fixtures/lesson-distiller.eval.yaml
   origin: "new in fleet self-improvement F5 (the fleet self-improvement PRD); the proposal half of the lessons loop whose intake is support-triage (F3c)"
 ---
@@ -62,30 +62,54 @@ Rank the eligible clusters by `recurrence`, highest first, then work that ranked
 The cap counts PRs opened in this run, not lessons: one PR carrying four lessons spends one of
 the five.
 
-The body of each runner request:
+The card for each runner request:
 
-```json
-{"repo": "<packs repo>", "title": "<skill>: <the symptom in one line>", "draft": true,
- "body": "<what the lessons report, and what this changes>\n\nSource: <owner/repo#N, ADR-00N or docs/status/<date>-<note>.md>\n\nEvidence: recurrence <n>, spokes <slugs>, lessons <ids>.\n\nDry run (fleet self-improvement F5): draft until a human reads it.\n\nlesson: <id>,<id>",
- "reason": "lesson cluster <dedupeKey>", "ticket": "lesson-<dedupeKey>",
- "task": {"kind": "llm", "draft": true, "prompt": "<one artefact, one fixture case; the brief>"}}
+```
+## BRIEF
+<skill>: <the symptom in one line>
+
+Source: <owner/repo#N, ADR-00N or docs/status/<date>-<note>.md>
+Class: a. Draft until a human reads it.
+
+<what the lessons report, and what this changes>
+Evidence: recurrence <n>, spokes <slugs>, lessons <ids>.
+Dry run (fleet self-improvement F5): draft until a human reads it.
+End the pull request body with the trailer lesson: <id>,<id>
+
+## SCOPE
+repo: <packs repo>
+base: main
+ticket: lesson-<dedupeKey>
+owns:
+- <one artefact>
+- <one eval fixture>
+
+## VERIFY
+One artefact changed
+One eval fixture case added
+Pull request body ends with the lesson trailer
+
+## BUDGET
+budget_usd: 2
+timeout_seconds: 1200
+runner: coding
 ```
 
-`control_api_request POST /api/runners <that body>`. The rules the body must satisfy:
+`control_api_request POST /api/runners {"cardId": "<id>"}`. The rules the card must satisfy:
 
 - **One artefact.** One skill file, **or** one fixture, **or** one doc. Not two, not a
-  refactor, not a rename across the pack.
+  refactor, not a rename across the pack. SCOPE `owns:` names that artefact and the fixture.
 - **One eval fixture case** that encodes the symptom, so the next regression fails the eval
   instead of reaching a spoke.
 - **Cites a source**: `owner/repo#N`, an ADR, or a `docs/status/*.md` note. An unsourced
   proposal is refused by the reviewer by rule.
 - **Ends with the trailer** `lesson: <comma-separated lesson ids>` as the last line of the
-  body — that trailer is how the Control API ties the PR back to the lessons it answers.
-- **`"draft": true` as a top-level field**, next to `repo`, `title`, `body` and `task` — that is
-  the field the runner reads when it opens the PR. Every lesson PR is a draft until the
-  programme's P2e flips it. Keep `task.draft: true` inside the `task` object as well; dry run #1
-  (2026-10-19) carried only the inner flag, and all six PRs it opened (#243–#248) came out
-  undrafted.
+  pull request body — that trailer is how the Control API ties the PR back to the lessons it answers.
+- **Draft is repository policy.** The dispatch body carries only `cardId` or `card`. Draft
+  pull requests come from the packs repository runner policy (`draft: true` in its
+  `RUNNER_REPO_POLICIES` entry). After dispatch, read `GET /api/runners/<id>` and confirm the
+  record shows the task as draft. If it does not, post `## REPORT blocked` naming the packs-repo
+  runner policy, and do **not** move the cluster's lessons to `proposed`.
 
 Then, for **every** lesson in that cluster:
 
@@ -134,7 +158,7 @@ Nothing eligible: post the note anyway (it is the evidence the run happened) and
 
 ## Changelog
 
-- 2026-10-21 — Dry run #1 (2026-10-19) opened six undrafted PRs: the procedure now says STOP
-  after the fifth proposal (PRD D4) and the runner body carries top-level `"draft": true`.
+- 2026-10-21 — Dry run #1 opened undrafted PRs: the procedure now says STOP after the fifth
+  proposal (PRD D4). Draft is owned by the packs repository runner policy, not the dispatch body.
 - 2026-10-18 — New skill: the weekly dry run of the lessons loop (fleet self-improvement PRD
   F5); intake stays in `support-triage` (F3c). Draft proposals only, cap 5, run note on card F5.
