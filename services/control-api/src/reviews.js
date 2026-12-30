@@ -90,6 +90,47 @@ const VERDICT_STATUS = {
   comment: 'commented',
   request_changes: 'changes-requested',
 };
+export const DEFAULT_ADVISORY_TIER_REPO = 'brightwire-ai/axle';
+const ADVISORY_TIER_LABELS = new Set(['tier:green', 'tier:yellow']);
+
+/**
+ * Classify a pull request's current labels for advisory hub review on the main
+ * platform repository. Fails closed to blocking (`advisory: false`):
+ * - any `tier:red` label wins (even alongside green/yellow)
+ * - missing/non-array labels, unlabeled PRs, unknown `tier:*`, or conflicting
+ *   tier labels remain blocking (`REQUEST_CHANGES`)
+ * - only an unambiguous `tier:green` or `tier:yellow` returns `advisory: true`
+ */
+export function classifyAdvisoryTierLabels(labels) {
+  if (!Array.isArray(labels)) {
+    return { advisory: false, tier: null, reason: 'labels_unavailable' };
+  }
+  const tierLabels = new Set();
+  for (const entry of labels) {
+    const raw = typeof entry === 'string' ? entry : entry?.name;
+    if (typeof raw !== 'string') continue;
+    const norm = raw.trim().toLowerCase();
+    if (norm.startsWith('tier:')) tierLabels.add(norm);
+  }
+  if (tierLabels.has('tier:red')) {
+    return {
+      advisory: false,
+      tier: 'tier:red',
+      reason: tierLabels.size > 1 ? 'conflicting_tier_labels' : 'tier_red',
+    };
+  }
+  if (tierLabels.size === 0) {
+    return { advisory: false, tier: null, reason: 'unlabeled' };
+  }
+  if (tierLabels.size > 1) {
+    return { advisory: false, tier: null, reason: 'conflicting_tier_labels' };
+  }
+  const [tier] = tierLabels;
+  if (ADVISORY_TIER_LABELS.has(tier)) {
+    return { advisory: true, tier, reason: 'advisory_tier' };
+  }
+  return { advisory: false, tier, reason: 'unknown_tier' };
+}
 export const DIFF_CAP = 200 * 1024;
 // How long a pending review stays in flight. The model call aborts after 120s,
 // with one retry, so a row still pending after 15 minutes was left by a restart
@@ -615,12 +656,18 @@ export function composeReviewBody({
   routine,
   autoMerge = false,
   role = 'hub reviewer persona',
+  advisoryTier = null,
 }) {
   const lines = [
     `**Reviewer:** ${display} (${role} \`${persona}\`) · model \`${model}\` via LiteLLM · runner \`${(runnerId || 'n/a').slice(0, 8)}\` · review \`${String(reviewId).slice(0, 8)}\``,
-    '',
-    summary || '(no summary)',
   ];
+  if (advisoryTier) {
+    lines.push(
+      '',
+      `> **Advisory review (${advisoryTier}):** Findings in this review are advisory for \`${advisoryTier}\` pull requests and are posted as a comment rather than requesting changes.`,
+    );
+  }
+  lines.push('', summary || '(no summary)');
   if (findings.length) {
     lines.push('');
     for (const f of findings) lines.push(`- ${f}`);
@@ -831,6 +878,55 @@ export class Reviews {
   /** True for a review of a runner recorded on a tenant (spoke wiki), false for the hub's own. */
   isTenantReview(review) {
     return Boolean(review?.slug) && review.slug !== this.cfg.hubSlug;
+  }
+
+  /** True when `repo` matches the main platform repository subject to advisory tier reviews. */
+  isAdvisoryTierRepo(repo) {
+    const target = String(this.cfg.advisoryTierRepo ?? DEFAULT_ADVISORY_TIER_REPO)
+      .trim()
+      .toLowerCase();
+    if (!target) return false;
+    return (
+      String(repo || '')
+        .trim()
+        .toLowerCase() === target
+    );
+  }
+
+  /**
+   * Read the pull request's current labels from GitHub at posting time and classify
+   * whether a hub `REQUEST_CHANGES` verdict should be posted as an advisory comment.
+   * Any lookup error or unknown label state fails closed to blocking.
+   */
+  async resolveAdvisoryTier(review) {
+    if (typeof this.github?.pullRequest !== 'function') {
+      log.warn('advisory tier label lookup unavailable; keeping REQUEST_CHANGES', {
+        review: review.id,
+        repo: review.repo,
+        prNumber: review.prNumber,
+      });
+      return { advisory: false, tier: null, reason: 'lookup_unavailable' };
+    }
+    try {
+      const pr = await this.github.pullRequest(review.repo, review.prNumber);
+      if (!pr || pr.labelsKnown === false || !Array.isArray(pr.labels)) {
+        log.warn('advisory tier labels unavailable on pull request; keeping REQUEST_CHANGES', {
+          review: review.id,
+          repo: review.repo,
+          prNumber: review.prNumber,
+        });
+        return { advisory: false, tier: null, reason: 'labels_unavailable' };
+      }
+      return classifyAdvisoryTierLabels(pr.labels);
+    } catch (err) {
+      log.warn('advisory tier label lookup failed; keeping REQUEST_CHANGES', {
+        review: review.id,
+        repo: review.repo,
+        prNumber: review.prNumber,
+        error: err?.message || String(err),
+      });
+      return { advisory: false, tier: null, reason: 'lookup_failed' };
+    }
   }
 
   async list({ status, slug, repo, prNumber, headSha, limit = 100 } = {}) {
@@ -2200,6 +2296,23 @@ export class Reviews {
     const poster = this.reviewerGithub || this.github;
     const mergePolicy = review.routine ? await this.mergePolicyFor(review, files) : null;
     const tenant = this.isTenantReview(review);
+    let effectiveVerdict = verdict;
+    let effectiveDowngraded = downgraded;
+    let effectiveDowngradedReason = downgradedReason;
+    let effectiveNoBlockers = noBlockers === true;
+    let effectiveDismissEligible = dismissEligible === true;
+    let advisoryTier = null;
+    if (!tenant && effectiveVerdict === 'request_changes' && this.isAdvisoryTierRepo(review.repo)) {
+      const advisory = await this.resolveAdvisoryTier(review);
+      if (advisory.advisory) {
+        advisoryTier = advisory.tier;
+        effectiveVerdict = 'comment';
+        effectiveDowngraded = true;
+        effectiveDowngradedReason = 'advisory_tier';
+        effectiveNoBlockers = false;
+        effectiveDismissEligible = false;
+      }
+    }
     const composed = composeReviewBody({
       display: reviewer.display || this.cfg.display,
       persona: reviewer.persona,
@@ -2211,9 +2324,10 @@ export class Reviews {
       routine: review.routine,
       autoMerge: Boolean(mergePolicy),
       role: tenant ? `tenant ${review.slug} reviewer persona` : 'hub reviewer persona',
+      advisoryTier,
     });
     const identity = await this.postingIdentity(review);
-    let postedAs = verdict !== 'comment' && identity.self ? 'comment' : 'review';
+    let postedAs = effectiveVerdict !== 'comment' && identity.self ? 'comment' : 'review';
     // The row names the commit the review was requested for. reviewedSha is the
     // sha the caller read, used when the row does not name one. The same pin is
     // sent on the first post and on both comment fallbacks.
@@ -2221,7 +2335,7 @@ export class Reviews {
     const pinned = pinnedSha ? { commitId: pinnedSha } : {};
     const asComment = () => ({
       event: 'COMMENT',
-      body: `${SELF_PREFIX(verdict)}\n\n${composed}`,
+      body: `${SELF_PREFIX(effectiveVerdict)}\n\n${composed}`,
       ...pinned,
     });
     let posted;
@@ -2231,7 +2345,7 @@ export class Reviews {
         review.prNumber,
         postedAs === 'comment'
           ? asComment()
-          : { event: VERDICT_EVENT[verdict], body: composed, ...pinned },
+          : { event: VERDICT_EVENT[effectiveVerdict], body: composed, ...pinned },
       );
     } catch (err) {
       if (postedAs === 'review' && isSelfReviewRefusal(err)) {
@@ -2259,7 +2373,7 @@ export class Reviews {
         throw err;
       }
     }
-    const status = VERDICT_STATUS[verdict];
+    const status = VERDICT_STATUS[effectiveVerdict];
     await this.pool.query(
       `UPDATE reviews SET status = $2, reviewer = $3, model = $4, summary = $5, github_review_id = $6, verdict = $7, posted_as = $8, decided_at = now() WHERE id = $1`,
       [
@@ -2269,7 +2383,7 @@ export class Reviews {
         model,
         summary.slice(0, 600),
         posted.id ?? null,
-        verdict,
+        effectiveVerdict,
         postedAs,
       ],
     );
@@ -2284,20 +2398,21 @@ export class Reviews {
       data: {
         runnerId: review.runnerId,
         pr: { url: review.prUrl, number: review.prNumber },
-        verdict,
+        verdict: effectiveVerdict,
         postedAs,
         prAuthor: identity.author,
         model,
         routine: review.routine,
         githubReviewId: posted.id ?? null,
-        downgraded,
-        ...(downgradedReason ? { downgradedReason } : {}),
+        downgraded: effectiveDowngraded,
+        ...(effectiveDowngradedReason ? { downgradedReason: effectiveDowngradedReason } : {}),
+        ...(advisoryTier ? { advisory: true, advisoryTier, originalVerdict: verdict } : {}),
         ...(sameModelFamily ? { sameModelFamily: true } : {}),
         ...(independence ? { independence } : {}),
         sha: pinnedSha,
         ...(manual ? { manual: true } : {}),
-        noBlockers: noBlockers === true,
-        dismissEligible: !manual && dismissEligible === true && noBlockers === true,
+        noBlockers: effectiveNoBlockers,
+        dismissEligible: !manual && effectiveDismissEligible && effectiveNoBlockers,
       },
     });
     const verdictSha = posted.commitId || pinnedSha || null;
@@ -2320,12 +2435,12 @@ export class Reviews {
       (await this.requiresIndependentVerification(review, identity.author))
     ) {
       let legacyTarget = null;
-      if (verdict === 'approve' && postedAs === 'review') {
+      if (effectiveVerdict === 'approve' && postedAs === 'review') {
         legacyTarget = {
           state: 'success',
           description: 'Independent review approved this sha',
         };
-      } else if (verdict === 'request_changes') {
+      } else if (effectiveVerdict === 'request_changes') {
         legacyTarget = {
           state: 'failure',
           description: 'Independent review requested changes',
@@ -2364,7 +2479,7 @@ export class Reviews {
     if (lookupFailedPending) {
       try {
         await this.reconcileIndependentReviewStatus(
-          { ...review, status, verdict, postedAs },
+          { ...review, status, verdict: effectiveVerdict, postedAs },
           { verdictSha },
         );
       } catch (err) {
@@ -2374,7 +2489,7 @@ export class Reviews {
         });
       }
     }
-    if (verdict === 'request_changes') {
+    if (effectiveVerdict === 'request_changes') {
       await this.captureKickback(review, { summary, findings, files });
       await this.wakeAuthorOnKickback(review, { summary });
     }
@@ -2385,7 +2500,7 @@ export class Reviews {
             repo: review.repo,
             prNumber: review.prNumber,
             commitId: posted.commitId || pinnedSha || null,
-            state: VERDICT_EVENT[verdict] || 'COMMENT',
+            state: VERDICT_EVENT[effectiveVerdict] || 'COMMENT',
             author: reviewer?.actor || actor,
             body: summary,
             reviewId: posted.id ?? review.id,
@@ -2401,7 +2516,7 @@ export class Reviews {
     if (this.chat?.enabled) {
       this.chat
         .post(
-          `:mag: review \`${review.id.slice(0, 8)}\` by ${reviewer.actor}: **${verdict}**${postedAs === 'comment' ? ' (posted as a comment: same GitHub identity as the PR author)' : ''} on ${review.prUrl} (routine: ${review.routine ? 'yes' : 'no'})`,
+          `:mag: review \`${review.id.slice(0, 8)}\` by ${reviewer.actor}: **${effectiveVerdict}**${advisoryTier ? ` (advisory for ${advisoryTier})` : ''}${postedAs === 'comment' ? ' (posted as a comment: same GitHub identity as the PR author)' : ''} on ${review.prUrl} (routine: ${review.routine ? 'yes' : 'no'})`,
           { review: review.id },
         )
         .catch(() => {});
@@ -2413,9 +2528,9 @@ export class Reviews {
       actor,
       poster,
       botLogin: identity.botLogin,
-      dismissEligible: !manual && dismissEligible === true && noBlockers === true,
+      dismissEligible: !manual && effectiveDismissEligible && effectiveNoBlockers,
     });
-    if (verdict === 'approve' && mergePolicy) {
+    if (effectiveVerdict === 'approve' && mergePolicy) {
       // Fire-and-forget: the merge waits for CI and must not delay the reviewer's answer.
       const p = this.autoMerge(review, mergePolicy)
         .catch((err) => log.error('auto-merge failed', { review: review.id, error: err.message }))
