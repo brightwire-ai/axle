@@ -729,5 +729,73 @@ class OlderTemplateDriftTest(unittest.TestCase):
         versions_path.write_text(orig_versions)
 
 
+class TeamsAdoptionDriftTest(unittest.TestCase):
+    """Release adoption must not write open Teams defaults onto an existing spoke."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.fleet = self.tmp / "fleet"
+        answers = self.tmp / "install.yaml"
+        answers.write_text(
+            (FIX / "fleet-install.example.yaml")
+            .read_text()
+            .replace(
+                "    modules: [planka, rag-api]\n",
+                "    modules: [planka, rag-api]\n    teams: true\n",
+            )
+        )
+        inputs = json.loads((FIX / "fleet-inputs.example.json").read_text())
+        inputs["teams_manifest_inputs"]["value"] = {
+            "example-tenant": {"botId": "b0", "validDomains": ["x"]}
+        }
+        inputs_path = self.tmp / "inputs.json"
+        inputs_path.write_text(json.dumps(inputs))
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(GEN),
+                str(self.fleet),
+                "--inputs",
+                str(inputs_path),
+                "--answers",
+                str(answers),
+                "--release",
+                RELEASE,
+                "--pins",
+                str(FIX / "fleet-pins.example.yaml"),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def _spoke_msteams(self):
+        values = yamlio.loads(
+            blocks.body_of(
+                (self.fleet / "spokes/example-tenant/values.yaml").read_text(),
+                "install",
+            )
+        )
+        return values["gateway"]["baseConfigOverrides"]["channels"]["msteams"]
+
+    def test_adoption_keeps_an_existing_restricted_teams_spoke(self):
+        path = self.fleet / "spokes/example-tenant/values.yaml"
+        values = yamlio.loads(blocks.body_of(path.read_text(), "install"))
+        ms = values["gateway"]["baseConfigOverrides"]["channels"]["msteams"]
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            self.assertIn(key, ms)
+            del ms[key]
+        filled, _found = blocks.fill(
+            path.read_text(), {"install": yamlio.dumps(values)}, str(path)
+        )
+        path.write_text(filled)
+        proc = run_drift(self.fleet, "--apply")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        kept = self._spoke_msteams()
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            self.assertNotIn(key, kept)
+
+
 if __name__ == "__main__":
     unittest.main()

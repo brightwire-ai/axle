@@ -239,13 +239,13 @@ def main(argv=None) -> int:
         c.hub_block = fleet_block(hub_values, "install")
         c.boards_owned = fleet_owned(boards_values)
         c.boards_block = fleet_block(boards_values, "install")
-        c.spoke_blocks = {
-            t["slug"]: fleet_block(
-                os.path.join(fleet_root, f"spokes/{t['slug']}/values.yaml"),
-                "install",
-            )
-            for t in c.tenants
-        }
+        c.spoke_blocks = {}
+        c.spoke_files = set()
+        for t in c.tenants:
+            spoke_values = os.path.join(fleet_root, f"spokes/{t['slug']}/values.yaml")
+            if os.path.isfile(spoke_values):
+                c.spoke_files.add(t["slug"])
+            c.spoke_blocks[t["slug"]] = fleet_block(spoke_values, "install")
         generated = plan(c, template)
     except InputError as e:
         print(f"new-fleet: {e}", file=sys.stderr)

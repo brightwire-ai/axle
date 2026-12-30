@@ -168,9 +168,13 @@ class Ctx:
         self.hub_block = {}
         self.boards_owned = {}
         self.boards_block = {}
-        # spokes/<slug>/values.yaml install blocks already on disk. new-fleet.py fills
-        # these so a re-render can tell a first generation from an existing spoke.
+        # spokes/<slug>/values.yaml install blocks already on disk, and the slugs
+        # whose values file exists. new-fleet.py fills these so a re-render can
+        # tell a first generation from an existing spoke. Existence of the file
+        # is the test: an empty install block or a file with no markers is still
+        # an existing spoke.
         self.spoke_blocks = {}
+        self.spoke_files = set()
         self.release = release
         self.template_version = template_version
         o = outputs
@@ -2727,24 +2731,41 @@ def spoke_teams(c: Ctx, t: dict) -> bool:
 def spoke_teams_access_policy(c: Ctx, slug: str) -> dict:
     """DM/group policy keys for a Teams spoke.
 
-    A brand-new spoke (no install block on disk yet) gets the open defaults.
+    A brand-new spoke (no values.yaml on disk yet) gets the open defaults.
     An existing spoke keeps whatever access keys its generated block already
     has, and a re-render does not add the open defaults. That leaves a
     restrictive flat overlay, including a converted spoke's pairing or
     allowlist policy, in force: sibling keys beside the overlay $include win,
-    so writing open defaults on re-render would widen access.
+    so writing open defaults on re-render would widen access. An existing
+    file that lacks those keys fails closed: the open defaults are not added.
     """
     previous = c.spoke_blocks.get(slug) or {}
-    prev_ms = (
-        ((previous.get("gateway") or {}).get("baseConfigOverrides") or {}).get(
-            "channels"
-        )
-        or {}
-    ).get("msteams") or {}
+
+    def mapping(value, path):
+        if value in (None, {}):
+            return {}
+        if not isinstance(value, dict):
+            raise InputError(
+                f"spokes/{slug}/values.yaml: {path} is not a mapping; "
+                "set the Teams DM and group policy explicitly"
+            )
+        return value
+
+    gateway = mapping(previous.get("gateway"), "gateway")
+    overrides = mapping(
+        gateway.get("baseConfigOverrides"), "gateway.baseConfigOverrides"
+    )
+    channels = mapping(
+        overrides.get("channels"), "gateway.baseConfigOverrides.channels"
+    )
+    prev_ms = mapping(
+        channels.get("msteams"),
+        "gateway.baseConfigOverrides.channels.msteams",
+    )
     kept = {k: prev_ms[k] for k in TEAMS_ACCESS_POLICY_KEYS if k in prev_ms}
     if kept:
         return kept
-    if previous:
+    if slug in c.spoke_files:
         return {}
     return {
         "dmPolicy": TEAMS_OPEN_ACCESS_POLICY["dmPolicy"],

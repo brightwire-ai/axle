@@ -2110,6 +2110,48 @@ class SpokeTeamsTest(unittest.TestCase):
         self.assertEqual(effective["groupAllowFrom"], ["user-1"])
         self.assertNotEqual(effective["allowFrom"], ["*"])
 
+    def test_existing_empty_install_block_does_not_get_open_defaults(self):
+        inputs = self._teams_inputs()
+        r = run(self.dir, answers_path=self.answers, inputs_path=inputs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        values_path = self.dir / "spokes/example-tenant/values.yaml"
+        write_install(values_path, {})
+        r = run(self.dir, answers_path=self.answers, inputs_path=inputs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ms = self._msteams_base(self._spoke_values())
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            self.assertNotIn(key, ms)
+
+    def test_existing_unmarked_spoke_file_does_not_get_open_defaults(self):
+        inputs = self._teams_inputs()
+        r = run(self.dir, answers_path=self.answers, inputs_path=inputs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        values_path = self.dir / "spokes/example-tenant/values.yaml"
+        values = install_block(values_path)
+        ms = values["gateway"]["baseConfigOverrides"]["channels"]["msteams"]
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            ms.pop(key, None)
+        values_path.write_text(yamlio.dumps(values))
+        meta_path = self.dir / ".axle-fleet.yaml"
+        meta = yamlio.loads(blocks.body_of(meta_path.read_text(), "generated"))
+        generated = meta["generated"]
+        generated["blocks"] = [
+            bid
+            for bid in generated.get("blocks") or []
+            if bid != "spokes/example-tenant/values.yaml#install"
+        ]
+        filled, _found = blocks.fill(
+            meta_path.read_text(),
+            {"generated": yamlio.dumps(meta)},
+            ".axle-fleet.yaml",
+        )
+        meta_path.write_text(filled)
+        r = run(self.dir, answers_path=self.answers, inputs_path=inputs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        kept = self._msteams_base(install_block(values_path))
+        for key in ("dmPolicy", "allowFrom", "groupPolicy", "groupAllowFrom"):
+            self.assertNotIn(key, kept)
+
     def test_teams_without_a_bot_is_refused(self):
         r = run(self.dir, answers_path=self.answers)
         self.assertNotEqual(r.returncode, 0)
