@@ -39,6 +39,7 @@ cases:
     - agent-to-agent core seats
     - §3d
     - channel DM/group policy
+    - Any FAIL blocks Stage 5
     - accounts.local.json5
     - 'surface: "hub"'
     - data.result

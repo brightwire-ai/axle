@@ -126,7 +126,7 @@ name: hub
 #   (BRIEF, BUDGET runner: subagent + budget_usd, SCOPE agent: <seat>, control_api_request POST /api/runners;
 #   async ## REPORT comment); harness-review 1.1.0 reads gateways sequentially in-seat. Bakes spoke-base 0.4.118.
 # 0.3.106: spoke-onboarding 1.2.1 cites test-spoke.sh §3c (agent-to-agent core seats) and §3d
-#   (channel DM/group policy); a FAIL on either blocks Stage 5.
+#   (channel DM/group policy); any FAIL blocks Stage 5, including those checks.
 version: 0.3.106
 description: >-
   The Axle hub agent team, built from the gateway template (ADR-009): Carlos (chief of staff, the only
@@ -1034,7 +1034,7 @@ files:
   - path: skills/spoke-hibernation/SKILL.md
     sha256: 5decc8ddfcc8a3da877a9b468ad945b1a0fa5977b216757ddeade7ee3aef0167
   - path: skills/spoke-onboarding/SKILL.md
-    sha256: 188b3ec7576cdb9cfb6a6fe98fa357d1f6b83c378bf31469a1a83b78741b54b6
+    sha256: 954c84c4ab4adcdca2e0f55406bf03e297dbf9c052fb0f5cc9ce6315c3f5c908
   - path: skills/support-sso-password-reset/SKILL.md
     sha256: e9008dd75797cc021e96d93b46f7a7f090b2c1e2ba04874b103af013da2b2828
   - path: skills/support-triage/SKILL.md

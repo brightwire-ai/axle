@@ -12,7 +12,7 @@ metadata:
   owner: diego-deployment
   version: 1.2.1
   verification: fixtures/spoke-onboarding.eval.yaml
-  origin: "hub spoke-deploy-lifecycle; triage REWRITE (fleet PR + canary order + M10 commissioning record); 1.2.0: end-to-end spoke-creation runbook, 6-stage Planka spoke-deployment board, day-1 invariants, real human-path Definition of Done; 1.2.1: cite test-spoke.sh §3c agent-to-agent core seats and §3d channel DM/group policy; a FAIL on either blocks Stage 5"
+  origin: "hub spoke-deploy-lifecycle; triage REWRITE (fleet PR + canary order + M10 commissioning record); 1.2.0: end-to-end spoke-creation runbook, 6-stage Planka spoke-deployment board, day-1 invariants, real human-path Definition of Done; 1.2.1: cite test-spoke.sh §3c agent-to-agent core seats and §3d channel DM/group policy; any FAIL blocks Stage 5, including those checks"
 ---
 
 # Spoke onboarding (Axle)
@@ -173,8 +173,8 @@ Required recorded evidence on the Stage 5 Planka cards before Stage 6 Handoff:
    `tools/migrate/test-spoke.sh <slug>` (covering `mattermost route bindings`, `policy: exec
    denied`, `§3c agent-to-agent core seats`, `§3d channel DM/group policy`,
    Argo/gateway/telemetry/roster/MCP/modules checks) and copy every PASS, FAIL, and
-   SKIP row visibly onto the card and commissioning record. A FAIL on `§3c`
-   (`agent-to-agent core seats`) or `§3d` (`channel DM/group policy`) blocks Stage 5.
+   SKIP row visibly onto the card and commissioning record. Any FAIL blocks Stage 5,
+   including `§3c` (`agent-to-agent core seats`) and `§3d` (`channel DM/group policy`).
    Record the spoke's effective `dmPolicy`, `groupPolicy`, `allowFrom`, and
    `groupAllowFrom` from `accounts.local.json5` / live gateway config alongside the
    `test-spoke.sh` report table (confirming neither `pairing` nor an empty `allowlist`).
