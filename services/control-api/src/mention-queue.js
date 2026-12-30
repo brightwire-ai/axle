@@ -7,6 +7,7 @@
 // An ack is stored as status acked. A later handled from the same actor stays handled.
 // Row status is pending, acked, or handled.
 
+import { createHash } from 'node:crypto';
 import { configuredAdapters, turnContextFor } from './assistant/adapters.js';
 import {
   conversationFromMattermostThread,
@@ -53,6 +54,15 @@ import {
 import { claimOwner, DEFAULT_WAKE_SECONDS, nextResponderAction } from './mention-responders.js';
 
 const RULE_RE = /^[a-z][a-z0-9-]{0,40}$/;
+const FILTER_RULE_RE = /^[A-Za-z][A-Za-z0-9_-]{0,40}$/;
+const LIST_STORE_PAGE_SIZE = 100;
+const LIST_MAX_SCAN_PAGES = 5;
+const CURSOR_MAX_LEN = 512;
+const CURSOR_BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+const CURSOR_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+const CURSOR_TIME = Symbol('cursorTime');
+const KIND_RANK_SQL =
+  "CASE WHEN kind IN ('routine', 'event', 'issue.watch', 'plan.finished') THEN 1 ELSE 0 END";
 
 /** Routine run rows use post_id `routine:<name>:<slot>` (PRD hub-admin-kit 6.3). */
 export function isRoutinePostId(postId) {
@@ -102,6 +112,101 @@ export function orderWebhookDeliveries(rows) {
     if (received) return received;
     return String(a?.id || '').localeCompare(String(b?.id || ''));
   });
+}
+
+function cursorTimeOf(row) {
+  return row?.[CURSOR_TIME] || row?.receivedAt || row?.received_at || '';
+}
+
+function cursorKeyOf(row) {
+  return {
+    r: webhookDeliveryRank(row),
+    t: String(cursorTimeOf(row)),
+    i: String(row?.id || ''),
+  };
+}
+
+function compareQueueKey(row, after) {
+  const rank = webhookDeliveryRank(row) - after.r;
+  if (rank) return rank;
+  const rowTime = String(row?.receivedAt || row?.received_at || '');
+  const afterTime = String(after.t || '');
+  const rowMs = Date.parse(rowTime);
+  const afterMs = Date.parse(afterTime);
+  if (Number.isFinite(rowMs) && Number.isFinite(afterMs) && rowMs !== afterMs) {
+    return rowMs - afterMs;
+  }
+  const received = rowTime.localeCompare(afterTime);
+  if (received) return received;
+  return String(row?.id || '').localeCompare(String(after.i || ''));
+}
+
+function cursorCallerId(principal) {
+  const base = actorOf(principal);
+  if (isRestrictedAssistantPrincipal(principal)) {
+    return `${base}:restricted:${principal.session?.rowId || ''}`;
+  }
+  if ((principal?.kind === 'human' || principal?.kind === 'service-account') && principal.subject) {
+    return `${base}:${principal.subject}`;
+  }
+  return base;
+}
+
+function cursorFingerprint({ rule, kind, responder, callerId }) {
+  return createHash('sha256')
+    .update(JSON.stringify([rule || '', kind || '', responder || '', callerId || '']), 'utf8')
+    .digest('base64url')
+    .slice(0, 16);
+}
+
+function encodeListCursor(row, fingerprint) {
+  const key = cursorKeyOf(row);
+  if (!key.t || !key.i) return null;
+  return Buffer.from(
+    JSON.stringify({ v: 1, r: key.r, t: key.t, i: key.i, f: fingerprint }),
+    'utf8',
+  ).toString('base64url');
+}
+
+function decodeListCursor(raw, expectedFingerprint) {
+  if (typeof raw !== 'string' || !raw || raw.length > CURSOR_MAX_LEN) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (!CURSOR_BASE64URL_RE.test(raw)) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+  } catch {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (Object.keys(parsed).length !== 5) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (parsed.v !== 1) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (parsed.r !== 0 && parsed.r !== 1) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (
+    typeof parsed.t !== 'string' ||
+    !CURSOR_ISO_RE.test(parsed.t) ||
+    !Number.isFinite(Date.parse(parsed.t))
+  ) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (typeof parsed.i !== 'string' || !parsed.i || parsed.i.length > 200) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (typeof parsed.f !== 'string' || parsed.f !== expectedFingerprint) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  return { r: parsed.r, t: parsed.t, i: parsed.i };
 }
 
 /**
@@ -876,6 +981,19 @@ export class MemoryMentionQueue {
     return rows.slice(0, limit).map((row) => publicRow(row));
   }
 
+  async listPage({ after = null, limit = 100, rule = '', kinds = null } = {}) {
+    const ordered = orderWebhookDeliveries(
+      [...this.rows.values()].filter(
+        (row) =>
+          row.status !== 'handled' &&
+          (!kinds || kinds.includes(row.kind || 'mention')) &&
+          (!rule || row.rule === rule),
+      ),
+    );
+    const filtered = after ? ordered.filter((row) => compareQueueKey(row, after) > 0) : ordered;
+    return filtered.slice(0, limit).map((row) => publicRow(row));
+  }
+
   async get(postId) {
     const row = this.rows.get(postId);
     return row ? publicRow(row) : null;
@@ -1484,7 +1602,14 @@ const QUEUE_COLUMNS = `id, post_id, provider, tenant_id, rule, mention, root_id,
 
 function mapPg(row) {
   if (!row) return null;
-  return publicRow(row);
+  const mapped = publicRow(row);
+  if (typeof row.received_at_key === 'string' && row.received_at_key) {
+    Object.defineProperty(mapped, CURSOR_TIME, {
+      value: row.received_at_key,
+      enumerable: false,
+    });
+  }
+  return mapped;
 }
 
 /** Postgres mention_queue. */
@@ -1778,15 +1903,39 @@ export class MentionQueue {
 
   async listForSweep({ limit = 100, rule = '', since = null, kinds = null } = {}) {
     const res = await this.pool.query(
-      `SELECT ${QUEUE_COLUMNS}
+      `SELECT ${QUEUE_COLUMNS}, to_char(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS received_at_key
          FROM mention_queue
         WHERE status <> 'handled' AND ($2::text = '' OR rule = $2)
           AND ($3::timestamptz IS NULL OR COALESCE(created_at, received_at) >= $3)
           AND ($4::text[] IS NULL OR kind = ANY($4))
-        ORDER BY CASE WHEN kind IN ('routine', 'event', 'issue.watch', 'plan.finished') THEN 1 ELSE 0 END, received_at ASC, id ASC
+        ORDER BY ${KIND_RANK_SQL}, received_at ASC, id ASC
         LIMIT $1`,
       [limit, rule || '', since == null ? null : new Date(since).toISOString(), kinds],
     );
+    return res.rows.map(mapPg);
+  }
+
+  async listPage({ after = null, limit = 100, rule = '', kinds = null } = {}) {
+    const res = after
+      ? await this.pool.query(
+          `SELECT ${QUEUE_COLUMNS}, to_char(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS received_at_key
+             FROM mention_queue
+            WHERE status <> 'handled' AND ($2::text = '' OR rule = $2)
+              AND ($3::text[] IS NULL OR kind = ANY($3))
+              AND (${KIND_RANK_SQL}, received_at, id) > ($4::int, $5::timestamptz, $6::text)
+            ORDER BY ${KIND_RANK_SQL}, received_at ASC, id ASC
+            LIMIT $1`,
+          [limit, rule || '', kinds, after.r, after.t, after.i],
+        )
+      : await this.pool.query(
+          `SELECT ${QUEUE_COLUMNS}, to_char(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS received_at_key
+             FROM mention_queue
+            WHERE status <> 'handled' AND ($2::text = '' OR rule = $2)
+              AND ($3::text[] IS NULL OR kind = ANY($3))
+            ORDER BY ${KIND_RANK_SQL}, received_at ASC, id ASC
+            LIMIT $1`,
+          [limit, rule || '', kinds],
+        );
     return res.rows.map(mapPg);
   }
 
@@ -3096,71 +3245,220 @@ export class MentionQueueApi {
     return { allowed: false, held: true, deploymentId: depId };
   }
 
+  async isRowVisible(
+    row,
+    { responder = '', kinds = null, restrictedRowId = '', health = {}, seenTurnConversations },
+  ) {
+    if (kinds && !kinds.includes(row.kind || 'mention')) return false;
+    if (restrictedRowId && String(row.id) !== String(restrictedRowId)) return false;
+    const autoCheck = await this.checkNeedsAdminAutoRow(row);
+    if (!autoCheck.allowed) return false;
+    // Preserve per-conversation turn ordering: only the oldest open turn for a
+    // conversation is eligible to be claimed until it reaches `handled`.
+    const convKey = turnConversationKey(row);
+    if (convKey) {
+      if (seenTurnConversations.has(convKey)) return false;
+      seenTurnConversations.add(convKey);
+    }
+    const rule = this.ruleByName(row.rule);
+    if (!rule?.responders?.length || row.mode !== 'responders') {
+      if (row.status !== 'pending') return false;
+      return !responder || !attemptTerminal(row.attempts, responder);
+    }
+    if (row.status === 'waking' && (!responder || row.responder === responder)) return true;
+    const action = nextResponderAction(rule, responderRow(rule, row), health, this.now());
+    if (action.action !== 'queue') return false;
+    return !responder || action.responder?.name === responder;
+  }
+
+  async collectVisibleFromBatch(
+    rows,
+    {
+      limit,
+      responder = '',
+      kinds = null,
+      restrictedRowId = '',
+      health = {},
+      seenTurnConversations,
+      mentions,
+    },
+  ) {
+    let lastScanned = null;
+    let scanned = 0;
+    let hitLimit = false;
+    let hitIndex = -1;
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i];
+      lastScanned = row;
+      scanned += 1;
+      const ok = await this.isRowVisible(row, {
+        responder,
+        kinds,
+        restrictedRowId,
+        health,
+        seenTurnConversations,
+      });
+      if (!ok) continue;
+      mentions.push(row);
+      if (mentions.length >= limit) {
+        hitLimit = true;
+        hitIndex = i;
+        break;
+      }
+    }
+    return { lastScanned, scanned, hitLimit, hitIndex };
+  }
+
   async visible(ruleFilter, responder, kinds = null) {
     await this.reapClaims();
     const health = this.store.healthMap ? await this.store.healthMap() : {};
     const rows = this.store.listForSweep
-      ? await this.store.listForSweep({ limit: 100, rule: ruleFilter, kinds })
-      : await this.store.listPending({ limit: 100, rule: ruleFilter });
+      ? await this.store.listForSweep({ limit: LIST_STORE_PAGE_SIZE, rule: ruleFilter, kinds })
+      : await this.store.listPending({ limit: LIST_STORE_PAGE_SIZE, rule: ruleFilter });
+    const seenTurnConversations = new Set();
     const eligible = [];
     for (const row of rows) {
-      if (kinds && !kinds.includes(row.kind || 'mention')) continue;
-      const autoCheck = await this.checkNeedsAdminAutoRow(row);
-      if (!autoCheck.allowed) continue;
-      eligible.push(row);
+      if (
+        await this.isRowVisible(row, {
+          responder,
+          kinds,
+          health,
+          seenTurnConversations,
+        })
+      ) {
+        eligible.push(row);
+      }
     }
-    // Preserve per-conversation turn ordering: only the oldest open turn for a
-    // conversation is eligible to be claimed until it reaches `handled`.
-    const seenTurnConversations = new Set();
-    return eligible.filter((row) => {
-      const convKey = turnConversationKey(row);
-      if (convKey) {
-        if (seenTurnConversations.has(convKey)) return false;
-        seenTurnConversations.add(convKey);
-      }
-      const rule = this.ruleByName(row.rule);
-      if (!rule?.responders?.length || row.mode !== 'responders') {
-        if (row.status !== 'pending') return false;
-        return !responder || !attemptTerminal(row.attempts, responder);
-      }
-      if (row.status === 'waking' && (!responder || row.responder === responder)) return true;
-      const action = nextResponderAction(rule, responderRow(rule, row), health, this.now());
-      if (action.action !== 'queue') return false;
-      return !responder || action.responder?.name === responder;
-    });
+    return eligible;
   }
 
   async list(principal, args) {
     this.assertCaller(principal, 'mentions:read');
+    const restrictedRowId = isRestrictedAssistantPrincipal(principal)
+      ? String(principal.session?.rowId || '')
+      : '';
+    if (isRestrictedAssistantPrincipal(principal) && !restrictedRowId) {
+      throw new HttpError(403, 'assistant session has no bound row');
+    }
     const cap = this.config.queue?.maxWaitSeconds ?? 25;
     const requested = args.waitSeconds == null ? 0 : args.waitSeconds;
     const waitSeconds = Math.min(Math.max(0, requested), cap);
     const limit = args.limit == null ? 10 : args.limit;
     const rule = args.rule || '';
-    if (rule && !RULE_RE.test(rule)) throw new HttpError(400, 'rule must be a short slug');
+    if (rule && !FILTER_RULE_RE.test(rule)) throw new HttpError(400, 'rule must be a short slug');
     const kind = typeof args.kind === 'string' ? args.kind.trim() : '';
     if (kind && !WORK_KINDS.includes(kind)) {
       throw new HttpError(400, `kind must be one of ${WORK_KINDS.join(', ')}`);
     }
     const kinds = kind ? [kind] : null;
     const responder = this.responderFilter(principal, args.responder || '');
-    const deadline = this.now() + waitSeconds * 1000;
-    let mentions = [];
-    for (;;) {
-      await this.store.retain(this.config.queue?.retentionHours);
-      mentions = (await this.visible(rule, responder, kinds)).slice(0, limit);
-      if (mentions.length || this.now() >= deadline) break;
-      const pause = Math.min(250, deadline - this.now());
-      if (!Number.isFinite(pause) || pause <= 0) break;
-      await this.sleep(pause);
+    if (args.cursor != null && typeof args.cursor !== 'string') {
+      throw new HttpError(400, 'invalid cursor');
     }
-    if (mentions.length) {
-      await this.record(principal, 'mention.queue.listed', mentions[0].postId, {
+    const cursor = typeof args.cursor === 'string' ? args.cursor.trim() : '';
+    const paged = Boolean(cursor);
+    const fingerprint = cursorFingerprint({
+      rule,
+      kind,
+      responder,
+      callerId: cursorCallerId(principal),
+    });
+    let mentions = [];
+    let lastScanned = null;
+    let scanned = 0;
+    let hasMore = false;
+    if (paged) {
+      if (requested > 0) {
+        throw new HttpError(400, 'waitSeconds cannot be combined with cursor');
+      }
+      const after = decodeListCursor(cursor, fingerprint);
+      if (!this.store.listPage) {
+        throw new HttpError(503, 'mention queue pagination is not configured');
+      }
+      await this.store.retain(this.config.queue?.retentionHours);
+      await this.reapClaims();
+      const health = this.store.healthMap ? await this.store.healthMap() : {};
+      const seenTurnConversations = new Set();
+      let currentAfter = after;
+      for (let page = 0; page < LIST_MAX_SCAN_PAGES; page += 1) {
+        const rows = await this.store.listPage({
+          after: currentAfter,
+          limit: LIST_STORE_PAGE_SIZE,
+          rule,
+          kinds,
+        });
+        if (!rows.length) {
+          hasMore = false;
+          break;
+        }
+        const batch = await this.collectVisibleFromBatch(rows, {
+          limit,
+          responder,
+          kinds,
+          restrictedRowId,
+          health,
+          seenTurnConversations,
+          mentions,
+        });
+        scanned += batch.scanned;
+        lastScanned = batch.lastScanned || lastScanned;
+        if (batch.hitLimit) {
+          hasMore = batch.hitIndex < rows.length - 1 || rows.length >= LIST_STORE_PAGE_SIZE;
+          break;
+        }
+        if (rows.length < LIST_STORE_PAGE_SIZE) {
+          hasMore = false;
+          break;
+        }
+        if (page + 1 >= LIST_MAX_SCAN_PAGES) {
+          hasMore = true;
+          break;
+        }
+        currentAfter = cursorKeyOf(lastScanned);
+      }
+    } else {
+      const deadline = this.now() + waitSeconds * 1000;
+      for (;;) {
+        await this.store.retain(this.config.queue?.retentionHours);
+        await this.reapClaims();
+        const health = this.store.healthMap ? await this.store.healthMap() : {};
+        const rows = this.store.listForSweep
+          ? await this.store.listForSweep({ limit: LIST_STORE_PAGE_SIZE, rule, kinds })
+          : await this.store.listPending({ limit: LIST_STORE_PAGE_SIZE, rule });
+        const seenTurnConversations = new Set();
+        mentions = [];
+        const batch = await this.collectVisibleFromBatch(rows, {
+          limit,
+          responder,
+          kinds,
+          restrictedRowId,
+          health,
+          seenTurnConversations,
+          mentions,
+        });
+        lastScanned = batch.lastScanned;
+        scanned = batch.scanned;
+        hasMore = batch.hitLimit
+          ? batch.hitIndex < rows.length - 1 || rows.length >= LIST_STORE_PAGE_SIZE
+          : rows.length >= LIST_STORE_PAGE_SIZE;
+        if (mentions.length || this.now() >= deadline) break;
+        const pause = Math.min(250, deadline - this.now());
+        if (!Number.isFinite(pause) || pause <= 0) break;
+        await this.sleep(pause);
+      }
+    }
+    const nextCursor =
+      hasMore && lastScanned && this.store.listPage
+        ? encodeListCursor(lastScanned, fingerprint)
+        : null;
+    if (mentions.length || paged) {
+      await this.record(principal, 'mention.queue.listed', mentions[0]?.postId || 'mention-queue', {
         count: mentions.length,
         postIds: mentions.map((row) => row.postId),
         rule: rule || null,
         ...(kind ? { kind } : {}),
         waitSeconds,
+        ...(paged ? { paged: true, scanned } : {}),
       });
     }
     return {
@@ -3193,6 +3491,7 @@ export class MentionQueueApi {
         ...workFields(row),
       })),
       waitSeconds,
+      nextCursor,
     };
   }
 
@@ -3413,7 +3712,7 @@ export class MentionQueueApi {
     const responder = this.responderFilter(principal, query.get('responder') || '');
     if (!responder) throw new HttpError(400, 'responder is required');
     const rule = query.get('rule') || '';
-    if (rule && !RULE_RE.test(rule)) throw new HttpError(400, 'rule must be a short slug');
+    if (rule && !FILTER_RULE_RE.test(rule)) throw new HttpError(400, 'rule must be a short slug');
     const excludePostIds = parseExcludePostIds(query);
     const deadline = this.now() + waitSeconds * 1000;
     const actor = actorOf(principal);

@@ -924,6 +924,36 @@ test('mention queue tools are advertised only when the edge flag is on', async (
     },
   });
   assert.equal(seen[2].body.arguments.kind, 'plan.finished');
+  const listTool = toolCatalog(env).find((tool) => tool.name === 'mention_queue_list');
+  assert.deepEqual(listTool.inputSchema.properties.cursor, { type: 'string', maxLength: 512 });
+  const paged = await callTool(
+    'mention_queue_list',
+    { cursor: '  tok123  ', rule: ' ISSUE_FOLLOW ', limit: 5 },
+    auth,
+    {
+      env,
+      controlApiBase: 'http://control.internal',
+      fetchImpl: async (url, init) => {
+        seen.push({ url, authorization: init.headers.authorization, body: JSON.parse(init.body) });
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ mentions: [], waitSeconds: 0, nextCursor: 'tok456' }),
+        };
+      },
+    },
+  );
+  assert.equal(seen[3].body.arguments.cursor, 'tok123');
+  assert.equal(seen[3].body.arguments.rule, 'ISSUE_FOLLOW');
+  assert.equal(paged.nextCursor, 'tok456');
+  await assert.rejects(
+    callTool('mention_queue_list', { cursor: 'x'.repeat(513) }, auth, {
+      env,
+      controlApiBase: 'http://control.internal',
+      fetchImpl: async () => ({ ok: true, status: 200, text: async () => '{}' }),
+    }),
+    (err) => err.code === 'invalid_params',
+  );
   await assert.rejects(
     callTool('mention_queue_list', { kind: 'bogus.kind' }, auth, {
       env,

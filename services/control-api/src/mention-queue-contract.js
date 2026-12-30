@@ -460,13 +460,14 @@ export const MENTION_QUEUE_TOOLS = Object.freeze([
     tier: 'read',
     scope: 'mentions:read',
     description:
-      'Pending Hub mention queue work rows stored by the mention router, oldest first, with thread context and typed work fields (mention, routine, event, turn, issue.watch, plan.finished). Optional kind filters to one work kind. waitSeconds long-polls up to the server cap. The server decides who may call. Message text is not written to the audit.',
+      'Pending Hub mention queue work rows stored by the mention router, oldest first, with thread context and typed work fields (mention, routine, event, turn, issue.watch, plan.finished). Optional kind filters to one work kind. Optional rule accepts lowercase slugs and uppercase rule identifiers (such as ISSUE_FOLLOW). Optional cursor (from a prior nextCursor) walks pending work beyond the first page without reserving, claiming, or acknowledging rows; cursor cannot be combined with waitSeconds > 0, and per-conversation turn ordering applies within each returned page so a later page may show a turn whose earlier sibling appeared on a prior page. waitSeconds long-polls up to the server cap. The server decides who may call. Message text is not written to the audit.',
     args: {
       waitSeconds: { type: 'integer', minimum: 0, maximum: 60 },
       limit: { type: 'integer', minimum: 1, maximum: 50 },
       rule: str(41),
       responder: str(41),
       kind: { type: 'string', enum: WORK_KINDS },
+      cursor: str(512),
     },
   },
   {
@@ -690,6 +691,9 @@ export function assertMentionQueueArguments(name, args) {
   if (name === 'mention_queue_admin' && copy.action === 'reassign' && !copy.responder) {
     fail('responder is required');
   }
-  if (name === 'mention_queue_list' && typeof copy.rule === 'string') copy.rule = copy.rule.trim();
+  if (name === 'mention_queue_list') {
+    if (typeof copy.rule === 'string') copy.rule = copy.rule.trim();
+    if (typeof copy.cursor === 'string') copy.cursor = copy.cursor.trim();
+  }
   return copy;
 }
