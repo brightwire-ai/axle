@@ -2610,6 +2610,26 @@ export class Requests {
     return new Map(rows.map((row) => [row.requestId, row]));
   }
 
+  /** Hub-agent comment bodies used only for server-side Needs Admin classification. */
+  async decisionComments(ids) {
+    if (!Array.isArray(ids) || !ids.length) return new Map();
+    const { rows } = await this.pool.query(
+      `SELECT request_id AS "requestId", author, body
+         FROM request_comments
+        WHERE request_id = ANY($1::text[])
+          AND author LIKE 'hub-agent:%'
+        ORDER BY request_id, created_at ASC, id ASC`,
+      [ids],
+    );
+    const byId = new Map();
+    for (const row of rows) {
+      const list = byId.get(row.requestId) || [];
+      list.push({ author: row.author, body: row.body });
+      byId.set(row.requestId, list);
+    }
+    return byId;
+  }
+
   async setState(
     r,
     to,
@@ -2837,13 +2857,16 @@ export class Requests {
       throw new HttpError(403, 'Support approval is only for support tickets');
     }
     this.assertRevision(r, body);
-    if (!['open', 'needs-human', 'approved'].includes(r.status))
-      throw new HttpError(409, `cannot move request from ${r.status} to applied`);
-    const note = String(body.note || 'Approved from Support')
+    if (r.status !== 'needs-human' && r.status !== 'needs-admin')
+      throw new HttpError(
+        409,
+        `cannot resolve a support ticket from ${r.status}; Needs Admin only`,
+      );
+    const note = String(body.note || '')
       .trim()
       .slice(0, 1000);
     if (note.length < 3)
-      throw new HttpError(400, 'support approval needs a note describing the completed work');
+      throw new HttpError(400, 'support resolution needs a note describing the completed work');
     const decidedBy = actorOf(principal);
     const at = new Date(this.now()).toISOString();
     const approval = {
@@ -3835,12 +3858,12 @@ export class Requests {
       principal.binding === 'hub' &&
       principal.client === 'pulse'
         ? 'pulse-queue'
-        : null;
+        : 'unspecified';
     const approval = {
       ...approver,
       ...(delegation ? { delegation } : {}),
       ...(mcp ? { channel: 'mcp' } : {}),
-      ...(surface ? { surface } : {}),
+      surface,
       scope: { slug: r.slug, kind: r.kind, requestId: r.id },
       at: new Date(this.now()).toISOString(),
       note,

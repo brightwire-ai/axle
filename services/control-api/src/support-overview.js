@@ -4,7 +4,6 @@
 import { requestPayloadHash } from './confirmations.js';
 import { HttpError } from './http.js';
 import { requestOutcome, revisionIso } from './requests.js';
-import { classifySupportGap } from './support-gap.js';
 import {
   classifyDecisionRouting,
   HUMAN_ONLY_REQUEST_KINDS,
@@ -63,16 +62,43 @@ export function routingOptions(requests) {
 }
 
 /**
+ * Server-only Needs Admin decision text. Never copied onto the overview response (G3).
+ * Uses the stored decision note and hub-agent Decision needed comments.
+ */
+export function supportDecisionText(request, comments = []) {
+  const parts = [];
+  for (const c of Array.isArray(comments) ? comments : []) {
+    const author = String(c?.author || '');
+    const body = String(c?.body || '').trim();
+    if (author.startsWith('hub-agent:') && body.includes('Decision needed')) parts.push(body);
+  }
+  const note = String(request?.decisionNote || '').trim();
+  if (note) parts.push(note);
+  return parts.join('\n\n');
+}
+
+export function supportRoutingOpts(requests, request, comments) {
+  return {
+    ...routingOptions(requests),
+    decisionText: supportDecisionText(request, comments ?? request?.comments ?? []),
+  };
+}
+
+/**
  * Confirmation stays required unless this is a routine support ticket.
  * Human-only kinds (including idp-enable/idp-disable), integration, pack-pin,
  * protected kinds, gated routing, and unknown kinds always confirm.
+ * Decision text is classified the same way Auto mode classifies a Needs Admin handoff.
  */
 export function requiresSupportConfirmation(request, opts = {}) {
   if (!request || typeof request !== 'object') return true;
   const kind = String(request.kind || '').trim();
   if (kind !== 'support') return true;
   if (HUMAN_ONLY.has(kind) || PROTECTED.has(kind)) return true;
-  const routing = classifyDecisionRouting(request, opts);
+  const routing = classifyDecisionRouting(request, {
+    ...opts,
+    decisionText: opts.decisionText ?? supportDecisionText(request, request.comments),
+  });
   return routing.gated === true;
 }
 
@@ -132,7 +158,10 @@ function resolutionSourceOf(r) {
 function pendingApprovalFor(r, opts) {
   if (r.status !== 'needs-human' && r.status !== 'needs-admin') return null;
   const confirm = requiresSupportConfirmation(r, opts);
-  const routing = classifyDecisionRouting(r, opts);
+  const routing = classifyDecisionRouting(r, {
+    ...opts,
+    decisionText: opts.decisionText ?? supportDecisionText(r, r.comments),
+  });
   const riskTier = HUMAN_ONLY.has(r.kind)
     ? 'human-only'
     : PROTECTED.has(r.kind)
@@ -147,7 +176,7 @@ function pendingApprovalFor(r, opts) {
     kind: r.kind,
     slug: r.slug,
     summary: `${r.kind} request ${String(r.id).slice(0, 8)}`,
-    effect: `Marks the support ticket applied after the hub admin records that the work is done.`,
+    effect: `Resolves the support ticket by marking it applied. The admin note is recorded as the decision.`,
     auditStream: r.slug,
     payloadHash: requestPayloadHash(r),
     updatedAt: revisionIso(r.updatedAt),
@@ -168,7 +197,13 @@ function pendingApprovalFor(r, opts) {
  */
 export async function buildSupportOverview(
   requests,
-  { firstHubComments, now = Date.now, limit = SUPPORT_OVERVIEW_LIMIT, filter = '' } = {},
+  {
+    firstHubComments,
+    decisionComments,
+    now = Date.now,
+    limit = SUPPORT_OVERVIEW_LIMIT,
+    filter = '',
+  } = {},
 ) {
   const cap = Math.max(
     1,
@@ -185,6 +220,14 @@ export async function buildSupportOverview(
   const firstById =
     typeof firstHubComments === 'function'
       ? await firstHubComments(fetched.map((r) => r.id))
+      : new Map();
+  const decisionById =
+    typeof decisionComments === 'function'
+      ? await decisionComments(
+          fetched
+            .filter((r) => r.status === 'needs-human' || r.status === 'needs-admin')
+            .map((r) => r.id),
+        )
       : new Map();
 
   const ttfr = [];
@@ -218,15 +261,17 @@ export async function buildSupportOverview(
       else otherResolved += 1;
     }
 
-    const gap = classifySupportGap(r);
-    const routing = classifyDecisionRouting(r, opts);
     const needsAdmin = r.status === 'needs-human' || r.status === 'needs-admin';
+    const ticketOpts = {
+      ...opts,
+      decisionText: supportDecisionText(r, decisionById.get(r.id) || []),
+    };
+    const routing = classifyDecisionRouting(r, ticketOpts);
     const escalated = Boolean(
       r.closeReason === 'tracked_elsewhere' ||
         isGitHubIssueRef(r.trackingRef) ||
         r.approval?.delegation?.allowed === false ||
-        routing.gated ||
-        (gap.action === 'park' && routing.gated),
+        routing.gated,
     );
     if (escalated) escalatedCount += 1;
 
@@ -279,7 +324,7 @@ export async function buildSupportOverview(
       outcome: r.outcome || requestOutcome(r),
       closeReason: r.closeReason || null,
       trackingRef: r.trackingRef || null,
-      pendingApproval: pendingApprovalFor(r, opts),
+      pendingApproval: pendingApprovalFor(r, ticketOpts),
     });
   }
 
@@ -369,6 +414,7 @@ export async function supportOverview(principal, requests, query = {}) {
   if (!requests) throw new HttpError(503, 'requests are not configured');
   return buildSupportOverview(requests, {
     firstHubComments: (ids) => requests.firstHubComments(ids),
+    decisionComments: (ids) => requests.decisionComments(ids),
     now: () => (typeof requests.now === 'function' ? requests.now() : Date.now()),
     limit: query.limit,
     filter: query.filter,

@@ -72,6 +72,14 @@ describe('GET /api/hub/support/overview', () => {
     expect(calls).toEqual([]);
   });
 
+  it('returns 503 when sign-in refresh must be retried and loads nothing', async () => {
+    state.humanToken = null;
+    state.humanState = 'retry';
+    const res = await GET();
+    expect(res.status).toBe(503);
+    expect(calls).toEqual([]);
+  });
+
   it('reads the overview with the human token only', async () => {
     const res = await GET();
     expect(res.status).toBe(200);

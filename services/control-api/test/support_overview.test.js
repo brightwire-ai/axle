@@ -71,7 +71,11 @@ const SONYA = Object.freeze({
   kind: 'hub-agent',
   persona: 'sonya-support',
   binding: 'hub',
-  scopes: ['requests:triage', 'requests:read'],
+  scopes: ['requests:triage', 'requests:read', 'requests:approve'],
+});
+
+const HUB = Object.freeze({
+  kind: 'hub',
 });
 
 function principals() {
@@ -83,6 +87,7 @@ function principals() {
     'tok-service': SERVICE,
     'tok-assistant': ASSISTANT,
     'tok-agent': SONYA,
+    'tok-hub': HUB,
   };
 }
 
@@ -296,15 +301,17 @@ test('buildSupportOverview counts admin applied separately from a human close', 
     validateRequestInput({ kind: 'support', summary: 'admin applied ticket', payload: {} }),
     SPOKE,
   );
+  await requests.transition(applied.id, 'needs-human', SONYA, 'please resolve');
   const appliedPreview = await requests.preview(applied.id);
   await requests.markAppliedFromSupport(applied.id, HUB_ADMIN, {
     payloadHash: appliedPreview.payloadHash,
     updatedAt: appliedPreview.updatedAt,
-    note: 'Approved from Support',
+    note: 'Reset the stuck queue item and verified the spoke.',
   });
 
   const overview = await buildSupportOverview(requests, {
     firstHubComments: (ids) => requests.firstHubComments(ids),
+    decisionComments: (ids) => requests.decisionComments(ids),
     now: () => NOW,
   });
   assert.equal(overview.kpis.resolutionVolume.autoResolved, 1);
@@ -435,7 +442,11 @@ test('Support one-click approve is support-only, Pulse-only, and compare-and-set
       'tok-admin-other',
       'POST',
       `/api/hub/support/requests/${routine.id}/approve`,
-      { payloadHash: preview.payloadHash, updatedAt: preview.updatedAt },
+      {
+        payloadHash: preview.payloadHash,
+        updatedAt: preview.updatedAt,
+        note: 'Reset the stuck queue item and verified the spoke.',
+      },
     );
     assert.equal(otherClient.status, 403);
 
@@ -443,9 +454,48 @@ test('Support one-click approve is support-only, Pulse-only, and compare-and-set
       'tok-admin',
       'POST',
       `/api/hub/support/requests/${routine.id}/approve`,
-      { payloadHash: preview.payloadHash, updatedAt: '2020-01-01T00:00:00.000Z' },
+      {
+        payloadHash: preview.payloadHash,
+        updatedAt: '2020-01-01T00:00:00.000Z',
+        note: 'Reset the stuck queue item and verified the spoke.',
+      },
     );
     assert.equal(stale.status, 409);
+
+    for (const tok of ['tok-hub', 'tok-agent', 'tok-service', 'tok-assistant']) {
+      const refused = await call(tok, 'POST', `/api/hub/support/requests/${routine.id}/approve`, {
+        payloadHash: preview.payloadHash,
+        updatedAt: preview.updatedAt,
+        note: 'Reset the stuck queue item and verified the spoke.',
+      });
+      assert.equal(refused.status, 403, tok);
+    }
+
+    const missingNote = await call(
+      'tok-admin',
+      'POST',
+      `/api/hub/support/requests/${routine.id}/approve`,
+      { payloadHash: preview.payloadHash, updatedAt: preview.updatedAt },
+    );
+    assert.equal(missingNote.status, 400);
+
+    const openTicket = await requests.create(
+      'acme',
+      validateRequestInput({ kind: 'support', summary: 'still open', payload: {} }),
+      SPOKE,
+    );
+    const openPreview = await requests.preview(openTicket.id);
+    const openRefused = await call(
+      'tok-admin',
+      'POST',
+      `/api/hub/support/requests/${openTicket.id}/approve`,
+      {
+        payloadHash: openPreview.payloadHash,
+        updatedAt: openPreview.updatedAt,
+        note: 'Reset the stuck queue item and verified the spoke.',
+      },
+    );
+    assert.equal(openRefused.status, 409);
 
     const gated = await requests.create(
       'acme',
@@ -463,16 +513,50 @@ test('Support one-click approve is support-only, Pulse-only, and compare-and-set
       'tok-admin',
       'POST',
       `/api/hub/support/requests/${gated.id}/approve`,
-      { payloadHash: gatedPreview.payloadHash, updatedAt: gatedPreview.updatedAt },
+      {
+        payloadHash: gatedPreview.payloadHash,
+        updatedAt: gatedPreview.updatedAt,
+        note: 'Reviewed the hard-limit ticket and recorded the outcome.',
+      },
     );
     assert.equal(unconfirmed.status, 403);
     assert.match(String(unconfirmed.body.error || unconfirmed.raw), /confirmation required/);
+
+    const minted = await call('tok-admin', 'POST', '/api/confirmations', {
+      action: 'request.applied',
+      requestId: gated.id,
+    });
+    assert.equal(minted.status, 200);
+    const accepted = await call(
+      'tok-admin',
+      'POST',
+      `/api/confirmations/${minted.body.id}/accept`,
+      {},
+    );
+    assert.equal(accepted.status, 200);
+    const confirmed = await call(
+      'tok-admin',
+      'POST',
+      `/api/hub/support/requests/${gated.id}/approve`,
+      {
+        confirmationId: minted.body.id,
+        payloadHash: gatedPreview.payloadHash,
+        updatedAt: gatedPreview.updatedAt,
+        note: 'Reviewed the hard-limit ticket and recorded the outcome.',
+      },
+    );
+    assert.equal(confirmed.status, 200);
+    assert.equal((await requests.get(gated.id)).status, 'applied');
 
     const approved = await call(
       'tok-admin',
       'POST',
       `/api/hub/support/requests/${routine.id}/approve`,
-      { payloadHash: preview.payloadHash, updatedAt: preview.updatedAt },
+      {
+        payloadHash: preview.payloadHash,
+        updatedAt: preview.updatedAt,
+        note: 'Reset the stuck queue item and verified the spoke.',
+      },
     );
     assert.equal(approved.status, 200);
     const row = await requests.get(routine.id);
@@ -480,6 +564,7 @@ test('Support one-click approve is support-only, Pulse-only, and compare-and-set
     assert.equal(row.approval.kind, 'human');
     assert.equal(row.approval.identity, 'admin@example.test');
     assert.equal(row.approval.surface, 'pulse-support');
+    assert.equal(row.decisionNote, 'Reset the stuck queue item and verified the spoke.');
     assert.equal(row.approval.scope.requestId, routine.id);
     const auditHit = audit.events.find(
       (e) => e.event === 'request.applied' && e.subject === routine.id,
@@ -488,6 +573,82 @@ test('Support one-click approve is support-only, Pulse-only, and compare-and-set
     assert.equal(auditHit.data.surface, 'pulse-support');
     assert.equal(auditHit.data.approval.identity, 'admin@example.test');
     assert.ok(auditHit.data.approval.at);
+  });
+});
+
+test('a benign summary with a hard-limit Needs Admin note still requires confirmation', async () => {
+  const { audit, requests } = makeRequests();
+  const confirmations = new ConfirmationStore({ now: () => NOW });
+  const ticket = await requests.create(
+    'acme',
+    validateRequestInput({
+      kind: 'support',
+      summary: 'reset a stuck queue item',
+      payload: { category: 'ops' },
+    }),
+    SPOKE,
+  );
+  await requests.transition(
+    ticket.id,
+    'needs-human',
+    SONYA,
+    'Decision needed: delete the production database tables now',
+  );
+  const row = await requests.get(ticket.id);
+  assert.equal(requiresSupportConfirmation(row), true);
+  const preview = await requests.preview(ticket.id);
+  const overview = await buildSupportOverview(requests, {
+    firstHubComments: (ids) => requests.firstHubComments(ids),
+    decisionComments: (ids) => requests.decisionComments(ids),
+    now: () => NOW,
+  });
+  const listed = overview.tickets.find((t) => t.id === ticket.id);
+  assert.equal(listed.pendingApproval.requiresConfirmationStep, true);
+  assert.equal(listed.decisionNote, undefined);
+  assert.equal(JSON.stringify(overview).includes('delete the production database'), false);
+
+  await withServer({ requests, confirmations, audit }, async (call) => {
+    const unconfirmed = await call(
+      'tok-admin',
+      'POST',
+      `/api/hub/support/requests/${ticket.id}/approve`,
+      {
+        payloadHash: preview.payloadHash,
+        updatedAt: preview.updatedAt,
+        note: 'Reviewed the Needs Admin note and recorded the outcome.',
+      },
+    );
+    assert.equal(unconfirmed.status, 403);
+    assert.match(String(unconfirmed.body.error || unconfirmed.raw), /confirmation required/);
+  });
+});
+
+test('non-Pulse approve records surface unspecified', async () => {
+  const { audit, requests } = makeRequests();
+  const confirmations = new ConfirmationStore({ now: () => NOW });
+  const persona = await requests.create(
+    'acme',
+    validateRequestInput({
+      kind: 'persona',
+      summary: 'add ops persona',
+      payload: { id: 'ops', name: 'Ops Desk', model: 'litellm/default' },
+    }),
+    { kind: 'tenant', slug: 'acme' },
+  );
+  await requests.transition(persona.id, 'needs-human', SONYA, 'please approve persona');
+  await withServer({ requests, confirmations, audit }, async (call) => {
+    const minted = await call('tok-admin-other', 'POST', '/api/confirmations', {
+      action: 'request.approve',
+      requestId: persona.id,
+    });
+    assert.equal(minted.status, 200);
+    await call('tok-admin-other', 'POST', `/api/confirmations/${minted.body.id}/accept`, {});
+    const approved = await call('tok-admin-other', 'POST', `/api/requests/${persona.id}/approve`, {
+      confirmationId: minted.body.id,
+    });
+    assert.equal(approved.status, 200);
+    const row = await requests.get(persona.id);
+    assert.equal(row.approval.surface, 'unspecified');
   });
 });
 

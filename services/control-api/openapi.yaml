@@ -6330,27 +6330,29 @@ paths:
     parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
     post:
       security: [ { bearer: [] } ]
-      summary: Pulse Support decision for a support ticket (#95)
+      summary: Resolve a Needs Admin support ticket from Pulse Support (#95)
       description: >-
         Human Pulse hub-admin only. Surface is derived as pulse-support from this route.
-        A client-supplied surface is refused. Only kind support is accepted. payloadHash and
-        updatedAt must match the overview row (409 otherwise). Routine support tickets may
-        skip the extra confirm step. Gated support tickets still require confirmation.
-        Human-only kinds, integration, and pack-pin are refused here and stay on the
-        confirmed approve path.
+        A client-supplied surface is refused. Only kind support in Needs Admin is accepted.
+        The call marks the ticket applied and resolves it. note is required and is the
+        admin's decision record. payloadHash and updatedAt must match the overview row
+        (409 otherwise). Routine support tickets may skip the extra confirm step. Gated
+        support tickets, including a hard limit that appears only in the Needs Admin
+        decision text, require a request.applied confirmation. Human-only kinds,
+        integration, and pack-pin are refused here and stay on the confirmed approve path.
       requestBody:
         content:
           application/json:
             schema:
               type: object
-              required: [payloadHash, updatedAt]
+              required: [payloadHash, updatedAt, note]
               properties:
                 payloadHash: { type: string }
                 updatedAt: { type: string, format: date-time }
                 confirmationId: { type: string }
-                note: { type: string }
+                note: { type: string, minLength: 3 }
       responses:
-        '200': { description: support ticket marked applied }
+        '200': { description: support ticket marked applied and resolved }
         '400': { description: revision fields missing }
         '401': { description: authentication required }
         '403': { $ref: '#/components/responses/Forbidden' }

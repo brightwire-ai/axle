@@ -3,6 +3,9 @@
 import { useState } from 'react';
 import type { SupportPendingApproval } from '@/lib/hub/support-model';
 
+const SUPPORT_EFFECT =
+  'Resolves the support ticket by marking it applied. The admin note is recorded as the decision.';
+
 export function SupportApproveButton({
   approval,
   disabled = false,
@@ -13,10 +16,10 @@ export function SupportApproveButton({
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmationId, setConfirmationId] = useState<string | null>(null);
-  const [previewEffect, setPreviewEffect] = useState(approval.effect);
-  const [previewStream, setPreviewStream] = useState(approval.auditStream);
+  const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const effect = approval.effect || SUPPORT_EFFECT;
 
   async function post(body: Record<string, unknown>) {
     const res = await fetch('/api/hub/support/approve', {
@@ -28,7 +31,7 @@ export function SupportApproveButton({
     const data = (await res.json().catch(() => null)) as {
       error?: string;
       confirmationId?: string;
-      preview?: { effect?: string; auditStream?: string };
+      preview?: { effect?: string; auditStream?: string; auditEvent?: string };
       status?: string;
     } | null;
     return { res, data };
@@ -36,6 +39,10 @@ export function SupportApproveButton({
 
   async function approveOnce() {
     if (disabled || busy || done) return;
+    if (note.trim().length < 3) {
+      setError('Enter a note describing the completed work.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -49,8 +56,6 @@ export function SupportApproveButton({
           return;
         }
         setConfirmationId(preview.data.confirmationId);
-        if (preview.data.preview?.effect) setPreviewEffect(preview.data.preview.effect);
-        if (preview.data.preview?.auditStream) setPreviewStream(preview.data.preview.auditStream);
         setConfirming(true);
         return;
       }
@@ -59,39 +64,48 @@ export function SupportApproveButton({
         step: approval.requiresConfirmationStep ? 'confirm' : 'approve',
         payloadHash: approval.payloadHash,
         updatedAt: approval.updatedAt,
+        note: note.trim(),
         ...(confirmationId ? { confirmationId } : {}),
       });
       if (!result.res.ok) {
-        setError(result.data?.error || `Approve failed (${result.res.status}).`);
+        setError(result.data?.error || `Resolve failed (${result.res.status}).`);
         return;
       }
       setDone(true);
     } catch {
-      setError('Could not reach Hub Pulse to approve.');
+      setError('Could not reach Hub Pulse to resolve this ticket.');
     } finally {
       setBusy(false);
     }
   }
 
-  if (done) return <span className="text-xs font-semibold text-brand-ink">Approved</span>;
+  if (done) return <span className="text-xs font-semibold text-brand-ink">Resolved</span>;
 
   return (
     <div className="space-y-1">
       <p className="text-xs text-brand-ink-soft">
         {approval.kind} · {approval.slug} · {approval.summary}
       </p>
-      <p className="text-xs text-brand-ink">
-        Effect: {previewEffect || approval.effect || 'Marks the support ticket applied.'}
-      </p>
+      <p className="text-xs text-brand-ink">Effect: {effect}</p>
       <p className="text-xs text-brand-ink-soft">
-        Audit stream: {previewStream || approval.auditStream || approval.slug}
+        Audit stream: {approval.auditStream || approval.slug}
       </p>
       <p className="text-xs text-brand-ink-soft">
         Scope: {approval.scope.target} · {approval.riskTier}
       </p>
+      <label className="block text-xs text-brand-ink-soft">
+        Note
+        <textarea
+          className="mt-1 w-full rounded-lg border border-brand-border px-2 py-1 text-xs text-brand-ink"
+          rows={2}
+          value={note}
+          disabled={disabled || busy}
+          onChange={(event) => setNote(event.target.value)}
+        />
+      </label>
       {confirming ? (
         <p className="text-xs text-brand-ink">
-          High-risk or unknown tier: confirm to approve {approval.kind} for {approval.slug}.
+          High-risk or unknown tier: confirm to resolve {approval.kind} for {approval.slug}.
         </p>
       ) : null}
       <button
@@ -100,7 +114,7 @@ export function SupportApproveButton({
         disabled={disabled || busy}
         onClick={() => void approveOnce()}
       >
-        {busy ? 'Working…' : confirming ? 'Confirm approve' : 'Approve'}
+        {busy ? 'Working…' : confirming ? 'Confirm resolve' : 'Resolve'}
       </button>
       {error ? (
         <p role="alert" className="text-xs text-red-700">

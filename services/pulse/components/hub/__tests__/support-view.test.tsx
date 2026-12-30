@@ -137,7 +137,7 @@ describe('SupportView (#95)', () => {
     expect(html).toContain('In Progress (1)');
     expect(html).toContain('Resolved (1)');
     expect(html).toContain('Escalated (1)');
-    expect(html).toContain('>Approve</button>');
+    expect(html).toContain('>Resolve</button>');
     expect(html).toContain('Effect:');
     expect(html).toContain('Audit stream: acme');
     expect(html).toContain('Auto mode');

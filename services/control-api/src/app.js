@@ -1894,9 +1894,12 @@ export function buildRouter(svc) {
     if (request.kind !== 'support') {
       throw new HttpError(403, 'Support approval is only for support tickets');
     }
+    if (request.status !== 'needs-human' && request.status !== 'needs-admin') {
+      throw new HttpError(409, 'Support resolution is only for Needs Admin tickets');
+    }
     requests.assertRevision(request, body || {});
     if (requiresSupportConfirmation(request, routingOptions(requests))) {
-      await consumeHumanConfirmation(principal, params.id, 'request.approve', body);
+      await consumeHumanConfirmation(principal, params.id, 'request.applied', body);
     }
     return requests.markAppliedFromSupport(params.id, principal, body || {});
   });
@@ -3850,10 +3853,15 @@ export function buildRouter(svc) {
     }
     requireScope(principal, 'requests:approve');
     const action = body?.action;
-    if (action !== 'request.approve' && action !== 'request.reject' && action !== 'request.close')
+    if (
+      action !== 'request.approve' &&
+      action !== 'request.reject' &&
+      action !== 'request.close' &&
+      action !== 'request.applied'
+    )
       throw new HttpError(
         400,
-        `action must be request.approve, request.reject, request.close or ${VALUE_ACTION}`,
+        `action must be request.approve, request.reject, request.close, request.applied or ${VALUE_ACTION}`,
       );
     const request = await requests.get(body?.requestId);
     if (!request) throw new HttpError(404, 'unknown request');

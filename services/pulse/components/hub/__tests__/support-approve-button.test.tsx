@@ -13,7 +13,7 @@ describe('SupportApproveButton', () => {
           slug: 'acme',
           summary: 'support request tkt-1',
           effect:
-            'Marks the support ticket applied after the hub admin records that the work is done.',
+            'Resolves the support ticket by marking it applied. The admin note is recorded as the decision.',
           auditStream: 'acme',
           payloadHash: 'a'.repeat(64),
           updatedAt: '2026-12-29T12:00:00.000Z',
@@ -27,8 +27,11 @@ describe('SupportApproveButton', () => {
     expect(html).toContain('Effect:');
     expect(html).toContain('Audit stream: acme');
     expect(html).toContain('acme:support');
-    expect(html).toContain('>Approve</button>');
-    expect(html).not.toContain('Confirm approve');
+    expect(html).toContain('Resolves the support ticket by marking it applied');
+    expect(html).toContain('>Resolve</button>');
+    expect(html).toContain('Note');
+    expect(html).not.toContain('Confirm resolve');
+    expect(html).not.toContain('Approves support ticket');
   });
 });
 

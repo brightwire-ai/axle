@@ -1168,6 +1168,19 @@ export class FakeReqPool {
       });
       return { rows: [], rowCount: 1 };
     }
+    if (
+      s.includes('FROM request_comments') &&
+      s.includes("author LIKE 'hub-agent:%'") &&
+      s.includes('body')
+    ) {
+      return {
+        rows: this.comments
+          .filter(
+            (c) => args[0].includes(c.requestId) && String(c.author || '').startsWith('hub-agent:'),
+          )
+          .map((c) => ({ requestId: c.requestId, author: c.author, body: c.body })),
+      };
+    }
     if (s.includes('FROM request_comments WHERE request_id = ANY($1::text[])')) {
       const firstHub = s.includes('created_at ASC');
       const hubAuthor = (author) => {
