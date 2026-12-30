@@ -124,6 +124,37 @@ function markDirective(directivePool, id, status) {
   return row;
 }
 
+test('same-card replay with child scope off ignores a stale tenant persona header', async () => {
+  const slug = 'spoke';
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering' }),
+  };
+  const r = rig({
+    texts,
+    childScope: false,
+    config: {
+      tenantRepos: { [slug]: REPO },
+      tenantPolicies: {
+        [slug]: [{ repo: REPO, paths: ['docs/**'], ops: ['write'] }],
+      },
+    },
+  });
+  const main = { kind: 'tenant', slug, persona: 'main', admittedAgent: 'main' };
+  const first = await r.runners.dispatchCard({ cardId: '15' }, main, {
+    slug,
+    route: 'tenant',
+    admittedPersona: 'main',
+  });
+  const stale = { kind: 'tenant', slug, persona: 'reviewer', admittedAgent: 'main' };
+  const replay = await r.runners.dispatchCard({ cardId: '15' }, stale, {
+    slug,
+    route: 'tenant',
+    admittedPersona: 'main',
+  });
+  assert.equal(replay.runId, first.runId);
+  assert.equal(r.directivePool.directives.length, 1);
+});
+
 test('same-seat replay returns the existing report and creates no second directive', async () => {
   const texts = {
     15: description({ runner: 'subagent', agent: 'engineering' }),
@@ -978,6 +1009,79 @@ test('repeated child budget admissions leave no retained lock entries', async ()
   const coding = await r.runners.dispatchCard({ cardId: '18' }, ENGINEERING);
   assert.equal(coding.task.kind, 'llm');
   assert.equal(r.runners.childBudgetLocks.size, 0);
+});
+
+test('parent claim waits for the child admission lock', async () => {
+  const texts = {
+    15: description({ runner: 'subagent', agent: 'engineering', budget: 2 }),
+    18: description({ runner: 'coding', budget: 2 }),
+  };
+  const keys = childKeys();
+  const r = rig({ texts, childScope: true, llmKeys: keys, config: { maxBudgetUsd: 25 } });
+  r.pool.tables.runners.push({
+    id: 'parent-runner',
+    slug: 'hub',
+    requester: 'hub-agent:main',
+    status: 'queued',
+    card_id: '10',
+    budget_usd: 2,
+    result: { spendUsd: 0 },
+    repo: REPO,
+    branch: 'card/10-parent',
+    title: 'parent',
+    task: { kind: 'llm' },
+    pull_request: true,
+    created_at: new Date('2026-12-02T00:00:00Z'),
+    _seq: 0,
+  });
+  await r.runners.dispatchCard({ cardId: '15' }, MAIN);
+
+  let releaseParentRead;
+  const parentReadHeld = new Promise((resolve) => {
+    releaseParentRead = resolve;
+  });
+  let sawParentRead = false;
+  const original = r.pool.query.bind(r.pool);
+  r.pool.query = async (sql, args = []) => {
+    const result = await original(sql, args);
+    if (
+      String(sql).includes('budget_usd AS "budgetUsd", result, status FROM runners') &&
+      args[0] === 'parent-runner' &&
+      r.runners.childBudgetLocks.has('parent-runner')
+    ) {
+      sawParentRead = true;
+      await parentReadHeld;
+    }
+    return result;
+  };
+
+  const dispatch = r.runners.dispatchCard({ cardId: '18' }, ENGINEERING);
+  const started = Date.now();
+  while (!sawParentRead) {
+    if (Date.now() - started > 2000) throw new Error('child admission did not read the parent');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  let claimSettled = false;
+  const claim = r.runners
+    .claim('parent-runner', { kind: 'runner', runnerId: 'parent-runner' })
+    .then((value) => {
+      claimSettled = true;
+      return value;
+    })
+    .catch((err) => {
+      claimSettled = true;
+      throw err;
+    });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(claimSettled, false, 'parent claim waits for the child admission lock');
+
+  releaseParentRead();
+  const coding = await dispatch;
+  await claim;
+  assert.equal(coding.task.kind, 'llm');
+  const parent = r.pool.tables.runners.find((row) => row.id === 'parent-runner');
+  assert.equal(parent.status, 'running');
 });
 
 test('a child coding job cannot exceed the child or parent budget cap', async () => {

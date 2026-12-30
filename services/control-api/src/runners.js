@@ -4123,7 +4123,7 @@ export class Runners {
    * path: budget and seat admission still decide it.
    */
   async authorizedSameCardReplay({ slug, ref, principal, admittedPersona = '' }) {
-    this.childCallerPersona(principal, admittedPersona);
+    if (this.cfg.childScope === true) this.childCallerPersona(principal, admittedPersona);
     if (typeof this.directives?.activeSubagentForCard !== 'function') return null;
     const cardId = String(ref?.cardId || '');
     if (!cardId) return null;
@@ -6157,13 +6157,15 @@ export class Runners {
           },
         }
       : null;
-    const { rowCount } = await this.db().query(
-      claimedTask
-        ? `UPDATE runners SET status = 'running', claimed_at = now(), last_heartbeat_at = now(), bootstrap_expires_at = now() + ($2 || ' seconds')::interval, llm_key_alias = $3, task = $4 WHERE id = $1 AND status = 'queued'`
-        : `UPDATE runners SET status = 'running', claimed_at = now(), last_heartbeat_at = now(), bootstrap_expires_at = now() + ($2 || ' seconds')::interval, llm_key_alias = $3 WHERE id = $1 AND status = 'queued'`,
-      claimedTask
-        ? [id, String(runTimeout), llm ? llm.alias : null, JSON.stringify(claimedTask)]
-        : [id, String(runTimeout), llm ? llm.alias : null],
+    const { rowCount } = await this.withChildBudgetLock(id, () =>
+      this.db().query(
+        claimedTask
+          ? `UPDATE runners SET status = 'running', claimed_at = now(), last_heartbeat_at = now(), bootstrap_expires_at = now() + ($2 || ' seconds')::interval, llm_key_alias = $3, task = $4 WHERE id = $1 AND status = 'queued'`
+          : `UPDATE runners SET status = 'running', claimed_at = now(), last_heartbeat_at = now(), bootstrap_expires_at = now() + ($2 || ' seconds')::interval, llm_key_alias = $3 WHERE id = $1 AND status = 'queued'`,
+        claimedTask
+          ? [id, String(runTimeout), llm ? llm.alias : null, JSON.stringify(claimedTask)]
+          : [id, String(runTimeout), llm ? llm.alias : null],
+      ),
     );
     if (!rowCount) {
       if (llm) await this.llmKeys.revoke(llm.alias);
