@@ -419,6 +419,18 @@ changes-requested`, reviewer `hub-agent:<persona>`, `verdict`, `postedAs`, audit
 `review.failed`, `summary` = the error including GitHub's truncated, token-redacted response body; never
 thrown to the caller.
 
+**Advisory review on `tier:green` and `tier:yellow` (`brightwire-ai/axle`):** When the hub reviewer
+persona would submit `REQUEST_CHANGES` on `brightwire-ai/axle`, the Control API reads the pull
+request's current labels from GitHub at posting time. If the pull request carries exclusively
+`tier:green` or `tier:yellow`, the review is posted as an advisory `COMMENT` from the same reviewer
+identity with all findings visible and a short advisory note, recorded as `comment` / `commented`
+with `downgradedReason: "advisory_tier"` (and `advisory: true`, `advisoryTier`, `originalVerdict:
+"request_changes"` on `review.posted`), and does not post `axle/independent-review=failure`, dismiss
+earlier blocking reviews, trigger kickback wakes/lessons, or manufacture an approval or auto-merge.
+`tier:red`, unlabeled pull requests, conflicting tier labels (any `tier:red` wins), label lookup
+failures, approvals, plain comments, tenant reviewers, and other repositories are unchanged (fail
+closed to `REQUEST_CHANGES`).
+
 **Reviewer identity.** Runner PRs are authored by the fleet GitHub App (`<app-slug>[bot]`), and GitHub
 refuses `APPROVE` / `REQUEST_CHANGES` from the PR's own author (`422 Unprocessable Entity`,
 `errors: ["Review Can not approve your own pull request"]`). Before posting, the service compares the PR

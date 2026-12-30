@@ -52,6 +52,10 @@ Read together, the queue is the test against the latest code. A green pull reque
 Turning off merge commits is a repository setting the owner changes. In **Settings -> General -> Pull Requests**, clear **Allow merge commits**. This script does not call the repository settings API. The ruleset's default admin bypass is `pull_request` mode, so an admin can merge a pull request past the ruleset, including past `required_linear_history` and the merge queue. Clearing **Allow merge commits** is what removes merge commit from the merge box for that path. Leave **Allow squash merging** on.
 4. **Label catalog sync:** Parses [`.github/labels.yml`](../../.github/labels.yml) and creates or updates every real catalog label via `POST` / `PATCH`. The `maintainer:name` claim prefix placeholder is intentionally skipped so it is never created as a live label.
 
+### Advisory hub reviewer on `tier:green` and `tier:yellow`
+
+On pull requests in the main axle repository, the hub reviewer is advisory for `tier:green` and `tier:yellow`: findings that would request changes are posted as comment reviews. It remains blocking (`REQUEST_CHANGES`) for `tier:red` and unlabeled pull requests.
+
 ## Step 1: Preview the plan (`--dry-run`)
 
 The script defaults to `--dry-run` and performs **zero** mutating (`POST`, `PUT`, `PATCH`, `DELETE`) API calls. Run it first and inspect every planned endpoint and JSON payload:
