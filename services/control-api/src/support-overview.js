@@ -61,20 +61,49 @@ export function routingOptions(requests) {
   };
 }
 
+const DECISION_SCAN_LIMIT = 32000;
+
 /**
  * Server-only Needs Admin decision text. Never copied onto the overview response (G3).
  * Uses the stored decision note and hub-agent Decision needed comments.
  */
-export function supportDecisionText(request, comments = []) {
+
+export function supportDecisionParts(request, comments = []) {
   const parts = [];
-  for (const c of Array.isArray(comments) ? comments : []) {
+  const note = String(request?.decisionNote || '').trim();
+  if (note) parts.push(note);
+  const list = Array.isArray(comments) ? [...comments].reverse() : [];
+  for (const c of list) {
     const author = String(c?.author || '');
     const body = String(c?.body || '').trim();
     if (author.startsWith('hub-agent:') && body.includes('Decision needed')) parts.push(body);
   }
-  const note = String(request?.decisionNote || '').trim();
-  if (note) parts.push(note);
-  return parts.join('\n\n');
+  return parts;
+}
+
+export function supportDecisionText(request, comments = []) {
+  return supportDecisionParts(request, comments).join('\n\n');
+}
+
+/** Classify each Needs Admin part on its own. A cut past the scan limit is high risk. */
+export function classifySupportDecision(request, opts = {}) {
+  const base = classifyDecisionRouting(request, { ...opts, decisionText: '' });
+  if (base.gated) return base;
+  const parts =
+    opts.decisionParts ?? supportDecisionParts(request, opts.comments ?? request?.comments ?? []);
+  for (const part of parts) {
+    if (part.length > DECISION_SCAN_LIMIT) {
+      return {
+        target: 'human',
+        gated: true,
+        reason: 'hard_limit:unclassified',
+        gap: { action: 'park', reason: 'unclassified' },
+      };
+    }
+    const routing = classifyDecisionRouting(request, { ...opts, decisionText: part });
+    if (routing.gated) return routing;
+  }
+  return base;
 }
 
 export function supportRoutingOpts(requests, request, comments) {
@@ -95,11 +124,7 @@ export function requiresSupportConfirmation(request, opts = {}) {
   const kind = String(request.kind || '').trim();
   if (kind !== 'support') return true;
   if (HUMAN_ONLY.has(kind) || PROTECTED.has(kind)) return true;
-  const routing = classifyDecisionRouting(request, {
-    ...opts,
-    decisionText: opts.decisionText ?? supportDecisionText(request, request.comments),
-  });
-  return routing.gated === true;
+  return classifySupportDecision(request, opts).gated === true;
 }
 
 /** Audit surface is never taken from an untrusted body for approvals. */
@@ -157,11 +182,8 @@ function resolutionSourceOf(r) {
 
 function pendingApprovalFor(r, opts) {
   if (r.status !== 'needs-human' && r.status !== 'needs-admin') return null;
+  const routing = classifySupportDecision(r, opts);
   const confirm = requiresSupportConfirmation(r, opts);
-  const routing = classifyDecisionRouting(r, {
-    ...opts,
-    decisionText: opts.decisionText ?? supportDecisionText(r, r.comments),
-  });
   const riskTier = HUMAN_ONLY.has(r.kind)
     ? 'human-only'
     : PROTECTED.has(r.kind)
@@ -264,9 +286,10 @@ export async function buildSupportOverview(
     const needsAdmin = r.status === 'needs-human' || r.status === 'needs-admin';
     const ticketOpts = {
       ...opts,
-      decisionText: supportDecisionText(r, decisionById.get(r.id) || []),
+      comments: decisionById.get(r.id) || [],
+      decisionParts: supportDecisionParts(r, decisionById.get(r.id) || []),
     };
-    const routing = classifyDecisionRouting(r, ticketOpts);
+    const routing = classifySupportDecision(r, ticketOpts);
     const escalated = Boolean(
       r.closeReason === 'tracked_elsewhere' ||
         isGitHubIssueRef(r.trackingRef) ||

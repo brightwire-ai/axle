@@ -623,6 +623,119 @@ test('a benign summary with a hard-limit Needs Admin note still requires confirm
   });
 });
 
+test('a hard limit that appears only in a decision comment still requires confirmation', async () => {
+  const { audit, requests } = makeRequests();
+  const confirmations = new ConfirmationStore({ now: () => NOW });
+  const ticket = await requests.create(
+    'acme',
+    validateRequestInput({
+      kind: 'support',
+      summary: 'reset a stuck queue item',
+      payload: { category: 'ops' },
+    }),
+    SPOKE,
+  );
+  await requests.transition(ticket.id, 'needs-human', SONYA, 'please review');
+  await requests.addComment(ticket.id, SONYA, {
+    body: 'Decision needed: delete the production database tables now',
+  });
+  const row = await requests.get(ticket.id);
+  assert.equal(requiresSupportConfirmation(row), true);
+  const preview = await requests.preview(ticket.id);
+  const overview = await buildSupportOverview(requests, {
+    firstHubComments: (ids) => requests.firstHubComments(ids),
+    decisionComments: (ids) => requests.decisionComments(ids),
+    now: () => NOW,
+  });
+  const listed = overview.tickets.find((t) => t.id === ticket.id);
+  assert.equal(listed.pendingApproval.requiresConfirmationStep, true);
+  assert.equal(JSON.stringify(overview).includes('delete the production database'), false);
+
+  await withServer({ requests, confirmations, audit }, async (call) => {
+    const unconfirmed = await call(
+      'tok-admin',
+      'POST',
+      `/api/hub/support/requests/${ticket.id}/approve`,
+      {
+        payloadHash: preview.payloadHash,
+        updatedAt: preview.updatedAt,
+        note: 'Reviewed the decision comment and recorded the outcome.',
+      },
+    );
+    assert.equal(unconfirmed.status, 403);
+    assert.match(String(unconfirmed.body.error || unconfirmed.raw), /confirmation required/);
+    assert.equal((await requests.get(ticket.id)).status, 'needs-human');
+  });
+});
+
+test('channel mcp cannot skip Support confirmation on a hard-limit ticket', async () => {
+  const { audit, requests } = makeRequests();
+  const confirmations = new ConfirmationStore({ now: () => NOW });
+  const ticket = await requests.create(
+    'acme',
+    validateRequestInput({
+      kind: 'support',
+      summary: 'reset a stuck queue item',
+      payload: { category: 'ops' },
+    }),
+    SPOKE,
+  );
+  await requests.transition(
+    ticket.id,
+    'needs-human',
+    SONYA,
+    'Decision needed: delete the production database tables now',
+  );
+  const preview = await requests.preview(ticket.id);
+  await withServer({ requests, confirmations, audit }, async (call) => {
+    const refused = await call(
+      'tok-admin',
+      'POST',
+      `/api/hub/support/requests/${ticket.id}/approve`,
+      {
+        channel: 'mcp',
+        payloadHash: preview.payloadHash,
+        updatedAt: preview.updatedAt,
+        note: 'Reviewed the Needs Admin note and recorded the outcome.',
+      },
+    );
+    assert.equal(refused.status, 403);
+    assert.match(String(refused.body.error || refused.raw), /channel is derived server-side/);
+    assert.equal((await requests.get(ticket.id)).status, 'needs-human');
+  });
+});
+
+test('a long benign decision history cannot hide a hard-limit Needs Admin note', async () => {
+  const { requests } = makeRequests();
+  const ticket = await requests.create(
+    'acme',
+    validateRequestInput({
+      kind: 'support',
+      summary: 'reset a stuck queue item',
+      payload: { category: 'ops' },
+    }),
+    SPOKE,
+  );
+  await requests.transition(
+    ticket.id,
+    'needs-human',
+    SONYA,
+    'Decision needed: delete the production database tables now',
+  );
+  const filler = `Decision needed: routine follow-up ${'ok '.repeat(1200)}`.slice(0, 3900);
+  for (let i = 0; i < 9; i += 1) {
+    await requests.addComment(ticket.id, SONYA, { body: filler });
+  }
+  assert.equal(requiresSupportConfirmation(await requests.get(ticket.id)), true);
+  const overview = await buildSupportOverview(requests, {
+    firstHubComments: (ids) => requests.firstHubComments(ids),
+    decisionComments: (ids) => requests.decisionComments(ids),
+    now: () => NOW,
+  });
+  const listed = overview.tickets.find((t) => t.id === ticket.id);
+  assert.equal(listed.pendingApproval.requiresConfirmationStep, true);
+});
+
 test('non-Pulse approve records surface unspecified', async () => {
   const { audit, requests } = makeRequests();
   const confirmations = new ConfirmationStore({ now: () => NOW });

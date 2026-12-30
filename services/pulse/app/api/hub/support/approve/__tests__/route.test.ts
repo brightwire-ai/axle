@@ -146,6 +146,14 @@ describe('POST /api/hub/support/approve', () => {
     expect(calls).toEqual([]);
   });
 
+  it('refuses a client-supplied channel before calling the Control API', async () => {
+    const res = await POST(
+      req({ id: ID, payloadHash: HASH, updatedAt: UPDATED, note: NOTE, channel: 'mcp' }),
+    );
+    expect(res.status).toBe(403);
+    expect(calls).toEqual([]);
+  });
+
   it('returns 400 when the overview revision or note is missing', async () => {
     expect((await POST(req({ id: ID, note: NOTE }))).status).toBe(400);
     expect((await POST(req({ id: ID, payloadHash: HASH, updatedAt: UPDATED }))).status).toBe(400);

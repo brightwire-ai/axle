@@ -1889,6 +1889,9 @@ export function buildRouter(svc) {
     if (body?.surface != null && String(body.surface).trim() !== '') {
       throw new HttpError(403, 'approval surface is derived server-side');
     }
+    if (body?.channel != null && String(body.channel).trim() !== '') {
+      throw new HttpError(403, 'approval channel is derived server-side');
+    }
     const request = await requests.get(params.id);
     if (!request) throw new HttpError(404, 'unknown request');
     if (request.kind !== 'support') {
@@ -1898,10 +1901,13 @@ export function buildRouter(svc) {
       throw new HttpError(409, 'Support resolution is only for Needs Admin tickets');
     }
     requests.assertRevision(request, body || {});
+    const decisionBody = { ...(body || {}) };
+    delete decisionBody.channel;
+    delete decisionBody.surface;
     if (requiresSupportConfirmation(request, routingOptions(requests))) {
-      await consumeHumanConfirmation(principal, params.id, 'request.applied', body);
+      await consumeHumanConfirmation(principal, params.id, 'request.applied', decisionBody);
     }
-    return requests.markAppliedFromSupport(params.id, principal, body || {});
+    return requests.markAppliedFromSupport(params.id, principal, decisionBody);
   });
   // hub_chat_* (plan unit A11): the hub's chat whatever the provider; the handler checks the hub-admin caller.
   r.add('POST', '/api/hub/chat', async ({ principal, body }) => {

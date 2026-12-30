@@ -33,6 +33,7 @@ export async function POST(req: Request) {
     updatedAt?: unknown;
     note?: unknown;
     surface?: unknown;
+    channel?: unknown;
   } | null;
   const id = typeof body?.id === 'string' ? body.id : '';
   if (!ID_RE.test(id))
@@ -40,6 +41,12 @@ export async function POST(req: Request) {
   if (body?.surface != null && String(body.surface).trim() !== '') {
     return NextResponse.json(
       { error: 'approval surface is derived server-side' },
+      { status: 403, headers: NO_STORE },
+    );
+  }
+  if (body?.channel != null && String(body.channel).trim() !== '') {
+    return NextResponse.json(
+      { error: 'approval channel is derived server-side' },
       { status: 403, headers: NO_STORE },
     );
   }
