@@ -82,12 +82,16 @@ try:
     os.chmod(rt, 0o2775)
     os.chmod(rt_tmp, 0o2775)
     os.chmod(oc_dir, 0o2770)
+    uc_dir = os.path.join(state, "runtime.update-captures")
+    os.makedirs(uc_dir, exist_ok=True)
+    os.chmod(uc_dir, 0o2770)
 
     res = run_compose(tmp, state, defaults)
     assert res.returncode == 0, res.stderr
     assert_safe_ancestor(rt, 0o0750)
     assert_safe_ancestor(rt_tmp, 0o0700)
     assert_safe_ancestor(oc_dir, 0o0700)
+    assert_safe_ancestor(uc_dir, 0o0700)
     assert not os.path.exists(stale_ro), "compose-config must sweep stale readonly-v2 dir (#2155)"
     assert os.path.isfile(keep_file), "compose-config must keep unrelated runtime/tmp files"
     assert open(sentinel).read() == "keep-me", "existing runtime state must be preserved"
@@ -114,6 +118,7 @@ try:
     assert res.returncode == 0, res.stderr
     assert_safe_ancestor(os.path.join(state, "runtime"), 0o0750)
     assert_safe_ancestor(os.path.join(state, "runtime", "tmp"), 0o0700)
+    assert_safe_ancestor(os.path.join(state, "runtime.update-captures"), 0o0700)
     print("fresh setgid PVC tightening ok")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
@@ -161,6 +166,38 @@ try:
     res = run_compose(tmp, state, defaults)
     assert res.returncode != 0, "regular file runtime/tmp must fail closed"
     print("non-directory fail-closed ok")
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+# 6. Symlink defense: runtime.update-captures as a symlink must fail closed without touching target.
+tmp = tempfile.mkdtemp()
+try:
+    state = os.path.join(tmp, "state")
+    defaults = os.path.join(tmp, "pack", "defaults")
+    target = os.path.join(tmp, "external-captures")
+    os.makedirs(state, exist_ok=True)
+    os.makedirs(target, exist_ok=True)
+    os.chmod(target, 0o0755)
+    os.symlink(target, os.path.join(state, "runtime.update-captures"))
+
+    res = run_compose(tmp, state, defaults)
+    assert res.returncode != 0, "symlink runtime.update-captures must fail closed"
+    assert mode_bits(target) == 0o0755, f"symlink target mode was modified: {oct(mode_bits(target))}"
+    print("runtime.update-captures symlink fail-closed ok")
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+# 7. Non-directory defense: regular file at runtime.update-captures must fail closed.
+tmp = tempfile.mkdtemp()
+try:
+    state = os.path.join(tmp, "state")
+    defaults = os.path.join(tmp, "pack", "defaults")
+    os.makedirs(state, exist_ok=True)
+    open(os.path.join(state, "runtime.update-captures"), "w").write("not a dir")
+
+    res = run_compose(tmp, state, defaults)
+    assert res.returncode != 0, "regular file runtime.update-captures must fail closed"
+    print("runtime.update-captures non-directory fail-closed ok")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 PY

@@ -71,3 +71,17 @@ A drill proves a restore without writing production.
 - Module PVC data has no backup in this table.
 - Bucket versions age out (`max_noncurrent_versions`, `noncurrent_version_days`, Azure soft delete). Read the live Terraform values before promising an old object.
 - Audit objects cannot be overwritten. A rebuild reads them; it does not restore over them.
+
+## Pre-migration capture failure (`agent-db-migrate`)
+
+During an OpenClaw upgrade, the `agent-db-migrate` init container runs `openclaw doctor --fix --non-interactive` with `AXLE_REQUIRE_PRE_MIGRATION_CAPTURE=1` and stores the pre-migration capture on the PVC under `runtime.update-captures/doctor-<uuid>/` (mounted only in `agent-db-migrate`, never in `gateway`).
+
+A pre-migration capture failure leaves **local pre-migration recovery evidence uncertain**. It does **not** establish that scheduled sidecar backups failed or that data was lost, and it is distinct from migration stamp verification. On current images, `agent-db-migrate` fails closed before mutating agent SQLite databases; older unpatched images may have logged `Original state capture was unavailable` and continued.
+
+When capture fails:
+
+1. **Inspect the diagnostic without exposing policy contents.** Run `kubectl -n <ns> logs <pod> -c agent-db-migrate` and record the failing path and reason. Never paste `/axle/policy/policy.json` contents, config values, or secrets into issues, tickets, or chat.
+2. **Allow transient rotations to settle.** If the failure reports `include alias changed during capture` or `Original update resource link target changed during capture`, a Kubernetes projected ConfigMap (`..data`) rotated while capture was running. Wait for the ConfigMap rollout to settle and let Kubernetes retry the init container.
+3. **Verify external recovery evidence and partial capture files.** Confirm a state-volume snapshot or recent verified sidecar backup exists in the tenant backup bucket (see [Coverage](#coverage)). If you inspect `runtime.update-captures/` on the PVC, treat any directory containing `manifest.json.partial` (or missing `manifest.json`) as incomplete evidence and preserve it until recovery is complete.
+4. **Fix the root cause or roll back — do not relax file identity checks.** Check that `runtime.update-captures` exists as a real directory (not a symlink) owned by uid `1000` with mode `0700`, check that `/axle/policy/policy.json` is readable as a regular file behind the projected mount, and check free space on the state volume. If the upgrade cannot proceed cleanly, pin the previous gateway digest to roll back; if an older unpatched image already mutated agent databases, restore the pre-upgrade state-volume snapshot before starting the previous digest.
+5. **Break-glass override (last resort).** Only after a human verifies a usable state-volume snapshot and records a break-glass window, temporarily set `AXLE_REQUIRE_PRE_MIGRATION_CAPTURE: "0"` via `gateway.extraEnv` for the single migration boot. Confirm the migration stamp and uniform `PRAGMA user_version`, then remove the override in the follow-up pull request.

@@ -364,6 +364,12 @@ spec:
               tighten_dir(runtime_dir, 0o750, create=True)
               tighten_dir(runtime_tmp, 0o700, create=True)
               tighten_dir(os.path.join(runtime_tmp, f"openclaw-{os.getuid()}"), 0o700, create=False)
+              # OpenClaw Doctor writes pre-migration original-state captures to
+              # <OPENCLAW_STATE_DIR>.update-captures (<state>/runtime.update-captures) and requires
+              # mode 0700 owned by uid 1000 (assertTrustedStagingRoot). Create and tighten on PVC so
+              # agent-db-migrate can mount it as a writable subPath while /home/node/.openclaw stays
+              # read-only image 0750.
+              tighten_dir(os.path.join(state, "runtime.update-captures"), 0o700, create=True)
               # Sweep orphaned SQLite read-only temp copies left behind by a prior crash loop
               # (issue #2155). Nothing else in the pod is running yet; enforce realpath containment
               # inside runtime/tmp and skip symlinks.
@@ -1179,8 +1185,10 @@ spec:
               #    In containers without a host service manager, doctor may exit 1 after completing
               #    all DB migrations; gate success on signal-free termination + uniform schema > 21.
               print(f"agent-db-migrate: migrating {len(dbs)} agent DB(s) for openclaw {ver_str} (before={sorted(set(before.values()))}, timeout={max_minutes}m)")
+              doc_env = dict(os.environ)
+              doc_env.setdefault("AXLE_REQUIRE_PRE_MIGRATION_CAPTURE", "1")
               try:
-                  doc_res = subprocess.run([oc_bin, "doctor", "--fix", "--non-interactive"], timeout=max_minutes * 60)
+                  doc_res = subprocess.run([oc_bin, "doctor", "--fix", "--non-interactive"], env=doc_env, timeout=max_minutes * 60)
               except subprocess.TimeoutExpired:
                   sys.exit(f"agent-db-migrate: openclaw doctor --fix timed out after {max_minutes}m")
               if doc_res.returncode < 0:
@@ -1258,6 +1266,9 @@ spec:
             - name: state
               mountPath: {{ $state }}/runtime
               subPath: runtime
+            - name: state
+              mountPath: {{ $state }}/runtime.update-captures
+              subPath: runtime.update-captures
             - name: state
               mountPath: {{ $overlay }}
               subPath: overlay

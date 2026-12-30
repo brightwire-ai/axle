@@ -148,3 +148,9 @@ parent-tool-call-id-cap
 # with a failover-classified provider error. Explicit overrides, bad requests
 # and context overflow stay strict. Hop logs carry callKind, reason and from.
 housekeeping-fallback-coverage
+#
+# Doctor pre-migration baseline capture allows projected ConfigMap ($include)
+# symlinks (such as /axle/policy/policy.json -> ..data/policy.json), pins the
+# symlink and canonical regular-file target across revalidation and observed
+# checks, and refuses before mutating state when AXLE_REQUIRE_PRE_MIGRATION_CAPTURE=1.
+doctor-capture-projected-include
