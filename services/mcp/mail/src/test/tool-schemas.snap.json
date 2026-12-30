@@ -1,6 +1,5 @@
 {
   "mail_send": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "to": {
@@ -35,10 +34,10 @@
       "subject",
       "text"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "mail_send_reply": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "to": {
@@ -82,11 +81,12 @@
       "text",
       "inReplyTo"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "mail_status": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   }
 }

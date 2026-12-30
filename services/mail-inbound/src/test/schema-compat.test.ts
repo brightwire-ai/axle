@@ -90,9 +90,12 @@ test('outlook worker config keeps email, URL, GUID, and strict checks', () => {
     configSchema.safeParse({ ...cfg, recordsOrigin: 'http://records.example.com/' }).success,
     false,
   );
-  assert.throws(
-    () => configSchema.safeParse({ ...cfg, recordsOrigin: 'not a url' }),
-    /Invalid URL/,
-  );
+  let malformedUrlRejected = false;
+  try {
+    malformedUrlRejected = !configSchema.safeParse({ ...cfg, recordsOrigin: 'not a url' }).success;
+  } catch {
+    malformedUrlRejected = true;
+  }
+  assert.equal(malformedUrlRejected, true);
   assert.equal(configSchema.safeParse({ ...cfg, extra: true }).success, false);
 });

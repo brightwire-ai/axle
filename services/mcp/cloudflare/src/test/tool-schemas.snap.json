@@ -1,6 +1,5 @@
 {
   "cf_delete_record": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "record_id": {
@@ -28,10 +27,10 @@
         "type": "boolean"
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "cf_get_record": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "record_id": {
@@ -51,10 +50,10 @@
         "type": "string"
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "cf_list_records": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "zone_id": {
@@ -76,20 +75,20 @@
         "maximum": 300
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "cf_list_zones": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "cf_status": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "cf_upsert_record": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "name": {
@@ -136,11 +135,12 @@
       "type",
       "content"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "cf_verify_token": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   }
 }

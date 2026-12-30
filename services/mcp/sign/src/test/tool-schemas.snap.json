@@ -1,6 +1,5 @@
 {
   "sign_add_field": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "documentId": {
@@ -70,10 +69,10 @@
       "field",
       "confirmed"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "sign_add_recipient": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "documentId": {
@@ -122,10 +121,10 @@
       "recipient",
       "confirmed"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "sign_create_document": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "title": {
@@ -193,10 +192,10 @@
       "confirmed",
       "recipients"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "sign_distribute": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "documentId": {
@@ -225,10 +224,10 @@
       "documentId",
       "confirmed"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "sign_get_document": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "documentId": {
@@ -239,10 +238,10 @@
     "required": [
       "documentId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "sign_get_status": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "documentId": {
@@ -253,10 +252,10 @@
     "required": [
       "documentId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "sign_list_documents": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "page": {
@@ -271,10 +270,10 @@
         "maximum": 100
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "sign_replace_pdf": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "documentId": {
@@ -304,6 +303,7 @@
       "documentId",
       "confirmed"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   }
 }

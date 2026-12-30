@@ -1,6 +1,5 @@
 {
   "github_close_issue": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -26,10 +25,10 @@
       "repo",
       "number"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_close_pull": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -55,10 +54,10 @@
       "repo",
       "number"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_create_comment": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -82,10 +81,10 @@
       "number",
       "body"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_delete_comment": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -111,10 +110,10 @@
       "repo",
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_file_issue": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -154,10 +153,10 @@
       "title",
       "body"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_get_comment": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -183,10 +182,10 @@
       "repo",
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_get_file": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -208,10 +207,10 @@
       "repo",
       "path"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_get_issue": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -229,10 +228,10 @@
       "repo",
       "number"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_get_pull": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -250,10 +249,10 @@
       "repo",
       "number"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_get_pull_diff": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -292,10 +291,10 @@
       "repo",
       "number"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_get_tree": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -315,15 +314,15 @@
     "required": [
       "repo"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_issue_status": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "github_list_comments": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -352,10 +351,10 @@
       "repo",
       "number"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_list_issues": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -395,10 +394,10 @@
     "required": [
       "repo"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_list_pulls": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -456,15 +455,15 @@
     "required": [
       "repo"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_list_repos": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "github_manage_labels": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -498,10 +497,10 @@
       "repo",
       "number"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_pull_draft_ready": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -524,10 +523,10 @@
       "number",
       "draft"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_pull_merge": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -549,10 +548,10 @@
       "repo",
       "number"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_pull_review": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -584,10 +583,10 @@
       "number",
       "event"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_search_code": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -616,15 +615,15 @@
       "repo",
       "q"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "github_status": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "github_update_comment": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "repo": {
@@ -656,6 +655,7 @@
       "id",
       "body"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   }
 }

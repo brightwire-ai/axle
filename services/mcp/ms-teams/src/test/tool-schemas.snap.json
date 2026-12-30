@@ -1,6 +1,5 @@
 {
   "teams_add_channel_member": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -29,10 +28,10 @@
       "channel_id",
       "user"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_add_member": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -55,10 +54,10 @@
       "team_id",
       "user"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_create_channel": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -92,10 +91,10 @@
       "team_id",
       "display_name"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_create_tab": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -112,7 +111,7 @@
       },
       "siteUrl": {
         "type": "string",
-        "description": "SharePoint site URL (https://\u2026sharepoint.com/sites/\u2026)"
+        "description": "SharePoint site URL (https://…sharepoint.com/sites/…)"
       },
       "folderPath": {
         "description": "Optional folder under the site doc library (e.g. 'Shared Documents/Project' or 'Project')",
@@ -125,10 +124,10 @@
       "displayName",
       "siteUrl"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_create_team": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "display_name": {
@@ -160,10 +159,10 @@
     "required": [
       "display_name"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_delete_tab": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -184,10 +183,10 @@
       "channel_id",
       "tab_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_find_online_meeting": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user_id": {
@@ -203,10 +202,10 @@
       "user_id",
       "join_web_url"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_get_channel": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -220,10 +219,10 @@
       "team_id",
       "channel_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_get_message": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -248,10 +247,10 @@
       "channel_id",
       "message_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_get_team": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -262,10 +261,10 @@
     "required": [
       "team_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_get_transcript": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "meeting_id": {
@@ -286,10 +285,10 @@
       "transcript_id",
       "user_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_install_app": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -304,10 +303,10 @@
     "required": [
       "team_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_list_channel_members": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -323,10 +322,10 @@
       "team_id",
       "channel_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_list_channels": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -337,10 +336,10 @@
     "required": [
       "team_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_list_members": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -351,10 +350,10 @@
     "required": [
       "team_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_list_messages": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -388,10 +387,10 @@
       "team_id",
       "channel_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_list_replies": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -421,10 +420,10 @@
       "channel_id",
       "message_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_list_tabs": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -440,15 +439,15 @@
       "team_id",
       "channel_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_list_teams": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "teams_list_transcripts": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "meeting_id": {
@@ -464,10 +463,10 @@
       "meeting_id",
       "user_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_read_attachment": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -506,10 +505,10 @@
       "channel_id",
       "message_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_remove_channel_member": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -530,10 +529,10 @@
       "channel_id",
       "membership_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_remove_member": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -549,15 +548,15 @@
       "team_id",
       "membership_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_status": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "teams_update_channel": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -579,10 +578,10 @@
       "team_id",
       "channel_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_update_tab": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -615,10 +614,10 @@
       "channel_id",
       "tab_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_update_team": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "team_id": {
@@ -644,11 +643,12 @@
     "required": [
       "team_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "teams_whoami": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   }
 }

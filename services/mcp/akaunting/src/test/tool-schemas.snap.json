@@ -1,6 +1,5 @@
 {
   "akaunting_create_account": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "name": {
@@ -41,10 +40,10 @@
       "name",
       "number"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_create_bill": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "contact_id": {
@@ -114,10 +113,10 @@
       "due_at",
       "items"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_create_category": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "name": {
@@ -143,10 +142,10 @@
       "name",
       "type"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_create_contact": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "name": {
@@ -187,10 +186,10 @@
     "required": [
       "name"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_create_invoice": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "contact_id": {
@@ -268,10 +267,10 @@
       "due_at",
       "items"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_create_transaction": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "type": {
@@ -331,10 +330,10 @@
       "paid_at",
       "category_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_delete_account": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -346,10 +345,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_delete_bill": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -361,10 +360,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_delete_category": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -376,10 +375,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_delete_contact": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -399,10 +398,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_delete_invoice": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -414,10 +413,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_delete_payment": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -429,10 +428,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_delete_transaction": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -444,10 +443,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_get_account": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -459,10 +458,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_get_category": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -474,10 +473,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_get_contact": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -498,10 +497,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_get_document": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -522,10 +521,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_get_payment": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -537,10 +536,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_get_report": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -549,15 +548,15 @@
         "minimum": 1
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_get_settings": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "akaunting_get_transaction": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -569,10 +568,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_list_accounts": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "limit": {
@@ -582,10 +581,10 @@
         "maximum": 50
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_list_bills": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "query": {
@@ -599,10 +598,10 @@
         "maximum": 50
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_list_categories": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "type": {
@@ -621,10 +620,10 @@
         "maximum": 50
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_list_contacts": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "type": {
@@ -649,10 +648,10 @@
     "required": [
       "type"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_list_invoices": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "query": {
@@ -666,10 +665,10 @@
         "maximum": 50
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_list_transactions": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "query": {
@@ -688,10 +687,10 @@
         "minimum": 1
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_mark_invoice_sent": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -703,10 +702,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_record_payment": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "document_id": {
@@ -738,15 +737,15 @@
       "account_id",
       "paid_at"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_status": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "akaunting_update_account": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -773,10 +772,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_update_bill": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -844,10 +843,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_update_category": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -874,10 +873,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_update_contact": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -915,10 +914,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_update_invoice": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -994,10 +993,10 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_update_setting": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "key": {
@@ -1013,10 +1012,10 @@
       "key",
       "value"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "akaunting_update_transaction": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "id": {
@@ -1059,6 +1058,7 @@
     "required": [
       "id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   }
 }

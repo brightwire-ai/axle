@@ -1,6 +1,5 @@
 {
   "gdrive_append_doc": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "docId": {
@@ -24,10 +23,10 @@
       "docId",
       "text"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_comment": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -43,10 +42,10 @@
       "fileId",
       "content"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_comment_reply": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -72,10 +71,10 @@
       "fileId",
       "commentId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_copy": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -98,10 +97,10 @@
     "required": [
       "fileId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_create_doc": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "folderId": {
@@ -124,7 +123,8 @@
           },
           "revision": {
             "type": "integer",
-            "exclusiveMinimum": 0
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
           },
           "status": {
             "type": "string",
@@ -289,10 +289,10 @@
       "folderId",
       "title"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_create_folder": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "parentId": {
@@ -308,10 +308,10 @@
       "parentId",
       "name"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_doc_apply_brand": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "docId": {
@@ -333,7 +333,8 @@
           },
           "revision": {
             "type": "integer",
-            "exclusiveMinimum": 0
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
           },
           "status": {
             "type": "string",
@@ -483,10 +484,10 @@
       "docId",
       "brand"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_doc_insert_image": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "docId": {
@@ -516,10 +517,10 @@
       "heading",
       "imageBase64"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_doc_outline": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "docId": {
@@ -530,10 +531,10 @@
     "required": [
       "docId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_doc_replace_text": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "docId": {
@@ -564,10 +565,10 @@
       "find",
       "replace"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_doc_section": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "docId": {
@@ -614,10 +615,10 @@
       "heading",
       "action"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_download_file": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -628,10 +629,10 @@
     "required": [
       "fileId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_export": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -664,10 +665,10 @@
       "fileId",
       "format"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_get_doc": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -678,10 +679,10 @@
     "required": [
       "fileId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_get_file": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -692,10 +693,10 @@
     "required": [
       "fileId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_list_comments": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -709,10 +710,10 @@
     "required": [
       "fileId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_list_folder": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "folderId": {
@@ -734,10 +735,10 @@
         "type": "boolean"
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_list_permissions": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -748,10 +749,10 @@
     "required": [
       "fileId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_list_revisions": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -762,10 +763,10 @@
     "required": [
       "fileId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_move": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -781,10 +782,10 @@
       "fileId",
       "folderId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_rename": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -800,10 +801,10 @@
       "fileId",
       "name"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_restore": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -814,10 +815,10 @@
     "required": [
       "fileId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_search": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "query": {
@@ -833,10 +834,10 @@
     "required": [
       "query"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_share": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -891,10 +892,10 @@
       "fileId",
       "recipients"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_sheet_add": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "spreadsheetId": {
@@ -922,10 +923,10 @@
       "spreadsheetId",
       "title"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_sheet_append": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "spreadsheetId": {
@@ -957,10 +958,10 @@
       "range",
       "values"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_sheet_create": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "folderId": {
@@ -1003,10 +1004,10 @@
       "folderId",
       "title"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_sheet_read": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "spreadsheetId": {
@@ -1030,10 +1031,10 @@
     "required": [
       "spreadsheetId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_sheet_update": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "spreadsheetId": {
@@ -1061,10 +1062,10 @@
       "spreadsheetId",
       "operations"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_sheet_write": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "spreadsheetId": {
@@ -1096,10 +1097,10 @@
       "range",
       "values"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_slides_create": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "folderId": {
@@ -1139,10 +1140,10 @@
       "folderId",
       "title"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_slides_read": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "presentationId": {
@@ -1153,10 +1154,10 @@
     "required": [
       "presentationId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_slides_update": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "presentationId": {
@@ -1188,15 +1189,15 @@
       "presentationId",
       "operations"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_status": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "gdrive_trash": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -1212,10 +1213,10 @@
       "fileId",
       "confirmName"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_unshare": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "fileId": {
@@ -1231,10 +1232,10 @@
       "fileId",
       "permissionId"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "gdrive_upload_file": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "folderId": {
@@ -1295,10 +1296,10 @@
         "type": "boolean"
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "meet_get_transcript": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "organizer": {
@@ -1317,10 +1318,10 @@
     "required": [
       "organizer"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "meet_list_conferences": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "organizer": {
@@ -1353,10 +1354,10 @@
     "required": [
       "organizer"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "meet_list_transcripts": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "organizer": {
@@ -1397,6 +1398,7 @@
     "required": [
       "organizer"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   }
 }

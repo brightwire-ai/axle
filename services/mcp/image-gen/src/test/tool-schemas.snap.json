@@ -1,6 +1,5 @@
 {
   "image_generate": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "prompt": {
@@ -36,6 +35,7 @@
     "required": [
       "prompt"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   }
 }

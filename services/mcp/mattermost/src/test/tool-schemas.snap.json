@@ -1,6 +1,5 @@
 {
   "mattermost_get_thread": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "channel_id": {
@@ -16,10 +15,10 @@
       "channel_id",
       "ticket"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "mattermost_list_threads": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "channel_id": {
@@ -35,11 +34,12 @@
     "required": [
       "channel_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "mattermost_status": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   }
 }

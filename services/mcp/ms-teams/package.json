@@ -10,7 +10,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/ms-teams/src/server.js",
-    "test": "node --test dist/ms-teams/src/test/*.test.js"
+    "test": "node --test dist/ms-teams/src/test/*.test.js",
+    "update-tool-schemas": "npm run build && UPDATE_TOOL_SCHEMAS=1 node --test dist/ms-teams/src/test/tool-schemas.test.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",

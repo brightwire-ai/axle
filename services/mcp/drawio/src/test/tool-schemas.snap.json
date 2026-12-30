@@ -1,6 +1,5 @@
 {
   "drawio_get_reference": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "topic": {
@@ -13,10 +12,10 @@
         ]
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "drawio_search_shapes": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "query": {
@@ -31,10 +30,10 @@
         "maximum": 20
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "drawio_validate_and_repair": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "xml": {
@@ -45,6 +44,7 @@
     "required": [
       "xml"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   }
 }

@@ -1,6 +1,5 @@
 {
   "aws_route53_delete_record": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "name": {
@@ -43,10 +42,10 @@
       "type",
       "values"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "aws_route53_get_record": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "name": {
@@ -55,10 +54,10 @@
       },
       "type": {
         "type": "string",
-        "description": "Record type (A, AAAA, CNAME, TXT, MX, \u2026)"
+        "description": "Record type (A, AAAA, CNAME, TXT, MX, …)"
       },
       "hosted_zone_id": {
-        "description": "Hosted zone id (Z\u2026). Optional if tenant zone pin is set.",
+        "description": "Hosted zone id (Z…). Optional if tenant zone pin is set.",
         "type": "string"
       }
     },
@@ -66,14 +65,14 @@
       "name",
       "type"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "aws_route53_list_records": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "hosted_zone_id": {
-        "description": "Hosted zone id (Z\u2026). Optional if tenant zone pin is set.",
+        "description": "Hosted zone id (Z…). Optional if tenant zone pin is set.",
         "type": "string"
       },
       "start_record_name": {
@@ -87,15 +86,15 @@
         "maximum": 300
       }
     },
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "aws_route53_list_zones": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "aws_route53_upsert_record": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "name": {
@@ -138,16 +137,17 @@
       "type",
       "values"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "aws_status": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "aws_sts_whoami": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   }
 }

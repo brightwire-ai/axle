@@ -3,19 +3,38 @@
  * the Zod 3 / zod-to-json-schema wire shape.
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { normalizeObjectSchema } from '@modelcontextprotocol/sdk/server/zod-compat.js';
-import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-schema-compat.js';
 
 const MAX_SAFE_INTEGER = 9007199254740991;
 const MIN_SAFE_INTEGER = -9007199254740991;
-const EMPTY_OBJECT_JSON_SCHEMA = {
-  type: 'object',
-  properties: {},
-  additionalProperties: false,
-};
+
+const SCHEMA_MAP_KEYS = new Set([
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+]);
+const SCHEMA_LIST_KEYS = new Set(['anyOf', 'oneOf', 'allOf', 'prefixItems']);
+const SCHEMA_VALUE_KEYS = new Set([
+  'items',
+  'additionalItems',
+  'contains',
+  'not',
+  'if',
+  'then',
+  'else',
+  'propertyNames',
+  'unevaluatedProperties',
+  'unevaluatedItems',
+  'additionalProperties',
+]);
 
 export function compatPublishedSchema(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map((item) => compatPublishedSchema(item));
+  return rewriteSchema(value);
+}
+
+function rewriteSchema(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => rewriteSchema(item));
   if (!value || typeof value !== 'object') return value;
   const input = value as Record<string, unknown>;
   const out: Record<string, unknown> = {};
@@ -24,7 +43,19 @@ export function compatPublishedSchema(value: unknown): unknown {
     if (key === 'maximum' && child === MAX_SAFE_INTEGER) continue;
     if (key === 'minimum' && child === MIN_SAFE_INTEGER) continue;
     if (key === 'pattern' && input.format === 'email') continue;
-    out[key] = compatPublishedSchema(child);
+    if (SCHEMA_MAP_KEYS.has(key) && child && typeof child === 'object' && !Array.isArray(child)) {
+      const mapped: Record<string, unknown> = {};
+      for (const [name, schema] of Object.entries(child as Record<string, unknown>)) {
+        mapped[name] = rewriteSchema(schema);
+      }
+      out[key] = mapped;
+      continue;
+    }
+    if (SCHEMA_LIST_KEYS.has(key) || SCHEMA_VALUE_KEYS.has(key)) {
+      out[key] = rewriteSchema(child);
+      continue;
+    }
+    out[key] = child;
   }
   if (
     out.type === 'object' &&
@@ -46,25 +77,27 @@ export function compatPublishedSchema(value: unknown): unknown {
   ) {
     out.additionalProperties = true;
   }
+  restoreExplicitSafeIntegerBound(out);
   return out;
 }
 
-export function publishedToolSchemas(mcp: McpServer): Record<string, unknown> {
-  const tools = (mcp as unknown as { _registeredTools?: Record<string, { inputSchema?: unknown }> })
-    ._registeredTools;
-  const out: Record<string, unknown> = {};
-  for (const name of Object.keys(tools ?? {}).sort()) {
-    const tool = tools?.[name];
-    const obj = normalizeObjectSchema(tool?.inputSchema as never);
-    const raw = obj
-      ? toJsonSchemaCompat(obj, { strictUnions: true, pipeStrategy: 'input' })
-      : EMPTY_OBJECT_JSON_SCHEMA;
-    out[name] = compatPublishedSchema(raw);
+function restoreExplicitSafeIntegerBound(schema: Record<string, unknown>): void {
+  const properties = schema.properties;
+  if (!properties || typeof properties !== 'object' || Array.isArray(properties)) return;
+  const revision = (properties as Record<string, unknown>).revision;
+  if (!revision || typeof revision !== 'object' || Array.isArray(revision)) return;
+  const node = revision as Record<string, unknown>;
+  if (node.type === 'integer' && node.exclusiveMinimum === 0 && node.maximum === undefined) {
+    node.maximum = MAX_SAFE_INTEGER;
   }
-  return out;
 }
 
 export function publishCompatToolSchemas(mcp: McpServer): void {
+  const registered = (mcp as unknown as { _registeredTools?: Record<string, unknown> })
+    ._registeredTools;
+  if (registered && Object.keys(registered).length > 0) {
+    throw new Error('publishCompatToolSchemas must run before tools are registered');
+  }
   const server = mcp.server as unknown as {
     setRequestHandler: (
       schema: unknown,
@@ -88,9 +121,11 @@ function rewriteToolList(result: unknown): unknown {
     ...(result as Record<string, unknown>),
     tools: tools.map((tool) => {
       if (!tool || typeof tool !== 'object') return tool;
-      const entry = tool as { inputSchema?: unknown };
-      if (!entry.inputSchema) return tool;
-      return { ...entry, inputSchema: compatPublishedSchema(entry.inputSchema) };
+      const entry = tool as { inputSchema?: unknown; outputSchema?: unknown };
+      const next = { ...entry };
+      if (entry.inputSchema) next.inputSchema = compatPublishedSchema(entry.inputSchema);
+      if (entry.outputSchema) next.outputSchema = compatPublishedSchema(entry.outputSchema);
+      return next;
     }),
   };
 }

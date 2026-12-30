@@ -1,6 +1,5 @@
 {
   "outlook_calendar_view": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -26,10 +25,10 @@
       "start",
       "end"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_cancel_event": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -45,10 +44,10 @@
       "user",
       "event_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_create_draft": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -98,10 +97,10 @@
       "subject",
       "body"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_create_event": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -159,10 +158,10 @@
       "end",
       "time_zone"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_get_attachment": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -183,10 +182,10 @@
       "message_id",
       "attachment_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_get_event": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -202,10 +201,10 @@
       "user",
       "event_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_get_message": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -226,10 +225,10 @@
       "user",
       "message_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_get_schedule": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -266,10 +265,10 @@
       "start",
       "end"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_list_attachments": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -285,10 +284,10 @@
       "user",
       "message_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_list_calendars": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -299,15 +298,15 @@
     "required": [
       "user"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_list_mailboxes": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   },
   "outlook_list_messages": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -339,10 +338,10 @@
     "required": [
       "user"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_resolve_user": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "query": {
@@ -353,10 +352,10 @@
     "required": [
       "query"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_save_attachment_to_sharepoint": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -408,10 +407,10 @@
       "site_id",
       "drive_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_search_messages": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -436,15 +435,15 @@
       "user",
       "query"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_send_mail": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "from": {
         "type": "string",
-        "description": "From mailbox UPN \u2014 must be on the sender allowlist (tenant sendAs, else OUTLOOK_MAIL_SEND_ALLOWLIST)"
+        "description": "From mailbox UPN — must be on the sender allowlist (tenant sendAs, else OUTLOOK_MAIL_SEND_ALLOWLIST)"
       },
       "to": {
         "type": "array",
@@ -494,10 +493,10 @@
       "subject",
       "body"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_update_draft": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -550,10 +549,10 @@
       "user",
       "message_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_update_event": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "properties": {
       "user": {
@@ -606,11 +605,12 @@
       "user",
       "event_id"
     ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false
   },
   "outlook_whoami": {
-    "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
-    "properties": {}
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
   }
 }
