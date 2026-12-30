@@ -381,12 +381,12 @@ without making `wiki/**` routine elsewhere). A `pending` review is recorded (aud
 `response_format: json_object` with a plain-text fallback) as the governance reviewer persona; the
 answer `{"verdict": "approve"|"comment"|"request_changes", "summary", "findings": [], "no_blockers": boolean}` is posted as a
 GitHub PR review (`APPROVE | COMMENT | REQUEST_CHANGES`). `no_blockers` is taken only from that boolean
-field, never inferred from the summary or findings text. A finding prefixed with an explicitly
+field, never inferred from the summary or findings text. A finding that contains an explicitly
 delimited blocking-severity label (`blocking`, `blocker`, `important`, `critical`, `high`, `major`,
 `P0`, or `P1` — bracketed, parenthesized, bold, colon-prefixed, or `Severity: <level>`) upgrades an
-`approve` or `comment` verdict to `request_changes`. Unlabeled prose and findings with a leading
-non-blocking label (`nit`, `minor`, `informational`, `non-blocking`, etc.) do not upgrade the
-verdict or block dismissal. Outside routine paths an `approve` is
+`approve` or `comment` verdict to `request_changes`. A leading non-blocking label does not hide a
+later blocking label. Unlabeled prose and findings whose only delimited labels are non-blocking
+(`nit`, `minor`, `informational`, `non-blocking`, etc.) do not upgrade the verdict or block dismissal. Outside routine paths an `approve` is
 downgraded to `comment`. When `REVIEWS_SELF_DISMISS_SUPERSEDED` is omitted or `true` (chart
 `controlApi.reviewer.selfDismissSuperseded`, default true; any other value disables it), a real posted
 review (`postedAs: review`) dismisses this posting App's own earlier `CHANGES_REQUESTED` reviews only

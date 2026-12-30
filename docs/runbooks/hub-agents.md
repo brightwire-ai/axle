@@ -103,10 +103,11 @@ audit `review.posted`. After it: `postedAs: review` and an `Approved` review by 
   `controlApi.reviewer.selfDismissSuperseded`, default on). Findings with an explicitly delimited
   blocking-severity label (`blocking`, `blocker`, `important`, `critical`, `high`, `major`, `P0`,
   or `P1` — bracketed, parenthesized, bold, colon-prefixed, or `Severity: <level>`) upgrade the
-  verdict to `request_changes` and block dismissal. Dismissal requires `no_blockers: true` and no
+  verdict to `request_changes` and block dismissal. A leading non-blocking label does not hide a
+  later blocking label. Dismissal requires `no_blockers: true` and no
   blocking-severity labeled finding, and it does not run when independent verification failed or
-  the reviewed input was incomplete. Unlabeled prose and non-blocking labels (`nit`, `minor`,
-  `informational`, `non-blocking`) do not prevent dismissal. The review sweep also catches up an
+  the reviewed input was incomplete. Unlabeled prose and findings whose only delimited labels are
+  non-blocking (`nit`, `minor`, `informational`, `non-blocking`) do not prevent dismissal. The review sweep also catches up an
   already-decided no-blocker head that still has leftover change requests: non-manual hub reviews
   with recorded `dismissEligible: true` dismiss directly, while older hub reviews without recorded
   eligibility are never used to dismiss directly and instead trigger at most one fresh automatic
