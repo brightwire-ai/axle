@@ -5019,11 +5019,11 @@
                 },
                 "passkeyRequired": {
                   "type": "boolean",
-                  "description": "Opt-in (default false): require every enabled human member of adminGroup to register a passkey (webauthn-register) and include WebAuthn registration in broker-mfa-enroll and operator-otp-enroll while keeping OTP and recovery codes as fallbacks."
+                  "description": "Opt-in (default false): require every enabled human member of adminGroup to register a passkey (webauthn-register). Enroll sub-flows stay OTP-only. The Job assigns the action when it runs; rolling back to false leaves pending webauthn-register actions."
                 },
                 "inviteEmail": {
                   "type": "boolean",
-                  "description": "Opt-in (default false): when mail.enabled is true, send a one-time Keycloak execute-actions-email onboarding invite when ensure_user creates a new hubRealm.users[] user."
+                  "description": "Opt-in (default false): when mail.enabled is true, send a one-time Keycloak execute-actions-email onboarding invite when ensure_user creates a new hubRealm.users[] user. A mail failure records axle.inviteEmailFailed and the next Job run retries."
                 },
                 "clients": {
                   "type": "array",

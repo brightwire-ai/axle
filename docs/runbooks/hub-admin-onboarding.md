@@ -33,10 +33,13 @@ mail a password.
 
 With `mail.enabled: true` and opt-in `hubRealm.inviteEmail: true` (default `false`), the Job sends
 one Keycloak `execute-actions-email` onboarding invite (per [platform mail](platform-mail.md)) when
-it creates a new `hubRealm.users[]` account, after group assignment. It never re-emails existing
-users, and mail failures log a warning without failing bootstrap. Default actions are
-`CONFIGURE_TOTP` and `CONFIGURE_RECOVERY_AUTHN_CODES` (plus `webauthn-register` for `hub-admins`
-when `passkeyRequired: true`, or the user's explicit `requiredActions` if set).
+it creates a new `hubRealm.users[]` account, after group assignment. Mail failures log a warning
+without failing bootstrap and set user attribute `axle.inviteEmailFailed`. The next Job run
+retries that invite and clears the attribute on success. Existing users without the attribute
+are not re-emailed. Default actions are `CONFIGURE_TOTP` and `CONFIGURE_RECOVERY_AUTHN_CODES`
+(plus `webauthn-register` for `hub-admins` when `passkeyRequired: true`, or the user's explicit
+`requiredActions` if set). If a retry still fails, check the Job log and send a manual invite
+with `POST /api/hub/identity/invites`.
 
 To send an invite manually for an enabled hub admin who has no second factor enrolled yet, call
 `POST /api/hub/identity/invites` with `{"userId":"<keycloak user id>"}` using a hub-realm

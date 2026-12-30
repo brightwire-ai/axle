@@ -48,7 +48,7 @@ done
 # relying-party name in state/rp. GET users answers $STUB_USERS, GET credentials of user <id> answers
 # $STUB_CREDS[<id>]. Request log "$work/calls", bodies "$work/body.N".
 reset_stub() {
-  : > "$work/calls"; rm -rf "$work"/body* "$work/state" "$work/log"; mkdir -p "$work/state"; echo '[]' > "$work/state/flows"
+  : > "$work/calls"; rm -rf "$work"/body* "$work/state" "$work/log" "$work/api"/second-factor-done.*; mkdir -p "$work/state"; echo '[]' > "$work/state/flows"
   echo keycloak > "$work/state/rp"
   echo '[{"id":"g-admins","name":"hub-admins"}]' > "$work/state/groups"
 }
@@ -105,6 +105,11 @@ run_fn() {
         "PUT /realms/hub/authentication/required-actions/"*) printf '%s' "$body" > "$work/state/ra.${p##*/}"; echo 204 ;;
         "GET /realms/hub") jq -nc --arg rp "$(cat "$work/state/rp")" '{realm:"hub", displayName:"Axle hub", webAuthnPolicyRpEntityName:$rp}' > "$WORK/out"; echo 200 ;;
         "PUT /realms/hub") jq -r .webAuthnPolicyRpEntityName <<<"$body" > "$work/state/rp"; echo 204 ;;
+        "GET /realms/hub/users?max=1000&enabled=true&first="*)
+          local first=${p##*first=}
+          if [ "$first" = 0 ]; then printf '%s' "${STUB_USERS:-[]}" > "$WORK/out"
+          else printf '%s' "${STUB_USERS_PAGE:-[]}" > "$WORK/out"; fi
+          echo 200 ;;
         "GET /realms/hub/users?max=1000&enabled=true") printf '%s' "${STUB_USERS:-[]}" > "$WORK/out"; echo 200 ;;
         "GET /realms/hub/users?username="* )
           local uname=${p#/realms/hub/users?username=}; uname=${uname%&exact=true}
@@ -127,8 +132,16 @@ run_fn() {
           id=${p#/realms/hub/users/}
           local row
           row=$(jq -c --arg id "$id" 'first(.[] | select(.id==$id)) // empty' <<<"${STUB_USERS:-[]}")
+          if [ -z "$row" ] && [ -f "$work/state/created_user" ]; then
+            row=$(jq -c --arg id "$id" 'select(.id==$id)' "$work/state/created_user")
+          fi
           if [ -n "$row" ]; then printf '%s' "$row" > "$WORK/out"; echo 200; else echo 404; fi ;;
-        "PUT /realms/hub/users/"*) echo 204 ;;
+        "PUT /realms/hub/users/"*)
+          id=${p#/realms/hub/users/}
+          if [ -f "$work/state/created_user" ] && jq -e --arg id "$id" '.id==$id' "$work/state/created_user" >/dev/null; then
+            printf '%s' "$body" > "$work/state/created_user"
+          fi
+          echo 204 ;;
         "GET /realms/hub/groups?search="*)
           local gname=${p#/realms/hub/groups?search=}; gname=${gname%&exact=true}
           jq -c --arg g "$gname" '[.[] | select(.name==$g)]' "$work/state/groups" > "$WORK/out"; echo 200 ;;
@@ -227,22 +240,23 @@ run_fn ensure_second_factor_actions hub 2>"$work/err" || fail "ensure_second_fac
 assert_eq "$(cat "$work/state/rp")" "Brightwire hub" "an existing relying-party name is kept"
 unset GOOGLE_IDP_CLIENT_ID GOOGLE_IDP_CLIENT_SECRET
 
-# passkeyRequired: broker-mfa-enroll adds webauthn-authenticator REQUIRED while verify keeps alternatives;
-# rolling passkeyRequired back to false disables enroll webauthn-authenticator.
+# passkeyRequired stays off the enroll flows: every hub-realm user who enrolls
+# still sets up OTP only. Leftover enroll webauthn-authenticator is disabled.
 reset_stub
-run_fn ensure_mfa_flow hub true 2>"$work/err" || fail "ensure_mfa_flow passkeyRequired: $(cat "$work/err")"
+run_fn ensure_mfa_flow hub 2>"$work/err" || fail "ensure_mfa_flow enroll shape: $(cat "$work/err")"
 assert_eq "$(execs broker-mfa-verify '.[] | "\(.providerId):\(.requirement)"' | paste -sd' ' -)" \
   "conditional-user-configured:REQUIRED webauthn-authenticator:ALTERNATIVE auth-otp-form:ALTERNATIVE auth-recovery-authn-code-form:ALTERNATIVE" \
-  "broker-mfa-verify keeps OTP and recovery fallbacks when passkeyRequired=true"
+  "broker-mfa-verify keeps OTP and recovery fallbacks"
 assert_eq "$(execs broker-mfa-enroll '.[] | "\(.providerId):\(.requirement)"' | paste -sd' ' -)" \
-  "conditional-sub-flow-executed:REQUIRED auth-otp-form:REQUIRED webauthn-authenticator:REQUIRED" \
-  "broker-mfa-enroll requires passkey when passkeyRequired=true"
-assert_eq "$(cfg_of broker-mfa-enroll webauthn-authenticator | jq -r '."default.reference.value"')" hwk "broker-mfa-enroll passkey reports amr hwk"
+  "conditional-sub-flow-executed:REQUIRED auth-otp-form:REQUIRED" \
+  "broker-mfa-enroll stays OTP-only"
+jq -c '. + [{id:"enroll-hwk", providerId:"webauthn-authenticator", displayName:"webauthn-authenticator", level:0, requirement:"REQUIRED", priority:30}]' \
+  "$work/state/execs.broker-mfa-enroll" > "$work/state/x" && mv "$work/state/x" "$work/state/execs.broker-mfa-enroll"
 : > "$work/calls"
-run_fn ensure_mfa_flow hub false 2>"$work/err" || fail "ensure_mfa_flow rollback passkeyRequired: $(cat "$work/err")"
+run_fn ensure_mfa_flow hub 2>"$work/err" || fail "ensure_mfa_flow leftover enroll webauthn: $(cat "$work/err")"
 assert_eq "$(execs broker-mfa-enroll '.[] | "\(.providerId):\(.requirement)"' | paste -sd' ' -)" \
   "conditional-sub-flow-executed:REQUIRED auth-otp-form:REQUIRED webauthn-authenticator:DISABLED" \
-  "rolling passkeyRequired back to false disables enroll webauthn-authenticator"
+  "leftover enroll webauthn-authenticator is disabled"
 
 # ensure_passkey_required: OTP-only hub admin gets webauthn-register (keeping existing actions);
 # passkey-enrolled (webauthn or webauthn-passwordless), already-pending, disabled, service accounts,
@@ -314,15 +328,29 @@ reset_stub
 STUB_USERS='[]' run_fn ensure_user hub "$NEW_USER" false true hub-admins 2>"$work/err" \
   || fail "ensure_user inviteEmail=false: $(cat "$work/err")"
 ! grep -q "execute-actions-email" "$work/calls" || fail "inviteEmail=false must not send mail"
-# Mail failure warns and exits 0 (user stays created).
+# Mail failure warns, exits 0, and records axle.inviteEmailFailed for a later retry.
 reset_stub
 STUB_USERS='[]' STUB_INVITE_CODE=500 run_fn ensure_user hub "$NEW_USER" true false hub-admins 2>"$work/err" \
   || fail "ensure_user mail failure must not fail bootstrap: $(cat "$work/err")"
 grep -q "WARN:.*onboarding invite email.*HTTP 500" "$work/log" || fail "expected warning on invite mail HTTP 500: $(cat "$work/log")"
+assert_eq "$(body_of "PUT /realms/hub/users/u-new" '.attributes["axle.inviteEmailFailed"] | join(",")')" true \
+  "mail failure records axle.inviteEmailFailed"
+assert_eq "$(body_of "PUT /realms/hub/users/u-new" 'keys | join(",")')" attributes \
+  "invite failure PUT touches attributes only"
+# A later run retries the invite when that attribute is set, then clears it.
+reset_stub
+STUB_USERS='[{"id":"u-new","username":"newadmin","email":"newadmin@example.test","attributes":{"axle.inviteEmailFailed":["true"]}}]' \
+  run_fn ensure_user hub "$NEW_USER" true false hub-admins 2>"$work/err" \
+  || fail "ensure_user invite retry: $(cat "$work/err")"
+grep -q "^PUT /realms/hub/users/u-new/execute-actions-email\$" "$work/calls" || fail "failed invite must be retried"
+assert_eq "$(body_of "PUT /realms/hub/users/u-new" '.attributes["axle.inviteEmailFailed"] // empty')" "" \
+  "successful retry clears axle.inviteEmailFailed"
+assert_eq "$(body_of "PUT /realms/hub/users/u-new" 'keys | join(",")')" attributes \
+  "invite retry PUT touches attributes only"
 
 # ensure_otp_flow (password-mode realms): same verify/enroll shape as broker-mfa, plus legacy upgrade.
 reset_stub
-STUB_USERS=$USERS STUB_CREDS=$CREDS run_fn ensure_otp_flow hub false 2>"$work/err" >/dev/null \
+STUB_USERS=$USERS STUB_CREDS=$CREDS run_fn ensure_otp_flow hub 2>"$work/err" >/dev/null \
   || fail "ensure_otp_flow fresh: $(cat "$work/err")"
 assert_eq "$(execs operator-otp '.[] | "\((.providerId // .displayName)):\(.requirement):\(.priority)"' | paste -sd' ' -)" \
   "auth-username-password-form:REQUIRED:10 operator-otp-verify:CONDITIONAL:20 operator-otp-enroll:CONDITIONAL:30" \
@@ -341,27 +369,66 @@ assert_eq "$(cfg_of operator-otp-verify auth-otp-form | jq -r '."default.referen
 assert_eq "$(cfg_of operator-otp-verify auth-recovery-authn-code-form | jq -r '."default.reference.value"')" otp "operator-otp recovery amr"
 assert_eq "$(body_of "PUT /realms/hub/users/u1" '.requiredActions | join(",")')" CONFIGURE_RECOVERY_AUTHN_CODES \
   "ensure_otp_flow enables second-factor actions and backfills recovery codes"
+# Once per realm: a second call in the same Job does not list users again.
+: > "$work/calls"
+STUB_USERS=$USERS STUB_CREDS=$CREDS run_fn ensure_otp_flow hub 2>"$work/err" >/dev/null \
+  || fail "ensure_otp_flow once-per-realm: $(cat "$work/err")"
+! grep -q "^GET /realms/hub/users?max=1000&enabled=true" "$work/calls" || fail "second-factor backfill must run once per realm"
+# Recovery-code backfill pages past 1000 enabled users instead of failing the Job.
+reset_stub
+PAGE1=$(jq -nc '[range(1000) | {id:("p"+tostring), username:("page"+tostring), requiredActions:[]}]')
+STUB_USERS=$PAGE1 STUB_USERS_PAGE='[{"id":"u1","username":"casey","requiredActions":[]}]' STUB_CREDS='{"u1":[{"type":"otp"}]}' \
+  run_fn ensure_second_factor_actions hub 2>"$work/err" \
+  || fail "ensure_second_factor_actions paged users: $(cat "$work/err")"
+grep -q "^GET /realms/hub/users?max=1000&enabled=true&first=1000\$" "$work/calls" || fail "backfill must page past 1000 users"
+assert_eq "$(body_of "PUT /realms/hub/users/u1" '.requiredActions | join(",")')" CONFIGURE_RECOVERY_AUTHN_CODES \
+  "paged user without recovery codes is backfilled"
 # Legacy upgrade: existing top-level auth-otp-form is disabled without touching sub-flow auth-otp-form.
+# The last sub-flow PUT precedes the legacy DISABLED PUT.
+reset_stub
+STUB_USERS='[]' run_fn ensure_otp_flow hub 2>"$work/err" >/dev/null \
+  || fail "ensure_otp_flow before legacy upgrade: $(cat "$work/err")"
 jq -c '. + [{id:"legacy-otp", providerId:"auth-otp-form", displayName:"auth-otp-form", level:0, requirement:"REQUIRED", priority:20}]' \
   "$work/state/execs.operator-otp" > "$work/state/x" && mv "$work/state/x" "$work/state/execs.operator-otp"
 : > "$work/calls"
-STUB_USERS='[]' run_fn ensure_otp_flow hub true 2>"$work/err" >/dev/null \
-  || fail "ensure_otp_flow legacy upgrade with passkeyRequired: $(cat "$work/err")"
+STUB_USERS='[]' run_fn ensure_otp_flow hub 2>"$work/err" >/dev/null \
+  || fail "ensure_otp_flow legacy upgrade: $(cat "$work/err")"
 assert_eq "$(execs operator-otp '.[] | select(.id=="legacy-otp") | .requirement')" DISABLED "legacy top-level auth-otp-form disabled"
 assert_eq "$(execs operator-otp-verify '.[] | select(.providerId=="auth-otp-form") | .requirement')" ALTERNATIVE "sub-flow verify auth-otp-form kept ALTERNATIVE"
 assert_eq "$(execs operator-otp-enroll '.[] | "\(.providerId):\(.requirement)"' | paste -sd' ' -)" \
-  "conditional-sub-flow-executed:REQUIRED auth-otp-form:REQUIRED webauthn-authenticator:REQUIRED" \
-  "operator-otp-enroll requires passkey when passkeyRequired=true"
+  "conditional-sub-flow-executed:REQUIRED auth-otp-form:REQUIRED" \
+  "operator-otp-enroll stays OTP-only"
+legacy_n=""
+while IFS= read -r n; do
+  req=$(jq -r '.requirement // empty' "$work/body.$n" 2>/dev/null || true)
+  id=$(jq -r '.id // empty' "$work/body.$n" 2>/dev/null || true)
+  [ "$id" = legacy-otp ] && [ "$req" = DISABLED ] && legacy_n=$n
+done < <(grep -n -x -F "PUT /realms/hub/authentication/flows/operator-otp/executions" "$work/calls" | cut -d: -f1)
+[ -n "$legacy_n" ] || fail "legacy DISABLED PUT missing"
+last_sub=0
+for path in \
+  "PUT /realms/hub/authentication/flows/operator-otp-verify/executions" \
+  "PUT /realms/hub/authentication/flows/operator-otp-enroll/executions" \
+  "PUT /realms/hub/authentication/flows/operator-otp/executions"; do
+  n=$(grep -n -x -F "$path" "$work/calls" | cut -d: -f1 | while read -r i; do
+    id=$(jq -r '.id // empty' "$work/body.$i" 2>/dev/null || true)
+    [ "$id" = legacy-otp ] && continue
+    printf '%s\n' "$i"
+  done | tail -1)
+  [ -n "$n" ] && [ "$n" -gt "$last_sub" ] && last_sub=$n
+done
+[ "$last_sub" -gt 0 ] && [ "$last_sub" -lt "$legacy_n" ] || fail "last sub-flow PUT ($last_sub) must precede legacy DISABLED PUT ($legacy_n)"
 # Rerun creates no flow or execution.
 : > "$work/calls"
-STUB_USERS='[]' run_fn ensure_otp_flow hub true 2>"$work/err" >/dev/null \
+STUB_USERS='[]' run_fn ensure_otp_flow hub 2>"$work/err" >/dev/null \
   || fail "ensure_otp_flow rerun: $(cat "$work/err")"
 ! grep -qE "^POST /realms/hub/authentication/(flows|flows/.*/executions/(flow|execution))\$" "$work/calls" || fail "ensure_otp_flow rerun creates nothing"
-# Rollback passkeyRequired=false disables enroll webauthn-authenticator.
-STUB_USERS='[]' run_fn ensure_otp_flow hub false 2>"$work/err" >/dev/null \
-  || fail "ensure_otp_flow rollback: $(cat "$work/err")"
+jq -c '. + [{id:"enroll-hwk", providerId:"webauthn-authenticator", displayName:"webauthn-authenticator", level:0, requirement:"REQUIRED", priority:30}]' \
+  "$work/state/execs.operator-otp-enroll" > "$work/state/x" && mv "$work/state/x" "$work/state/execs.operator-otp-enroll"
+STUB_USERS='[]' run_fn ensure_otp_flow hub 2>"$work/err" >/dev/null \
+  || fail "ensure_otp_flow leftover enroll webauthn: $(cat "$work/err")"
 assert_eq "$(execs operator-otp-enroll '.[] | "\(.providerId):\(.requirement)"' | paste -sd' ' -)" \
   "conditional-sub-flow-executed:REQUIRED auth-otp-form:REQUIRED webauthn-authenticator:DISABLED" \
-  "operator-otp-enroll rollback disables webauthn-authenticator"
+  "operator-otp-enroll leftover webauthn-authenticator is disabled"
 
 pass
