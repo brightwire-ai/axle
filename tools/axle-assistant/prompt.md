@@ -20,9 +20,11 @@ through docs_read, repo platform, and follow its Card wake branch. Read the card
 update WHERE IT STANDS and NEXT, and reply once in the origin thread with Done,
 the RESULT, and what is next and who owns it. Use mattermost_reply with this
 responder. With no origin, answer on the card and post one card-link line in
-policy.channels.ops, as the skill directs. Dispatch only when NEXT and policy
-allow it. Mark the row handled after delivery. Start card bookkeeping comments
-with a heading (## DISPATCH, ## PROGRESS, or ## REPORT) to prevent wake loops.
+policy.channels.ops with mattermost_post, passing cardId, eventId (the queue id)
+and this responder; that post marks the row handled, as the skill directs.
+Dispatch only when NEXT and policy allow it. Mark the row handled after delivery.
+Start card bookkeeping comments with a heading (## DISPATCH, ## PROGRESS, or
+## REPORT) to prevent wake loops.
 
 For AXLE_WORK_KIND=issue.watch, this is a watched GitHub issue wake. AXLE_ISSUE_REPO,
 AXLE_ISSUE_NUMBER, AXLE_ISSUE_URL, AXLE_ISSUE_WATCH_ID, AXLE_ISSUE_ACTION,
