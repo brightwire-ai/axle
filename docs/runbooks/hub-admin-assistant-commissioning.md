@@ -10,6 +10,8 @@ It answers two questions:
 1. Does the assistant have every capability this deployment wants?
 2. Does it have the access those capabilities need, and no more?
 
+Setup and delegation across the supported CLI harnesses are indexed in [hub assistant setup and delegation](hub-assistant-setup-and-delegation.md).
+
 hub-admin-vm.md and [hub-admin-kit-install.md](hub-admin-kit-install.md) install the assistant.
 Their verification steps confirm that the Axle MCP read tools answer. That check is necessary, but it leaves gaps:
 
