@@ -1,0 +1,33 @@
+{
+  "id": "office-word-review",
+  "name": "Office Word pinned review",
+  "description": "Read a pinned historical SharePoint Word version and run a source-pinned review preflight through the governed SharePoint loopback MCP endpoint. Explicit per-agent enablement, no shell, no file bytes or local paths, never restores or writes.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "office_document_download_version",
+      "office_document_review_preflight"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "allowedAgents": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,40}$"
+        },
+        "default": []
+      },
+      "mcpUrl": {
+        "type": "string",
+        "pattern": "^http://127\\.0\\.0\\.1:[1-9][0-9]{0,4}/mcp/sharepoint$",
+        "default": "http://127.0.0.1:8090/mcp/sharepoint"
+      }
+    }
+  }
+}

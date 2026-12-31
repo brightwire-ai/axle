@@ -23,7 +23,7 @@
 {{- $_ := set $pluginEntries "document-extract" (dict "enabled" true) }}
 {{- range .Values.pack.plugins }}
 {{- if eq . "codex" }}{{ fail "pack.plugins must not include codex; the gateway does not install @openclaw/codex" }}{{ end }}
-{{- if and (ne . "document-extract") (ne . "office-document-accept") }}
+{{- if and (ne . "document-extract") (ne . "office-document-accept") (ne . "office-word-review") }}
 {{- $pluginPaths = append $pluginPaths (printf "/axle/plugins/%s" .) }}
 {{- $pluginAllow = append $pluginAllow . }}
 {{- $entry := dict "enabled" true "config" (index $.Values.pack.pluginConfig . | default dict) }}
@@ -48,6 +48,23 @@
 {{- $pluginPaths = append $pluginPaths "/axle/plugins-builtin/office-document-accept" }}
 {{- $pluginAllow = append $pluginAllow "office-document-accept" }}
 {{- $_ := set $pluginEntries "office-document-accept" (dict "enabled" true "config" $odaCfg) }}
+{{- end }}
+{{- /* office-word-review (plugins/office-word-review): companion loopback tools for
+     pinned historical version reads and Word review preflight. Same enablement as
+     office-document-accept. */}}
+{{- if or (has "office-documents" .Values.pack.plugins) (has "office-word-review" .Values.pack.plugins) }}
+{{- $odCfg := index $.Values.pack.pluginConfig "office-documents" | default dict }}
+{{- $owrOverride := index $.Values.pack.pluginConfig "office-word-review" | default dict }}
+{{- $owrAgents := index $odCfg "allowedAgents" | default list }}
+{{- if hasKey $owrOverride "allowedAgents" }}{{- $owrAgents = index $owrOverride "allowedAgents" }}{{- end }}
+{{- $owrCfg := dict "allowedAgents" $owrAgents }}
+{{- $mcpPort := int ((($.Values.sidecar | default dict).mcpJwt | default dict).proxyPort | default 0) }}
+{{- if and $.Values.sidecar.enabled $.Values.sidecar.mcpJwt.enabled (gt $mcpPort 0) }}
+{{- $_ := set $owrCfg "mcpUrl" (printf "http://127.0.0.1:%d/mcp/sharepoint" $mcpPort) }}
+{{- end }}
+{{- $pluginPaths = append $pluginPaths "/axle/plugins-builtin/office-word-review" }}
+{{- $pluginAllow = append $pluginAllow "office-word-review" }}
+{{- $_ := set $pluginEntries "office-word-review" (dict "enabled" true "config" $owrCfg) }}
 {{- end }}
 {{- /* Bundled model providers default to openai and xai (opt out via
      gateway.bundledProviderPlugins: []): allow their plugin ids without

@@ -24,6 +24,7 @@ services/gateway-image/
     artifact-outbox/      staged by cloudbuild from plugins/artifact-outbox (placeholder in git; chart always loads it)
     specialist-router/    staged by cloudbuild from plugins/specialist-router (placeholder in git; chart loads it only when gateway.specialistRouter.enabled)
     office-document-accept/ staged by cloudbuild from plugins/office-document-accept (placeholder in git; chart loads it when pack.plugins includes office-documents)
+    office-word-review/ staged by cloudbuild from plugins/office-word-review (placeholder in git; chart loads it when pack.plugins includes office-documents)
   tools/
     rag-mcp.py            stdio MCP shim over the tenant rag-api module (baked at /axle/bin/rag-mcp)
 ```
@@ -38,6 +39,7 @@ services/gateway-image/
 | `/axle/plugins-builtin/artifact-outbox` | read-only | this image (always loaded; persona file handoff) |
 | `/axle/plugins-builtin/specialist-router` | read-only | this image (loaded only when `gateway.specialistRouter.enabled`) |
 | `/axle/plugins-builtin/office-document-accept` | read-only | this image (loaded when `pack.plugins` includes `office-documents`) |
+| `/axle/plugins-builtin/office-word-review` | read-only | this image (loaded when `pack.plugins` includes `office-documents`) |
 | `/opt/openclaw/lib/node_modules/openclaw/dist/extensions/{mattermost,msteams}` | read-only | this image (`@openclaw/<id>@OPENCLAW_VERSION` inside OpenClaw's bundled root, origin `bundled`; enabled per channel by the chart) |
 | `/opt/mempalace` (venv, `bin/mempalace-mcp`, `home/.cache/chroma` ONNX model) | read-only | this image (`MEMPALACE_VERSION`) |
 | `/axle/bin/rag-mcp` | read-only | this image (`tools/rag-mcp.py`) |

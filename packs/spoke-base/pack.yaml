@@ -378,7 +378,11 @@ name: spoke-base
 #   PageForge handoff notes to website-module, mermaid, and google-docs.
 # 0.4.121 (2026-12-30): office-documents 1.4.1. Clean-source redline refuses
 #   protected documents, unresolved revision markup, and no-op replacements.
-version: 0.4.121
+# 0.4.122 (2026-12-31): office-documents 1.5.0 documents pinned historical
+#   version download and Word review preflight; main allows
+#   office_document_download_version, office_document_review_preflight, and
+#   the matching SharePoint MCP names.
+version: 0.4.122
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -451,7 +455,7 @@ skills:
     origin: legacy brand-extraction workflow
   - name: office-documents
     owner: axle-platform
-    description: Create Word and PowerPoint files, save the next Word version, redline, and accept tracked changes into a clean copy through governed SharePoint.
+    description: Create Word and PowerPoint files, save the next Word version, redline, accept tracked changes into a clean copy, and review a Word file against a pinned historical SharePoint version.
     verification: fixtures/office-documents.eval.yaml
     origin: legacy office writers; fixed document tool
   # Doctrine only unless `requires.exec`: no skill here shells out, reaches infrastructure, or names a tenant.
@@ -798,7 +802,7 @@ personas:
     # Doctrine summary; the OpenClaw policy (server__tool names, inherited tools for children) is
     # defaults/agents.local.json5, refreshed every boot under the chart value pack.refreshPersonaPolicy.
     tools:
-      allow: [delegate_to_specialist, sessions_send, sessions_spawn, sessions_yield, sessions_list, message, memory, web_fetch, web_scrape, web_map, web_crawl, web_extract, web_crawl_status, web_crawl_schedule, web_usage, cron, office_document_accept, sharepoint__sharepoint_word_accept_tracked_changes, sharepoint-main__sharepoint_word_accept_tracked_changes, control_api_request, diagram_render, gdrive_doc_insert_image, gdrive_slides_insert_image, pageforge_fetch_image, site_preview_push, mail/*, rag/*, mempalace/*, gdrive/*, github/*, planka/*, planka-main/*, sign-main/*, pageforge_list_folders, pageforge_list_assets, pageforge_resolve_url, pageforge_diagram_read, pageforge_mermaid_read, pageforge_drawio_reference, pageforge_drawio_search_shapes, pageforge_drawio_validate]
+      allow: [delegate_to_specialist, sessions_send, sessions_spawn, sessions_yield, sessions_list, message, memory, web_fetch, web_scrape, web_map, web_crawl, web_extract, web_crawl_status, web_crawl_schedule, web_usage, cron, office_document_accept, office_document_download_version, office_document_review_preflight, sharepoint__sharepoint_word_accept_tracked_changes, sharepoint-main__sharepoint_word_accept_tracked_changes, sharepoint__sharepoint_download_version, sharepoint-main__sharepoint_download_version, sharepoint__sharepoint_word_review_preflight, sharepoint-main__sharepoint_word_review_preflight, control_api_request, diagram_render, gdrive_doc_insert_image, gdrive_slides_insert_image, pageforge_fetch_image, site_preview_push, mail/*, rag/*, mempalace/*, gdrive/*, github/*, planka/*, planka-main/*, sign-main/*, pageforge_list_folders, pageforge_list_assets, pageforge_resolve_url, pageforge_diagram_read, pageforge_mermaid_read, pageforge_drawio_reference, pageforge_drawio_search_shapes, pageforge_drawio_validate]
       deny: [exec, process, gateway]
       byTier: { read: allow, write: allow, destructive: ask, financial: deny, identity: ask, exec: deny }
     delegation:
@@ -940,7 +944,7 @@ files:
   - path: defaults/accounts.local.json5
     sha256: 725a6a1899f96f599e3c33c48296b932141ba84e33b12768385ac7697bc9173e
   - path: defaults/agents.local.json5
-    sha256: fce0bbe5bca52662d6adfd15f48f36a9016cd16b7ce38372ded380caf6c2c29c
+    sha256: a4f37c153ab83ff4939ebe958da64f57f92c6999879a607bbaed2c0c52fb9449
   - path: defaults/bindings.local.json5
     sha256: 9902fadf18e90603fc43ab67fa45afb52b2dd84e69f670301725c25051f29bfe
   - path: defaults/mcp.local.json5
@@ -1126,7 +1130,7 @@ files:
   - path: skills/msteams-comms/references/format.md
     sha256: a7aa87c1d1b2e97990b599381e5973fc3ae8c71c1113a5acae5be85210556a84
   - path: skills/office-documents/SKILL.md
-    sha256: 636f32b5b3ee84f1f3f96d69077e98eadb542c40f9a1cb6210479c80c29b6dfc
+    sha256: 8bc534b181d6378ce4b29c52aa958f597a35a6318ebe071d8106b94af49e2daa
   - path: skills/pageforge-module/SKILL.md
     sha256: 4e0260b67753b913c4f30dc976d2b49e21eb7f2800c65c61e1a4a131bb817208
   - path: skills/prd-draft/SKILL.md

@@ -59,6 +59,7 @@ steps:
         stage artifact-outbox
         stage specialist-router
         stage office-document-accept
+        stage office-word-review
         find services/gateway-image/plugins-builtin -type f | sort
 
   # 1. Anchor check for enabled patches against the exact upstream tarball
@@ -194,6 +195,9 @@ steps:
           test ! -w /axle/plugins-builtin/office-document-accept/package.json
           test -f /axle/plugins-builtin/office-document-accept/package.json
           test -f /axle/plugins-builtin/office-document-accept/dist/index.js
+          test ! -w /axle/plugins-builtin/office-word-review/package.json
+          test -f /axle/plugins-builtin/office-word-review/package.json
+          test -f /axle/plugins-builtin/office-word-review/dist/index.js
           test -f /opt/openclaw/lib/node_modules/openclaw/dist/extensions/mattermost/openclaw.plugin.json
           test -f /opt/openclaw/lib/node_modules/openclaw/dist/extensions/msteams/openclaw.plugin.json
           test ! -w /opt/openclaw/lib/node_modules/openclaw/dist/extensions/mattermost/package.json

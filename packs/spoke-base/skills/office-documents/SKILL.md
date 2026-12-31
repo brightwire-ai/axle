@@ -1,9 +1,9 @@
 ---
 name: office-documents
-description: "Create Word documents and PowerPoint presentations, save a clean Word draft as the next version of an existing file, redline a Word document with tracked changes, and accept tracked changes into a clean copy in the firm's SharePoint. Use for .docx files, .pptx decks, memos, reports, presentations, a new version of a Word file, tracked changes, and accepting tracked changes. Returns a SharePoint file link. Does not accept file bytes or a path."
+description: "Create Word documents and PowerPoint presentations, save a clean Word draft as the next version of an existing file, redline a Word document with tracked changes, accept tracked changes into a clean copy, and review a Word file against a pinned historical SharePoint version. Use for .docx files, .pptx decks, memos, reports, presentations, a new version of a Word file, tracked changes, accepting tracked changes, and pinned version review. Returns a SharePoint file link. Does not accept file bytes or a path."
 metadata:
   owner: axle-platform
-  version: 1.4.1
+  version: 1.5.0
   verification: fixtures/office-documents.eval.yaml
 ---
 
@@ -37,8 +37,10 @@ packaged word-docs and powerpoint-docs writers. No shell or local file is needed
 ## When an Office save fails
 
 These rules apply to `office_document_save`, `office_document_revise`,
-`office_document_redline`, `office_document_accept`, and
-`sharepoint_word_accept_tracked_changes`, on every spoke.
+`office_document_redline`, `office_document_accept`,
+`sharepoint_word_accept_tracked_changes`, `office_document_download_version`,
+`office_document_review_preflight`, `sharepoint_download_version`, and
+`sharepoint_word_review_preflight`, on every spoke.
 
 - Tell the person the exact error text the tool returned, including any `type`,
   `code`, `reason` and `requestId`. Say plainly that the Word or PowerPoint file was
@@ -138,6 +140,28 @@ other package parts are preserved.
 3. Report the new `webUrl` only when the result reports `remainingRevisions` is `0`
    and `textVerified` is `true`. On `isError`, nothing was saved — report the exact
    error and never substitute a plain-text upload.
+
+## Review a Word document against a pinned historical version
+
+Use `office_document_review_preflight` (or `sharepoint_word_review_preflight`)
+when someone wants to compare the current Word file with one earlier SharePoint
+version. First list versions with `sharepoint_list_versions` when that tool is
+available, then pass `site_id`, `drive_id`, `item_id`, and the exact `version_id`.
+Pass `expected_sha256` when the person named a hash. The tools are read-only:
+they do not restore the version, accept tracked changes, or write a sibling.
+
+1. `office_document_download_version` (or `sharepoint_download_version`) returns
+   the pinned bytes and their SHA-256. A denied read is refused. A hash mismatch
+   is refused as stale.
+2. The preflight reports existing revisions, unsupported regions, and tagged
+   content-control anchors on both copies. When `status` is `unsupported`, say
+   so and let the person compare the copies in desktop Word. Do not regenerate
+   the supplied document as a generic draft.
+3. Availability: the default spoke seat allows `office_document_download_version`
+   and `office_document_review_preflight` through the governed SharePoint
+   loopback path, as well as the matching SharePoint MCP names when a SharePoint
+   client is wired. If neither path is available, say so plainly.
+4. On `isError`, nothing was restored or saved. Report the exact error.
 
 ## Save the next version of a Word document
 
