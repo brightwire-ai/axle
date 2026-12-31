@@ -141,20 +141,25 @@ function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
     exchangeProbe: async ({
       kind,
       slug: reqSlug,
+      tenantId,
+      appId,
+      servicePrincipalObjectId,
       mailboxAddress,
       canaryDeniedMailbox,
       inboundRuleName,
       outboundRuleName,
     }) => {
+      const identity = { slug: reqSlug, tenantId, appId, servicePrincipalObjectId };
       if (kind === 'access_boundaries') {
         return {
+          ...identity,
           allowedMailbox: { target: mailboxAddress, inScope: true },
           deniedMailbox: { target: canaryDeniedMailbox, inScope: false },
         };
       }
       if (kind === 'mail_flow_rules') {
         return {
-          slug: reqSlug,
+          ...identity,
           mailboxAddress,
           inboundRuleName,
           outboundRuleName,
@@ -165,8 +170,18 @@ function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
       }
       return null;
     },
-    subscriptionProbe: async ({ slug: reqSlug, mailboxObjectId, mailboxAddress }) => ({
+    subscriptionProbe: async ({
       slug: reqSlug,
+      tenantId,
+      appId,
+      servicePrincipalObjectId,
+      mailboxObjectId,
+      mailboxAddress,
+    }) => ({
+      slug: reqSlug,
+      tenantId,
+      appId,
+      servicePrincipalObjectId,
       mailboxObjectId,
       mailboxAddress,
       active: true,
@@ -174,15 +189,35 @@ function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
       lifecycleUrlValid: true,
       deltaCursorHealthy: true,
     }),
-    replyPathProbe: async ({ slug: reqSlug, mailboxObjectId, mailboxAddress }) => ({
+    replyPathProbe: async ({
+      slug: reqSlug,
+      tenantId,
+      appId,
+      servicePrincipalObjectId,
+      mailboxObjectId,
+      mailboxAddress,
+    }) => ({
       ok: true,
       slug: reqSlug,
+      tenantId,
+      appId,
+      servicePrincipalObjectId,
       mailboxObjectId,
       mailboxAddress,
     }),
-    roundTripVerifier: async ({ slug: reqSlug, mailboxAddress, mailboxObjectId }) => ({
+    roundTripVerifier: async ({
+      slug: reqSlug,
+      tenantId,
+      appId,
+      servicePrincipalObjectId,
+      mailboxAddress,
+      mailboxObjectId,
+    }) => ({
       ...PASSING_ROUND_TRIP,
       slug: reqSlug,
+      tenantId,
+      appId,
+      servicePrincipalObjectId,
       mailboxAddress,
       mailboxObjectId,
     }),
@@ -2057,6 +2092,9 @@ test('review ac4ed619 regressions: verify drift revokes activation and email-tur
       exchangeProbe: async ({
         kind,
         slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
         mailboxAddress,
         canaryDeniedMailbox,
         inboundRuleName,
@@ -2064,11 +2102,18 @@ test('review ac4ed619 regressions: verify drift revokes activation and email-tur
       }) =>
         kind === 'access_boundaries'
           ? {
+              slug: reqSlug,
+              tenantId,
+              appId,
+              servicePrincipalObjectId,
               allowedMailbox: { target: mailboxAddress, inScope: true },
               deniedMailbox: { target: canaryDeniedMailbox, inScope: true },
             }
           : {
               slug: reqSlug,
+              tenantId,
+              appId,
+              servicePrincipalObjectId,
               mailboxAddress,
               inboundRuleName,
               outboundRuleName,
@@ -2155,7 +2200,14 @@ test('review d09fb1cd regressions: verify, activate, and recordRoundTrip reject 
       audit: new FakeAudit(),
       now: nextNow,
       ...baseProbes,
-      subscriptionProbe: async ({ slug: reqSlug, mailboxObjectId, mailboxAddress }) => {
+      subscriptionProbe: async ({
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxObjectId,
+        mailboxAddress,
+      }) => {
         await writer.update(
           'acme',
           { ...VALID_CONFIG_ACME, mailboxAddress: 'agent-acme-v2@example.com' },
@@ -2163,6 +2215,9 @@ test('review d09fb1cd regressions: verify, activate, and recordRoundTrip reject 
         );
         return {
           slug: reqSlug,
+          tenantId,
+          appId,
+          servicePrincipalObjectId,
           mailboxObjectId,
           mailboxAddress,
           active: true,
@@ -2224,9 +2279,24 @@ test('review d09fb1cd regressions: verify, activate, and recordRoundTrip reject 
       audit: new FakeAudit(),
       now: nextNow,
       ...baseProbes,
-      roundTripVerifier: async ({ slug: reqSlug, mailboxAddress, mailboxObjectId }) => {
+      roundTripVerifier: async ({
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxAddress,
+        mailboxObjectId,
+      }) => {
         await writer.disable('acme', {}, 'human:admin');
-        return { ...PASSING_ROUND_TRIP, slug: reqSlug, mailboxAddress, mailboxObjectId };
+        return {
+          ...PASSING_ROUND_TRIP,
+          slug: reqSlug,
+          tenantId,
+          appId,
+          servicePrincipalObjectId,
+          mailboxAddress,
+          mailboxObjectId,
+        };
       },
     });
     await assert.rejects(
@@ -2773,6 +2843,191 @@ test('review 60002a8c regressions: disabling a spoke keeps its mailboxAddress an
           'human:admin',
         ),
       (err) => err.status === 409 && err.details?.error === 'mailbox_collision',
+    );
+  } finally {
+    await close();
+  }
+});
+
+test('review 1471b771 regressions: all probes and round-trip verifier must echo matching spoke/tenant/app/SP bindings', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    const baseProbes = makeAllPassingProbes('acme', ACME_MAILBOX_ID);
+
+    // 1. Access-boundary probe omitting identity bindings -> unavailable (blocks activate)
+    const missingIdSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...baseProbes,
+      exchangeProbe: async ({ kind, mailboxAddress, canaryDeniedMailbox }) =>
+        kind === 'access_boundaries'
+          ? {
+              allowedMailbox: { target: mailboxAddress, inScope: true },
+              deniedMailbox: { target: canaryDeniedMailbox, inScope: false },
+            }
+          : {
+              slug: 'acme',
+              tenantId: TENANT_ID,
+              appId: ACME_APP_ID,
+              servicePrincipalObjectId: ACME_SP_ID,
+              mailboxAddress,
+              inboundRuleName: 'axle-agent-no-external-in-acme',
+              outboundRuleName: 'axle-agent-no-external-out-acme',
+              inboundEnabled: true,
+              outboundEnabled: true,
+              internalOnly: true,
+            },
+    });
+    await missingIdSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    const missRes = await missingIdSvc.verify('acme', {}, 'human:admin');
+    const missAccess = missRes.checks.find((c) => c.id === 'access_boundaries');
+    assert.equal(missAccess.status, 'unavailable');
+    assert.equal(
+      missAccess.subchecks.find((s) => s.name === 'allowed_mailbox_probe').status,
+      'unavailable',
+    );
+    assert.equal(
+      missAccess.subchecks.find((s) => s.name === 'denied_mailbox_probe').status,
+      'unavailable',
+    );
+    await assert.rejects(
+      () => missingIdSvc.activate('acme', {}, 'human:admin'),
+      (err) => err.status === 409,
+    );
+
+    // 2. Access-boundary probe returning mismatched appId -> action_required (blocks activate)
+    const wrongAppSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...baseProbes,
+      exchangeProbe: async ({
+        kind,
+        slug: reqSlug,
+        tenantId,
+        servicePrincipalObjectId,
+        mailboxAddress,
+        canaryDeniedMailbox,
+        inboundRuleName,
+        outboundRuleName,
+      }) =>
+        kind === 'access_boundaries'
+          ? {
+              slug: reqSlug,
+              tenantId,
+              appId: BETA_APP_ID,
+              servicePrincipalObjectId,
+              allowedMailbox: { target: mailboxAddress, inScope: true },
+              deniedMailbox: { target: canaryDeniedMailbox, inScope: false },
+            }
+          : {
+              slug: reqSlug,
+              tenantId,
+              appId: ACME_APP_ID,
+              servicePrincipalObjectId,
+              mailboxAddress,
+              inboundRuleName,
+              outboundRuleName,
+              inboundEnabled: true,
+              outboundEnabled: true,
+              internalOnly: true,
+            },
+    });
+    const wrongAppRes = await wrongAppSvc.verify('acme', {}, 'human:admin');
+    assert.equal(
+      wrongAppRes.checks.find((c) => c.id === 'access_boundaries').status,
+      'action_required',
+    );
+
+    // 3. Mail-flow, subscription, reply-path omitting/mismatching appId/SP fail closed
+    const badOthersSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...baseProbes,
+      exchangeProbe: async ({
+        kind,
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxAddress,
+        canaryDeniedMailbox,
+        inboundRuleName,
+        outboundRuleName,
+      }) =>
+        kind === 'access_boundaries'
+          ? {
+              slug: reqSlug,
+              tenantId,
+              appId,
+              servicePrincipalObjectId,
+              allowedMailbox: { target: mailboxAddress, inScope: true },
+              deniedMailbox: { target: canaryDeniedMailbox, inScope: false },
+            }
+          : {
+              slug: reqSlug,
+              tenantId,
+              appId: BETA_APP_ID,
+              servicePrincipalObjectId,
+              mailboxAddress,
+              inboundRuleName,
+              outboundRuleName,
+              inboundEnabled: true,
+              outboundEnabled: true,
+              internalOnly: true,
+            },
+      subscriptionProbe: async ({ slug: reqSlug, mailboxObjectId }) => ({
+        slug: reqSlug,
+        mailboxObjectId,
+        active: true,
+        ageHours: 1,
+        lifecycleUrlValid: true,
+        deltaCursorHealthy: true,
+      }),
+      replyPathProbe: async ({ slug: reqSlug, tenantId, appId, mailboxObjectId }) => ({
+        ok: true,
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId: BETA_SP_ID,
+        mailboxObjectId,
+      }),
+    });
+    const badOthers = await badOthersSvc.verify('acme', {}, 'human:admin');
+    assert.equal(
+      badOthers.checks.find((c) => c.id === 'mail_flow_rules').status,
+      'action_required',
+    );
+    assert.equal(
+      badOthers.checks.find((c) => c.id === 'inbound_subscription').status,
+      'unavailable',
+    );
+    assert.equal(
+      badOthers.checks.find((c) => c.id === 'governed_reply_path').status,
+      'action_required',
+    );
+
+    // 4. roundTripVerifier omitting/mismatching appId rejects with 502
+    const goodSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...baseProbes,
+    });
+    await goodSvc.verify('acme', {}, 'human:admin');
+    await goodSvc.activate('acme', {}, 'human:admin');
+    const badRtSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...baseProbes,
+      roundTripVerifier: async ({ slug: reqSlug, mailboxAddress, mailboxObjectId }) => ({
+        ...PASSING_ROUND_TRIP,
+        slug: reqSlug,
+        mailboxAddress,
+        mailboxObjectId,
+      }),
+    });
+    await assert.rejects(
+      () => badRtSvc.recordRoundTrip('acme', {}, 'human:admin'),
+      (err) => err.status === 502,
     );
   } finally {
     await close();

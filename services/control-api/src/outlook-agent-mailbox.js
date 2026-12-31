@@ -104,12 +104,32 @@ const ALL_ROUND_TRIP_KEYS = CORE_ROUND_TRIP_KEYS;
 const ROUND_TRIP_KEY_SET = new Set(ALL_ROUND_TRIP_KEYS);
 const ROUND_TRIP_BINDING_KEYS = new Set([
   'slug',
+  'tenantId',
+  'appId',
+  'servicePrincipalObjectId',
+  'canaryDeniedMailbox',
   'mailboxAddress',
   'mailboxObjectId',
   'mailboxId',
   'target',
   'mailbox',
 ]);
+
+function checkProbeIdentityBindings(primary, expected, envelope = null) {
+  const fields = ['slug', 'tenantId', 'appId', 'servicePrincipalObjectId'];
+  for (const field of fields) {
+    const want = String(expected?.[field] || '')
+      .trim()
+      .toLowerCase();
+    if (!want) return 'missing';
+    const pVal = typeof primary?.[field] === 'string' ? primary[field].trim().toLowerCase() : '';
+    const eVal =
+      envelope && typeof envelope?.[field] === 'string' ? envelope[field].trim().toLowerCase() : '';
+    if (!pVal && !eVal) return 'missing';
+    if ((pVal && pVal !== want) || (eVal && eVal !== want)) return 'mismatch';
+  }
+  return 'ok';
+}
 
 const READY_REQUIREMENT_NOTICE =
   'Ready appears only after a live synthetic round trip succeeds. Microsoft sign-in, copying the script, or saving a draft is insufficient.';
@@ -2286,10 +2306,16 @@ export class OutlookAgentMailbox {
           mailboxAddress: address,
           canaryDeniedMailbox: hasValidCanary ? canary : '',
         });
+        const expectedIdentity = {
+          slug,
+          tenantId: row.tenant_id || '',
+          appId,
+          servicePrincipalObjectId: spId,
+        };
         allowedSubcheck = this._normalizeProbeSubcheck(
           'allowed_mailbox_probe',
           probe?.allowedMailbox,
-          { expectedInScope: true, target: address },
+          { expectedInScope: true, target: address, expectedIdentity, envelope: probe },
         );
         deniedSubcheck = !hasValidCanary
           ? {
@@ -2301,6 +2327,8 @@ export class OutlookAgentMailbox {
           : this._normalizeProbeSubcheck('denied_mailbox_probe', probe?.deniedMailbox, {
               expectedInScope: false,
               target: canary,
+              expectedIdentity,
+              envelope: probe,
             });
       } catch (err) {
         const status =
@@ -2382,7 +2410,11 @@ export class OutlookAgentMailbox {
     };
   }
 
-  _normalizeProbeSubcheck(name, result, { expectedInScope, target }) {
+  _normalizeProbeSubcheck(
+    name,
+    result,
+    { expectedInScope, target, expectedIdentity = null, envelope = null },
+  ) {
     if (!result || typeof result !== 'object') {
       return {
         name,
@@ -2436,6 +2468,25 @@ export class OutlookAgentMailbox {
           status: 'action_required',
           detail: 'Exchange probe response target did not match the configured mailbox address.',
         };
+      }
+      if (expectedIdentity) {
+        const idCheck = checkProbeIdentityBindings(result, expectedIdentity, envelope);
+        if (idCheck === 'missing') {
+          return {
+            name,
+            status: 'unavailable',
+            detail:
+              'Exchange probe response omitted required spoke/tenant/app/service-principal bindings.',
+          };
+        }
+        if (idCheck === 'mismatch') {
+          return {
+            name,
+            status: 'action_required',
+            detail:
+              'Exchange probe response identity bindings did not match this spoke or dedicated app.',
+          };
+        }
       }
       return {
         name,
@@ -2526,6 +2577,40 @@ export class OutlookAgentMailbox {
             status: 'action_required',
             summary:
               'Exchange transport rule probe response did not match this spoke, mailbox, or transport rules.',
+            detail: null,
+            nextAction: `Verify in Exchange Online PowerShell: ${verifyCmd}`,
+            actor: 'microsoft_admin',
+            checkedAt,
+            subchecks: [],
+          };
+        }
+        const idCheck = checkProbeIdentityBindings(res, {
+          slug,
+          tenantId: row.tenant_id || '',
+          appId: row.app_id || '',
+          servicePrincipalObjectId: row.service_principal_object_id || '',
+        });
+        if (idCheck === 'missing') {
+          return {
+            id: 'mail_flow_rules',
+            label,
+            status: 'unavailable',
+            summary:
+              'Exchange transport rule probe response omitted required spoke/tenant/app/service-principal bindings.',
+            detail: null,
+            nextAction: `Verify in Exchange Online PowerShell: ${verifyCmd}`,
+            actor: 'hub_admin',
+            checkedAt,
+            subchecks: [],
+          };
+        }
+        if (idCheck === 'mismatch') {
+          return {
+            id: 'mail_flow_rules',
+            label,
+            status: 'action_required',
+            summary:
+              'Exchange transport rule probe response identity bindings did not match this spoke or dedicated app.',
             detail: null,
             nextAction: `Verify in Exchange Online PowerShell: ${verifyCmd}`,
             actor: 'microsoft_admin',
@@ -2678,6 +2763,40 @@ export class OutlookAgentMailbox {
             label,
             status: 'action_required',
             summary: 'Inbound subscription probe response did not match this spoke or mailbox.',
+            detail: null,
+            nextAction: defaultNextAction,
+            actor: 'hub_admin',
+            checkedAt,
+            subchecks: [],
+          };
+        }
+        const idCheck = checkProbeIdentityBindings(res, {
+          slug,
+          tenantId: row.tenant_id || '',
+          appId: row.app_id || '',
+          servicePrincipalObjectId: row.service_principal_object_id || '',
+        });
+        if (idCheck === 'missing') {
+          return {
+            id: 'inbound_subscription',
+            label,
+            status: 'unavailable',
+            summary:
+              'Inbound subscription probe response omitted required spoke/tenant/app/service-principal bindings.',
+            detail: null,
+            nextAction: defaultNextAction,
+            actor: 'hub_admin',
+            checkedAt,
+            subchecks: [],
+          };
+        }
+        if (idCheck === 'mismatch') {
+          return {
+            id: 'inbound_subscription',
+            label,
+            status: 'action_required',
+            summary:
+              'Inbound subscription probe response identity bindings did not match this spoke or dedicated app.',
             detail: null,
             nextAction: defaultNextAction,
             actor: 'hub_admin',
@@ -2883,6 +3002,40 @@ export class OutlookAgentMailbox {
             subchecks: [],
           };
         }
+        const idCheck = checkProbeIdentityBindings(res, {
+          slug,
+          tenantId: row.tenant_id || '',
+          appId: row.app_id || '',
+          servicePrincipalObjectId: row.service_principal_object_id || '',
+        });
+        if (idCheck === 'missing') {
+          return {
+            id: 'governed_reply_path',
+            label,
+            status: 'unavailable',
+            summary:
+              'Governed reply path probe response omitted required spoke/tenant/app/service-principal bindings.',
+            detail: null,
+            nextAction: 'Fix the governed reply path probe binding and re-run Verify.',
+            actor: 'hub_admin',
+            checkedAt,
+            subchecks: [],
+          };
+        }
+        if (idCheck === 'mismatch') {
+          return {
+            id: 'governed_reply_path',
+            label,
+            status: 'action_required',
+            summary:
+              'Governed reply path probe response identity bindings did not match this spoke or dedicated app.',
+            detail: null,
+            nextAction: 'Fix the governed reply path probe binding and re-run Verify.',
+            actor: 'hub_admin',
+            checkedAt,
+            subchecks: [],
+          };
+        }
         return null;
       };
       if (res?.status && NON_PASSING_CHECK_STATUSES.has(res.status)) {
@@ -3071,18 +3224,22 @@ export class OutlookAgentMailbox {
       );
     }
 
-    const resSlug = typeof rawResult?.slug === 'string' ? rawResult.slug.trim().toLowerCase() : '';
     const rawAddr = rawResult?.mailboxAddress ?? rawResult?.target ?? rawResult?.mailbox;
     const resAddr = typeof rawAddr === 'string' ? rawAddr.trim().toLowerCase() : '';
     const rawObjId = rawResult?.mailboxObjectId ?? rawResult?.mailboxId;
     const resObjId = typeof rawObjId === 'string' ? rawObjId.trim().toLowerCase() : '';
     const expectedAddr = (row.mailbox_address || '').trim().toLowerCase();
     const expectedObjId = (row.mailbox_object_id || '').trim().toLowerCase();
+    const idCheck = checkProbeIdentityBindings(rawResult, {
+      slug,
+      tenantId: row.tenant_id || '',
+      appId: row.app_id || '',
+      servicePrincipalObjectId: row.service_principal_object_id || '',
+    });
     if (
-      !resSlug ||
+      idCheck !== 'ok' ||
       !resAddr ||
       !resObjId ||
-      resSlug !== slug.toLowerCase() ||
       resAddr !== expectedAddr ||
       resObjId !== expectedObjId
     ) {
