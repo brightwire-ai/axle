@@ -97,6 +97,13 @@ async function createPgPool() {
 
 function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
   return {
+    fleet: { repo: 'example-org/fleet', base: 'main' },
+    github: {
+      headSha: async () => 'deadbeef',
+      getFile: async () => {
+        throw Object.assign(new Error('Not Found'), { status: 404 });
+      },
+    },
     graphClient: {
       credentialPresent: true,
       secrets: () => ['super-secret-graph-value-12345'],
@@ -784,6 +791,13 @@ apps:
     const mixedSvc = new OutlookAgentMailbox({
       pool,
       audit: mixedAudit,
+      fleet: { repo: 'example-org/fleet', base: 'main' },
+      github: {
+        headSha: async () => 'deadbeef',
+        getFile: async () => {
+          throw Object.assign(new Error('Not Found'), { status: 404 });
+        },
+      },
       graphClient: {
         credentialPresent: true,
         secrets: () => [secretVal],
@@ -899,6 +913,13 @@ test('PUT accepts null optional fields, round-trip requires crossSpokeIsolationV
     const svc = new OutlookAgentMailbox({
       pool,
       audit: { append: async () => ({}) },
+      fleet: { repo: 'example-org/fleet', base: 'main' },
+      github: {
+        headSha: async () => 'deadbeef',
+        getFile: async () => {
+          throw Object.assign(new Error('Not Found'), { status: 404 });
+        },
+      },
       graphClient: {
         credentialPresent: true,
         graphUrl: 'https://graph.microsoft.com/v1.0',
@@ -1635,4 +1656,161 @@ test('review cff39a13 regressions: required canaryDeniedMailbox, target-bound Ex
   } finally {
     await close();
   }
+});
+
+test('review 4502f043 regressions: unconfigured fleet check fails closed on verify/activate and Exchange script aborts on drift', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    // 1. Without github/fleet.repo, update saves draft, verify fails closed (unavailable), and activate throws 503
+    const baseProbes = makeAllPassingProbes('acme', ACME_MAILBOX_ID);
+    const noFleetSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...baseProbes,
+      github: null,
+      fleet: {},
+    });
+    const draft = await noFleetSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    assert.equal(draft.activationState, 'inactive');
+    const verifyRes = await noFleetSvc.verify('acme', {}, 'human:admin');
+    const accessCheck = verifyRes.checks.find((c) => c.id === 'access_boundaries');
+    assert.equal(accessCheck.status, 'unavailable');
+    assert.ok(accessCheck.subchecks.every((s) => s.status === 'unavailable'));
+    await assert.rejects(
+      () => noFleetSvc.activate('acme', {}, 'human:admin'),
+      (err) => err.status === 503 && err.details?.error === 'fleet_collision_unavailable',
+    );
+  } finally {
+    await close();
+  }
+
+  // 2. Generated PowerShell script never overwrites scopes/rules and sets ownership comment
+  const script = buildExchangeSetupScript({
+    slug: 'acme',
+    mode: 'existing',
+    mailboxAddress: 'agent-acme@example.com',
+    tenantId: TENANT_ID,
+    appId: ACME_APP_ID,
+    servicePrincipalObjectId: ACME_SP_ID,
+    canaryDeniedMailbox: 'other-mailbox@example.com',
+  });
+  assert.doesNotMatch(script, /\bSet-ManagementScope\b/);
+  assert.doesNotMatch(script, /\bSet-TransportRule\b/);
+  assert.match(script, /-Comments \$RuleOwnershipComment/);
+  assert.match(script, /\$RuleOwnershipComment = "axle-email-spoke:acme mailbox:\$MailboxAddress"/);
+
+  // Live pwsh StrictMode test for mailbox CustomAttribute1, ManagementScope, and TransportRule drift guards
+  let hasPwsh = true;
+  try {
+    execFileSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], {
+      stdio: 'ignore',
+    });
+  } catch {
+    hasPwsh = false;
+  }
+  if (!hasPwsh) return;
+
+  const preamble = [
+    'Set-StrictMode -Version Latest',
+    "$ErrorActionPreference = 'Stop'",
+    "$MailboxAddress = 'agent-acme@example.com'",
+    "$CustomAttr = 'axle-email-channel-acme'",
+    "$ScopeName = 'axle-email-acme'",
+    "$InboundRuleName = 'axle-agent-no-external-in-acme'",
+    "$OutboundRuleName = 'axle-agent-no-external-out-acme'",
+    `$ExpectedFilter = "PrimarySmtpAddress -eq '$MailboxAddress'"`,
+    '$RuleOwnershipComment = "axle-email-spoke:acme mailbox:$MailboxAddress"',
+    'function Set-Mailbox { throw "MUTATED_MAILBOX" }',
+    'function Enable-TransportRule { throw "ENABLED_RULE" }',
+    'function New-ManagementScope { throw "CREATED_SCOPE" }',
+    'function New-TransportRule { throw "CREATED_RULE" }',
+    '$PSCmdlet = [pscustomobject]@{}',
+    '$PSCmdlet | Add-Member -MemberType ScriptMethod -Name ShouldProcess -Value { param($t,$a) $true }',
+  ].join('\n');
+
+  const scopeStart = script.indexOf('$existingScope = Get-ManagementScope');
+  const scopeEnd = script.indexOf('# 4. Per-spoke Exchange RBAC role assignments.');
+  const ruleStart = script.indexOf('$inRule = Get-TransportRule');
+  const ruleEnd = script.indexOf('# 6. Post-apply read-only verification.');
+  const attrStart = script.indexOf('if ($null -ne $existingMailbox) {');
+  const attrEnd = script.indexOf(
+    'if ($PSCmdlet.ShouldProcess($MailboxAddress, "Ensure MessageCopyForSentAsEnabled',
+  );
+  assert.ok(scopeStart > 0 && scopeEnd > scopeStart);
+  assert.ok(ruleStart > 0 && ruleEnd > ruleStart);
+  assert.ok(attrStart > 0 && attrEnd > attrStart);
+
+  const runPs = (body) =>
+    execFileSync('pwsh', ['-NoProfile', '-Command', `${preamble}\n${body}`], {
+      encoding: 'utf8',
+    }).trim();
+
+  // Matching scope + matching owned rules pass with zero mutations
+  assert.match(
+    runPs(`
+      function Get-ManagementScope { [pscustomobject]@{ RecipientFilter = $ExpectedFilter } }
+      function Get-TransportRule {
+        param($Identity)
+        if ($Identity -eq $InboundRuleName) {
+          return [pscustomobject]@{ Comments = $RuleOwnershipComment; FromScope = 'NotInOrganization'; SentTo = @($MailboxAddress); State = 'Enabled' }
+        }
+        return [pscustomobject]@{ Comments = $RuleOwnershipComment; SentToScope = 'NotInOrganization'; From = @($MailboxAddress); State = 'Enabled' }
+      }
+      ${script.slice(scopeStart, scopeEnd)}
+      ${script.slice(ruleStart, ruleEnd)}
+    `),
+    /already matches ownership and targeting/,
+  );
+
+  // Drifted RecipientFilter aborts
+  assert.throws(
+    () =>
+      runPs(`
+        function Get-ManagementScope { [pscustomobject]@{ RecipientFilter = "PrimarySmtpAddress -eq 'other@example.com'" } }
+        ${script.slice(scopeStart, scopeEnd)}
+      `),
+    /drifted RecipientFilter/,
+  );
+
+  // Missing ownership marker on inbound rule aborts without mutating
+  assert.throws(
+    () =>
+      runPs(`
+        function Get-TransportRule {
+          param($Identity)
+          if ($Identity -eq $InboundRuleName) {
+            return [pscustomobject]@{ Comments = 'someone-else'; FromScope = 'NotInOrganization'; SentTo = @($MailboxAddress); State = 'Enabled' }
+          }
+          return [pscustomobject]@{ Comments = $RuleOwnershipComment; SentToScope = 'NotInOrganization'; From = @($MailboxAddress); State = 'Enabled' }
+        }
+        ${script.slice(ruleStart, ruleEnd)}
+      `),
+    /unexpected ownership or targeting/,
+  );
+
+  // Wrong mailbox targeting on outbound rule aborts without mutating
+  assert.throws(
+    () =>
+      runPs(`
+        function Get-TransportRule {
+          param($Identity)
+          if ($Identity -eq $InboundRuleName) {
+            return [pscustomobject]@{ Comments = $RuleOwnershipComment; FromScope = 'NotInOrganization'; SentTo = @($MailboxAddress); State = 'Enabled' }
+          }
+          return [pscustomobject]@{ Comments = $RuleOwnershipComment; SentToScope = 'NotInOrganization'; From = @('other@example.com'); State = 'Enabled' }
+        }
+        ${script.slice(ruleStart, ruleEnd)}
+      `),
+    /unexpected ownership or targeting/,
+  );
+
+  // Drifted CustomAttribute1 on mailbox aborts before Set-Mailbox
+  assert.throws(
+    () =>
+      runPs(`
+        $existingMailbox = [pscustomobject]@{ CustomAttribute1 = 'axle-email-channel-other' }
+        ${script.slice(attrStart, attrEnd)}
+      `),
+    /already has CustomAttribute1/,
+  );
 });

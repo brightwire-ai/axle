@@ -416,6 +416,7 @@ export function buildExchangeSetupScript(input = {}) {
     `$CustomAttr = '${names.customAttributeValue}'`,
     `$SpDisplayName = '${names.appDisplayName}'`,
     `$ExpectedFilter = "PrimarySmtpAddress -eq '$MailboxAddress'"`,
+    `$RuleOwnershipComment = "axle-email-spoke:${slug} mailbox:$MailboxAddress"`,
     '',
     'if ($DeniedMailboxAddress.ToLowerInvariant() -eq $MailboxAddress.ToLowerInvariant()) {',
     '  throw "DeniedMailboxAddress must be a different mailbox than MailboxAddress."',
@@ -487,15 +488,22 @@ export function buildExchangeSetupScript(input = {}) {
     '  }',
     '  Write-Host "[ok] Verified connected Microsoft tenant: $actualTenantId"',
     '',
-    '  # 1. Shared mailbox setup (idempotent, blocks sign-in reminder, MessageCopyForSentAsEnabled, CustomAttribute1).',
+    '  # 1. Shared mailbox setup (abort on CustomAttribute1 drift, blocks sign-in reminder, MessageCopyForSentAsEnabled, CustomAttribute1).',
     ...mailboxStep.map((l) => `  ${l}`),
+    '  if ($null -ne $existingMailbox) {',
+    "    $attrProp = $existingMailbox.PSObject.Properties['CustomAttribute1']",
+    "    $existingAttr = if ($null -ne $attrProp -and $null -ne $attrProp.Value) { ([string]$attrProp.Value).Trim() } else { '' }",
+    '    if ($existingAttr -and $existingAttr -ne $CustomAttr) {',
+    "      throw \"Mailbox $MailboxAddress already has CustomAttribute1='$existingAttr' (expected empty or '$CustomAttr'). Aborting to avoid clobbering another binding.\"",
+    '    }',
+    '  }',
     '  if ($PSCmdlet.ShouldProcess($MailboxAddress, "Ensure MessageCopyForSentAsEnabled and CustomAttribute1")) {',
     '    Set-Mailbox -Identity $MailboxAddress -MessageCopyForSentAsEnabled $true -CustomAttribute1 $CustomAttr',
     '    Write-Host "[ok] Ensured MessageCopyForSentAsEnabled and CustomAttribute1=$CustomAttr on $MailboxAddress"',
     '  }',
     '  Write-Host "[reminder] Ensure Entra sign-in is blocked (accountEnabled = false) for $MailboxAddress in Microsoft 365 Admin Center."',
     '',
-    '  # 2. Exchange service principal for the spoke dedicated app (skip if present).',
+    '  # 2. Exchange service principal for the spoke dedicated app (validate ownership if present).',
     '  $exoSp = Get-ServicePrincipal -Identity $ServicePrincipalObjectId -ErrorAction SilentlyContinue',
     '  if ($null -eq $exoSp) {',
     '    $exoSp = Get-ServicePrincipal -ErrorAction SilentlyContinue | Where-Object { $_.AppId -eq $AppId } | Select-Object -First 1',
@@ -506,22 +514,33 @@ export function buildExchangeSetupScript(input = {}) {
     '      Write-Host "[created] Exchange service principal $ServicePrincipalObjectId for app $AppId"',
     '    }',
     '  } else {',
-    '    Write-Host "[ok] Exchange service principal already present for app $AppId"',
+    "    $spAppProp = $exoSp.PSObject.Properties['AppId']",
+    "    $spObjProp = $exoSp.PSObject.Properties['ObjectId']",
+    "    $existingSpAppId = if ($null -ne $spAppProp -and $null -ne $spAppProp.Value) { ([string]$spAppProp.Value).Trim().ToLowerInvariant() } else { '' }",
+    "    $existingSpObjId = if ($null -ne $spObjProp -and $null -ne $spObjProp.Value) { ([string]$spObjProp.Value).Trim().ToLowerInvariant() } else { '' }",
+    '    if ($existingSpAppId -ne $AppId.ToLowerInvariant()) {',
+    "      throw \"Exchange service principal already exists with drifted AppId='$existingSpAppId' (expected '$AppId'). Aborting.\"",
+    '    }',
+    '    if ($existingSpObjId -and $existingSpObjId -ne $ServicePrincipalObjectId.ToLowerInvariant()) {',
+    "      throw \"Exchange service principal already exists with drifted ObjectId='$existingSpObjId' (expected '$ServicePrincipalObjectId'). Aborting.\"",
+    '    }',
+    '    Write-Host "[ok] Exchange service principal already matches app $AppId ($ServicePrincipalObjectId)"',
     '  }',
     '',
-    '  # 3. Per-spoke management scope strictly filtering to PrimarySmtpAddress.',
+    '  # 3. Per-spoke management scope strictly filtering to PrimarySmtpAddress (abort on drift).',
     '  $existingScope = Get-ManagementScope -Identity $ScopeName -ErrorAction SilentlyContinue',
     '  if ($null -eq $existingScope) {',
     '    if ($PSCmdlet.ShouldProcess($ScopeName, "Create management scope")) {',
     '      $null = New-ManagementScope -Name $ScopeName -RecipientRestrictionFilter $ExpectedFilter',
     '      Write-Host "[created] Management scope $ScopeName ($ExpectedFilter)"',
     '    }',
-    '  } elseif ($existingScope.RecipientFilter -ne $ExpectedFilter) {',
-    '    if ($PSCmdlet.ShouldProcess($ScopeName, "Update management scope filter")) {',
-    '      Set-ManagementScope -Identity $ScopeName -RecipientRestrictionFilter $ExpectedFilter',
-    '      Write-Host "[updated] Management scope $ScopeName filter to $ExpectedFilter"',
-    '    }',
     '  } else {',
+    "    $filterProp = $existingScope.PSObject.Properties['RecipientFilter']",
+    "    if ($null -eq $filterProp) { $filterProp = $existingScope.PSObject.Properties['RecipientRestrictionFilter'] }",
+    "    $existingFilter = if ($null -ne $filterProp -and $null -ne $filterProp.Value) { ([string]$filterProp.Value).Trim() } else { '' }",
+    '    if ($existingFilter -ne $ExpectedFilter) {',
+    "      throw \"Management scope $ScopeName already exists with drifted RecipientFilter='$existingFilter' (expected '$ExpectedFilter'). Remove or repair it manually before re-running.\"",
+    '    }',
     '    Write-Host "[ok] Management scope $ScopeName already matches $ExpectedFilter"',
     '  }',
     '',
@@ -549,32 +568,62 @@ export function buildExchangeSetupScript(input = {}) {
     '    }',
     '  }',
     '',
-    '  # 5. Per-spoke internal-only transport rules.',
+    '  # 5. Per-spoke internal-only transport rules (ownership marker + abort on drift).',
     '  $inRule = Get-TransportRule -Identity $InboundRuleName -ErrorAction SilentlyContinue',
     '  if ($null -eq $inRule) {',
     '    if ($PSCmdlet.ShouldProcess($InboundRuleName, "Create inbound internal-only transport rule")) {',
-    "      $null = New-TransportRule -Name $InboundRuleName -FromScope 'NotInOrganization' -SentTo $MailboxAddress -RejectMessageReasonText 'External mail is not accepted by this internal agent mailbox.' -Enabled $true",
+    "      $null = New-TransportRule -Name $InboundRuleName -FromScope 'NotInOrganization' -SentTo $MailboxAddress -RejectMessageReasonText 'External mail is not accepted by this internal agent mailbox.' -Comments $RuleOwnershipComment -Enabled $true",
     '      Write-Host "[created] Transport rule $InboundRuleName"',
     '    }',
     '  } else {',
-    '    if ($PSCmdlet.ShouldProcess($InboundRuleName, "Ensure inbound transport rule is enabled and scoped")) {',
-    "      Set-TransportRule -Identity $InboundRuleName -FromScope 'NotInOrganization' -SentTo $MailboxAddress -RejectMessageReasonText 'External mail is not accepted by this internal agent mailbox.'",
-    '      Enable-TransportRule -Identity $InboundRuleName -Confirm:$false',
-    '      Write-Host "[ok] Ensured transport rule $InboundRuleName is enabled"',
+    "    $inCommentsProp = $inRule.PSObject.Properties['Comments']",
+    "    $inFromScopeProp = $inRule.PSObject.Properties['FromScope']",
+    "    $inSentToProp = $inRule.PSObject.Properties['SentTo']",
+    "    $inStateProp = $inRule.PSObject.Properties['State']",
+    "    $inComments = if ($null -ne $inCommentsProp -and $null -ne $inCommentsProp.Value) { ([string]$inCommentsProp.Value).Trim() } else { '' }",
+    "    $inFromScope = if ($null -ne $inFromScopeProp -and $null -ne $inFromScopeProp.Value) { ([string]$inFromScopeProp.Value).Trim() } else { '' }",
+    '    $inSentTo = @()',
+    '    if ($null -ne $inSentToProp -and $null -ne $inSentToProp.Value) { $inSentTo = @($inSentToProp.Value | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() } | Where-Object { $_ }) }',
+    "    $inState = if ($null -ne $inStateProp -and $null -ne $inStateProp.Value) { ([string]$inStateProp.Value).Trim() } else { '' }",
+    "    if ($inComments -ne $RuleOwnershipComment -or $inFromScope -ne 'NotInOrganization' -or $inSentTo.Count -ne 1 -or $inSentTo[0] -ne $MailboxAddress.ToLowerInvariant()) {",
+    "      throw \"Transport rule $InboundRuleName already exists with unexpected ownership or targeting (Comments='$inComments', FromScope='$inFromScope', SentTo='$($inSentTo -join ',')'). Remove or repair it manually before re-running.\"",
+    '    }',
+    "    if ($inState -ne 'Enabled') {",
+    '      if ($PSCmdlet.ShouldProcess($InboundRuleName, "Enable verified inbound transport rule")) {',
+    '        Enable-TransportRule -Identity $InboundRuleName -Confirm:$false',
+    '        Write-Host "[enabled] Transport rule $InboundRuleName"',
+    '      }',
+    '    } else {',
+    '      Write-Host "[ok] Transport rule $InboundRuleName already matches ownership and targeting"',
     '    }',
     '  }',
     '',
     '  $outRule = Get-TransportRule -Identity $OutboundRuleName -ErrorAction SilentlyContinue',
     '  if ($null -eq $outRule) {',
     '    if ($PSCmdlet.ShouldProcess($OutboundRuleName, "Create outbound internal-only transport rule")) {',
-    "      $null = New-TransportRule -Name $OutboundRuleName -From $MailboxAddress -SentToScope 'NotInOrganization' -RejectMessageReasonText 'This internal agent mailbox cannot send mail outside the organization.' -Enabled $true",
+    "      $null = New-TransportRule -Name $OutboundRuleName -From $MailboxAddress -SentToScope 'NotInOrganization' -RejectMessageReasonText 'This internal agent mailbox cannot send mail outside the organization.' -Comments $RuleOwnershipComment -Enabled $true",
     '      Write-Host "[created] Transport rule $OutboundRuleName"',
     '    }',
     '  } else {',
-    '    if ($PSCmdlet.ShouldProcess($OutboundRuleName, "Ensure outbound transport rule is enabled and scoped")) {',
-    "      Set-TransportRule -Identity $OutboundRuleName -From $MailboxAddress -SentToScope 'NotInOrganization' -RejectMessageReasonText 'This internal agent mailbox cannot send mail outside the organization.'",
-    '      Enable-TransportRule -Identity $OutboundRuleName -Confirm:$false',
-    '      Write-Host "[ok] Ensured transport rule $OutboundRuleName is enabled"',
+    "    $outCommentsProp = $outRule.PSObject.Properties['Comments']",
+    "    $outSentToScopeProp = $outRule.PSObject.Properties['SentToScope']",
+    "    $outFromProp = $outRule.PSObject.Properties['From']",
+    "    $outStateProp = $outRule.PSObject.Properties['State']",
+    "    $outComments = if ($null -ne $outCommentsProp -and $null -ne $outCommentsProp.Value) { ([string]$outCommentsProp.Value).Trim() } else { '' }",
+    "    $outSentToScope = if ($null -ne $outSentToScopeProp -and $null -ne $outSentToScopeProp.Value) { ([string]$outSentToScopeProp.Value).Trim() } else { '' }",
+    '    $outFrom = @()',
+    '    if ($null -ne $outFromProp -and $null -ne $outFromProp.Value) { $outFrom = @($outFromProp.Value | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() } | Where-Object { $_ }) }',
+    "    $outState = if ($null -ne $outStateProp -and $null -ne $outStateProp.Value) { ([string]$outStateProp.Value).Trim() } else { '' }",
+    "    if ($outComments -ne $RuleOwnershipComment -or $outSentToScope -ne 'NotInOrganization' -or $outFrom.Count -ne 1 -or $outFrom[0] -ne $MailboxAddress.ToLowerInvariant()) {",
+    "      throw \"Transport rule $OutboundRuleName already exists with unexpected ownership or targeting (Comments='$outComments', SentToScope='$outSentToScope', From='$($outFrom -join ',')'). Remove or repair it manually before re-running.\"",
+    '    }',
+    "    if ($outState -ne 'Enabled') {",
+    '      if ($PSCmdlet.ShouldProcess($OutboundRuleName, "Enable verified outbound transport rule")) {',
+    '        Enable-TransportRule -Identity $OutboundRuleName -Confirm:$false',
+    '        Write-Host "[enabled] Transport rule $OutboundRuleName"',
+    '      }',
+    '    } else {',
+    '      Write-Host "[ok] Transport rule $OutboundRuleName already matches ownership and targeting"',
     '    }',
     '  }',
     '',
@@ -1067,8 +1116,17 @@ export class OutlookAgentMailbox {
   }
 
   async _checkFleetAppCollision(slug, appId, spId) {
-    if (!this.github || !this.fleet.repo || (!appId && !spId)) {
-      return { collision: null, unavailable: false, notice: null };
+    if (!appId && !spId) {
+      return { collision: null, unavailable: false, reason: null, notice: null };
+    }
+    if (!this.github || !this.fleet.repo) {
+      return {
+        collision: null,
+        unavailable: true,
+        reason: 'unconfigured',
+        notice:
+          'Fleet repository GitHub client is not configured; cannot verify Entra identity uniqueness against fleet graph-permissions manifests.',
+      };
     }
     try {
       const ref =
@@ -1100,6 +1158,7 @@ export class OutlookAgentMailbox {
             return {
               collision: null,
               unavailable: true,
+              reason: 'error',
               notice: 'Could not inspect fleet graph-permissions manifests.',
             };
           }
@@ -1122,17 +1181,19 @@ export class OutlookAgentMailbox {
             return {
               collision: 'fleet_app_reused',
               unavailable: false,
+              reason: null,
               notice:
                 'Configured identity matches an existing Entra app in fleet graph-permissions manifests; a dedicated per-spoke app is required.',
             };
           }
         }
       }
-      return { collision: null, unavailable: false, notice: null };
+      return { collision: null, unavailable: false, reason: null, notice: null };
     } catch {
       return {
         collision: null,
         unavailable: true,
+        reason: 'error',
         notice: 'Could not inspect fleet graph-permissions manifests.',
       };
     }
@@ -1385,7 +1446,7 @@ export class OutlookAgentMailbox {
       input.appId,
       input.servicePrincipalObjectId,
     );
-    if (fleetIdentityCollision.unavailable) {
+    if (fleetIdentityCollision.unavailable && fleetIdentityCollision.reason !== 'unconfigured') {
       throw new HttpError(
         503,
         'Could not verify Entra identity uniqueness against fleet graph-permissions manifests; try again once GitHub is reachable.',
