@@ -135,7 +135,14 @@ function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
         return { ok: false, status: 404, reason: 'unexpected path' };
       },
     },
-    exchangeProbe: async ({ kind, mailboxAddress, canaryDeniedMailbox }) => {
+    exchangeProbe: async ({
+      kind,
+      slug: reqSlug,
+      mailboxAddress,
+      canaryDeniedMailbox,
+      inboundRuleName,
+      outboundRuleName,
+    }) => {
       if (kind === 'access_boundaries') {
         return {
           allowedMailbox: { target: mailboxAddress, inScope: true },
@@ -143,17 +150,33 @@ function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
         };
       }
       if (kind === 'mail_flow_rules') {
-        return { inboundEnabled: true, outboundEnabled: true, internalOnly: true };
+        return {
+          slug: reqSlug,
+          mailboxAddress,
+          inboundRuleName,
+          outboundRuleName,
+          inboundEnabled: true,
+          outboundEnabled: true,
+          internalOnly: true,
+        };
       }
       return null;
     },
-    subscriptionProbe: async () => ({
+    subscriptionProbe: async ({ slug: reqSlug, mailboxObjectId, mailboxAddress }) => ({
+      slug: reqSlug,
+      mailboxObjectId,
+      mailboxAddress,
       active: true,
       ageHours: 2,
       lifecycleUrlValid: true,
       deltaCursorHealthy: true,
     }),
-    replyPathProbe: async () => ({ ok: true }),
+    replyPathProbe: async ({ slug: reqSlug, mailboxObjectId, mailboxAddress }) => ({
+      ok: true,
+      slug: reqSlug,
+      mailboxObjectId,
+      mailboxAddress,
+    }),
     roundTripVerifier: async () => PASSING_ROUND_TRIP,
     emailTurns: {
       consumerBound: true,
@@ -1106,17 +1129,19 @@ test('createOutlookMailboxProbes validates HTTPS-only URLs, reads bearer file, e
   assert.deepEqual(good.errors, []);
   await good.exchangeProbe({ slug: 'acme', kind: 'mail_flow_rules' });
   await good.subscriptionProbe({ slug: 'acme', mailboxId: ACME_MAILBOX_ID });
-  await good.replyPathProbe({ slug: 'acme' });
+  await good.replyPathProbe({ slug: 'acme', mailboxObjectId: ACME_MAILBOX_ID });
   await good.roundTripVerifier({ slug: 'acme', mailboxAddress: 'agent@example.com' });
   assert.deepEqual(
     seen.map((s) => `${s.method} ${s.url.split('?')[0]}`),
     [
       'GET https://probe.example.com/exchange',
       'GET https://probe.example.com/sub',
-      'GET https://mail.example.com:8443/readyz',
+      'GET https://mail.example.com:8443/internal/outlook',
       'POST https://probe.example.com/round-trip',
     ],
   );
+  assert.match(seen[2].url, /slug=acme/);
+  assert.match(seen[2].url, new RegExp(`mailboxObjectId=${ACME_MAILBOX_ID}`));
   assert.ok(
     seen.every((s) => s.redirect === 'error' && s.auth === 'Bearer rotating-token-fixture'),
   );
@@ -1813,4 +1838,154 @@ test('review 4502f043 regressions: unconfigured fleet check fails closed on veri
       `),
     /already has CustomAttribute1/,
   );
+});
+
+test('review 2c05476f regressions: immutable PowerShell identity constants and bound probe responses', async () => {
+  // 1. Configured identity values are ReadOnly constants, not overridable param() arguments
+  const script = buildExchangeSetupScript({
+    slug: 'acme',
+    mode: 'existing',
+    mailboxAddress: 'agent-acme@example.com',
+    tenantId: TENANT_ID,
+    appId: ACME_APP_ID,
+    servicePrincipalObjectId: ACME_SP_ID,
+    canaryDeniedMailbox: 'other-mailbox@example.com',
+  });
+  const paramMatch = script.match(/param\(([\s\S]*?)\n\)/);
+  assert.ok(paramMatch, 'script must have param() block');
+  assert.doesNotMatch(paramMatch[1], /\$ExpectedTenantId/);
+  assert.doesNotMatch(paramMatch[1], /\$MailboxAddress/);
+  assert.doesNotMatch(paramMatch[1], /\$AppId/);
+  assert.doesNotMatch(paramMatch[1], /\$ServicePrincipalObjectId/);
+  assert.doesNotMatch(paramMatch[1], /\$DeniedMailboxAddress/);
+  assert.match(
+    script,
+    new RegExp(`Set-Variable -Name ExpectedTenantId -Value '${TENANT_ID}' -Option ReadOnly`),
+  );
+
+  // Under live pwsh, passing -ExpectedTenantId fails parameter binding and reassigning fails ReadOnly
+  let hasPwsh = true;
+  try {
+    execFileSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], {
+      stdio: 'ignore',
+    });
+  } catch {
+    hasPwsh = false;
+  }
+  if (hasPwsh) {
+    const tmpScript = `/tmp/axle-ps-immutable-${process.pid}.ps1`;
+    const { writeFile, unlink } = await import('node:fs/promises');
+    await writeFile(tmpScript, script, 'utf8');
+    try {
+      assert.throws(
+        () =>
+          execFileSync(
+            'pwsh',
+            [
+              '-NoProfile',
+              '-File',
+              tmpScript,
+              '-ExpectedTenantId',
+              '99999999-9999-9999-9999-999999999999',
+            ],
+            { encoding: 'utf8', stdio: 'pipe' },
+          ),
+        /ExpectedTenantId/,
+      );
+      assert.throws(
+        () =>
+          execFileSync(
+            'pwsh',
+            [
+              '-NoProfile',
+              '-Command',
+              `Set-Variable -Name ExpectedTenantId -Value '${TENANT_ID}' -Option ReadOnly; $ExpectedTenantId = '99999999-9999-9999-9999-999999999999'`,
+            ],
+            { encoding: 'utf8', stdio: 'pipe' },
+          ),
+        /read-only|constant/i,
+      );
+    } finally {
+      await unlink(tmpScript).catch(() => {});
+    }
+  }
+
+  // 2. Unbound or mismatched responses from mail-flow, subscription, and reply-path probes fail closed
+  const { pool, close } = await createPgPool();
+  try {
+    const unboundSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      exchangeProbe: async ({ kind, mailboxAddress, canaryDeniedMailbox }) =>
+        kind === 'access_boundaries'
+          ? {
+              allowedMailbox: { target: mailboxAddress, inScope: true },
+              deniedMailbox: { target: canaryDeniedMailbox, inScope: false },
+            }
+          : { status: 'passed' },
+      subscriptionProbe: async () => ({ status: 'passed' }),
+      replyPathProbe: async () => ({ ok: true }),
+    });
+    await unboundSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    const unboundRes = await unboundSvc.verify('acme', {}, 'human:admin');
+    assert.equal(unboundRes.checks.find((c) => c.id === 'mail_flow_rules').status, 'unavailable');
+    assert.equal(
+      unboundRes.checks.find((c) => c.id === 'inbound_subscription').status,
+      'unavailable',
+    );
+    assert.equal(
+      unboundRes.checks.find((c) => c.id === 'governed_reply_path').status,
+      'unavailable',
+    );
+
+    const mismatchedSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      exchangeProbe: async ({ kind, mailboxAddress, canaryDeniedMailbox }) =>
+        kind === 'access_boundaries'
+          ? {
+              allowedMailbox: { target: mailboxAddress, inScope: true },
+              deniedMailbox: { target: canaryDeniedMailbox, inScope: false },
+            }
+          : {
+              slug: 'beta',
+              mailboxAddress,
+              inboundRuleName: 'axle-agent-no-external-in-acme',
+              outboundRuleName: 'axle-agent-no-external-out-acme',
+              inboundEnabled: true,
+              outboundEnabled: true,
+              internalOnly: true,
+            },
+      subscriptionProbe: async () => ({
+        slug: 'acme',
+        mailboxObjectId: BETA_MAILBOX_ID,
+        active: true,
+        ageHours: 1,
+        lifecycleUrlValid: true,
+        deltaCursorHealthy: true,
+      }),
+      replyPathProbe: async () => ({
+        ok: true,
+        slug: 'beta',
+        mailboxObjectId: ACME_MAILBOX_ID,
+      }),
+    });
+    const mismatchedRes = await mismatchedSvc.verify('acme', {}, 'human:admin');
+    assert.equal(
+      mismatchedRes.checks.find((c) => c.id === 'mail_flow_rules').status,
+      'action_required',
+    );
+    assert.equal(
+      mismatchedRes.checks.find((c) => c.id === 'inbound_subscription').status,
+      'action_required',
+    );
+    assert.equal(
+      mismatchedRes.checks.find((c) => c.id === 'governed_reply_path').status,
+      'action_required',
+    );
+  } finally {
+    await close();
+  }
 });

@@ -224,8 +224,10 @@ credentials are included.
   `OUTLOOK_ROUND_TRIP_VERIFIER_URL`) with an optional rotating bearer token file (`OUTLOOK_PROBE_BEARER_FILE`).
   Until a probe is configured, its domain reports `unavailable`; until `OUTLOOK_ROUND_TRIP_VERIFIER_URL` is
   configured, `POST .../round-trip` returns `503`. Negative boundary verification and activation require a
-  distinct `canaryDeniedMailbox` address, and `OUTLOOK_EXCHANGE_PROBE_URL` must echo the probed mailbox
-  `target` (or `resource`/`mailbox`) alongside `inScope`. Remote probe and verifier free-text fields and
+  distinct `canaryDeniedMailbox` address, and probe endpoints must echo their bound spoke/mailbox identifiers:
+  `OUTLOOK_EXCHANGE_PROBE_URL` echoes probed mailbox `target` (or `resource`/`mailbox`) alongside `inScope` and
+  `slug`/`mailboxAddress`/`inboundRuleName`/`outboundRuleName` for mail-flow rules; `OUTLOOK_SUBSCRIPTION_PROBE_URL`
+  and `OUTLOOK_MAIL_SERVICE_URL` echo `slug` and `mailboxObjectId`. Remote probe and verifier free-text fields and
   error bodies are discarded rather than stored or displayed.
 - **Required live synthetic round-trip evidence (server-verified):**
   1. Single inbound turn admitted on the intended spoke (`inboundTurnOnIntendedSpoke`).

@@ -365,6 +365,7 @@ export function requireHumanRoute(principal, method, pattern, params = {}) {
     key === 'GET /api/tenants/:slug/remote-mcp/:id' ||
     key === 'PATCH /api/tenants/:slug/remote-mcp/:id' ||
     key === 'DELETE /api/tenants/:slug/remote-mcp/:id' ||
+    // Non-human principals (hub, tenant, agent) return early at line 312 above and are checked by requireOutlookMailboxRead.
     key === 'GET /api/tenants/:slug/integrations/outlook-agent-mailbox' ||
     key === 'PUT /api/tenants/:slug/integrations/outlook-agent-mailbox' ||
     key === 'POST /api/tenants/:slug/integrations/outlook-agent-mailbox/verify' ||

@@ -346,9 +346,23 @@ export function buildExchangeSetupScript(input = {}) {
   }
 
   const names = scopeNamesFor(slug);
-  const deniedParamBlock = canaryDeniedMailbox
-    ? `  [string]$DeniedMailboxAddress = '${canaryDeniedMailbox}'`
-    : `  [Parameter(Mandatory = $true)]\n  [string]$DeniedMailboxAddress`;
+  const paramLines = canaryDeniedMailbox
+    ? ['  [switch]$AutoApprove']
+    : [
+        '  [switch]$AutoApprove,',
+        '  [Parameter(Mandatory = $true)]',
+        '  [string]$DeniedMailboxAddress',
+      ];
+  const immutableIdentityLines = [
+    `Set-Variable -Name ExpectedTenantId -Value '${tenantId}' -Option ReadOnly`,
+    `Set-Variable -Name MailboxAddress -Value '${mailboxAddress}' -Option ReadOnly`,
+    `Set-Variable -Name MailboxDisplayName -Value '${mailboxDisplayName}' -Option ReadOnly`,
+    `Set-Variable -Name AppId -Value '${appId}' -Option ReadOnly`,
+    `Set-Variable -Name ServicePrincipalObjectId -Value '${servicePrincipalObjectId}' -Option ReadOnly`,
+    ...(canaryDeniedMailbox
+      ? [`Set-Variable -Name DeniedMailboxAddress -Value '${canaryDeniedMailbox}' -Option ReadOnly`]
+      : []),
+  ];
 
   const mailboxStep =
     mode === 'new'
@@ -396,17 +410,13 @@ export function buildExchangeSetupScript(input = {}) {
     '#>',
     '[CmdletBinding(SupportsShouldProcess = $true)]',
     'param(',
-    '  [switch]$AutoApprove,',
-    `  [string]$ExpectedTenantId = '${tenantId}',`,
-    `  [string]$MailboxAddress = '${mailboxAddress}',`,
-    `  [string]$MailboxDisplayName = '${mailboxDisplayName}',`,
-    `  [string]$AppId = '${appId}',`,
-    `  [string]$ServicePrincipalObjectId = '${servicePrincipalObjectId}',`,
-    deniedParamBlock,
+    ...paramLines,
     ')',
     '',
     'Set-StrictMode -Version Latest',
     "$ErrorActionPreference = 'Stop'",
+    '',
+    ...immutableIdentityLines,
     '',
     `$ScopeName = '${names.managementScopeName}'`,
     `$ReadWriteAssignment = '${names.readWriteAssignmentName}'`,
@@ -1022,10 +1032,12 @@ export function createOutlookMailboxProbes(
     : null;
 
   const replyPathProbe = mailServiceUrl
-    ? async () => {
-        const origin = new URL(mailServiceUrl).origin;
-        await requestJson('GET', `${origin}/readyz`);
-        return { ok: true };
+    ? async (params) => {
+        const u = new URL(mailServiceUrl);
+        for (const [k, v] of Object.entries(params || {})) {
+          if (v !== undefined && v !== null && String(v) !== '') u.searchParams.set(k, String(v));
+        }
+        return requestJson('GET', u.toString());
       }
     : null;
 
@@ -2398,7 +2410,54 @@ export class OutlookAgentMailbox {
         inboundRuleName: names.inboundRuleName,
         outboundRuleName: names.outboundRuleName,
       });
+      const checkMailFlowBinding = () => {
+        const resSlug = typeof res?.slug === 'string' ? res.slug.trim().toLowerCase() : '';
+        const rawMailbox = res?.mailboxAddress ?? res?.target ?? res?.mailbox;
+        const resMailbox = typeof rawMailbox === 'string' ? rawMailbox.trim().toLowerCase() : '';
+        const resInRule =
+          typeof res?.inboundRuleName === 'string' ? res.inboundRuleName.trim() : '';
+        const resOutRule =
+          typeof res?.outboundRuleName === 'string' ? res.outboundRuleName.trim() : '';
+        if (!resSlug || !resMailbox || !resInRule || !resOutRule) {
+          return {
+            id: 'mail_flow_rules',
+            label,
+            status: 'unavailable',
+            summary:
+              'Exchange transport rule probe response omitted required spoke, mailbox, or rule bindings.',
+            detail: null,
+            nextAction: `Verify in Exchange Online PowerShell: ${verifyCmd}`,
+            actor: 'hub_admin',
+            checkedAt,
+            subchecks: [],
+          };
+        }
+        if (
+          resSlug !== slug.toLowerCase() ||
+          resMailbox !== (row.mailbox_address || '').trim().toLowerCase() ||
+          resInRule !== names.inboundRuleName ||
+          resOutRule !== names.outboundRuleName
+        ) {
+          return {
+            id: 'mail_flow_rules',
+            label,
+            status: 'action_required',
+            summary:
+              'Exchange transport rule probe response did not match this spoke, mailbox, or transport rules.',
+            detail: null,
+            nextAction: `Verify in Exchange Online PowerShell: ${verifyCmd}`,
+            actor: 'microsoft_admin',
+            checkedAt,
+            subchecks: [],
+          };
+        }
+        return null;
+      };
       if (res?.status && VALID_CHECK_STATUSES.has(res.status)) {
+        if (res.status === 'passed') {
+          const bindingError = checkMailFlowBinding();
+          if (bindingError) return bindingError;
+        }
         return {
           id: 'mail_flow_rules',
           label,
@@ -2417,6 +2476,8 @@ export class OutlookAgentMailbox {
         res?.outboundEnabled === true &&
         res?.internalOnly === true
       ) {
+        const bindingError = checkMailFlowBinding();
+        if (bindingError) return bindingError;
         return {
           id: 'mail_flow_rules',
           label,
@@ -2483,6 +2544,22 @@ export class OutlookAgentMailbox {
       };
     }
 
+    const expectedMailboxId = (row.mailbox_object_id || '').trim().toLowerCase();
+    const expectedMailboxAddr = (row.mailbox_address || '').trim().toLowerCase();
+    if (!isValidGuid(expectedMailboxId)) {
+      return {
+        id: 'inbound_subscription',
+        label,
+        status: 'action_required',
+        summary: 'Configure mailboxObjectId before verifying the inbound Graph subscription.',
+        detail: null,
+        nextAction: 'Save a valid mailboxObjectId for this shared mailbox, then re-run Verify.',
+        actor: 'spoke_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
     try {
       const res = await this.subscriptionProbe({
         slug,
@@ -2492,7 +2569,52 @@ export class OutlookAgentMailbox {
         mailboxAddress: row.mailbox_address || '',
         mailboxObjectId: row.mailbox_object_id || '',
       });
+      const checkSubscriptionBinding = () => {
+        const resSlug = typeof res?.slug === 'string' ? res.slug.trim().toLowerCase() : '';
+        const rawMailboxId = res?.mailboxObjectId ?? res?.mailboxId;
+        const resMailboxId =
+          typeof rawMailboxId === 'string' ? rawMailboxId.trim().toLowerCase() : '';
+        const rawMailboxAddr = res?.mailboxAddress ?? res?.target ?? res?.mailbox;
+        const resMailboxAddr =
+          typeof rawMailboxAddr === 'string' ? rawMailboxAddr.trim().toLowerCase() : '';
+        if (!resSlug || !resMailboxId) {
+          return {
+            id: 'inbound_subscription',
+            label,
+            status: 'unavailable',
+            summary:
+              'Inbound subscription probe response omitted required spoke or mailboxObjectId binding.',
+            detail: null,
+            nextAction: defaultNextAction,
+            actor: 'hub_admin',
+            checkedAt,
+            subchecks: [],
+          };
+        }
+        if (
+          resSlug !== slug.toLowerCase() ||
+          resMailboxId !== expectedMailboxId ||
+          (resMailboxAddr && resMailboxAddr !== expectedMailboxAddr)
+        ) {
+          return {
+            id: 'inbound_subscription',
+            label,
+            status: 'action_required',
+            summary: 'Inbound subscription probe response did not match this spoke or mailbox.',
+            detail: null,
+            nextAction: defaultNextAction,
+            actor: 'hub_admin',
+            checkedAt,
+            subchecks: [],
+          };
+        }
+        return null;
+      };
       if (res?.status && VALID_CHECK_STATUSES.has(res.status)) {
+        if (res.status === 'passed') {
+          const bindingError = checkSubscriptionBinding();
+          if (bindingError) return bindingError;
+        }
         return {
           id: 'inbound_subscription',
           label,
@@ -2510,6 +2632,8 @@ export class OutlookAgentMailbox {
       const lifecycleOk = res?.lifecycleUrlValid === true;
       const deltaOk = res?.deltaCursorHealthy === true;
       if (active && ageOk && lifecycleOk && deltaOk) {
+        const bindingError = checkSubscriptionBinding();
+        if (bindingError) return bindingError;
         return {
           id: 'inbound_subscription',
           label,
@@ -2646,7 +2770,53 @@ export class OutlookAgentMailbox {
         mailboxAddress: row.mailbox_address || '',
         mailboxObjectId,
       });
+      const expectedMailboxAddr = (row.mailbox_address || '').trim().toLowerCase();
+      const checkReplyPathBinding = () => {
+        const resSlug = typeof res?.slug === 'string' ? res.slug.trim().toLowerCase() : '';
+        const rawMailboxId = res?.mailboxObjectId ?? res?.mailboxId;
+        const resMailboxId =
+          typeof rawMailboxId === 'string' ? rawMailboxId.trim().toLowerCase() : '';
+        const rawMailboxAddr = res?.mailboxAddress ?? res?.target ?? res?.mailbox;
+        const resMailboxAddr =
+          typeof rawMailboxAddr === 'string' ? rawMailboxAddr.trim().toLowerCase() : '';
+        if (!resSlug || !resMailboxId) {
+          return {
+            id: 'governed_reply_path',
+            label,
+            status: 'unavailable',
+            summary:
+              'Governed reply path probe response omitted required spoke or mailboxObjectId binding.',
+            detail: null,
+            nextAction: 'Fix the governed reply path probe binding and re-run Verify.',
+            actor: 'hub_admin',
+            checkedAt,
+            subchecks: [],
+          };
+        }
+        if (
+          resSlug !== slug.toLowerCase() ||
+          resMailboxId !== mailboxObjectId ||
+          (resMailboxAddr && resMailboxAddr !== expectedMailboxAddr)
+        ) {
+          return {
+            id: 'governed_reply_path',
+            label,
+            status: 'action_required',
+            summary: 'Governed reply path probe response did not match this spoke or mailbox.',
+            detail: null,
+            nextAction: 'Fix the governed reply path probe binding and re-run Verify.',
+            actor: 'hub_admin',
+            checkedAt,
+            subchecks: [],
+          };
+        }
+        return null;
+      };
       if (res?.status && VALID_CHECK_STATUSES.has(res.status)) {
+        if (res.status === 'passed') {
+          const bindingError = checkReplyPathBinding();
+          if (bindingError) return bindingError;
+        }
         return {
           id: 'governed_reply_path',
           label,
@@ -2663,6 +2833,8 @@ export class OutlookAgentMailbox {
         };
       }
       if (res?.ok === true) {
+        const bindingError = checkReplyPathBinding();
+        if (bindingError) return bindingError;
         return {
           id: 'governed_reply_path',
           label,
