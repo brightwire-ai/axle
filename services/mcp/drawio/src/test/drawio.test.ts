@@ -55,8 +55,19 @@ test('refuses DTD/XXE, script, event handlers, javascript URIs, external URLs, d
 
 test('offline references and shape search work without network', () => {
   assert.ok(getOfflineReference('xml-essentials').length > 100);
+  assert.ok(getOfflineReference('xml-reference').length > 100);
   assert.ok(getOfflineReference('mermaid-reference').length > 100);
   const hits = searchOfflineShapes('database');
   assert.ok(hits.length >= 1);
   assert.ok(hits[0].style.includes('cylinder'));
+});
+
+test('unterminated comments, CDATA, tags, and processing instructions fail closed or parse safely', () => {
+  assert.throws(() => validateAndRepairDrawioXml('<mxfile><!-- open'), /unterminated XML comment/);
+  assert.throws(() => validateAndRepairDrawioXml('<mxfile><![CDATA[ open'), /unterminated CDATA/);
+  assert.throws(() => validateAndRepairDrawioXml('<mxfile'), /unterminated XML tag/);
+  const withPi = validateAndRepairDrawioXml(
+    '<?xml version="1.0"?><mxfile><diagram id="d1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram></mxfile>',
+  );
+  assert.equal(withPi.ok, true);
 });
