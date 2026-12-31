@@ -3138,7 +3138,9 @@ export class Runners {
               dispatchId: effectiveDispatchId,
             });
           } catch (startErr) {
-            if (isRetry) {
+            // Release the reservation only when the directive was never stored.
+            // A later audit, dispatch, or report error leaves the retry consumed.
+            if (isRetry && startErr?.directiveStored !== true) {
               await this.rollbackRecoveryAttempt(slug, recoveryCardId, recoveryCardHash).catch(
                 () => {},
               );
@@ -4192,6 +4194,37 @@ export class Runners {
       }
       throw err;
     }
+    try {
+      return await this.finishSubagentStart({
+        directive,
+        runId,
+        spec,
+        ref,
+        slug,
+        principal,
+        params,
+        task,
+        child,
+        llm,
+      });
+    } catch (err) {
+      if (err && typeof err === 'object') err.directiveStored = true;
+      throw err;
+    }
+  }
+
+  async finishSubagentStart({
+    directive,
+    runId,
+    spec,
+    ref,
+    slug,
+    principal,
+    params,
+    task,
+    child,
+    llm,
+  }) {
     const run = {
       id: runId,
       agent: spec.agent,

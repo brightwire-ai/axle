@@ -1695,6 +1695,105 @@ test('latest relevant run: fail then success then plain re-dispatch is not 409',
   assert.equal(rig.kube.jobs.length, 2);
 });
 
+test('subagent retry reservation rolls back only when start fails before the directive is stored', async () => {
+  const dirPool = new FakePool();
+  const directives = new Directives({
+    pool: dirPool,
+    kube: null,
+    audit: new FakeAudit(),
+    k8sConfig: {
+      namespacePrefix: 'spoke-',
+      directivesConfigMap: 'axle-directives',
+      directiveAnnotation: 'axle.dev/directive',
+    },
+    timeoutSeconds: 900,
+  });
+  const subDesc = cardDescription({ runner: 'subagent' });
+  const { pool, runners } = setupRig({
+    descriptions: { [CARD_ID]: subDesc },
+    directives,
+  });
+  const first = await runners.dispatchCard({ card: CARD_URL }, HUB_AGENT);
+  dirPool.directives[0].status = 'failed';
+  dirPool.directives[0].result = { status: 'failed' };
+
+  const origCreate = directives.create.bind(directives);
+  directives.create = async () => {
+    throw new Error('directive store unavailable');
+  };
+  await assert.rejects(
+    runners.dispatchCard({ card: CARD_URL, submission: ACKED(first.id) }, HUB_AGENT),
+    /directive store unavailable/,
+  );
+  assert.equal(dirPool.directives.length, 1, 'pre-store failure creates no directive');
+  assert.equal(
+    pool.tables.runner_recovery[0]?.attempts ?? 0,
+    0,
+    'pre-store failure releases the retry reservation',
+  );
+
+  directives.create = origCreate;
+  const retry = await runners.dispatchCard(
+    { card: CARD_URL, submission: ACKED(first.id) },
+    HUB_AGENT,
+  );
+  assert.notEqual(retry.id, first.id);
+  assert.equal(dirPool.directives.length, 2);
+});
+
+test('subagent retry reservation stays held when start fails after the directive is stored', async () => {
+  const dirPool = new FakePool();
+  const audit = new FakeAudit();
+  const directives = new Directives({
+    pool: dirPool,
+    kube: null,
+    audit,
+    k8sConfig: {
+      namespacePrefix: 'spoke-',
+      directivesConfigMap: 'axle-directives',
+      directiveAnnotation: 'axle.dev/directive',
+    },
+    timeoutSeconds: 900,
+  });
+  const subDesc = cardDescription({ runner: 'subagent' });
+  const { pool, runners } = setupRig({
+    descriptions: { [CARD_ID]: subDesc },
+    directives,
+  });
+  const first = await runners.dispatchCard({ card: CARD_URL }, HUB_AGENT);
+  dirPool.directives[0].status = 'failed';
+  dirPool.directives[0].result = { status: 'failed' };
+
+  const origAppend = audit.append.bind(audit);
+  audit.append = async (event, ...rest) => {
+    if (event?.event === 'directive.created' && dirPool.directives.length >= 2) {
+      throw new Error('audit write failed after directive store');
+    }
+    return origAppend(event, ...rest);
+  };
+  await assert.rejects(
+    runners.dispatchCard({ card: CARD_URL, submission: ACKED(first.id) }, HUB_AGENT),
+    /audit write failed after directive store/,
+  );
+  assert.equal(dirPool.directives.length, 2, 'directive exists after the post-store error');
+  assert.equal(
+    pool.tables.runner_recovery[0]?.attempts,
+    1,
+    'post-store failure keeps the retry reservation',
+  );
+
+  audit.append = origAppend;
+  dirPool.directives[1].status = 'failed';
+  dirPool.directives[1].result = { status: 'failed' };
+  await assert.rejects(
+    runners.dispatchCard({ card: CARD_URL, submission: ACKED(first.id) }, HUB_AGENT),
+    (err) =>
+      err.status === 409 &&
+      (err.details?.classification?.reason === 'recovery-used' ||
+        err.details?.code === 'dispatch_outcome_hold'),
+  );
+});
+
 test('N3: subagent recovery is recorded before the directive is created', async () => {
   const dirPool = new FakePool();
   const directives = new Directives({
