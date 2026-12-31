@@ -402,7 +402,7 @@ export function OutlookAgentMailboxTileView({
                   </label>
                   <label className="block sm:col-span-2">
                     <span className="font-semibold text-brand-ink">
-                      Denied-mailbox canary address (optional)
+                      Denied-mailbox canary address (required to verify &amp; activate)
                     </span>
                     <input
                       type="email"

@@ -7,11 +7,10 @@
 //   are accepted, logged, audited, or stored.
 // - All Exchange/Entra changes stay out of the Control API; admins run the generated versioned
 //   PowerShell script directly via Microsoft's interactive sign-in flow.
-// - All remote error messages are scrubbed before surfacing or storing.
+// - Remote probe/verifier free-text fields and error bodies are discarded rather than stored or surfaced.
 
 import { readFile } from 'node:fs/promises';
 import { parse as parseYaml } from 'yaml';
-import { scrubSecrets } from './chat.js';
 import {
   HUB_GRAPH_PERMISSIONS_PATH,
   normalizeManifestDoc,
@@ -163,19 +162,6 @@ function assertValidDisplayName(value, fallback) {
     );
   }
   return value.trim();
-}
-
-function sanitizeErrorText(text, extraSecrets = []) {
-  const scrubbed = scrubSecrets(String(text ?? ''), extraSecrets)
-    .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
-    .replace(
-      /(client_secret|password|passwd|access_token|refresh_token|api_key)\s*[=:]\s*\S+/gi,
-      '$1=[REDACTED]',
-    )
-    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g, '[REDACTED_JWT]')
-    .replace(/[\r\n]+/g, ' ')
-    .trim();
-  return scrubbed.slice(0, 400);
 }
 
 function scopeNamesFor(slug) {
@@ -461,19 +447,37 @@ export function buildExchangeSetupScript(input = {}) {
     'Connect-ExchangeOnline -Organization $ExpectedTenantId -ShowBanner:$false',
     'try {',
     '  # Verify signed-in tenant matches ExpectedTenantId before any change (StrictMode-safe).',
-    '  $conn = Get-ConnectionInformation | Select-Object -First 1',
+    '  # Prefer authoritative server-side ExternalDirectoryOrganizationId from Get-OrganizationConfig;',
+    '  # fall back to Get-ConnectionInformation only when ExternalDirectoryOrganizationId is absent/empty/zero GUID.',
     "  $actualTenantId = ''",
-    '  if ($null -ne $conn) {',
-    "    $tenantProp = $conn.PSObject.Properties['TenantID']",
-    "    if ($null -eq $tenantProp) { $tenantProp = $conn.PSObject.Properties['TenantId'] }",
-    "    if ($null -ne $tenantProp -and $null -ne $tenantProp.Value -and [string]$tenantProp.Value -ne '') {",
-    '      $actualTenantId = ([string]$tenantProp.Value).Trim().ToLowerInvariant()',
-    '    } else {',
-    "      $orgProp = $conn.PSObject.Properties['Organization']",
-    '      if ($null -ne $orgProp -and $null -ne $orgProp.Value) {',
-    '        $orgGuid = [guid]::Empty',
-    '        if ([guid]::TryParse(([string]$orgProp.Value).Trim(), [ref]$orgGuid)) {',
-    '          $actualTenantId = $orgGuid.ToString().ToLowerInvariant()',
+    '  $orgConfig = Get-OrganizationConfig -ErrorAction SilentlyContinue | Select-Object -First 1',
+    '  if ($null -ne $orgConfig) {',
+    "    $extOrgProp = $orgConfig.PSObject.Properties['ExternalDirectoryOrganizationId']",
+    '    if ($null -ne $extOrgProp -and $null -ne $extOrgProp.Value) {',
+    '      $extOrgGuid = [guid]::Empty',
+    '      if ([guid]::TryParse(([string]$extOrgProp.Value).Trim(), [ref]$extOrgGuid) -and $extOrgGuid -ne [guid]::Empty) {',
+    '        $actualTenantId = $extOrgGuid.ToString().ToLowerInvariant()',
+    '      }',
+    '    }',
+    '  }',
+    '  if (-not $actualTenantId) {',
+    '    $conn = Get-ConnectionInformation | Select-Object -First 1',
+    '    if ($null -ne $conn) {',
+    "      $tenantProp = $conn.PSObject.Properties['TenantID']",
+    "      if ($null -eq $tenantProp) { $tenantProp = $conn.PSObject.Properties['TenantId'] }",
+    '      if ($null -ne $tenantProp -and $null -ne $tenantProp.Value) {',
+    '        $tenantGuid = [guid]::Empty',
+    '        if ([guid]::TryParse(([string]$tenantProp.Value).Trim(), [ref]$tenantGuid) -and $tenantGuid -ne [guid]::Empty) {',
+    '          $actualTenantId = $tenantGuid.ToString().ToLowerInvariant()',
+    '        }',
+    '      }',
+    '      if (-not $actualTenantId) {',
+    "        $orgProp = $conn.PSObject.Properties['Organization']",
+    '        if ($null -ne $orgProp -and $null -ne $orgProp.Value) {',
+    '          $orgGuid = [guid]::Empty',
+    '          if ([guid]::TryParse(([string]$orgProp.Value).Trim(), [ref]$orgGuid) -and $orgGuid -ne [guid]::Empty) {',
+    '            $actualTenantId = $orgGuid.ToString().ToLowerInvariant()',
+    '          }',
     '        }',
     '      }',
     '    }',
@@ -936,9 +940,7 @@ export function createOutlookMailboxProbes(
       }
     }
     if (!res.ok) {
-      const err = new Error(
-        sanitizeErrorText(json?.message || json?.error || `Probe returned HTTP ${res.status}`),
-      );
+      const err = new Error(`Probe returned HTTP ${res.status}`);
       err.status = res.status;
       throw err;
     }
@@ -1022,21 +1024,6 @@ export class OutlookAgentMailbox {
         typeof this.graphClient.graph === 'function' &&
         this.graphClient.credentialPresent !== false,
     );
-  }
-
-  _graphSecrets() {
-    if (typeof this.graphClient?.secrets === 'function') {
-      try {
-        return this.graphClient.secrets();
-      } catch {
-        return [];
-      }
-    }
-    return [];
-  }
-
-  _scrub(text) {
-    return sanitizeErrorText(text, this._graphSecrets());
   }
 
   async _getRow(slug) {
@@ -2095,6 +2082,8 @@ export class OutlookAgentMailbox {
     }
 
     // Subchecks 2 & 3: Positive (allowed mailbox) and negative (denied mailbox) probes.
+    const hasValidCanary =
+      isValidSmtpAddress(canary) && canary.toLowerCase() !== address.toLowerCase();
     let allowedSubcheck;
     let deniedSubcheck;
     if (typeof this.exchangeProbe !== 'function') {
@@ -2103,13 +2092,18 @@ export class OutlookAgentMailbox {
         status: 'unavailable',
         detail: `No live Exchange RBAC probe wired. Run: Test-ServicePrincipalAuthorization -Identity ${spId} -Resource ${address}`,
       };
-      deniedSubcheck = {
-        name: 'denied_mailbox_probe',
-        status: 'unavailable',
-        detail: canary
-          ? `No live Exchange RBAC probe wired. Run: Test-ServicePrincipalAuthorization -Identity ${spId} -Resource ${canary}`
-          : 'No canaryDeniedMailbox configured and no live Exchange RBAC probe wired.',
-      };
+      deniedSubcheck = !hasValidCanary
+        ? {
+            name: 'denied_mailbox_probe',
+            status: 'action_required',
+            detail:
+              'Configure a distinct canaryDeniedMailbox address before verifying negative mailbox access boundaries.',
+          }
+        : {
+            name: 'denied_mailbox_probe',
+            status: 'unavailable',
+            detail: `No live Exchange RBAC probe wired. Run: Test-ServicePrincipalAuthorization -Identity ${spId} -Resource ${canary}`,
+          };
     } else {
       try {
         const probe = await this.exchangeProbe({
@@ -2119,18 +2113,24 @@ export class OutlookAgentMailbox {
           appId,
           servicePrincipalObjectId: spId,
           mailboxAddress: address,
-          canaryDeniedMailbox: canary,
+          canaryDeniedMailbox: hasValidCanary ? canary : '',
         });
         allowedSubcheck = this._normalizeProbeSubcheck(
           'allowed_mailbox_probe',
           probe?.allowedMailbox,
           { expectedInScope: true, target: address },
         );
-        deniedSubcheck = this._normalizeProbeSubcheck(
-          'denied_mailbox_probe',
-          probe?.deniedMailbox,
-          { expectedInScope: false, target: canary || 'denied-mailbox' },
-        );
+        deniedSubcheck = !hasValidCanary
+          ? {
+              name: 'denied_mailbox_probe',
+              status: 'action_required',
+              detail:
+                'Configure a distinct canaryDeniedMailbox address before verifying negative mailbox access boundaries.',
+            }
+          : this._normalizeProbeSubcheck('denied_mailbox_probe', probe?.deniedMailbox, {
+              expectedInScope: false,
+              target: canary,
+            });
       } catch (err) {
         const status =
           err?.status === 401 || err?.status === 403 ? 'missing_privileges' : 'unavailable';
@@ -2139,7 +2139,14 @@ export class OutlookAgentMailbox {
             ? 'Insufficient privileges to run the Exchange RBAC probe.'
             : 'Exchange RBAC probe failed.';
         allowedSubcheck = { name: 'allowed_mailbox_probe', status, detail: msg };
-        deniedSubcheck = { name: 'denied_mailbox_probe', status, detail: msg };
+        deniedSubcheck = !hasValidCanary
+          ? {
+              name: 'denied_mailbox_probe',
+              status: 'action_required',
+              detail:
+                'Configure a distinct canaryDeniedMailbox address before verifying negative mailbox access boundaries.',
+            }
+          : { name: 'denied_mailbox_probe', status, detail: msg };
       }
     }
 
@@ -2164,6 +2171,12 @@ export class OutlookAgentMailbox {
         allowedSubcheck.detail ||
         'Run the generated Exchange RBAC script and verify the management scope.';
       actor = 'microsoft_admin';
+    } else if (deniedSubcheck.status === 'action_required' && !hasValidCanary) {
+      summary =
+        'A distinct canaryDeniedMailbox address is required to verify negative mailbox boundaries.';
+      nextAction =
+        'Save a different mailbox email address in canaryDeniedMailbox, then re-run Verify.';
+      actor = 'spoke_admin';
     } else if (deniedSubcheck.status === 'action_required') {
       summary = 'Denied mailbox negative probe failed (app can reach outside its scope).';
       nextAction =
@@ -2206,7 +2219,27 @@ export class OutlookAgentMailbox {
         detail: `Probe result unavailable for ${target}.`,
       };
     }
+    const rawTarget = result.target ?? result.resource ?? result.mailbox ?? result.mailboxAddress;
+    const probedTarget = typeof rawTarget === 'string' ? rawTarget.trim().toLowerCase() : '';
+    const expectedTarget = isValidSmtpAddress(target) ? target.toLowerCase() : '';
+
     if (result.status && VALID_CHECK_STATUSES.has(result.status)) {
+      if (result.status === 'passed') {
+        if (!probedTarget) {
+          return {
+            name,
+            status: 'unavailable',
+            detail: 'Exchange probe response omitted the verified target mailbox address.',
+          };
+        }
+        if (!expectedTarget || probedTarget !== expectedTarget) {
+          return {
+            name,
+            status: 'action_required',
+            detail: 'Exchange probe response target did not match the configured mailbox address.',
+          };
+        }
+      }
       return {
         name,
         status: result.status,
@@ -2226,21 +2259,35 @@ export class OutlookAgentMailbox {
       };
     }
     if (typeof result.inScope === 'boolean') {
-      if (result.inScope === expectedInScope) {
+      if (result.inScope !== expectedInScope) {
         return {
           name,
-          status: 'passed',
+          status: 'action_required',
           detail: expectedInScope
-            ? `Allowed mailbox ${target} is InScope = True.`
-            : `Denied mailbox ${target} is InScope = False.`,
+            ? `Allowed mailbox ${target} returned InScope = False (expected True).`
+            : `Denied mailbox ${target} returned InScope = True (expected False).`,
+        };
+      }
+      if (!probedTarget) {
+        return {
+          name,
+          status: 'unavailable',
+          detail: 'Exchange probe response omitted the verified target mailbox address.',
+        };
+      }
+      if (!expectedTarget || probedTarget !== expectedTarget) {
+        return {
+          name,
+          status: 'action_required',
+          detail: 'Exchange probe response target did not match the configured mailbox address.',
         };
       }
       return {
         name,
-        status: 'action_required',
+        status: 'passed',
         detail: expectedInScope
-          ? `Allowed mailbox ${target} returned InScope = False (expected True).`
-          : `Denied mailbox ${target} returned InScope = True (expected False).`,
+          ? `Allowed mailbox ${target} is InScope = True.`
+          : `Denied mailbox ${target} is InScope = False.`,
       };
     }
     return {
@@ -2543,15 +2590,13 @@ export class OutlookAgentMailbox {
           id: 'governed_reply_path',
           label,
           status: res.status,
-          summary: this._scrub(res.summary || `Governed reply path check: ${res.status}.`),
-          detail: res.detail ? this._scrub(res.detail) : null,
+          summary: `Governed reply path check reported status ${res.status}.`,
+          detail: null,
           nextAction:
             res.status === 'passed'
               ? null
-              : this._scrub(
-                  res.nextAction || 'Verify governed reply path configuration and re-run Verify.',
-                ),
-          actor: res.status === 'passed' ? 'none' : res.actor || 'hub_admin',
+              : 'Verify governed reply path configuration and re-run Verify.',
+          actor: res.status === 'passed' ? 'none' : 'hub_admin',
           checkedAt,
           subchecks: [],
         };
@@ -2674,20 +2719,22 @@ export class OutlookAgentMailbox {
         canaryDeniedMailbox: row.canary_denied_mailbox || null,
       });
     } catch (err) {
-      const status = err?.status === 401 || err?.status === 403 ? 503 : 502;
-      throw new HttpError(
-        status,
-        `Live synthetic round-trip verifier failed: ${this._scrub(err?.message || 'verifier error')}`,
-      );
+      if (err?.status === 401 || err?.status === 403) {
+        throw new HttpError(503, 'Live synthetic round-trip verifier rejected hub credentials.');
+      }
+      if (Number.isInteger(err?.status)) {
+        throw new HttpError(502, `Live synthetic round-trip verifier returned HTTP ${err.status}.`);
+      }
+      throw new HttpError(502, 'Live synthetic round-trip verifier request failed.');
     }
 
     let verified;
     try {
       verified = validateRoundTripPayload(rawResult);
-    } catch (err) {
+    } catch {
       throw new HttpError(
         502,
-        `Live synthetic round-trip verifier returned invalid evidence: ${this._scrub(err?.message || 'invalid response')}`,
+        'Live synthetic round-trip verifier returned an invalid or incomplete evidence payload.',
       );
     }
 
@@ -2740,6 +2787,26 @@ export class OutlookAgentMailbox {
               status: 'action_required',
               nextAction:
                 'Save valid mailboxObjectId, tenantId, appId, and servicePrincipalObjectId, then re-run Verify before activating.',
+            },
+          ],
+        },
+      );
+    }
+
+    if (
+      !isValidSmtpAddress(row.canary_denied_mailbox) ||
+      row.canary_denied_mailbox.toLowerCase() === row.mailbox_address.toLowerCase()
+    ) {
+      throw new HttpError(
+        409,
+        'A distinct canaryDeniedMailbox address is required before activating.',
+        {
+          blockingChecks: [
+            {
+              id: 'access_boundaries',
+              status: 'action_required',
+              nextAction:
+                'Save a distinct canaryDeniedMailbox address and re-run Verify before activating.',
             },
           ],
         },

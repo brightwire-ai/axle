@@ -128,11 +128,11 @@ function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
         return { ok: false, status: 404, reason: 'unexpected path' };
       },
     },
-    exchangeProbe: async ({ kind }) => {
+    exchangeProbe: async ({ kind, mailboxAddress, canaryDeniedMailbox }) => {
       if (kind === 'access_boundaries') {
         return {
-          allowedMailbox: { inScope: true },
-          deniedMailbox: { inScope: false },
+          allowedMailbox: { target: mailboxAddress, inScope: true },
+          deniedMailbox: { target: canaryDeniedMailbox, inScope: false },
         };
       }
       if (kind === 'mail_flow_rules') {
@@ -947,9 +947,9 @@ test('PUT accepts null optional fields, round-trip requires crossSpokeIsolationV
           return { ok: false, status: 404, reason: 'unexpected' };
         },
       },
-      exchangeProbe: async () => ({
-        allowedMailbox: { inScope: true },
-        deniedMailbox: { inScope: false },
+      exchangeProbe: async ({ mailboxAddress, canaryDeniedMailbox }) => ({
+        allowedMailbox: { target: mailboxAddress, inScope: true },
+        deniedMailbox: { target: canaryDeniedMailbox, inScope: false },
         inboundRule: { enabled: true, internalOnly: true },
         outboundRule: { enabled: true, internalOnly: true },
       }),
@@ -1035,7 +1035,7 @@ test('PUT accepts null optional fields, round-trip requires crossSpokeIsolationV
     });
     await assert.rejects(
       () => badVerifierSvc.recordRoundTrip('acme', {}, 'human:admin'),
-      (err) => err.status === 502 && /crossSpokeIsolationVerified/.test(err.message),
+      (err) => err.status === 502 && /invalid or incomplete evidence/.test(err.message),
     );
   } finally {
     await close();
@@ -1276,7 +1276,7 @@ test('email-turn runtime gate enforces activation/disable per spoke, and SP/app/
   }
 });
 
-test('PowerShell tenant check executes safely under Set-StrictMode -Version Latest', {
+test('PowerShell tenant check prefers Get-OrganizationConfig ExternalDirectoryOrganizationId under Set-StrictMode -Version Latest', {
   skip: (() => {
     try {
       execFileSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], {
@@ -1296,16 +1296,17 @@ test('PowerShell tenant check executes safely under Set-StrictMode -Version Late
     appId: ACME_APP_ID,
     servicePrincipalObjectId: ACME_SP_ID,
   });
-  const start = script.indexOf('$conn = Get-ConnectionInformation');
+  const start = script.indexOf("$actualTenantId = ''");
   const end = script.indexOf('Write-Host "[ok] Verified connected Microsoft tenant');
   assert.ok(start > 0 && end > start, 'tenant verification block must exist in script');
   const snippet = script.slice(start, end);
 
-  const runSnippet = (connExpr) => {
+  const runSnippet = ({ orgConfigExpr = '$null', connExpr = '$null' }) => {
     const cmd = [
       'Set-StrictMode -Version Latest',
       "$ErrorActionPreference = 'Stop'",
       `$ExpectedTenantId = '${TENANT_ID}'`,
+      `function Get-OrganizationConfig { ${orgConfigExpr} }`,
       `function Get-ConnectionInformation { ${connExpr} }`,
       snippet,
       "Write-Output 'TENANT_OK'",
@@ -1313,21 +1314,54 @@ test('PowerShell tenant check executes safely under Set-StrictMode -Version Late
     return execFileSync('pwsh', ['-NoProfile', '-Command', cmd], { encoding: 'utf8' }).trim();
   };
 
-  // Matching TenantID passes
+  // Authoritative Get-OrganizationConfig passes even when Get-ConnectionInformation only has domain Organization
   assert.equal(
-    runSnippet(`[pscustomobject]@{ TenantID = '${TENANT_ID.toUpperCase()}' }`),
+    runSnippet({
+      orgConfigExpr: `[pscustomobject]@{ ExternalDirectoryOrganizationId = '${TENANT_ID.toUpperCase()}' }`,
+      connExpr: `[pscustomobject]@{ Organization = 'contoso.onmicrosoft.com' }`,
+    }),
     'TENANT_OK',
   );
-  // Missing TenantID property with GUID Organization passes without StrictMode throw
-  assert.equal(runSnippet(`[pscustomobject]@{ Organization = '${TENANT_ID}' }`), 'TENANT_OK');
-  // Missing both properties fails closed cleanly (not PropertyNotFoundException)
+  // Mismatched ExternalDirectoryOrganizationId aborts immediately even if Get-ConnectionInformation matches
   assert.throws(
-    () => runSnippet(`[pscustomobject]@{ UserPrincipalName = 'admin@example.com' }`),
+    () =>
+      runSnippet({
+        orgConfigExpr: `[pscustomobject]@{ ExternalDirectoryOrganizationId = '99999999-9999-9999-9999-999999999999' }`,
+        connExpr: `[pscustomobject]@{ TenantID = '${TENANT_ID}' }`,
+      }),
     /does not match ExpectedTenantId/,
   );
-  // Mismatched tenant aborts
+  // Absent or zero-GUID ExternalDirectoryOrganizationId falls back to Get-ConnectionInformation TenantID
+  assert.equal(
+    runSnippet({
+      orgConfigExpr: '$null',
+      connExpr: `[pscustomobject]@{ TenantID = '${TENANT_ID.toUpperCase()}' }`,
+    }),
+    'TENANT_OK',
+  );
+  assert.equal(
+    runSnippet({
+      orgConfigExpr: `[pscustomobject]@{ ExternalDirectoryOrganizationId = '00000000-0000-0000-0000-000000000000' }`,
+      connExpr: `[pscustomobject]@{ Organization = '${TENANT_ID}' }`,
+    }),
+    'TENANT_OK',
+  );
+  // Domain-only Organization without ExternalDirectoryOrganizationId fails closed cleanly
   assert.throws(
-    () => runSnippet(`[pscustomobject]@{ TenantID = '99999999-9999-9999-9999-999999999999' }`),
+    () =>
+      runSnippet({
+        orgConfigExpr: '$null',
+        connExpr: `[pscustomobject]@{ Organization = 'contoso.onmicrosoft.com' }`,
+      }),
+    /does not match ExpectedTenantId/,
+  );
+  // Missing all properties fails closed cleanly (not PropertyNotFoundException)
+  assert.throws(
+    () =>
+      runSnippet({
+        orgConfigExpr: `[pscustomobject]@{ Name = 'contoso.onmicrosoft.com' }`,
+        connExpr: `[pscustomobject]@{ UserPrincipalName = 'admin@example.com' }`,
+      }),
     /does not match ExpectedTenantId/,
   );
 });
@@ -1425,6 +1459,178 @@ apps:
           'human:admin',
         ),
       (err) => err.status === 409 && err.details?.error === 'identity_collision',
+    );
+  } finally {
+    await close();
+  }
+});
+
+test('review cff39a13 regressions: required canaryDeniedMailbox, target-bound Exchange probes, and zero remote free-text leakage', async () => {
+  const leakedBody = 'Subject: Secret Merger Term Sheet 4471';
+  const { pool, close } = await createPgPool();
+  try {
+    // 1. Missing canaryDeniedMailbox fails denied_mailbox_probe (spoke_admin) even if probe returns inScope: false
+    const noCanarySvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      exchangeProbe: async ({ kind, mailboxAddress }) => {
+        if (kind === 'access_boundaries') {
+          return {
+            allowedMailbox: { target: mailboxAddress, inScope: true },
+            deniedMailbox: { inScope: false },
+          };
+        }
+        return { inboundEnabled: true, outboundEnabled: true, internalOnly: true };
+      },
+    });
+    await noCanarySvc.update(
+      'acme',
+      { ...VALID_CONFIG_ACME, canaryDeniedMailbox: '' },
+      'human:admin',
+    );
+    const noCanaryVerify = await noCanarySvc.verify('acme', {}, 'human:admin');
+    const noCanaryAccess = noCanaryVerify.checks.find((c) => c.id === 'access_boundaries');
+    assert.equal(noCanaryAccess.status, 'action_required');
+    assert.equal(noCanaryAccess.actor, 'spoke_admin');
+    assert.equal(
+      noCanaryAccess.subchecks.find((s) => s.name === 'denied_mailbox_probe').status,
+      'action_required',
+    );
+    await assert.rejects(
+      () => noCanarySvc.activate('acme', {}, 'human:admin'),
+      (err) => err.status === 409 && /canaryDeniedMailbox/.test(err.message),
+    );
+
+    // 2. Exchange probe target validation: omitted target -> unavailable, mismatched target -> action_required, status:'passed' without match fails closed
+    const missingTargetSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      exchangeProbe: async ({ kind }) => {
+        if (kind === 'access_boundaries') {
+          return {
+            allowedMailbox: { inScope: true },
+            deniedMailbox: { inScope: false },
+          };
+        }
+        return { inboundEnabled: true, outboundEnabled: true, internalOnly: true };
+      },
+    });
+    await missingTargetSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    const missingTargetRes = await missingTargetSvc.verify('acme', {}, 'human:admin');
+    const missingAccess = missingTargetRes.checks.find((c) => c.id === 'access_boundaries');
+    assert.equal(missingAccess.status, 'unavailable');
+    assert.equal(
+      missingAccess.subchecks.find((s) => s.name === 'allowed_mailbox_probe').status,
+      'unavailable',
+    );
+    assert.equal(
+      missingAccess.subchecks.find((s) => s.name === 'denied_mailbox_probe').status,
+      'unavailable',
+    );
+
+    const mismatchedTargetSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      exchangeProbe: async ({ kind, mailboxAddress }) => {
+        if (kind === 'access_boundaries') {
+          return {
+            allowedMailbox: { status: 'passed' },
+            deniedMailbox: { target: mailboxAddress, inScope: false },
+          };
+        }
+        return { inboundEnabled: true, outboundEnabled: true, internalOnly: true };
+      },
+    });
+    const mismatchedRes = await mismatchedTargetSvc.verify('acme', {}, 'human:admin');
+    const mismatchedAccess = mismatchedRes.checks.find((c) => c.id === 'access_boundaries');
+    assert.equal(mismatchedAccess.status, 'action_required');
+    assert.equal(
+      mismatchedAccess.subchecks.find((s) => s.name === 'allowed_mailbox_probe').status,
+      'unavailable',
+    );
+    assert.equal(
+      mismatchedAccess.subchecks.find((s) => s.name === 'denied_mailbox_probe').status,
+      'action_required',
+    );
+
+    // 3. _checkGovernedReplyPath discards remote summary/detail/nextAction/actor free text
+    const scrubAudit = new FakeAudit();
+    const replyLeakSvc = new OutlookAgentMailbox({
+      pool,
+      audit: scrubAudit,
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      replyPathProbe: async () => ({
+        status: 'pending_propagation',
+        summary: leakedBody,
+        detail: leakedBody,
+        nextAction: leakedBody,
+        actor: leakedBody,
+      }),
+    });
+    const replyLeakRes = await replyLeakSvc.verify('acme', {}, 'human:admin');
+    const replyCheck = replyLeakRes.checks.find((c) => c.id === 'governed_reply_path');
+    assert.equal(replyCheck.status, 'pending_propagation');
+    assert.equal(replyCheck.actor, 'hub_admin');
+    assert.equal(replyCheck.detail, null);
+    assert.doesNotMatch(
+      JSON.stringify(replyLeakRes) + JSON.stringify(scrubAudit.events),
+      /Secret Merger Term Sheet/,
+    );
+
+    // 4. recordRoundTrip discards remote verifier error messages and unexpected JSON keys
+    const allPassSvc = new OutlookAgentMailbox({
+      pool,
+      audit: scrubAudit,
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+    });
+    await allPassSvc.verify('acme', {}, 'human:admin');
+    await allPassSvc.activate('acme', {}, 'human:admin');
+
+    const throwingRtSvc = new OutlookAgentMailbox({
+      pool,
+      audit: scrubAudit,
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      roundTripVerifier: async () => {
+        throw new Error(leakedBody);
+      },
+    });
+    await assert.rejects(
+      () => throwingRtSvc.recordRoundTrip('acme', {}, 'human:admin'),
+      (err) => err.status === 502 && !err.message.includes('Secret Merger Term Sheet'),
+    );
+
+    const badKeyRtSvc = new OutlookAgentMailbox({
+      pool,
+      audit: scrubAudit,
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      roundTripVerifier: async () => ({
+        passed: false,
+        [leakedBody]: true,
+        evidence: {},
+      }),
+    });
+    await assert.rejects(
+      () => badKeyRtSvc.recordRoundTrip('acme', {}, 'human:admin'),
+      (err) => err.status === 502 && !err.message.includes('Secret Merger Term Sheet'),
+    );
+
+    // 5. createOutlookMailboxProbes discards remote HTTP 500 JSON error text
+    const probeClient = createOutlookMailboxProbes(
+      { OUTLOOK_ROUND_TRIP_VERIFIER_URL: 'https://probe.example.com/rt' },
+      {
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ message: leakedBody }), { status: 500 }),
+      },
+    );
+    await assert.rejects(
+      () => probeClient.roundTripVerifier({ slug: 'acme' }),
+      (err) =>
+        err.status === 500 &&
+        err.message === 'Probe returned HTTP 500' &&
+        !err.message.includes('Secret Merger Term Sheet'),
     );
   } finally {
     await close();
