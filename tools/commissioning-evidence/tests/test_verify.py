@@ -198,6 +198,46 @@ class EvidenceVerifyTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("exit_code", result.stderr.lower())
 
+    def _assert_exit_code_rejected(self, exit_code: object, name: str) -> None:
+        record = dict(self.record)
+        record["exit_code"] = exit_code
+        record_path = self._write_record(record, name)
+        sig_path = self._sign(record_path, self.priv, name.replace(".json", ".sig"))
+        result = self._verify(
+            record_path,
+            sig_path,
+            pin_revision=self.revision,
+            pin_digest=self.digest,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("exit_code", result.stderr.lower())
+
+    def test_exit_code_false_fails(self) -> None:
+        self._assert_exit_code_rejected(False, "exit-false.json")
+
+    def test_exit_code_float_zero_fails(self) -> None:
+        self._assert_exit_code_rejected(0.0, "exit-float.json")
+
+    def test_exit_code_string_zero_fails(self) -> None:
+        self._assert_exit_code_rejected("0", "exit-string.json")
+
+    def test_exit_code_none_fails(self) -> None:
+        self._assert_exit_code_rejected(None, "exit-none.json")
+
+    def test_exit_code_integer_zero_passes(self) -> None:
+        record = dict(self.record)
+        record["exit_code"] = 0
+        record_path = self._write_record(record, "exit-zero.json")
+        sig_path = self._sign(record_path, self.priv, "exit-zero.sig")
+        result = self._verify(
+            record_path,
+            sig_path,
+            pin_revision=self.revision,
+            pin_digest=self.digest,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ok", result.stdout)
+
     def test_missing_pin_fails_closed(self) -> None:
         record_path = self._write_record(self.record)
         sig_path = self._sign(record_path, self.priv)

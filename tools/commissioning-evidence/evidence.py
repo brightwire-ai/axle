@@ -153,8 +153,9 @@ def check_record_shape(record: dict[str, Any], expected_gate: str | None) -> Non
         raise EvidenceError(
             "verifier_digest must be sha256: plus 64 lowercase hex characters"
         )
-    if record["exit_code"] != 0:
-        raise EvidenceError("exit_code must be 0 for evidence that can satisfy a gate")
+    exit_code = record["exit_code"]
+    if type(exit_code) is not int or exit_code != 0:
+        raise EvidenceError("exit_code must be the integer 0")
 
 
 def check_pins(
