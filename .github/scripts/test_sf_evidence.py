@@ -75,6 +75,23 @@ class TemplateTest(unittest.TestCase):
         self.assertFalse(by_name["VERIFY"].passed)
         self.assertFalse(by_name["Blast radius"].passed)
 
+    def test_template_includes_issue_handoff_without_affecting_evidence_fields(self):
+        text = TEMPLATE_PATH.read_text(encoding="utf-8")
+        self.assertIn("## Issue handoff", text)
+        self.assertIn("Refs #<N>", text)
+        self.assertIn("Validation Spec", text)
+        result = sf_evidence.evaluate_pr(
+            number=11,
+            body=text,
+            draft=False,
+            labels=["tier:yellow"],
+            mode="enforce",
+        )
+        by_name = {check.name: check for check in result.checks}
+        self.assertFalse(by_name["Repro / test"].passed)
+        self.assertFalse(by_name["VERIFY"].passed)
+        self.assertFalse(by_name["Blast radius"].passed)
+
 
 class SkipTest(unittest.TestCase):
     def test_draft_pr_is_skipped_even_when_empty_and_enforce(self):
