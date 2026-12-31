@@ -2651,6 +2651,37 @@
               }
             }
           }
+        },
+        "wordRequestPreflight": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Opt-in Word request checks. Default off. When enabled, channel replies and new DOCX saves are checked before delivery or creation.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Master switch for Word request preflight. Default off."
+            },
+            "channelAudienceGuard": {
+              "type": "boolean",
+              "description": "When true, an unverified channel or group reply is replaced by the neutral instruction."
+            },
+            "requiredSaveFields": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": ["workReference", "reviewer", "requester", "purpose", "audience", "destination"]
+              }
+            },
+            "neutralInstruction": {
+              "type": "string",
+              "description": "Administrator wording sent to an unverified shared audience. A value that contains a URL is replaced by the default instruction, which contains no URL."
+            },
+            "verifiedAudienceIds": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Conversation ids whose shared audience an administrator has verified."
+            }
+          }
         }
       }
     },

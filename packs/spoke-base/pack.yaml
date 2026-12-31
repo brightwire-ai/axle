@@ -378,7 +378,10 @@ name: spoke-base
 #   PageForge handoff notes to website-module, mermaid, and google-docs.
 # 0.4.121 (2026-12-30): office-documents 1.4.1. Clean-source redline refuses
 #   protected documents, unresolved revision markup, and no-op replacements.
-version: 0.4.122
+# 0.4.123 (2026-12-31): office-documents 1.4.2 documents the opt-in Word request
+#   preflight: unverified channel replies use the neutral instruction, and a new
+#   DOCX save carries structured preflight fields. The checks stay off until enabled.
+version: 0.4.123
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -1126,7 +1129,7 @@ files:
   - path: skills/msteams-comms/references/format.md
     sha256: a7aa87c1d1b2e97990b599381e5973fc3ae8c71c1113a5acae5be85210556a84
   - path: skills/office-documents/SKILL.md
-    sha256: 636f32b5b3ee84f1f3f96d69077e98eadb542c40f9a1cb6210479c80c29b6dfc
+    sha256: 899564c83719024524d62be7d4801d7cae0e84694a25387ea96d4e234bb36171
   - path: skills/pageforge-module/SKILL.md
     sha256: 4e0260b67753b913c4f30dc976d2b49e21eb7f2800c65c61e1a4a131bb817208
   - path: skills/prd-draft/SKILL.md
