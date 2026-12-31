@@ -1311,6 +1311,82 @@ export function revertAll(repoDir) {
   gitLocal(repoDir, ['clean', '-fdq']);
 }
 
+function safeRepoPath(repoDir, file) {
+  if (
+    typeof file !== 'string' ||
+    !file ||
+    file.includes('\0') ||
+    file.startsWith('/') ||
+    file.split('/').includes('..')
+  )
+    return null;
+  const root = path.resolve(repoDir);
+  const abs = path.resolve(root, file);
+  if (abs !== root && !abs.startsWith(root + path.sep)) return null;
+  return abs;
+}
+
+/**
+ * Capture every uncommitted and untracked path, including content, so a later
+ * restore can put the tree back even when a reviewer edits a file that was
+ * already dirty.
+ */
+export function snapshotWorktree(repoDir) {
+  const entries = [];
+  for (const file of [...new Set(statusFiles(repoDir))]) {
+    const abs = safeRepoPath(repoDir, file);
+    if (!abs) continue;
+    try {
+      const st = fs.lstatSync(abs);
+      if (st.isSymbolicLink()) {
+        entries.push({ path: file, kind: 'symlink', target: fs.readlinkSync(abs) });
+      } else if (st.isFile()) {
+        entries.push({
+          path: file,
+          kind: 'file',
+          mode: st.mode & 0o777,
+          content: fs.readFileSync(abs),
+        });
+      } else {
+        entries.push({ path: file, kind: 'missing' });
+      }
+    } catch {
+      entries.push({ path: file, kind: 'missing' });
+    }
+  }
+  return { entries };
+}
+
+/** Put the checkout back to a snapshotWorktree() capture. Reviewer edits are discarded. */
+export function restoreWorktree(repoDir, snapshot) {
+  revertAll(repoDir);
+  for (const entry of Array.isArray(snapshot?.entries) ? snapshot.entries : []) {
+    const abs = safeRepoPath(repoDir, entry?.path);
+    if (!abs) continue;
+    if (entry.kind === 'missing') {
+      fs.rmSync(abs, { force: true });
+      continue;
+    }
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.rmSync(abs, { force: true, recursive: true });
+    if (entry.kind === 'symlink') {
+      try {
+        fs.symlinkSync(entry.target, abs);
+      } catch {
+        /* best effort: a leftover path is removed on the next restore */
+      }
+      continue;
+    }
+    if (entry.kind !== 'file' || !Buffer.isBuffer(entry.content)) continue;
+    fs.writeFileSync(abs, entry.content);
+    try {
+      fs.chmodSync(abs, entry.mode ?? 0o644);
+    } catch {
+      /* mode restore is best effort */
+    }
+  }
+}
+
 // ---------------------------------------------------------------- run report (hub-card-report.v1, HAK-PM PM2)
 // A coder may end its run by writing `.axle/report.md` in the checkout: one paragraph, `### Done`, `### Verified`,
 // `### Learned`, `### Next`, `RESULT:` (PRD hub-admin-kit 6.11.1). The runner takes the file out of the checkout

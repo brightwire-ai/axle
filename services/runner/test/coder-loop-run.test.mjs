@@ -3,7 +3,10 @@
 // runner-owned checks decide green, and typed review retries once.
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { COMPLETION_MARKER, LOOP_DEFAULTS } from '../src/coder-loop.mjs';
 import {
@@ -11,12 +14,13 @@ import {
   coderExitKind,
   coderLoopEnabled,
   composeReviewBrief,
+  finishAfterCoderLoop,
   remainingPassTimeoutMs,
   reviewResultField,
   runCoderLoop,
   runTypedReviewLoop,
 } from '../src/coder-loop-run.mjs';
-import { composeBrief } from '../src/llm.mjs';
+import { composeBrief, restoreWorktree, snapshotWorktree } from '../src/llm.mjs';
 
 const CLAIM = {
   id: '0123abcd-4567-89ef-0123-456789abcdef',
@@ -221,6 +225,92 @@ test('blocking review findings are recorded and block a ready pull request', asy
   );
 });
 
+function gitRepo() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'axle-loop-review-'));
+  const repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  const git = (...a) => {
+    const r = spawnSync('git', a, {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', HOME: root },
+    });
+    if (r.status !== 0) throw new Error(r.stderr);
+    return r.stdout;
+  };
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 'a@b.c');
+  git('config', 'user.name', 'a');
+  fs.mkdirSync(path.join(repo, 'datasets/projects'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'datasets/projects/manifest.json'), '{}\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'init');
+  return { root, repo };
+}
+
+test('typed review cleanup restores a reviewer edit on a file the coder already modified', () => {
+  const { root, repo } = gitRepo();
+  const target = path.join(repo, 'datasets/projects/manifest.json');
+  try {
+    fs.writeFileSync(target, '{"from":"coder"}\n');
+    const snapshot = snapshotWorktree(repo);
+    fs.writeFileSync(target, '{"from":"reviewer"}\n');
+    fs.writeFileSync(path.join(repo, 'datasets/projects/reviewer-only.json'), '{}\n');
+    restoreWorktree(repo, snapshot);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"from":"coder"}\n');
+    assert.equal(fs.existsSync(path.join(repo, 'datasets/projects/reviewer-only.json')), false);
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', HOME: root };
+    spawnSync('git', ['add', '-A'], { cwd: repo, env: gitEnv });
+    const committed = spawnSync('git', ['commit', '-q', '-m', 'coder'], { cwd: repo, env: gitEnv });
+    assert.equal(committed.status, 0);
+    const afterCommit = snapshotWorktree(repo);
+    fs.writeFileSync(target, '{"from":"reviewer-after-commit"}\n');
+    restoreWorktree(repo, afterCommit);
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"from":"coder"}\n');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a failed coder loop with a checkpoint is a partial result, not a bare throw', () => {
+  assert.deepEqual(
+    finishAfterCoderLoop({
+      loopResult: { action: 'fail', reason: 'pass-cap' },
+      finish: { action: 'succeed' },
+      keepCount: 0,
+      checkpoint: true,
+    }),
+    { action: 'partial', reason: 'pass-cap' },
+  );
+  assert.deepEqual(
+    finishAfterCoderLoop({
+      loopResult: { action: 'fail', reason: 'timeout' },
+      finish: { action: 'partial', reason: 'timeout' },
+      keepCount: 1,
+      checkpoint: false,
+    }),
+    { action: 'partial', reason: 'timeout' },
+  );
+  assert.deepEqual(
+    finishAfterCoderLoop({
+      loopResult: { action: 'fail', reason: 'silence-before-marker' },
+      finish: { action: 'fail', reason: 'no-changes' },
+      keepCount: 0,
+      checkpoint: false,
+    }),
+    { action: 'fail', reason: 'silence-before-marker' },
+  );
+  assert.deepEqual(
+    finishAfterCoderLoop({
+      loopResult: { action: 'complete', reason: 'marker' },
+      finish: { action: 'succeed' },
+      keepCount: 1,
+      checkpoint: true,
+    }),
+    { action: 'succeed' },
+  );
+});
+
 test('runner.mjs imports the loop and keeps the single coder pass when the flag is off', () => {
   const src = fs.readFileSync(new URL('../src/runner.mjs', import.meta.url), 'utf8');
   assert.match(src, /from '\.\/coder-loop-run\.mjs'/);
@@ -246,4 +336,13 @@ test('runner.mjs imports the loop and keeps the single coder pass when the flag 
   const verifyAt = task.indexOf('runVerifyCommands(');
   const reviewAt = task.indexOf('runTypedReviewLoop(');
   assert.ok(verifyAt !== -1 && reviewAt > verifyAt, 'typed review runs after runner-owned checks');
+  assert.match(task, /snapshotWorktree\(/);
+  assert.match(task, /restoreWorktree\(/);
+  const failAt = task.indexOf("loopResult?.action === 'fail'");
+  const settleAt = task.indexOf('settleWorktree(');
+  assert.ok(
+    failAt === -1 || settleAt < failAt,
+    'a loop failure settles the worktree before the finish decision',
+  );
+  assert.match(task, /finishAfterCoderLoop\(/);
 });

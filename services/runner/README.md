@@ -159,9 +159,13 @@ or any other value keeps the single coder pass, the same logs, and the same brie
 When the flag is on, a pass that times out or exits without `AXLE_RUN_COMPLETE`
 starts a fresh pass from the card state, in-scope work stays on the card branch,
 runner-owned VERIFY still decides green, and one typed review runs with a single
-retry. Review findings are recorded on the result. The coder still cannot commit,
-push, or use the GitHub CLI. Total wall clock across passes stays inside the job
-timeout.
+retry. Review findings are recorded on the result. After the review the checkout
+is restored to the pre-review tree, including a reviewer edit on a file the coder
+already changed. A loop failure that still has in-scope work or a pushed
+checkpoint follows the same partial-result path as a timeout: the draft pull
+request is reported so the next dispatch can continue the branch. The coder still
+cannot commit, push, or use the GitHub CLI. Total wall clock across passes stays
+inside the job timeout.
 A coder timeout or non-zero exit that still has in-scope work (or an earlier checkpoint)
 reports `failed` with that draft PR so the next dispatch of the card continues the branch.
 A `pullRequest: false` preview push is not checkpointed and is not pushed on timeout.

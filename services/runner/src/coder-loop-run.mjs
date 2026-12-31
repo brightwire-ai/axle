@@ -185,6 +185,23 @@ export async function runTypedReviewLoop({ runReview } = {}) {
   };
 }
 
+/**
+ * A failed loop still has to report a pushed checkpoint. When in-scope work or
+ * a checkpoint remains, the finish is partial so main() uses the existing
+ * partial-result path. A complete loop keeps the finish llmFinish already chose.
+ */
+export function finishAfterCoderLoop({
+  loopResult,
+  finish,
+  keepCount = 0,
+  checkpoint = false,
+} = {}) {
+  if (loopResult?.action !== 'fail') return finish;
+  const kept = Number(keepCount) > 0 || Boolean(checkpoint);
+  if (kept) return { action: 'partial', reason: loopResult.reason || 'loop' };
+  return { action: 'fail', reason: loopResult.reason || 'loop' };
+}
+
 /** Compact review object for the runner result and the persisted report. */
 export function reviewResultField(reviewOutcome) {
   const review = reviewOutcome?.review;

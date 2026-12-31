@@ -17,6 +17,7 @@ import {
   cardStateFromClaim,
   coderLoopEnabled,
   composeReviewBrief,
+  finishAfterCoderLoop,
   remainingPassTimeoutMs,
   reviewBlocksPullRequest,
   reviewResultField,
@@ -66,9 +67,11 @@ import {
   llmFinish,
   omitRunReport,
   resolveCoderEngine,
+  restoreWorktree,
   revertPaths,
   runCheckpointWithCommit,
   runCoderWatched,
+  snapshotWorktree,
   splitChangedPaths,
   stageWorktreeArgs,
   takeRunReport,
@@ -789,10 +792,12 @@ async function settleWorktree(c, { brief = '' } = {}) {
   return { keep, dropped, report };
 }
 
-function partialError({ coder, timeoutMs, spendUsd, dropped, branch }) {
-  const why = coder.timedOut
-    ? `coder timed out after ${Math.round(timeoutMs / 1000)} s (spend so far ${spendUsd ?? 'unknown'})`
-    : `coder exited ${coder.status}${coder.error ? ` (${coder.error})` : ''}`;
+function partialError({ coder, timeoutMs, spendUsd, dropped, branch, loopReason }) {
+  const why = loopReason
+    ? `coder loop failed (${loopReason})`
+    : coder.timedOut
+      ? `coder timed out after ${Math.round(timeoutMs / 1000)} s (spend so far ${spendUsd ?? 'unknown'})`
+      : `coder exited ${coder.status}${coder.error ? ` (${coder.error})` : ''}`;
   const drop = dropped?.length ? `; dropped out of scope: ${dropped.slice(0, 10).join(', ')}` : '';
   return `${why}; partial work kept on ${branch}${drop}`;
 }
@@ -1048,20 +1053,25 @@ async function runLlmTask(c, branchState) {
   const codingUsage = () => codingProxy?.usageStats?.() || null;
   const spendUsd = await keySpend(c);
   try {
-    if (loopOn && loopResult?.action === 'fail') {
-      throw Object.assign(new Error(`coder loop failed (${loopResult.reason})`), {
-        spendUsd,
-        ceilingStopped,
-      });
-    }
     const settled = await settleWorktree(c, { brief: coder.brief || currentBrief });
-    const finish = llmFinish({
-      timedOut: coder.timedOut,
-      status: coder.status,
+    const finish = finishAfterCoderLoop({
+      loopResult: loopOn ? loopResult : null,
+      finish: llmFinish({
+        timedOut: coder.timedOut,
+        status: coder.status,
+        keepCount: settled.keep.length,
+        checkpoint: Boolean(branchState.checkpoint?.sha),
+      }),
       keepCount: settled.keep.length,
       checkpoint: Boolean(branchState.checkpoint?.sha),
     });
     if (finish.action === 'fail') {
+      if (loopOn && loopResult?.action === 'fail') {
+        throw Object.assign(new Error(`coder loop failed (${loopResult.reason})`), {
+          spendUsd,
+          ceilingStopped,
+        });
+      }
       if (settled.dropped.length && !settled.keep.length && !branchState.checkpoint?.sha) {
         throw Object.assign(
           new Error(
@@ -1158,7 +1168,8 @@ async function runLlmTask(c, branchState) {
     if (settled.keep.length) log(`touched: ${settled.keep.join(', ')}`);
     if (settled.dropped.length) log(`dropped: ${settled.dropped.join(', ')}`);
     let review = null;
-    if (loopOn) {
+    const loopFailed = loopOn && loopResult?.action === 'fail';
+    if (loopOn && !loopFailed) {
       const reviewTimeoutMs = remainingPassTimeoutMs(loopDeadlineMs, Date.now());
       if (reviewTimeoutMs <= 0) {
         throw Object.assign(new Error('typed review skipped: job timeout exhausted'), {
@@ -1166,32 +1177,33 @@ async function runLlmTask(c, branchState) {
           ceilingStopped,
         });
       }
-      const beforeReview = new Set(changedFiles(REPO_DIR));
-      const reviewOutcome = await runTypedReviewLoop({
-        runReview: async () => {
-          const left = remainingPassTimeoutMs(loopDeadlineMs, Date.now()) || 1_000;
-          const reviewed = await runCoderWatched({
-            repoDir: REPO_DIR,
-            claim: c,
-            command: prepared.command,
-            env,
-            timeoutMs: left,
-            vars: prepared.vars,
-            checkpointEveryMs: everyMs,
-            briefOverride: composeReviewBrief({ claim: c, keep: settled.keep }),
-            abortSignal: ceilingOn || codingProxy || route.guard ? stopAbort.signal : null,
-          });
-          try {
-            fs.rmSync(reviewed.briefFile, { force: true });
-          } catch {
-            /* brief file is in tmpfs anyway */
-          }
-          return reviewed.stdout || reviewed.stdoutTail || '';
-        },
-      });
-      for (const extra of changedFiles(REPO_DIR).filter((file) => !beforeReview.has(file))) {
-        git(['checkout', '--', extra], { allowFail: true });
-        git(['clean', '-fdq', '--', extra], { allowFail: true });
+      const reviewSnapshot = snapshotWorktree(REPO_DIR);
+      let reviewOutcome;
+      try {
+        reviewOutcome = await runTypedReviewLoop({
+          runReview: async () => {
+            const left = remainingPassTimeoutMs(loopDeadlineMs, Date.now()) || 1_000;
+            const reviewed = await runCoderWatched({
+              repoDir: REPO_DIR,
+              claim: c,
+              command: prepared.command,
+              env,
+              timeoutMs: left,
+              vars: prepared.vars,
+              checkpointEveryMs: everyMs,
+              briefOverride: composeReviewBrief({ claim: c, keep: settled.keep }),
+              abortSignal: ceilingOn || codingProxy || route.guard ? stopAbort.signal : null,
+            });
+            try {
+              fs.rmSync(reviewed.briefFile, { force: true });
+            } catch {
+              /* brief file is in tmpfs anyway */
+            }
+            return reviewed.stdout || reviewed.stdoutTail || '';
+          },
+        });
+      } finally {
+        restoreWorktree(REPO_DIR, reviewSnapshot);
       }
       review = reviewResultField(reviewOutcome);
       if (reviewOutcome.action !== 'accept') {
@@ -1225,6 +1237,7 @@ async function runLlmTask(c, branchState) {
       verifyRan,
       verifyOutcomes,
       ceilingStopped,
+      ...(loopFailed ? { loopReason: loopResult.reason } : {}),
       ...(review ? { review } : {}),
     };
   } catch (err) {
@@ -1306,6 +1319,7 @@ async function main() {
               spendUsd,
               dropped: out.dropped,
               branch: c.branch,
+              loopReason: out.loopReason,
             }),
           ),
           { spendUsd, ceilingStopped, ...usageField },
@@ -1359,6 +1373,7 @@ async function main() {
           spendUsd,
           dropped: out.dropped,
           branch: c.branch,
+          loopReason: out.loopReason,
         });
         await postResult(c, {
           status: 'failed',
