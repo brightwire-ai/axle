@@ -227,8 +227,11 @@ credentials are included.
   distinct `canaryDeniedMailbox` address, and probe endpoints must echo their bound spoke/mailbox identifiers:
   `OUTLOOK_EXCHANGE_PROBE_URL` echoes probed mailbox `target` (or `resource`/`mailbox`) alongside `inScope` and
   `slug`/`mailboxAddress`/`inboundRuleName`/`outboundRuleName` for mail-flow rules; `OUTLOOK_SUBSCRIPTION_PROBE_URL`
-  and `OUTLOOK_MAIL_SERVICE_URL` echo `slug` and `mailboxObjectId`. Remote probe and verifier free-text fields and
-  error bodies are discarded rather than stored or displayed.
+  and `OUTLOOK_MAIL_SERVICE_URL` echo `slug` and `mailboxObjectId`; `OUTLOOK_ROUND_TRIP_VERIFIER_URL` echoes
+  `slug`, `mailboxAddress`, and `mailboxObjectId`. Remote probe and verifier free-text fields and
+  error bodies are discarded rather than stored or displayed. Pre-existing unmanaged `EMAIL_TURN_BINDINGS`
+  without an `outlook_agent_mailboxes` row remain compatible unless `OUTLOOK_AGENT_MAILBOX_REQUIRE_ACTIVATION=true`
+  or per-binding `"requireActivation": true` is set; managed rows always enforce activation and all 5 passing checks.
 - **Required live synthetic round-trip evidence (server-verified):**
   1. Single inbound turn admitted on the intended spoke (`inboundTurnOnIntendedSpoke`).
   2. Specialist delegation executes under the forwarder's authority (`specialistUnderForwarderAuthority`).

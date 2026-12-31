@@ -1723,11 +1723,16 @@ async function main() {
   } else if (!loadedEmailTurns.receiverBindings && process.env.EMAIL_TURN_CONSUMER === 'sidecar') {
     log.warn('EMAIL_TURN_CONSUMER is set but EMAIL_TURN_BINDINGS is empty; intake stays disabled');
   }
+  const requireAllOutlookActivation =
+    process.env.OUTLOOK_AGENT_MAILBOX_REQUIRE_ACTIVATION === 'true';
   const emailTurns = {
     bindings: loadedEmailTurns.bindings,
     consumerBound: loadedEmailTurns.consumerBound,
     enqueue: (...args) => enqueueEmailTurn(pool, audit, ...args),
-    checkActivation: (...args) => outlookAgentMailbox.assertEmailTurnAllowed(...args),
+    checkActivation: (slug, mailboxId, binding) =>
+      outlookAgentMailbox.assertEmailTurnAllowed(slug, mailboxId, {
+        allowUnmanaged: !requireAllOutlookActivation && binding?.requireActivation !== true,
+      }),
   };
   const outlookProbes = createOutlookMailboxProbes(process.env);
   for (const err of outlookProbes.errors) {

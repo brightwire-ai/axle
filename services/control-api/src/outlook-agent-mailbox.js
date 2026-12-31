@@ -102,6 +102,14 @@ const CORE_ROUND_TRIP_KEYS = Object.freeze([
 ]);
 const ALL_ROUND_TRIP_KEYS = CORE_ROUND_TRIP_KEYS;
 const ROUND_TRIP_KEY_SET = new Set(ALL_ROUND_TRIP_KEYS);
+const ROUND_TRIP_BINDING_KEYS = new Set([
+  'slug',
+  'mailboxAddress',
+  'mailboxObjectId',
+  'mailboxId',
+  'target',
+  'mailbox',
+]);
 
 const READY_REQUIREMENT_NOTICE =
   'Ready appears only after a live synthetic round trip succeeds. Microsoft sign-in, copying the script, or saving a draft is insufficient.';
@@ -262,6 +270,12 @@ function validateRoundTripPayload(body) {
   for (const key of Object.keys(body)) {
     if (FORBIDDEN_CREDENTIAL_KEYS.has(key.toLowerCase())) {
       throw new HttpError(400, `credential field "${key}" is not accepted`);
+    }
+    if (ROUND_TRIP_BINDING_KEYS.has(key)) {
+      if (typeof body[key] !== 'string') {
+        throw new HttpError(400, `${key} must be a string`);
+      }
+      continue;
     }
     if (key !== 'passed' && key !== 'evidence') {
       throw new HttpError(400, `unknown field "${key}"`);
@@ -1231,19 +1245,22 @@ export class OutlookAgentMailbox {
     }
   }
 
-  async assertEmailTurnAllowed(slug, mailboxId) {
+  async assertEmailTurnAllowed(slug, mailboxId, { allowUnmanaged = false } = {}) {
     assertValidSlug(slug);
     const row = await this._getRow(slug);
+    if (!row) {
+      if (allowUnmanaged === true) return true;
+      throw new HttpError(403, 'Outlook agent mailbox is not activated for this spoke');
+    }
     const gotId = String(mailboxId || '')
       .trim()
       .toLowerCase();
     const hasDistinctCanary = Boolean(
-      isValidSmtpAddress(row?.canary_denied_mailbox) &&
-        row.canary_denied_mailbox.toLowerCase() !==
-          String(row?.mailbox_address || '').toLowerCase(),
+      isValidSmtpAddress(row.canary_denied_mailbox) &&
+        row.canary_denied_mailbox.toLowerCase() !== String(row.mailbox_address || '').toLowerCase(),
     );
     if (
-      row?.activation_state !== 'enabled' ||
+      row.activation_state !== 'enabled' ||
       !hasCompleteOutlookIdentity(row) ||
       !hasDistinctCanary ||
       String(row.mailbox_object_id).trim().toLowerCase() !== gotId ||
@@ -3026,6 +3043,27 @@ export class OutlookAgentMailbox {
       throw new HttpError(
         502,
         'Live synthetic round-trip verifier returned an invalid or incomplete evidence payload.',
+      );
+    }
+
+    const resSlug = typeof rawResult?.slug === 'string' ? rawResult.slug.trim().toLowerCase() : '';
+    const rawAddr = rawResult?.mailboxAddress ?? rawResult?.target ?? rawResult?.mailbox;
+    const resAddr = typeof rawAddr === 'string' ? rawAddr.trim().toLowerCase() : '';
+    const rawObjId = rawResult?.mailboxObjectId ?? rawResult?.mailboxId;
+    const resObjId = typeof rawObjId === 'string' ? rawObjId.trim().toLowerCase() : '';
+    const expectedAddr = (row.mailbox_address || '').trim().toLowerCase();
+    const expectedObjId = (row.mailbox_object_id || '').trim().toLowerCase();
+    if (
+      !resSlug ||
+      !resAddr ||
+      !resObjId ||
+      resSlug !== slug.toLowerCase() ||
+      resAddr !== expectedAddr ||
+      resObjId !== expectedObjId
+    ) {
+      throw new HttpError(
+        502,
+        'Live synthetic round-trip verifier response did not match this spoke or mailbox.',
       );
     }
 

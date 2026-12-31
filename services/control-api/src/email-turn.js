@@ -62,13 +62,19 @@ export function emailTurnBindings(raw) {
       typeof binding.client !== 'string' ||
       !binding.client.trim() ||
       typeof binding.issuer !== 'string' ||
-      !binding.issuer.startsWith('https://')
+      !binding.issuer.startsWith('https://') ||
+      (binding.requireActivation !== undefined && typeof binding.requireActivation !== 'boolean')
     )
       throw new Error('invalid email-turn receiver binding');
     const mailboxId = binding.mailboxId.toLowerCase();
     if (mailboxes.has(mailboxId)) throw new Error('email-turn mailbox assigned twice');
     mailboxes.add(mailboxId);
-    bindings.set(slug, { issuer: binding.issuer, client: binding.client, mailboxId });
+    bindings.set(slug, {
+      issuer: binding.issuer,
+      client: binding.client,
+      mailboxId,
+      requireActivation: binding.requireActivation === true,
+    });
   }
   return bindings;
 }
@@ -137,7 +143,7 @@ export function registerEmailTurn(
       const objectId = actor.objectId.toLowerCase();
       const mailbox = binding.mailboxId;
       if (typeof checkActivation === 'function') {
-        await checkActivation(slug, mailbox);
+        await checkActivation(slug, mailbox, binding);
       }
       // Include the actor so a new participant cannot inherit another person's stored agent context.
       // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order

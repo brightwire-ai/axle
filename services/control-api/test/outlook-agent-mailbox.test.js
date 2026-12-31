@@ -177,7 +177,12 @@ function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
       mailboxObjectId,
       mailboxAddress,
     }),
-    roundTripVerifier: async () => PASSING_ROUND_TRIP,
+    roundTripVerifier: async ({ slug: reqSlug, mailboxAddress, mailboxObjectId }) => ({
+      ...PASSING_ROUND_TRIP,
+      slug: reqSlug,
+      mailboxAddress,
+      mailboxObjectId,
+    }),
     emailTurns: {
       consumerBound: true,
       bindings: new Map([[slug, { mailboxId, issuer: 'https://auth.example.com', client: 'fwd' }]]),
@@ -2162,9 +2167,9 @@ test('review d09fb1cd regressions: verify, activate, and recordRoundTrip reject 
       audit: new FakeAudit(),
       now: nextNow,
       ...baseProbes,
-      roundTripVerifier: async () => {
+      roundTripVerifier: async ({ slug: reqSlug, mailboxAddress, mailboxObjectId }) => {
         await writer.disable('acme', {}, 'human:admin');
-        return PASSING_ROUND_TRIP;
+        return { ...PASSING_ROUND_TRIP, slug: reqSlug, mailboxAddress, mailboxObjectId };
       },
     });
     await assert.rejects(
@@ -2456,5 +2461,137 @@ test('review dbdcd012 regressions: 7-flag Ready evidence invariant in status/DB 
     } finally {
       await unlink(tmpScript).catch(() => {});
     }
+  }
+});
+
+test('review cd7ae9d0 regressions: unmanaged email-turn compatibility and bound round-trip verifier response', async () => {
+  const { emailTurnBindings, registerEmailTurn } = await import('../src/email-turn.js');
+  // 1. emailTurnBindings accepts optional boolean requireActivation and rejects non-boolean values
+  const bindings = emailTurnBindings(
+    JSON.stringify({
+      acme: {
+        issuer: 'https://auth.example.com',
+        client: 'fwd',
+        mailboxId: ACME_MAILBOX_ID,
+        requireActivation: true,
+      },
+      beta: {
+        issuer: 'https://auth.example.com',
+        client: 'fwd',
+        mailboxId: BETA_MAILBOX_ID,
+      },
+    }),
+  );
+  assert.equal(bindings.get('acme').requireActivation, true);
+  assert.equal(bindings.get('beta').requireActivation, false);
+  assert.throws(() =>
+    emailTurnBindings(
+      JSON.stringify({
+        acme: {
+          issuer: 'https://auth.example.com',
+          client: 'fwd',
+          mailboxId: ACME_MAILBOX_ID,
+          requireActivation: 'yes',
+        },
+      }),
+    ),
+  );
+
+  // registerEmailTurn passes binding as 3rd argument to checkActivation
+  const seenArgs = [];
+  const routes = [];
+  registerEmailTurn(
+    { add: (m, p, fn) => routes.push({ m, p, fn }) },
+    {
+      bindings,
+      consumerBound: true,
+      tenants: { mustExist: async (slug) => ({ slug, status: 'active' }) },
+      enqueue: async () => ({ id: 'dir-1', sessionKey: 'sess-1' }),
+      checkActivation: async (...args) => {
+        seenArgs.push(args);
+      },
+    },
+  );
+  assert.equal(routes.length, 1);
+  await routes[0].fn({
+    principal: {
+      kind: 'service-account',
+      binding: 'hub',
+      client: 'fwd',
+      issuer: 'https://auth.example.com',
+    },
+    params: { slug: 'acme' },
+    body: {
+      inboundId: 'msg-1',
+      mailboxId: ACME_MAILBOX_ID,
+      conversationId: 'conv-1',
+      actor: { kind: 'email-forwarder', objectId: BETA_MAILBOX_ID },
+      message: 'hello',
+    },
+  });
+  assert.equal(seenArgs.length, 1);
+  assert.equal(seenArgs[0][2]?.requireActivation, true);
+
+  const { pool, close } = await createPgPool();
+  try {
+    const svc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+    });
+
+    // 2. Unmanaged spoke (no DB row): allowUnmanaged=true admits, allowUnmanaged=false denies
+    assert.equal(
+      await svc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID, { allowUnmanaged: true }),
+      true,
+    );
+    await assert.rejects(
+      () => svc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID, { allowUnmanaged: false }),
+      (err) => err.status === 403,
+    );
+    await assert.rejects(
+      () => svc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID),
+      (err) => err.status === 403,
+    );
+
+    // Once a managed row exists (inactive/disabled), allowUnmanaged=true STILL denies with 403
+    await svc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    await assert.rejects(
+      () => svc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID, { allowUnmanaged: true }),
+      (err) => err.status === 403,
+    );
+
+    // 3. recordRoundTrip rejects unbound and mismatched verifier responses (502) without setting Ready
+    await svc.verify('acme', {}, 'human:admin');
+    await svc.activate('acme', {}, 'human:admin');
+
+    const unboundRtSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      roundTripVerifier: async () => PASSING_ROUND_TRIP,
+    });
+    await assert.rejects(
+      () => unboundRtSvc.recordRoundTrip('acme', {}, 'human:admin'),
+      (err) => err.status === 502 && /did not match this spoke or mailbox/.test(err.message),
+    );
+    const mismatchedRtSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      roundTripVerifier: async () => ({
+        ...PASSING_ROUND_TRIP,
+        slug: 'beta',
+        mailboxAddress: 'agent-acme@example.com',
+        mailboxObjectId: ACME_MAILBOX_ID,
+      }),
+    });
+    await assert.rejects(
+      () => mismatchedRtSvc.recordRoundTrip('acme', {}, 'human:admin'),
+      (err) => err.status === 502 && /did not match this spoke or mailbox/.test(err.message),
+    );
+    assert.equal((await svc.get('acme')).ready, false);
+  } finally {
+    await close();
   }
 });
