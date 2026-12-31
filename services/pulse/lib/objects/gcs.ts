@@ -4,9 +4,18 @@
  * has the interface's shape, so this is the pre-A3 lib/gcs.ts client unchanged.
  */
 import { Storage } from '@google-cloud/storage';
+import { GoogleAuth } from 'google-auth-library';
 import type { ObjectBucket } from './index';
 
+// Same scopes the Storage SDK requests for Application Default Credentials.
+const GCS_SCOPES = [
+  'https://www.googleapis.com/auth/iam',
+  'https://www.googleapis.com/auth/cloud-platform',
+  'https://www.googleapis.com/auth/devstorage.full_control',
+];
+
 let _storage: Storage | null = null;
+let _auth: GoogleAuth | null = null;
 
 export function getStorage(): Storage {
   if (_storage) return _storage;
@@ -58,9 +67,15 @@ export function gcsBucket(name: string): ObjectBucket {
   return bucket;
 }
 
-/** OAuth access token from the SDK's ADC client (DuckDB httpfs GCS reads). */
+function getAuth(): GoogleAuth {
+  if (_auth) return _auth;
+  _auth = new GoogleAuth({ scopes: GCS_SCOPES });
+  return _auth;
+}
+
+/** OAuth access token from Application Default Credentials (DuckDB httpfs GCS reads). */
 export async function gcsAccessToken(): Promise<string> {
-  const client = await getStorage().authClient.getClient();
+  const client = await getAuth().getClient();
   const res = await client.getAccessToken();
   const token = typeof res === 'string' ? res : res?.token || '';
   if (!token) throw new Error('failed to obtain a tenant access token');
