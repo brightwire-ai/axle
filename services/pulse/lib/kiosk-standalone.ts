@@ -25,6 +25,7 @@ import type { DatasetFormat } from './datasets/manifest';
 import { getDatasetManifest, getDatasetSource } from './datasets/resolve';
 import { BUNDLE_ID_RE, readKioskFile } from './kiosk';
 import { isDashboardsEnabled } from './modules';
+import { publicClientAddress } from './public-client-address';
 import { takeToken } from './public-rate-limit';
 import { enforceResultByteCap, publicError, publicJson, withTimeout } from './public-response';
 
@@ -120,12 +121,6 @@ export async function serveKioskHostPage(bundleId: string): Promise<NextResponse
   });
 }
 
-function clientIp(req: NextRequest): string {
-  const xff = req.headers.get('x-forwarded-for');
-  if (xff) return xff.split(',')[0]?.trim() || 'unknown';
-  return req.headers.get('x-real-ip') || 'unknown';
-}
-
 type BridgeItem = { dataset: string; query: StructuredQuery };
 
 /**
@@ -147,7 +142,7 @@ export async function handleKioskBridgePost(
     return publicError(400, 'Invalid request');
   }
 
-  const rl = takeToken(`kiosk-bridge:${clientIp(req)}`, {
+  const rl = takeToken(`kiosk-bridge:${publicClientAddress(req.headers)}`, {
     capacity: 10,
     refillPerMs: 10 / 60_000,
   });

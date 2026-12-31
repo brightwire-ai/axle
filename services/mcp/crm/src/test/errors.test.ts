@@ -14,6 +14,7 @@ import {
   parseTwentyError,
   renderCrmError,
   reshapeCrmError,
+  TwentyHttpError,
 } from '../errors.js';
 
 test('parseTwentyError extracts status + body from twenty.ts format', () => {
@@ -104,6 +105,19 @@ test('reshape network error (no status) -> retry-may-help hint', () => {
   assert.equal(s.status, undefined);
   // biome-ignore lint/style/noNonNullAssertion: existing assertion; removal can change control flow
   assert.match(s.hint!, /network\/timeout/);
+});
+
+test('reshape TwentyHttpError keeps field names and omits the raw body', () => {
+  const err = new TwentyHttpError(
+    'Twenty',
+    400,
+    'alpha',
+    '{"messages":["Field \\"emailz\\" does not exist"]}',
+  );
+  const s = reshapeCrmError(err, { object: 'people', knownFields: ['name', 'emails'] });
+  assert.equal(s.status, 400);
+  assert.equal(s.error, 'Twenty HTTP 400 (alpha)');
+  assert.deepEqual(s.offendingFields, ['emailz']);
 });
 
 test('never throws on weird input', () => {

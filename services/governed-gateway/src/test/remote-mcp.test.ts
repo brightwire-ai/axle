@@ -89,6 +89,13 @@ test('decideRemoteToolCall, isSafeRemoteUpstreamUrl, and filterToolsListBody enf
     isSafeRemoteUpstreamUrl('https://control-api.platform.svc.cluster.local/mcp'),
     false,
   );
+  assert.equal(isSafeRemoteUpstreamUrl('https://[::1]/mcp'), false);
+  assert.equal(isSafeRemoteUpstreamUrl('https://[::ffff:127.0.0.1]/mcp'), false);
+  assert.equal(isSafeRemoteUpstreamUrl('https://[::ffff:7f00:1]/mcp'), false);
+  assert.equal(isSafeRemoteUpstreamUrl('https://[64:ff9b::7f00:1]/mcp'), false);
+  assert.equal(isSafeRemoteUpstreamUrl('https://[2002:7f00:1::]/mcp'), false);
+  assert.equal(isSafeRemoteUpstreamUrl('https://[fc00::1]/mcp'), false);
+  assert.equal(isSafeRemoteUpstreamUrl('https://8.8.8.8/mcp'), true);
 
   assert.equal(
     decideRemoteToolCall(conn, 'other', 'testbed-verifier', 'tools/call', 'list_issues').allow,

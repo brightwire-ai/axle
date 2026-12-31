@@ -5,7 +5,9 @@
 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import net from 'node:net';
+import http from 'node:http';
+import https from 'node:https';
+import { BlockList, isIP } from 'node:net';
 import { actorOf } from './auth.js';
 import { HttpError } from './http.js';
 import { log } from './log.js';
@@ -91,47 +93,212 @@ const WRITE_PREFIXES = [
   'open_',
 ];
 
+const PRIVATE = new BlockList();
+for (const [net, bits] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
+  ['224.0.0.0', 4],
+  ['240.0.0.0', 4],
+]) {
+  PRIVATE.addSubnet(net, bits, 'ipv4');
+}
+for (const [net, bits] of [
+  ['::', 128],
+  ['::1', 128],
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['ff00::', 8],
+  ['2001:db8::', 32],
+]) {
+  PRIVATE.addSubnet(net, bits, 'ipv6');
+}
+
+function stripIpHost(host) {
+  const h = String(host || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\.$/, '');
+  if (h.startsWith('[') && h.endsWith(']') && h.length > 2) return h.slice(1, -1);
+  return h;
+}
+
+function expandIpv6(ip) {
+  const bare = String(ip || '')
+    .split('%')[0]
+    .toLowerCase();
+  if (isIP(bare) !== 6) return null;
+  const [leftRaw, rightRaw] = bare.split('::');
+  const mappedTail = (parts) => {
+    if (!parts.length) return parts;
+    const last = parts[parts.length - 1] || '';
+    if (!last.includes('.')) return parts;
+    const v4 = last.split('.').map(Number);
+    if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return parts;
+    const hi = ((v4[0] ?? 0) << 8) | (v4[1] ?? 0);
+    const lo = ((v4[2] ?? 0) << 8) | (v4[3] ?? 0);
+    return [...parts.slice(0, -1), hi.toString(16), lo.toString(16)];
+  };
+  const left = mappedTail(leftRaw ? leftRaw.split(':') : []);
+  const right = mappedTail(rightRaw ? rightRaw.split(':') : []);
+  let parts;
+  if (bare.includes('::')) {
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    parts = [...left, ...Array(missing).fill('0'), ...right];
+  } else {
+    parts = left;
+  }
+  if (parts.length !== 8 || parts.some((p) => !/^[0-9a-f]{1,4}$/i.test(p))) return null;
+  return parts.map((p) => Number.parseInt(p, 16));
+}
+
+function hextetsToIpv4(hi, lo) {
+  return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+}
+
+function embeddedIpv4(ip) {
+  const h = expandIpv6(ip);
+  if (!h) return null;
+  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0xffff) {
+    return hextetsToIpv4(h[6] ?? 0, h[7] ?? 0);
+  }
+  if (h[0] === 0x64 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) {
+    return hextetsToIpv4(h[6] ?? 0, h[7] ?? 0);
+  }
+  if (h[0] === 0x2002) {
+    return hextetsToIpv4(h[1] ?? 0, h[2] ?? 0);
+  }
+  return null;
+}
+
 /** True when an IPv4 address is loopback, RFC1918, link-local/metadata, CGNAT, or reserved. */
 export function isPrivateIpv4(ip) {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255))
-    return true;
-  const [a, b] = parts;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
-  if (a === 169 && b === 254) return true; // Link-local & cloud metadata 169.254.169.254
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 192 && b === 0) return true;
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  if (a >= 224) return true; // multicast + reserved
-  return false;
+  const addr = stripIpHost(ip);
+  if (isIP(addr) !== 4) return true;
+  return PRIVATE.check(addr, 'ipv4');
 }
 
 /** True when an IPv4 or IPv6 address is non-public (fail closed on unparseable values). */
 export function isPrivateIp(raw) {
-  const ip = String(raw || '')
-    .trim()
-    .replace(/^\[|\]$/g, '');
-  const kind = net.isIP(ip);
-  if (kind === 4) return isPrivateIpv4(ip);
-  if (kind === 6) {
-    const lower = ip.toLowerCase();
-    if (
-      lower === '::1' ||
-      lower === '::' ||
-      lower === '0:0:0:0:0:0:0:1' ||
-      lower === '0:0:0:0:0:0:0:0'
-    )
-      return true;
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(lower);
-    if (mapped) return isPrivateIpv4(mapped[1]);
-    if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // ULA fc00::/7
-    if (/^fe[89ab]/i.test(lower)) return true; // Link-local fe80::/10
-    if (lower.startsWith('ff')) return true; // Multicast ff00::/8
-    return false;
-  }
+  const ip = stripIpHost(raw);
+  const mapped = embeddedIpv4(ip);
+  if (mapped) return isPrivateIp(mapped);
+  const kind = isIP(ip);
+  if (kind === 4) return PRIVATE.check(ip, 'ipv4');
+  if (kind === 6) return PRIVATE.check(ip, 'ipv6');
   return true;
+}
+
+function headerObject(headers) {
+  if (!headers) return {};
+  if (typeof headers.forEach === 'function' && typeof headers.get === 'function') {
+    const out = {};
+    headers.forEach((value, key) => {
+      out[key] = value;
+    });
+    return out;
+  }
+  return { ...headers };
+}
+
+/** Connect using a previously validated address so the name is not resolved again. */
+export function pinnedLookup(addresses) {
+  const pinned = (Array.isArray(addresses) ? addresses : [])
+    .map((a) => stripIpHost(a))
+    .filter((a) => a && !isPrivateIp(a));
+  return (_hostname, options, callback) => {
+    const addr = pinned[0];
+    if (!addr) {
+      callback(Object.assign(new Error('no validated address'), { code: 'ENOTFOUND' }));
+      return;
+    }
+    const family = isIP(addr);
+    if (options?.all) callback(null, [{ address: addr, family }]);
+    else callback(null, addr, family);
+  };
+}
+
+function abortError() {
+  const err = new Error('aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+/** HTTPS request pinned to the addresses returned by the URL check. */
+export function pinnedFetch(url, init, addresses) {
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const lib = parsed.protocol === 'http:' ? http : https;
+    const hostname = stripIpHost(parsed.hostname);
+    const req = lib.request(
+      {
+        protocol: parsed.protocol,
+        hostname,
+        servername: hostname,
+        port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+        path: `${parsed.pathname}${parsed.search}`,
+        method: init?.method || 'GET',
+        headers: headerObject(init?.headers),
+        lookup: pinnedLookup(addresses),
+      },
+      (incoming) => {
+        const chunks = [];
+        incoming.on('data', (c) => chunks.push(c));
+        incoming.on('end', () => {
+          const headers = new Headers();
+          for (const [key, value] of Object.entries(incoming.headers)) {
+            if (value == null) continue;
+            if (Array.isArray(value)) {
+              for (const item of value) headers.append(key, item);
+            } else {
+              headers.set(key, value);
+            }
+          }
+          resolve(
+            new Response(Buffer.concat(chunks), {
+              status: incoming.statusCode || 0,
+              headers,
+            }),
+          );
+        });
+      },
+    );
+    req.on('error', reject);
+    const signal = init?.signal;
+    if (signal) {
+      if (signal.aborted) {
+        req.destroy();
+        reject(abortError());
+        return;
+      }
+      signal.addEventListener(
+        'abort',
+        () => {
+          req.destroy();
+          reject(abortError());
+        },
+        { once: true },
+      );
+    }
+    if (init?.body) req.write(init.body);
+    req.end();
+  });
 }
 
 /** Match a hostname against a hub allowlist (`api.example.com` or `*.example.com`). */
@@ -175,12 +342,12 @@ export async function assertSafeRemoteMcpUrl(rawUrl, { resolveHost } = {}) {
   if (parsed.username || parsed.password) {
     throw new HttpError(400, 'url must not include embedded credentials');
   }
-  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  const host = stripIpHost(parsed.hostname);
   if (!host) throw new HttpError(400, 'url hostname is required');
   if (BLOCKED_EXACT_HOSTS.has(host) || BLOCKED_HOST_SUFFIXES.some((s) => host.endsWith(s))) {
     throw new HttpError(403, 'remote MCP host is blocked (internal or loopback address)');
   }
-  if (net.isIP(host)) {
+  if (isIP(host)) {
     if (isPrivateIp(host)) {
       throw new HttpError(403, 'remote MCP IP address is private or reserved');
     }
@@ -227,11 +394,15 @@ export async function safeFetch(
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     let res;
     try {
-      res = await fetchImpl(checked.url, {
+      const reqInit = {
         ...init,
         redirect: 'manual',
         signal: ac.signal,
-      });
+      };
+      res =
+        fetchImpl === fetch
+          ? await pinnedFetch(checked.url, reqInit, checked.addresses)
+          : await fetchImpl(checked.url, reqInit);
     } catch (err) {
       if (err?.name === 'AbortError') {
         throw new HttpError(504, 'remote MCP server timed out');
