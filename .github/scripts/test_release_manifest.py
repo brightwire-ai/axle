@@ -326,6 +326,10 @@ class ReleaseManifest(TestCase):
             (e["name"], e["version"], e["repository"], e["digest"], e["commit"]),
             ("tenants/example-tenant", "0.3.24", repo, D1, REV),
         )
+        self.assertEqual(
+            (e.get("kind"), e.get("tenant"), e.get("customer")),
+            ("tenant", "example-tenant", None),
+        )
         self.assertEqual(e["signature"], f"{repo}@sha256:{'d' * 64}")
         self.assertEqual(
             e["provenance"],
@@ -351,11 +355,31 @@ class ReleaseManifest(TestCase):
         )
         for shared in ("hub", "spoke-base", "tenants", "tenants-extra"):
             self.assertEqual(rm.pack_kind(shared), {"kind": "shared"}, shared)
+        # A three-segment name is customer-qualified: tenants/<customer>/<slug>.
         self.assertEqual(
-            rm.pack_kind("tenants/acme/legal"), {"kind": "tenant", "tenant": "acme"}
+            rm.pack_kind("tenants/tenant-a/operations"),
+            {"kind": "tenant", "tenant": "operations", "customer": "tenant-a"},
+        )
+        self.assertEqual(
+            rm.pack_kind("tenants/tenant-b/operations"),
+            {"kind": "tenant", "tenant": "operations", "customer": "tenant-b"},
         )
         with self.assertRaises(SystemExit):
             rm.pack_kind("tenants/not_a.slug")
+        with self.assertRaises(SystemExit):
+            rm.pack_kind("tenants/tenant-a/not_a.slug")
+        with self.assertRaises(SystemExit):
+            rm.pack_kind("tenants/tenant-a/operations/extra")
+
+    def test_customer_qualified_pack_fragment(self):
+        e = self.pack("tenants/tenant-a/operations", D1)["entry"]
+        self.assertEqual(
+            (e["name"], e["kind"], e["tenant"], e["customer"]),
+            ("tenants/tenant-a/operations", "tenant", "operations", "tenant-a"),
+        )
+        other = self.pack("tenants/tenant-b/operations", D2)["entry"]
+        self.assertEqual(other["customer"], "tenant-b")
+        self.assertEqual(other["tenant"], "operations")
 
     def test_merge_classifies_packs_of_an_older_manifest(self):
         base = run(
@@ -406,9 +430,22 @@ class ReleaseManifest(TestCase):
         run(
             "validate", self.write(legacy)
         )  # manifests written before the field stay valid
+        qualified = run(
+            "merge",
+            "--version",
+            "v1.0.0",
+            "--registry",
+            DIST,
+            self.write(self.pack("tenants/tenant-a/operations", D1)),
+        )
+        run("validate", self.write(qualified))
         if not HAVE_JSONSCHEMA:
             self.skipTest("jsonschema not installed")
-        for bad in (no_slug, shared_slug, odd):
+        shared_customer = json.loads(json.dumps(doc))
+        shared_customer["packs"][0]["kind"] = "shared"
+        shared_customer["packs"][0].pop("tenant")
+        shared_customer["packs"][0]["customer"] = "tenant-a"
+        for bad in (no_slug, shared_slug, odd, shared_customer):
             with self.assertRaises(SystemExit):
                 run("validate", self.write(bad))
 

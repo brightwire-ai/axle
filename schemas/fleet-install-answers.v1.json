@@ -108,6 +108,7 @@
         "docsRepo": { "$ref": "#/$defs/ownerRepo", "description": "DOCS_REPO: the docs repository whose wiki the hub's wiki-upkeep maintains (owner/repo)." }
       }
     },
+    "customer": { "$ref": "#/$defs/slug", "description": "Customer id for tenant packs keyed as tenants/<customer>/<slug>. Omit to keep slug-only pack selection (tenants/<slug>)." },
     "canary": { "$ref": "#/$defs/slug", "description": "Roster canary (ADR-007); default the first tenant." },
     "tenants": {
       "type": "array",

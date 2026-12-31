@@ -29,6 +29,11 @@
 #                       generated.tenants). A tenant pack (kind tenant, or a pack named tenants/<slug> in a manifest
 #                       without kinds) is copied only for these tenants; without --tenants no tenant pack is copied.
 #                       Shared packs (hub, spoke-base) are always copied.
+#   --customer <id>     the installation's customer id (the fleet's .axle-fleet.yaml generated.customer). When set,
+#                       a customer-qualified pack tenants/<customer>/<slug> is copied only for this customer and a
+#                       declared tenant; a legacy tenants/<slug> pack is copied only when no customer-qualified pack
+#                       exists for that customer and slug. Without --customer, slug-only matching stays in force and
+#                       a customer-qualified pack is not copied.
 #   --intake <hub url>  after the import, record the release in that hub's catalog (plan unit A7): POST the imported
 #                       manifest (refs in <registry>, same digests, plus what was verified) to <hub url>/api/releases/intake
 #                       with $AXLE_INTAKE_TOKEN (the hub token, or a token with scope releases:write); rows are graded
@@ -55,13 +60,13 @@
 # COSIGN_VERIFY_FLAGS adds cosign verify flags (tests use --insecure-ignore-tlog with a key that never hit Rekor).
 set -euo pipefail
 
-usage() { sed -n '2,55p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
+usage() { sed -n '2,61p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 die() { echo "import-release: $*" >&2; exit 1; }
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 from="${AXLE_DIST_REGISTRY:-ghcr.io/brightwire-ai/axle}"
 key="$root/keys/brightwire-release.pub"
-pins="" dry=0 pins_only=0 plain=0 public=0 intake="" tenants="" deployment="" charts_registry="" no_axle_suffix=0 args=()
+pins="" dry=0 pins_only=0 plain=0 public=0 intake="" tenants="" customer="" deployment="" charts_registry="" no_axle_suffix=0 args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --from) from="${2:?--from needs a value}"; shift 2 ;;
@@ -72,6 +77,7 @@ while [ $# -gt 0 ]; do
     --charts-registry) charts_registry="${2:?--charts-registry needs a value}"; shift 2 ;;
     --no-axle-suffix) no_axle_suffix=1; shift ;;
     --tenants) tenants="${2-}"; [ $# -ge 2 ] || die "--tenants needs a value"; shift 2 ;;
+    --customer) customer="${2-}"; [ $# -ge 2 ] || die "--customer needs a value"; shift 2 ;;
     --intake) intake="${2:?--intake needs a value}"; shift 2 ;;
     --dry-run) dry=1; shift ;;
     --pins-only) pins_only=1; shift ;;
@@ -111,6 +117,9 @@ effective_charts_registry="${charts_registry:-$target/charts}"
 pins="${pins:-./axle-release-$version.pins.yaml}"
 tenants=$(printf '%s' "$tenants" | tr ',\t\n' '   ' | xargs)
 for t in $tenants; do [[ "$t" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "--tenants: $t is not a tenant slug"; done
+if [ -n "$customer" ]; then
+  [[ "$customer" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "--customer: $customer is not a customer id"
+fi
 for t in oras cosign jq; do command -v "$t" > /dev/null || die "$t is required"; done
 if [ -n "$intake" ]; then
   intake="${intake%/}"; intake="${intake%/api/releases/intake}"
@@ -207,20 +216,46 @@ if [ "$public" = 1 ] && [ -n "$deployment" ]; then
 fi
 
 # 2. What this installation takes: every image and chart, the shared packs, and the tenant packs of its own tenants.
-# A pack's kind and tenant come from the manifest; a manifest written before the field is read the same way
-# release_manifest.py classifies (tenants/<slug>[/...] is the tenant <slug>'s, anything else shared). A kind this
-# script does not know is skipped, never copied.
+# A pack's kind, tenant and customer come from the manifest; a manifest written before those fields is read the
+# same way release_manifest.py classifies (tenants/<slug> is legacy, tenants/<customer>/<slug> is customer-qualified,
+# anything else shared). A kind this script does not know is skipped, never copied.
 total=$(jq '[.images, .charts, .packs] | map(length) | add' "$manifest")
 [ "$(jq --arg reg "$mreg" '[(.images, .charts, .packs)[] | select(.repository | startswith($reg + "/"))] | length' "$manifest")" = "$total" ] ||
   die "manifest entries outside its registry $mreg"
-jq --arg t "$tenants" '
+jq --arg t "$tenants" --arg c "$customer" '
   ($t | split(" ") | map(select(. != ""))) as $ts
-  | def kind: .kind // (if .name | startswith("tenants/") then "tenant" else "shared" end);
-    def owner: .tenant // (.name | split("/")[1]);
+  | .packs as $packs
+  | def parts: .name | split("/");
+    def kind: .kind // (if .name | startswith("tenants/") then "tenant" else "shared" end);
+    def qualified: ((.customer // "") != "") or (((parts | length) == 3) and (parts[0] == "tenants"));
+    def slug: if (.tenant // "") != "" then .tenant
+              elif qualified then parts[2]
+              else (parts[1] // "") end;
+    def cust: if (.customer // "") != "" then .customer
+              elif qualified then parts[1]
+              else "" end;
+    def declared: slug | IN($ts[]);
+    def has_qualified:
+      slug as $s
+      | any($packs[];
+          ((.kind // (if .name | startswith("tenants/") then "tenant" else "shared" end)) == "tenant")
+          and (((.customer // "") != "") or (((.name | split("/") | length) == 3) and (.name | startswith("tenants/"))))
+          and ((.tenant // (.name | split("/")[2])) == $s)
+          and ((.customer // (.name | split("/")[1])) == $c));
+    def tenants_label: if $ts == [] then "none" else $ts | join(" ") end;
     def why: if kind == "shared" then null
              elif kind != "tenant" then "unknown pack kind \(kind)"
-             elif (owner | IN($ts[])) then null
-             else "tenant pack of \(owner), not a tenant of this installation (--tenants: \(if $ts == [] then "none" else $ts | join(" ") end))" end;
+             elif $c == "" then
+               if qualified then "customer-qualified tenant pack of \(cust)/\(slug); pass --customer to import it"
+               elif declared then null
+               else "tenant pack of \(slug), not a tenant of this installation (--tenants: \(tenants_label))" end
+             elif qualified then
+               if cust != $c then "tenant pack of \(cust)/\(slug), not this installation (--customer: \($c))"
+               elif declared then null
+               else "tenant pack of \(slug), not a tenant of this installation (--tenants: \(tenants_label))" end
+             elif declared and (has_qualified | not) then null
+             elif declared then "legacy tenant pack of \(slug); this customer already has tenants/\($c)/\(slug)"
+             else "tenant pack of \(slug), not a tenant of this installation (--tenants: \(tenants_label))" end;
   .skipped = [.packs[] | select(why != null) | {name, why: why}]
   | .packs = [.packs[] | select(why == null)]' "$manifest" > "$work/selected.json"
 jq -r '.skipped[] | "  skipped  pack \(.name): \(.why)"' "$work/selected.json"

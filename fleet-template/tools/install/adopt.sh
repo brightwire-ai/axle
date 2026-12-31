@@ -34,6 +34,12 @@ previous_release=$(value versions.yaml release 2> /dev/null || meta release 2> /
 mkdir -p "$RUN"
 # Only this fleet's tenants: another customer's tenant pack in the release is skipped, never copied here.
 tenants=$(meta tenants 2> /dev/null || true)
+customer=""
+if customer=$(meta customer 2> /dev/null); then
+  :
+else
+  customer=""
+fi
 images_registry=""
 charts_registry=""
 if [ "$cloud" = azure ]; then
@@ -49,6 +55,7 @@ else
   target_label="$images_registry"
   args=("$version" "$images_registry" --pins "$RUN/release.pins.yaml" --tenants "$tenants" --no-axle-suffix --charts-registry "$charts_registry")
 fi
+[ -z "$customer" ] || args+=(--customer "$customer")
 [ "${ADOPT_PINS_ONLY:-}" = 1 ] && args+=(--pins-only)
 [ -z "${AXLE_DIST_REGISTRY:-}" ] || args+=(--from "$AXLE_DIST_REGISTRY")
 bash "$IMPORT_RELEASE" "${args[@]}" >&2 || die "import-release.sh $version $target_label failed"

@@ -118,7 +118,12 @@ def tenant_slug(path: str) -> str:
     parts = path.split("/")
     if len(parts) < 3 or parts[0] != "packs" or parts[1] != "tenants":
         return ""
-    return parts[2]
+    # packs/tenants/<slug> (legacy) or packs/tenants/<customer>/<slug>.
+    if len(parts) == 3:
+        return parts[2]
+    if len(parts) == 4:
+        return parts[3]
+    return ""
 
 
 def is_excluded(path: str) -> bool:

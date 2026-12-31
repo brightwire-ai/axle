@@ -26,7 +26,7 @@ need() { for b in "$@"; do command -v "$b" > /dev/null || die "missing tool: $b"
 # shellcheck disable=SC2015  # third command runs when the && chain is false, including a failing middle command
 summary() { [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat >> "$GITHUB_STEP_SUMMARY" || cat > /dev/null; }
 
-# meta <key>  a value from .axle-fleet.yaml generated.install (or generated.<key> for release, profile, tenants).
+# meta <key>  a value from .axle-fleet.yaml generated.install (or generated.<key> for release, profile, tenants, customer).
 meta() {
   python3 - "$FLEET/.axle-fleet.yaml" "$1" "$AXLE/tools/fleet" <<'PY'
 import sys

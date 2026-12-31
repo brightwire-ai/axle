@@ -19,8 +19,10 @@ Fragments and merges read the GitHub Actions environment (GITHUB_SHA, GITHUB_REP
 GITHUB_SHA unless --commit names the commit it was built from (a distributed image: its revision label); a pack's
 commit is always given (the agent-packs revision). Output is
 JSON on stdout; every manifest written is validated against the schema first. A pack entry carries its kind: tenant (with
-the tenant slug) for tenants/<slug>, shared otherwise; tools/release/import-release.sh copies a tenant pack only into an
-installation that declares that tenant. A merge sets the kind on entries carried from an older manifest without it. <refs.json> is the output of
+the tenant slug, and with customer when the name is tenants/<customer>/<slug>) for a tenant pack, shared otherwise;
+tools/release/import-release.sh copies a tenant pack only into an installation that declares that tenant. A two-segment
+tenants/<slug> name stays the legacy layout. A merge sets the kind on entries carried from an older manifest without it,
+and fills customer on a customer-qualified name. <refs.json> is the output of
 sigstore_refs.sh for the distributed digest: cosign v3 attaches signatures and attestations as OCI referrers
 (sigstore bundles), so the manifest names those referrer manifests, <repository>@sha256:<hex>.
 """
@@ -117,14 +119,42 @@ def commit(value):
 
 
 def pack_kind(name):
-    """{kind, tenant} of a pack: one customer's persona pack (agent-packs tenants/<slug>[/...]) or shared (hub,
-    spoke-base). Anything under tenants/ is a tenant's, so a pack is never shared by accident of its name."""
+    """{kind, tenant[, customer]} of a pack: one customer's persona pack or shared (hub, spoke-base).
+
+    tenants/<slug> is the legacy layout (slug unique across fleets). tenants/<customer>/<slug> keys the
+    pack by customer as well, so a spoke slug only has to be unique within that customer. Anything under
+    tenants/ is a tenant's, so a pack is never shared by accident of its name.
+    """
     if not name.startswith("tenants/"):
         return {"kind": "shared"}
-    slug = name.split("/")[1]
-    if not SLUG.fullmatch(slug):
-        raise SystemExit(f"pack {name!r}: {slug!r} is not a tenant slug")
-    return {"kind": "tenant", "tenant": slug}
+    parts = name.split("/")
+    if len(parts) == 2:
+        slug = parts[1]
+        if not SLUG.fullmatch(slug):
+            raise SystemExit(f"pack {name!r}: {slug!r} is not a tenant slug")
+        return {"kind": "tenant", "tenant": slug}
+    if len(parts) == 3:
+        customer, slug = parts[1], parts[2]
+        if not SLUG.fullmatch(customer):
+            raise SystemExit(f"pack {name!r}: {customer!r} is not a customer id")
+        if not SLUG.fullmatch(slug):
+            raise SystemExit(f"pack {name!r}: {slug!r} is not a tenant slug")
+        return {"kind": "tenant", "tenant": slug, "customer": customer}
+    raise SystemExit(
+        f"pack {name!r}: tenant pack name must be tenants/<slug> or tenants/<customer>/<slug>"
+    )
+
+
+def classified_pack(entry):
+    """Fill kind (and customer) from the pack name. A customer-qualified name is reclassified even when
+    an older manifest already set kind, so the customer field is present after a merge."""
+    classified = pack_kind(entry["name"])
+    if "kind" not in entry or classified.get("customer"):
+        merged = {**entry, **classified}
+        if "customer" not in classified:
+            merged.pop("customer", None)
+        return merged
+    return entry
 
 
 def referrers(path, repo, required):
@@ -285,9 +315,7 @@ def merge(a):
         if kind not in doc:
             raise SystemExit(f"{path}: unknown fragment kind {kind!r}")
         doc[kind] = [e for e in doc[kind] if e["name"] != entry["name"]] + [entry]
-    doc["packs"] = [
-        e if "kind" in e else {**e, **pack_kind(e["name"])} for e in doc["packs"]
-    ]
+    doc["packs"] = [classified_pack(e) for e in doc["packs"]]
     server, repo, run_id = (
         env("GITHUB_SERVER_URL"),
         env("GITHUB_REPOSITORY"),
