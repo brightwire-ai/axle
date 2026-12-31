@@ -216,9 +216,15 @@ credentials are included.
   Disabling a spoke affects only that spoke's binding; changing the mailbox address or app identity resets prior
   verification and live round-trip state.
 - **Strict `Ready` gate:** The card shows `Ready` **only** when the spoke has no collision, all verification checks
-  pass, `activationState` is `enabled`, and a live synthetic round-trip acceptance check has passed. Microsoft
-  sign-in, copying the PowerShell script, or saving a draft is never sufficient.
-- **Required live synthetic round-trip evidence:**
+  pass, `activationState` is `enabled`, and a **server-verified** live synthetic round-trip acceptance check has
+  passed. Microsoft sign-in, copying the PowerShell script, or saving a draft is never sufficient, and `Ready`
+  cannot be self-attested from Pulse (client-supplied booleans are rejected with `400`).
+- **Hub probe configuration (optional, fail-closed):** Control API wires live probes through HTTPS-only URLs
+  (`OUTLOOK_EXCHANGE_PROBE_URL`, `OUTLOOK_SUBSCRIPTION_PROBE_URL`, `OUTLOOK_MAIL_SERVICE_URL`,
+  `OUTLOOK_ROUND_TRIP_VERIFIER_URL`) with an optional rotating bearer token file (`OUTLOOK_PROBE_BEARER_FILE`).
+  Until a probe is configured, its domain reports `unavailable`; until `OUTLOOK_ROUND_TRIP_VERIFIER_URL` is
+  configured, `POST .../round-trip` returns `503`.
+- **Required live synthetic round-trip evidence (server-verified):**
   1. Single inbound turn admitted on the intended spoke (`inboundTurnOnIntendedSpoke`).
   2. Specialist delegation executes under the forwarder's authority (`specialistUnderForwarderAuthority`).
   3. Reviewer approves before reply submission (`reviewerApproved`).

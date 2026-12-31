@@ -61,28 +61,10 @@ components:
     OutlookAgentRoundTripInput:
       type: object
       additionalProperties: false
-      required: [passed, evidence]
-      properties:
-        passed: { type: boolean }
-        evidence:
-          type: object
-          additionalProperties: false
-          required:
-            - inboundTurnOnIntendedSpoke
-            - specialistUnderForwarderAuthority
-            - reviewerApproved
-            - singleReplyInOriginalThreadAndSentItems
-            - blockedReviewYieldedNoReply
-            - duplicateNotificationSuppressed
-            - crossSpokeIsolationVerified
-          properties:
-            inboundTurnOnIntendedSpoke: { type: boolean }
-            specialistUnderForwarderAuthority: { type: boolean }
-            reviewerApproved: { type: boolean }
-            singleReplyInOriginalThreadAndSentItems: { type: boolean }
-            blockedReviewYieldedNoReply: { type: boolean }
-            duplicateNotificationSuppressed: { type: boolean }
-            crossSpokeIsolationVerified: { type: boolean }
+      description: >-
+        Empty trigger payload for server-verified live synthetic round-trip checks. Client-supplied
+        booleans or strings are rejected with 400; Ready cannot be self-attested from Pulse.
+      properties: {}
     OutlookAgentCheck:
       type: object
       properties:
@@ -3493,24 +3475,29 @@ paths:
     parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
     post:
       security: [ { bearer: [] } ]
-      summary: Record live synthetic round-trip evidence for a spoke Outlook agent mailbox (#345)
+      summary: Run server-verified live synthetic round-trip check for a spoke Outlook agent mailbox (#345)
       description: >-
-        Human admin only. Requires all 7 required evidence booleans (including
-        crossSpokeIsolationVerified) to be true when passed is true. Rejects string or unknown fields.
+        Human admin only. Accepts an empty object only; client-supplied evidence booleans are
+        rejected with 400. Delegates execution to the configured hub round-trip verifier
+        (OUTLOOK_ROUND_TRIP_VERIFIER_URL), which must return all 7 required evidence booleans
+        (including crossSpokeIsolationVerified) set to true when passed is true. Returns 503 when
+        no server-side verifier is configured.
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema: { $ref: '#/components/schemas/OutlookAgentRoundTripInput' }
       responses:
         '200':
-          description: updated status with live synthetic round-trip evidence
+          description: updated status with server-verified live synthetic round-trip evidence
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OutlookAgentMailboxStatus' }
-        '400': { description: invalid evidence payload or missing required true checks }
+        '400': { description: unexpected request field or client-supplied evidence rejected }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { description: mailbox not configured }
+        '409': { description: mailbox not configured or not activated }
+        '502': { description: round-trip verifier failed or returned invalid evidence }
+        '503': { description: server-side round-trip verifier is not configured }
   /api/tenants/{slug}/integrations/outlook-agent-mailbox/activate:
     parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
     post:

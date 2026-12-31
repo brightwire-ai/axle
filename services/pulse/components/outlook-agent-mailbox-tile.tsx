@@ -5,7 +5,6 @@ import { cell, Notice, rowCls, StackTable } from '@/components/shared/pulse-ui';
 import { type PodStatus, StatusBadge } from '@/components/status-badge';
 import {
   actorLabel,
-  allEvidencePassed,
   checkStatusBadge,
   DEFAULT_CREDENTIALS_POLICY,
   DEFAULT_MAILBOX_CAPABILITIES_NOTE,
@@ -19,8 +18,6 @@ import {
   OUTLOOK_AGENT_MAILBOX_VERIFY_URL,
   OUTLOOK_ROUND_TRIP_CHECKLIST,
   type OutlookAgentMailboxAnswer,
-  type OutlookAgentMailboxEvidence,
-  type OutlookAgentMailboxEvidenceKey,
   type OutlookAgentMailboxFormInput,
   type OutlookAgentMailboxMode,
   overallStatusBadge,
@@ -92,13 +89,11 @@ export interface OutlookAgentMailboxTileViewProps {
   copied?: boolean;
   copyError?: string | null;
   form?: OutlookAgentMailboxFormInput;
-  evidence?: OutlookAgentMailboxEvidence;
   onChangeForm?: (patch: Partial<OutlookAgentMailboxFormInput>) => void;
   onSave?: () => void;
   onVerify?: () => void;
   onCopyScript?: (script: string) => void;
-  onToggleEvidence?: (key: OutlookAgentMailboxEvidenceKey) => void;
-  onRecordRoundTrip?: () => void;
+  onRunRoundTrip?: () => void;
   onActivate?: () => void;
   onDisable?: () => void;
   spoke?: boolean;
@@ -116,13 +111,11 @@ export function OutlookAgentMailboxTileView({
   copied = false,
   copyError = null,
   form,
-  evidence,
   onChangeForm,
   onSave,
   onVerify,
   onCopyScript,
-  onToggleEvidence,
-  onRecordRoundTrip,
+  onRunRoundTrip,
   onActivate,
   onDisable,
   spoke = false,
@@ -142,7 +135,9 @@ export function OutlookAgentMailboxTileView({
   const verifiedAt = formatMailboxTimestamp(data?.lastVerifiedAt);
   const rtCheckedAt = formatMailboxTimestamp(data?.liveRoundTrip.checkedAt);
   const draft = form ?? (data ? formFromAnswer(data) : EMPTY_FORM);
-  const checklistState = evidence ?? data?.liveRoundTrip.evidence ?? EMPTY_ROUND_TRIP_EVIDENCE;
+  const checklistState = data?.liveRoundTrip.evidence ?? EMPTY_ROUND_TRIP_EVIDENCE;
+  const canRunRoundTrip =
+    data !== null && data.activationState === 'enabled' && !data.collision.hasCollision;
   const canActivate =
     data !== null &&
     data.activationState !== 'enabled' &&
@@ -784,55 +779,42 @@ export function OutlookAgentMailboxTileView({
 
             <ul className="space-y-1.5 text-xs">
               {OUTLOOK_ROUND_TRIP_CHECKLIST.map((item) => {
-                const checked = checklistState[item.key] === true;
+                const verified = checklistState[item.key] === true;
                 return (
-                  <li key={item.key} className="flex items-start gap-2">
-                    {isAdmin ? (
-                      <label className="touch-target flex flex-1 items-start gap-2 py-0.5">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={busy !== null}
-                          onChange={() => onToggleEvidence?.(item.key)}
-                          className="mt-0.5 shrink-0"
-                        />
-                        <span className="text-brand-ink">{item.label}</span>
-                      </label>
-                    ) : (
-                      <span className="flex items-center gap-2 text-brand-ink-soft">
-                        <span
-                          aria-hidden
-                          className={checked ? 'text-emerald-700' : 'text-brand-muted'}
-                        >
-                          {checked ? '✓' : '○'}
-                        </span>
-                        <span>
-                          {item.label}:{' '}
-                          <strong className="text-brand-ink">
-                            {checked ? 'Verified' : 'Pending'}
-                          </strong>
-                        </span>
+                  <li key={item.key} className="flex items-start justify-between gap-2">
+                    <span className="flex items-start gap-2 text-brand-ink-soft">
+                      <span
+                        aria-hidden
+                        className={verified ? 'text-emerald-700' : 'text-brand-muted'}
+                      >
+                        {verified ? '✓' : '○'}
                       </span>
-                    )}
+                      <span className="text-brand-ink">{item.label}</span>
+                    </span>
+                    <StatusBadge
+                      status={verified ? 'healthy' : 'unknown'}
+                      label={verified ? 'Verified' : 'Not verified'}
+                    />
                   </li>
                 );
               })}
             </ul>
+
+            <p className="text-[11px] text-brand-muted">
+              Results are verified server-side by the hub round-trip verifier and cannot be
+              self-attested from Pulse.
+            </p>
 
             {isAdmin ? (
               <div className="space-y-3 border-t border-brand-border pt-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={onRecordRoundTrip}
-                    disabled={busy !== null}
+                    onClick={onRunRoundTrip}
+                    disabled={busy !== null || !canRunRoundTrip}
                     className={secondaryCls}
                   >
-                    {busy === 'round-trip'
-                      ? 'Recording…'
-                      : allEvidencePassed(checklistState)
-                        ? 'Record round trip (passed)'
-                        : 'Record round trip'}
+                    {busy === 'round-trip' ? 'Running check…' : 'Run live round-trip check'}
                   </button>
                   <button
                     type="button"
@@ -894,14 +876,10 @@ export function OutlookAgentMailboxTile({
     };
   }, []);
   const [form, setForm] = useState<OutlookAgentMailboxFormInput>(EMPTY_FORM);
-  const [evidence, setEvidence] = useState<OutlookAgentMailboxEvidence>({
-    ...EMPTY_ROUND_TRIP_EVIDENCE,
-  });
 
   const applyAnswer = useCallback((next: OutlookAgentMailboxAnswer) => {
     setData(next);
     setForm(formFromAnswer(next));
-    setEvidence({ ...next.liveRoundTrip.evidence });
   }, []);
 
   const load = useCallback(async () => {
@@ -1013,7 +991,6 @@ export function OutlookAgentMailboxTile({
       copied={copied}
       copyError={copyError}
       form={form}
-      evidence={evidence}
       onChangeForm={(patch) => setForm((prev) => ({ ...prev, ...patch }))}
       onSave={() =>
         void mutate(
@@ -1043,16 +1020,13 @@ export function OutlookAgentMailboxTile({
         )
       }
       onCopyScript={(s) => void handleCopyScript(s)}
-      onToggleEvidence={(key) => setEvidence((prev) => ({ ...prev, [key]: !prev[key] }))}
-      onRecordRoundTrip={() =>
+      onRunRoundTrip={() =>
         void mutate(
           'round-trip',
           OUTLOOK_AGENT_MAILBOX_ROUND_TRIP_URL,
           'POST',
-          { passed: allEvidencePassed(evidence), evidence },
-          allEvidencePassed(evidence)
-            ? 'Live round trip passed. You can now activate for production.'
-            : 'Recorded incomplete live round trip.',
+          {},
+          'Server-verified live round-trip check completed.',
         )
       }
       onActivate={() =>

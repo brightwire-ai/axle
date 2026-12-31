@@ -9,6 +9,7 @@
 //   PowerShell script directly via Microsoft's interactive sign-in flow.
 // - All remote error messages are scrubbed before surfacing or storing.
 
+import { readFile } from 'node:fs/promises';
 import { parse as parseYaml } from 'yaml';
 import { scrubSecrets } from './chat.js';
 import { normalizeManifestDoc, spokeGraphPermissionsPath } from './graph-permissions.js';
@@ -853,6 +854,108 @@ function isoOrNull(value) {
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
+export function createOutlookMailboxProbes(
+  env = process.env,
+  { fetchImpl = fetch, readTokenFile = (p) => readFile(p, 'utf8') } = {},
+) {
+  const errors = [];
+  const tokenFile =
+    typeof env.OUTLOOK_PROBE_BEARER_FILE === 'string' ? env.OUTLOOK_PROBE_BEARER_FILE.trim() : '';
+
+  function parseHttpsOrigin(envName) {
+    const raw = typeof env[envName] === 'string' ? env[envName].trim() : '';
+    if (!raw) return null;
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'https:' || u.username || u.password) {
+        errors.push(`${envName} must be an https:// URL without embedded credentials`);
+        return null;
+      }
+      return u.toString().replace(/\/+$/, '');
+    } catch {
+      errors.push(`${envName} is not a valid URL`);
+      return null;
+    }
+  }
+
+  async function requestJson(method, url, body) {
+    const headers = { accept: 'application/json' };
+    if (tokenFile) {
+      const token = String(await readTokenFile(tokenFile)).trim();
+      if (!token) throw new Error('OUTLOOK_PROBE_BEARER_FILE is empty');
+      headers.authorization = `Bearer ${token}`;
+    }
+    let payload;
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+      payload = JSON.stringify(body);
+    }
+    const res = await fetchImpl(url, {
+      method,
+      headers,
+      body: payload,
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+    });
+    const text = await res.text().catch(() => '');
+    let json = null;
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = null;
+      }
+    }
+    if (!res.ok) {
+      const err = new Error(
+        sanitizeErrorText(json?.message || json?.error || `Probe returned HTTP ${res.status}`),
+      );
+      err.status = res.status;
+      throw err;
+    }
+    return json;
+  }
+
+  const exchangeUrl = parseHttpsOrigin('OUTLOOK_EXCHANGE_PROBE_URL');
+  const subscriptionUrl = parseHttpsOrigin('OUTLOOK_SUBSCRIPTION_PROBE_URL');
+  const mailServiceUrl = parseHttpsOrigin('OUTLOOK_MAIL_SERVICE_URL');
+  const roundTripUrl = parseHttpsOrigin('OUTLOOK_ROUND_TRIP_VERIFIER_URL');
+
+  const exchangeProbe = exchangeUrl
+    ? async (params) => {
+        const u = new URL(exchangeUrl);
+        for (const [k, v] of Object.entries(params || {})) {
+          if (v !== undefined && v !== null && String(v) !== '') u.searchParams.set(k, String(v));
+        }
+        return requestJson('GET', u.toString());
+      }
+    : null;
+
+  const subscriptionProbe = subscriptionUrl
+    ? async (params) => {
+        const u = new URL(subscriptionUrl);
+        for (const [k, v] of Object.entries(params || {})) {
+          if (v !== undefined && v !== null && String(v) !== '') u.searchParams.set(k, String(v));
+        }
+        return requestJson('GET', u.toString());
+      }
+    : null;
+
+  const replyPathProbe = mailServiceUrl
+    ? async () => {
+        const origin = new URL(mailServiceUrl).origin;
+        await requestJson('GET', `${origin}/readyz`);
+        return { ok: true };
+      }
+    : null;
+
+  const roundTripVerifier = roundTripUrl
+    ? async (params) => requestJson('POST', roundTripUrl, params)
+    : null;
+
+  return { exchangeProbe, subscriptionProbe, replyPathProbe, roundTripVerifier, errors };
+}
+
 export class OutlookAgentMailbox {
   constructor({
     pool,
@@ -862,6 +965,7 @@ export class OutlookAgentMailbox {
     exchangeProbe = null,
     subscriptionProbe = null,
     replyPathProbe = null,
+    roundTripVerifier = null,
     fleet = {},
     emailTurns = null,
     now = Date.now,
@@ -873,6 +977,7 @@ export class OutlookAgentMailbox {
     this.exchangeProbe = exchangeProbe;
     this.subscriptionProbe = subscriptionProbe;
     this.replyPathProbe = replyPathProbe;
+    this.roundTripVerifier = roundTripVerifier;
     this.fleet = { repo: fleet?.repo || '', base: fleet?.base || 'main' };
     this.emailTurns = emailTurns;
     this.now = now;
@@ -2317,10 +2422,56 @@ export class OutlookAgentMailbox {
 
   async recordRoundTrip(slug, body, actor) {
     assertValidSlug(slug);
-    const input = validateRoundTripPayload(body);
+    assertEmptyBody(body);
     const row = await this._getRow(slug);
     if (!row?.mailbox_address) {
       throw new HttpError(409, 'Outlook agent mailbox is not configured for this spoke');
+    }
+    if (row.activation_state !== 'enabled') {
+      throw new HttpError(
+        409,
+        'Activate this verified spoke binding before running the live synthetic round-trip check.',
+      );
+    }
+    if (typeof this.roundTripVerifier !== 'function') {
+      throw new HttpError(
+        503,
+        'Live synthetic round-trip verification is not configured on this hub yet; Ready cannot be self-attested from Pulse.',
+        {
+          error: 'round_trip_verifier_unavailable',
+          message:
+            'Live synthetic round-trip verification is not configured on this hub yet; Ready cannot be self-attested from Pulse.',
+        },
+      );
+    }
+
+    let rawResult;
+    try {
+      rawResult = await this.roundTripVerifier({
+        slug,
+        mailboxAddress: row.mailbox_address,
+        mailboxObjectId: row.mailbox_object_id || null,
+        tenantId: row.tenant_id || null,
+        appId: row.app_id || null,
+        servicePrincipalObjectId: row.service_principal_object_id || null,
+        canaryDeniedMailbox: row.canary_denied_mailbox || null,
+      });
+    } catch (err) {
+      const status = err?.status === 401 || err?.status === 403 ? 503 : 502;
+      throw new HttpError(
+        status,
+        `Live synthetic round-trip verifier failed: ${this._scrub(err?.message || 'verifier error')}`,
+      );
+    }
+
+    let verified;
+    try {
+      verified = validateRoundTripPayload(rawResult);
+    } catch (err) {
+      throw new HttpError(
+        502,
+        `Live synthetic round-trip verifier returned invalid evidence: ${this._scrub(err?.message || 'invalid response')}`,
+      );
     }
 
     const checkedAt = this._nowIso();
@@ -2333,12 +2484,12 @@ export class OutlookAgentMailbox {
               updated_by = $5
         WHERE slug = $1
         RETURNING *`,
-      [slug, input.status, JSON.stringify(input.evidence), checkedAt, actor],
+      [slug, verified.status, JSON.stringify(verified.evidence), checkedAt, actor],
     );
 
-    await this._appendAudit(slug, 'outlook.agent_mailbox.round_trip_recorded', actor, {
-      status: input.status,
-      evidence: input.evidence,
+    await this._appendAudit(slug, 'outlook.agent_mailbox.round_trip_verified', actor, {
+      status: verified.status,
+      evidence: verified.evidence,
       checkedAt,
     });
 

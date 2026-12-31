@@ -329,6 +329,12 @@ describe('OutlookAgentMailboxTileView SSR', () => {
     expect(incompleteChecks).toMatch(
       /<button[^>]*disabled=""[^>]*>Activate for production<\/button>/,
     );
+    // Round-trip checklist is read-only server-verified (no self-attestation checkboxes)
+    expect(incompleteChecks).not.toContain('type="checkbox"');
+    expect(incompleteChecks).toContain('cannot be self-attested from Pulse');
+    expect(incompleteChecks).toMatch(
+      /<button[^>]*disabled=""[^>]*>Run live round-trip check<\/button>/,
+    );
   });
 
   it('renders individual single-status check tables cleanly for every status', () => {

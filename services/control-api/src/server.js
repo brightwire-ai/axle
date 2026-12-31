@@ -121,7 +121,7 @@ import { MergePermissionsService } from './merge-permissions.js';
 import { ModelAuthStatus, parseVerificationHosts } from './modelauth.js';
 import { ObserverConsent } from './observer-consent.js';
 import { OidcVerifier } from './oidc.js';
-import { OutlookAgentMailbox } from './outlook-agent-mailbox.js';
+import { createOutlookMailboxProbes, OutlookAgentMailbox } from './outlook-agent-mailbox.js';
 import { PageforgeService } from './pageforge.js';
 import { personaAliasMaps } from './persona-alias.js';
 import {
@@ -1728,11 +1728,19 @@ async function main() {
     consumerBound: loadedEmailTurns.consumerBound,
     enqueue: (...args) => enqueueEmailTurn(pool, audit, ...args),
   };
+  const outlookProbes = createOutlookMailboxProbes(process.env);
+  for (const err of outlookProbes.errors) {
+    log.warn('invalid Outlook agent mailbox probe configuration; probe disabled', { error: err });
+  }
   const outlookAgentMailbox = new OutlookAgentMailbox({
     pool,
     audit,
     github,
     graphClient: hubChat.teamsClient,
+    exchangeProbe: outlookProbes.exchangeProbe,
+    subscriptionProbe: outlookProbes.subscriptionProbe,
+    replyPathProbe: outlookProbes.replyPathProbe,
+    roundTripVerifier: outlookProbes.roundTripVerifier,
     fleet: cfg.fleet,
     emailTurns,
   });

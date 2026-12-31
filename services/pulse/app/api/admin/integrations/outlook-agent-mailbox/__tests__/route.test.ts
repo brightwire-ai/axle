@@ -433,7 +433,7 @@ describe('Spoke Pulse Outlook agent email BFF routes', () => {
       ).status,
     ).toBe(200);
 
-    // Invalid non-boolean round-trip rejected
+    // Client-supplied evidence booleans are rejected (no self-attestation of Ready)
     expect(
       (
         await ROUND_TRIP(
@@ -441,7 +441,7 @@ describe('Spoke Pulse Outlook agent email BFF routes', () => {
             method: 'POST',
             headers: SAME_ORIGIN_HEADERS,
             body: JSON.stringify({
-              passed: 'true',
+              passed: true,
               evidence: VALID_EVIDENCE,
             }),
           }),
@@ -453,7 +453,7 @@ describe('Spoke Pulse Outlook agent email BFF routes', () => {
       new Request(`${BASE}/round-trip`, {
         method: 'POST',
         headers: SAME_ORIGIN_HEADERS,
-        body: JSON.stringify({ passed: true, evidence: VALID_EVIDENCE }),
+        body: JSON.stringify({}),
       }),
     );
     expect(rtRes.status).toBe(200);

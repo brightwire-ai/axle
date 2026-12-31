@@ -8,6 +8,7 @@ import {
   buildExchangeSetupScript,
   buildManualInstructions,
   computeOutlookAgentStatus,
+  createOutlookMailboxProbes,
   ORG_WIDE_MAIL_ROLE_IDS,
   OutlookAgentMailbox,
   SCRIPT_VERSION,
@@ -136,6 +137,7 @@ function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
       deltaCursorHealthy: true,
     }),
     replyPathProbe: async () => ({ ok: true }),
+    roundTripVerifier: async () => PASSING_ROUND_TRIP,
     emailTurns: {
       consumerBound: true,
       bindings: new Map([[slug, { mailboxId, issuer: 'https://auth.example.com', client: 'fwd' }]]),
@@ -505,7 +507,7 @@ test('full lifecycle, canonical payload, ready gating, collisions, disable isola
     assert.equal(activated.body.ready, false);
     assert.ok(activated.body.activatedAt);
 
-    // Round trip rejects string fields, unknown fields, and incomplete passed: true
+    // Round trip rejects ANY client-supplied payload (booleans, strings, unknown fields)
     assert.equal(
       (
         await call('POST', `${acmeBase}/round-trip`, {
@@ -519,19 +521,16 @@ test('full lifecycle, canonical payload, ready gating, collisions, disable isola
       (
         await call('POST', `${acmeBase}/round-trip`, {
           token: ACME_ADMIN_JWT,
-          body: {
-            passed: true,
-            evidence: { ...PASSING_ROUND_TRIP.evidence, reviewerApproved: false },
-          },
+          body: PASSING_ROUND_TRIP,
         })
       ).status,
       400,
     );
 
-    // Record passing round trip -> ready: true!
+    // Server-verified round trip check with empty body -> ready: true!
     const readyRes = await call('POST', `${acmeBase}/round-trip`, {
       token: ACME_ADMIN_JWT,
-      body: PASSING_ROUND_TRIP,
+      body: {},
     });
     assert.equal(readyRes.status, 200);
     assert.equal(readyRes.body.overallStatus, 'ready');
@@ -570,7 +569,7 @@ test('full lifecycle, canonical payload, ready gating, collisions, disable isola
     const events = audit.events.map((e) => e.event);
     assert.ok(events.includes('outlook.agent_mailbox.updated'));
     assert.ok(events.includes('outlook.agent_mailbox.verified'));
-    assert.ok(events.includes('outlook.agent_mailbox.round_trip_recorded'));
+    assert.ok(events.includes('outlook.agent_mailbox.round_trip_verified'));
     assert.ok(events.includes('outlook.agent_mailbox.activated'));
     assert.ok(events.includes('outlook.agent_mailbox.disabled'));
   } finally {
@@ -961,30 +960,105 @@ test('PUT accepts null optional fields, round-trip requires crossSpokeIsolationV
     assert.equal(updated.checks.length, 0);
     assert.equal(updated.lastVerifiedAt, null);
 
-    // passed: true without crossSpokeIsolationVerified is rejected with 400
+    // Without roundTripVerifier, POST /round-trip fails closed with 503 (no self-attestation)
+    const noVerifierSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      roundTripVerifier: null,
+    });
+    await noVerifierSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    await noVerifierSvc.verify('acme', {}, 'human:admin');
+    await noVerifierSvc.activate('acme', {}, 'human:admin');
     await assert.rejects(
-      () =>
-        svc.recordRoundTrip(
-          'acme',
-          {
-            passed: true,
-            evidence: {
-              inboundTurnOnIntendedSpoke: true,
-              specialistUnderForwarderAuthority: true,
-              reviewerApproved: true,
-              singleReplyInOriginalThreadAndSentItems: true,
-              blockedReviewYieldedNoReply: true,
-              duplicateNotificationSuppressed: true,
-              crossSpokeIsolationVerified: false,
-            },
-          },
-          'human:admin',
-        ),
-      (err) => err.status === 400 && /crossSpokeIsolationVerified/.test(err.message),
+      () => noVerifierSvc.recordRoundTrip('acme', {}, 'human:admin'),
+      (err) => err.status === 503 && err.details?.error === 'round_trip_verifier_unavailable',
+    );
+
+    // Server-side verifier returning passed: true without crossSpokeIsolationVerified fails closed (502)
+    const badVerifierSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      roundTripVerifier: async () => ({
+        passed: true,
+        evidence: {
+          inboundTurnOnIntendedSpoke: true,
+          specialistUnderForwarderAuthority: true,
+          reviewerApproved: true,
+          singleReplyInOriginalThreadAndSentItems: true,
+          blockedReviewYieldedNoReply: true,
+          duplicateNotificationSuppressed: true,
+          crossSpokeIsolationVerified: false,
+        },
+      }),
+    });
+    await assert.rejects(
+      () => badVerifierSvc.recordRoundTrip('acme', {}, 'human:admin'),
+      (err) => err.status === 502 && /crossSpokeIsolationVerified/.test(err.message),
     );
   } finally {
     await close();
   }
+});
+
+test('createOutlookMailboxProbes validates HTTPS-only URLs, reads bearer file, enforces redirect:error, and hits /readyz', async () => {
+  const empty = createOutlookMailboxProbes({});
+  assert.equal(empty.exchangeProbe, null);
+  assert.equal(empty.subscriptionProbe, null);
+  assert.equal(empty.replyPathProbe, null);
+  assert.equal(empty.roundTripVerifier, null);
+  assert.deepEqual(empty.errors, []);
+
+  const bad = createOutlookMailboxProbes({
+    OUTLOOK_EXCHANGE_PROBE_URL: 'http://insecure.example.com/probe',
+    OUTLOOK_SUBSCRIPTION_PROBE_URL: 'https://user:pass@example.com/sub',
+    OUTLOOK_MAIL_SERVICE_URL: 'not-a-url',
+  });
+  assert.equal(bad.exchangeProbe, null);
+  assert.equal(bad.subscriptionProbe, null);
+  assert.equal(bad.replyPathProbe, null);
+  assert.equal(bad.errors.length, 3);
+
+  const seen = [];
+  const good = createOutlookMailboxProbes(
+    {
+      OUTLOOK_EXCHANGE_PROBE_URL: 'https://probe.example.com/exchange',
+      OUTLOOK_SUBSCRIPTION_PROBE_URL: 'https://probe.example.com/sub',
+      OUTLOOK_MAIL_SERVICE_URL: 'https://mail.example.com:8443/internal/outlook',
+      OUTLOOK_ROUND_TRIP_VERIFIER_URL: 'https://probe.example.com/round-trip',
+      OUTLOOK_PROBE_BEARER_FILE: '/var/run/token',
+    },
+    {
+      readTokenFile: async () => 'rotating-token-fixture\n',
+      fetchImpl: async (url, init) => {
+        seen.push({
+          url: String(url),
+          method: init.method,
+          redirect: init.redirect,
+          auth: init.headers.authorization,
+        });
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    },
+  );
+  assert.deepEqual(good.errors, []);
+  await good.exchangeProbe({ slug: 'acme', kind: 'mail_flow_rules' });
+  await good.subscriptionProbe({ slug: 'acme', mailboxId: ACME_MAILBOX_ID });
+  await good.replyPathProbe({ slug: 'acme' });
+  await good.roundTripVerifier({ slug: 'acme', mailboxAddress: 'agent@example.com' });
+  assert.deepEqual(
+    seen.map((s) => `${s.method} ${s.url.split('?')[0]}`),
+    [
+      'GET https://probe.example.com/exchange',
+      'GET https://probe.example.com/sub',
+      'GET https://mail.example.com:8443/readyz',
+      'POST https://probe.example.com/round-trip',
+    ],
+  );
+  assert.ok(
+    seen.every((s) => s.redirect === 'error' && s.auth === 'Bearer rotating-token-fixture'),
+  );
 });
 
 test('review regressions: authoritative Mail.* role IDs, strict Graph mailbox identity, disabled-spoke identity reservation, <slug>/mail collision, and OpenAPI 7-check parity', async () => {
@@ -997,11 +1071,12 @@ test('review regressions: authoritative Mail.* role IDs, strict Graph mailbox id
     '693c5e45-0940-467d-9b8a-1022fb9d42ef': 'Mail.ReadBasic.All',
   });
 
-  // 2. OpenAPI round-trip description and schema require all 7 evidence booleans
+  // 2. OpenAPI round-trip description requires server-verified empty body and all 7 evidence booleans
   const openapi = await readFile(new URL('../openapi.yaml', import.meta.url), 'utf8');
   assert.doesNotMatch(openapi, /all 6 core evidence booleans/);
   assert.match(openapi, /all 7 required evidence booleans/);
   assert.match(openapi, /crossSpokeIsolationVerified/);
+  assert.match(openapi, /OUTLOOK_ROUND_TRIP_VERIFIER_URL/);
 
   const { pool, close } = await createPgPool();
   try {

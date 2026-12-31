@@ -5,7 +5,6 @@ import { sameOriginJson } from '@/lib/hub/same-origin';
 import { humanAccessFor } from '@/lib/human/token';
 import {
   findForbiddenCredentialField,
-  OUTLOOK_ROUND_TRIP_EVIDENCE_KEYS,
   readOutlookAgentMailboxAnswer,
 } from '@/lib/integrations/outlook-agent-mailbox';
 import { forwardOutlookAgentMailboxToControlApi } from '@/lib/integrations/outlook-agent-mailbox-server';
@@ -15,49 +14,12 @@ export const dynamic = 'force-dynamic';
 
 const NO_STORE = { 'Cache-Control': 'no-store' };
 const MAX_BODY_BYTES = 32 * 1024;
-const EVIDENCE_KEY_SET = new Set<string>(OUTLOOK_ROUND_TRIP_EVIDENCE_KEYS);
 const err = (status: number, error: string) =>
   NextResponse.json({ error }, { status, headers: NO_STORE });
 
-function validateRoundTripBody(
-  raw: Record<string, unknown>,
-):
-  | { ok: true; payload: { passed: boolean; evidence: Record<string, boolean> } }
-  | { ok: false; error: string } {
-  const forbidden = findForbiddenCredentialField(raw);
-  if (forbidden) {
-    return { ok: false, error: `Credential-like field "${forbidden}" is not accepted.` };
-  }
-  const topKeys = Object.keys(raw);
-  for (const k of topKeys) {
-    if (k !== 'passed' && k !== 'evidence') {
-      return { ok: false, error: `Unsupported field "${k}" in round-trip submission.` };
-    }
-  }
-  if (typeof raw.passed !== 'boolean') {
-    return { ok: false, error: 'Field "passed" must be a boolean.' };
-  }
-  if (!raw.evidence || typeof raw.evidence !== 'object' || Array.isArray(raw.evidence)) {
-    return { ok: false, error: 'Field "evidence" must be an object of boolean checklist flags.' };
-  }
-  const ev = raw.evidence as Record<string, unknown>;
-  for (const k of Object.keys(ev)) {
-    if (!EVIDENCE_KEY_SET.has(k)) {
-      return { ok: false, error: `Unsupported evidence field "${k}".` };
-    }
-  }
-  const evidence: Record<string, boolean> = {};
-  for (const key of OUTLOOK_ROUND_TRIP_EVIDENCE_KEYS) {
-    if (typeof ev[key] !== 'boolean') {
-      return { ok: false, error: `Evidence field "${key}" must be a boolean.` };
-    }
-    evidence[key] = ev[key];
-  }
-  return { ok: true, payload: { passed: raw.passed, evidence } };
-}
-
 /**
- * Record sanitized live round-trip acceptance checklist evidence for this spoke's mailbox.
+ * Trigger the server-verified live synthetic round-trip check for this spoke's mailbox.
+ * Client-supplied evidence booleans are rejected with 400; Ready cannot be self-attested.
  */
 export async function POST(req: Request) {
   if (pulseMode() === 'hub' || !isFeatureEnabled('integrations')) {
@@ -72,29 +34,40 @@ export async function POST(req: Request) {
   const gate = await requireRole('admin');
   if ('response' in gate) return gate.response;
   if (!gate.user.roles?.includes('spoke-admin')) {
-    return err(403, 'Forbidden: recording round-trip evidence requires the spoke-admin role.');
+    return err(403, 'Forbidden: running the live round-trip check requires the spoke-admin role.');
   }
   const text = await req.text().catch(() => '');
   if (Buffer.byteLength(text, 'utf8') > MAX_BODY_BYTES) {
     return err(413, 'Request body is too large.');
   }
-  let body: unknown = null;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    body = null;
+  if (text.trim() !== '') {
+    let body: unknown = null;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return err(400, 'Request body must be an empty JSON object.');
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return err(400, 'Request body must be an empty JSON object.');
+    }
+    const obj = body as Record<string, unknown>;
+    const forbidden = findForbiddenCredentialField(obj);
+    if (forbidden) {
+      return err(400, `Credential-like field "${forbidden}" is not accepted.`);
+    }
+    if (Object.keys(obj).length > 0) {
+      return err(
+        400,
+        'Client-supplied round-trip evidence is not accepted; live round-trip checks run server-side.',
+      );
+    }
   }
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return err(400, 'Request body must be a JSON object.');
-  }
-  const clean = validateRoundTripBody(body as Record<string, unknown>);
-  if (!clean.ok) return err(400, clean.error);
 
   const access = await humanAccessFor('spoke');
   if (!access.token) {
     return err(
       access.state === 'retry' ? 503 : 401,
-      'Sign in again to record live round-trip results.',
+      'Sign in again to run the live round-trip check.',
     );
   }
   const out = await forwardOutlookAgentMailboxToControlApi({
@@ -102,10 +75,10 @@ export async function POST(req: Request) {
     slug: cfg.tenant.slug,
     subpath: 'round-trip',
     token: access.token,
-    body: clean.payload,
+    body: {},
   });
   if (!out.ok) {
-    return err(out.status, out.error ?? 'Could not record round-trip result.');
+    return err(out.status, out.error ?? 'Could not run the live round-trip check.');
   }
   const normalized = readOutlookAgentMailboxAnswer(out.data);
   if (!normalized) {
