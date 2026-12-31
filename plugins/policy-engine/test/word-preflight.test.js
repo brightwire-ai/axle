@@ -225,6 +225,91 @@ describe('word request preflight hook', () => {
     assert.equal(result.params.name, 'Memo.docx');
   });
 
+  it('passing save strips preflight when content includes an artifact handle', () => {
+    const h = handlerFor(enabledPolicy());
+    const result = h.run(
+      saveEvent({
+        content: '# Memo\n\n!image axle-artifact:0123456789abcdef0123456789abcdef\n',
+        preflight: {
+          fields: {
+            workReference: {
+              value: 'WR-0042 secret reference',
+              checked: true,
+              stale: false,
+              contextId: DIRECT_SESSION,
+            },
+            reviewer: {
+              value: 'Rowan Example',
+              checked: true,
+              stale: false,
+              contextId: DIRECT_SESSION,
+            },
+          },
+        },
+      }),
+      { sessionKey: DIRECT_SESSION, agentId: 'main' },
+    );
+    assert.ok(result?.params);
+    assert.equal(Object.hasOwn(result.params, 'preflight'), false);
+    assert.equal(result.params.content.includes('axle-artifact:'), true);
+  });
+
+  it('channel session ignores supplied person verification', () => {
+    const h = handlerFor(enabledPolicy({ requiredSaveFields: ['requester'] }));
+    const result = h.run(
+      saveEvent({
+        preflight: {
+          personVerified: true,
+          fields: {
+            requester: {
+              value: 'Avery Sample',
+              checked: true,
+              stale: false,
+              contextId: CHANNEL_SESSION,
+            },
+          },
+        },
+      }),
+      { sessionKey: CHANNEL_SESSION, agentId: 'main' },
+    );
+    assert.ok(result && result.block === true);
+    const reason = String(result.blockReason || '');
+    assert.match(reason, /requester/);
+    assert.equal(reason.includes('Avery'), false);
+  });
+
+  it('save rejects fields whose context does not match the session', () => {
+    const h = handlerFor(enabledPolicy());
+    const result = h.run(
+      saveEvent({
+        preflight: {
+          currentContextId: 'ctx-old',
+          fields: {
+            workReference: {
+              value: 'WR-0042 secret reference',
+              checked: true,
+              stale: false,
+              contextId: 'ctx-old',
+            },
+            reviewer: {
+              value: 'Rowan Example',
+              checked: true,
+              stale: false,
+              contextId: 'ctx-old',
+            },
+          },
+        },
+      }),
+      { sessionKey: DIRECT_SESSION, agentId: 'main' },
+    );
+    assert.ok(result && result.block === true);
+    const reason = String(result.blockReason || '');
+    assert.match(reason, /workReference/);
+    assert.match(reason, /reviewer/);
+    assert.equal(reason.includes('ctx-old'), false);
+    assert.equal(reason.includes('WR-0042'), false);
+  });
+
   it('neutral instruction containing a URL is replaced by the default', () => {
     const h = handlerFor(
       enabledPolicy({
