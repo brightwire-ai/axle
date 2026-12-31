@@ -30,8 +30,8 @@ const admin = {
   kind: 'human',
   role: 'hub-admin',
   binding: 'hub',
-  email: 'casey@example.test',
-  subject: 'sub-casey',
+  email: 'example-user@example.test',
+  subject: 'sub-example-user',
   client: 'mcp-axle',
 };
 
@@ -71,7 +71,13 @@ const CHANNELS = {
     type: 'O',
     team_id: 'team-1',
   },
-  'hub-dm': { id: 'ch-dm', name: 'casey__other', display_name: 'DM', type: 'D', team_id: '' },
+  'hub-dm': {
+    id: 'ch-dm',
+    name: 'example-user__other',
+    display_name: 'DM',
+    type: 'D',
+    team_id: '',
+  },
   'hub-group': {
     id: 'ch-group',
     name: 'group-chat',
@@ -99,7 +105,7 @@ const CHANNELS = {
 const NOISE = ['hub-dm', 'hub-group', 'other-team', 'hub-archived'];
 
 const USERS = {
-  'mm-casey': { id: 'mm-casey', username: 'casey' },
+  'mm-example-user': { id: 'mm-example-user', username: 'example-user' },
   'mm-assistant': { id: 'mm-assistant', username: 'hub-assistant' },
   'mm-other': { id: 'mm-other', username: 'other' },
   'mm-gate': { id: 'mm-gate', username: 'gatekeeper' },
@@ -113,15 +119,15 @@ const CHANNEL_POSTS = {
       channel_id: 'ch-ops',
       user_id: 'mm-other',
       root_id: '',
-      message: 'ping @casey please',
+      message: 'ping @example-user please',
       create_at: 1_700_000_000_000,
     },
     {
       id: 'm-self',
       channel_id: 'ch-ops',
-      user_id: 'mm-casey',
+      user_id: 'mm-example-user',
       root_id: '',
-      message: '@casey note to self',
+      message: '@example-user note to self',
       create_at: 1_700_000_100_000,
     },
     {
@@ -129,7 +135,7 @@ const CHANNEL_POSTS = {
       channel_id: 'ch-ops',
       user_id: 'mm-other',
       root_id: 'm-old',
-      message: 'follow up @casey',
+      message: 'follow up @example-user',
       create_at: 1_700_000_200_000,
     },
     {
@@ -137,7 +143,7 @@ const CHANNEL_POSTS = {
       channel_id: 'ch-ops',
       user_id: 'mm-other',
       root_id: '',
-      message: 'see @casey-bot and casey@example.test',
+      message: 'see @example-user-bot and example-user@example.test',
       create_at: 1_700_000_300_000,
     },
     {
@@ -145,7 +151,7 @@ const CHANNEL_POSTS = {
       channel_id: 'ch-ops',
       user_id: 'mm-gate',
       root_id: '',
-      message: '(@Casey)',
+      message: '(@Example-User)',
       create_at: 1_700_000_400_000,
     },
     {
@@ -153,7 +159,7 @@ const CHANNEL_POSTS = {
       channel_id: 'ch-ops',
       user_id: 'mm-other',
       root_id: '',
-      message: '@casey deleted',
+      message: '@example-user deleted',
       create_at: 1_700_000_450_000,
       delete_at: 5,
     },
@@ -180,7 +186,7 @@ const CHANNEL_POSTS = {
       channel_id: 'ch-gates',
       user_id: 'mm-other',
       root_id: '',
-      message: '@casey gate',
+      message: '@example-user gate',
       create_at: 1_700_000_150_000,
     },
     {
@@ -198,7 +204,7 @@ const CHANNEL_POSTS = {
       channel_id: 'ch-private',
       user_id: 'mm-other',
       root_id: '',
-      message: '@casey in private',
+      message: '@example-user in private',
       create_at: 1_700_000_250_000,
     },
   ],
@@ -208,7 +214,7 @@ const CHANNEL_POSTS = {
       channel_id: 'ch-secret',
       user_id: 'mm-other',
       root_id: '',
-      message: '@casey secret-phrase leak',
+      message: '@example-user secret-phrase leak',
       create_at: 1_700_000_600_000,
     },
   ],
@@ -218,14 +224,14 @@ function actorFor(auth) {
   const header = String(auth);
   if (header.includes('pat-assistant')) return USERS['mm-assistant'];
   if (header.includes('pat-limited')) return USERS['mm-limited'];
-  return USERS['mm-casey'];
+  return USERS['mm-example-user'];
 }
 
 const POSTS = {
   'post-ops': {
     id: 'post-ops',
     channel_id: 'ch-ops',
-    user_id: 'mm-casey',
+    user_id: 'mm-example-user',
     root_id: '',
     message: 'root ops',
     create_at: 1,
@@ -264,14 +270,14 @@ function setup({
   members,
   url = 'https://chat.example.test',
   team = 'hub',
-  credential = { token: 'pat-casey-secret-token', userId: 'mm-casey' },
+  credential = { token: 'pat-example-user-secret-token', userId: 'mm-example-user' },
   credentials,
   assistantToken = '',
 } = {}) {
   const calls = [];
   const audit = [];
   const membership = members || {
-    'pat-casey-secret-token': ['hub-ops', 'hub-gates', 'hub-private'],
+    'pat-example-user-secret-token': ['hub-ops', 'hub-gates', 'hub-private'],
     'pat-assistant-secret-token': ['hub-ops', 'hub-gates', 'hub-private'],
   };
   const fetchImpl = async (href, init) => {
@@ -499,7 +505,7 @@ test('mattermost_list_threads reads one member channel and refuses a channel thi
     arguments: { channel: 'hub-ops', quietHours: 48 },
   });
   assert.equal(out.channel.name, 'hub-ops');
-  assert.equal(out.username, 'casey');
+  assert.equal(out.username, 'example-user');
   const ids = out.threads.map((row) => row.rootId);
   assert.equal(ids.includes('m-deleted'), false);
   assert.equal(ids.includes('m-new'), false, 'a reply is not a thread');
@@ -578,7 +584,7 @@ test('non-admin, wrong client, and a named slug never reach Mattermost', async (
     /Axle MCP client/,
   );
   await assert.rejects(
-    () => hub.call(admin, { name: 'mattermost_list_channels', slug: 'brightwire' }),
+    () => hub.call(admin, { name: 'mattermost_list_channels', slug: 'example-tenant' }),
     /unexpected field slug/,
   );
   await assert.rejects(
@@ -631,11 +637,11 @@ test('list_channels returns member public and private channels and drops everyth
   const body = JSON.stringify(listed);
   assert.equal(body.includes('hub-secret'), false);
   assert.equal(body.includes('Secret'), false);
-  assert.equal(body.includes('casey__other'), false);
+  assert.equal(body.includes('example-user__other'), false);
   assert.equal(body.includes('group-chat'), false);
   assert.equal(body.includes('other-team'), false);
   assert.equal(body.includes('hub-archived'), false);
-  assert.ok(calls.every((call) => call.auth === 'Bearer pat-casey-secret-token'));
+  assert.ok(calls.every((call) => call.auth === 'Bearer pat-example-user-secret-token'));
   assert.equal(
     calls.some((call) => call.path.includes('hub-secret') || call.path.includes('ch-secret')),
     false,
@@ -660,7 +666,7 @@ test('a post uses the Hub Admin Assistant account, omits the footer, and audits 
   assert.equal(write.body.message, message);
   assert.equal(write.body.message.includes('From the Hub Admin Assistant'), false);
   assert.equal(
-    calls.some((call) => call.auth === 'Bearer pat-casey-secret-token'),
+    calls.some((call) => call.auth === 'Bearer pat-example-user-secret-token'),
     false,
   );
   assert.equal(write.body.root_id, undefined);
@@ -671,9 +677,9 @@ test('a post uses the Hub Admin Assistant account, omits the footer, and audits 
   assert.equal(JSON.stringify(row).includes(message), false);
   assert.deepEqual(row.data.fields, ['channel', 'message']);
   assert.equal(row.data.channelName, 'hub-ops');
-  assert.equal(row.data.email, 'casey@example.test');
-  assert.equal(row.data.oidcSubject, 'sub-casey');
-  assert.equal(row.actor, 'human:casey@example.test via mcp-axle');
+  assert.equal(row.data.email, 'example-user@example.test');
+  assert.equal(row.data.oidcSubject, 'sub-example-user');
+  assert.equal(row.actor, 'human:example-user@example.test via mcp-axle');
 
   const privatePost = await hub.call(admin, {
     name: 'mattermost_post',
@@ -694,7 +700,7 @@ test('a post uses the Hub Admin Assistant account, omits the footer, and audits 
     () =>
       hub.call(admin, {
         name: 'mattermost_post',
-        arguments: { channel: 'casey__other', message: 'dm leak' },
+        arguments: { channel: 'example-user__other', message: 'dm leak' },
       }),
     (err) => err.status === 403 && /hub team channel this account belongs to/.test(err.message),
   );
@@ -719,7 +725,7 @@ test('writes fail closed without the assistant token and do not post as the hub 
     () =>
       hub.call(admin, {
         name: 'mattermost_post',
-        arguments: { channel: 'hub-ops', message: 'hello from casey' },
+        arguments: { channel: 'hub-ops', message: 'hello from example-user' },
       }),
     (err) =>
       err.status === 403 &&
@@ -731,7 +737,7 @@ test('writes fail closed without the assistant token and do not post as the hub 
     () =>
       hub.call(admin, {
         name: 'mattermost_reply',
-        arguments: { postId: 'post-ops', message: 'reply as casey' },
+        arguments: { postId: 'post-ops', message: 'reply as example-user' },
       }),
     (err) =>
       err.status === 403 &&
@@ -747,9 +753,9 @@ test('writes fail closed without the assistant token and do not post as the hub 
   const denied = audit.find(
     (row) => row.event === 'hub.mattermost.denied' && row.data.tool === 'mattermost_post',
   );
-  assert.equal(denied.data.email, 'casey@example.test');
-  assert.equal(denied.data.oidcSubject, 'sub-casey');
-  assert.equal(JSON.stringify(denied).includes('hello from casey'), false);
+  assert.equal(denied.data.email, 'example-user@example.test');
+  assert.equal(denied.data.oidcSubject, 'sub-example-user');
+  assert.equal(JSON.stringify(denied).includes('hello from example-user'), false);
 
   const writesOff = setup({ humanWrites: false, assistantToken: ASSISTANT_TOKEN });
   await assert.rejects(
@@ -861,10 +867,10 @@ test('loadAssistantIdentity fails closed without calling lookup', async () => {
     () =>
       loadAssistantIdentity({
         token: '  ',
-        email: 'casey@example.test',
+        email: 'example-user@example.test',
         lookupUser: async () => {
           lookups += 1;
-          return { id: 'mm-casey', username: 'casey' };
+          return { id: 'mm-example-user', username: 'example-user' };
         },
       }),
     (err) =>
@@ -887,7 +893,7 @@ test('status omits url and tokens, and reports authorship path', async () => {
   assert.equal(status.channelAccess, HUB_MATTERMOST_CHANNEL_ACCESS);
   assert.equal(Object.hasOwn(status, 'channels'), false);
   assert.equal(JSON.stringify(status).includes('chat.example'), false);
-  assert.equal(JSON.stringify(status).includes('pat-casey'), false);
+  assert.equal(JSON.stringify(status).includes('pat-example-user'), false);
   assert.equal(JSON.stringify(status).includes('BOT_TOKEN'), false);
 });
 
@@ -907,12 +913,15 @@ test('audit field helper keeps ids out of the field list', () => {
 });
 
 test('mention matching is a whole handle and since accepts ISO or epoch ms', () => {
-  assert.equal(messageMentionsUsername('ping @casey please', 'casey'), true);
-  assert.equal(messageMentionsUsername('@casey', 'casey'), true);
-  assert.equal(messageMentionsUsername('(@Casey)', 'casey'), true);
-  assert.equal(messageMentionsUsername('see @casey-bot and casey@example.test', 'casey'), false);
-  assert.equal(messageMentionsUsername('email casey@example.test', 'casey'), false);
-  assert.equal(messageMentionsUsername('no mention here', 'casey'), false);
+  assert.equal(messageMentionsUsername('ping @example-user please', 'example-user'), true);
+  assert.equal(messageMentionsUsername('@example-user', 'example-user'), true);
+  assert.equal(messageMentionsUsername('(@Example-User)', 'example-user'), true);
+  assert.equal(
+    messageMentionsUsername('see @example-user-bot and example-user@example.test', 'example-user'),
+    false,
+  );
+  assert.equal(messageMentionsUsername('email example-user@example.test', 'example-user'), false);
+  assert.equal(messageMentionsUsername('no mention here', 'example-user'), false);
   assert.equal(messageMentionsUsername('@hub-assistant can you look', 'hub-assistant'), true);
   assert.equal(messageMentionsUsername('@hub-assistant-bot', 'hub-assistant'), false);
   assert.equal(
@@ -928,7 +937,7 @@ test('mention matching is a whole handle and since accepts ISO or epoch ms', () 
 test('list_mentions matches the authenticated user, drops self and other channels, and honors since', async () => {
   const { hub, calls, audit } = setup({ allowWrites: false });
   const listed = await hub.call(admin, { name: 'mattermost_list_mentions', arguments: {} });
-  assert.equal(listed.username, 'casey');
+  assert.equal(listed.username, 'example-user');
   assert.deepEqual(
     listed.mentions.map((row) => row.postId),
     ['m-old', 'm-gates', 'm-new', 'm-private', 'm-word'],
@@ -938,7 +947,7 @@ test('list_mentions matches the authenticated user, drops self and other channel
   assert.equal(old.channelName, 'hub-ops');
   assert.equal(old.author, 'other');
   assert.equal(old.createAt, new Date(1_700_000_000_000).toISOString());
-  assert.equal(old.message, 'ping @casey please');
+  assert.equal(old.message, 'ping @example-user please');
   assert.equal(old.permalink, 'https://chat.example.test/hub/pl/m-old');
   const follow = listed.mentions.find((row) => row.postId === 'm-new');
   assert.equal(follow.rootId, 'm-old');
@@ -955,13 +964,13 @@ test('list_mentions matches the authenticated user, drops self and other channel
     false,
   );
   assert.ok(calls.some((call) => call.path === '/users/me'));
-  assert.ok(calls.every((call) => call.auth === 'Bearer pat-casey-secret-token'));
+  assert.ok(calls.every((call) => call.auth === 'Bearer pat-example-user-secret-token'));
   const row = audit.find(
     (item) => item.event === 'hub.mattermost.call' && item.data.tool === 'mattermost_list_mentions',
   );
-  assert.equal(JSON.stringify(row).includes('ping @casey'), false);
+  assert.equal(JSON.stringify(row).includes('ping @example-user'), false);
   assert.equal(JSON.stringify(row).includes('secret-phrase'), false);
-  assert.equal(JSON.stringify(row).includes('pat-casey'), false);
+  assert.equal(JSON.stringify(row).includes('pat-example-user'), false);
 
   const sinceIso = new Date(1_700_000_000_000).toISOString();
   const after = await hub.call(admin, {
@@ -1014,9 +1023,9 @@ test('list_mentions for another user excludes that user and this account, and un
   const { hub, calls, audit } = setup({ allowWrites: false, assistantToken: ASSISTANT_TOKEN });
   const listed = await hub.call(admin, {
     name: 'mattermost_list_mentions',
-    arguments: { user: 'casey' },
+    arguments: { user: 'example-user' },
   });
-  assert.equal(listed.username, 'casey');
+  assert.equal(listed.username, 'example-user');
   assert.equal(listed.actingAs, 'hub-assistant');
   assert.deepEqual(
     listed.mentions.map((row) => [row.postId, row.answered]),
@@ -1029,34 +1038,38 @@ test('list_mentions for another user excludes that user and this account, and un
     ],
   );
   assert.equal(JSON.stringify(listed).includes('m-self'), false);
-  assert.ok(calls.some((call) => call.path === '/users/username/casey'));
+  assert.ok(calls.some((call) => call.path === '/users/username/example-user'));
   const open = await hub.call(admin, {
     name: 'mattermost_list_mentions',
-    arguments: { user: 'casey', unanswered: true },
+    arguments: { user: 'example-user', unanswered: true },
   });
   assert.deepEqual(
     open.mentions.map((row) => row.postId),
     ['m-old', 'm-new', 'm-private', 'm-word'],
   );
-  assert.equal(audit.at(-1).data.user, 'casey');
+  assert.equal(audit.at(-1).data.user, 'example-user');
   await assert.rejects(
     () => hub.call(admin, { name: 'mattermost_list_mentions', arguments: { user: 'nobody' } }),
     (err) => err.status === 404,
   );
   await assert.rejects(
-    () => hub.call(admin, { name: 'mattermost_list_mentions', arguments: { user: '@casey' } }),
+    () =>
+      hub.call(admin, { name: 'mattermost_list_mentions', arguments: { user: '@example-user' } }),
     /user is not accepted/,
   );
 });
 
 test('mentionsIn marks a mention answered only by a later post in its thread from an answerer', () => {
   const posts = [
-    { id: 'r', user_id: 'u-x', root_id: '', message: '@casey ok?', create_at: 10 },
-    { id: 'early', user_id: 'u-casey', root_id: 'r', message: 'before', create_at: 5 },
-    { id: 'q', user_id: 'u-x', root_id: 'r', message: '@casey again', create_at: 20 },
-    { id: 'a', user_id: 'u-casey', root_id: 'r', message: 'yes', create_at: 15 },
+    { id: 'r', user_id: 'u-x', root_id: '', message: '@example-user ok?', create_at: 10 },
+    { id: 'early', user_id: 'u-example-user', root_id: 'r', message: 'before', create_at: 5 },
+    { id: 'q', user_id: 'u-x', root_id: 'r', message: '@example-user again', create_at: 20 },
+    { id: 'a', user_id: 'u-example-user', root_id: 'r', message: 'yes', create_at: 15 },
   ];
-  const rows = mentionsIn(posts, { username: 'casey', answerers: new Set(['u-casey']) });
+  const rows = mentionsIn(posts, {
+    username: 'example-user',
+    answerers: new Set(['u-example-user']),
+  });
   assert.deepEqual(
     rows.map((row) => [row.post.id, row.answered]),
     [
@@ -1153,13 +1166,13 @@ test('membership is stored per Mattermost user', async () => {
   const limited = { ...admin, email: 'limited@example.test', subject: 'sub-limited' };
   const { hub, calls } = setup({
     members: {
-      'pat-casey-secret-token': ['hub-ops', 'hub-gates', 'hub-private'],
+      'pat-example-user-secret-token': ['hub-ops', 'hub-gates', 'hub-private'],
       'pat-limited-secret-token': ['hub-ops'],
     },
     credentials: {
       async credential(subject) {
         if (subject === admin.subject)
-          return { token: 'pat-casey-secret-token', userId: 'mm-casey' };
+          return { token: 'pat-example-user-secret-token', userId: 'mm-example-user' };
         if (subject === limited.subject)
           return { token: 'pat-limited-secret-token', userId: 'mm-limited' };
         return null;
@@ -1209,7 +1222,7 @@ test('a channel the account joins later is usable without a name-list change', a
 
 test('a mismatched Mattermost user id reads no channel history', async () => {
   const { hub, calls } = setup({
-    credential: { token: 'pat-casey-secret-token', userId: 'mm-other' },
+    credential: { token: 'pat-example-user-secret-token', userId: 'mm-other' },
   });
   await assert.rejects(
     () => hub.call(admin, { name: 'mattermost_list_channels', arguments: {} }),
@@ -1273,7 +1286,7 @@ test('an open mention blocks a channel root and the holder still replies on the 
     channelId: 'ch-ops',
     channelName: 'hub-ops',
     userId: 'mm-other',
-    userName: 'casey',
+    userName: 'example-user',
     text: '@hub-assistant please',
     createdAt: now,
     mode: 'responders',
@@ -1287,7 +1300,7 @@ test('an open mention blocks a channel root and the holder still replies on the 
   POSTS[rootId] = {
     id: rootId,
     channel_id: 'ch-ops',
-    user_id: 'mm-casey',
+    user_id: 'mm-example-user',
     root_id: '',
     message: 'older root',
     create_at: 1,
@@ -1334,7 +1347,7 @@ test('an open mention blocks a channel root and the holder still replies on the 
     });
     assert.equal(posted.channelName, 'hub-gates');
 
-    row.ackedBy = 'human:casey@example.test via mcp-axle';
+    row.ackedBy = 'human:example-user@example.test via mcp-axle';
     await assert.rejects(
       () =>
         hub.call(admin, {
@@ -1384,7 +1397,7 @@ test('a failed reply audits the post id and releases the claim', async () => {
     channelId: 'ch-ops',
     channelName: 'hub-ops',
     userId: 'mm-other',
-    userName: 'casey',
+    userName: 'example-user',
     text: 'hello',
     createdAt: now,
     mode: 'responders',
@@ -1926,7 +1939,7 @@ test('an unbound root post is still refused while the caller holds a mention cla
       channelId: 'ch-gates',
       channelName: 'hub-gates',
       userId: 'mm-other',
-      userName: 'casey',
+      userName: 'example-user',
       text: '@hub-assistant please',
       createdAt: Date.now(),
       mode: 'responders',
@@ -1934,7 +1947,7 @@ test('an unbound root post is still refused while the caller holds a mention cla
     const held = ctx.store.rows.get(mentionId);
     held.status = 'acked';
     held.responder = 'claude-code';
-    held.ackedBy = 'human:casey@example.test via mcp-axle';
+    held.ackedBy = 'human:example-user@example.test via mcp-axle';
     held.ackedAt = new Date().toISOString();
     await assert.rejects(
       () => ctx.post({ cardId: undefined, eventId: undefined, responder: undefined }),
@@ -2054,7 +2067,7 @@ test('a plain mattermost_post without cardId and eventId is still refused for an
     const held = ctx.store.rows.get(mentionId);
     held.status = 'acked';
     held.responder = 'claude-code';
-    held.ackedBy = 'human:casey@example.test via mcp-axle';
+    held.ackedBy = 'human:example-user@example.test via mcp-axle';
     held.ackedAt = new Date().toISOString();
     await assert.rejects(
       () => ctx.post({ cardId: undefined, eventId: undefined, responder: undefined }),
