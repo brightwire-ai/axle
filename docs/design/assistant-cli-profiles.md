@@ -7,7 +7,7 @@
 | Scope | Open WebUI Pipe, polling worker, and the Codex, Claude Code, Antigravity, and Cursor CLI adapters |
 | Non-goals | Changing live deployment values, wiring reasoning-effort flags, raising parallel-agent defaults, or exposing a chart key in this inventory |
 
-This page records what each layer owns today. Responder selection is a separate concern from delegated coding. Per-CLI profile resolution that reports requested versus effective values lives in `tools/axle-assistant/cli_profiles.py` and is not wired into the poller, the Pipe, or chart values.
+This page records what each layer owns today. Responder selection is a separate concern from delegated coding.
 
 Words used below. A **door** is a place a hub admin starts an assistant turn (`assistantQueue.doors`). A **responder** is the queue claimant that answers that turn. A **CLI adapter** is the argv and poller flags the bootstrap writes for one harness. **Delegated coding** is a later repository change sent to the hub runner, or to a fallback harness when that runner cannot take the job.
 
@@ -161,3 +161,5 @@ A deadline that stops the harness leaves the last progress on the turn. Native r
 ## 8. Smallest safe follow-up this inventory supports
 
 A data-driven profile resolver can name the four adapters, accept requested `model`, `reasoning_effort`, `parallel_agents`, and `resume`, clamp parallel agents to poller concurrency limits, and report unsupported settings without changing launch argv, Pipe valves, or chart values. Wiring that resolver into the poller or the Pipe, adding a chart key for continuation, defaulting reasoning to high, and checkpoint resume across a two-step task remain later slices.
+
+The unwired resolver is `tools/axle-assistant/cli_profiles.py`. `resolve_profile` returns requested values, effective values, unsupported fields, clamped fields, and the flags that would map today. `applied` stays false. Defaults match section 4: no model override, reasoning effort unset, one parallel agent, resume off.
