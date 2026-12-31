@@ -1621,6 +1621,37 @@ CREATE TABLE IF NOT EXISTS github_spoke_routing_revocations (
   revoked_at    timestamptz NOT NULL DEFAULT now()
 );
 
+-- Per-spoke Outlook agent mailbox setup, verification, and activation state (#345).
+-- Stores identity metadata, verification summaries, and synthetic round-trip evidence only.
+-- Never stores Microsoft credentials, tokens, passwords, message subjects, or bodies.
+CREATE TABLE IF NOT EXISTS outlook_agent_mailboxes (
+  slug                         text PRIMARY KEY REFERENCES tenants(slug) ON DELETE CASCADE,
+  mode                         text NOT NULL DEFAULT 'existing' CHECK (mode IN ('existing', 'new')),
+  mailbox_address              text NOT NULL DEFAULT '',
+  mailbox_display_name         text NOT NULL DEFAULT '',
+  mailbox_object_id            text NOT NULL DEFAULT '',
+  tenant_id                    text NOT NULL DEFAULT '',
+  app_id                       text NOT NULL DEFAULT '',
+  service_principal_object_id  text NOT NULL DEFAULT '',
+  canary_denied_mailbox        text NOT NULL DEFAULT '',
+  verification_checks          jsonb NOT NULL DEFAULT '[]'::jsonb,
+  last_verified_at             timestamptz,
+  live_round_trip_status       text NOT NULL DEFAULT 'not_run' CHECK (live_round_trip_status IN ('not_run', 'passed', 'failed')),
+  live_round_trip_evidence     jsonb NOT NULL DEFAULT '{}'::jsonb,
+  live_round_trip_checked_at   timestamptz,
+  activation_state             text NOT NULL DEFAULT 'inactive' CHECK (activation_state IN ('inactive', 'enabled', 'disabled')),
+  activated_at                 timestamptz,
+  activated_by                 text,
+  disabled_at                  timestamptz,
+  disabled_by                  text,
+  updated_at                   timestamptz NOT NULL DEFAULT now(),
+  updated_by                   text NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS outlook_agent_mailboxes_active_address_uidx
+  ON outlook_agent_mailboxes (LOWER(mailbox_address))
+  WHERE mailbox_address <> '' AND activation_state <> 'disabled';
+
+
 
 
 

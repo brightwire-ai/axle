@@ -41,6 +41,118 @@ components:
         this route`); a tenant-bound token on a hub-wide route 403. Audit actor `human:<email> via <azp>`.
         OIDC_ISSUERS unset: every such token is 401.
   schemas:
+    OutlookAgentMailboxInput:
+      type: object
+      additionalProperties: false
+      required: [mode, mailboxAddress]
+      description: >-
+        Per-spoke Outlook agent mailbox configuration. Rejects unknown fields and all
+        credential-like fields (clientSecret, password, token, bearer, cookie, accessToken,
+        refreshToken).
+      properties:
+        mode: { type: string, enum: [existing, new] }
+        mailboxAddress: { type: string, format: email }
+        mailboxDisplayName: { type: string }
+        mailboxObjectId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        appId: { type: string, format: uuid }
+        servicePrincipalObjectId: { type: string, format: uuid }
+        canaryDeniedMailbox: { type: string, format: email }
+    OutlookAgentRoundTripInput:
+      type: object
+      additionalProperties: false
+      required: [passed, evidence]
+      properties:
+        passed: { type: boolean }
+        evidence:
+          type: object
+          additionalProperties: false
+          properties:
+            inboundTurnOnIntendedSpoke: { type: boolean }
+            specialistUnderForwarderAuthority: { type: boolean }
+            reviewerApproved: { type: boolean }
+            singleReplyInOriginalThreadAndSentItems: { type: boolean }
+            blockedReviewYieldedNoReply: { type: boolean }
+            duplicateNotificationSuppressed: { type: boolean }
+            crossSpokeIsolationVerified: { type: boolean }
+    OutlookAgentCheck:
+      type: object
+      properties:
+        id:
+          type: string
+          enum: [mailbox_identity, access_boundaries, mail_flow_rules, inbound_subscription, governed_reply_path]
+        label: { type: string }
+        status:
+          type: string
+          enum: [passed, pending_propagation, missing_privileges, unavailable, action_required]
+        summary: { type: string }
+        detail: { type: string, nullable: true }
+        nextAction: { type: string, nullable: true }
+        actor: { type: string, enum: [spoke_admin, microsoft_admin, hub_admin, none] }
+        checkedAt: { type: string, format: date-time }
+        subchecks:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              status: { type: string }
+              detail: { type: string }
+    OutlookAgentMailboxStatus:
+      type: object
+      properties:
+        slug: { type: string }
+        configured: { type: boolean }
+        overallStatus:
+          type: string
+          enum:
+            - not_configured
+            - draft
+            - awaiting_admin_handoff
+            - pending_propagation
+            - verified_inactive
+            - awaiting_round_trip
+            - ready
+            - action_required
+            - disabled
+        ready: { type: boolean }
+        activationState: { type: string, enum: [inactive, enabled, disabled] }
+        mode: { type: string, enum: [existing, new] }
+        mailbox:
+          type: object
+          properties:
+            address: { type: string }
+            displayName: { type: string }
+            objectId: { type: string }
+            verified: { type: boolean }
+        identity:
+          type: object
+          properties:
+            tenantId: { type: string }
+            appId: { type: string }
+            servicePrincipalObjectId: { type: string }
+            appDisplayName: { type: string }
+            dedicatedAppPerSpoke: { type: boolean }
+            canaryDeniedMailbox: { type: string }
+        collision:
+          type: object
+          properties:
+            hasCollision: { type: boolean }
+            kind: { type: string, enum: [none, bound_to_other_spoke, existing_directory_object] }
+            detail: { type: string, nullable: true }
+        channelAvailability: { type: object }
+        mailboxCapabilities: { type: object }
+        nextAction: { type: string }
+        nextActor: { type: string, enum: [spoke_admin, microsoft_admin, hub_admin, none] }
+        lastVerifiedAt: { type: string, format: date-time, nullable: true }
+        tenantPrerequisites: { type: array, items: { type: object } }
+        spokeScope: { type: object }
+        handoff: { type: object }
+        checks: { type: array, items: { $ref: '#/components/schemas/OutlookAgentCheck' } }
+        liveRoundTrip: { type: object }
+        updatedAt: { type: string, format: date-time, nullable: true }
+        activatedAt: { type: string, format: date-time, nullable: true }
+        disabledAt: { type: string, format: date-time, nullable: true }
     LessonInput:
       type: object
       required: [source, symptom]
@@ -3313,6 +3425,124 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { description: 'invalid_graph_permissions, with errors[]' }
         '503': { description: Microsoft permissions status is not configured (GitHub App and FLEET_REPO) }
+  /api/tenants/{slug}/integrations/outlook-agent-mailbox:
+    parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
+    get:
+      security: [ { bearer: [] } ]
+      summary: Read per-spoke Outlook agent mailbox setup, handoff script, checks, and readiness (#345)
+      description: >-
+        Admits hub token, tenant token for slug, hub principal with tenants:read scope,
+        spoke-admin human bound to tenant:slug, or hub-admin human bound to hub.
+      responses:
+        '200':
+          description: canonical Outlook agent mailbox setup status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutlookAgentMailboxStatus' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { description: Outlook agent mailbox setup is not configured }
+    put:
+      security: [ { bearer: [] } ]
+      summary: Save or update per-spoke Outlook agent mailbox configuration (#345)
+      description: >-
+        Human admin only (spoke-admin for tenant:slug or hub-admin for hub). Rejects unknown
+        or credential-like fields with 400 and cross-spoke active mailbox collisions with 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OutlookAgentMailboxInput' }
+      responses:
+        '200':
+          description: updated Outlook agent mailbox setup status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutlookAgentMailboxStatus' }
+        '400': { description: invalid payload or rejected credential field }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: mailbox_collision with another active spoke }
+  /api/tenants/{slug}/integrations/outlook-agent-mailbox/verify:
+    parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: Run read-only verification across all 5 Outlook agent mailbox domains (#345)
+      description: Human admin only (spoke-admin for tenant:slug or hub-admin for hub).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: updated status with verification checks
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutlookAgentMailboxStatus' }
+        '400': { description: unexpected request field }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: mailbox not configured }
+  /api/tenants/{slug}/integrations/outlook-agent-mailbox/round-trip:
+    parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: Record live synthetic round-trip evidence for a spoke Outlook agent mailbox (#345)
+      description: >-
+        Human admin only. Requires all 6 core evidence booleans to be true when passed is true.
+        Rejects string or unknown fields.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OutlookAgentRoundTripInput' }
+      responses:
+        '200':
+          description: updated status with live synthetic round-trip evidence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutlookAgentMailboxStatus' }
+        '400': { description: invalid evidence payload or missing required true checks }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: mailbox not configured }
+  /api/tenants/{slug}/integrations/outlook-agent-mailbox/activate:
+    parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: Activate a verified spoke Outlook agent mailbox binding (#345)
+      description: >-
+        Human admin only. Requires configured mailbox, no active collision, and all 5 checks
+        passed. Status becomes ready only if liveRoundTrip.status is passed, else awaiting_round_trip.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: activated Outlook agent mailbox status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutlookAgentMailboxStatus' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: blocking checks or active mailbox collision }
+  /api/tenants/{slug}/integrations/outlook-agent-mailbox/disable:
+    parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: Disable a spoke Outlook agent mailbox binding without affecting other spokes (#345)
+      description: Human admin only (spoke-admin for tenant:slug or hub-admin for hub).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: disabled Outlook agent mailbox status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutlookAgentMailboxStatus' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: mailbox not configured }
   /api/tenants/{slug}/integrations/haa-access:
     parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
     get:

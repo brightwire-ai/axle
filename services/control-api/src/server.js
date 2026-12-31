@@ -121,6 +121,7 @@ import { MergePermissionsService } from './merge-permissions.js';
 import { ModelAuthStatus, parseVerificationHosts } from './modelauth.js';
 import { ObserverConsent } from './observer-consent.js';
 import { OidcVerifier } from './oidc.js';
+import { OutlookAgentMailbox } from './outlook-agent-mailbox.js';
 import { PageforgeService } from './pageforge.js';
 import { personaAliasMaps } from './persona-alias.js';
 import {
@@ -1727,6 +1728,14 @@ async function main() {
     consumerBound: loadedEmailTurns.consumerBound,
     enqueue: (...args) => enqueueEmailTurn(pool, audit, ...args),
   };
+  const outlookAgentMailbox = new OutlookAgentMailbox({
+    pool,
+    audit,
+    github,
+    graphClient: hubChat.teamsClient,
+    fleet: cfg.fleet,
+    emailTurns,
+  });
   const mercury = new MercuryProbe({
     secrets,
     gateway: tenantJwt
@@ -1934,6 +1943,7 @@ async function main() {
     siterender,
     teamspackage,
     graphPermissions,
+    outlookAgentMailbox,
     haaAccess,
     conversations,
     hubPlanka,

@@ -1,0 +1,815 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+import { buildRouter, createHandler } from '../src/app.js';
+import { createAuthenticator } from '../src/auth.js';
+import {
+  buildExchangeSetupScript,
+  buildManualInstructions,
+  computeOutlookAgentStatus,
+  ORG_WIDE_MAIL_ROLE_IDS,
+  OutlookAgentMailbox,
+  SCRIPT_VERSION,
+} from '../src/outlook-agent-mailbox.js';
+import { FakeAudit } from './fakes.js';
+
+const TENANT_ID = '22222222-2222-2222-2222-222222222222';
+const ACME_MAILBOX_ID = '11111111-1111-1111-1111-111111111111';
+const ACME_APP_ID = '33333333-3333-3333-3333-333333333333';
+const ACME_SP_ID = '44444444-4444-4444-4444-444444444444';
+const BETA_MAILBOX_ID = '55555555-5555-5555-5555-555555555555';
+const BETA_APP_ID = '66666666-6666-6666-6666-666666666666';
+const BETA_SP_ID = '77777777-7777-7777-7777-777777777777';
+const GENERAL_GRAPH_APP_ID = '88888888-8888-8888-8888-888888888888';
+const GENERAL_GRAPH_SP_ID = '99999999-9999-9999-9999-999999999999';
+
+const HUB_TOKEN = 'hub-token-outlook-mailbox-test';
+const ACME_TENANT_TOKEN = 'acme-token-outlook-mailbox-test';
+const BETA_TENANT_TOKEN = 'beta-token-outlook-mailbox-test';
+const AGENT_READ_TOKEN = 'agent-read-outlook-mailbox-test';
+
+const fakeJwt = (sub, sig) =>
+  [
+    Buffer.from('{"alg":"RS256"}').toString('base64url'),
+    Buffer.from(JSON.stringify({ sub })).toString('base64url'),
+    sig,
+  ].join('.');
+
+const HUB_ADMIN_JWT = fakeJwt('hub-admin', 'sig-hub-admin');
+const ACME_ADMIN_JWT = fakeJwt('acme-admin', 'sig-acme-admin');
+const BETA_ADMIN_JWT = fakeJwt('beta-admin', 'sig-beta-admin');
+const ACME_USER_JWT = fakeJwt('acme-user', 'sig-acme-user');
+
+const VALID_CONFIG_ACME = {
+  mode: 'existing',
+  mailboxAddress: 'agent-acme@example.com',
+  mailboxDisplayName: 'Acme Assistant',
+  mailboxObjectId: ACME_MAILBOX_ID,
+  tenantId: TENANT_ID,
+  appId: ACME_APP_ID,
+  servicePrincipalObjectId: ACME_SP_ID,
+  canaryDeniedMailbox: 'other-mailbox@example.com',
+};
+
+const VALID_CONFIG_BETA = {
+  mode: 'new',
+  mailboxAddress: 'agent-beta@example.com',
+  mailboxDisplayName: 'Beta Assistant',
+  mailboxObjectId: BETA_MAILBOX_ID,
+  tenantId: TENANT_ID,
+  appId: BETA_APP_ID,
+  servicePrincipalObjectId: BETA_SP_ID,
+  canaryDeniedMailbox: 'other-mailbox@example.com',
+};
+
+const PASSING_ROUND_TRIP = {
+  passed: true,
+  evidence: {
+    inboundTurnOnIntendedSpoke: true,
+    specialistUnderForwarderAuthority: true,
+    reviewerApproved: true,
+    singleReplyInOriginalThreadAndSentItems: true,
+    blockedReviewYieldedNoReply: true,
+    duplicateNotificationSuppressed: true,
+    crossSpokeIsolationVerified: true,
+  },
+};
+
+async function createPgPool() {
+  const db = new PGlite();
+  const ddl = await readFile(new URL('../src/schema.sql', import.meta.url), 'utf8');
+  const start = ddl.indexOf('CREATE TABLE IF NOT EXISTS outlook_agent_mailboxes');
+  assert.ok(start >= 0, 'outlook_agent_mailboxes DDL must exist in schema.sql');
+  await db.exec('CREATE TABLE tenants (slug text PRIMARY KEY);');
+  await db.exec("INSERT INTO tenants (slug) VALUES ('acme'), ('beta');");
+  await db.exec(ddl.slice(start));
+  return {
+    db,
+    pool: {
+      query: (sql, params) => db.query(sql, params),
+    },
+    close: () => db.close(),
+  };
+}
+
+function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
+  return {
+    graphClient: {
+      credentialPresent: true,
+      secrets: () => ['super-secret-graph-value-12345'],
+      graph: async (path) => {
+        if (path.startsWith('/users/')) {
+          return {
+            ok: true,
+            status: 200,
+            body: { id: mailboxId, mail: `agent-${slug}@example.com`, accountEnabled: false },
+          };
+        }
+        if (path.includes('/appRoleAssignments')) {
+          return { ok: true, status: 200, body: { value: [] } };
+        }
+        return { ok: false, status: 404, reason: 'unexpected path' };
+      },
+    },
+    exchangeProbe: async ({ kind }) => {
+      if (kind === 'access_boundaries') {
+        return {
+          allowedMailbox: { inScope: true },
+          deniedMailbox: { inScope: false },
+        };
+      }
+      if (kind === 'mail_flow_rules') {
+        return { inboundEnabled: true, outboundEnabled: true, internalOnly: true };
+      }
+      return null;
+    },
+    subscriptionProbe: async () => ({
+      active: true,
+      ageHours: 2,
+      lifecycleUrlValid: true,
+      deltaCursorHealthy: true,
+    }),
+    replyPathProbe: async () => ({ ok: true }),
+    emailTurns: {
+      consumerBound: true,
+      bindings: new Map([[slug, { mailboxId, issuer: 'https://auth.example.com', client: 'fwd' }]]),
+    },
+  };
+}
+
+function makeHttpHarness(service) {
+  const tokens = {
+    lookupHash: async (hash) => {
+      const crypto = await import('node:crypto');
+      const h = (t) => crypto.createHash('sha256').update(t).digest('hex');
+      if (hash === h(ACME_TENANT_TOKEN)) {
+        return { id: 'tok-acme', slug: 'acme', kind: 'tenant', role: '', persona: '', scopes: [] };
+      }
+      if (hash === h(BETA_TENANT_TOKEN)) {
+        return { id: 'tok-beta', slug: 'beta', kind: 'tenant', role: '', persona: '', scopes: [] };
+      }
+      if (hash === h(AGENT_READ_TOKEN)) {
+        return {
+          id: 'tok-agent',
+          slug: 'hub',
+          kind: 'hub-agent',
+          role: 'reader',
+          persona: 'ops',
+          scopes: ['tenants:read'],
+        };
+      }
+      return null;
+    },
+  };
+  const oidc = {
+    enabled: true,
+    verify: async (tok) => {
+      if (tok === HUB_ADMIN_JWT) {
+        return {
+          kind: 'human',
+          role: 'hub-admin',
+          binding: 'hub',
+          email: 'hub-admin@example.com',
+          client: 'pulse',
+          scopes: ['tenants:read'],
+        };
+      }
+      if (tok === ACME_ADMIN_JWT) {
+        return {
+          kind: 'human',
+          role: 'spoke-admin',
+          binding: 'tenant:acme',
+          email: 'acme-admin@example.com',
+          client: 'pulse',
+          scopes: ['secrets:write-value'],
+        };
+      }
+      if (tok === BETA_ADMIN_JWT) {
+        return {
+          kind: 'human',
+          role: 'spoke-admin',
+          binding: 'tenant:beta',
+          email: 'beta-admin@example.com',
+          client: 'pulse',
+          scopes: ['secrets:write-value'],
+        };
+      }
+      if (tok === ACME_USER_JWT) {
+        return {
+          kind: 'human',
+          role: 'spoke-user',
+          binding: 'tenant:acme',
+          email: 'acme-user@example.com',
+          client: 'pulse',
+          scopes: [],
+        };
+      }
+      return null;
+    },
+  };
+  const stub = new Proxy({}, { get: () => async () => ({}) });
+  const tenants = {
+    mustExist: async (slug) => {
+      if (slug !== 'acme' && slug !== 'beta') {
+        const err = new Error('tenant not found');
+        err.status = 404;
+        throw err;
+      }
+      return { slug, status: 'active' };
+    },
+  };
+  const router = buildRouter({
+    db: stub,
+    tenants,
+    tokens,
+    audit: stub,
+    outlookAgentMailbox: service,
+    config: {},
+  });
+  const authenticator = createAuthenticator({
+    hubToken: HUB_TOKEN,
+    lookupTenantToken: tokens.lookupHash,
+    oidc,
+  });
+  const handler = createHandler({ router, authenticator });
+
+  async function call(method, path, { token = null, body = undefined } = {}) {
+    const { Readable } = await import('node:stream');
+    const payload = body === undefined ? null : JSON.stringify(body);
+    const req = Readable.from(payload ? [Buffer.from(payload)] : []);
+    req.method = method;
+    req.url = path;
+    req.headers = { host: 'control-api.local' };
+    if (token) req.headers.authorization = `Bearer ${token}`;
+    if (payload !== null) {
+      req.headers['content-type'] = 'application/json';
+      req.headers['content-length'] = String(Buffer.byteLength(payload));
+    }
+    let status = 200;
+    let raw = '';
+    const res = {
+      headersSent: false,
+      writeHead(code) {
+        status = code;
+        this.headersSent = true;
+      },
+      end(chunk) {
+        if (chunk) raw += chunk.toString();
+      },
+      setHeader() {},
+    };
+    await handler(req, res);
+    return { status, body: raw ? JSON.parse(raw) : null };
+  }
+
+  return { call };
+}
+
+test('schema.sql enforces active mailbox uniqueness while allowing reuse after disable', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    await pool.query(
+      `INSERT INTO outlook_agent_mailboxes (slug, mailbox_address, activation_state)
+       VALUES ('acme', 'Agent@Example.com', 'inactive')`,
+    );
+    await assert.rejects(
+      pool.query(
+        `INSERT INTO outlook_agent_mailboxes (slug, mailbox_address, activation_state)
+         VALUES ('beta', 'agent@example.com', 'enabled')`,
+      ),
+      (err) => err.code === '23505',
+    );
+    await pool.query(
+      `UPDATE outlook_agent_mailboxes SET activation_state = 'disabled' WHERE slug = 'acme'`,
+    );
+    await pool.query(
+      `INSERT INTO outlook_agent_mailboxes (slug, mailbox_address, activation_state)
+       VALUES ('beta', 'agent@example.com', 'inactive')`,
+    );
+  } finally {
+    await close();
+  }
+});
+
+test('auth matrix enforces read and human-only write permissions on all 6 routes', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    const audit = new FakeAudit();
+    const svc = new OutlookAgentMailbox({ pool, audit, ...makeAllPassingProbes() });
+    const { call } = makeHttpHarness(svc);
+    const base = '/api/tenants/acme/integrations/outlook-agent-mailbox';
+
+    // Unauthenticated -> 401
+    assert.equal((await call('GET', base)).status, 401);
+    assert.equal((await call('PUT', base, { body: VALID_CONFIG_ACME })).status, 401);
+
+    // GET admits tenant token for :slug, tenants:read hub-agent, spoke-admin for :slug, hub-admin on hub, hub token
+    assert.equal((await call('GET', base, { token: ACME_TENANT_TOKEN })).status, 200);
+    assert.equal((await call('GET', base, { token: AGENT_READ_TOKEN })).status, 200);
+    assert.equal((await call('GET', base, { token: ACME_ADMIN_JWT })).status, 200);
+    assert.equal((await call('GET', base, { token: HUB_ADMIN_JWT })).status, 200);
+    assert.equal((await call('GET', base, { token: HUB_TOKEN })).status, 200);
+
+    // GET refuses cross-tenant token, cross-tenant spoke-admin, spoke-user
+    assert.equal((await call('GET', base, { token: BETA_TENANT_TOKEN })).status, 403);
+    assert.equal((await call('GET', base, { token: BETA_ADMIN_JWT })).status, 403);
+    assert.equal((await call('GET', base, { token: ACME_USER_JWT })).status, 403);
+
+    // All 5 mutating routes refuse service tokens, hub-agents, spoke-user, cross-tenant admins
+    const writes = [
+      ['PUT', base, VALID_CONFIG_ACME],
+      ['POST', `${base}/verify`, {}],
+      ['POST', `${base}/round-trip`, PASSING_ROUND_TRIP],
+      ['POST', `${base}/activate`, {}],
+      ['POST', `${base}/disable`, {}],
+    ];
+    for (const [method, path, body] of writes) {
+      for (const badToken of [
+        HUB_TOKEN,
+        ACME_TENANT_TOKEN,
+        BETA_TENANT_TOKEN,
+        AGENT_READ_TOKEN,
+        BETA_ADMIN_JWT,
+        ACME_USER_JWT,
+      ]) {
+        const res = await call(method, path, { token: badToken, body });
+        assert.equal(res.status, 403, `${method} ${path} should reject non-authorized principal`);
+      }
+    }
+
+    // spoke-admin for :slug and hub-admin on hub succeed
+    assert.equal(
+      (await call('PUT', base, { token: ACME_ADMIN_JWT, body: VALID_CONFIG_ACME })).status,
+      200,
+    );
+    assert.equal(
+      (await call('PUT', base, { token: HUB_ADMIN_JWT, body: VALID_CONFIG_ACME })).status,
+      200,
+    );
+  } finally {
+    await close();
+  }
+});
+
+test('PUT rejects credential fields, unknown fields, and invalid addresses/GUIDs with 400', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    const svc = new OutlookAgentMailbox({ pool, audit: new FakeAudit() });
+    const { call } = makeHttpHarness(svc);
+    const base = '/api/tenants/acme/integrations/outlook-agent-mailbox';
+
+    for (const badKey of [
+      'clientSecret',
+      'password',
+      'token',
+      'bearer',
+      'cookie',
+      'accessToken',
+      'refreshToken',
+    ]) {
+      const res = await call('PUT', base, {
+        token: ACME_ADMIN_JWT,
+        body: { ...VALID_CONFIG_ACME, [badKey]: 'should-be-rejected' },
+      });
+      assert.equal(res.status, 400, `field ${badKey} must be rejected with 400`);
+    }
+
+    assert.equal(
+      (
+        await call('PUT', base, {
+          token: ACME_ADMIN_JWT,
+          body: { ...VALID_CONFIG_ACME, unknownField: true },
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await call('PUT', base, {
+          token: ACME_ADMIN_JWT,
+          body: { ...VALID_CONFIG_ACME, canaryDeniedMailbox: VALID_CONFIG_ACME.mailboxAddress },
+        })
+      ).status,
+      400,
+    );
+  } finally {
+    await close();
+  }
+});
+
+test('full lifecycle, canonical payload, ready gating, collisions, disable isolation, and state reset', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    const audit = new FakeAudit();
+    const svc = new OutlookAgentMailbox({
+      pool,
+      audit,
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+    });
+    const { call } = makeHttpHarness(svc);
+    const acmeBase = '/api/tenants/acme/integrations/outlook-agent-mailbox';
+    const betaBase = '/api/tenants/beta/integrations/outlook-agent-mailbox';
+
+    // Unconfigured default response
+    const initial = await call('GET', acmeBase, { token: ACME_ADMIN_JWT });
+    assert.equal(initial.status, 200);
+    assert.equal(initial.body.slug, 'acme');
+    assert.equal(initial.body.configured, false);
+    assert.equal(initial.body.overallStatus, 'not_configured');
+    assert.equal(initial.body.ready, false);
+    assert.equal(initial.body.activationState, 'inactive');
+    assert.equal(initial.body.channelAvailability.separateFromMailboxAccess, true);
+    assert.equal(initial.body.mailboxCapabilities.calendarAccess, 'separate');
+    assert.equal(initial.body.mailboxCapabilities.inboxReadAccess, 'separate');
+    assert.equal(initial.body.mailboxCapabilities.draftAccess, 'separate');
+    assert.equal(initial.body.handoff.scriptVersion, SCRIPT_VERSION);
+    assert.equal(initial.body.spokeScope.managementScopeName, 'axle-email-acme');
+    assert.equal(initial.body.spokeScope.readWriteAssignmentName, 'axle-email-acme-readwrite');
+    assert.equal(initial.body.spokeScope.sendAssignmentName, 'axle-email-acme-send');
+    assert.equal(initial.body.spokeScope.inboundRuleName, 'axle-agent-no-external-in-acme');
+    assert.equal(initial.body.spokeScope.outboundRuleName, 'axle-agent-no-external-out-acme');
+
+    // Save draft without identity GUIDs -> draft
+    const draft = await call('PUT', acmeBase, {
+      token: ACME_ADMIN_JWT,
+      body: { mode: 'existing', mailboxAddress: 'agent-acme@example.com' },
+    });
+    assert.equal(draft.status, 200);
+    assert.equal(draft.body.overallStatus, 'draft');
+    assert.equal(draft.body.ready, false);
+
+    // Save full config -> awaiting_admin_handoff
+    const saved = await call('PUT', acmeBase, { token: ACME_ADMIN_JWT, body: VALID_CONFIG_ACME });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.overallStatus, 'awaiting_admin_handoff');
+    assert.equal(saved.body.ready, false);
+    assert.equal(saved.body.tenantPrerequisites[0].status, 'passed');
+
+    // Cross-spoke active collision -> 409 mailbox_collision
+    const collision = await call('PUT', betaBase, {
+      token: BETA_ADMIN_JWT,
+      body: { ...VALID_CONFIG_BETA, mailboxAddress: 'AGENT-ACME@example.com' },
+    });
+    assert.equal(collision.status, 409);
+    assert.equal(collision.body.error, 'mailbox_collision');
+    assert.equal(collision.body.kind, 'bound_to_other_spoke');
+
+    // Save valid separate config for beta
+    const betaSaved = await call('PUT', betaBase, {
+      token: BETA_ADMIN_JWT,
+      body: VALID_CONFIG_BETA,
+    });
+    assert.equal(betaSaved.status, 200);
+    assert.equal(betaSaved.body.mode, 'new');
+    assert.equal(betaSaved.body.spokeScope.managementScopeName, 'axle-email-beta');
+
+    // Activate before verify -> 409 with blockingChecks
+    const blockedActivate = await call('POST', `${acmeBase}/activate`, {
+      token: ACME_ADMIN_JWT,
+      body: {},
+    });
+    assert.equal(blockedActivate.status, 409);
+    assert.equal(blockedActivate.body.blockingChecks.length, 5);
+
+    // Verify all 5 domains -> verified_inactive (still not ready!)
+    const verified = await call('POST', `${acmeBase}/verify`, {
+      token: ACME_ADMIN_JWT,
+      body: {},
+    });
+    assert.equal(verified.status, 200);
+    assert.equal(verified.body.overallStatus, 'verified_inactive');
+    assert.equal(verified.body.ready, false);
+    assert.equal(verified.body.mailbox.verified, true);
+    assert.equal(verified.body.checks.length, 5);
+    assert.ok(verified.body.checks.every((c) => c.status === 'passed'));
+    const boundary = verified.body.checks.find((c) => c.id === 'access_boundaries');
+    assert.deepEqual(
+      boundary.subchecks.map((s) => s.name),
+      ['org_wide_mail_grants_absent', 'allowed_mailbox_probe', 'denied_mailbox_probe'],
+    );
+
+    // Activate without round trip -> awaiting_round_trip, ready: false
+    const activated = await call('POST', `${acmeBase}/activate`, {
+      token: ACME_ADMIN_JWT,
+      body: {},
+    });
+    assert.equal(activated.status, 200);
+    assert.equal(activated.body.activationState, 'enabled');
+    assert.equal(activated.body.overallStatus, 'awaiting_round_trip');
+    assert.equal(activated.body.ready, false);
+    assert.ok(activated.body.activatedAt);
+
+    // Round trip rejects string fields, unknown fields, and incomplete passed: true
+    assert.equal(
+      (
+        await call('POST', `${acmeBase}/round-trip`, {
+          token: ACME_ADMIN_JWT,
+          body: { ...PASSING_ROUND_TRIP, note: 'no strings allowed' },
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await call('POST', `${acmeBase}/round-trip`, {
+          token: ACME_ADMIN_JWT,
+          body: {
+            passed: true,
+            evidence: { ...PASSING_ROUND_TRIP.evidence, reviewerApproved: false },
+          },
+        })
+      ).status,
+      400,
+    );
+
+    // Record passing round trip -> ready: true!
+    const readyRes = await call('POST', `${acmeBase}/round-trip`, {
+      token: ACME_ADMIN_JWT,
+      body: PASSING_ROUND_TRIP,
+    });
+    assert.equal(readyRes.status, 200);
+    assert.equal(readyRes.body.overallStatus, 'ready');
+    assert.equal(readyRes.body.ready, true);
+    assert.equal(readyRes.body.liveRoundTrip.status, 'passed');
+    assert.equal(readyRes.body.nextActor, 'none');
+
+    // Changing mailboxAddress resets round trip, checks, lastVerifiedAt, and activation
+    const changed = await call('PUT', acmeBase, {
+      token: ACME_ADMIN_JWT,
+      body: { ...VALID_CONFIG_ACME, mailboxAddress: 'agent-acme-v2@example.com' },
+    });
+    assert.equal(changed.status, 200);
+    assert.equal(changed.body.liveRoundTrip.status, 'not_run');
+    assert.equal(changed.body.liveRoundTrip.evidence.reviewerApproved, false);
+    assert.equal(changed.body.checks.length, 0);
+    assert.equal(changed.body.lastVerifiedAt, null);
+    assert.equal(changed.body.activationState, 'inactive');
+    assert.equal(changed.body.ready, false);
+
+    // Disabling acme does not affect beta
+    const disabled = await call('POST', `${acmeBase}/disable`, {
+      token: ACME_ADMIN_JWT,
+      body: {},
+    });
+    assert.equal(disabled.status, 200);
+    assert.equal(disabled.body.activationState, 'disabled');
+    assert.equal(disabled.body.overallStatus, 'disabled');
+    assert.ok(disabled.body.disabledAt);
+
+    const betaAfter = await call('GET', betaBase, { token: BETA_ADMIN_JWT });
+    assert.equal(betaAfter.body.activationState, 'inactive');
+    assert.equal(betaAfter.body.overallStatus, 'awaiting_admin_handoff');
+
+    // Audit trail covers all mutations with sanitized data only
+    const events = audit.events.map((e) => e.event);
+    assert.ok(events.includes('outlook.agent_mailbox.updated'));
+    assert.ok(events.includes('outlook.agent_mailbox.verified'));
+    assert.ok(events.includes('outlook.agent_mailbox.round_trip_recorded'));
+    assert.ok(events.includes('outlook.agent_mailbox.activated'));
+    assert.ok(events.includes('outlook.agent_mailbox.disabled'));
+  } finally {
+    await close();
+  }
+});
+
+test('PowerShell setup script enforces safety, idempotency, positive/negative checks, and rejects injection', () => {
+  const scriptNew = buildExchangeSetupScript({
+    slug: 'acme',
+    mode: 'new',
+    mailboxAddress: 'agent-acme@example.com',
+    mailboxDisplayName: 'Acme Agent',
+    tenantId: TENANT_ID,
+    appId: ACME_APP_ID,
+    servicePrincipalObjectId: ACME_SP_ID,
+    canaryDeniedMailbox: 'canary@example.com',
+  });
+  assert.match(scriptNew, /ScriptVersion: 1\.0\.0/);
+  assert.match(scriptNew, /SupportsShouldProcess = \$true/);
+  assert.match(scriptNew, /Type APPLY to continue/);
+  assert.match(scriptNew, /\[switch\]\$AutoApprove/);
+  assert.match(scriptNew, /Connect-ExchangeOnline -Organization \$ExpectedTenantId -ShowBanner:\$false/);
+  assert.match(scriptNew, /New-Mailbox -Shared/);
+  assert.match(scriptNew, /MessageCopyForSentAsEnabled \$true/);
+  assert.match(scriptNew, /axle-email-channel-acme/);
+  assert.match(scriptNew, /New-ServicePrincipal/);
+  assert.match(scriptNew, /axle-email-acme/);
+  assert.match(scriptNew, /axle-email-acme-readwrite/);
+  assert.match(scriptNew, /axle-email-acme-send/);
+  assert.match(scriptNew, /axle-agent-no-external-in-acme/);
+  assert.match(scriptNew, /axle-agent-no-external-out-acme/);
+  assert.match(scriptNew, /Test-ServicePrincipalAuthorization -Identity \$ServicePrincipalObjectId -Resource \$MailboxAddress/);
+  assert.match(scriptNew, /Test-ServicePrincipalAuthorization -Identity \$ServicePrincipalObjectId -Resource \$DeniedMailboxAddress/);
+  assert.match(scriptNew, /Mail\.ReadBasic\.All/);
+
+  const scriptExisting = buildExchangeSetupScript({
+    slug: 'acme',
+    mode: 'existing',
+    mailboxAddress: 'agent-acme@example.com',
+    tenantId: TENANT_ID,
+    appId: ACME_APP_ID,
+    servicePrincipalObjectId: ACME_SP_ID,
+  });
+  assert.doesNotMatch(scriptExisting, /New-Mailbox -Shared/);
+  assert.match(scriptExisting, /expected SharedMailbox/);
+  assert.match(scriptExisting, /\[Parameter\(Mandatory = \$true\)\]/);
+
+  // Injection attempts must fail loudly without interpolation
+  assert.throws(() =>
+    buildExchangeSetupScript({
+      slug: 'acme;Remove-Mailbox',
+      mode: 'existing',
+      mailboxAddress: 'agent@example.com',
+      tenantId: TENANT_ID,
+      appId: ACME_APP_ID,
+      servicePrincipalObjectId: ACME_SP_ID,
+    }),
+  );
+  assert.throws(() =>
+    buildExchangeSetupScript({
+      slug: 'acme',
+      mode: 'existing',
+      mailboxAddress: "agent';Write-Host pwned;@example.com",
+      tenantId: TENANT_ID,
+      appId: ACME_APP_ID,
+      servicePrincipalObjectId: ACME_SP_ID,
+    }),
+  );
+  assert.throws(() =>
+    buildExchangeSetupScript({
+      slug: 'acme',
+      mode: 'existing',
+      mailboxAddress: 'agent$(whoami)@example.com',
+      tenantId: TENANT_ID,
+      appId: ACME_APP_ID,
+      servicePrincipalObjectId: ACME_SP_ID,
+    }),
+  );
+  assert.throws(() =>
+    buildExchangeSetupScript({
+      slug: 'acme',
+      mode: 'existing',
+      mailboxAddress: 'agent@example.com',
+      mailboxDisplayName: 'Bad`nName',
+      tenantId: TENANT_ID,
+      appId: ACME_APP_ID,
+      servicePrincipalObjectId: ACME_SP_ID,
+    }),
+  );
+
+  const steps = buildManualInstructions({ slug: 'acme', mode: 'new', mailboxAddress: 'agent-acme@example.com' });
+  assert.ok(steps.some((s) => s.scope === 'tenant_prerequisite'));
+  assert.ok(steps.some((s) => s.scope === 'per_spoke'));
+});
+
+test('verifier detects org-wide Mail.* grants, fleet app collision, probe failures, and scrubs secrets', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    // 1. Org-wide Mail.* grant detection for every role ID in ORG_WIDE_MAIL_ROLE_IDS
+    for (const [roleId, roleName] of Object.entries(ORG_WIDE_MAIL_ROLE_IDS)) {
+      const svc = new OutlookAgentMailbox({
+        pool,
+        audit: new FakeAudit(),
+        ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+        graphClient: {
+          credentialPresent: true,
+          secrets: () => ['top-secret-token-value-999'],
+          graph: async (path) => {
+            if (path.startsWith('/users/')) {
+              return { ok: true, status: 200, body: { id: ACME_MAILBOX_ID, accountEnabled: false } };
+            }
+            return {
+              ok: true,
+              status: 200,
+              body: { value: [{ appRoleId: roleId, resourceId: TENANT_ID }] },
+            };
+          },
+        },
+      });
+      await svc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+      const res = await svc.verify('acme', {}, 'human:admin');
+      const boundary = res.checks.find((c) => c.id === 'access_boundaries');
+      assert.equal(boundary.status, 'action_required', `must fail for org-wide ${roleName}`);
+      assert.equal(boundary.subchecks[0].status, 'action_required');
+      assert.match(boundary.subchecks[0].detail, new RegExp(roleName.replace('.', '\\.')));
+    }
+
+    // 2. Fleet graph-permissions.yaml general app collision
+    const fleetYaml = `
+schemaVersion: 1
+tenantId: ${TENANT_ID}
+apps:
+  - key: acme/graph
+    displayName: Acme Graph
+    appId: ${GENERAL_GRAPH_APP_ID}
+    servicePrincipalObjectId: ${GENERAL_GRAPH_SP_ID}
+`;
+    const fleetSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      github: {
+        headSha: async () => 'deadbeef',
+        getFile: async () => ({ text: fleetYaml }),
+      },
+      fleet: { repo: 'example-org/fleet', base: 'main' },
+    });
+    await fleetSvc.update(
+      'acme',
+      { ...VALID_CONFIG_ACME, appId: GENERAL_GRAPH_APP_ID, servicePrincipalObjectId: GENERAL_GRAPH_SP_ID },
+      'human:admin',
+    );
+    const fleetRes = await fleetSvc.verify('acme', {}, 'human:admin');
+    const fleetBoundary = fleetRes.checks.find((c) => c.id === 'access_boundaries');
+    assert.equal(fleetBoundary.status, 'action_required');
+    assert.match(fleetBoundary.summary, /acme\/graph/);
+
+    // 3. Pending propagation, missing privileges, denied mailbox breach, and secret scrubbing
+    const secretVal = 'ultra-sensitive-client-secret-xyz';
+    const mixedSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      graphClient: {
+        credentialPresent: true,
+        secrets: () => [secretVal],
+        graph: async () => ({
+          ok: false,
+          status: 403,
+          reason: `forbidden Bearer fake.jwt.value with ${secretVal}`,
+        }),
+      },
+      exchangeProbe: async ({ kind }) => {
+        if (kind === 'access_boundaries') {
+          return {
+            allowedMailbox: { status: 'pending_propagation', detail: 'propagating' },
+            deniedMailbox: { inScope: true },
+          };
+        }
+        throw Object.assign(new Error(`denied ${secretVal}`), { status: 403 });
+      },
+      subscriptionProbe: async () => ({
+        status: 'pending_propagation',
+        summary: 'waiting for callback',
+      }),
+      replyPathProbe: async () => ({ ok: false, summary: 'reply gate disabled' }),
+      emailTurns: {
+        consumerBound: true,
+        bindings: new Map([['acme', { mailboxId: ACME_MAILBOX_ID }]]),
+      },
+    });
+    await mixedSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    const mixedRes = await mixedSvc.verify('acme', {}, 'human:admin');
+    const serialized = JSON.stringify(mixedRes);
+    assert.doesNotMatch(serialized, new RegExp(secretVal));
+    assert.doesNotMatch(serialized, /fake\.jwt\.value/);
+    assert.equal(mixedRes.checks.find((c) => c.id === 'mailbox_identity').status, 'missing_privileges');
+    assert.equal(mixedRes.checks.find((c) => c.id === 'access_boundaries').status, 'action_required');
+    assert.equal(
+      mixedRes.checks.find((c) => c.id === 'access_boundaries').subchecks[2].status,
+      'action_required',
+    );
+    assert.equal(mixedRes.checks.find((c) => c.id === 'mail_flow_rules').status, 'missing_privileges');
+    assert.equal(
+      mixedRes.checks.find((c) => c.id === 'inbound_subscription').status,
+      'pending_propagation',
+    );
+    assert.equal(
+      mixedRes.checks.find((c) => c.id === 'governed_reply_path').status,
+      'action_required',
+    );
+  } finally {
+    await close();
+  }
+});
+
+test('computeOutlookAgentStatus enforces ready invariant strictly', () => {
+  const allPassed = [
+    'mailbox_identity',
+    'access_boundaries',
+    'mail_flow_rules',
+    'inbound_subscription',
+    'governed_reply_path',
+  ].map((id) => ({ id, status: 'passed' }));
+  const base = {
+    configured: true,
+    activationState: 'enabled',
+    identity: { tenantId: TENANT_ID, appId: ACME_APP_ID, servicePrincipalObjectId: ACME_SP_ID },
+    collision: { hasCollision: false, kind: 'none', detail: null },
+    checks: allPassed,
+    liveRoundTrip: { status: 'passed' },
+  };
+  assert.equal(computeOutlookAgentStatus(base).overallStatus, 'ready');
+  assert.equal(computeOutlookAgentStatus(base).ready, true);
+
+  assert.equal(computeOutlookAgentStatus({ ...base, activationState: 'inactive' }).ready, false);
+  assert.equal(
+    computeOutlookAgentStatus({ ...base, collision: { hasCollision: true, kind: 'bound_to_other_spoke' } }).ready,
+    false,
+  );
+  assert.equal(computeOutlookAgentStatus({ ...base, liveRoundTrip: { status: 'not_run' } }).overallStatus, 'awaiting_round_trip');
+  assert.equal(computeOutlookAgentStatus({ ...base, liveRoundTrip: { status: 'not_run' } }).ready, false);
+  assert.equal(
+    computeOutlookAgentStatus({ ...base, checks: allPassed.slice(0, 4) }).ready,
+    false,
+  );
+});
