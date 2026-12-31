@@ -110,7 +110,7 @@ The router hook can clamp a caller to a cheaper tier when `spend/max_budget` cro
 
 ## Foundry catalogue
 
-Hub Ops reads the installation's Microsoft Foundry catalogue, regional availability, deployments, and quota through `GET /api/foundry/*` (`foundry:read`). Hub Ops and modelops may also `POST /api/foundry/requests/prepare` to store a dry-run access or quota record. That is separate from the LiteLLM catalogue above. The reads use the control-api managed identity. Prepare does not call Azure with a write. They do not deploy a model or change a proxy alias. The workflow, the read role, and the later human-gated writes are `docs/design/foundry-control.md`.
+Hub Ops reads the installation's Microsoft Foundry catalogue, regional availability, deployments, and quota through `GET /api/foundry/*` (`foundry:read`). Hub Ops and modelops may also `POST /api/foundry/requests/prepare` to store a dry-run access or quota record when `FOUNDRY_PREPARE_ENABLED=true`. That is separate from the LiteLLM catalogue above. The reads use the control-api managed identity. Prepare does not call Azure with a write. They do not deploy a model or change a proxy alias. The workflow, the read role, and the later human-gated writes are `docs/design/foundry-control.md`.
 
 ## Planned, not built
 

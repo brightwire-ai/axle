@@ -176,6 +176,10 @@ spec:
             - name: FOUNDRY_PROJECT
               value: {{ . | quote }}
             {{- end }}
+            {{- if or .Values.cloud.azure.foundry.resourceGroup .Values.cloud.azure.foundry.account .Values.cloud.azure.foundry.location .Values.cloud.azure.foundry.project }}
+            - name: FOUNDRY_PREPARE_ENABLED
+              value: {{ .Values.cloud.azure.foundry.prepareEnabled | default false | quote }}
+            {{- end }}
             {{- with $c.siteEdge }}
             {{- with .hostname }}
             - name: AXLE_EDGE_HOSTNAME

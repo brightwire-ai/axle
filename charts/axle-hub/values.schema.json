@@ -4736,7 +4736,8 @@
                 "resourceGroup": { "type": "string", "pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._()-]{0,88}$" },
                 "account": { "type": "string", "pattern": "^$|^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$" },
                 "location": { "type": "string", "pattern": "^$|^[a-z0-9]{1,32}$" },
-                "project": { "type": "string", "pattern": "^$|^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$" }
+                "project": { "type": "string", "pattern": "^$|^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$" },
+                "prepareEnabled": { "type": "boolean" }
               }
             }
           }

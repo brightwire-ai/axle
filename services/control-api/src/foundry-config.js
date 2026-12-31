@@ -6,6 +6,9 @@
 export const FOUNDRY_NOT_CONFIGURED =
   'foundry reads are not configured (AXLE_CLOUD_PROVIDER=azure, AZURE_SUBSCRIPTION_ID, FOUNDRY_RESOURCE_GROUP, FOUNDRY_ACCOUNT, FOUNDRY_LOCATION)';
 
+export const FOUNDRY_PREPARE_DISABLED =
+  'foundry prepare is not enabled (FOUNDRY_PREPARE_ENABLED=true)';
+
 export const LOCATION_RE = /^[a-z0-9]{1,32}$/;
 const RG_RE = /^[A-Za-z0-9][A-Za-z0-9._()-]{0,88}$/;
 const ACCOUNT_RE = /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
@@ -22,8 +25,10 @@ export function foundrySettings(env, cloud) {
     .toLowerCase();
   const project = String(env.FOUNDRY_PROJECT || '').trim();
   const any = resourceGroup || account || location || project;
+  const prepareEnabled = String(env.FOUNDRY_PREPARE_ENABLED || '').toLowerCase() === 'true';
   const disabled = {
     enabled: false,
+    prepareEnabled: false,
     subscriptionId: '',
     resourceGroup: '',
     account: '',
@@ -51,6 +56,7 @@ export function foundrySettings(env, cloud) {
     throw new Error('FOUNDRY_CACHE_SECONDS must be a non-negative integer');
   return {
     enabled: true,
+    prepareEnabled,
     subscriptionId: cloud.azure.subscriptionId,
     resourceGroup,
     account,

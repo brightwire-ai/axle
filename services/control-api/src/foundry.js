@@ -6,7 +6,12 @@
 
 import { randomUUID } from 'node:crypto';
 import { actorOf, hasScope } from './auth.js';
-import { FOUNDRY_NOT_CONFIGURED, foundrySettings, LOCATION_RE } from './foundry-config.js';
+import {
+  FOUNDRY_NOT_CONFIGURED,
+  FOUNDRY_PREPARE_DISABLED,
+  foundrySettings,
+  LOCATION_RE,
+} from './foundry-config.js';
 import { HttpError } from './http.js';
 
 export { foundrySettings };
@@ -26,6 +31,8 @@ const CATALOGUE_ID_RE =
 const SKU_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
 const IDEMPOTENCY_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const MAX_PREPARED = 500;
+const PREPARE_TTL_SECONDS = 3600;
+const PREPARE_DENIED_COALESCE_MS = 60_000;
 const PREPARE_DENIED = 'foundry prepare is limited to Hub Ops and modelops';
 const SECRET_KEY = /key|secret|token|password|credential|connectionstring|authorization/i;
 const RESTRICTED_LIFECYCLE = /limited|restrict|approval/i;
@@ -532,14 +539,55 @@ export class Foundry {
     this.endpoint = String(endpoint || MANAGEMENT_HOST).replace(/\/+$/, '');
     this.cache = new Map();
     this.prepared = new Map();
+    this.deniedAuditAt = new Map();
   }
 
   get enabled() {
     return Boolean(this.config?.enabled);
   }
 
+  get prepareEnabled() {
+    return this.enabled && this.config?.prepareEnabled === true;
+  }
+
   assertEnabled() {
     if (!this.enabled) throw new HttpError(503, FOUNDRY_NOT_CONFIGURED);
+  }
+
+  assertPrepareEnabled() {
+    this.assertEnabled();
+    if (!this.prepareEnabled) throw new HttpError(503, FOUNDRY_PREPARE_DISABLED);
+  }
+
+  prepareTtlMs() {
+    const seconds = Number(this.config?.prepareTtlSeconds);
+    const ttl = Number.isFinite(seconds) && seconds >= 0 ? seconds : PREPARE_TTL_SECONDS;
+    return ttl * 1000;
+  }
+
+  prepareMax() {
+    const max = Number(this.config?.prepareMax);
+    return Number.isInteger(max) && max > 0 ? max : MAX_PREPARED;
+  }
+
+  prepareStoreKey(principal, idempotencyKey) {
+    return `${actorOf(principal) || principal?.kind || 'unknown'}\0${idempotencyKey}`;
+  }
+
+  evictPrepared() {
+    const now = this.now();
+    for (const [key, row] of this.prepared) {
+      if (!row || row.exp <= now) this.prepared.delete(key);
+    }
+  }
+
+  trimPrepared() {
+    const max = this.prepareMax();
+    while (this.prepared.size >= max) {
+      const oldest = this.prepared.keys().next().value;
+      if (oldest == null) break;
+      this.prepared.delete(oldest);
+    }
   }
 
   target() {
@@ -654,10 +702,15 @@ export class Foundry {
 
   async auditWriteDenied(principal, data = {}) {
     if (!this.audit?.append) return;
+    const actor = actorOf(principal) || principal?.kind || 'unknown';
+    const now = this.now();
+    const last = this.deniedAuditAt.get(actor);
+    if (last != null && now - last < PREPARE_DENIED_COALESCE_MS) return;
+    this.deniedAuditAt.set(actor, now);
     await this.audit.append({
       slug: this.hubSlug || 'hub',
       event: 'foundry.write.denied',
-      actor: actorOf(principal) || principal?.kind || 'unknown',
+      actor,
       subject: 'prepare',
       data: { operation: 'prepare', ...data },
     });
@@ -1023,16 +1076,16 @@ export class Foundry {
    */
   async prepare(body, principal) {
     if (!mayPrepareFoundry(principal)) await this.denyPrepare(principal);
-    this.assertEnabled();
+    this.assertPrepareEnabled();
     const input = parsePrepareInput(body, this.config.location);
-    const existing = this.prepared.get(input.idempotencyKey);
+    this.evictPrepared();
+    const storeKey = this.prepareStoreKey(principal, input.idempotencyKey);
+    const existing = this.prepared.get(storeKey);
     if (existing) {
       if (!samePrepare(existing.input, input))
         throw new HttpError(409, 'idempotencyKey already used with a different prepare payload');
       return existing.record;
     }
-    if (this.prepared.size >= MAX_PREPARED)
-      throw new HttpError(503, 'foundry prepare store is full');
     const loaded = await this.loadAccount(input.region);
     const source = this.sourceOf(loaded.models);
     if (source === 'unauthorized')
@@ -1066,7 +1119,9 @@ export class Foundry {
       preparedAt: new Date(this.now()).toISOString(),
       actor: actorOf(principal),
     };
-    this.prepared.set(input.idempotencyKey, { input, record });
+    this.evictPrepared();
+    this.trimPrepared();
+    this.prepared.set(storeKey, { input, record, exp: this.now() + this.prepareTtlMs() });
     await this.auditPrepare(principal, record);
     return record;
   }

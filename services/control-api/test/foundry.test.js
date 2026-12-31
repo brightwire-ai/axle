@@ -23,12 +23,15 @@ import { FakeAudit } from './fakes.js';
 const SUB = '99999999-9999-9999-9999-999999999999';
 const CONFIG = {
   enabled: true,
+  prepareEnabled: true,
   subscriptionId: SUB,
   resourceGroup: 'rg-example-platform',
   account: 'ai-example',
   location: 'eastus2',
   project: 'axle',
   cacheSeconds: 0,
+  prepareTtlSeconds: 3600,
+  prepareMax: 500,
 };
 const HOST = 'https://management.azure.com';
 
@@ -473,9 +476,14 @@ test('config enables foundry only when azure and the account are complete', () =
   );
   const cfg = loadConfig(azureEnv);
   assert.equal(cfg.foundry.enabled, true);
+  assert.equal(cfg.foundry.prepareEnabled, false);
   assert.equal(cfg.foundry.location, 'eastus2');
   assert.equal(cfg.foundry.subscriptionId, SUB);
   assert.equal(Object.hasOwn(cfg.foundry, 'apiKey'), false);
+  assert.equal(
+    loadConfig({ ...azureEnv, FOUNDRY_PREPARE_ENABLED: 'true' }).foundry.prepareEnabled,
+    true,
+  );
   assert.equal(foundryReadsEnabled(baseEnv), false);
   assert.equal(foundryReadsEnabled(azureEnv), cfg.foundry.enabled);
   assert.equal(foundryReadsEnabled({ ...azureEnv, FOUNDRY_LOCATION: '' }), false);
@@ -878,4 +886,66 @@ test('prepare routes: hub ops and modelops succeed; others 403; unconfigured 503
   } finally {
     server.close();
   }
+});
+
+test('the same idempotency key is scoped to the authenticated caller', async () => {
+  const { foundry } = client();
+  const first = await foundry.prepare(PREPARE, main);
+  const other = await foundry.prepare(PREPARE, modelops);
+  assert.notEqual(other.id, first.id);
+  assert.equal(other.actor, 'hub-agent:miguel');
+  const replay = await foundry.prepare(PREPARE, main);
+  assert.equal(replay.id, first.id);
+});
+
+test('prepare store evicts expired records and does not stay full', async () => {
+  let now = Date.parse('2026-12-02T00:00:00Z');
+  const { foundry } = client({
+    config: { ...CONFIG, prepareTtlSeconds: 60, prepareMax: 2 },
+    now: () => now,
+  });
+  const first = await foundry.prepare({ ...PREPARE, idempotencyKey: 'ttl-1' }, main);
+  await foundry.prepare({ ...PREPARE, idempotencyKey: 'ttl-2' }, main);
+  const third = await foundry.prepare({ ...PREPARE, idempotencyKey: 'ttl-3' }, main);
+  assert.equal(third.state, 'prepared');
+  now += 60_001;
+  const again = await foundry.prepare({ ...PREPARE, idempotencyKey: 'ttl-1' }, main);
+  assert.notEqual(again.id, first.id);
+});
+
+test('repeated foundry.write.denied rows from the same principal are coalesced', async () => {
+  let now = Date.parse('2026-12-02T00:00:00Z');
+  const { foundry, audit } = client({ now: () => now });
+  const support = {
+    kind: 'hub-agent',
+    persona: 'sonya',
+    role: 'support',
+    scopes: scopesForRole('support'),
+  };
+  await assert.rejects(
+    () => foundry.prepare(PREPARE, support),
+    (err) => err instanceof HttpError && err.status === 403,
+  );
+  await assert.rejects(
+    () => foundry.prepare(PREPARE, support),
+    (err) => err instanceof HttpError && err.status === 403,
+  );
+  assert.equal(audit.events.filter((event) => event.event === 'foundry.write.denied').length, 1);
+  now += 60_001;
+  await assert.rejects(
+    () => foundry.prepare(PREPARE, support),
+    (err) => err instanceof HttpError && err.status === 403,
+  );
+  assert.equal(audit.events.filter((event) => event.event === 'foundry.write.denied').length, 2);
+});
+
+test('prepare stays off until FOUNDRY_PREPARE_ENABLED is true', async () => {
+  const { foundry } = client({ config: { ...CONFIG, prepareEnabled: false } });
+  const catalogue = await foundry.models(new URLSearchParams(), main);
+  assert.equal(catalogue.state, 'ok');
+  await assert.rejects(
+    () => foundry.prepare(PREPARE, main),
+    (err) =>
+      err instanceof HttpError && err.status === 503 && /FOUNDRY_PREPARE_ENABLED/.test(err.message),
+  );
 });
