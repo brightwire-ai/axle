@@ -1724,7 +1724,7 @@ export class OutlookAgentMailbox {
     let res;
     try {
       res = await this.graphClient.graph(
-        `/users/${encodeURIComponent(address)}?$select=id,mail,accountEnabled,userType`,
+        `/users/${encodeURIComponent(address)}?$select=id,mail,accountEnabled,userType,onPremisesExtensionAttributes`,
       );
     } catch {
       return {
@@ -1872,6 +1872,42 @@ export class OutlookAgentMailbox {
         detail: 'Interactive sign-in must be blocked on an agent shared mailbox.',
         nextAction:
           'Block sign-in (accountEnabled = false) for the shared mailbox in Microsoft 365 Admin Center, then re-run Verify.',
+        actor: 'microsoft_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    const expectedAttr = scopeNamesFor(slug).customAttributeValue;
+    const rawExtAttr1 = user?.onPremisesExtensionAttributes?.extensionAttribute1;
+    const extAttr1 = typeof rawExtAttr1 === 'string' ? rawExtAttr1.trim() : '';
+    if (extAttr1 && extAttr1 !== expectedAttr) {
+      return {
+        id: 'mailbox_identity',
+        label,
+        status: 'action_required',
+        summary: 'Shared mailbox is already marked for another spoke or directory binding.',
+        detail: `Mailbox CustomAttribute1 does not match expected spoke marker ${expectedAttr}.`,
+        nextAction:
+          'Choose a dedicated shared mailbox for this spoke or inspect its existing Exchange CustomAttribute1 binding before continuing.',
+        actor: 'microsoft_admin',
+        checkedAt,
+        collision: {
+          hasCollision: true,
+          kind: 'existing_directory_object',
+          detail: `Mailbox ${address} already carries a different Exchange CustomAttribute1 binding.`,
+        },
+        subchecks: [],
+      };
+    }
+    if (!extAttr1) {
+      return {
+        id: 'mailbox_identity',
+        label,
+        status: 'action_required',
+        summary: 'Shared mailbox is missing its per-spoke Exchange ownership marker.',
+        detail: `Expected Exchange CustomAttribute1 (${expectedAttr}) was not found on the mailbox object.`,
+        nextAction: `Run the generated PowerShell script to set CustomAttribute1=${expectedAttr} on ${address}, then re-run Verify.`,
         actor: 'microsoft_admin',
         checkedAt,
         subchecks: [],

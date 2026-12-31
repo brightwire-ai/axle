@@ -117,6 +117,9 @@ function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
               mail: `agent-${slug}@example.com`,
               accountEnabled: false,
               userType: 'Member',
+              onPremisesExtensionAttributes: {
+                extensionAttribute1: `axle-email-channel-${slug}`,
+              },
             },
           };
         }
@@ -752,6 +755,9 @@ test('verifier detects org-wide Mail.* grants, fleet app collision, probe failur
                   mail: 'agent-acme@example.com',
                   accountEnabled: false,
                   userType: 'Member',
+                  onPremisesExtensionAttributes: {
+                    extensionAttribute1: 'axle-email-channel-acme',
+                  },
                 },
               };
             }
@@ -961,6 +967,9 @@ test('PUT accepts null optional fields, round-trip requires crossSpokeIsolationV
                 mail: 'agent@example.com',
                 accountEnabled: false,
                 userType: 'Member',
+                onPremisesExtensionAttributes: {
+                  extensionAttribute1: 'axle-email-channel-acme',
+                },
               },
             };
           }
@@ -1228,6 +1237,9 @@ test('email-turn runtime gate enforces activation/disable per spoke, and SP/app/
                   mail: 'agent-acme@example.com',
                   accountEnabled: false,
                   userType: 'Member',
+                  onPremisesExtensionAttributes: {
+                    extensionAttribute1: 'axle-email-channel-acme',
+                  },
                 },
               };
             }
@@ -2616,6 +2628,96 @@ test('review cd7ae9d0 regressions: unmanaged email-turn compatibility and bound 
       (err) => err.status === 502 && /did not match this spoke or mailbox/.test(err.message),
     );
     assert.equal((await svc.get('acme')).ready, false);
+  } finally {
+    await close();
+  }
+});
+
+test('review a2e9b5c4 regressions: Graph CustomAttribute1 ownership marker prevents cross-spoke directory collision', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    const otherMarker = 'axle-email-channel-other-secret-spoke';
+    const collisionSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      graphClient: {
+        credentialPresent: true,
+        graph: async (path) => {
+          if (path.startsWith('/users/')) {
+            return {
+              ok: true,
+              status: 200,
+              body: {
+                id: ACME_MAILBOX_ID,
+                mail: 'agent-acme@example.com',
+                accountEnabled: false,
+                userType: 'Member',
+                onPremisesExtensionAttributes: { extensionAttribute1: otherMarker },
+              },
+            };
+          }
+          if (path.includes('/appRoleAssignments')) {
+            return { ok: true, status: 200, body: { value: [] } };
+          }
+          return {
+            ok: true,
+            status: 200,
+            body: { id: ACME_SP_ID, appId: ACME_APP_ID, appOwnerOrganizationId: TENANT_ID },
+          };
+        },
+      },
+    });
+    await collisionSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    const colRes = await collisionSvc.verify('acme', {}, 'human:admin');
+    const colCheck = colRes.checks.find((c) => c.id === 'mailbox_identity');
+    assert.equal(colCheck.status, 'action_required');
+    assert.equal(colCheck.collision.hasCollision, true);
+    assert.equal(colCheck.collision.kind, 'existing_directory_object');
+    assert.doesNotMatch(JSON.stringify(colRes), new RegExp(otherMarker));
+    await assert.rejects(
+      () => collisionSvc.activate('acme', {}, 'human:admin'),
+      (err) => err.status === 409,
+    );
+
+    const missingMarkerSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      graphClient: {
+        credentialPresent: true,
+        graph: async (path) => {
+          if (path.startsWith('/users/')) {
+            return {
+              ok: true,
+              status: 200,
+              body: {
+                id: ACME_MAILBOX_ID,
+                mail: 'agent-acme@example.com',
+                accountEnabled: false,
+                userType: 'Member',
+              },
+            };
+          }
+          if (path.includes('/appRoleAssignments')) {
+            return { ok: true, status: 200, body: { value: [] } };
+          }
+          return {
+            ok: true,
+            status: 200,
+            body: { id: ACME_SP_ID, appId: ACME_APP_ID, appOwnerOrganizationId: TENANT_ID },
+          };
+        },
+      },
+    });
+    const missRes = await missingMarkerSvc.verify('acme', {}, 'human:admin');
+    const missCheck = missRes.checks.find((c) => c.id === 'mailbox_identity');
+    assert.equal(missCheck.status, 'action_required');
+    assert.equal(missRes.collision.hasCollision, false);
+    await assert.rejects(
+      () => missingMarkerSvc.activate('acme', {}, 'human:admin'),
+      (err) => err.status === 409,
+    );
   } finally {
     await close();
   }
