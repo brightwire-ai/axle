@@ -1989,3 +1989,78 @@ test('review 2c05476f regressions: immutable PowerShell identity constants and b
     await close();
   }
 });
+
+test('review ac4ed619 regressions: verify drift revokes activation and email-turn/round-trip enforce passing checks', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    const audit = new FakeAudit();
+    const svc = new OutlookAgentMailbox({
+      pool,
+      audit,
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+    });
+    await svc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    await svc.verify('acme', {}, 'human:admin');
+    await svc.activate('acme', {}, 'human:admin');
+    const rt = await svc.recordRoundTrip('acme', {}, 'human:admin');
+    assert.equal(rt.ready, true);
+    assert.equal(await svc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID), true);
+
+    // Subsequent verify() detecting a denied-mailbox breach revokes activation and resets round-trip
+    const driftSvc = new OutlookAgentMailbox({
+      pool,
+      audit,
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      exchangeProbe: async ({
+        kind,
+        slug: reqSlug,
+        mailboxAddress,
+        canaryDeniedMailbox,
+        inboundRuleName,
+        outboundRuleName,
+      }) =>
+        kind === 'access_boundaries'
+          ? {
+              allowedMailbox: { target: mailboxAddress, inScope: true },
+              deniedMailbox: { target: canaryDeniedMailbox, inScope: true },
+            }
+          : {
+              slug: reqSlug,
+              mailboxAddress,
+              inboundRuleName,
+              outboundRuleName,
+              inboundEnabled: true,
+              outboundEnabled: true,
+              internalOnly: true,
+            },
+    });
+    const drifted = await driftSvc.verify('acme', {}, 'human:admin');
+    assert.equal(drifted.activationState, 'inactive');
+    assert.equal(drifted.activatedAt, null);
+    assert.equal(drifted.liveRoundTrip.status, 'not_run');
+    assert.equal(drifted.ready, false);
+    const verifyEvent = audit.events
+      .filter((e) => e.event === 'outlook.agent_mailbox.verified')
+      .at(-1);
+    assert.equal(verifyEvent?.data?.activationRevoked, true);
+    await assert.rejects(
+      () => driftSvc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID),
+      (err) => err.status === 403,
+    );
+
+    // Even if a DB row is manually left enabled with failing checks or NULL last_verified_at, runtime gates fail closed
+    await pool.query(
+      `UPDATE outlook_agent_mailboxes SET activation_state = 'enabled', last_verified_at = NULL WHERE slug = 'acme'`,
+    );
+    await assert.rejects(
+      () => svc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID),
+      (err) => err.status === 403,
+    );
+    await assert.rejects(
+      () => svc.recordRoundTrip('acme', {}, 'human:admin'),
+      (err) => err.status === 409,
+    );
+  } finally {
+    await close();
+  }
+});

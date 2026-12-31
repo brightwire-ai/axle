@@ -760,6 +760,12 @@ function normalizeChecks(raw) {
   return raw.filter((c) => isPlainObject(c) && CHECK_IDS.includes(c.id));
 }
 
+function hasAllPassedChecks(rawChecks) {
+  const checks = normalizeChecks(rawChecks);
+  const byId = new Map(checks.map((c) => [c.id, c]));
+  return CHECK_IDS.every((id) => byId.get(id)?.status === 'passed');
+}
+
 function normalizeEvidence(raw) {
   const out = defaultEvidence();
   if (!isPlainObject(raw)) return out;
@@ -1217,10 +1223,18 @@ export class OutlookAgentMailbox {
     const gotId = String(mailboxId || '')
       .trim()
       .toLowerCase();
+    const hasDistinctCanary = Boolean(
+      isValidSmtpAddress(row?.canary_denied_mailbox) &&
+        row.canary_denied_mailbox.toLowerCase() !==
+          String(row?.mailbox_address || '').toLowerCase(),
+    );
     if (
       row?.activation_state !== 'enabled' ||
       !hasCompleteOutlookIdentity(row) ||
-      String(row.mailbox_object_id).trim().toLowerCase() !== gotId
+      !hasDistinctCanary ||
+      String(row.mailbox_object_id).trim().toLowerCase() !== gotId ||
+      !hasAllPassedChecks(row.verification_checks) ||
+      !isoOrNull(row.last_verified_at)
     ) {
       throw new HttpError(403, 'Outlook agent mailbox is not activated for this spoke');
     }
@@ -2895,21 +2909,36 @@ export class OutlookAgentMailbox {
       await this._checkGovernedReplyPath(slug, row, checkedAt),
     ];
 
-    const { rows } = await this.pool.query(
-      `UPDATE outlook_agent_mailboxes
-          SET verification_checks = $2::jsonb,
-              last_verified_at = $3,
-              updated_at = $3,
-              updated_by = $4
-        WHERE slug = $1
-        RETURNING *`,
-      [slug, JSON.stringify(checks), checkedAt, actor],
-    );
+    const allPassed = hasAllPassedChecks(checks);
+    const activationRevoked = row.activation_state === 'enabled' && !allPassed;
+    const query = activationRevoked
+      ? `UPDATE outlook_agent_mailboxes
+            SET verification_checks = $2::jsonb,
+                last_verified_at = $3,
+                activation_state = 'inactive',
+                activated_at = NULL,
+                activated_by = NULL,
+                live_round_trip_status = 'not_run',
+                live_round_trip_evidence = '{}'::jsonb,
+                live_round_trip_checked_at = NULL,
+                updated_at = $3,
+                updated_by = $4
+          WHERE slug = $1
+          RETURNING *`
+      : `UPDATE outlook_agent_mailboxes
+            SET verification_checks = $2::jsonb,
+                last_verified_at = $3,
+                updated_at = $3,
+                updated_by = $4
+          WHERE slug = $1
+          RETURNING *`;
+    const { rows } = await this.pool.query(query, [slug, JSON.stringify(checks), checkedAt, actor]);
 
     const summary = Object.fromEntries(checks.map((c) => [c.id, c.status]));
     await this._appendAudit(slug, 'outlook.agent_mailbox.verified', actor, {
       checks: summary,
       checkedAt,
+      ...(activationRevoked ? { activationRevoked: true } : {}),
     });
 
     return this._buildResponse(slug, rows[0]);
@@ -2926,6 +2955,12 @@ export class OutlookAgentMailbox {
       throw new HttpError(
         409,
         'Activate this verified spoke binding before running the live synthetic round-trip check.',
+      );
+    }
+    if (!hasAllPassedChecks(row.verification_checks)) {
+      throw new HttpError(
+        409,
+        'All 5 verification checks must pass before running the live synthetic round-trip check.',
       );
     }
     if (typeof this.roundTripVerifier !== 'function') {
