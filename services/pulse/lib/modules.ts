@@ -97,6 +97,11 @@ export function isWikiEnabled(env: Env = process.env): boolean {
   return pulseMode(env) !== 'hub' && Boolean((env.PULSE_DOCS_BUCKET ?? '').trim());
 }
 
+/** Hub Pulse pending spoke lifecycle decisions. Off unless FEATURE_SPOKE_LIFECYCLE_DECISIONS=true. */
+export function isSpokeLifecycleDecisionsEnabled(env: Env = process.env): boolean {
+  return pulseMode(env) === 'hub' && flag(env, 'FEATURE_SPOKE_LIFECYCLE_DECISIONS');
+}
+
 export function isDashboardsEnabled(env: Env = process.env): boolean {
   return isFeatureEnabled('dashboards', env);
 }
@@ -188,7 +193,17 @@ export const SPOKE_ONLY_ROUTE_PREFIXES = ['/api/admin'] as const;
 export function isGatedPath(pathname: string, env: Env = process.env): boolean {
   // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
   if (HUB_ROUTE_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + '/'))) {
-    return pulseMode(env) !== 'hub';
+    if (pulseMode(env) !== 'hub') return true;
+    if (
+      (pathname === '/fleet/decisions' ||
+        pathname.startsWith('/fleet/decisions/') ||
+        pathname === '/api/hub/fleet/decisions' ||
+        pathname.startsWith('/api/hub/fleet/decisions/')) &&
+      !isSpokeLifecycleDecisionsEnabled(env)
+    ) {
+      return true;
+    }
+    return false;
   }
   if (
     // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order

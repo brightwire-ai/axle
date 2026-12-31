@@ -548,7 +548,13 @@ export function requireHumanRoute(principal, method, pattern, params = {}) {
     key === 'GET /api/testbed/leases' ||
     key === 'POST /api/testbed/leases' ||
     key === 'DELETE /api/testbed/leases' ||
-    key === 'DELETE /api/testbed/leases/:id'
+    key === 'DELETE /api/testbed/leases/:id' ||
+    key === 'GET /api/hub/spoke-lifecycle/decisions' ||
+    key === 'POST /api/hub/spoke-lifecycle/decisions' ||
+    key === 'GET /api/hub/spoke-lifecycle/decisions/:id' ||
+    key === 'POST /api/hub/spoke-lifecycle/decisions/:id/plan' ||
+    key === 'POST /api/hub/spoke-lifecycle/decisions/:id/decide' ||
+    key === 'POST /api/hub/spoke-lifecycle/decisions/:id/execute'
   ) {
     if (principal.role === 'hub-admin' && principal.binding === 'hub') return;
     throw new HttpError(403, 'human principal not accepted on this route');
@@ -1380,6 +1386,7 @@ export function buildRouter(svc) {
     productDecisions = null,
     spokeLegacyGithubOptOut = null,
     spokeHandoffs = null,
+    spokeLifecycleDecisions = null,
     automations = null,
     remoteMcp = null,
     remoteMcpOAuth = null,
@@ -1561,6 +1568,40 @@ export function buildRouter(svc) {
     requireTenantOrScope(principal, params.slug, 'tenants:read');
     return shapeTenantPulseFields(await tenants.mustExist(params.slug), principal, hubSlug);
   });
+  const lifecycle = () => {
+    if (!spokeLifecycleDecisions) throw new HttpError(404, 'not found');
+    return spokeLifecycleDecisions;
+  };
+  r.add('GET', '/api/hub/spoke-lifecycle/decisions', async ({ principal, query }) => {
+    return lifecycle().list(principal, { history: query.get('history') === '1' });
+  });
+  r.add('POST', '/api/hub/spoke-lifecycle/decisions', async ({ principal, body }) => {
+    return lifecycle().create(principal, body || {});
+  });
+  r.add('GET', '/api/hub/spoke-lifecycle/decisions/:id', async ({ principal, params }) => {
+    return lifecycle().get(principal, params.id);
+  });
+  r.add(
+    'POST',
+    '/api/hub/spoke-lifecycle/decisions/:id/plan',
+    async ({ principal, params, body }) => {
+      return lifecycle().revisePlan(principal, params.id, body || {});
+    },
+  );
+  r.add(
+    'POST',
+    '/api/hub/spoke-lifecycle/decisions/:id/decide',
+    async ({ principal, params, body }) => {
+      return lifecycle().decide(principal, params.id, body || {});
+    },
+  );
+  r.add(
+    'POST',
+    '/api/hub/spoke-lifecycle/decisions/:id/execute',
+    async ({ principal, params, body }) => {
+      return lifecycle().execute(principal, params.id, body || {});
+    },
+  );
   r.add('GET', '/api/tenants/:slug/telemetry-opt-in', async ({ principal, params }) => {
     const canRead =
       principal.kind === 'hub' ||

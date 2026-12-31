@@ -17,6 +17,7 @@ import {
   isDashboardsEnabled,
   isPageforgeEnabled,
   isPublicDashboardsEnabled,
+  isSpokeLifecycleDecisionsEnabled,
   isWikiEnabled,
   pulseMode,
   websiteMode,
@@ -121,6 +122,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       websiteReview: websiteMode() !== 'off',
       // Spoke with a docs bucket: the built-in Wiki page.
       wiki: isWikiEnabled(),
+      spokeLifecycleDecisions: isSpokeLifecycleDecisionsEnabled(),
     },
     modules: getEnabledModules(),
     serviceUrls,

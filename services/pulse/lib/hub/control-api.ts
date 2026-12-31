@@ -552,6 +552,30 @@ export const HUB_ROUTES: readonly HubRoute[] = Object.freeze([
     auth: 'human-only',
     scope: 'budgets',
   },
+  {
+    method: 'GET',
+    pattern: '/api/hub/spoke-lifecycle/decisions',
+    auth: 'human-only',
+    scope: 'lifecycle-decisions',
+  },
+  {
+    method: 'GET',
+    pattern: '/api/hub/spoke-lifecycle/decisions/:id',
+    auth: 'human-only',
+    scope: 'lifecycle-decisions',
+  },
+  {
+    method: 'POST',
+    pattern: '/api/hub/spoke-lifecycle/decisions',
+    auth: 'human-only',
+    scope: 'lifecycle-decisions',
+  },
+  {
+    method: 'POST',
+    pattern: '/api/hub/spoke-lifecycle/decisions/:id/decide',
+    auth: 'human-only',
+    scope: 'lifecycle-decisions',
+  },
 ]);
 
 const routeRe = (pattern: string) =>

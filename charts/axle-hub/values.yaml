@@ -2527,6 +2527,11 @@ observerTokens:
 partnerTelemetry:
   enabled: false
 
+# Spoke commissioning and decommissioning decisions in Hub Pulse. Off by default.
+# Approval records a plan hash and never executes the lifecycle change.
+spokeLifecycleDecisions:
+  enabled: false
+
 # Hub-mediated cross-spoke async handoff broker (#2266): off by default (fail closed).
 # When enabled on a management hub, Control API mediates typed handoffs only between
 # explicitly listed directed (from -> to) spoke pairs. Direct spoke-to-spoke traffic stays forbidden.

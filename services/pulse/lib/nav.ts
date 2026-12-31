@@ -193,6 +193,7 @@ export function buildNavItems(state: NavState | null): NavItem[] {
     const enabled = new Set(state.modules ?? []);
     const hubPages = [
       { id: 'fleet', label: 'Fleet', href: '/fleet', icon: 'monitoring' },
+      { id: 'decisions', label: 'Decisions', href: '/fleet/decisions', icon: 'rule' },
       // Model sign-ins is a fleet view: it follows the `fleet` module (no separate PULSE_MODULES id to roll out).
       { id: 'models', label: 'Models', href: '/models', icon: 'key' },
       { id: 'spend', label: 'Spend', href: '/spend', icon: 'payments' },
@@ -213,7 +214,10 @@ export function buildNavItems(state: NavState | null): NavItem[] {
       .filter(
         (page) =>
           (page.id !== 'support' || state.admin === true) &&
+          (page.id !== 'decisions' ||
+            (state.admin === true && Boolean(state.features.spokeLifecycleDecisions))) &&
           (page.id === 'model-usage' ||
+            page.id === 'decisions' ||
             (page.id === 'dashboards'
               ? Boolean(state.features.dashboards)
               : enabled.has(moduleOf(page.id)))),

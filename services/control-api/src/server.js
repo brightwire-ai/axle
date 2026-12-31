@@ -204,6 +204,7 @@ import { SpendClient } from './spend.js';
 import { SpendAggregate } from './spendaggregate.js';
 import { SpokeHandoffs } from './spoke-handoffs.js';
 import { SpokeIssueFiling } from './spoke-issue.js';
+import { PgSpokeLifecycleStore, SpokeLifecycleDecisions } from './spoke-lifecycle-decisions.js';
 import { StaleDraftSweeper } from './stale-drafts.js';
 import { GatewayToolClient, parseSweepTenants, parseThresholds, Sweep } from './sweep.js';
 import { BotFrameworkVerifier, TeamsAdminIntake } from './teams-admin-intake.js';
@@ -1914,6 +1915,13 @@ async function main() {
     productDecisions,
     spokeLegacyGithubOptOut: cfg.repos.spokeIssue.legacyControlApiOptOut,
     spokeHandoffs,
+    spokeLifecycleDecisions: new SpokeLifecycleDecisions({
+      store: new PgSpokeLifecycleStore(pool),
+      audit,
+      tenants,
+      enabled: cfg.spokeLifecycleDecisions.enabled,
+      hubSlug: cfg.hub.tenantSlug,
+    }),
     automations,
     remoteMcp,
     remoteMcpOAuth,
