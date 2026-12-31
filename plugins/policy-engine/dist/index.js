@@ -32,6 +32,7 @@ const {
   decideSpecialistRedirect,
   resetCache: resetSpecialistRedirectCache,
 } = require("./specialist-redirect");
+const { createWordPreflightHandler } = require("./word-preflight-hook");
 
 const LOG_PREFIX = "[policy-engine]";
 
@@ -42,7 +43,7 @@ const builtins = Object.freeze({
   turn_read_budget: turnReadBudgetBuiltin,
 });
 
-/** @type {{ enabled: boolean, adminPolicies: any[], specialistRedirects: boolean, specialistsPath: string, turnReadBudget: any, turnBudgetEnforcer: ReturnType<typeof createTurnReadBudgetEnforcer> | null }} */
+/** @type {{ enabled: boolean, adminPolicies: any[], specialistRedirects: boolean, specialistsPath: string, turnReadBudget: any, turnBudgetEnforcer: ReturnType<typeof createTurnReadBudgetEnforcer> | null, wordRequestPreflight: object }} */
 let STATE = {
   enabled: true,
   adminPolicies: [],
@@ -50,6 +51,7 @@ let STATE = {
   specialistsPath: DEFAULT_SPECIALISTS_PATH,
   turnReadBudget: null,
   turnBudgetEnforcer: null,
+  wordRequestPreflight: { enabled: false },
 };
 
 const EMPTY_COUNTS = Object.freeze({
@@ -115,7 +117,12 @@ function applyState(cfg) {
     specialistsPath: normalizeSpecialistsPath(c.specialistsPath),
     turnReadBudget: budgetState.turnReadBudget,
     turnBudgetEnforcer: budgetState.turnBudgetEnforcer,
+    wordRequestPreflight: normalizeWordRequestPreflight(c.wordRequestPreflight),
   };
+}
+
+function normalizeWordRequestPreflight(raw) {
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : { enabled: false };
 }
 
 function normalizeSpecialistRedirects(raw) {
@@ -808,6 +815,12 @@ function register(pluginApi) {
       console.log(
         `${LOG_PREFIX} hooks attached: before_tool_call, after_tool_call, message_received, before_agent_run, agent_end, gateway_stop (priority 80)`
       );
+      pluginApi.on(
+        "before_tool_call",
+        createWordPreflightHandler(() => STATE.wordRequestPreflight),
+        { priority: 40 }
+      );
+      console.log(`${LOG_PREFIX} word-request-preflight hook attached (priority 40)`);
     } else {
       console.warn(
         `${LOG_PREFIX} api.on missing; before_tool_call hook not attached (non-fatal)`

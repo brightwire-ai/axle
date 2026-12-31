@@ -682,6 +682,10 @@ data:
     {{- end }}
     {{- $_ := set $pol "turnReadBudget" .Values.policy.turnReadBudget }}
     {{- end }}
+    {{- $wrp := .Values.policy.wordRequestPreflight | default dict }}
+    {{- if $wrp.enabled }}
+    {{- $_ := set $pol "wordRequestPreflight" $wrp }}
+    {{- end }}
     {{- $pol | toPrettyJson | nindent 4 }}
 {{- /* ---- pack-declared crons (plan C06; Fleet Operations Guide section 13): the applier and its settings.
      The pack manifest is the only source of standing jobs (crons[] in pack.yaml, validated by agent-packs
