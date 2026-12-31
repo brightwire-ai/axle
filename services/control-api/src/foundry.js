@@ -1,9 +1,11 @@
-// Governed Microsoft Foundry reads (docs/design/foundry-control.md, phase 1).
-// GET only, against Azure Resource Manager, with the control-api managed identity (cloud/identity.js
-// scope `management`). No API key, no client secret, and no write method. Quota submission, deployment
-// creation, and LiteLLM alias changes are later phases and are not implemented here.
+// Governed Microsoft Foundry reads and dry-run prepare (docs/design/foundry-control.md, phases 1-2).
+// Azure Resource Manager stays GET only, with the control-api managed identity (cloud/identity.js
+// scope `management`). No API key, no client secret, and no Azure write method. Prepare stores an
+// inspectable record after the phase 1 reads. Quota submission, deployment creation, and LiteLLM
+// alias changes are later phases and are not implemented here.
 
-import { actorOf } from './auth.js';
+import { randomUUID } from 'node:crypto';
+import { actorOf, hasScope } from './auth.js';
 import { FOUNDRY_NOT_CONFIGURED, foundrySettings, LOCATION_RE } from './foundry-config.js';
 import { HttpError } from './http.js';
 
@@ -19,6 +21,12 @@ const MAX_LOCATIONS = 8;
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
 const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/;
 const FORMAT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/;
+const CATALOGUE_ID_RE =
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,40}\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}\/[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/;
+const SKU_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+const IDEMPOTENCY_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+const MAX_PREPARED = 500;
+const PREPARE_DENIED = 'foundry prepare is limited to Hub Ops and modelops';
 const SECRET_KEY = /key|secret|token|password|credential|connectionstring|authorization/i;
 const RESTRICTED_LIFECYCLE = /limited|restrict|approval/i;
 const RESTRICTED_CAPABILITY = /limited.?access|requires?.?approval|restricted|approvalRequired/i;
@@ -420,6 +428,76 @@ function queryValue(query, name) {
   return value == null ? '' : String(value).trim();
 }
 
+/** Hub Ops is the hub token or a hub-agent with role admin. modelops is the catalog seat. */
+export function mayPrepareFoundry(principal) {
+  if (principal?.kind === 'hub') return true;
+  if (principal?.kind !== 'hub-agent') return false;
+  if (principal.role !== 'admin' && principal.role !== 'modelops') return false;
+  return hasScope(principal, 'foundry:read');
+}
+
+function requiredText(body, names, pattern, label) {
+  let raw = '';
+  for (const name of names) {
+    if (body?.[name] == null || body[name] === '') continue;
+    raw = body[name];
+    break;
+  }
+  if (typeof raw !== 'string' || !raw.trim()) throw new HttpError(400, `${label} is required`);
+  const value = raw.trim();
+  if (!pattern.test(value)) throw new HttpError(400, `${label} is invalid`);
+  return value;
+}
+
+function parseCapacity(body) {
+  const raw = body?.capacity;
+  const n =
+    typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : NaN;
+  if (!Number.isInteger(n) || n < 1)
+    throw new HttpError(400, 'capacity must be a positive integer');
+  return n;
+}
+
+export function parsePrepareInput(body, defaultRegion) {
+  if (!body || typeof body !== 'object' || Array.isArray(body))
+    throw new HttpError(400, 'prepare body is required');
+  const catalogueId = requiredText(body, ['catalogueId', 'id'], CATALOGUE_ID_RE, 'catalogueId');
+  const regionRaw =
+    typeof body.region === 'string' && body.region.trim()
+      ? body.region
+      : typeof body.location === 'string' && body.location.trim()
+        ? body.location
+        : defaultRegion;
+  const region = String(regionRaw || '')
+    .trim()
+    .toLowerCase();
+  if (!LOCATION_RE.test(region)) throw new HttpError(400, 'region is invalid');
+  const deploymentType = requiredText(body, ['deploymentType'], SKU_RE, 'deploymentType');
+  const capacity = parseCapacity(body);
+  const idempotencyKey = requiredText(body, ['idempotencyKey'], IDEMPOTENCY_RE, 'idempotencyKey');
+  return { catalogueId, region, deploymentType, capacity, idempotencyKey };
+}
+
+function samePrepare(left, right) {
+  return (
+    left.catalogueId === right.catalogueId &&
+    left.region === right.region &&
+    left.deploymentType === right.deploymentType &&
+    left.capacity === right.capacity
+  );
+}
+
+function capacityAllowed(bounds, capacity) {
+  if (!bounds) return true;
+  if (bounds.minimum != null && capacity < bounds.minimum) return false;
+  if (bounds.maximum != null && capacity > bounds.maximum) return false;
+  if (bounds.step != null && bounds.step > 0) {
+    const base = bounds.minimum != null ? bounds.minimum : 0;
+    if ((capacity - base) % bounds.step !== 0) return false;
+  }
+  return true;
+}
+
 function optionalId(query, name, pattern, label) {
   const value = queryValue(query, name);
   if (!value) return '';
@@ -453,6 +531,7 @@ export class Foundry {
     this.now = now;
     this.endpoint = String(endpoint || MANAGEMENT_HOST).replace(/\/+$/, '');
     this.cache = new Map();
+    this.prepared = new Map();
   }
 
   get enabled() {
@@ -571,6 +650,42 @@ export class Foundry {
       subject,
       data,
     });
+  }
+
+  async auditWriteDenied(principal, data = {}) {
+    if (!this.audit?.append) return;
+    await this.audit.append({
+      slug: this.hubSlug || 'hub',
+      event: 'foundry.write.denied',
+      actor: actorOf(principal) || principal?.kind || 'unknown',
+      subject: 'prepare',
+      data: { operation: 'prepare', ...data },
+    });
+  }
+
+  async auditPrepare(principal, record) {
+    if (!this.audit?.append) return;
+    await this.audit.append({
+      slug: this.hubSlug || 'hub',
+      event: 'foundry.prepare',
+      actor: actorOf(principal),
+      subject: record.id,
+      data: {
+        catalogueId: record.catalogueId,
+        region: record.region,
+        deploymentType: record.deploymentType,
+        capacity: record.capacity,
+        idempotencyKey: record.idempotencyKey,
+        submitted: false,
+      },
+    });
+  }
+
+  async denyPrepare(principal, message = PREPARE_DENIED) {
+    await this.auditWriteDenied(principal, { operation: 'prepare' });
+    const err = new HttpError(403, message);
+    err.foundryDenied = true;
+    throw err;
   }
 
   sourceOf(result) {
@@ -900,5 +1015,59 @@ export class Foundry {
       fetchedAt: new Date(this.now()).toISOString(),
       ...extra,
     };
+  }
+
+  /**
+   * Dry-run access or quota request. Validates against the phase 1 catalogue read, stores the
+   * record, and never issues an Azure write. The same idempotency key returns the stored record.
+   */
+  async prepare(body, principal) {
+    if (!mayPrepareFoundry(principal)) await this.denyPrepare(principal);
+    this.assertEnabled();
+    const input = parsePrepareInput(body, this.config.location);
+    const existing = this.prepared.get(input.idempotencyKey);
+    if (existing) {
+      if (!samePrepare(existing.input, input))
+        throw new HttpError(409, 'idempotencyKey already used with a different prepare payload');
+      return existing.record;
+    }
+    if (this.prepared.size >= MAX_PREPARED)
+      throw new HttpError(503, 'foundry prepare store is full');
+    const loaded = await this.loadAccount(input.region);
+    const source = this.sourceOf(loaded.models);
+    if (source === 'unauthorized')
+      throw new HttpError(409, 'catalogue is unauthorized; prepare cannot validate the id');
+    if (source === 'not-found') throw new HttpError(400, 'region has no Foundry catalogue');
+    const built = this.entriesFrom(loaded);
+    const entry = built.entries.find((row) => row.id === input.catalogueId);
+    if (!entry) throw new HttpError(400, 'catalogue id is not in the region catalogue');
+    const sku = entry.deploymentTypes.find((type) => type.name === input.deploymentType);
+    if (!sku) throw new HttpError(400, 'deploymentType is not on that catalogue id');
+    if (!capacityAllowed(sku.capacity, input.capacity))
+      throw new HttpError(400, 'capacity is outside the catalogue bounds');
+    const record = {
+      schema: 'foundry-request.v1',
+      state: 'prepared',
+      submitted: false,
+      id: randomUUID(),
+      idempotencyKey: input.idempotencyKey,
+      catalogueId: entry.id,
+      region: input.region,
+      deploymentType: input.deploymentType,
+      capacity: input.capacity,
+      catalogue: {
+        state: entry.state,
+        deployed: entry.deployed,
+        preview: entry.preview,
+        quotaRemaining: entry.quota.remaining,
+        residency: entry.dataGovernance.residency,
+      },
+      target: this.target(),
+      preparedAt: new Date(this.now()).toISOString(),
+      actor: actorOf(principal),
+    };
+    this.prepared.set(input.idempotencyKey, { input, record });
+    await this.auditPrepare(principal, record);
+    return record;
   }
 }

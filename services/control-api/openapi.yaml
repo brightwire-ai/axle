@@ -5494,6 +5494,31 @@ paths:
         Usages for the configured region, plus Microsoft.Quota quota requests. A denied request list is
         requests.state unauthorized, not an empty list.
       responses: { '200': { description: quota }, '403': { description: foundry:read required }, '502': { description: Azure read failed }, '503': { description: Foundry reads are not configured } }
+  /api/foundry/requests/prepare:
+    post:
+      security: [ { bearer: [] } ]
+      summary: dry-run Foundry access or quota request (Hub Ops and modelops)
+      description: >-
+        Phase 2 (docs/design/foundry-control.md). Validates catalogueId, region, deploymentType, and
+        capacity against the phase 1 reads, stores an inspectable record, and does not call Azure
+        with a write. The same idempotencyKey returns the same record. submitted is false. Hub Ops
+        (hub token or hub-agent role admin) and modelops may prepare. Any other caller is HTTP 403
+        and audited as foundry.write.denied. Unconfigured is 503. Submission, deployment, and
+        routing are later phases and are not routes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [catalogueId, deploymentType, capacity, idempotencyKey]
+              properties:
+                catalogueId: { type: string, description: exact format/name/version catalogue id }
+                region: { type: string, description: Azure region; defaults to the configured location }
+                deploymentType: { type: string }
+                capacity: { type: integer, minimum: 1 }
+                idempotencyKey: { type: string }
+      responses: { '200': { description: prepared record }, '400': { description: invalid body or unknown catalogue id }, '403': { description: Hub Ops or modelops required }, '409': { description: idempotency conflict or catalogue unauthorized }, '502': { description: Azure read failed }, '503': { description: Foundry reads are not configured } }
   /api/llm-proxy/health:
     get:
       security: [ { bearer: [] }, { operator: [] } ]

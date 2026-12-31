@@ -1373,6 +1373,7 @@ async function main() {
   log.info('foundry reads', {
     enabled: foundry.enabled,
     location: cfg.foundry.location || null,
+    prepare: foundry.enabled,
   });
   // LiteLLM management (docs/plan/llm-proxy-management-plan.md; PRD 12.1 policies): typed reads, the
   // allowlist reconciler and the probe. The allowlist comes from the fleet repo on `main` through the GitHub App.

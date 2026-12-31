@@ -1,8 +1,8 @@
 # Governed Microsoft Foundry control
 
-Hub Ops can list the models the shared LiteLLM proxy already serves (`GET /api/llm-proxy/models`). It cannot read the Microsoft Foundry catalogue, regional availability, deployment state, or quota for the installation's Azure subscription, and it cannot prepare a quota or access request. A missing LiteLLM alias is therefore indistinguishable from a model Azure does not offer, a region mismatch, a preview that still needs access, or a quota of zero.
+Hub Ops can list the models the shared LiteLLM proxy already serves (`GET /api/llm-proxy/models`). Phase 1 reads the Microsoft Foundry catalogue, regional availability, deployment state, and quota for the installation's Azure subscription. Phase 2 prepares an inspectable dry-run access or quota record. Submission, deployment, and production routing are later phases. A missing LiteLLM alias is therefore distinguishable from a model Azure does not offer, a region mismatch, a preview that still needs access, or a quota of zero.
 
-This document is the platform workflow for that gap. Phase 1, the read-only Control API, is implemented. Later phases are specified here and are not built. Nothing in this document grants quota, deploys a model, changes IAM, or routes production traffic.
+This document is the platform workflow for that gap. Phase 1, the read-only Control API, is implemented. Phase 2, the dry-run prepare, is implemented. Later phases are specified here and are not built. Nothing in this document grants quota, deploys a model, changes IAM, or routes production traffic.
 
 Refs #1594.
 
@@ -30,11 +30,11 @@ Read actions for a custom role `Axle Foundry Reader`, no data actions:
 
 ## Who may call
 
-| Caller | Phase 1 reads | Later writes |
-|---|---|---|
-| Hub Ops (`main`, role `admin`) and `modelops` | yes, scope `foundry:read` | prepare only, after phase 2 |
-| Hub-admin human (hub binding) | yes, same scope | approve, then the Control API submits |
-| Other hub-agent roles, spoke agents, spoke admins, tenant tokens | no | no |
+| Caller | Phase 1 reads | Phase 2 prepare | Later writes |
+|---|---|---|---|
+| Hub Ops (`main`, role `admin`) and `modelops` | yes, scope `foundry:read` | yes | no, until a later phase |
+| Hub-admin human (hub binding) | yes, same scope | no | approve, then the Control API submits |
+| Other hub-agent roles, spoke agents, spoke admins, tenant tokens | no | no | no |
 
 `foundry:read` is not implied by `llmproxy:read`. A hub-agent token minted before this scope existed does not gain it until that seat token is re-minted. Spoke agents read only the models the proxy already exposes to them. They ask for access by filing a hub request. They never receive `foundry:read` and they never mutate the shared Foundry account or the proxy allowlist.
 
@@ -71,13 +71,13 @@ Prices are not in the ARM catalogue. `pricing` is null and `pricingStatus` is `n
 
 `GET /api/foundry/availability` checks the configured region. `locations` may add other region names, eight names maximum including the configured region. A model omitted from that query is `catalogue-unavailable`, not `unsupported-region`, because no second region was checked.
 
+## Phase 2. Dry-run access or quota request (built)
+
+`POST /api/foundry/requests/prepare` prepares a record: exact catalogue id, region, deployment type, and requested capacity. The handler checks the phase 1 read, refuses an id that is not in the catalogue, and stores the record. Validation uses the phase 1 `GET`s only. The handler does not call Azure with a write. The response is inspectable, `submitted` is false, and there is no Azure side effect. A second prepare with the same idempotency key returns the same record. Hub Ops and `modelops` may prepare. Any other caller is HTTP 403 and audited as `foundry.write.denied`. Unconfigured Foundry settings still answer HTTP 503. `POST` on the phase 1 read paths remains HTTP 405 and does not call Azure.
+
 ## Writes (not built)
 
-An unapproved write is not a route. `POST` on these paths is HTTP 405 and does not call Azure.
-
-### Phase 2. Dry-run access or quota request
-
-`POST` prepares a record: exact catalogue id, region, deployment type, and requested capacity. The handler checks the phase 1 read, refuses an id that is not in the catalogue, and stores the record. It does not call Azure. The response is inspectable and has no side effect. A second prepare with the same idempotency key returns the same record. Hub Ops and `modelops` may prepare. A caller without `foundry:read` is HTTP 403 and audited as `foundry.write.denied`.
+An unapproved write is not a route. Submission, deployment, routing, spend, and IAM grants stay owner-gated.
 
 ### Phase 3. Submit after human approval
 
