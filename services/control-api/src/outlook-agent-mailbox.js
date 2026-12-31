@@ -1129,16 +1129,20 @@ export class OutlookAgentMailbox {
     return rows[0] || null;
   }
 
-  async _findActiveMailboxCollision(slug, mailboxAddress) {
-    if (!mailboxAddress) return null;
+  async _findActiveMailboxCollision(slug, mailboxAddress, mailboxObjectId = '') {
+    if (!mailboxAddress && !mailboxObjectId) return null;
+    // Include disabled rows: disabling in Control API does not revoke Exchange RBAC grants,
+    // so reusing a disabled spoke's mailbox would leave the old spoke's app authorized for it.
     const { rows } = await this.pool.query(
-      `SELECT slug, mailbox_address, activation_state
+      `SELECT slug, mailbox_address, mailbox_object_id, activation_state
          FROM outlook_agent_mailboxes
-        WHERE LOWER(mailbox_address) = LOWER($1)
-          AND slug <> $2
-          AND activation_state <> 'disabled'
+        WHERE slug <> $1
+          AND (
+            ($2 <> '' AND LOWER(mailbox_address) = LOWER($2))
+            OR ($3 <> '' AND LOWER(mailbox_object_id) = LOWER($3))
+          )
         LIMIT 1`,
-      [mailboxAddress, slug],
+      [slug, mailboxAddress || '', mailboxObjectId || ''],
     );
     return rows[0] || null;
   }
@@ -1288,13 +1292,13 @@ export class OutlookAgentMailbox {
         : 'inactive';
 
     let collision = { hasCollision: false, kind: 'none', detail: null };
-    if (mailboxAddress && activationState !== 'disabled') {
-      const other = await this._findActiveMailboxCollision(slug, mailboxAddress);
+    if (mailboxAddress || mailboxObjectId) {
+      const other = await this._findActiveMailboxCollision(slug, mailboxAddress, mailboxObjectId);
       if (other) {
         collision = {
           hasCollision: true,
           kind: 'bound_to_other_spoke',
-          detail: `Mailbox ${mailboxAddress} is already bound to another active spoke.`,
+          detail: `Mailbox ${mailboxAddress || mailboxObjectId} is already bound to another spoke (including disabled spokes until Exchange grants are revoked).`,
         };
       }
     }
@@ -1472,15 +1476,19 @@ export class OutlookAgentMailbox {
     assertValidSlug(slug);
     const input = validatePutPayload(body);
 
-    const activeCollision = await this._findActiveMailboxCollision(slug, input.mailboxAddress);
+    const activeCollision = await this._findActiveMailboxCollision(
+      slug,
+      input.mailboxAddress,
+      input.mailboxObjectId,
+    );
     if (activeCollision) {
       throw new HttpError(
         409,
-        `Mailbox ${input.mailboxAddress} is already bound to another active spoke.`,
+        `Mailbox ${input.mailboxAddress} is already bound to another spoke (including disabled spokes until Exchange grants are revoked).`,
         {
           error: 'mailbox_collision',
           kind: 'bound_to_other_spoke',
-          message: `Mailbox ${input.mailboxAddress} is already bound to another active spoke.`,
+          message: `Mailbox ${input.mailboxAddress} is already bound to another spoke (including disabled spokes until Exchange grants are revoked).`,
         },
       );
     }
@@ -1648,11 +1656,11 @@ export class OutlookAgentMailbox {
         }
         throw new HttpError(
           409,
-          `Mailbox ${input.mailboxAddress} is already bound to another active spoke.`,
+          `Mailbox ${input.mailboxAddress} is already bound to another spoke (including disabled spokes until Exchange grants are revoked).`,
           {
             error: 'mailbox_collision',
             kind: 'bound_to_other_spoke',
-            message: `Mailbox ${input.mailboxAddress} is already bound to another active spoke.`,
+            message: `Mailbox ${input.mailboxAddress} is already bound to another spoke (including disabled spokes until Exchange grants are revoked).`,
           },
         );
       }
@@ -1685,21 +1693,25 @@ export class OutlookAgentMailbox {
       };
     }
 
-    const activeCollision = await this._findActiveMailboxCollision(slug, address);
+    const activeCollision = await this._findActiveMailboxCollision(
+      slug,
+      address,
+      row.mailbox_object_id || '',
+    );
     if (activeCollision) {
       return {
         id: 'mailbox_identity',
         label,
         status: 'action_required',
-        summary: 'Mailbox address collides with another active spoke binding.',
-        detail: `Mailbox ${address} is already assigned to another active spoke.`,
+        summary: 'Mailbox address or object ID collides with another spoke binding.',
+        detail: `Mailbox ${address} is already assigned to another spoke (including disabled spokes until Exchange grants are revoked).`,
         nextAction: 'Assign a unique shared mailbox address for this spoke.',
         actor: 'spoke_admin',
         checkedAt,
         collision: {
           hasCollision: true,
           kind: 'bound_to_other_spoke',
-          detail: `Mailbox ${address} is already bound to another active spoke.`,
+          detail: `Mailbox ${address} is already bound to another spoke (including disabled spokes until Exchange grants are revoked).`,
         },
         subchecks: [],
       };
@@ -3185,15 +3197,19 @@ export class OutlookAgentMailbox {
       );
     }
 
-    const activeCollision = await this._findActiveMailboxCollision(slug, row.mailbox_address);
+    const activeCollision = await this._findActiveMailboxCollision(
+      slug,
+      row.mailbox_address,
+      row.mailbox_object_id,
+    );
     if (activeCollision) {
       throw new HttpError(
         409,
-        `Mailbox ${row.mailbox_address} is already bound to another active spoke.`,
+        `Mailbox ${row.mailbox_address} is already bound to another spoke (including disabled spokes until Exchange grants are revoked).`,
         {
           error: 'mailbox_collision',
           kind: 'bound_to_other_spoke',
-          message: `Mailbox ${row.mailbox_address} is already bound to another active spoke.`,
+          message: `Mailbox ${row.mailbox_address} is already bound to another spoke (including disabled spokes until Exchange grants are revoked).`,
           blockingChecks: [
             {
               id: 'mailbox_identity',

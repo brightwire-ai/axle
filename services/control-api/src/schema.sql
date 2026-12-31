@@ -1658,11 +1658,14 @@ CREATE TABLE IF NOT EXISTS outlook_agent_mailboxes (
     )
   )
 );
+-- Mailbox address, mailbox object ID, app ID, and service principal ID all stay reserved
+-- even when a spoke is disabled, because disabling in Control API does not revoke Exchange RBAC assignments.
 CREATE UNIQUE INDEX IF NOT EXISTS outlook_agent_mailboxes_active_address_uidx
   ON outlook_agent_mailboxes (LOWER(mailbox_address))
-  WHERE mailbox_address <> '' AND activation_state <> 'disabled';
--- App / service principal identities stay reserved even when a spoke is disabled,
--- because disabling in Control API does not revoke Exchange RBAC assignments.
+  WHERE mailbox_address <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS outlook_agent_mailboxes_mailbox_object_id_uidx
+  ON outlook_agent_mailboxes (LOWER(mailbox_object_id))
+  WHERE mailbox_object_id <> '';
 CREATE UNIQUE INDEX IF NOT EXISTS outlook_agent_mailboxes_app_id_uidx
   ON outlook_agent_mailboxes (LOWER(app_id))
   WHERE app_id <> '';

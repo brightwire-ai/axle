@@ -321,12 +321,13 @@ function makeHttpHarness(service) {
   return { call };
 }
 
-test('schema.sql enforces active mailbox uniqueness while allowing reuse after disable', async () => {
+test('schema.sql keeps mailbox address and object ID reserved even after disable', async () => {
   const { pool, close } = await createPgPool();
   try {
     await pool.query(
-      `INSERT INTO outlook_agent_mailboxes (slug, mailbox_address, activation_state)
-       VALUES ('acme', 'Agent@Example.com', 'inactive')`,
+      `INSERT INTO outlook_agent_mailboxes (slug, mailbox_address, mailbox_object_id, activation_state)
+       VALUES ('acme', 'Agent@Example.com', $1, 'inactive')`,
+      [ACME_MAILBOX_ID],
     );
     await assert.rejects(
       pool.query(
@@ -335,12 +336,31 @@ test('schema.sql enforces active mailbox uniqueness while allowing reuse after d
       ),
       (err) => err.code === '23505',
     );
+    await assert.rejects(
+      pool.query(
+        `INSERT INTO outlook_agent_mailboxes (slug, mailbox_address, mailbox_object_id, activation_state)
+         VALUES ('beta', 'other@example.com', $1, 'inactive')`,
+        [ACME_MAILBOX_ID.toUpperCase()],
+      ),
+      (err) => err.code === '23505',
+    );
     await pool.query(
       `UPDATE outlook_agent_mailboxes SET activation_state = 'disabled' WHERE slug = 'acme'`,
     );
-    await pool.query(
-      `INSERT INTO outlook_agent_mailboxes (slug, mailbox_address, activation_state)
-       VALUES ('beta', 'agent@example.com', 'inactive')`,
+    await assert.rejects(
+      pool.query(
+        `INSERT INTO outlook_agent_mailboxes (slug, mailbox_address, activation_state)
+         VALUES ('beta', 'agent@example.com', 'inactive')`,
+      ),
+      (err) => err.code === '23505',
+    );
+    await assert.rejects(
+      pool.query(
+        `INSERT INTO outlook_agent_mailboxes (slug, mailbox_address, mailbox_object_id, activation_state)
+         VALUES ('beta', 'other@example.com', $1, 'inactive')`,
+        [ACME_MAILBOX_ID],
+      ),
+      (err) => err.code === '23505',
     );
   } finally {
     await close();
@@ -2717,6 +2737,42 @@ test('review a2e9b5c4 regressions: Graph CustomAttribute1 ownership marker preve
     await assert.rejects(
       () => missingMarkerSvc.activate('acme', {}, 'human:admin'),
       (err) => err.status === 409,
+    );
+  } finally {
+    await close();
+  }
+});
+
+test('review 60002a8c regressions: disabling a spoke keeps its mailboxAddress and mailboxObjectId reserved', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    const svc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+    });
+    await svc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    await svc.disable('acme', {}, 'human:admin');
+
+    // Fresh appId/spId on beta still cannot reuse disabled acme's mailboxAddress
+    await assert.rejects(
+      () =>
+        svc.update(
+          'beta',
+          { ...VALID_CONFIG_BETA, mailboxAddress: VALID_CONFIG_ACME.mailboxAddress },
+          'human:admin',
+        ),
+      (err) => err.status === 409 && err.details?.error === 'mailbox_collision',
+    );
+    // Fresh appId/spId and fresh address on beta still cannot reuse disabled acme's mailboxObjectId
+    await assert.rejects(
+      () =>
+        svc.update(
+          'beta',
+          { ...VALID_CONFIG_BETA, mailboxObjectId: VALID_CONFIG_ACME.mailboxObjectId },
+          'human:admin',
+        ),
+      (err) => err.status === 409 && err.details?.error === 'mailbox_collision',
     );
   } finally {
     await close();
