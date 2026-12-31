@@ -147,6 +147,26 @@ The runner still opens a pull request. It does not push the default branch and i
 
 Site provisioning is a different path. `upgradePublishedWorkflow` in `services/control-api/src/siteprovision.js` still leaves a hand-edited content workflow unchanged, including Brightwire's `publish.yml`, when the site step is not the standard inline check. That skip is not an environment switch. Changing that file is a runner pull request under the policy above. Production publish stays on the workflow's existing gates.
 
+## Upgrade check for duplicate active work
+
+Before rolling out a Control API image that adds `runners_active_card_idx` and `directives_active_subagent_card_idx`, look for duplicate active work. The boot migration marks older duplicate `queued`, `running`, or `partial` runners for the same card lineage as `failed`, and marks older open `run-subagent` directives for the same lineage as `failed`, keeping the newest row so the unique indexes can be created. Marking those rows failed does not stop a Job or a gateway turn that is already running. Stop or wait out the older executions first, then upgrade.
+
+```sql
+SELECT slug, COALESCE(root_card_id, card_id) AS lineage, count(*) AS active
+  FROM runners
+ WHERE card_id IS NOT NULL AND status IN ('queued', 'running', 'partial')
+ GROUP BY 1, 2
+HAVING count(*) > 1;
+
+SELECT slug, COALESCE(params->>'rootCardId', params->>'cardId') AS lineage, count(*) AS active
+  FROM directives
+ WHERE type = 'run-subagent'
+   AND COALESCE(params->>'rootCardId', params->>'cardId') IS NOT NULL
+   AND status NOT IN ('done', 'failed', 'timed-out', 'rejected', 'cancelled')
+ GROUP BY 1, 2
+HAVING count(*) > 1;
+```
+
 ## Enable order
 
 1. Pin a control-api and mcp-axle image built from this release.
