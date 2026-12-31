@@ -75,7 +75,7 @@ export function emailTurnBindings(raw) {
 
 export function registerEmailTurn(
   router,
-  { bindings = new Map(), consumerBound = false, tenants, enqueue },
+  { bindings = new Map(), consumerBound = false, tenants, enqueue, checkActivation = null },
 ) {
   // No consumer binding means no directive. The spoke sidecar does not execute email-turn yet.
   if (!bindings.size || !consumerBound) return;
@@ -136,6 +136,9 @@ export function registerEmailTurn(
       if (tenant.status === 'decommissioned') throw new HttpError(409, 'spoke is decommissioned');
       const objectId = actor.objectId.toLowerCase();
       const mailbox = binding.mailboxId;
+      if (typeof checkActivation === 'function') {
+        await checkActivation(slug, mailbox);
+      }
       // Include the actor so a new participant cannot inherit another person's stored agent context.
       // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
       const sessionKey = 'email:' + slug + ':' + digest([slug, mailbox, conversationId, objectId]);

@@ -489,7 +489,7 @@ export function readOutlookAgentMailboxAnswer(raw: unknown): OutlookAgentMailbox
       appId: str(id.appId),
       servicePrincipalObjectId: str(id.servicePrincipalObjectId),
       appDisplayName: str(id.appDisplayName),
-      dedicatedAppPerSpoke: id.dedicatedAppPerSpoke !== false,
+      dedicatedAppPerSpoke: id.dedicatedAppPerSpoke === true,
       canaryDeniedMailbox: nullableStr(id.canaryDeniedMailbox),
     },
     collision,

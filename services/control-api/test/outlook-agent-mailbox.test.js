@@ -115,6 +115,15 @@ function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
         if (path.includes('/appRoleAssignments')) {
           return { ok: true, status: 200, body: { value: [] } };
         }
+        if (path.startsWith('/servicePrincipals/')) {
+          const spId = slug === 'beta' ? BETA_SP_ID : ACME_SP_ID;
+          const appId = slug === 'beta' ? BETA_APP_ID : ACME_APP_ID;
+          return {
+            ok: true,
+            status: 200,
+            body: { id: spId, appId, appOwnerOrganizationId: TENANT_ID },
+          };
+        }
         return { ok: false, status: 404, reason: 'unexpected path' };
       },
     },
@@ -493,8 +502,14 @@ test('full lifecycle, canonical payload, ready gating, collisions, disable isola
     const boundary = verified.body.checks.find((c) => c.id === 'access_boundaries');
     assert.deepEqual(
       boundary.subchecks.map((s) => s.name),
-      ['org_wide_mail_grants_absent', 'allowed_mailbox_probe', 'denied_mailbox_probe'],
+      [
+        'sp_app_tenant_binding',
+        'org_wide_mail_grants_absent',
+        'allowed_mailbox_probe',
+        'denied_mailbox_probe',
+      ],
     );
+    assert.equal(verified.body.identity.dedicatedAppPerSpoke, true);
 
     // Activate without round trip -> awaiting_round_trip, ready: false
     const activated = await call('POST', `${acmeBase}/activate`, {
@@ -704,6 +719,13 @@ test('verifier detects org-wide Mail.* grants, fleet app collision, probe failur
                 },
               };
             }
+            if (path.startsWith('/servicePrincipals/') && !path.includes('/appRoleAssignments')) {
+              return {
+                ok: true,
+                status: 200,
+                body: { id: ACME_SP_ID, appId: ACME_APP_ID, appOwnerOrganizationId: TENANT_ID },
+              };
+            }
             return {
               ok: true,
               status: 200,
@@ -716,17 +738,17 @@ test('verifier detects org-wide Mail.* grants, fleet app collision, probe failur
       const res = await svc.verify('acme', {}, 'human:admin');
       const boundary = res.checks.find((c) => c.id === 'access_boundaries');
       assert.equal(boundary.status, 'action_required', `must fail for org-wide ${roleName}`);
-      assert.equal(boundary.subchecks[0].status, 'action_required');
-      assert.match(boundary.subchecks[0].detail, new RegExp(roleName.replace('.', '\\.')));
+      assert.equal(boundary.subchecks[1].status, 'action_required');
+      assert.match(boundary.subchecks[1].detail, new RegExp(roleName.replace('.', '\\.')));
     }
 
-    // 2. Fleet graph-permissions.yaml general app collision
+    // 2. Fleet graph-permissions.yaml app collision (rejected on PUT and activate)
     const fleetYaml = `
 schemaVersion: 1
 tenantId: ${TENANT_ID}
 apps:
-  - key: acme/graph
-    displayName: Acme Graph
+  - key: acme/custom-bot
+    displayName: Acme Custom App
     appId: ${GENERAL_GRAPH_APP_ID}
     servicePrincipalObjectId: ${GENERAL_GRAPH_SP_ID}
 `;
@@ -740,48 +762,57 @@ apps:
       },
       fleet: { repo: 'example-org/fleet', base: 'main' },
     });
-    await fleetSvc.update(
-      'acme',
-      {
-        ...VALID_CONFIG_ACME,
-        appId: GENERAL_GRAPH_APP_ID,
-        servicePrincipalObjectId: GENERAL_GRAPH_SP_ID,
-      },
-      'human:admin',
+    await assert.rejects(
+      () =>
+        fleetSvc.update(
+          'acme',
+          {
+            ...VALID_CONFIG_ACME,
+            appId: GENERAL_GRAPH_APP_ID,
+            servicePrincipalObjectId: GENERAL_GRAPH_SP_ID,
+          },
+          'human:admin',
+        ),
+      (err) => err.status === 409 && err.details?.error === 'identity_collision',
     );
-    const fleetRes = await fleetSvc.verify('acme', {}, 'human:admin');
-    const fleetBoundary = fleetRes.checks.find((c) => c.id === 'access_boundaries');
-    assert.equal(fleetBoundary.status, 'action_required');
-    assert.match(fleetBoundary.summary, /acme\/graph/);
 
-    // 3. Pending propagation, missing privileges, denied mailbox breach, and secret scrubbing
+    // 3. Pending propagation, missing privileges, denied mailbox breach, and zero remote free-text leakage
     const secretVal = 'ultra-sensitive-client-secret-xyz';
+    const leakedBody = 'Subject: Confidential Merger Body 9981';
+    const mixedAudit = new FakeAudit();
     const mixedSvc = new OutlookAgentMailbox({
       pool,
-      audit: new FakeAudit(),
+      audit: mixedAudit,
       graphClient: {
         credentialPresent: true,
         secrets: () => [secretVal],
         graph: async () => ({
           ok: false,
           status: 403,
-          reason: `forbidden Bearer fake.jwt.value with ${secretVal}`,
+          reason: `forbidden Bearer fake.jwt.value with ${secretVal} and ${leakedBody}`,
         }),
       },
       exchangeProbe: async ({ kind }) => {
         if (kind === 'access_boundaries') {
           return {
-            allowedMailbox: { status: 'pending_propagation', detail: 'propagating' },
-            deniedMailbox: { inScope: true },
+            allowedMailbox: { status: 'pending_propagation', detail: leakedBody },
+            deniedMailbox: { inScope: true, detail: leakedBody },
           };
         }
-        throw Object.assign(new Error(`denied ${secretVal}`), { status: 403 });
+        throw Object.assign(new Error(`denied ${secretVal} ${leakedBody}`), { status: 403 });
       },
       subscriptionProbe: async () => ({
         status: 'pending_propagation',
-        summary: 'waiting for callback',
+        summary: leakedBody,
+        detail: leakedBody,
+        nextAction: leakedBody,
       }),
-      replyPathProbe: async () => ({ ok: false, summary: 'reply gate disabled' }),
+      replyPathProbe: async () => ({
+        ok: false,
+        summary: leakedBody,
+        detail: leakedBody,
+        nextAction: leakedBody,
+      }),
       emailTurns: {
         consumerBound: true,
         bindings: new Map([['acme', { mailboxId: ACME_MAILBOX_ID }]]),
@@ -789,9 +820,10 @@ apps:
     });
     await mixedSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
     const mixedRes = await mixedSvc.verify('acme', {}, 'human:admin');
-    const serialized = JSON.stringify(mixedRes);
+    const serialized = JSON.stringify(mixedRes) + JSON.stringify(mixedAudit.events);
     assert.doesNotMatch(serialized, new RegExp(secretVal));
     assert.doesNotMatch(serialized, /fake\.jwt\.value/);
+    assert.doesNotMatch(serialized, /Confidential Merger Body/);
     assert.equal(
       mixedRes.checks.find((c) => c.id === 'mailbox_identity').status,
       'missing_privileges',
@@ -801,7 +833,7 @@ apps:
       'action_required',
     );
     assert.equal(
-      mixedRes.checks.find((c) => c.id === 'access_boundaries').subchecks[2].status,
+      mixedRes.checks.find((c) => c.id === 'access_boundaries').subchecks[3].status,
       'action_required',
     );
     assert.equal(
@@ -882,6 +914,13 @@ test('PUT accepts null optional fields, round-trip requires crossSpokeIsolationV
               },
             };
           }
+          if (path.startsWith('/servicePrincipals/') && !path.includes('/appRoleAssignments')) {
+            return {
+              ok: true,
+              status: 200,
+              body: { id: ACME_SP_ID, appId: ACME_APP_ID, appOwnerOrganizationId: TENANT_ID },
+            };
+          }
           if (path.includes('/appRoleAssignments')) {
             pageCalls += 1;
             if (pageCalls === 1) {
@@ -945,8 +984,8 @@ test('PUT accepts null optional fields, round-trip requires crossSpokeIsolationV
     assert.equal(pageCalls, 2);
     const accessCheck = verified.checks.find((c) => c.id === 'access_boundaries');
     assert.equal(accessCheck.status, 'action_required');
-    assert.equal(accessCheck.subchecks[0].status, 'action_required');
-    assert.match(accessCheck.subchecks[0].detail, /Mail\.Send/);
+    assert.equal(accessCheck.subchecks[1].status, 'action_required');
+    assert.match(accessCheck.subchecks[1].detail, /Mail\.Send/);
 
     // Changing tenantId resets verification checks
     const updated = await svc.update(
@@ -1059,6 +1098,126 @@ test('createOutlookMailboxProbes validates HTTPS-only URLs, reads bearer file, e
   assert.ok(
     seen.every((s) => s.redirect === 'error' && s.auth === 'Bearer rotating-token-fixture'),
   );
+});
+
+test('email-turn runtime gate enforces activation/disable per spoke, and SP/app/tenant binding fails closed', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    const acmeSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+    });
+    const betaSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('beta', BETA_MAILBOX_ID),
+    });
+
+    // Unconfigured spoke refuses email-turn
+    await assert.rejects(
+      () => acmeSvc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID),
+      (err) => err.status === 403,
+    );
+
+    // Saved + verified but NOT activated: dedicatedAppPerSpoke is true after verify, email-turn still 403
+    const draft = await acmeSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    assert.equal(draft.identity.dedicatedAppPerSpoke, false);
+    const verified = await acmeSvc.verify('acme', {}, 'human:admin');
+    assert.equal(verified.identity.dedicatedAppPerSpoke, true);
+    await assert.rejects(
+      () => acmeSvc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID),
+      (err) => err.status === 403,
+    );
+
+    // Activated: both acme and beta allow email-turn with matching mailboxId
+    await acmeSvc.activate('acme', {}, 'human:admin');
+    assert.equal(await acmeSvc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID), true);
+    await assert.rejects(
+      () => acmeSvc.assertEmailTurnAllowed('acme', BETA_MAILBOX_ID),
+      (err) => err.status === 403,
+    );
+
+    await betaSvc.update('beta', VALID_CONFIG_BETA, 'human:admin');
+    await betaSvc.verify('beta', {}, 'human:admin');
+    await betaSvc.activate('beta', {}, 'human:admin');
+    assert.equal(await betaSvc.assertEmailTurnAllowed('beta', BETA_MAILBOX_ID), true);
+
+    // Disabling acme immediately blocks acme email-turn while beta stays enabled
+    await acmeSvc.disable('acme', {}, 'human:admin');
+    await assert.rejects(
+      () => acmeSvc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID),
+      (err) => err.status === 403,
+    );
+    assert.equal(await betaSvc.assertEmailTurnAllowed('beta', BETA_MAILBOX_ID), true);
+
+    // Mismatched SP appId or appOwnerOrganizationId fails closed and keeps dedicatedAppPerSpoke false
+    for (const spBody of [
+      { id: ACME_SP_ID, appId: BETA_APP_ID, appOwnerOrganizationId: TENANT_ID },
+      {
+        id: ACME_SP_ID,
+        appId: ACME_APP_ID,
+        appOwnerOrganizationId: '99999999-9999-9999-9999-999999999999',
+      },
+    ]) {
+      const mismatchSvc = new OutlookAgentMailbox({
+        pool,
+        audit: new FakeAudit(),
+        ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+        graphClient: {
+          credentialPresent: true,
+          graph: async (path) => {
+            if (path.startsWith('/users/')) {
+              return {
+                ok: true,
+                status: 200,
+                body: {
+                  id: ACME_MAILBOX_ID,
+                  mail: 'agent-acme@example.com',
+                  accountEnabled: false,
+                  userType: 'Member',
+                },
+              };
+            }
+            if (path.includes('/appRoleAssignments')) {
+              return { ok: true, status: 200, body: { value: [] } };
+            }
+            return { ok: true, status: 200, body: spBody };
+          },
+        },
+      });
+      await mismatchSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+      const res = await mismatchSvc.verify('acme', {}, 'human:admin');
+      const boundary = res.checks.find((c) => c.id === 'access_boundaries');
+      assert.equal(boundary.status, 'action_required');
+      assert.equal(boundary.subchecks[0].name, 'sp_app_tenant_binding');
+      assert.equal(boundary.subchecks[0].status, 'action_required');
+      assert.equal(res.identity.dedicatedAppPerSpoke, false);
+    }
+
+    // Cross-spoke fleet manifest collision (spokes/beta/graph-permissions.yaml reuses acme's appId)
+    const crossSpokeSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      fleet: { repo: 'example-org/fleet', base: 'main' },
+      github: {
+        headSha: async () => 'deadbeef',
+        getFile: async (_repo, path) =>
+          path === 'spokes/beta/graph-permissions.yaml'
+            ? {
+                text: `schemaVersion: 1\ntenantId: ${TENANT_ID}\napps:\n  - key: beta/anything\n    appId: ${ACME_APP_ID}\n    servicePrincipalObjectId: ${BETA_SP_ID}\n`,
+              }
+            : null,
+      },
+    });
+    await assert.rejects(
+      () => crossSpokeSvc.update('acme', VALID_CONFIG_ACME, 'human:admin'),
+      (err) => err.status === 409 && err.details?.error === 'identity_collision',
+    );
+  } finally {
+    await close();
+  }
 });
 
 test('review regressions: authoritative Mail.* role IDs, strict Graph mailbox identity, disabled-spoke identity reservation, <slug>/mail collision, and OpenAPI 7-check parity', async () => {

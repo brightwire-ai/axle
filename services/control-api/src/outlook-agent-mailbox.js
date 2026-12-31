@@ -12,7 +12,11 @@
 import { readFile } from 'node:fs/promises';
 import { parse as parseYaml } from 'yaml';
 import { scrubSecrets } from './chat.js';
-import { normalizeManifestDoc, spokeGraphPermissionsPath } from './graph-permissions.js';
+import {
+  HUB_GRAPH_PERMISSIONS_PATH,
+  normalizeManifestDoc,
+  spokeGraphPermissionsPath,
+} from './graph-permissions.js';
 import { HttpError } from './http.js';
 
 export const SCRIPT_VERSION = '1.0.0';
@@ -1055,46 +1059,80 @@ export class OutlookAgentMailbox {
       return { collision: null, notice: null };
     }
     try {
-      const path = spokeGraphPermissionsPath(slug);
       const ref =
         typeof this.github.headSha === 'function'
           ? await this.github.headSha(this.fleet.repo, this.fleet.base)
           : this.fleet.base;
-      const file = await this.github.getFile(this.fleet.repo, path, ref);
-      if (!file?.text) return { collision: null, notice: null };
-      const parsed = parseYaml(file.text);
-      const manifest = normalizeManifestDoc(parsed);
-      if (!manifest?.apps?.length) return { collision: null, notice: null };
+      const ownPath = spokeGraphPermissionsPath(slug);
+      const manifestPaths = new Set([HUB_GRAPH_PERMISSIONS_PATH, ownPath]);
+      try {
+        const { rows } = await this.pool.query('SELECT slug FROM tenants WHERE slug <> $1', [slug]);
+        for (const r of rows || []) {
+          if (typeof r?.slug === 'string' && SLUG_RE.test(r.slug)) {
+            manifestPaths.add(spokeGraphPermissionsPath(r.slug));
+          }
+        }
+      } catch {
+        // Ignore if tenants lookup fails in isolated unit tests; hub + own spoke still checked.
+      }
       const lowerApp = (appId || '').toLowerCase();
       const lowerSp = (spId || '').toLowerCase();
-      for (const app of manifest.apps) {
-        const keyLower = String(app.key || '').toLowerCase();
-        const isGeneral =
-          /(?:^|[/\-_])(?:graph|outlook|mail)(?:$|[/\-_])/.test(keyLower) ||
-          keyLower === `${slug}-graph` ||
-          keyLower === `${slug}/graph` ||
-          keyLower === `${slug}-mail` ||
-          keyLower === `${slug}/mail`;
-        if (!isGeneral) continue;
-        const appMatch = lowerApp && app.appId && app.appId.toLowerCase() === lowerApp;
-        const spMatch =
-          lowerSp &&
-          app.servicePrincipalObjectId &&
-          app.servicePrincipalObjectId.toLowerCase() === lowerSp;
-        if (appMatch || spMatch) {
-          return {
-            collision: app.key,
-            notice: `Configured identity reuses general fleet app "${app.key}" from ${path}; a dedicated per-spoke app is required.`,
-          };
+      const ownDedicatedKeys = new Set([
+        `${slug}/outlook-agent-email`.toLowerCase(),
+        'outlook-agent-email',
+      ]);
+      for (const path of manifestPaths) {
+        let file = null;
+        try {
+          file = await this.github.getFile(this.fleet.repo, path, ref);
+        } catch {
+          file = null;
+        }
+        if (!file?.text) continue;
+        const parsed = parseYaml(file.text);
+        const manifest = normalizeManifestDoc(parsed);
+        if (!manifest?.apps?.length) continue;
+        for (const app of manifest.apps) {
+          const keyLower = String(app.key || '')
+            .trim()
+            .toLowerCase();
+          if (path === ownPath && ownDedicatedKeys.has(keyLower)) continue;
+          const appMatch = lowerApp && app.appId && app.appId.toLowerCase() === lowerApp;
+          const spMatch =
+            lowerSp &&
+            app.servicePrincipalObjectId &&
+            app.servicePrincipalObjectId.toLowerCase() === lowerSp;
+          if (appMatch || spMatch) {
+            return {
+              collision: 'fleet_app_reused',
+              notice:
+                'Configured identity matches an existing Entra app in fleet graph-permissions manifests; a dedicated per-spoke app is required.',
+            };
+          }
         }
       }
       return { collision: null, notice: null };
-    } catch (err) {
+    } catch {
       return {
         collision: null,
-        notice: `Could not inspect fleet graph-permissions.yaml: ${this._scrub(err?.message || err)}`,
+        notice: 'Could not inspect fleet graph-permissions manifests.',
       };
     }
+  }
+
+  async assertEmailTurnAllowed(slug, mailboxId) {
+    assertValidSlug(slug);
+    const row = await this._getRow(slug);
+    const expectedId = String(row?.mailbox_object_id || '')
+      .trim()
+      .toLowerCase();
+    const gotId = String(mailboxId || '')
+      .trim()
+      .toLowerCase();
+    if (row?.activation_state !== 'enabled' || !expectedId || expectedId !== gotId) {
+      throw new HttpError(403, 'Outlook agent mailbox is not activated for this spoke');
+    }
+    return true;
   }
 
   async _buildResponse(slug, row) {
@@ -1145,12 +1183,18 @@ export class OutlookAgentMailbox {
       evidence: normalizeEvidence(row?.live_round_trip_evidence),
     };
 
+    const accessCheck = checks.find((c) => c.id === 'access_boundaries');
+    const dedicatedAppPerSpoke = Boolean(
+      isValidGuid(appId) &&
+        isValidGuid(servicePrincipalObjectId) &&
+        accessCheck?.status === 'passed',
+    );
     const identity = {
       tenantId,
       appId,
       servicePrincipalObjectId,
       appDisplayName: `Axle Outlook agent email (${slug})`,
-      dedicatedAppPerSpoke: true,
+      dedicatedAppPerSpoke,
       canaryDeniedMailbox,
     };
 
@@ -1313,6 +1357,24 @@ export class OutlookAgentMailbox {
           kind: 'bound_to_other_spoke',
           message:
             'Configured Entra app or service principal identity is already assigned to another spoke (including disabled spokes until its Exchange grants are revoked).',
+        },
+      );
+    }
+
+    const fleetIdentityCollision = await this._checkFleetAppCollision(
+      slug,
+      input.appId,
+      input.servicePrincipalObjectId,
+    );
+    if (fleetIdentityCollision.collision) {
+      throw new HttpError(
+        409,
+        'Configured Entra app or service principal identity is already declared in fleet graph-permissions manifests; a dedicated per-spoke app is required.',
+        {
+          error: 'identity_collision',
+          kind: 'bound_to_other_spoke',
+          message:
+            'Configured Entra app or service principal identity is already declared in fleet graph-permissions manifests; a dedicated per-spoke app is required.',
         },
       );
     }
@@ -1511,13 +1573,13 @@ export class OutlookAgentMailbox {
       res = await this.graphClient.graph(
         `/users/${encodeURIComponent(address)}?$select=id,mail,accountEnabled,userType`,
       );
-    } catch (err) {
+    } catch {
       return {
         id: 'mailbox_identity',
         label,
         status: 'unavailable',
         summary: 'Microsoft Graph lookup failed.',
-        detail: this._scrub(err?.message || 'Graph request failed'),
+        detail: 'Graph request failed before a response was received.',
         nextAction: 'Retry verification once Microsoft Graph is reachable.',
         actor: 'hub_admin',
         checkedAt,
@@ -1526,14 +1588,15 @@ export class OutlookAgentMailbox {
     }
 
     if (!res?.ok) {
-      if (res?.status === 401 || res?.status === 403) {
+      const httpCode = Number.isInteger(res?.status) ? res.status : 502;
+      if (httpCode === 401 || httpCode === 403) {
         return {
           id: 'mailbox_identity',
           label,
           status: 'missing_privileges',
           summary:
             'Hub identity lacks permission to inspect the shared mailbox in Microsoft Graph.',
-          detail: this._scrub(res.reason || `Graph returned HTTP ${res.status}`),
+          detail: `Microsoft Graph returned HTTP ${httpCode}.`,
           nextAction:
             'Grant User.Read.All (or verify manually in Microsoft 365 Admin Center) and re-run Verify.',
           actor: 'microsoft_admin',
@@ -1541,13 +1604,13 @@ export class OutlookAgentMailbox {
           subchecks: [],
         };
       }
-      if (res?.status === 404) {
+      if (httpCode === 404) {
         return {
           id: 'mailbox_identity',
           label,
           status: 'action_required',
           summary: `Shared mailbox ${address} was not found in Microsoft Graph.`,
-          detail: this._scrub(res.reason || 'Mailbox not found (404)'),
+          detail: 'Microsoft Graph returned HTTP 404.',
           nextAction:
             row.mode === 'new'
               ? 'Run the generated PowerShell script with mode=new to create the shared mailbox, then re-run Verify.'
@@ -1562,7 +1625,7 @@ export class OutlookAgentMailbox {
         label,
         status: 'unavailable',
         summary: 'Microsoft Graph could not verify the shared mailbox.',
-        detail: this._scrub(res?.reason || `Graph returned HTTP ${res?.status || 502}`),
+        detail: `Microsoft Graph returned HTTP ${httpCode}.`,
         nextAction: 'Retry verification in a few minutes.',
         actor: 'hub_admin',
         checkedAt,
@@ -1603,7 +1666,7 @@ export class OutlookAgentMailbox {
         label,
         status: 'action_required',
         summary: 'Directory mail attribute does not match the configured mailbox address.',
-        detail: `Graph returned mail=${this._scrub(remoteMail)}, expected ${address.toLowerCase()}.`,
+        detail: 'Directory mail attribute does not match the configured primary SMTP address.',
         nextAction:
           'Confirm the primary SMTP address matches this spoke mailbox before activating.',
         actor: 'spoke_admin',
@@ -1618,7 +1681,7 @@ export class OutlookAgentMailbox {
         label,
         status: 'action_required',
         summary: 'Directory object is not an internal Member mailbox.',
-        detail: `Graph returned userType=${this._scrub(remoteUserType)}, expected Member.`,
+        detail: 'Directory object userType must be Member.',
         nextAction:
           'Select an internal dedicated shared mailbox instead of a guest or external object.',
         actor: 'microsoft_admin',
@@ -1752,13 +1815,18 @@ export class OutlookAgentMailbox {
         id: 'access_boundaries',
         label,
         status: 'action_required',
-        summary: `Dedicated app collides with general fleet app "${fleetCheck.collision}".`,
+        summary: 'Dedicated app collides with an existing fleet Entra app.',
         detail: fleetCheck.notice,
         nextAction:
-          'Provision a dedicated per-spoke Entra app separate from general graph/outlook apps.',
+          'Provision a dedicated per-spoke Entra app separate from existing hub or spoke apps.',
         actor: 'microsoft_admin',
         checkedAt,
         subchecks: [
+          {
+            name: 'sp_app_tenant_binding',
+            status: 'unavailable',
+            detail: 'Blocked by fleet app collision.',
+          },
           { name: 'org_wide_mail_grants_absent', status: 'unavailable', detail: fleetCheck.notice },
           {
             name: 'allowed_mailbox_probe',
@@ -1772,6 +1840,83 @@ export class OutlookAgentMailbox {
           },
         ],
       };
+    }
+
+    // Subcheck 0: Service principal belongs to configured appId and tenantId.
+    let bindingSubcheck;
+    if (!this._graphAvailable()) {
+      bindingSubcheck = {
+        name: 'sp_app_tenant_binding',
+        status: 'unavailable',
+        detail: 'Microsoft Graph client is not configured to verify service principal binding.',
+      };
+    } else {
+      try {
+        const spRes = await this.graphClient.graph(
+          `/servicePrincipals/${encodeURIComponent(spId)}?$select=id,appId,appOwnerOrganizationId`,
+        );
+        if (!spRes?.ok) {
+          const httpCode = Number.isInteger(spRes?.status) ? spRes.status : 502;
+          if (httpCode === 401 || httpCode === 403) {
+            bindingSubcheck = {
+              name: 'sp_app_tenant_binding',
+              status: 'missing_privileges',
+              detail: `Microsoft Graph returned HTTP ${httpCode} while reading the service principal.`,
+            };
+          } else if (httpCode === 404) {
+            bindingSubcheck = {
+              name: 'sp_app_tenant_binding',
+              status: 'action_required',
+              detail: 'Configured service principal was not found in Microsoft Graph (HTTP 404).',
+            };
+          } else {
+            bindingSubcheck = {
+              name: 'sp_app_tenant_binding',
+              status: 'unavailable',
+              detail: `Microsoft Graph returned HTTP ${httpCode} while reading the service principal.`,
+            };
+          }
+        } else {
+          const sp = spRes.body || {};
+          const remoteSpId = typeof sp.id === 'string' ? sp.id.trim().toLowerCase() : '';
+          const remoteAppId = typeof sp.appId === 'string' ? sp.appId.trim().toLowerCase() : '';
+          const remoteOrgId =
+            typeof sp.appOwnerOrganizationId === 'string'
+              ? sp.appOwnerOrganizationId.trim().toLowerCase()
+              : '';
+          const expectedTenantId = (row.tenant_id || '').trim().toLowerCase();
+          if (remoteSpId !== spId || remoteAppId !== appId) {
+            bindingSubcheck = {
+              name: 'sp_app_tenant_binding',
+              status: 'action_required',
+              detail:
+                'Service principal object ID does not belong to the configured application ID.',
+            };
+          } else if (
+            expectedTenantId &&
+            (!isValidGuid(remoteOrgId) || remoteOrgId !== expectedTenantId)
+          ) {
+            bindingSubcheck = {
+              name: 'sp_app_tenant_binding',
+              status: 'action_required',
+              detail:
+                'Service principal appOwnerOrganizationId does not match the configured tenantId.',
+            };
+          } else {
+            bindingSubcheck = {
+              name: 'sp_app_tenant_binding',
+              status: 'passed',
+              detail: 'Service principal matches configured appId and tenantId.',
+            };
+          }
+        }
+      } catch {
+        bindingSubcheck = {
+          name: 'sp_app_tenant_binding',
+          status: 'unavailable',
+          detail: 'Microsoft Graph service principal lookup failed.',
+        };
+      }
     }
 
     // Subcheck 1: No additive org-wide Mail.* Graph appRoleAssignments.
@@ -1794,16 +1939,17 @@ export class OutlookAgentMailbox {
           if (seenPages.has(nextPath)) {
             pageError = {
               status: 502,
-              reason: 'Microsoft Graph appRoleAssignments pagination looped.',
+              detail: 'Microsoft Graph appRoleAssignments pagination looped.',
             };
             break;
           }
           seenPages.add(nextPath);
           const res = await this.graphClient.graph(nextPath);
           if (!res?.ok) {
+            const httpCode = Number.isInteger(res?.status) ? res.status : 502;
             pageError = {
-              status: res?.status || 502,
-              reason: res?.reason || `Graph returned HTTP ${res?.status || 502}.`,
+              status: httpCode,
+              detail: `Microsoft Graph returned HTTP ${httpCode} while reading appRoleAssignments.`,
             };
             break;
           }
@@ -1820,13 +1966,13 @@ export class OutlookAgentMailbox {
               if (nextUrl.origin !== baseUrl.origin || nextUrl.pathname !== baseUrl.pathname) {
                 pageError = {
                   status: 502,
-                  reason: 'Unexpected Microsoft Graph pagination target.',
+                  detail: 'Unexpected Microsoft Graph pagination target.',
                 };
                 break;
               }
               nextPath = `${basePath}${nextUrl.search}`;
             } catch {
-              pageError = { status: 502, reason: 'Invalid Microsoft Graph pagination link.' };
+              pageError = { status: 502, detail: 'Invalid Microsoft Graph pagination link.' };
               break;
             }
           }
@@ -1834,26 +1980,18 @@ export class OutlookAgentMailbox {
         if (!pageError && nextPath) {
           pageError = {
             status: 502,
-            reason: 'Microsoft Graph appRoleAssignments pagination exceeded 20 pages.',
+            detail: 'Microsoft Graph appRoleAssignments pagination exceeded 20 pages.',
           };
         }
         if (pageError) {
-          if (pageError.status === 401 || pageError.status === 403) {
-            orgWideSubcheck = {
-              name: 'org_wide_mail_grants_absent',
-              status: 'missing_privileges',
-              detail: this._scrub(
-                pageError.reason ||
-                  'Insufficient Graph privileges to read appRoleAssignments (403).',
-              ),
-            };
-          } else {
-            orgWideSubcheck = {
-              name: 'org_wide_mail_grants_absent',
-              status: 'unavailable',
-              detail: this._scrub(pageError.reason),
-            };
-          }
+          orgWideSubcheck = {
+            name: 'org_wide_mail_grants_absent',
+            status:
+              pageError.status === 401 || pageError.status === 403
+                ? 'missing_privileges'
+                : 'unavailable',
+            detail: pageError.detail,
+          };
         } else {
           const badRoles = [];
           for (const a of assignments) {
@@ -1879,11 +2017,11 @@ export class OutlookAgentMailbox {
             };
           }
         }
-      } catch (err) {
+      } catch {
         orgWideSubcheck = {
           name: 'org_wide_mail_grants_absent',
           status: 'unavailable',
-          detail: this._scrub(err?.message || 'Graph appRoleAssignments lookup failed.'),
+          detail: 'Graph appRoleAssignments lookup failed.',
         };
       }
     }
@@ -1928,20 +2066,27 @@ export class OutlookAgentMailbox {
       } catch (err) {
         const status =
           err?.status === 401 || err?.status === 403 ? 'missing_privileges' : 'unavailable';
-        const msg = this._scrub(err?.message || 'Exchange probe failed.');
+        const msg =
+          status === 'missing_privileges'
+            ? 'Insufficient privileges to run the Exchange RBAC probe.'
+            : 'Exchange RBAC probe failed.';
         allowedSubcheck = { name: 'allowed_mailbox_probe', status, detail: msg };
         deniedSubcheck = { name: 'denied_mailbox_probe', status, detail: msg };
       }
     }
 
-    const subchecks = [orgWideSubcheck, allowedSubcheck, deniedSubcheck];
+    const subchecks = [bindingSubcheck, orgWideSubcheck, allowedSubcheck, deniedSubcheck];
     const overall = this._rollupSubchecks(subchecks);
 
     let summary =
       'Dedicated app identity verified with strict mailbox boundaries and zero org-wide Mail.* grants.';
     let nextAction = null;
     let actor = 'none';
-    if (orgWideSubcheck.status === 'action_required') {
+    if (bindingSubcheck.status === 'action_required') {
+      summary = 'Service principal does not match configured appId or tenantId.';
+      nextAction = bindingSubcheck.detail;
+      actor = 'microsoft_admin';
+    } else if (orgWideSubcheck.status === 'action_required') {
       summary = 'Org-wide Microsoft Graph Mail.* roles are assigned to this app.';
       nextAction = orgWideSubcheck.detail;
       actor = 'microsoft_admin';
@@ -1997,7 +2142,7 @@ export class OutlookAgentMailbox {
       return {
         name,
         status: result.status,
-        detail: result.detail ? this._scrub(result.detail) : `${name}: ${result.status}.`,
+        detail: `${name} reported status ${result.status} for ${target}.`,
       };
     }
     if (
@@ -2009,7 +2154,7 @@ export class OutlookAgentMailbox {
       return {
         name,
         status: 'missing_privileges',
-        detail: this._scrub(result.detail || `Insufficient privileges to probe ${target}.`),
+        detail: `Insufficient privileges to probe ${target}.`,
       };
     }
     if (typeof result.inScope === 'boolean') {
@@ -2033,7 +2178,7 @@ export class OutlookAgentMailbox {
     return {
       name,
       status: 'unavailable',
-      detail: this._scrub(result.detail || `No conclusive probe result for ${target}.`),
+      detail: `No conclusive probe result for ${target}.`,
     };
   }
 
@@ -2082,13 +2227,11 @@ export class OutlookAgentMailbox {
           id: 'mail_flow_rules',
           label,
           status: res.status,
-          summary: this._scrub(res.summary || `Mail flow rules check: ${res.status}.`),
-          detail: res.detail ? this._scrub(res.detail) : null,
+          summary: `Mail flow rules check reported status ${res.status}.`,
+          detail: null,
           nextAction:
-            res.status === 'passed'
-              ? null
-              : this._scrub(res.nextAction || `Verify in Exchange Online PowerShell: ${verifyCmd}`),
-          actor: res.status === 'passed' ? 'none' : res.actor || 'microsoft_admin',
+            res.status === 'passed' ? null : `Verify in Exchange Online PowerShell: ${verifyCmd}`,
+          actor: res.status === 'passed' ? 'none' : 'microsoft_admin',
           checkedAt,
           subchecks: [],
         };
@@ -2116,7 +2259,7 @@ export class OutlookAgentMailbox {
         status: 'action_required',
         summary:
           'Internal-only transport rules are missing, disabled, or not scoped to internal mail.',
-        detail: res?.detail ? this._scrub(res.detail) : null,
+        detail: null,
         nextAction: `Re-run the generated PowerShell script or verify: ${verifyCmd}`,
         actor: 'microsoft_admin',
         checkedAt,
@@ -2133,7 +2276,10 @@ export class OutlookAgentMailbox {
           status === 'missing_privileges'
             ? 'Insufficient privileges to read Exchange transport rules.'
             : 'Exchange transport rule probe failed.',
-        detail: this._scrub(err?.message || 'Exchange probe error'),
+        detail:
+          status === 'missing_privileges'
+            ? 'Exchange probe returned HTTP 401/403.'
+            : 'Exchange probe request failed.',
         nextAction: `Verify in Exchange Online PowerShell: ${verifyCmd}`,
         actor: 'microsoft_admin',
         checkedAt,
@@ -2175,11 +2321,10 @@ export class OutlookAgentMailbox {
           id: 'inbound_subscription',
           label,
           status: res.status,
-          summary: this._scrub(res.summary || `Inbound subscription check: ${res.status}.`),
-          detail: res.detail ? this._scrub(res.detail) : null,
-          nextAction:
-            res.status === 'passed' ? null : this._scrub(res.nextAction || defaultNextAction),
-          actor: res.status === 'passed' ? 'none' : res.actor || 'hub_admin',
+          summary: `Inbound subscription check reported status ${res.status}.`,
+          detail: null,
+          nextAction: res.status === 'passed' ? null : defaultNextAction,
+          actor: res.status === 'passed' ? 'none' : 'hub_admin',
           checkedAt,
           subchecks: [],
         };
@@ -2212,7 +2357,7 @@ export class OutlookAgentMailbox {
         label,
         status: 'action_required',
         summary: `Inbound subscription check failed: ${problems.join(', ')}.`,
-        detail: res?.detail ? this._scrub(res.detail) : null,
+        detail: null,
         nextAction: defaultNextAction,
         actor: 'hub_admin',
         checkedAt,
@@ -2229,7 +2374,10 @@ export class OutlookAgentMailbox {
           status === 'missing_privileges'
             ? 'Insufficient privileges to inspect the inbound Graph subscription.'
             : 'Inbound subscription probe failed.',
-        detail: this._scrub(err?.message || 'Subscription probe error'),
+        detail:
+          status === 'missing_privileges'
+            ? 'Subscription probe returned HTTP 401/403.'
+            : 'Subscription probe request failed.',
         nextAction: defaultNextAction,
         actor: 'hub_admin',
         checkedAt,
@@ -2357,12 +2505,10 @@ export class OutlookAgentMailbox {
         id: 'governed_reply_path',
         label,
         status: 'action_required',
-        summary: this._scrub(res?.summary || 'Governed reply path is not ready.'),
-        detail: res?.detail ? this._scrub(res.detail) : null,
-        nextAction: this._scrub(
-          res?.nextAction || 'Fix the governed reply path and re-run Verify.',
-        ),
-        actor: res?.actor || 'hub_admin',
+        summary: 'Governed reply path is not ready.',
+        detail: null,
+        nextAction: 'Fix the governed reply path and re-run Verify.',
+        actor: 'hub_admin',
         checkedAt,
         subchecks: [],
       };
@@ -2374,7 +2520,10 @@ export class OutlookAgentMailbox {
         label,
         status,
         summary: 'Governed reply path probe failed.',
-        detail: this._scrub(err?.message || 'Reply path probe error'),
+        detail:
+          status === 'missing_privileges'
+            ? 'Governed reply path probe returned HTTP 401/403.'
+            : 'Governed reply path probe request failed.',
         nextAction: 'Retry verification once the governed reply path is reachable.',
         actor: 'hub_admin',
         checkedAt,
@@ -2546,6 +2695,32 @@ export class OutlookAgentMailbox {
           kind: 'bound_to_other_spoke',
           message:
             'Configured Entra app or service principal identity is already assigned to another spoke (including disabled spokes until its Exchange grants are revoked).',
+          blockingChecks: [
+            {
+              id: 'access_boundaries',
+              status: 'action_required',
+              nextAction:
+                'Configure a dedicated Entra app and service principal identity for this spoke.',
+            },
+          ],
+        },
+      );
+    }
+
+    const fleetCollision = await this._checkFleetAppCollision(
+      slug,
+      row.app_id,
+      row.service_principal_object_id,
+    );
+    if (fleetCollision.collision) {
+      throw new HttpError(
+        409,
+        'Configured Entra app or service principal identity is already declared in fleet graph-permissions manifests; a dedicated per-spoke app is required.',
+        {
+          error: 'identity_collision',
+          kind: 'bound_to_other_spoke',
+          message:
+            'Configured Entra app or service principal identity is already declared in fleet graph-permissions manifests; a dedicated per-spoke app is required.',
           blockingChecks: [
             {
               id: 'access_boundaries',

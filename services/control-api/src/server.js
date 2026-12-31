@@ -1727,6 +1727,7 @@ async function main() {
     bindings: loadedEmailTurns.bindings,
     consumerBound: loadedEmailTurns.consumerBound,
     enqueue: (...args) => enqueueEmailTurn(pool, audit, ...args),
+    checkActivation: (...args) => outlookAgentMailbox.assertEmailTurnAllowed(...args),
   };
   const outlookProbes = createOutlookMailboxProbes(process.env);
   for (const err of outlookProbes.errors) {
