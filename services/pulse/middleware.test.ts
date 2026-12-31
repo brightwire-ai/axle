@@ -140,9 +140,9 @@ describe('Pulse middleware session policy', () => {
       lastActivityAt: NOW - ACTIVITY_TOUCH_INTERVAL_MS - 1_000,
     };
     expect((await middleware(req('/api/auth/session'))).status).toBe(200);
-    expect(
-      (await middleware(req('/api/auth/session-expired?callbackUrl=%2Fmodels'))).status,
-    ).toBe(200);
+    expect((await middleware(req('/api/auth/session-expired?callbackUrl=%2Fmodels'))).status).toBe(
+      200,
+    );
     expect(jwtMock.encode).not.toHaveBeenCalled();
   });
 });

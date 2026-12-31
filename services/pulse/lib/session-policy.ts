@@ -86,11 +86,7 @@ function parseOneSafe(env: SessionEnv, name: string, fallback: number): number {
  * 12h / 24h defaults, clamping `maxSeconds >= idleSeconds`.
  */
 export function sessionTimeoutsFromEnv(env: SessionEnv = process.env): SessionTimeouts {
-  const idleSeconds = parseOneSafe(
-    env,
-    'PULSE_SESSION_IDLE_SECONDS',
-    DEFAULT_SESSION_IDLE_SECONDS,
-  );
+  const idleSeconds = parseOneSafe(env, 'PULSE_SESSION_IDLE_SECONDS', DEFAULT_SESSION_IDLE_SECONDS);
   const rawMax = parseOneSafe(env, 'PULSE_SESSION_MAX_SECONDS', DEFAULT_SESSION_MAX_SECONDS);
   return { idleSeconds, maxSeconds: Math.max(rawMax, idleSeconds) };
 }

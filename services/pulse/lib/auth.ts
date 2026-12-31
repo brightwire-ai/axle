@@ -11,7 +11,6 @@ import {
   type RefreshDeps,
 } from '@/lib/human/session';
 import { pulseMode } from '@/lib/modules';
-import { evaluateSession } from '@/lib/session-policy';
 import {
   authorizeOperator,
   isDashboardScopedPath,
@@ -19,6 +18,7 @@ import {
   OPERATOR_SESSION_SECONDS,
   operatorProviderEnabled,
 } from '@/lib/operator';
+import { evaluateSession } from '@/lib/session-policy';
 import {
   claimGroupNames,
   decodeTokenClaims,

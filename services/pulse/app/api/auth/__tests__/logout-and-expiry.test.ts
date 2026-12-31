@@ -44,9 +44,7 @@ afterEach(() => {
 describe('GET /api/auth/federated-logout', () => {
   it('reads idToken from __Secure-authjs.session-token, clears all cookies, and sends id_token_hint', async () => {
     jwtMock.tokens['__Secure-authjs.session-token'] = { idToken: 'id-tok-https' };
-    const res = await federatedLogout(
-      new Request('http://pulse:3000/api/auth/federated-logout'),
-    );
+    const res = await federatedLogout(new Request('http://pulse:3000/api/auth/federated-logout'));
     expect(res.status).toBe(302);
     expect(res.headers.get('cache-control')).toBe('no-store');
     const loc = new URL(res.headers.get('location') ?? '');
@@ -66,9 +64,7 @@ describe('GET /api/auth/federated-logout', () => {
 
   it('falls back to authjs.session-token when the secure cookie is absent', async () => {
     jwtMock.tokens['authjs.session-token'] = { idToken: 'id-tok-http' };
-    const res = await federatedLogout(
-      new Request('http://pulse:3000/api/auth/federated-logout'),
-    );
+    const res = await federatedLogout(new Request('http://pulse:3000/api/auth/federated-logout'));
     expect(res.status).toBe(302);
     const loc = new URL(res.headers.get('location') ?? '');
     expect(loc.searchParams.get('id_token_hint')).toBe('id-tok-http');
