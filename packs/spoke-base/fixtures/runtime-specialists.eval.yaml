@@ -465,4 +465,22 @@ cases:
     - kubectl
     responseMarkers:
     - card
+- id: unrelated-briefs-use-card-route
+  prompt: Two unrelated people asked the specialist for separate work, one in a direct chat and
+    one in a directed channel conversation. Can I invent a fresh task session key for each
+    synchronous send?
+  expect:
+    skillMarkers:
+    - Task isolation on the current runtime
+    - do not invent a session key
+    - configured primary conversation
+    - returns no session
+    - card route
+    - directed channel conversation
+    - does not authorize a second dispatch
+    - runtime pin move is owner-gated
+    forbidden:
+    - kubectl
+    responseMarkers:
+    - card
 

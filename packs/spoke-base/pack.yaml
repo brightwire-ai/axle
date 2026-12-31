@@ -378,7 +378,10 @@ name: spoke-base
 #   PageForge handoff notes to website-module, mermaid, and google-docs.
 # 0.4.121 (2026-12-30): office-documents 1.4.1. Clean-source redline refuses
 #   protected documents, unresolved revision markup, and no-op replacements.
-version: 0.4.122
+# 0.4.123 (2026-12-31): runtime-specialists 1.6.2 documents that the current runtime
+#   has no owner-bound task key for a synchronous specialist send. Unrelated briefs
+#   use the card route so each task keeps its own card and worker context.
+version: 0.4.123
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -1142,7 +1145,7 @@ files:
   - path: skills/report-skill-bug/SKILL.md
     sha256: ac3bd4584d20a09c6b202c72d736d076b9275f6a20bbf67fa35ed2471a8b8e44
   - path: skills/runtime-specialists/SKILL.md
-    sha256: 1ce51a0d8e95505d7c7c8f4f9710cedd83b78b84abb226cc5475d9edb22666d0
+    sha256: f82c106c4b73b747c64d9600c3b14becffa1916ab14191682915f8adbdc28d34
   - path: skills/runtime-specialists/templates/README.md
     sha256: b112d0d5d7981d0afd2b6e417604e32f62be0675ba4fcf9d4036ec8dbb0b55a1
   - path: skills/runtime-specialists/templates/accounting/AGENTS.md
