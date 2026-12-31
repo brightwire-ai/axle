@@ -1057,7 +1057,7 @@ files:
   - path: skills/client-skill-authoring/SKILL.md
     sha256: 350e9b41218ffc31e90e9b4e463e5419b15d0360a092d0b229cbfe7ea5dfa787
   - path: skills/coder-dispatch/SKILL.md
-    sha256: 8c84ff37d74ee1a1cf3bd8bb85883097246137e1f40712a37e9027d9dc1c636f
+    sha256: 5e65ec7a296facf056a048f5c75d622b4ce5d5800432476be009680b40e91cb2
   - path: skills/critical-review/SKILL.md
     sha256: 9e71f4cc6ea84b935784260fd1d53283648bb44fc143d1f37530bfee8d53b5fa
   - path: skills/crm-module/SKILL.md

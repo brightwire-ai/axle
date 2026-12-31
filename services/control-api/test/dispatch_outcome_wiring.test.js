@@ -1670,6 +1670,31 @@ test('N3: unknown subagent directive status is classified as failed and inventor
   assert.match(schema, /LIMIT|SUBAGENT|params->>'cardId'/);
 });
 
+test('latest relevant run: fail then success then plain re-dispatch is not 409', async () => {
+  const rig = setupRig();
+  const first = await rig.runners.dispatchCard({ card: CARD_URL }, HUB_AGENT);
+  const failed = rig.pool.tables.runners.find((r) => r.id === first.id);
+  failed.status = 'failed';
+  await assert.rejects(
+    rig.runners.dispatchCard({ card: CARD_URL }, HUB_AGENT),
+    (err) =>
+      err.status === 409 &&
+      err.details?.classification?.reason === 'unacknowledged-terminal-failure',
+  );
+  const laterSuccess = {
+    ...failed,
+    id: 'later-success-run',
+    status: 'succeeded',
+    dispatch_generation: (Number(failed.dispatch_generation) || 1) + 1,
+    created_at: new Date(Date.parse(failed.created_at || Date.now()) + 1000).toISOString(),
+  };
+  rig.pool.tables.runners.push(laterSuccess);
+  const third = await rig.runners.dispatchCard({ card: CARD_URL }, HUB_AGENT);
+  assert.notEqual(third.id, first.id);
+  assert.notEqual(third.id, laterSuccess.id);
+  assert.equal(rig.kube.jobs.length, 2);
+});
+
 test('N3: subagent recovery is recorded before the directive is created', async () => {
   const dirPool = new FakePool();
   const directives = new Directives({

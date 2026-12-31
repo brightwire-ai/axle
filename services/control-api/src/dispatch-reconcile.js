@@ -46,6 +46,43 @@ function sameKnownBrief(a, b) {
   return left != null && right != null && left === right;
 }
 
+function rowCreatedMs(row) {
+  const raw = row?.createdAt ?? row?.created_at ?? null;
+  const ms = raw == null ? NaN : Date.parse(raw);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function rowGeneration(row) {
+  const gen = Number(row?.dispatchGeneration ?? row?.dispatch_generation);
+  return Number.isFinite(gen) ? gen : 0;
+}
+
+/** Newest matched row: higher generation, then later created_at, then id. */
+function latestRelevantRun(rows) {
+  let latest = null;
+  for (const row of rows) {
+    if (!isPlainObject(row)) continue;
+    if (!latest) {
+      latest = row;
+      continue;
+    }
+    const genDelta = rowGeneration(row) - rowGeneration(latest);
+    if (genDelta > 0) {
+      latest = row;
+      continue;
+    }
+    if (genDelta < 0) continue;
+    const timeDelta = rowCreatedMs(row) - rowCreatedMs(latest);
+    if (timeDelta > 0) {
+      latest = row;
+      continue;
+    }
+    if (timeDelta < 0) continue;
+    if (String(row.id || '') > String(latest.id || '')) latest = row;
+  }
+  return latest;
+}
+
 /**
  * Validate and normalize an optional `submission` reconciliation object.
  * Allowed keys: `acknowledged` (boolean, required), `runnerId` (string | null),
@@ -1120,22 +1157,21 @@ async function evaluateInventoryGate(
     return newGeneration();
   }
 
-  // Metadata-omitted holds apply to failed or timed-out rows. succeeded, cancelled,
-  // and needs-input release the lease so an unchanged re-dispatch can start the
-  // next generation. Lost-response holds still apply when submission metadata is
-  // present, including late success after a client timeout.
-  const holdPrior = matchedPrior.filter((r) => {
-    const status = normalizeRunnerStatus(r.status);
-    return status === 'failed' || status === 'timed-out';
-  });
-  if (holdPrior.length === 0) {
+  // Metadata-omitted holds follow the latest relevant run. A later succeeded,
+  // cancelled, or needs-input row releases an earlier failed or timed-out row so
+  // an unchanged re-dispatch can start the next generation. Lost-response holds
+  // still apply when submission metadata is present, including late success
+  // after a client timeout.
+  const latest = latestRelevantRun(matchedPrior);
+  const latestStatus = latest ? normalizeRunnerStatus(latest.status) : null;
+  if (latestStatus !== 'failed' && latestStatus !== 'timed-out') {
     return newGeneration();
   }
 
   const decision = classifyDispatchOutcome({
     cardId: effectiveCardId,
     submission: probeSub,
-    inventory: holdPrior,
+    inventory: [latest],
     inventoryComplete: true,
     recoveryAttempts: null,
     ownershipOk: true,
