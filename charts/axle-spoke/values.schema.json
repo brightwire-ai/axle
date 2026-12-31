@@ -3108,6 +3108,64 @@
         }
       }
     },
+    "tenantMcpServers": {
+      "type": "array",
+      "description": "Tenant-built MCP servers registered on this spoke. Default empty. Each entry is validated at render: risk tier per tool, declared egress, status smoke tool, digest-pinned image, and signature reference. Registration does not add egress or credentials.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "image", "signatureRef", "egress", "tools"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,30}[a-z0-9]$"
+          },
+          "image": {
+            "$ref": "#/$defs/digestImage"
+          },
+          "signatureRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "identityMode": {
+            "type": "string",
+            "enum": ["service", "delegated-user"]
+          },
+          "url": {
+            "type": "string",
+            "pattern": "^$|^https://[^\\s]+$"
+          },
+          "egress": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["hosts"],
+              "properties": {
+                "description": { "type": "string" },
+                "hosts": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
+              }
+            }
+          },
+          "tools": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "tier"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "tier": { "type": "string", "enum": ["read", "write", "destructive"] }
+              }
+            }
+          }
+        }
+      }
+    },
     "drawioEditor": {
       "type": "object",
       "additionalProperties": false,

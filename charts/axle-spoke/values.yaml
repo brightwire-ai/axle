@@ -1628,4 +1628,12 @@ drawioEditor:
       memory: 128Mi
       ephemeral-storage: 128Mi
 
+# Tenant-built MCP servers registered on this spoke. Default empty: no tenant
+# server is present until a fleet values file lists one. Each entry is a
+# tools.yaml-shaped manifest (risk tier per tool, declared egress, status smoke
+# tool, digest-pinned image, signature reference). The chart renders a loopback
+# client through the sidecar JWT proxy and does not add egress or credentials.
+# Runbook: docs/runbooks/tenant-mcp-server-onboarding.md.
+tenantMcpServers: []
+
 
