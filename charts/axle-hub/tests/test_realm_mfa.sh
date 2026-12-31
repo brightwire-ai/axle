@@ -377,7 +377,7 @@ STUB_USERS=$USERS STUB_CREDS=$CREDS run_fn ensure_otp_flow hub 2>"$work/err" >/d
 # Recovery-code backfill pages past 1000 enabled users instead of failing the Job.
 reset_stub
 PAGE1=$(jq -nc '[range(1000) | {id:("p"+tostring), username:("page"+tostring), requiredActions:[]}]')
-STUB_USERS=$PAGE1 STUB_USERS_PAGE='[{"id":"u1","username":"casey","requiredActions":[]}]' STUB_CREDS='{"u1":[{"type":"otp"}]}' \
+STUB_USERS=$PAGE1 STUB_USERS_PAGE='[{"id":"u1","username":"example-admin","requiredActions":[]}]' STUB_CREDS='{"u1":[{"type":"otp"}]}' \
   run_fn ensure_second_factor_actions hub 2>"$work/err" \
   || fail "ensure_second_factor_actions paged users: $(cat "$work/err")"
 grep -q "^GET /realms/hub/users?max=1000&enabled=true&first=1000\$" "$work/calls" || fail "backfill must page past 1000 users"
