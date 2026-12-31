@@ -2,7 +2,13 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { cfGetDnsRecord, cfListDnsRecords, cfListZones, cfVerifyToken } from '../cloudflare.js';
+import {
+  CloudflareApiError,
+  cfGetDnsRecord,
+  cfListDnsRecords,
+  cfListZones,
+  cfVerifyToken,
+} from '../cloudflare.js';
 
 const originalFetch = globalThis.fetch;
 const creds = { slug: 'alpha', apiToken: 'tok-alpha', accountId: 'acct-alpha' };
@@ -107,8 +113,8 @@ test('upstream HTTP errors fail closed without echoing the bearer token', async 
   await assert.rejects(
     () => cfListZones(creds),
     (err: unknown) => {
-      assert.ok(err instanceof Error);
-      assert.match(err.message, /denied/);
+      assert.ok(err instanceof CloudflareApiError);
+      assert.equal(err.status, 401);
       assert.doesNotMatch(err.message, /tok-alpha|Bearer /);
       return true;
     },
