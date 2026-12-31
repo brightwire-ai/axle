@@ -290,6 +290,18 @@
         },
         "adminGroup": { "type": "string" },
         "viewerGroup": { "type": "string" },
+        "sessionIdleSeconds": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 86400,
+          "description": "Pulse session idle timeout in seconds (aligned with Keycloak ssoSessionIdleTimeout; default 43200 = 12h)."
+        },
+        "sessionMaxSeconds": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 86400,
+          "description": "Pulse absolute session max lifespan in seconds (must be >= sessionIdleSeconds, aligned with Keycloak ssoSessionMaxLifespan; default 86400 = 24h)."
+        },
         "featureFlags": {
           "type": "object",
           "additionalProperties": {

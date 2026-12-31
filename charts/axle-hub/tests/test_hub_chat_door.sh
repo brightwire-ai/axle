@@ -29,6 +29,7 @@ render "${BASE[@]}" --set assistantQueue.enabled=false \
 
 for f in "$tmp/off.yaml" "$tmp/door-off.yaml" "$tmp/queue-off.yaml"; do
   assert_not_grep 'axle-ingress-control-api-hub-chat' "$f" "hub-chat NetworkPolicy must stay absent when off ($f)"
+  assert_not_grep 'axle-egress-keycloak-hub-chat' "$f" "keycloak hub-chat egress NetworkPolicy must stay absent when off ($f)"
 done
 
 python3 - "$tmp/off.yaml" "$tmp/door-off.yaml" <<'PY' || fail "off-flag NetworkPolicies and realms.json must match"
@@ -100,6 +101,17 @@ assert np["spec"]["ingress"] == [{
 # Role in hub namespace exists for the client secret
 roles = [d for d in docs if d["kind"] == "Role" and d["metadata"]["namespace"] == "hub"]
 assert roles, "expected realm bootstrap Role in namespace hub"
+
+# NetworkPolicy allowing Keycloak pods to reach Hub Chat back-channel logout endpoint
+kc_eg = next((d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "axle-egress-keycloak-hub-chat"), None)
+assert kc_eg is not None, "missing axle-egress-keycloak-hub-chat NetworkPolicy"
+assert kc_eg["spec"]["egress"] == [{
+    "to": [{
+        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "hub"}},
+        "podSelector": {"matchLabels": {"axle.dev/module": "open-webui", "axle.dev/component": "open-webui"}},
+    }],
+    "ports": [{"port": 8080, "protocol": "TCP"}],
+}], kc_eg["spec"]["egress"]
 
 # Realm bootstrap ConfigMap: realms.json has hub-chat-admins + hub-chat with door audience & includeAmr
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and "realms.json" in d.get("data", {}))
@@ -224,8 +236,8 @@ done
   # shellcheck disable=SC1091
   source "$tmp/fns.sh"
 
-  # Case A: hub-chat with customAudiences + includeAmr (no requireOtp)
-  ensure_client hub '{"clientId":"hub-chat","secretName":"keycloak-client-hub-chat","namespace":"hub","customAudiences":["assistant-openwebui"],"includeAmr":true,"redirectUris":["https://chat.example.test/oauth/oidc/callback"]}' scope-groups
+  # Case A: hub-chat with customAudiences + includeAmr (no requireOtp) + backchannelLogoutUrl
+  ensure_client hub '{"clientId":"hub-chat","secretName":"keycloak-client-hub-chat","namespace":"hub","customAudiences":["assistant-openwebui"],"includeAmr":true,"backchannelLogoutUrl":"http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout","redirectUris":["https://chat.example.test/oauth/oidc/callback"]}' scope-groups
   cp "$tmp/last-client.json" "$tmp/client-a.json"
 
   # Case B: both requireOtp and includeAmr -> exactly one oidc-amr-mapper, and OTP executions get AMR refs
@@ -245,6 +257,8 @@ assert len(aud_m) == 1 and aud_m[0]["config"]["included.custom.audience"] == "as
 assert aud_m[0]["config"]["access.token.claim"] == "true" and aud_m[0]["config"]["id.token.claim"] == "false"
 assert "included.client.audience" not in aud_m[0]["config"]
 assert len(amr_m) == 1 and amr_m[0]["config"] == {"id.token.claim": "true", "access.token.claim": "true", "claim.name": "amr"}, amr_m
+assert ca["attributes"]["backchannel.logout.url"] == "http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout", ca["attributes"]
+assert ca["attributes"]["backchannel.logout.session.required"] == "true", ca["attributes"]
 assert "authenticationFlowBindingOverrides" not in ca
 
 cb = json.load(open(sys.argv[2]))

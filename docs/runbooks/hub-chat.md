@@ -15,6 +15,7 @@ When `hub.enabled: true` is set on `module-open-webui`:
   - Auxiliary features, sharing, export, rating, and cross-user admin chat access off (`ENABLE_EVALUATION_ARENA_MODELS`, `ENABLE_NOTES`, `ENABLE_AUTOMATIONS`, `ENABLE_MEMORIES`, `ENABLE_CODE_EXECUTION`, `ENABLE_CODE_INTERPRETER`, `ENABLE_COMMUNITY_SHARING`, `ENABLE_MESSAGE_RATING`, `ENABLE_ADMIN_EXPORT`, `ENABLE_ADMIN_CHAT_ACCESS`, `ENABLE_CHANNELS`, and the corresponding `USER_PERMISSIONS_CHAT_*` / `USER_PERMISSIONS_FEATURES_*` flags all `false`).
   - File extraction and embedding bypassed (`BYPASS_EMBEDDING_AND_RETRIEVAL=true`, `CONTENT_EXTRACTION_ENGINE=""`, `RAG_EMBEDDING_ENGINE=""`, `OFFLINE_MODE=true`, `HF_HUB_OFFLINE=1`).
   - Session lifetime bounded (`JWT_EXPIRES_IN` defaults to `12h` and is rejected if greater than `hub.maxSessionSeconds`, default `43200` seconds = hub realm `ssoSessionIdleTimeout`).
+  - SSO auto-redirect and unified logout: `sso.autoRedirect` defaults to `true` in the hub profile (`OAUTH_AUTO_REDIRECT=true`) so launching Hub Chat from Hub Pulse reuses the active Keycloak SSO session without a second sign-in prompt (`#96`). `ENABLE_OAUTH_BACKCHANNEL_LOGOUT=true` and `WEBUI_AUTH_SIGNOUT_REDIRECT_URL` (defaulting to Keycloak's `end_session_endpoint`, overridable via `hub.signOutRedirectUrl`) end both sessions together on sign-out.
 - **Frame ancestors:** `CONTENT_SECURITY_POLICY` is set to `frame-ancestors 'self'` plus any `https://` origins listed in `hub.frameAncestors` (for example the hub Pulse origin).
 
 ## Operator prerequisites (human steps)
@@ -50,6 +51,8 @@ Each hub that adopts Hub Chat performs these steps in its own cloud account and 
                  - https://<chat-hostname>/oauth/oidc/callback
                webOrigins:
                  - https://<chat-hostname>
+               backchannelLogoutUrl: http://open-webui.hub.svc.cluster.local:8080/oauth/backchannel-logout
+               backchannelLogoutSessionRequired: true
      ```
 
    - **Audience (PRD N13):** `customAudiences` must name the Open WebUI door's own audience (for example `assistant-openwebui`) and **never** `control-api`. The realm bootstrap template fails closed if `control-api` is configured on the Hub Chat client.

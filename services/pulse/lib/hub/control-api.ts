@@ -31,6 +31,12 @@ export interface HubClientOptions {
   token?: string;
   /** The signed-in hub admin's access token (lib/hub/human-token.ts). Reads marked `human-preferred` use it. */
   humanToken?: string | null;
+  /**
+   * Whether a read may fall back to the Pulse service token when `humanToken` is absent.
+   * Defaults to true for valid viewer sessions and transient `retry` states; set false for
+   * expired or unauthenticated user sessions so Pulse never silently reads as the service token.
+   */
+  allowServiceFallback?: boolean;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
@@ -695,6 +701,9 @@ export function hubClient(opts: HubClientOptions = {}) {
     async read<T>(path: string, readOpts: HubReadOptions = {}): Promise<HubResult<T>> {
       const route = matchHubRoute('GET', path);
       if (!route) return { ok: false, status: 0, notice: NOT_ROUTED };
+      if (opts.allowServiceFallback === false && !humanToken) {
+        return { ok: false, status: 401, notice: HUMAN_REQUIRED };
+      }
       const principal = principalFor(route, Boolean(humanToken));
       if (!principal) return { ok: false, status: 401, notice: HUMAN_REQUIRED };
       const bearer = principal === 'human' ? humanToken : token;

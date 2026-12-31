@@ -14,6 +14,7 @@ import { HubHeader } from '@/components/hub/hub-ui';
 import { auth } from '@/lib/auth';
 import { isAdmin, type PulseUser } from '@/lib/auth-types';
 import { loadHubDeploymentGithubAppStatus } from '@/lib/hub/deployment-github-app';
+import { redirectExpiredHubSession } from '@/lib/hub/gate';
 import { loadHubGithubGovernance } from '@/lib/hub/github-governance';
 import { hubCaller } from '@/lib/hub/human-token';
 import { loadHubPlatformCapabilities } from '@/lib/hub/platform-capabilities';
@@ -112,6 +113,9 @@ export default async function HubGithubGovernancePage({
   }
   const resolvedParams = searchParams ? await searchParams : undefined;
   const caller = await hubCaller();
+  if (caller.admin && caller.humanState === 'reauth') {
+    await redirectExpiredHubSession('/admin/github');
+  }
   const clientOpts = caller.humanToken ? { humanToken: caller.humanToken } : {};
   const [res, capsRes, publishRunnerRes, deploymentAppRes] = await Promise.all([
     loadHubGithubGovernance(clientOpts),

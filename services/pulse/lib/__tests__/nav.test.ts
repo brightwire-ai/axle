@@ -25,7 +25,7 @@ describe('hub navigation', () => {
       'Model usage',
     ]);
     expect(items.find((i) => i.label === 'Hub Admin Assistant')).toEqual({
-      href: 'https://chat.example.test/',
+      href: '/api/hub/assistant/launch',
       label: 'Hub Admin Assistant',
       icon: 'smart_toy',
       external: true,
@@ -48,12 +48,23 @@ describe('hub navigation', () => {
       },
     });
     expect(items.find((i) => i.label === 'Hub Admin Assistant')).toEqual({
-      href: 'https://assistant.example.test/',
+      href: '/api/hub/assistant/launch',
       label: 'Hub Admin Assistant',
       icon: 'smart_toy',
       external: true,
       group: 'primary',
     });
+    const viewer = buildNavItems({
+      mode: 'hub',
+      features: {},
+      modules: ['fleet'],
+      hubAdminAccess: false,
+      serviceUrls: {
+        'assistant-chat': 'https://assistant.example.test',
+        chat: 'https://threads.example.test',
+      },
+    });
+    expect(viewer.some((i) => i.label === 'Hub Admin Assistant')).toBe(false);
     expect(items.filter((i) => i.group === 'more')).toEqual([
       {
         href: 'https://threads.example.test',

@@ -32,6 +32,8 @@ describe('runtime config (schemas/pulse-config.json)', () => {
       publicUrl: 'https://sample-pulse.example.test',
     });
     expect(cfg.auth.realm).toBe('client-sample');
+    expect(cfg.auth.sessionIdleSeconds).toBe(43_200);
+    expect(cfg.auth.sessionMaxSeconds).toBe(86_400);
     expect(cfg.controlApi).toEqual({
       url: 'http://control-api.platform.svc:8080',
       tokenPresent: true,
@@ -212,5 +214,30 @@ describe('website review config (WR07)', () => {
   it('does not treat WEBSITE_PAGE_GROUPS as a service URL', () => {
     const cfg = buildConfig({ ...good, WEBSITE_PAGE_GROUPS: '[]' });
     expect(Object.keys(cfg.serviceUrls)).not.toContain('website-page-groups');
+  });
+});
+
+describe('session timeout config (#98)', () => {
+  it('accepts valid session timeout overrides and rejects invalid or inverted values', () => {
+    const cfg = buildConfig({
+      ...good,
+      PULSE_SESSION_IDLE_SECONDS: '3600',
+      PULSE_SESSION_MAX_SECONDS: '14400',
+    });
+    expect(cfg.auth.sessionIdleSeconds).toBe(3600);
+    expect(cfg.auth.sessionMaxSeconds).toBe(14_400);
+    expect(() => buildConfig({ ...good, PULSE_SESSION_IDLE_SECONDS: 'abc' })).toThrow(
+      /PULSE_SESSION_IDLE_SECONDS/,
+    );
+    expect(() => buildConfig({ ...good, PULSE_SESSION_IDLE_SECONDS: '120' })).toThrow(
+      /between 300 and 86400/,
+    );
+    expect(() =>
+      buildConfig({
+        ...good,
+        PULSE_SESSION_IDLE_SECONDS: '7200',
+        PULSE_SESSION_MAX_SECONDS: '3600',
+      }),
+    ).toThrow(/PULSE_SESSION_MAX_SECONDS/);
   });
 });

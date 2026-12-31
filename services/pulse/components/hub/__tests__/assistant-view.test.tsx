@@ -117,7 +117,7 @@ describe('HubAssistantView', () => {
       />,
     );
     expect(html).not.toContain('<iframe');
-    expect(html).toContain('href="https://hub-chat.example.test/"');
+    expect(html).toContain('href="/api/hub/assistant/launch"');
     expect(html).toContain('Open full screen');
     expect(html).toContain('target="_blank"');
     expect(html).toContain('rel="noopener noreferrer"');

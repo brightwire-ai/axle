@@ -310,6 +310,15 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9._:-]{1,64}$"
           }
+        },
+        "backchannelLogoutUrl": {
+          "type": "string",
+          "pattern": "^https?://[^[:space:]]+$",
+          "description": "Optional OIDC back-channel logout URL (sets Keycloak client attribute backchannel.logout.url) so ending a Keycloak SSO session terminates the client session too."
+        },
+        "backchannelLogoutSessionRequired": {
+          "type": "boolean",
+          "description": "Whether Keycloak includes sid in back-channel logout tokens (sets backchannel.logout.session.required; defaults to true when backchannelLogoutUrl is set)."
         }
       }
     },

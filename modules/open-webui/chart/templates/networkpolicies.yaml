@@ -47,6 +47,14 @@ spec:
       ports:
         - port: {{ .Values.openWebui.port }}
           protocol: TCP
+    {{- if and .Values.hub.enabled .Values.sso.enabled }}
+    # In-cluster OIDC back-channel logout from Keycloak (POST /oauth/backchannel-logout, axle #96).
+    - from:
+        {{- include "module.nsPeer" (dict "namespace" $n.keycloak.namespace "podLabels" $n.keycloak.podLabels) | nindent 8 }}
+      ports:
+        - port: {{ .Values.openWebui.port }}
+          protocol: TCP
+    {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

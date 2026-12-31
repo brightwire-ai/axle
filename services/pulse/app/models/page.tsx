@@ -2,7 +2,7 @@ import { HubHeader, HubNotice } from '@/components/hub/hub-ui';
 import { CodingRouteNote, ModelAuthView, SeatPolicyNote } from '@/components/hub/model-auth-view';
 import { RoleModelChoices } from '@/components/hub/role-model-choices';
 import { resolveHubSlug } from '@/lib/hub/assistant';
-import { hubViewer, VIEWER_REQUIRED } from '@/lib/hub/gate';
+import { hubViewer, redirectExpiredHubSession, VIEWER_REQUIRED } from '@/lib/hub/gate';
 import { hubCaller } from '@/lib/hub/human-token';
 import { loadUnifiedModels } from '@/lib/hub/model-auth';
 import { modelAuthGate } from '@/lib/hub/model-auth-gate';
@@ -20,6 +20,9 @@ export const metadata = { title: 'Models & Subscriptions · Pulse' };
 export default async function ModelsPage() {
   if (!(await hubViewer('/models'))) return <p role="alert">{VIEWER_REQUIRED}</p>;
   const caller = await hubCaller();
+  if (caller.admin && caller.humanState === 'reauth') {
+    await redirectExpiredHubSession('/models');
+  }
   const gate = modelAuthGate(caller, '/models');
   const hubSlug = resolveHubSlug();
   const data = await loadUnifiedModels({

@@ -166,7 +166,7 @@ describe('/assistant page gate and rendering', () => {
 
     expect(html).toContain('Hub Admin Assistant');
     expect(html).not.toContain('<iframe');
-    expect(html).toContain('href="https://hub-chat.example.test/"');
+    expect(html).toContain('href="/api/hub/assistant/launch"');
     expect(html).toContain('Open full screen');
     expect(html).toContain('href="/admin"');
     expect(html).toContain('online');

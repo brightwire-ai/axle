@@ -21,6 +21,9 @@ const state = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {} }) }));
 vi.mock('@/lib/hub/gate', () => ({
   hubViewer: async () => state.viewer,
+  redirectExpiredHubSession: async (path: string) => {
+    throw new Error(`REDIRECT /auth/signin?callbackUrl=${encodeURIComponent(path)}`);
+  },
   VIEWER_REQUIRED: 'Viewer role required.',
 }));
 vi.mock('@/lib/hub/human-token', () => ({
@@ -257,17 +260,18 @@ describe('/models unified page', () => {
     expect(state.loads).toEqual([{ includeEmail: false, humanToken: undefined }]);
   });
 
-  it('shows a top reauth banner when an admin session needs re-auth', async () => {
-    for (const humanState of ['reauth', 'none'] as const) {
-      state.admin = true;
-      state.humanToken = null;
-      state.humanState = humanState;
-      const html = renderToStaticMarkup(await ModelsPage());
+  it('redirects an admin whose hub sign-in expired (reauth) without loading Control API state, and shows banner for none', async () => {
+    state.admin = true;
+    state.humanToken = null;
+    state.humanState = 'reauth';
+    await expect(ModelsPage()).rejects.toThrow('REDIRECT /auth/signin?callbackUrl=%2Fmodels');
+    expect(state.loads).toEqual([]);
 
-      expect(html).toContain(
-        'Your hub sign-in has expired: sign in again to connect or change subscriptions',
-      );
-      expect(html).toContain('href="/auth/signin?callbackUrl=%2Fmodels"');
-    }
+    state.humanState = 'none';
+    const html = renderToStaticMarkup(await ModelsPage());
+    expect(html).toContain(
+      'Your hub sign-in has expired: sign in again to connect or change subscriptions',
+    );
+    expect(html).toContain('href="/auth/signin?callbackUrl=%2Fmodels"');
   });
 });

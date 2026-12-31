@@ -600,4 +600,17 @@ describe('hubWrite (the only write path)', () => {
       'The Control API refused this for your account (403: scope requests:approve required). Hub admin actions need the hub realm group `hub-admins`.',
     );
   });
+
+  it('refuses service-token fallback when allowServiceFallback is false (#98)', async () => {
+    const { calls, fetchImpl } = recorder();
+    const res = await hubClient({
+      baseUrl: 'http://control-api:8080',
+      token: SERVICE,
+      humanToken: null,
+      allowServiceFallback: false,
+      fetchImpl,
+    }).read('/api/tenants');
+    expect(res).toEqual({ ok: false, status: 401, notice: HUMAN_REQUIRED });
+    expect(calls).toEqual([]);
+  });
 });

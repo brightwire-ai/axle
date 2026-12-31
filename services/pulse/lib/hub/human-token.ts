@@ -62,10 +62,21 @@ export async function hubCaller(): Promise<HubCaller> {
   return { viewer, admin, humanState: state, humanToken };
 }
 
-/** Options for the read models: the admin's token when there is one, else the service token alone. */
-export async function hubReadOptions(): Promise<{ humanToken?: string }> {
-  const { humanToken } = await hubCaller();
-  return humanToken ? { humanToken } : {};
+/**
+ * Options for the read models: the admin's token when there is one, never falling back to the
+ * service token for an expired (`reauth`) or unauthenticated session. Viewers and transient
+ * `retry` blips keep the service-token read path.
+ */
+export async function hubReadOptions(): Promise<{
+  humanToken?: string;
+  allowServiceFallback?: boolean;
+}> {
+  const { viewer, admin, humanState, humanToken } = await hubCaller();
+  if (humanToken) return { humanToken };
+  if (!viewer || (admin && humanState === 'reauth')) {
+    return { allowServiceFallback: false };
+  }
+  return {};
 }
 
 /**

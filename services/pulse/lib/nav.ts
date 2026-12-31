@@ -140,6 +140,8 @@ export interface NavState {
   identityAdminAccess?: boolean;
   /** Hub mode: true only for a Pulse admin. Support is hidden unless this is true. */
   admin?: boolean;
+  /** Hub mode: false hides Hub Admin Assistant link for non-admin viewers (#96). */
+  hubAdminAccess?: boolean;
 }
 
 /**
@@ -225,26 +227,28 @@ export function buildNavItems(state: NavState | null): NavItem[] {
     const assistantChatUrl = resolveAssistantChatUrl(state.serviceUrls);
     const assistantConfigured =
       Boolean(assistantChatUrl) || enabled.has('assistant') || Boolean(state.features.assistant);
-    const assistant: NavItem[] = assistantConfigured
-      ? assistantChatUrl
-        ? [
-            {
-              href: assistantChatUrl,
-              label: 'Hub Admin Assistant',
-              icon: 'smart_toy',
-              external: true,
-              group: 'primary',
-            },
-          ]
-        : [
-            {
-              href: '/assistant',
-              label: 'Hub Admin Assistant',
-              icon: 'smart_toy',
-              group: 'primary',
-            },
-          ]
-      : [];
+    const assistantAllowed = state.hubAdminAccess !== false;
+    const assistant: NavItem[] =
+      assistantConfigured && assistantAllowed
+        ? assistantChatUrl
+          ? [
+              {
+                href: '/api/hub/assistant/launch',
+                label: 'Hub Admin Assistant',
+                icon: 'smart_toy',
+                external: true,
+                group: 'primary',
+              },
+            ]
+          : [
+              {
+                href: '/assistant',
+                label: 'Hub Admin Assistant',
+                icon: 'smart_toy',
+                group: 'primary',
+              },
+            ]
+        : [];
     const linkOuts: NavItem[] = Object.entries(state.serviceUrls)
       .filter(([id, href]) => {
         if (id === 'assistant-chat' || id === 'assistantchat') return false;

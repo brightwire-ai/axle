@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { isAdmin, isViewer, type PulseUser } from '@/lib/auth-types';
 import { ControlApiError } from '@/lib/control-api';
+import { clearPulseSessionCookies } from '@/lib/session-policy';
 
 /** Session + role gate for /api/admin/*. Viewer for reads, admin for writes. */
 export async function requireRole(
@@ -9,7 +10,18 @@ export async function requireRole(
 ): Promise<{ user: PulseUser } | { response: NextResponse }> {
   const session = await auth();
   const user = session?.user as PulseUser | undefined;
-  if (!user) return { response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) };
+  if (!user) {
+    const res = NextResponse.json(
+      {
+        error: 'Unauthorized: sign in required',
+        code: 'SESSION_EXPIRED',
+        signInPath: '/auth/signin',
+      },
+      { status: 401 },
+    );
+    clearPulseSessionCookies(res);
+    return { response: res };
+  }
   // Operator sessions (MS11) are read-only: refused on every admin-level route before any role check.
   if (level === 'admin' && user.operator === true)
     return {

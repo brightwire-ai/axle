@@ -217,7 +217,9 @@ sso:
   providerName: Sign in with SSO
   scopes: openid email profile
   # Send the browser straight to Keycloak instead of showing the provider button.
-  autoRedirect: false
+  # null defaults to true when hub.enabled=true (avoids a second sign-in prompt
+  # when launching Hub Chat from Hub Pulse, axle #96) and false on spokes.
+  autoRedirect: null
   # OIDC callback path (module.yaml sso.redirectPath).
   redirectPath: /oauth/oidc/callback
 
@@ -351,6 +353,9 @@ hub:
   maxSessionSeconds: 43200
   # Optional https:// origins allowed to frame hub Chat (e.g. hub Pulse origin).
   frameAncestors: []
+  # Optional post-signout redirect URL (WEBUI_AUTH_SIGNOUT_REDIRECT_URL).
+  # Empty defaults to Keycloak end_session_endpoint with client_id and post_logout_redirect_uri.
+  signOutRedirectUrl: ""
   controlApi:
     # Namespace of control-api; empty = platform.namespace.
     namespace: ""

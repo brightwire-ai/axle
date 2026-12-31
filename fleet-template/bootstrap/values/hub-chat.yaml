@@ -69,6 +69,7 @@ sso:
   realm: hub
   clientId: hub-chat
   handoffSecretName: keycloak-client-hub-chat
+  autoRedirect: true
 
 # Hub Chat has no spoke gateway or spoke RAG connections and does not check a LiteLLM model list.
 agents:

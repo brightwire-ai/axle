@@ -21,6 +21,8 @@ assert cfg['PULSE_PROFILE']=='hub',cfg
 assert cfg['KEYCLOAK_REALM']=='hub',cfg
 assert cfg['PULSE_ADMIN_GROUP']=='hub-admins',cfg
 assert cfg['PULSE_VIEWER_GROUP']=='hub-viewers',cfg
+assert cfg['PULSE_SESSION_IDLE_SECONDS']=='43200',cfg
+assert cfg['PULSE_SESSION_MAX_SECONDS']=='86400',cfg
 assert obj('ServiceAccount','pulse')['metadata']['annotations']['iam.gke.io/gcp-service-account']=='hub-pulse@example-project.iam.gserviceaccount.com'
 assert obj('Deployment','pulse')['metadata']['namespace']=='hub'
 secret=obj('ExternalSecret','pulse-secrets')['spec']['data']
@@ -56,5 +58,19 @@ assert_eq "$b" "$a" "checksum/config is stable for the same values"
 
 if render --set tenant.slug=sample --set pulse.enabled=true --set pulse.profile=hub > "$out" 2>&1; then
   fail "hub Pulse profile rendered outside hub mode"
+fi
+render "${hub[@]}" --set pulse.config.sessionIdleSeconds=3600 --set pulse.config.sessionMaxSeconds=14400 > "$out"
+python3 - "$out" <<'PY'
+import sys,yaml
+docs=[d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+cfg=next(d for d in docs if d['kind']=='ConfigMap' and d['metadata']['name']=='pulse-config')['data']
+assert cfg['PULSE_SESSION_IDLE_SECONDS']=='3600',cfg
+assert cfg['PULSE_SESSION_MAX_SECONDS']=='14400',cfg
+PY
+if render "${hub[@]}" --set pulse.config.sessionIdleSeconds=7200 --set pulse.config.sessionMaxSeconds=3600 > "$out" 2>&1; then
+  fail "pulse sessionMaxSeconds < sessionIdleSeconds must fail render"
+fi
+if render "${hub[@]}" --set pulse.config.sessionIdleSeconds=60 > "$out" 2>&1; then
+  fail "pulse sessionIdleSeconds < 300 must fail render"
 fi
 pass

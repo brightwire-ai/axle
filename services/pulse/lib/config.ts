@@ -20,6 +20,7 @@ import {
   pulseMode,
 } from './modules';
 import { validateAgainstSchema } from './schema';
+import { parseSessionTimeoutsStrict } from './session-policy';
 
 export interface PulseConfig {
   mode: 'hub' | 'spoke';
@@ -30,6 +31,8 @@ export interface PulseConfig {
     clientId: string;
     adminGroup: string;
     viewerGroup: string;
+    sessionIdleSeconds: number;
+    sessionMaxSeconds: number;
   };
   controlApi: { url: string; tokenPresent: boolean };
   buckets: { dashboards: string; datasets: string; docs?: string; assets?: string };
@@ -149,6 +152,7 @@ export function buildConfig(env: Env = process.env): PulseConfig {
       if (!(id in features)) features[id] = v.trim().toLowerCase() === 'true';
     }
   }
+  const sessionTimeouts = parseSessionTimeoutsStrict(env);
   const cfg: PulseConfig = {
     mode: pulseMode(env),
     tenant: {
@@ -163,6 +167,8 @@ export function buildConfig(env: Env = process.env): PulseConfig {
       clientId: opt(env, 'KEYCLOAK_CLIENT_ID') ?? 'pulse',
       adminGroup: opt(env, 'PULSE_ADMIN_GROUP') ?? 'pulse-admins',
       viewerGroup: opt(env, 'PULSE_VIEWER_GROUP') ?? 'pulse-viewers',
+      sessionIdleSeconds: sessionTimeouts.idleSeconds,
+      sessionMaxSeconds: sessionTimeouts.maxSeconds,
     },
     controlApi: {
       url: req(env, 'CONTROL_API_URL').replace(/\/+$/, ''),

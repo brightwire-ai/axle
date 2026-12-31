@@ -34,6 +34,8 @@ export interface PulseClientState {
   /** Hub mode: true only when the signed-in human hub admin holds Keycloak console access. */
   identityAdminAccess?: boolean;
   admin?: boolean;
+  /** Hub mode: false hides Hub Admin Assistant link for non-admin viewers. */
+  hubAdminAccess?: boolean;
 }
 
 export function readClientState(): PulseClientState | null {

@@ -189,7 +189,7 @@ export function HubAssistantView({
             </Button>
             {chatUrl ? (
               <a
-                href={chatUrl}
+                href="/api/hub/assistant/launch"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-full bg-brand-purple px-4 py-2 text-sm font-semibold text-brand-surface hover:opacity-95"

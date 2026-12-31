@@ -1,0 +1,148 @@
+import { NextRequest } from 'next/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const jwtMock = vi.hoisted(() => ({
+  tokens: {} as Record<string, Record<string, unknown> | null>,
+  encode: vi.fn(async () => 'reencoded-jwt'),
+}));
+
+vi.mock('next-auth/jwt', () => ({
+  getToken: async (opts: { cookieName?: string }) =>
+    opts.cookieName ? (jwtMock.tokens[opts.cookieName] ?? null) : null,
+  encode: jwtMock.encode,
+}));
+
+import { ACTIVITY_TOUCH_INTERVAL_MS } from './lib/session-policy';
+import { middleware } from './middleware';
+
+const NOW = Date.parse('2026-12-31T12:00:00Z');
+const SECURE = '__Secure-authjs.session-token';
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  process.env.PULSE_MODE = 'hub';
+  process.env.PULSE_AUTH_SECRET = 'x'.repeat(32);
+  process.env.PULSE_SESSION_IDLE_SECONDS = '3600';
+  process.env.PULSE_SESSION_MAX_SECONDS = '7200';
+  jwtMock.tokens = {};
+  jwtMock.encode.mockClear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  delete process.env.PULSE_MODE;
+  delete process.env.PULSE_AUTH_SECRET;
+  delete process.env.PULSE_SESSION_IDLE_SECONDS;
+  delete process.env.PULSE_SESSION_MAX_SECONDS;
+});
+
+function req(path: string, init: { method?: string; cookie?: string } = {}) {
+  const headers = new Headers();
+  if (init.cookie) headers.set('cookie', init.cookie);
+  return new NextRequest(`https://hub-pulse.example.test${path}`, {
+    method: init.method ?? 'GET',
+    headers,
+  });
+}
+
+describe('Pulse middleware session policy', () => {
+  it('allows an active session and slides lastActivityAt after 5 minutes', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW + 7_200_000,
+      lastActivityAt: NOW - ACTIVITY_TOUCH_INTERVAL_MS - 1_000,
+    };
+    const res = await middleware(req('/models', { cookie: `${SECURE}=tok` }));
+    expect(res.status).toBe(200);
+    expect(jwtMock.encode).toHaveBeenCalledTimes(1);
+    expect(jwtMock.encode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        salt: SECURE,
+        maxAge: 3600,
+        token: expect.objectContaining({ lastActivityAt: NOW }),
+      }),
+    );
+    expect(res.cookies.get(SECURE)?.value).toBe('reencoded-jwt');
+    expect(res.cookies.get(SECURE)?.maxAge).toBe(3600);
+  });
+
+  it('clears cookies and redirects pages / 401s APIs on idle timeout', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW + 3_600_000,
+      lastActivityAt: NOW - 3_600_000,
+    };
+    const page = await middleware(req('/models?tab=hub', { cookie: `${SECURE}=tok` }));
+    expect(page.status).toBe(307);
+    expect(page.headers.get('location')).toBe(
+      'https://hub-pulse.example.test/auth/signin?callbackUrl=%2Fmodels%3Ftab%3Dhub',
+    );
+    expect(page.cookies.get(SECURE)?.maxAge).toBe(0);
+
+    const api = await middleware(req('/api/hub/fleet', { cookie: `${SECURE}=tok` }));
+    expect(api.status).toBe(401);
+    expect(await api.json()).toEqual({
+      error: 'Unauthorized: sign in required',
+      code: 'SESSION_EXPIRED',
+      signInPath: '/auth/signin',
+    });
+    expect(api.cookies.get(SECURE)?.maxAge).toBe(0);
+  });
+
+  it('rejects max-lifespan-expired sessions even when recently active', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW - 1,
+      lastActivityAt: NOW - 10_000,
+    };
+    const res = await middleware(req('/models', { cookie: `${SECURE}=tok` }));
+    expect(res.status).toBe(307);
+    expect(res.cookies.get(SECURE)?.maxAge).toBe(0);
+  });
+
+  it('rejects hub sessions whose hub token hit refresh-failed', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      hub: { error: 'refresh-failed' },
+      sessionMaxExpiresAt: NOW + 3_600_000,
+      lastActivityAt: NOW - 1_000,
+    };
+    const res = await middleware(req('/models', { cookie: `${SECURE}=tok` }));
+    expect(res.status).toBe(307);
+    expect(res.cookies.get(SECURE)?.maxAge).toBe(0);
+  });
+
+  it('enforces operator 15-minute expiry and read-only rule', async () => {
+    jwtMock.tokens[SECURE] = {
+      operator: true,
+      operatorExpiresAt: NOW + 60_000,
+    };
+    expect((await middleware(req('/models'))).status).toBe(200);
+    expect(
+      (await middleware(req('/api/hub/requests/r1/decision', { method: 'POST' }))).status,
+    ).toBe(403);
+    expect(jwtMock.encode).not.toHaveBeenCalled();
+
+    jwtMock.tokens[SECURE] = {
+      operator: true,
+      operatorExpiresAt: NOW - 1,
+    };
+    const expired = await middleware(req('/models', { cookie: `${SECURE}=tok` }));
+    expect(expired.status).toBe(307);
+    expect(expired.cookies.get(SECURE)?.maxAge).toBe(0);
+  });
+
+  it('leaves /api/auth/session and /api/auth/session-expired public without touching lastActivityAt', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW + 7_200_000,
+      lastActivityAt: NOW - ACTIVITY_TOUCH_INTERVAL_MS - 1_000,
+    };
+    expect((await middleware(req('/api/auth/session'))).status).toBe(200);
+    expect(
+      (await middleware(req('/api/auth/session-expired?callbackUrl=%2Fmodels'))).status,
+    ).toBe(200);
+    expect(jwtMock.encode).not.toHaveBeenCalled();
+  });
+});

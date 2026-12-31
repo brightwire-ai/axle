@@ -214,6 +214,36 @@ Never anything but empty outside hub mode.
 {{- end -}}
 
 {{/*
+OAUTH_AUTO_REDIRECT value: explicit boolean when set; otherwise true in hub
+profile (avoids a second sign-in prompt when opening Hub Chat from Hub Pulse,
+axle #96) and false on spokes.
+*/}}
+{{- define "module.ssoAutoRedirect" -}}
+{{- if kindIs "invalid" .Values.sso.autoRedirect -}}
+{{- ternary "true" "false" .Values.hub.enabled -}}
+{{- else -}}
+{{- ternary "true" "false" .Values.sso.autoRedirect -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+WEBUI_AUTH_SIGNOUT_REDIRECT_URL for hub Chat: validates explicit https:// URL
+without embedded credentials or whitespace/quotes; defaults to Keycloak's
+end_session_endpoint returning to the Hub Chat origin.
+*/}}
+{{- define "module.hubSignOutRedirectUrl" -}}
+{{- $override := toString (.Values.hub.signOutRedirectUrl | default "") -}}
+{{- if $override -}}
+{{- if not (regexMatch "^https://[^/@[:space:]\"']+(?:/[^[:space:]\"']*)?$" $override) -}}
+{{- fail (printf "hub.signOutRedirectUrl must be an https:// URL without credentials or whitespace (got %q)" $override) -}}
+{{- end -}}
+{{- $override -}}
+{{- else -}}
+{{- printf "%s/protocol/openid-connect/logout?client_id=%s&post_logout_redirect_uri=%s" (include "module.issuer" .) (.Values.sso.clientId | urlquery) ((include "module.baseUrl" .) | urlquery) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Fail-closed validation for hub.pipes (in-cluster PostSync Pipe reconciler).
 Always called so enabling hub.pipes on a spoke install fails render immediately.
 */}}

@@ -18,9 +18,16 @@ env = {e["name"]: e for e in dep["spec"]["template"]["spec"]["containers"][0]["e
 assert env["OPENID_PROVIDER_URL"]["value"] == "https://auth.example.com/realms/client-alpha/.well-known/openid-configuration"
 assert env["ENABLE_OPENAI_API"]["value"] == "true"
 assert "ENABLE_OAUTH_ROLE_MANAGEMENT" not in env
+assert env["OAUTH_AUTO_REDIRECT"]["value"] == "false"
+assert "ENABLE_OAUTH_BACKCHANNEL_LOGOUT" not in env
+assert "WEBUI_AUTH_SIGNOUT_REDIRECT_URL" not in env
 assert "CONTENT_SECURITY_POLICY" not in env
 assert "JWT_EXPIRES_IN" not in env
 nps = {d["metadata"]["name"]: d["spec"] for d in docs if d["kind"] == "NetworkPolicy"}
+assert not any(
+    any(p.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name") == "keycloak" for p in r.get("from", []))
+    for r in nps["module-open-webui-ingress"]["ingress"]
+), "spoke must not allow keycloak ingress"
 eg = nps["module-open-webui-egress"]["egress"]
 assert not any(
     any(p.get("podSelector", {}).get("matchLabels", {}).get("app.kubernetes.io/name") == "control-api" for p in r.get("to", []))
@@ -86,6 +93,9 @@ want = {
     "JWT_EXPIRES_IN": "12h",
     "OPENID_PROVIDER_URL": "https://auth.example.test/realms/hub/.well-known/openid-configuration",
     "OAUTH_CLIENT_ID": "hub-chat",
+    "OAUTH_AUTO_REDIRECT": "true",
+    "ENABLE_OAUTH_BACKCHANNEL_LOGOUT": "true",
+    "WEBUI_AUTH_SIGNOUT_REDIRECT_URL": "https://auth.example.test/realms/hub/protocol/openid-connect/logout?client_id=hub-chat&post_logout_redirect_uri=https%3A%2F%2Fchat.hub.example.test",
     "ENABLE_OAUTH_ROLE_MANAGEMENT": "true",
     "OAUTH_ROLES_CLAIM": "groups",
     "OAUTH_ALLOWED_ROLES": "hub-admins",
@@ -142,6 +152,12 @@ for k, v in want.items():
 
 # NetworkPolicies: egress admits control-api:8080 and keycloak, NOT llm-proxy:4000; hooks skip llm-proxy; DB egress present.
 nps = {d["metadata"]["name"]: d["spec"] for d in docs if d["kind"] == "NetworkPolicy"}
+assert any(
+    r["ports"] == [{"port": 8080, "protocol": "TCP"}]
+    and r["from"] == [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "platform"}},
+                       "podSelector": {"matchLabels": {"app.kubernetes.io/name": "keycloak"}}}]
+    for r in nps["module-open-webui-ingress"]["ingress"]
+), f"missing keycloak back-channel logout ingress: {nps['module-open-webui-ingress']['ingress']}"
 assert "module-open-webui-cloudsql-egress" in nps
 eg = nps["module-open-webui-egress"]["egress"]
 assert any(
@@ -198,6 +214,19 @@ grep -q 'persistentConfig' "$tmp/err" || fail "expected persistentConfig error: 
 grep -q 'offline' "$tmp/err" || fail "expected offline error: $(cat "$tmp/err")"
 ! hub_render --set hub.sessionExpiresIn=24h || fail "hub session > maxSessionSeconds must fail"
 grep -q 'maxSessionSeconds' "$tmp/err" || fail "expected maxSessionSeconds error: $(cat "$tmp/err")"
+! hub_render --set 'hub.signOutRedirectUrl=http://insecure.example.test/logout' || fail "insecure signOutRedirectUrl must fail"
+grep -q 'hub.signOutRedirectUrl' "$tmp/err" || fail "expected hub.signOutRedirectUrl error: $(cat "$tmp/err")"
+# Explicit sso.autoRedirect=false overrides hub default.
+"${HELM}" template hub-chat "${CHART_DIR}" -f "$HUB_VALUES" \
+  --set sso.autoRedirect=false \
+  --set module.hostname=chat.hub.example.test \
+  --set platform.keycloak.url=https://auth.example.test \
+  --set database.host=10.0.0.5 \
+  --set sidecar.backupBucket=example-hub-backups \
+  --set tools.image=registry.example.com/axle/module-tools@sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+  > "$tmp/hub-no-autoredirect.yaml"
+assert_grep 'name: OAUTH_AUTO_REDIRECT' "$tmp/hub-no-autoredirect.yaml" "OAUTH_AUTO_REDIRECT present"
+grep -A1 'name: OAUTH_AUTO_REDIRECT' "$tmp/hub-no-autoredirect.yaml" | grep -q 'value: "false"' || fail "explicit sso.autoRedirect=false must override hub default"
 ! hub_render --set hub.sessionExpiresIn=-1 || fail "hub session -1 must fail"
 grep -q 'sessionExpiresIn' "$tmp/err" || fail "expected sessionExpiresIn error: $(cat "$tmp/err")"
 ! hub_render --set 'hub.frameAncestors[0]=http://pulse.hub.example.test' || fail "non-https frameAncestors must fail"

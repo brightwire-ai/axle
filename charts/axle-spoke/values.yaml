@@ -1464,6 +1464,10 @@ pulse:
     realm: ""
     adminGroup: pulse-admins
     viewerGroup: pulse-viewers
+    # Pulse Auth.js session timeouts (seconds), aligned with Keycloak hubRealm SSO
+    # defaults (12h idle / 24h max). Must satisfy 300 <= idle <= max <= 86400.
+    sessionIdleSeconds: 43200
+    sessionMaxSeconds: 86400
     featureFlags:
       dashboards: true
       dashboardsV2: true

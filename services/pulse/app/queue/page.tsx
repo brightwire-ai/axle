@@ -1,6 +1,6 @@
 import { HubHeader } from '@/components/hub/hub-ui';
 import { decisionGate, QueueView } from '@/components/hub/queue-view';
-import { hubViewer, VIEWER_REQUIRED } from '@/lib/hub/gate';
+import { hubViewer, redirectExpiredHubSession, VIEWER_REQUIRED } from '@/lib/hub/gate';
 import { hubCaller } from '@/lib/hub/human-token';
 import { loadQueue } from '@/lib/hub/queue';
 
@@ -16,6 +16,9 @@ export default async function QueuePage({
   const view = (await searchParams).view === 'tickets' ? 'tickets' : 'waiting';
   // The admin's token stays on the server: the client gets the model and a boolean gate only.
   const caller = await hubCaller();
+  if (caller.admin && caller.humanState === 'reauth') {
+    await redirectExpiredHubSession('/queue');
+  }
   const model = await loadQueue(caller.humanToken ? { humanToken: caller.humanToken } : {});
   return (
     <div className="space-y-6 py-6">

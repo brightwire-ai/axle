@@ -136,10 +136,30 @@ describe('hub session tokens', () => {
     const token = await jwt({
       token: { hub: { accessToken: ACCESS, expiresAt: Date.now() + 1_000, refreshToken: REFRESH } },
     });
-    expect(token.hub).toEqual({ error: 'refresh-failed' });
-    const out = await session(token);
-    expect(out.humanPrincipal).toBe('reauth');
-    expect(JSON.stringify(out)).not.toContain('SIGNATURE');
+    // In hub mode, a permanent refresh failure ends the Pulse session immediately (axle #98).
+    expect(token).toBeNull();
+  });
+
+  it('uses PULSE_SESSION_IDLE_SECONDS (default 12h) for session maxAge and ends expired sessions', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.parse('2026-12-31T12:00:00Z');
+    vi.setSystemTime(start);
+    const authCfg = buildAuthConfig();
+    expect(authCfg.session?.maxAge).toBe(43_200);
+    expect(authCfg.session?.updateAge).toBe(300);
+
+    const signed = await jwt(signIn(Math.floor(start / 1000) + 300));
+    expect(signed.sessionStartedAt).toBe(start);
+    expect(signed.lastActivityAt).toBe(start);
+    expect(signed.sessionMaxExpiresAt).toBe(start + 86_400_000);
+
+    // Past 12h idle -> session ends (returns null).
+    vi.setSystemTime(start + 43_200_000);
+    expect(await jwt({ token: signed })).toBeNull();
+
+    // Recently active, but past 24h max lifespan -> session ends (returns null).
+    vi.setSystemTime(start + 86_400_000);
+    expect(await jwt({ token: { ...signed, lastActivityAt: start + 86_000_000 } })).toBeNull();
   });
 
   it('recovers from a transient Keycloak failure: keeps the refresh token, says retry, then refreshes', async () => {
