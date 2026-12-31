@@ -208,7 +208,7 @@ person answers
 
 ## 7. Rollout and verification
 
-Order follows the `your-org-fleet:roster.yaml` canary and order (ADR-017); then customer spokes. The dated statement that the roster canary is `tenant-a-energy` today (ADR-007), and becomes `fleet-canary` only when ADR-012's role-switch PR merges, is historical; superseded by ADR-017. except that EC is the spoke with the pain and already carries the merged pack text, so EC is first for the pack pins once the canary pass is green on the same day.
+Order follows the `your-org-fleet:roster.yaml` canary and order (ADR-017); then customer spokes. The dated statement that the roster canary is `tenant-a-energy` today (ADR-007), and becomes `fleet-canary` only when ADR-012's role-switch PR merges, is historical; superseded by ADR-017. except that the affected customer spoke is the spoke with the pain and already carries the merged pack text, so the affected customer spoke is first for the pack pins once the canary pass is green on the same day.
 
 | Step | What | Who | Done when |
 |---|---|---|---|
