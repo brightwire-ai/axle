@@ -220,6 +220,7 @@ class Ctx:
         self.tenants = answers.get("tenants") or []
         self.slugs = [t["slug"] for t in self.tenants]
         self.customer = answers.get("customer") or None
+        self.legacy_tenant_packs = list(answers.get("legacyTenantPacks") or [])
         self.canary = answers.get("canary") or (self.slugs[0] if self.slugs else None)
         self.admin_group = answers["admin"]["group"]
         self.admin_emails = answers["admin"].get("emails") or []
@@ -3068,17 +3069,34 @@ def spoke_modules(c: Ctx, t: dict) -> dict:
 # ---------------------------------------------------------------------------------------------------- repo files
 
 
+def legacy_pack_bound(c: Ctx, slug: str, packs: dict) -> bool:
+    """True when a legacy tenants/<slug> pack is explicitly bound to this fleet's customer."""
+    customer = getattr(c, "customer", None)
+    if not customer:
+        return True
+    allow = set(getattr(c, "legacy_tenant_packs", None) or [])
+    if slug in allow or f"tenants/{slug}" in allow:
+        return True
+    entry = packs.get(f"tenants/{slug}") or {}
+    return entry.get("customer") == customer
+
+
 def tenant_pack_key(c: Ctx, slug: str, packs: dict) -> str | None:
     """Pin key of this fleet's pack for <slug>, or None when the release has none.
 
-    With a customer id, tenants/<customer>/<slug> wins; a legacy tenants/<slug> key is used only when that
-    customer-qualified pack is absent. Without a customer id, only the legacy key is selected.
+    With a customer id, tenants/<customer>/<slug> wins. A legacy tenants/<slug> key is used only when
+    that pack is explicitly bound to this customer (pin customer or legacyTenantPacks). Otherwise the
+    spoke stays on spoke-base. Without a customer id, only the two-segment legacy key is selected.
     """
     customer = getattr(c, "customer", None)
     if customer:
         qualified = f"tenants/{customer}/{slug}"
         if qualified in packs:
             return qualified
+        legacy = f"tenants/{slug}"
+        if legacy in packs and legacy_pack_bound(c, slug, packs):
+            return legacy
+        return None
     legacy = f"tenants/{slug}"
     if legacy in packs:
         return legacy
@@ -3090,23 +3108,25 @@ def own_pack(c: Ctx, name: str) -> bool:
     tools/release/import-release.sh --tenants copies, so versions.yaml lists exactly the imported packs. A template's
     release-pins.yaml names every tenant pack of the release; another customer's never reaches the fleet.
 
-    Without a customer id, matching stays slug-only (tenants/<slug>, and the first path segment of a longer
-    tenants/ name). With a customer id, tenants/<customer>/<slug> matches that customer and slug; a legacy
-    tenants/<slug> pack matches only when this customer has no customer-qualified pack for the slug."""
+    Without a customer id, only two-segment tenants/<slug> names match. With a customer id,
+    tenants/<customer>/<slug> matches that customer and slug; a legacy tenants/<slug> pack matches
+    only when it is explicitly bound to this customer and no customer-qualified pack exists."""
     if not name.startswith("tenants/"):
         return True
     customer = getattr(c, "customer", None)
     packs = (getattr(c, "p", None) or {}).get("packs") or {}
     parts = name.split("/")
     if not customer:
-        return len(parts) >= 2 and parts[1] in c.slugs
+        return len(parts) == 2 and parts[1] in c.slugs
     if len(parts) == 3:
         return parts[1] == customer and parts[2] in c.slugs
     if len(parts) == 2:
         slug = parts[1]
         if slug not in c.slugs:
             return False
-        return f"tenants/{customer}/{slug}" not in packs
+        if f"tenants/{customer}/{slug}" in packs:
+            return False
+        return legacy_pack_bound(c, slug, packs)
     return False
 
 
@@ -3255,6 +3275,11 @@ def fleet_meta(c: Ctx, hashes: dict, blocks: list[str]) -> dict:
             "profile": c.profile,
             "tenants": c.slugs,
             **({"customer": c.customer} if c.customer else {}),
+            **(
+                {"legacyTenantPacks": c.legacy_tenant_packs}
+                if c.customer and c.legacy_tenant_packs
+                else {}
+            ),
             "inputs": hashes,
             # What .github/workflows/install.yml and adopt-release.yml address (ids and names, no secret).
             "install": install_facts(c),

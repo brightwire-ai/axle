@@ -147,14 +147,47 @@ def pack_kind(name):
 
 def classified_pack(entry):
     """Fill kind (and customer) from the pack name. A customer-qualified name is reclassified even when
-    an older manifest already set kind, so the customer field is present after a merge."""
+    an older manifest already set kind, so the customer field is present after a merge. A legacy
+    tenants/<slug> pack keeps an explicit customer when one was set, which binds that pack to the customer."""
     classified = pack_kind(entry["name"])
     if "kind" not in entry or classified.get("customer"):
         merged = {**entry, **classified}
         if "customer" not in classified:
-            merged.pop("customer", None)
+            bound = entry.get("customer")
+            if bound and SLUG.fullmatch(str(bound)):
+                merged["customer"] = bound
+            else:
+                merged.pop("customer", None)
         return merged
     return entry
+
+
+def check_pack_ownership(packs):
+    """Reject a mixed legacy and customer-qualified layout for the same slug, and flag three-segment
+    names whose owner differs from the older first-segment classification."""
+    legacy = {}
+    qualified = {}
+    for entry in packs:
+        name = str(entry.get("name") or "")
+        parts = name.split("/")
+        if len(parts) == 2 and parts[0] == "tenants":
+            legacy[parts[1]] = name
+        elif len(parts) == 3 and parts[0] == "tenants":
+            qualified.setdefault(parts[2], []).append(name)
+            print(
+                f"release_manifest: {name} is customer-qualified; an older classifier "
+                f"treated {parts[1]!r} as the tenant, so the owner changes",
+                file=sys.stderr,
+            )
+    overlap = sorted(set(legacy) & set(qualified))
+    if overlap:
+        details = ", ".join(
+            f"{legacy[slug]} with {', '.join(qualified[slug])}" for slug in overlap
+        )
+        raise SystemExit(
+            "release manifest packs: legacy tenant pack shares a slug with a "
+            f"customer-qualified pack ({details})"
+        )
 
 
 def referrers(path, repo, required):
@@ -316,6 +349,7 @@ def merge(a):
             raise SystemExit(f"{path}: unknown fragment kind {kind!r}")
         doc[kind] = [e for e in doc[kind] if e["name"] != entry["name"]] + [entry]
     doc["packs"] = [classified_pack(e) for e in doc["packs"]]
+    check_pack_ownership(doc["packs"])
     server, repo, run_id = (
         env("GITHUB_SERVER_URL"),
         env("GITHUB_REPOSITORY"),

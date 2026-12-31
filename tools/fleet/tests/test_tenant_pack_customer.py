@@ -141,7 +141,7 @@ class TenantPackCustomerTest(unittest.TestCase):
             "/axle/packs/tenants/tenant-b/example-tenant@sha256:", pack_b["image"]
         )
 
-    def test_customer_fleet_falls_back_to_a_legacy_pack_during_migration(self):
+    def test_customer_fleet_does_not_take_an_unbound_legacy_pack(self):
         r, dest = self.render(
             "tenant-a",
             "tenants/example-tenant",
@@ -149,8 +149,47 @@ class TenantPackCustomerTest(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 0, r.stderr)
         packs = yamlio.load_file(str(dest / "versions.yaml"))["packs"]
-        self.assertIn("tenants/example-tenant", packs)
+        self.assertNotIn("tenants/example-tenant", packs)
         self.assertNotIn("tenants/tenant-b/example-tenant", packs)
+        pack = yamlio.load_file(str(dest / "spokes/example-tenant/values.yaml"))["pack"]
+        self.assertEqual(pack["name"], "spoke-base")
+
+    def test_customer_fleet_takes_a_legacy_pack_bound_in_the_pins(self):
+        pins = self.pins_with("tenants/example-tenant")
+        pins.write_text(
+            pins.read_text().replace(
+                '  tenants/example-tenant:\n    version: "0.3.0"\n',
+                '  tenants/example-tenant:\n    customer: tenant-a\n    version: "0.3.0"\n',
+                1,
+            )
+        )
+        dest = self.tmp / "fleet-bound-pins"
+        r = run(
+            dest,
+            answers_path=self.answers_with_customer("tenant-a"),
+            pins_path=pins,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        listed = yamlio.load_file(str(dest / "versions.yaml"))["packs"]
+        self.assertIn("tenants/example-tenant", listed)
+        pack = yamlio.load_file(str(dest / "spokes/example-tenant/values.yaml"))["pack"]
+        self.assertIn("/axle/packs/tenants/example-tenant@sha256:", pack["image"])
+
+    def test_customer_fleet_takes_a_legacy_pack_on_the_allowlist(self):
+        answers = yamlio.load_file(str(ANSWERS))
+        answers["customer"] = "tenant-a"
+        answers["legacyTenantPacks"] = ["example-tenant"]
+        answers_path = self.tmp / "answers-allow.yaml"
+        answers_path.write_text(yamlio.dumps(answers))
+        dest = self.tmp / "fleet-allowlist"
+        r = run(
+            dest,
+            answers_path=answers_path,
+            pins_path=self.pins_with("tenants/example-tenant"),
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        listed = yamlio.load_file(str(dest / "versions.yaml"))["packs"]
+        self.assertIn("tenants/example-tenant", listed)
         pack = yamlio.load_file(str(dest / "spokes/example-tenant/values.yaml"))["pack"]
         self.assertIn("/axle/packs/tenants/example-tenant@sha256:", pack["image"])
 
@@ -180,6 +219,14 @@ class TenantPackCustomerTest(unittest.TestCase):
         self.assertIn("tenants/example-tenant", packs)
         self.assertNotIn("tenants/tenant-a/example-tenant", packs)
 
+    def test_without_a_customer_id_a_three_segment_name_is_not_own(self):
+        r, dest = self.render(None, "tenants/example-tenant/operations")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        packs = yamlio.load_file(str(dest / "versions.yaml"))["packs"]
+        self.assertNotIn("tenants/example-tenant/operations", packs)
+        pack = yamlio.load_file(str(dest / "spokes/example-tenant/values.yaml"))["pack"]
+        self.assertEqual(pack["name"], "spoke-base")
+
     def test_import_scripts_pass_the_fleet_customer_id(self):
         for rel in (
             "fleet-template/tools/install/import.sh",
@@ -197,6 +244,8 @@ class TenantPackCustomerTest(unittest.TestCase):
         self.assertTrue(render.own_pack(C, "spoke-base"))
         self.assertTrue(render.own_pack(C, "tenants/example-tenant"))
         self.assertFalse(render.own_pack(C, "tenants/other-tenant"))
+        self.assertFalse(render.own_pack(C, "tenants/example-tenant/operations"))
+        self.assertFalse(render.own_pack(C, "tenants/tenant-a/example-tenant"))
 
 
 if __name__ == "__main__":

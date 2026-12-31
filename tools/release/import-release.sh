@@ -31,9 +31,14 @@
 #                       Shared packs (hub, spoke-base) are always copied.
 #   --customer <id>     the installation's customer id (the fleet's .axle-fleet.yaml generated.customer). When set,
 #                       a customer-qualified pack tenants/<customer>/<slug> is copied only for this customer and a
-#                       declared tenant; a legacy tenants/<slug> pack is copied only when no customer-qualified pack
-#                       exists for that customer and slug. Without --customer, slug-only matching stays in force and
-#                       a customer-qualified pack is not copied.
+#                       declared tenant. A legacy tenants/<slug> pack is copied only when it is bound to this
+#                       customer (manifest customer or --legacy-packs). Without --customer, slug-only matching
+#                       stays in force and a customer-qualified pack is not copied.
+#   --legacy-packs <slugs>
+#                       legacy tenants/<slug> packs this customer may still take (space or comma separated;
+#                       the fleet's .axle-fleet.yaml generated.legacyTenantPacks). A legacy pack is also
+#                       taken when the manifest binds it with customer. Without a binding, a fleet that
+#                       sets --customer skips the legacy pack.
 #   --intake <hub url>  after the import, record the release in that hub's catalog (plan unit A7): POST the imported
 #                       manifest (refs in <registry>, same digests, plus what was verified) to <hub url>/api/releases/intake
 #                       with $AXLE_INTAKE_TOKEN (the hub token, or a token with scope releases:write); rows are graded
@@ -60,13 +65,13 @@
 # COSIGN_VERIFY_FLAGS adds cosign verify flags (tests use --insecure-ignore-tlog with a key that never hit Rekor).
 set -euo pipefail
 
-usage() { sed -n '2,61p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
+usage() { sed -n '2,67p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 die() { echo "import-release: $*" >&2; exit 1; }
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 from="${AXLE_DIST_REGISTRY:-ghcr.io/brightwire-ai/axle}"
 key="$root/keys/brightwire-release.pub"
-pins="" dry=0 pins_only=0 plain=0 public=0 intake="" tenants="" customer="" deployment="" charts_registry="" no_axle_suffix=0 args=()
+pins="" dry=0 pins_only=0 plain=0 public=0 intake="" tenants="" customer="" legacy_packs="" deployment="" charts_registry="" no_axle_suffix=0 args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --from) from="${2:?--from needs a value}"; shift 2 ;;
@@ -78,6 +83,7 @@ while [ $# -gt 0 ]; do
     --no-axle-suffix) no_axle_suffix=1; shift ;;
     --tenants) tenants="${2-}"; [ $# -ge 2 ] || die "--tenants needs a value"; shift 2 ;;
     --customer) customer="${2-}"; [ $# -ge 2 ] || die "--customer needs a value"; shift 2 ;;
+    --legacy-packs) legacy_packs="${2-}"; [ $# -ge 2 ] || die "--legacy-packs needs a value"; shift 2 ;;
     --intake) intake="${2:?--intake needs a value}"; shift 2 ;;
     --dry-run) dry=1; shift ;;
     --pins-only) pins_only=1; shift ;;
@@ -120,6 +126,8 @@ for t in $tenants; do [[ "$t" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "--te
 if [ -n "$customer" ]; then
   [[ "$customer" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "--customer: $customer is not a customer id"
 fi
+legacy_packs=$(printf '%s' "$legacy_packs" | tr ',\t\n' '   ' | xargs)
+for t in $legacy_packs; do [[ "$t" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "--legacy-packs: $t is not a tenant slug"; done
 for t in oras cosign jq; do command -v "$t" > /dev/null || die "$t is required"; done
 if [ -n "$intake" ]; then
   intake="${intake%/}"; intake="${intake%/api/releases/intake}"
@@ -222,8 +230,9 @@ fi
 total=$(jq '[.images, .charts, .packs] | map(length) | add' "$manifest")
 [ "$(jq --arg reg "$mreg" '[(.images, .charts, .packs)[] | select(.repository | startswith($reg + "/"))] | length' "$manifest")" = "$total" ] ||
   die "manifest entries outside its registry $mreg"
-jq --arg t "$tenants" --arg c "$customer" '
+jq --arg t "$tenants" --arg c "$customer" --arg l "$legacy_packs" '
   ($t | split(" ") | map(select(. != ""))) as $ts
+  | ($l | split(" ") | map(select(. != ""))) as $legacy
   | .packs as $packs
   | def parts: .name | split("/");
     def kind: .kind // (if .name | startswith("tenants/") then "tenant" else "shared" end);
@@ -235,6 +244,7 @@ jq --arg t "$tenants" --arg c "$customer" '
               elif qualified then parts[1]
               else "" end;
     def declared: slug | IN($ts[]);
+    def bound: ((.customer // "") == $c) or (slug | IN($legacy[]));
     def has_qualified:
       slug as $s
       | any($packs[];
@@ -253,8 +263,9 @@ jq --arg t "$tenants" --arg c "$customer" '
                if cust != $c then "tenant pack of \(cust)/\(slug), not this installation (--customer: \($c))"
                elif declared then null
                else "tenant pack of \(slug), not a tenant of this installation (--tenants: \(tenants_label))" end
-             elif declared and (has_qualified | not) then null
-             elif declared then "legacy tenant pack of \(slug); this customer already has tenants/\($c)/\(slug)"
+             elif declared and (has_qualified | not) and bound then null
+             elif declared and has_qualified then "legacy tenant pack of \(slug); this customer already has tenants/\($c)/\(slug)"
+             elif declared then "legacy tenant pack of \(slug) is not bound to this customer"
              else "tenant pack of \(slug), not a tenant of this installation (--tenants: \(tenants_label))" end;
   .skipped = [.packs[] | select(why != null) | {name, why: why}]
   | .packs = [.packs[] | select(why == null)]' "$manifest" > "$work/selected.json"
@@ -309,7 +320,7 @@ jq -r --arg t "$target" --arg cr "$effective_charts_registry" --arg reg "$mreg" 
   section("  charts"; [.charts[] | select(.name | startswith("module-") | not) | "    \(.name): \"\(.version)\""]),
   section("modules"; [.charts[] | select(.name | startswith("module-")) | "  \(.name | ltrimstr("module-")): \"\(.version)\""]),
   section("images"; [.images[] | "  \(.name): \($t)/\(rel)@\(.digest)"]),
-  section("packs"; [.packs[] | "  \(.name):\n    version: \"\(.version)\"\n    image: \($t)/\(rel)@\(.digest)"])
+  section("packs"; [.packs[] | "  \(.name):\n    version: \"\(.version)\"\n    image: \($t)/\(rel)@\(.digest)" + (if .customer then "\n    customer: \(.customer)" else "" end)])
 ' "$manifest" > "$work/pins.yaml"
 
 if [ "$dry" = 1 ]; then

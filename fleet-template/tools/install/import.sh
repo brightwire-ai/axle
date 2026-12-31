@@ -14,6 +14,9 @@ args=("$release" "$acr" --pins "$RUN/release.pins.yaml" --tenants "$tenants")
 if customer=$(meta customer 2> /dev/null); then
   [ -z "$customer" ] || args+=(--customer "$customer")
 fi
+if legacy_packs=$(meta legacyTenantPacks 2> /dev/null); then
+  [ -z "$legacy_packs" ] || args+=(--legacy-packs "$legacy_packs")
+fi
 [ -z "${AXLE_DIST_REGISTRY:-}" ] || args+=(--from "$AXLE_DIST_REGISTRY")
 bash "$IMPORT_RELEASE" "${args[@]}" >&2 || die "import-release.sh $release $acr failed"
 python3 "$FLEET/ci/pins_consistent.py" --root "$FLEET" --strict --pins "$RUN/release.pins.yaml" >&2 ||

@@ -381,6 +381,59 @@ class ReleaseManifest(TestCase):
         self.assertEqual(other["customer"], "tenant-b")
         self.assertEqual(other["tenant"], "operations")
 
+    def test_merge_rejects_legacy_pack_when_slug_is_customer_qualified(self):
+        with self.assertRaises(SystemExit) as raised:
+            run(
+                "merge",
+                "--version",
+                "v1.0.0",
+                "--registry",
+                DIST,
+                self.write(self.pack("tenants/operations", D1)),
+                self.write(self.pack("tenants/tenant-a/operations", D2)),
+            )
+        self.assertIn("tenants/operations", str(raised.exception))
+        self.assertIn("customer-qualified", str(raised.exception))
+
+    def test_merge_flags_three_segment_names_that_change_owner(self):
+        err = io.StringIO()
+        buf = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, ENV),
+            contextlib.redirect_stdout(buf),
+            contextlib.redirect_stderr(err),
+        ):
+            rm.main(
+                [
+                    "merge",
+                    "--version",
+                    "v1.0.0",
+                    "--registry",
+                    DIST,
+                    self.write(self.pack("tenants/tenant-a/operations", D1)),
+                ]
+            )
+        doc = json.loads(buf.getvalue())
+        self.assertEqual(doc["packs"][0]["tenant"], "operations")
+        self.assertIn("tenants/tenant-a/operations", err.getvalue())
+        self.assertIn("owner", err.getvalue())
+
+    def test_merge_keeps_an_explicit_customer_on_a_legacy_pack(self):
+        frag = self.pack("tenants/operations", D1)
+        frag["entry"]["customer"] = "tenant-a"
+        doc = run(
+            "merge",
+            "--version",
+            "v1.0.0",
+            "--registry",
+            DIST,
+            self.write(frag),
+        )
+        entry = doc["packs"][0]
+        self.assertEqual(entry["name"], "tenants/operations")
+        self.assertEqual(entry["customer"], "tenant-a")
+        self.assertEqual(entry["tenant"], "operations")
+
     def test_merge_classifies_packs_of_an_older_manifest(self):
         base = run(
             "merge",

@@ -208,8 +208,8 @@ Migration, per fleet:
 1. Keep existing `tenants/<slug>` packs and pins. Fleets without `customer` continue to resolve those keys.
 2. Publish the same spoke pack as `tenants/<customer>/<slug>` (for example `tenants/tenant-a/operations`).
 3. Set `customer` in the install answers and re-render. Import then copies `tenants/<customer>/<slug>` when that pack is in the release.
-4. While both layouts are in the release, a fleet with `customer` set takes the customer-qualified pack and leaves the legacy key unpinned. If only the legacy pack exists for that slug, the legacy key still matches.
-5. After every fleet that shares a slug has moved, the legacy `tenants/<slug>` pack can be retired.
+4. A fleet with `customer` set does not take an unbound legacy `tenants/<slug>` pack. Bind that pack by setting `customer` on the manifest entry, or list the slug in answers `legacyTenantPacks`. Otherwise the spoke stays on `spoke-base`.
+5. A release must not list both `tenants/<slug>` and `tenants/<customer>/<slug>` for the same slug. After every fleet that shares a slug has moved, the legacy pack can be retired.
 
 Two customers may use the same spoke slug once each pack is customer-qualified. A fleet never receives another customer's pack.
 

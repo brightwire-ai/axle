@@ -352,7 +352,7 @@ if [ "$mode" = mock ]; then
   out=$(run_import --tenants operations "$V5" "$TARGET/legacy-ops")
   grep -q "copied   pack tenants/operations " <<< "$out" || fail "legacy slug-only pack not copied without --customer: $out"
   ! grep -q "tenants/tenant-a/operations\|tenants/tenant-b/operations" "$store/log" || fail "customer-qualified pack copied without --customer: $(cat "$store/log")"
-  # Mixed layout: customer set, only the legacy pack exists for this slug.
+  # Customer set, unbound legacy pack: skip it rather than guessing the owner.
   V6=0.0.0-dev.20261028140000
   jq -n --arg r "$DIST" --arg v "$V6" --arg h "$(dg 21)" --arg l "$(dg 28)" '{
     schemaVersion: 1, version: $v, commit: ("1" * 40), registry: $r, images: [], charts: [],
@@ -360,7 +360,20 @@ if [ "$mode" = mock ]; then
             {name: "tenants/operations", version: "0.1.0", repository: "\($r)/packs/tenants/operations", digest: $l, kind: "tenant", tenant: "operations"}]}' > "$store/$(f "$DIST/releases@$(dg 30)").json"
   put "$DIST/releases:$V6" "$(dg 30)"; put "$DIST/releases@$(dg 30)" "$(dg 30)"
   out=$(run_import --customer tenant-a --tenants operations "$V6" "$TARGET/mixed-legacy")
-  grep -q "copied   pack tenants/operations " <<< "$out" || fail "legacy pack not used during migration: $out"
+  ! grep -q "copied   pack tenants/operations " <<< "$out" || fail "unbound legacy pack copied for a customer fleet: $out"
+  grep -q "skipped  pack tenants/operations:" <<< "$out" || fail "unbound legacy pack not skipped: $out"
+  # Explicit binding on the manifest lets the same customer take the legacy pack.
+  V7=0.0.0-dev.20261028150000
+  jq -n --arg r "$DIST" --arg v "$V7" --arg h "$(dg 21)" --arg l "$(dg 28)" '{
+    schemaVersion: 1, version: $v, commit: ("1" * 40), registry: $r, images: [], charts: [],
+    packs: [{name: "hub", version: "0.3.30", repository: "\($r)/packs/hub", digest: $h, kind: "shared"},
+            {name: "tenants/operations", version: "0.1.0", repository: "\($r)/packs/tenants/operations", digest: $l, kind: "tenant", tenant: "operations", customer: "tenant-a"}]}' > "$store/$(f "$DIST/releases@$(dg 31)").json"
+  put "$DIST/releases:$V7" "$(dg 31)"; put "$DIST/releases@$(dg 31)" "$(dg 31)"
+  out=$(run_import --customer tenant-a --tenants operations "$V7" "$TARGET/bound-legacy")
+  grep -q "copied   pack tenants/operations " <<< "$out" || fail "manifest-bound legacy pack not copied: $out"
+  grep -qx "    customer: tenant-a" "$pins" || fail "bound legacy customer not pinned: $(cat "$pins")"
+  out=$(run_import --customer tenant-a --tenants operations --legacy-packs operations "$V6" "$TARGET/allow-legacy")
+  grep -q "copied   pack tenants/operations " <<< "$out" || fail "allowlisted legacy pack not copied: $out"
   ! run_import --customer "Tenant-A" --tenants operations "$V5" "$TARGET/cust-a" > "$work/err" 2>&1 || fail "bad customer accepted"
   grep -q "Tenant-A is not a customer id" "$work/err" || fail "bad customer message: $(cat "$work/err")"
   ok "customer-qualified tenant packs: each customer gets only its own pack; legacy slug-only keys still resolve"
