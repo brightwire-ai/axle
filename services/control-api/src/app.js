@@ -142,6 +142,7 @@ const DIRECTIVE_SCOPE = Object.freeze({
 export const HUMAN_ROUTES = Object.freeze({
   'GET /api/tenants': 'record',
   'GET /api/tenants/:slug': 'tenant',
+  'GET /api/tenants/:slug/decommission-preview': 'hub',
   'GET /api/tenants/:slug/audit': 'tenant',
   'GET /api/tenants/:slug/specialist-audit': 'tenant',
   'GET /api/tenants/:slug/requests': 'tenant',
@@ -1394,6 +1395,7 @@ export function buildRouter(svc) {
     releases = null,
     releaseAutoUpdate = null,
     diagnostics = null,
+    spokeDecommissionPreview = null,
     llmproxy = null,
     foundry = null,
     llmbudget = null,
@@ -1560,6 +1562,11 @@ export function buildRouter(svc) {
   r.add('GET', '/api/tenants/:slug', async ({ principal, params }) => {
     requireTenantOrScope(principal, params.slug, 'tenants:read');
     return shapeTenantPulseFields(await tenants.mustExist(params.slug), principal, hubSlug);
+  });
+  r.add('GET', '/api/tenants/:slug/decommission-preview', async ({ principal, params, query }) => {
+    if (!spokeDecommissionPreview)
+      throw new HttpError(404, 'spoke decommission preview is disabled');
+    return spokeDecommissionPreview.preview(principal, params.slug, query);
   });
   r.add('GET', '/api/tenants/:slug/telemetry-opt-in', async ({ principal, params }) => {
     const canRead =

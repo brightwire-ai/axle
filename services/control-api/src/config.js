@@ -2110,6 +2110,11 @@ export function loadConfig(env = process.env) {
       logMaxBytes: clamp(intOr(env, 'DIAG_LOG_MAX_BYTES', 65536), 4096, 1048576),
       logMaxTailLines: clamp(intOr(env, 'DIAG_LOG_MAX_TAIL_LINES', 1000), 10, 5000),
     },
+    // Read-only spoke decommission preview (issue 82 phase 1). Off unless
+    // SPOKE_DECOMMISSION_PREVIEW_ENABLED=true. The preview never writes live resources.
+    spokeDecommissionPreview: {
+      enabled: env.SPOKE_DECOMMISSION_PREVIEW_ENABLED === 'true',
+    },
     // IT operator `human` principal (ADR-010 (1), plan OP03): Keycloak access tokens from the listed realms.
     // Unset OIDC_ISSUERS = no human token is ever accepted (fail closed; R1 rollback).
     oidc: parseOidcConfig(env),

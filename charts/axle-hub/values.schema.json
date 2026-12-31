@@ -2350,6 +2350,17 @@
           "type": "boolean",
           "description": "ADR-019. Off by default. On, one RESULT run-turn may post into the requester session recorded for that card-dispatched run."
         },
+        "spokeDecommissionPreview": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Read-only spoke decommission preview. Off by default. The preview never deletes, retires, or writes live resources.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "When true, Control API serves GET /api/tenants/:slug/decommission-preview."
+            }
+          }
+        },
         "serviceAccount": {
           "type": "object",
           "additionalProperties": false,

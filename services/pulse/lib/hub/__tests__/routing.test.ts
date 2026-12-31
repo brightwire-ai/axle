@@ -91,6 +91,7 @@ describe('HUB_ROUTES (the one routing table)', () => {
       'human-preferred GET /api/tenants/:slug/requests (requests:read)',
       'human-preferred GET /api/tenants/:slug/teams/package (requests:read)',
       'human-preferred GET /api/tenants/:slug (tenants:read)',
+      'human-preferred GET /api/tenants/:slug/decommission-preview (tenants:read)',
       'human-preferred GET /api/tenants/:slug/specialists (tenants:read)',
       'human-preferred GET /api/tenants/:slug/pods (diagnostics:read)',
       'human-preferred GET /api/tenants/:slug/events (diagnostics:read)',

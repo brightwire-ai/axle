@@ -47,6 +47,16 @@
       "confirmation": "none"
     },
     {
+      "id": "tenants.decommissionPreview",
+      "tool": "diagnostics_read",
+      "status": "implemented",
+      "method": "GET",
+      "pattern": "/api/tenants/:slug/decommission-preview",
+      "binding": "hub",
+      "scope": "tenants:read",
+      "confirmation": "none"
+    },
+    {
       "id": "tenants.audit",
       "tool": "diagnostics_read",
       "status": "implemented",

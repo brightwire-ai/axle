@@ -46,6 +46,10 @@ export default async function TenantDetailPage({ params }: { params: Promise<{ s
         / {slug} /{' '}
         <Link href={`/fleet/${slug}/specialists`} className="text-brand-purple underline">
           Specialists
+        </Link>{' '}
+        /{' '}
+        <Link href={`/fleet/${slug}/decommission`} className="text-brand-purple underline">
+          Decommission preview
         </Link>
       </p>
       <HubHeader
