@@ -756,7 +756,7 @@ test('prepare routes: hub ops and modelops succeed; others 403; unconfigured 503
       kind: 'human',
       role: 'hub-admin',
       binding: 'hub',
-      email: 'casey@example.test',
+      email: 'hub-ops-admin@example.test',
       client: 'cursor',
       scopes: scopesForHumanRole('hub-admin'),
     },
