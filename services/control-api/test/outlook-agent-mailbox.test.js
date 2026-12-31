@@ -103,7 +103,12 @@ function makeAllPassingProbes(slug = 'acme', mailboxId = ACME_MAILBOX_ID) {
           return {
             ok: true,
             status: 200,
-            body: { id: mailboxId, mail: `agent-${slug}@example.com`, accountEnabled: false },
+            body: {
+              id: mailboxId,
+              mail: `agent-${slug}@example.com`,
+              accountEnabled: false,
+              userType: 'Member',
+            },
           };
         }
         if (path.includes('/appRoleAssignments')) {
@@ -692,7 +697,12 @@ test('verifier detects org-wide Mail.* grants, fleet app collision, probe failur
               return {
                 ok: true,
                 status: 200,
-                body: { id: ACME_MAILBOX_ID, accountEnabled: false },
+                body: {
+                  id: ACME_MAILBOX_ID,
+                  mail: 'agent-acme@example.com',
+                  accountEnabled: false,
+                  userType: 'Member',
+                },
               };
             }
             return {
@@ -971,6 +981,104 @@ test('PUT accepts null optional fields, round-trip requires crossSpokeIsolationV
           'human:admin',
         ),
       (err) => err.status === 400 && /crossSpokeIsolationVerified/.test(err.message),
+    );
+  } finally {
+    await close();
+  }
+});
+
+test('review regressions: authoritative Mail.* role IDs, strict Graph mailbox identity, disabled-spoke identity reservation, <slug>/mail collision, and OpenAPI 7-check parity', async () => {
+  // 1. Authoritative Microsoft Graph application role IDs (not delegated scope IDs)
+  assert.deepEqual(ORG_WIDE_MAIL_ROLE_IDS, {
+    '810c84a8-4a9e-49e6-bf7d-12d183f40d01': 'Mail.Read',
+    'e2a3a72e-5f79-4c64-b1b1-878b674786c9': 'Mail.ReadWrite',
+    'b633e1c5-b582-4048-a93e-9f11b44c7e96': 'Mail.Send',
+    '6be147d2-ea4f-4b5a-a3fa-3eab6f3c140a': 'Mail.ReadBasic',
+    '693c5e45-0940-467d-9b8a-1022fb9d42ef': 'Mail.ReadBasic.All',
+  });
+
+  // 2. OpenAPI round-trip description and schema require all 7 evidence booleans
+  const openapi = await readFile(new URL('../openapi.yaml', import.meta.url), 'utf8');
+  assert.doesNotMatch(openapi, /all 6 core evidence booleans/);
+  assert.match(openapi, /all 7 required evidence booleans/);
+  assert.match(openapi, /crossSpokeIsolationVerified/);
+
+  const { pool, close } = await createPgPool();
+  try {
+    // 3. _checkMailboxIdentity fails closed on missing/mismatched id, mail, accountEnabled, or userType
+    for (const badBody of [
+      { id: ACME_MAILBOX_ID, mail: 'agent-acme@example.com', userType: 'Member' }, // missing accountEnabled
+      { id: ACME_MAILBOX_ID, mail: 'wrong@example.com', accountEnabled: false, userType: 'Member' },
+      {
+        id: ACME_MAILBOX_ID,
+        mail: 'agent-acme@example.com',
+        accountEnabled: false,
+        userType: 'Guest',
+      },
+      { mail: 'agent-acme@example.com', accountEnabled: false, userType: 'Member' }, // missing id
+    ]) {
+      const svc = new OutlookAgentMailbox({
+        pool,
+        audit: new FakeAudit(),
+        ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+        graphClient: {
+          credentialPresent: true,
+          graph: async (path) =>
+            path.startsWith('/users/')
+              ? { ok: true, status: 200, body: badBody }
+              : { ok: true, status: 200, body: { value: [] } },
+        },
+      });
+      await svc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+      const res = await svc.verify('acme', {}, 'human:admin');
+      assert.equal(res.checks.find((c) => c.id === 'mailbox_identity').status, 'action_required');
+    }
+
+    // 4. <slug>/mail general fleet app is rejected as non-dedicated
+    const mailFleetYaml = `
+schemaVersion: 1
+tenantId: ${TENANT_ID}
+apps:
+  - key: acme/mail
+    displayName: Acme Mail
+    appId: ${ACME_APP_ID}
+    servicePrincipalObjectId: ${ACME_SP_ID}
+`;
+    const mailFleetSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      fleet: { repo: 'org/fleet', base: 'main' },
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      github: {
+        headSha: async () => 'deadbeef',
+        getFile: async () => ({ text: mailFleetYaml }),
+      },
+    });
+    const mailFleetRes = await mailFleetSvc.verify('acme', {}, 'human:admin');
+    assert.equal(
+      mailFleetRes.checks.find((c) => c.id === 'access_boundaries').status,
+      'action_required',
+    );
+
+    // 5. Disabling acme keeps its app/SP identity reserved (beta cannot reuse it)
+    const lifecycleSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+    });
+    await lifecycleSvc.disable('acme', {}, 'human:admin');
+    await assert.rejects(
+      () =>
+        lifecycleSvc.update(
+          'beta',
+          {
+            ...VALID_CONFIG_BETA,
+            appId: ACME_APP_ID,
+            servicePrincipalObjectId: ACME_SP_ID,
+          },
+          'human:admin',
+        ),
+      (err) => err.status === 409 && err.details?.error === 'identity_collision',
     );
   } finally {
     await close();

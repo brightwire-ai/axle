@@ -67,6 +67,14 @@ components:
         evidence:
           type: object
           additionalProperties: false
+          required:
+            - inboundTurnOnIntendedSpoke
+            - specialistUnderForwarderAuthority
+            - reviewerApproved
+            - singleReplyInOriginalThreadAndSentItems
+            - blockedReviewYieldedNoReply
+            - duplicateNotificationSuppressed
+            - crossSpokeIsolationVerified
           properties:
             inboundTurnOnIntendedSpoke: { type: boolean }
             specialistUnderForwarderAuthority: { type: boolean }
@@ -3487,8 +3495,8 @@ paths:
       security: [ { bearer: [] } ]
       summary: Record live synthetic round-trip evidence for a spoke Outlook agent mailbox (#345)
       description: >-
-        Human admin only. Requires all 6 core evidence booleans to be true when passed is true.
-        Rejects string or unknown fields.
+        Human admin only. Requires all 7 required evidence booleans (including
+        crossSpokeIsolationVerified) to be true when passed is true. Rejects string or unknown fields.
       requestBody:
         required: true
         content:

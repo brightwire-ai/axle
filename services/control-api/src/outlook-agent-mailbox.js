@@ -17,8 +17,10 @@ import { HttpError } from './http.js';
 export const SCRIPT_VERSION = '1.0.0';
 
 /**
- * Microsoft Graph application role IDs that grant org-wide Mail.* access.
- * None of these may ever be granted to a spoke's dedicated Outlook agent email app.
+ * Microsoft Graph application role IDs (not delegated scope IDs) that grant org-wide Mail.* access.
+ * Verified against Microsoft Graph permissions reference (learn.microsoft.com/en-us/graph/permissions-reference).
+ * Note: delegated Mail.Read is 570282fd-fa5c-430d-a7fd-fc8dc98a9dca; application Mail.Read is 810c84a8-4a9e-49e6-bf7d-12d183f40d01.
+ * None of these application roles may ever be granted to a spoke's dedicated Outlook agent email app.
  */
 export const ORG_WIDE_MAIL_ROLE_IDS = Object.freeze({
   '810c84a8-4a9e-49e6-bf7d-12d183f40d01': 'Mail.Read',
@@ -927,11 +929,12 @@ export class OutlookAgentMailbox {
 
   async _findIdentityCollision(slug, appId, spId) {
     if (!appId && !spId) return null;
+    // Include disabled rows: disabling in Control API does not revoke Exchange RBAC grants,
+    // so reusing a disabled spoke's app/SP identity would combine mailbox access.
     const { rows } = await this.pool.query(
       `SELECT slug, app_id, service_principal_object_id, activation_state
          FROM outlook_agent_mailboxes
         WHERE slug <> $1
-          AND activation_state <> 'disabled'
           AND (
             ($2 <> '' AND LOWER(app_id) = LOWER($2))
             OR ($3 <> '' AND LOWER(service_principal_object_id) = LOWER($3))
@@ -962,10 +965,11 @@ export class OutlookAgentMailbox {
       for (const app of manifest.apps) {
         const keyLower = String(app.key || '').toLowerCase();
         const isGeneral =
-          keyLower.includes('graph') ||
-          keyLower.includes('outlook') ||
+          /(?:^|[/\-_])(?:graph|outlook|mail)(?:$|[/\-_])/.test(keyLower) ||
           keyLower === `${slug}-graph` ||
-          keyLower === `${slug}/graph`;
+          keyLower === `${slug}/graph` ||
+          keyLower === `${slug}-mail` ||
+          keyLower === `${slug}/mail`;
         if (!isGeneral) continue;
         const appMatch = lowerApp && app.appId && app.appId.toLowerCase() === lowerApp;
         const spMatch =
@@ -1190,6 +1194,24 @@ export class OutlookAgentMailbox {
       );
     }
 
+    const identityCollision = await this._findIdentityCollision(
+      slug,
+      input.appId,
+      input.servicePrincipalObjectId,
+    );
+    if (identityCollision) {
+      throw new HttpError(
+        409,
+        'Configured Entra app or service principal identity is already assigned to another spoke (including disabled spokes until its Exchange grants are revoked).',
+        {
+          error: 'identity_collision',
+          kind: 'bound_to_other_spoke',
+          message:
+            'Configured Entra app or service principal identity is already assigned to another spoke (including disabled spokes until its Exchange grants are revoked).',
+        },
+      );
+    }
+
     const existing = await this._getRow(slug);
     const identityChanged = Boolean(
       existing &&
@@ -1291,6 +1313,19 @@ export class OutlookAgentMailbox {
       }
     } catch (err) {
       if (err?.code === '23505') {
+        const constraint = String(err?.constraint || '').toLowerCase();
+        if (constraint.includes('app_id') || constraint.includes('sp_id')) {
+          throw new HttpError(
+            409,
+            'Configured Entra app or service principal identity is already assigned to another spoke.',
+            {
+              error: 'identity_collision',
+              kind: 'bound_to_other_spoke',
+              message:
+                'Configured Entra app or service principal identity is already assigned to another spoke.',
+            },
+          );
+        }
         throw new HttpError(
           409,
           `Mailbox ${input.mailboxAddress} is already bound to another active spoke.`,
@@ -1432,8 +1467,62 @@ export class OutlookAgentMailbox {
 
     const user = res.body || {};
     const remoteId = typeof user.id === 'string' ? user.id.trim().toLowerCase() : '';
+    const remoteMail = typeof user.mail === 'string' ? user.mail.trim().toLowerCase() : '';
+    const remoteUserType = typeof user.userType === 'string' ? user.userType.trim() : '';
     const configuredId = (row.mailbox_object_id || '').trim().toLowerCase();
-    if (configuredId && remoteId && configuredId !== remoteId) {
+
+    if (
+      !isValidGuid(remoteId) ||
+      !remoteMail ||
+      typeof user.accountEnabled !== 'boolean' ||
+      !remoteUserType
+    ) {
+      return {
+        id: 'mailbox_identity',
+        label,
+        status: 'action_required',
+        summary: 'Microsoft Graph returned incomplete mailbox identity fields.',
+        detail:
+          'Expected non-empty id, mail, userType, and boolean accountEnabled from Microsoft Graph.',
+        nextAction:
+          'Confirm the hub identity can read id, mail, accountEnabled, and userType on the mailbox object, then re-run Verify.',
+        actor: 'microsoft_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    if (remoteMail !== address.toLowerCase()) {
+      return {
+        id: 'mailbox_identity',
+        label,
+        status: 'action_required',
+        summary: 'Directory mail attribute does not match the configured mailbox address.',
+        detail: `Graph returned mail=${this._scrub(remoteMail)}, expected ${address.toLowerCase()}.`,
+        nextAction:
+          'Confirm the primary SMTP address matches this spoke mailbox before activating.',
+        actor: 'spoke_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    if (remoteUserType !== 'Member') {
+      return {
+        id: 'mailbox_identity',
+        label,
+        status: 'action_required',
+        summary: 'Directory object is not an internal Member mailbox.',
+        detail: `Graph returned userType=${this._scrub(remoteUserType)}, expected Member.`,
+        nextAction:
+          'Select an internal dedicated shared mailbox instead of a guest or external object.',
+        actor: 'microsoft_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    if (configuredId && configuredId !== remoteId) {
       return {
         id: 'mailbox_identity',
         label,
@@ -1453,7 +1542,7 @@ export class OutlookAgentMailbox {
       };
     }
 
-    if (user.accountEnabled === true) {
+    if (user.accountEnabled !== false) {
       return {
         id: 'mailbox_identity',
         label,
@@ -1473,7 +1562,7 @@ export class OutlookAgentMailbox {
       label,
       status: 'passed',
       summary: `Shared mailbox ${address} verified with interactive sign-in blocked.`,
-      detail: remoteId ? `objectId=${remoteId}` : null,
+      detail: `objectId=${remoteId}`,
       nextAction: null,
       actor: 'none',
       checkedAt,
@@ -2286,6 +2375,32 @@ export class OutlookAgentMailbox {
               id: 'mailbox_identity',
               status: 'action_required',
               nextAction: 'Assign a unique shared mailbox address for this spoke.',
+            },
+          ],
+        },
+      );
+    }
+
+    const identityCollision = await this._findIdentityCollision(
+      slug,
+      row.app_id,
+      row.service_principal_object_id,
+    );
+    if (identityCollision) {
+      throw new HttpError(
+        409,
+        'Configured Entra app or service principal identity is already assigned to another spoke (including disabled spokes until its Exchange grants are revoked).',
+        {
+          error: 'identity_collision',
+          kind: 'bound_to_other_spoke',
+          message:
+            'Configured Entra app or service principal identity is already assigned to another spoke (including disabled spokes until its Exchange grants are revoked).',
+          blockingChecks: [
+            {
+              id: 'access_boundaries',
+              status: 'action_required',
+              nextAction:
+                'Configure a dedicated Entra app and service principal identity for this spoke.',
             },
           ],
         },
