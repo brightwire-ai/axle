@@ -905,7 +905,7 @@ test('computeOutlookAgentStatus enforces ready invariant strictly', () => {
     identity: { tenantId: TENANT_ID, appId: ACME_APP_ID, servicePrincipalObjectId: ACME_SP_ID },
     collision: { hasCollision: false, kind: 'none', detail: null },
     checks: allPassed,
-    liveRoundTrip: { status: 'passed' },
+    liveRoundTrip: { status: 'passed', evidence: PASSING_ROUND_TRIP.evidence },
   };
   assert.equal(computeOutlookAgentStatus(base).overallStatus, 'ready');
   assert.equal(computeOutlookAgentStatus(base).ready, true);
@@ -2358,5 +2358,103 @@ test('review 059da443 regressions: contradictory and status-only passed probe re
     );
   } finally {
     await close();
+  }
+});
+
+test('review dbdcd012 regressions: 7-flag Ready evidence invariant in status/DB and full PowerShell AST parse', async () => {
+  // 1. computeOutlookAgentStatus requires all 7 evidence flags for Ready
+  const allPassed = [
+    'mailbox_identity',
+    'access_boundaries',
+    'mail_flow_rules',
+    'inbound_subscription',
+    'governed_reply_path',
+  ].map((id) => ({ id, status: 'passed' }));
+  const base = {
+    configured: true,
+    activationState: 'enabled',
+    identity: { tenantId: TENANT_ID, appId: ACME_APP_ID, servicePrincipalObjectId: ACME_SP_ID },
+    collision: { hasCollision: false, kind: 'none', detail: null },
+    checks: allPassed,
+  };
+  const missingFlag = computeOutlookAgentStatus({
+    ...base,
+    liveRoundTrip: {
+      status: 'passed',
+      evidence: { ...PASSING_ROUND_TRIP.evidence, crossSpokeIsolationVerified: false },
+    },
+  });
+  assert.equal(missingFlag.ready, false);
+  assert.equal(missingFlag.overallStatus, 'action_required');
+  const omittedEvidence = computeOutlookAgentStatus({
+    ...base,
+    liveRoundTrip: { status: 'passed' },
+  });
+  assert.equal(omittedEvidence.ready, false);
+  assert.equal(omittedEvidence.overallStatus, 'action_required');
+
+  // 2. Postgres schema CHECK constraint rejects passed round-trip without all 7 evidence flags
+  const { pool, close } = await createPgPool();
+  try {
+    await assert.rejects(
+      pool.query(
+        `INSERT INTO outlook_agent_mailboxes (slug, mailbox_address, live_round_trip_status, live_round_trip_evidence)
+         VALUES ('acme', 'agent@example.com', 'passed', $1::jsonb)`,
+        [JSON.stringify({ ...PASSING_ROUND_TRIP.evidence, crossSpokeIsolationVerified: false })],
+      ),
+      (err) => err.code === '23514',
+    );
+    await pool.query(
+      `INSERT INTO outlook_agent_mailboxes (slug, mailbox_address, live_round_trip_status, live_round_trip_evidence)
+       VALUES ('acme', 'agent@example.com', 'passed', $1::jsonb)`,
+      [JSON.stringify(PASSING_ROUND_TRIP.evidence)],
+    );
+  } finally {
+    await close();
+  }
+
+  // 3. Full PowerShell AST parse check over generated scripts (existing/new, with/without canary)
+  let hasPwsh = true;
+  try {
+    execFileSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], {
+      stdio: 'ignore',
+    });
+  } catch {
+    hasPwsh = false;
+  }
+  if (!hasPwsh) return;
+
+  const { writeFile, unlink } = await import('node:fs/promises');
+  const cases = [
+    { mode: 'existing', canaryDeniedMailbox: 'other-mailbox@example.com' },
+    { mode: 'existing' },
+    { mode: 'new', canaryDeniedMailbox: 'other-mailbox@example.com' },
+    { mode: 'new' },
+  ];
+  for (let i = 0; i < cases.length; i += 1) {
+    const script = buildExchangeSetupScript({
+      slug: 'acme',
+      mailboxAddress: 'agent-acme@example.com',
+      tenantId: TENANT_ID,
+      appId: ACME_APP_ID,
+      servicePrincipalObjectId: ACME_SP_ID,
+      ...cases[i],
+    });
+    const tmpScript = `/tmp/axle-ps-parse-${process.pid}-${i}.ps1`;
+    await writeFile(tmpScript, script, 'utf8');
+    try {
+      const out = execFileSync(
+        'pwsh',
+        [
+          '-NoProfile',
+          '-Command',
+          `$errors = $null; $tokens = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('${tmpScript}', [ref]$tokens, [ref]$errors); if ($errors.Count -gt 0) { throw ($errors | ForEach-Object { $_.Message } | Out-String) }; Write-Output 'PARSE_OK'`,
+        ],
+        { encoding: 'utf8' },
+      ).trim();
+      assert.equal(out, 'PARSE_OK');
+    } finally {
+      await unlink(tmpScript).catch(() => {});
+    }
   }
 });

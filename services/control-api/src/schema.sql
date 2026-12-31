@@ -1645,7 +1645,18 @@ CREATE TABLE IF NOT EXISTS outlook_agent_mailboxes (
   disabled_at                  timestamptz,
   disabled_by                  text,
   updated_at                   timestamptz NOT NULL DEFAULT now(),
-  updated_by                   text NOT NULL DEFAULT ''
+  updated_by                   text NOT NULL DEFAULT '',
+  CONSTRAINT outlook_agent_mailboxes_round_trip_evidence_chk CHECK (
+    live_round_trip_status <> 'passed' OR (
+      (live_round_trip_evidence->>'inboundTurnOnIntendedSpoke') = 'true'
+      AND (live_round_trip_evidence->>'specialistUnderForwarderAuthority') = 'true'
+      AND (live_round_trip_evidence->>'reviewerApproved') = 'true'
+      AND (live_round_trip_evidence->>'singleReplyInOriginalThreadAndSentItems') = 'true'
+      AND (live_round_trip_evidence->>'blockedReviewYieldedNoReply') = 'true'
+      AND (live_round_trip_evidence->>'duplicateNotificationSuppressed') = 'true'
+      AND (live_round_trip_evidence->>'crossSpokeIsolationVerified') = 'true'
+    )
+  )
 );
 CREATE UNIQUE INDEX IF NOT EXISTS outlook_agent_mailboxes_active_address_uidx
   ON outlook_agent_mailboxes (LOWER(mailbox_address))

@@ -765,6 +765,10 @@ function hasAllPassedChecks(rawChecks) {
   return CHECK_IDS.every((id) => byId.get(id)?.status === 'passed');
 }
 
+function hasAllRoundTripEvidence(evidence) {
+  return isPlainObject(evidence) && CORE_ROUND_TRIP_KEYS.every((k) => evidence[k] === true);
+}
+
 function normalizeEvidence(raw) {
   const out = defaultEvidence();
   if (!isPlainObject(raw)) return out;
@@ -914,6 +918,17 @@ export function computeOutlookAgentStatus({
   }
 
   if (liveRoundTrip?.status === 'passed') {
+    if (!hasAllRoundTripEvidence(liveRoundTrip?.evidence)) {
+      return {
+        overallStatus: 'action_required',
+        ready: false,
+        summary:
+          'Live synthetic round-trip evidence is incomplete; all 7 required checks must be verified.',
+        nextAction:
+          'Re-run the server-verified live synthetic round trip until all 7 evidence checks pass.',
+        nextActor: 'spoke_admin',
+      };
+    }
     return {
       overallStatus: 'ready',
       ready: true,
@@ -1278,14 +1293,19 @@ export class OutlookAgentMailbox {
       };
     }
 
+    const evidence = normalizeEvidence(row?.live_round_trip_evidence);
     const liveRoundTrip = {
       status:
-        row?.live_round_trip_status === 'passed' || row?.live_round_trip_status === 'failed'
-          ? row.live_round_trip_status
-          : 'not_run',
+        row?.live_round_trip_status === 'passed'
+          ? hasAllRoundTripEvidence(evidence)
+            ? 'passed'
+            : 'failed'
+          : row?.live_round_trip_status === 'failed'
+            ? 'failed'
+            : 'not_run',
       checkedAt: isoOrNull(row?.live_round_trip_checked_at),
       readyRequirementNotice: READY_REQUIREMENT_NOTICE,
-      evidence: normalizeEvidence(row?.live_round_trip_evidence),
+      evidence,
     };
 
     const accessCheck = checks.find((c) => c.id === 'access_boundaries');

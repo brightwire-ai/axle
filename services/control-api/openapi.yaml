@@ -76,8 +76,8 @@ components:
           type: string
           enum: [passed, pending_propagation, missing_privileges, unavailable, action_required]
         summary: { type: string }
-        detail: { type: string, nullable: true }
-        nextAction: { type: string, nullable: true }
+        detail: { type: [string, 'null'] }
+        nextAction: { type: [string, 'null'] }
         actor: { type: string, enum: [spoke_admin, microsoft_admin, hub_admin, none] }
         checkedAt: { type: string, format: date-time }
         subchecks:
@@ -129,20 +129,20 @@ components:
           properties:
             hasCollision: { type: boolean }
             kind: { type: string, enum: [none, bound_to_other_spoke, existing_directory_object] }
-            detail: { type: string, nullable: true }
+            detail: { type: [string, 'null'] }
         channelAvailability: { type: object }
         mailboxCapabilities: { type: object }
         nextAction: { type: string }
         nextActor: { type: string, enum: [spoke_admin, microsoft_admin, hub_admin, none] }
-        lastVerifiedAt: { type: string, format: date-time, nullable: true }
+        lastVerifiedAt: { type: [string, 'null'], format: date-time }
         tenantPrerequisites: { type: array, items: { type: object } }
         spokeScope: { type: object }
         handoff: { type: object }
         checks: { type: array, items: { $ref: '#/components/schemas/OutlookAgentCheck' } }
         liveRoundTrip: { type: object }
-        updatedAt: { type: string, format: date-time, nullable: true }
-        activatedAt: { type: string, format: date-time, nullable: true }
-        disabledAt: { type: string, format: date-time, nullable: true }
+        updatedAt: { type: [string, 'null'], format: date-time }
+        activatedAt: { type: [string, 'null'], format: date-time }
+        disabledAt: { type: [string, 'null'], format: date-time }
     LessonInput:
       type: object
       required: [source, symptom]
