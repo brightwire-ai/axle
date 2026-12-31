@@ -121,7 +121,7 @@ function makeData(overrides: Partial<OutlookAgentMailboxAnswer> = {}): OutlookAg
             detail: 'No org-wide Mail.ReadWrite grant present.',
           },
           {
-            name: 'denied_mailbox_blocked',
+            name: 'denied_mailbox_probe',
             status: 'pending_propagation',
             detail: 'other-mailbox@example.com still being evaluated.',
           },
@@ -203,7 +203,7 @@ describe('OutlookAgentMailboxTileView SSR', () => {
     expect(html).toContain('Copy PowerShell script');
     expect(html).toContain('Equivalent manual instructions');
     expect(html).toContain('org_wide_mail_grants_absent');
-    expect(html).toContain('denied_mailbox_blocked');
+    expect(html).toContain('denied_mailbox_probe');
     expect(html).toContain('Other spokes in the same Microsoft organization stay unaffected.');
     expect(html).toContain('Ready requires a successful live round trip');
   });
@@ -277,6 +277,58 @@ describe('OutlookAgentMailboxTileView SSR', () => {
       data: makeData({ overallStatus: 'disabled', ready: false, activationState: 'disabled' }),
     });
     expect(disabled).toContain('Disabled');
+  });
+
+  it('enables Activate when all 5 checks passed even before round trip, and disables when checks are incomplete', () => {
+    const allPassedChecks = [
+      'mailbox_identity',
+      'access_boundaries',
+      'mail_flow_rules',
+      'inbound_subscription',
+      'governed_reply_path',
+    ].map((id) => ({
+      id: id as 'mailbox_identity',
+      label: id,
+      status: 'passed' as const,
+      summary: 'ok',
+      detail: null,
+      nextAction: null,
+      actor: 'none' as const,
+      checkedAt: '2026-12-31T12:00:00.000Z',
+      subchecks: [],
+    }));
+    const verifiedInactive = render({
+      data: makeData({
+        overallStatus: 'verified_inactive',
+        activationState: 'inactive',
+        checks: allPassedChecks,
+      }),
+    });
+    expect(verifiedInactive).toMatch(/<button[^>]*>Activate for production<\/button>/);
+
+    const incompleteChecks = render({
+      data: makeData({
+        overallStatus: 'action_required',
+        activationState: 'inactive',
+        liveRoundTrip: {
+          status: 'passed',
+          checkedAt: '2026-12-31T12:05:00.000Z',
+          readyRequirementNotice: 'Ready requires a successful live round trip.',
+          evidence: {
+            inboundTurnOnIntendedSpoke: true,
+            specialistUnderForwarderAuthority: true,
+            reviewerApproved: true,
+            singleReplyInOriginalThreadAndSentItems: true,
+            blockedReviewYieldedNoReply: true,
+            duplicateNotificationSuppressed: true,
+            crossSpokeIsolationVerified: true,
+          },
+        },
+      }),
+    });
+    expect(incompleteChecks).toMatch(
+      /<button[^>]*disabled=""[^>]*>Activate for production<\/button>/,
+    );
   });
 
   it('renders individual single-status check tables cleanly for every status', () => {

@@ -21,7 +21,9 @@ const err = (status: number, error: string) =>
 
 function validateRoundTripBody(
   raw: Record<string, unknown>,
-): { ok: true; payload: { passed: boolean; evidence: Record<string, boolean> } } | { ok: false; error: string } {
+):
+  | { ok: true; payload: { passed: boolean; evidence: Record<string, boolean> } }
+  | { ok: false; error: string } {
   const forbidden = findForbiddenCredentialField(raw);
   if (forbidden) {
     return { ok: false, error: `Credential-like field "${forbidden}" is not accepted.` };

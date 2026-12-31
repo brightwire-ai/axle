@@ -60,7 +60,7 @@ export async function forwardOutlookAgentMailboxToControlApi<T = unknown>(opts: 
       | (T & { error?: string; message?: string })
       | null;
     if (res.status === 404) {
-      const msg = String(json?.error ?? json?.message ?? '');
+      const msg = String(json?.message ?? json?.error ?? '');
       if (/not enabled|disabled/i.test(msg)) {
         return {
           ok: false,
@@ -72,7 +72,7 @@ export async function forwardOutlookAgentMailboxToControlApi<T = unknown>(opts: 
     }
     if (!res.ok) {
       const msg = scrubOutlookAgentMailboxError(
-        String(json?.error ?? json?.message ?? `Control API returned HTTP ${res.status}`),
+        String(json?.message ?? json?.error ?? `Control API returned HTTP ${res.status}`),
       );
       return { ok: false, status: res.status, error: msg };
     }

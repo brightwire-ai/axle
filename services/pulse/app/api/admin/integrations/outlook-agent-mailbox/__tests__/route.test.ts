@@ -157,8 +157,11 @@ describe('Spoke Pulse Outlook agent email BFF routes', () => {
       ).status,
     ).toBe(404);
     expect(
-      (await VERIFY(new Request(`${BASE}/verify`, { method: 'POST', headers: SAME_ORIGIN_HEADERS })))
-        .status,
+      (
+        await VERIFY(
+          new Request(`${BASE}/verify`, { method: 'POST', headers: SAME_ORIGIN_HEADERS }),
+        )
+      ).status,
     ).toBe(404);
     expect(
       (
@@ -186,8 +189,11 @@ describe('Spoke Pulse Outlook agent email BFF routes', () => {
     isFeatureEnabledMock.mockReturnValue(false);
     expect((await GET()).status).toBe(404);
     expect(
-      (await VERIFY(new Request(`${BASE}/verify`, { method: 'POST', headers: SAME_ORIGIN_HEADERS })))
-        .status,
+      (
+        await VERIFY(
+          new Request(`${BASE}/verify`, { method: 'POST', headers: SAME_ORIGIN_HEADERS }),
+        )
+      ).status,
     ).toBe(404);
   });
 
@@ -211,7 +217,9 @@ describe('Spoke Pulse Outlook agent email BFF routes', () => {
       const res = await GET();
       expect(res.status).toBe(200);
       expect(res.headers.get('cache-control')).toBe('no-store');
-      expect(seenUrl).toBe('http://control-api.test/api/tenants/acme/integrations/outlook-agent-mailbox');
+      expect(seenUrl).toBe(
+        'http://control-api.test/api/tenants/acme/integrations/outlook-agent-mailbox',
+      );
       expect(seenAuth).toBe('Bearer svc-fallback-token');
       const json = await res.json();
       expect(json.enabled).toBe(true);
@@ -238,8 +246,11 @@ describe('Spoke Pulse Outlook agent email BFF routes', () => {
       ).status,
     ).toBe(403);
     expect(
-      (await VERIFY(new Request(`${BASE}/verify`, { method: 'POST', headers: SAME_ORIGIN_HEADERS })))
-        .status,
+      (
+        await VERIFY(
+          new Request(`${BASE}/verify`, { method: 'POST', headers: SAME_ORIGIN_HEADERS }),
+        )
+      ).status,
     ).toBe(403);
 
     // Admin without spoke-admin group
@@ -461,5 +472,60 @@ describe('Spoke Pulse Outlook agent email BFF routes', () => {
 
     expect(calls.every((c) => c.auth === 'Bearer human-jwt')).toBe(true);
     expect(calls.map((c) => c.method)).toEqual(['PUT', 'POST', 'POST', 'POST', 'POST']);
+  });
+
+  it('uses service token for viewer GET and surfaces human-readable message on 409 collision', async () => {
+    const seenAuth: string[] = [];
+    humanAccessForMock.mockResolvedValue({ token: 'spoke-user-oidc-jwt', state: 'ok' });
+    requireRoleMock.mockResolvedValue({
+      user: { id: 'viewer-1', email: 'v@example.com', roles: ['viewer'] },
+    });
+    const origEnv = process.env.CONTROL_API_TOKEN;
+    process.env.CONTROL_API_TOKEN = 'service-token-fixture';
+    globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seenAuth.push(headers.get('authorization') ?? '');
+      return new Response(JSON.stringify(apiPayload()), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const getRes = await GET();
+      expect(getRes.status).toBe(200);
+      expect(seenAuth).toEqual(['Bearer service-token-fixture']);
+
+      requireRoleMock.mockResolvedValue({
+        user: { id: 'admin-1', email: 'a@example.com', roles: ['admin', 'spoke-admin'] },
+      });
+      humanAccessForMock.mockResolvedValue({ token: 'human-jwt', state: 'ok' });
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            error: 'mailbox_collision',
+            kind: 'bound_to_other_spoke',
+            message: 'Mailbox agent@example.com is already bound to another active spoke.',
+          }),
+          { status: 409 },
+        )) as typeof fetch;
+
+      const putRes = await PUT(
+        new Request(BASE, {
+          method: 'PUT',
+          headers: SAME_ORIGIN_HEADERS,
+          body: JSON.stringify({
+            mode: 'existing',
+            mailboxAddress: 'agent@example.com',
+            mailboxObjectId: null,
+            canaryDeniedMailbox: null,
+          }),
+        }),
+      );
+      expect(putRes.status).toBe(409);
+      expect((await putRes.json()).error).toBe(
+        'Mailbox agent@example.com is already bound to another active spoke.',
+      );
+    } finally {
+      if (origEnv === undefined) delete process.env.CONTROL_API_TOKEN;
+      else process.env.CONTROL_API_TOKEN = origEnv;
+    }
   });
 });

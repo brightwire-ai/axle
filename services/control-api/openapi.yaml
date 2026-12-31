@@ -52,12 +52,12 @@ components:
       properties:
         mode: { type: string, enum: [existing, new] }
         mailboxAddress: { type: string, format: email }
-        mailboxDisplayName: { type: string }
-        mailboxObjectId: { type: string, format: uuid }
-        tenantId: { type: string, format: uuid }
-        appId: { type: string, format: uuid }
-        servicePrincipalObjectId: { type: string, format: uuid }
-        canaryDeniedMailbox: { type: string, format: email }
+        mailboxDisplayName: { type: [string, 'null'] }
+        mailboxObjectId: { type: [string, 'null'], format: uuid }
+        tenantId: { type: [string, 'null'], format: uuid }
+        appId: { type: [string, 'null'], format: uuid }
+        servicePrincipalObjectId: { type: [string, 'null'], format: uuid }
+        canaryDeniedMailbox: { type: [string, 'null'], format: email }
     OutlookAgentRoundTripInput:
       type: object
       additionalProperties: false

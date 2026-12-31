@@ -77,7 +77,10 @@ export async function GET() {
   if ('response' in gate) return gate.response;
 
   const cfg = getConfig();
-  const access = await humanAccessFor('spoke').catch(() => ({ token: null, state: 'missing' }));
+  const isSpokeAdmin = gate.user.roles?.includes('spoke-admin') === true;
+  const access = isSpokeAdmin
+    ? await humanAccessFor('spoke').catch(() => ({ token: null, state: 'missing' }))
+    : { token: null, state: 'missing' };
   const token = access.token || process.env.CONTROL_API_TOKEN || null;
   const out = await forwardOutlookAgentMailboxToControlApi({
     method: 'GET',

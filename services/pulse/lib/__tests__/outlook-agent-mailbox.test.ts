@@ -154,7 +154,7 @@ describe('outlook-agent-mailbox pure helpers', () => {
     expect(parsed?.ready).toBe(true);
     expect(parsed?.channelAvailability.ready).toBe(true);
     expect(parsed?.handoff.scriptVersion).toBe('1.0.0');
-    expect(allEvidencePassed(parsed!.liveRoundTrip.evidence)).toBe(true);
+    expect(parsed ? allEvidencePassed(parsed.liveRoundTrip.evidence) : false).toBe(true);
     expect(allEvidencePassed(EMPTY_ROUND_TRIP_EVIDENCE)).toBe(false);
   });
 
@@ -166,9 +166,9 @@ describe('outlook-agent-mailbox pure helpers', () => {
       readOutlookAgentMailboxAnswer(makePayload({ overallStatus: 'awaiting_round_trip' }))?.ready,
     ).toBe(false);
     // activationState != enabled
-    expect(
-      readOutlookAgentMailboxAnswer(makePayload({ activationState: 'inactive' }))?.ready,
-    ).toBe(false);
+    expect(readOutlookAgentMailboxAnswer(makePayload({ activationState: 'inactive' }))?.ready).toBe(
+      false,
+    );
     // liveRoundTrip != passed
     const notRun = readOutlookAgentMailboxAnswer(
       makePayload({

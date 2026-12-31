@@ -588,7 +588,10 @@ test('PowerShell setup script enforces safety, idempotency, positive/negative ch
   assert.match(scriptNew, /SupportsShouldProcess = \$true/);
   assert.match(scriptNew, /Type APPLY to continue/);
   assert.match(scriptNew, /\[switch\]\$AutoApprove/);
-  assert.match(scriptNew, /Connect-ExchangeOnline -Organization \$ExpectedTenantId -ShowBanner:\$false/);
+  assert.match(
+    scriptNew,
+    /Connect-ExchangeOnline -Organization \$ExpectedTenantId -ShowBanner:\$false/,
+  );
   assert.match(scriptNew, /New-Mailbox -Shared/);
   assert.match(scriptNew, /MessageCopyForSentAsEnabled \$true/);
   assert.match(scriptNew, /axle-email-channel-acme/);
@@ -598,8 +601,14 @@ test('PowerShell setup script enforces safety, idempotency, positive/negative ch
   assert.match(scriptNew, /axle-email-acme-send/);
   assert.match(scriptNew, /axle-agent-no-external-in-acme/);
   assert.match(scriptNew, /axle-agent-no-external-out-acme/);
-  assert.match(scriptNew, /Test-ServicePrincipalAuthorization -Identity \$ServicePrincipalObjectId -Resource \$MailboxAddress/);
-  assert.match(scriptNew, /Test-ServicePrincipalAuthorization -Identity \$ServicePrincipalObjectId -Resource \$DeniedMailboxAddress/);
+  assert.match(
+    scriptNew,
+    /Test-ServicePrincipalAuthorization -Identity \$ServicePrincipalObjectId -Resource \$MailboxAddress/,
+  );
+  assert.match(
+    scriptNew,
+    /Test-ServicePrincipalAuthorization -Identity \$ServicePrincipalObjectId -Resource \$DeniedMailboxAddress/,
+  );
   assert.match(scriptNew, /Mail\.ReadBasic\.All/);
 
   const scriptExisting = buildExchangeSetupScript({
@@ -657,7 +666,11 @@ test('PowerShell setup script enforces safety, idempotency, positive/negative ch
     }),
   );
 
-  const steps = buildManualInstructions({ slug: 'acme', mode: 'new', mailboxAddress: 'agent-acme@example.com' });
+  const steps = buildManualInstructions({
+    slug: 'acme',
+    mode: 'new',
+    mailboxAddress: 'agent-acme@example.com',
+  });
   assert.ok(steps.some((s) => s.scope === 'tenant_prerequisite'));
   assert.ok(steps.some((s) => s.scope === 'per_spoke'));
 });
@@ -676,7 +689,11 @@ test('verifier detects org-wide Mail.* grants, fleet app collision, probe failur
           secrets: () => ['top-secret-token-value-999'],
           graph: async (path) => {
             if (path.startsWith('/users/')) {
-              return { ok: true, status: 200, body: { id: ACME_MAILBOX_ID, accountEnabled: false } };
+              return {
+                ok: true,
+                status: 200,
+                body: { id: ACME_MAILBOX_ID, accountEnabled: false },
+              };
             }
             return {
               ok: true,
@@ -716,7 +733,11 @@ apps:
     });
     await fleetSvc.update(
       'acme',
-      { ...VALID_CONFIG_ACME, appId: GENERAL_GRAPH_APP_ID, servicePrincipalObjectId: GENERAL_GRAPH_SP_ID },
+      {
+        ...VALID_CONFIG_ACME,
+        appId: GENERAL_GRAPH_APP_ID,
+        servicePrincipalObjectId: GENERAL_GRAPH_SP_ID,
+      },
       'human:admin',
     );
     const fleetRes = await fleetSvc.verify('acme', {}, 'human:admin');
@@ -762,13 +783,22 @@ apps:
     const serialized = JSON.stringify(mixedRes);
     assert.doesNotMatch(serialized, new RegExp(secretVal));
     assert.doesNotMatch(serialized, /fake\.jwt\.value/);
-    assert.equal(mixedRes.checks.find((c) => c.id === 'mailbox_identity').status, 'missing_privileges');
-    assert.equal(mixedRes.checks.find((c) => c.id === 'access_boundaries').status, 'action_required');
+    assert.equal(
+      mixedRes.checks.find((c) => c.id === 'mailbox_identity').status,
+      'missing_privileges',
+    );
+    assert.equal(
+      mixedRes.checks.find((c) => c.id === 'access_boundaries').status,
+      'action_required',
+    );
     assert.equal(
       mixedRes.checks.find((c) => c.id === 'access_boundaries').subchecks[2].status,
       'action_required',
     );
-    assert.equal(mixedRes.checks.find((c) => c.id === 'mail_flow_rules').status, 'missing_privileges');
+    assert.equal(
+      mixedRes.checks.find((c) => c.id === 'mail_flow_rules').status,
+      'missing_privileges',
+    );
     assert.equal(
       mixedRes.checks.find((c) => c.id === 'inbound_subscription').status,
       'pending_propagation',
@@ -803,13 +833,146 @@ test('computeOutlookAgentStatus enforces ready invariant strictly', () => {
 
   assert.equal(computeOutlookAgentStatus({ ...base, activationState: 'inactive' }).ready, false);
   assert.equal(
-    computeOutlookAgentStatus({ ...base, collision: { hasCollision: true, kind: 'bound_to_other_spoke' } }).ready,
+    computeOutlookAgentStatus({
+      ...base,
+      collision: { hasCollision: true, kind: 'bound_to_other_spoke' },
+    }).ready,
     false,
   );
-  assert.equal(computeOutlookAgentStatus({ ...base, liveRoundTrip: { status: 'not_run' } }).overallStatus, 'awaiting_round_trip');
-  assert.equal(computeOutlookAgentStatus({ ...base, liveRoundTrip: { status: 'not_run' } }).ready, false);
   assert.equal(
-    computeOutlookAgentStatus({ ...base, checks: allPassed.slice(0, 4) }).ready,
+    computeOutlookAgentStatus({ ...base, liveRoundTrip: { status: 'not_run' } }).overallStatus,
+    'awaiting_round_trip',
+  );
+  assert.equal(
+    computeOutlookAgentStatus({ ...base, liveRoundTrip: { status: 'not_run' } }).ready,
     false,
   );
+  assert.equal(computeOutlookAgentStatus({ ...base, checks: allPassed.slice(0, 4) }).ready, false);
+});
+
+test('PUT accepts null optional fields, round-trip requires crossSpokeIsolationVerified, identity edits reset state, and appRoleAssignments paginates', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    let pageCalls = 0;
+    const svc = new OutlookAgentMailbox({
+      pool,
+      audit: { append: async () => ({}) },
+      graphClient: {
+        credentialPresent: true,
+        graphUrl: 'https://graph.microsoft.com/v1.0',
+        async graph(path) {
+          if (path.startsWith('/users/')) {
+            return {
+              ok: true,
+              status: 200,
+              body: {
+                id: ACME_MAILBOX_ID,
+                mail: 'agent@example.com',
+                accountEnabled: false,
+                userType: 'Member',
+              },
+            };
+          }
+          if (path.includes('/appRoleAssignments')) {
+            pageCalls += 1;
+            if (pageCalls === 1) {
+              return {
+                ok: true,
+                status: 200,
+                body: {
+                  value: [],
+                  '@odata.nextLink': `https://graph.microsoft.com/v1.0/servicePrincipals/${ACME_SP_ID}/appRoleAssignments?$select=appRoleId,resourceId&$skiptoken=page2`,
+                },
+              };
+            }
+            return {
+              ok: true,
+              status: 200,
+              body: {
+                value: [
+                  { appRoleId: 'b633e1c5-b582-4048-a93e-9f11b44c7e96', resourceId: TENANT_ID },
+                ],
+              },
+            };
+          }
+          return { ok: false, status: 404, reason: 'unexpected' };
+        },
+      },
+      exchangeProbe: async () => ({
+        allowedMailbox: { inScope: true },
+        deniedMailbox: { inScope: false },
+        inboundRule: { enabled: true, internalOnly: true },
+        outboundRule: { enabled: true, internalOnly: true },
+      }),
+      subscriptionProbe: async () => ({ ok: true, ageMinutes: 10, lifecycleValid: true }),
+      replyPathProbe: async () => ({ ok: true }),
+      emailTurns: {
+        consumerBound: true,
+        bindings: new Map([['acme', { mailboxId: ACME_MAILBOX_ID }]]),
+      },
+    });
+
+    // Optional fields explicitly sent as null (as Pulse UI does when blank)
+    const saved = await svc.update(
+      'acme',
+      {
+        mode: 'existing',
+        mailboxAddress: 'agent@example.com',
+        mailboxDisplayName: null,
+        mailboxObjectId: null,
+        tenantId: TENANT_ID,
+        appId: ACME_APP_ID,
+        servicePrincipalObjectId: ACME_SP_ID,
+        canaryDeniedMailbox: null,
+      },
+      'human:admin',
+    );
+    assert.equal(saved.mailbox.address, 'agent@example.com');
+    assert.equal(saved.mailbox.objectId, '');
+    assert.equal(saved.identity.canaryDeniedMailbox, '');
+
+    // appRoleAssignments pagination catches org-wide Mail.Send on page 2
+    const verified = await svc.verify('acme', {}, 'human:admin');
+    assert.equal(pageCalls, 2);
+    const accessCheck = verified.checks.find((c) => c.id === 'access_boundaries');
+    assert.equal(accessCheck.status, 'action_required');
+    assert.equal(accessCheck.subchecks[0].status, 'action_required');
+    assert.match(accessCheck.subchecks[0].detail, /Mail\.Send/);
+
+    // Changing tenantId resets verification checks
+    const updated = await svc.update(
+      'acme',
+      {
+        ...VALID_CONFIG_ACME,
+        tenantId: '99999999-9999-9999-9999-999999999999',
+      },
+      'human:admin',
+    );
+    assert.equal(updated.checks.length, 0);
+    assert.equal(updated.lastVerifiedAt, null);
+
+    // passed: true without crossSpokeIsolationVerified is rejected with 400
+    await assert.rejects(
+      () =>
+        svc.recordRoundTrip(
+          'acme',
+          {
+            passed: true,
+            evidence: {
+              inboundTurnOnIntendedSpoke: true,
+              specialistUnderForwarderAuthority: true,
+              reviewerApproved: true,
+              singleReplyInOriginalThreadAndSentItems: true,
+              blockedReviewYieldedNoReply: true,
+              duplicateNotificationSuppressed: true,
+              crossSpokeIsolationVerified: false,
+            },
+          },
+          'human:admin',
+        ),
+      (err) => err.status === 400 && /crossSpokeIsolationVerified/.test(err.message),
+    );
+  } finally {
+    await close();
+  }
 });

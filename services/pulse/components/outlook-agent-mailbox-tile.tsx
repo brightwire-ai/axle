@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { cell, Notice, rowCls, StackTable } from '@/components/shared/pulse-ui';
 import { type PodStatus, StatusBadge } from '@/components/status-badge';
 import {
@@ -147,7 +147,8 @@ export function OutlookAgentMailboxTileView({
     data !== null &&
     data.activationState !== 'enabled' &&
     !data.collision.hasCollision &&
-    data.liveRoundTrip.status === 'passed';
+    data.checks.length === 5 &&
+    data.checks.every((c) => c.status === 'passed');
 
   return (
     <section
@@ -260,21 +261,17 @@ export function OutlookAgentMailboxTileView({
                 {data.mailboxCapabilities.note || DEFAULT_MAILBOX_CAPABILITIES_NOTE}
               </p>
               <p className="text-[11px] text-brand-muted">
-                Calendar: <span className="font-mono">{data.mailboxCapabilities.calendarAccess}</span>{' '}
-                · Inbox read:{' '}
-                <span className="font-mono">{data.mailboxCapabilities.inboxReadAccess}</span> ·
-                Drafts: <span className="font-mono">{data.mailboxCapabilities.draftAccess}</span>
+                Calendar:{' '}
+                <span className="font-mono">{data.mailboxCapabilities.calendarAccess}</span> · Inbox
+                read: <span className="font-mono">{data.mailboxCapabilities.inboxReadAccess}</span>{' '}
+                · Drafts: <span className="font-mono">{data.mailboxCapabilities.draftAccess}</span>
               </p>
             </div>
           </div>
 
           {/* Collision alert */}
           {data.collision.hasCollision ? (
-            <Notice
-              role="alert"
-              tone="error"
-              className="text-xs"
-            >
+            <Notice role="alert" tone="error" className="text-xs">
               <strong>Mailbox collision detected</strong> ({data.collision.kind.replace(/_/g, ' ')}
               ):{' '}
               {data.collision.detail ||
@@ -490,9 +487,7 @@ export function OutlookAgentMailboxTileView({
                           <span className="font-semibold text-brand-ink">{p.label}</span>
                           <StatusBadge status={pBadge.status} label={pBadge.label} />
                         </div>
-                        {p.detail ? (
-                          <p className="mt-1 text-brand-ink-soft">{p.detail}</p>
-                        ) : null}
+                        {p.detail ? <p className="mt-1 text-brand-ink-soft">{p.detail}</p> : null}
                         <p className="mt-1 text-[11px] text-brand-muted">
                           Actor: {actorLabel(p.actor)}
                         </p>
@@ -575,8 +570,8 @@ export function OutlookAgentMailboxTileView({
             </div>
             <p className="text-xs text-brand-ink-soft">
               Required Microsoft role:{' '}
-              <span className="font-semibold text-brand-ink">{data.handoff.requiredRole}</span>.
-              Run outside Pulse in an Exchange Online PowerShell session signed in by your
+              <span className="font-semibold text-brand-ink">{data.handoff.requiredRole}</span>. Run
+              outside Pulse in an Exchange Online PowerShell session signed in by your
               organization&apos;s administrator.
             </p>
             {copyError ? <Notice role="alert" tone="error" notice={copyError} /> : null}
@@ -616,9 +611,7 @@ export function OutlookAgentMailboxTileView({
                       <span className="rounded bg-brand-surface-low px-1.5 py-0.5 text-[10px] font-semibold uppercase text-brand-muted">
                         {s.scope === 'tenant_prerequisite' ? 'tenant prerequisite' : 'per spoke'}
                       </span>{' '}
-                      <span className="text-[11px] text-brand-muted">
-                        ({actorLabel(s.actor)})
-                      </span>
+                      <span className="text-[11px] text-brand-muted">({actorLabel(s.actor)})</span>
                       {s.detail ? <span className="block">{s.detail}</span> : null}
                     </li>
                   ))}
@@ -671,10 +664,7 @@ export function OutlookAgentMailboxTileView({
                             {c.subchecks.map((sub) => {
                               const sBadge = checkStatusBadge(sub.status);
                               return (
-                                <li
-                                  key={sub.name}
-                                  className="flex flex-wrap items-center gap-1.5"
-                                >
+                                <li key={sub.name} className="flex flex-wrap items-center gap-1.5">
                                   <code className="font-mono text-[11px] text-brand-ink">
                                     {sub.name}
                                   </code>
@@ -713,6 +703,13 @@ export function OutlookAgentMailboxTileView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-brand-border/60">
+                    {data.checks.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="p-3 text-brand-muted">
+                          No verification checks have run yet.
+                        </td>
+                      </tr>
+                    ) : null}
                     {data.checks.map((c) => {
                       const cBadge = checkStatusBadge(c.status);
                       return (
@@ -856,8 +853,8 @@ export function OutlookAgentMailboxTileView({
                 </div>
                 <p className="text-[11px] text-brand-muted">
                   Disabling removes Outlook agent email only for{' '}
-                  <code className="font-mono text-brand-ink">{data.slug}</code>. Other spokes in
-                  the same Microsoft organization stay unaffected.
+                  <code className="font-mono text-brand-ink">{data.slug}</code>. Other spokes in the
+                  same Microsoft organization stay unaffected.
                 </p>
               </div>
             ) : null}
@@ -884,11 +881,18 @@ export function OutlookAgentMailboxTile({
     controlApiConfigured ? null : 'Unavailable: this Pulse is not connected to the hub.',
   );
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'save' | 'verify' | 'round-trip' | 'activate' | 'disable' | null>(
-    null,
-  );
+  const [busy, setBusy] = useState<
+    'save' | 'verify' | 'round-trip' | 'activate' | 'disable' | null
+  >(null);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
   const [form, setForm] = useState<OutlookAgentMailboxFormInput>(EMPTY_FORM);
   const [evidence, setEvidence] = useState<OutlookAgentMailboxEvidence>({
     ...EMPTY_ROUND_TRIP_EVIDENCE,
@@ -979,9 +983,7 @@ export function OutlookAgentMailboxTile({
       applyAnswer(parsed);
       setNotice(successMsg);
     } catch (e) {
-      setError(
-        e instanceof Error ? scrubOutlookAgentMailboxError(e.message) : 'Request failed.',
-      );
+      setError(e instanceof Error ? scrubOutlookAgentMailboxError(e.message) : 'Request failed.');
     } finally {
       setBusy(null);
     }
@@ -992,7 +994,8 @@ export function OutlookAgentMailboxTile({
     try {
       await navigator.clipboard.writeText(script);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2_500);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2_500);
     } catch {
       setCopyError('Clipboard access was denied. Expand the script preview to copy manually.');
     }

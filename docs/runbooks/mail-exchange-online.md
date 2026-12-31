@@ -176,11 +176,12 @@ equivalent manual instructions grouped into tenant-level prerequisites and per-s
   can preview every change with `-WhatIf` before applying, and prompts for explicit confirmation
   (`Type APPLY to continue`) unless `-AutoApprove` is passed.
 - **Idempotent reruns and resume:** Safely re-runnable after partial execution. Depending on mode, it creates a
-  new shared mailbox (`New-Mailbox -Shared`) or verifies an existing `SharedMailbox`, blocks sign-in, enables
-  `MessageCopyForSentAsEnabled $true`, sets `CustomAttribute1` to `axle-email-channel-<slug>`, ensures the Exchange
-  service principal pointer exists, creates or updates only `axle-email-<slug>` if its filter differs, creates the
-  two role assignments and two transport rules if absent, and runs positive (allowed agent mailbox) and negative
-  (canary denied mailbox) `Test-ServicePrincipalAuthorization` checks.
+  new shared mailbox (`New-Mailbox -Shared`) or verifies an existing `SharedMailbox`, reminds the administrator to
+  block Entra sign-in (`accountEnabled = false`), enables `MessageCopyForSentAsEnabled $true`, sets
+  `CustomAttribute1` to `axle-email-channel-<slug>`, ensures the Exchange service principal pointer exists, creates
+  or updates only `axle-email-<slug>` if its filter differs, creates the two role assignments if absent (and fails
+  loudly if an existing assignment drifted), creates or updates the two transport rules, and runs positive (allowed
+  agent mailbox) and negative (canary denied mailbox) `Test-ServicePrincipalAuthorization` checks.
 - **Manual fallback:** Administrators who prefer not to execute the script can follow the ordered manual steps
   displayed in the same handoff panel, with each step tagged by scope and responsible actor.
 

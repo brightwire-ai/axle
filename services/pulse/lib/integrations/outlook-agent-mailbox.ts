@@ -524,7 +524,8 @@ export function readOutlookAgentMailboxAnswer(raw: unknown): OutlookAgentMailbox
       scriptVersion: str(handoff.scriptVersion) || '1.0.0',
       requiredRole: str(handoff.requiredRole) || 'Exchange Administrator',
       credentialsPolicy: str(handoff.credentialsPolicy) || DEFAULT_CREDENTIALS_POLICY,
-      powerShellScript: typeof handoff.powerShellScript === 'string' ? handoff.powerShellScript : '',
+      powerShellScript:
+        typeof handoff.powerShellScript === 'string' ? handoff.powerShellScript : '',
       manualSteps,
     },
     checks,
@@ -649,7 +650,7 @@ export function formatMailboxTimestamp(iso: string | null | undefined): string |
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+  return `${d.toISOString().replace('T', ' ').slice(0, 19)} UTC`;
 }
 
 const FORBIDDEN_KEY_LOWER = new Set([
