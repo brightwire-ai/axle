@@ -1,9 +1,9 @@
 ---
 name: office-documents
-description: "Create Word documents and PowerPoint presentations, save a clean Word draft as the next version of an existing file, redline a Word document with tracked changes, and accept tracked changes into a clean copy in the firm's SharePoint. Use for .docx files, .pptx decks, memos, reports, presentations, a new version of a Word file, tracked changes, and accepting tracked changes. Returns a SharePoint file link. Does not accept file bytes or a path."
+description: "Create Word documents and PowerPoint presentations, save a clean Word draft as the next version of an existing file, redline a Word document with tracked changes, accept tracked changes into a clean copy, and duplicate slides of an existing PPTX. Use for .docx files, .pptx decks, memos, reports, presentations, a new version of a Word file, tracked changes, accepting tracked changes, and duplicating slides. Returns a SharePoint file link or an artifact handle. Does not accept file bytes or a path."
 metadata:
   owner: axle-platform
-  version: 1.4.1
+  version: 1.5.0
   verification: fixtures/office-documents.eval.yaml
 ---
 
@@ -37,8 +37,9 @@ packaged word-docs and powerpoint-docs writers. No shell or local file is needed
 ## When an Office save fails
 
 These rules apply to `office_document_save`, `office_document_revise`,
-`office_document_redline`, `office_document_accept`, and
-`sharepoint_word_accept_tracked_changes`, on every spoke.
+`office_document_redline`, `office_document_accept`,
+`sharepoint_word_accept_tracked_changes`, and `office_pptx_duplicate_slides`,
+on every spoke.
 
 - Tell the person the exact error text the tool returned, including any `type`,
   `code`, `reason` and `requestId`. Say plainly that the Word or PowerPoint file was
@@ -152,6 +153,29 @@ the document itself and saves it on that item.
   `office_document_save`, which refuses to overwrite.
 - Preview branding is not available on a version replace. On `isError`, the next
   version was not saved. Return the file link from the result, never a made-up URL.
+
+## Duplicate slides of an existing PowerPoint
+
+Use `office_pptx_duplicate_slides` when someone wants copies of a slide from a
+deck they already supplied. Stage the source through a governed handoff. Pass
+`inbound_name` as the single `.pptx` file name from this conversation's inbound
+media, or `artifact` as an `axle-artifact:` handle. Do not pass a filesystem
+path, ZIP bytes, or base64.
+
+1. Name the source slide with `slide` (1 is the first slide). The default is
+   two copies inserted after that slide. Original slides stay unchanged.
+2. Pass `replacements` as `{find, text}` pairs. Replacements apply only to the
+   copies. The tool checks that replacement text fits the copied shape. If the
+   text does not fit, nothing is saved; shorten the text and retry.
+3. The hub render service draws Mermaid and HTML, not PowerPoint. Fit is
+   estimated from shape size and font size.
+4. On success the tool returns an `axle-artifact:` handle for the editable
+   PPTX. Attach that handle or upload it with `sharepoint_upload_file`. On
+   `isError`, nothing was saved.
+
+Macro-enabled, malformed, or oversized decks are refused. A file that is not
+in this conversation's inbound media, and any path outside that handoff, is
+refused.
 
 ## Brand profile
 

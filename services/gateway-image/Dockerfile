@@ -236,6 +236,8 @@ RUN test -f /axle/plugins-builtin/policy-engine/package.json \
  && test -f /axle/plugins-builtin/specialist-router/dist/index.js \
  && test -f /axle/plugins-builtin/office-document-accept/package.json \
  && test -f /axle/plugins-builtin/office-document-accept/dist/index.js \
+ && test -f /axle/plugins-builtin/office-pptx-duplicate/package.json \
+ && test -f /axle/plugins-builtin/office-pptx-duplicate/dist/index.js \
  || { echo "plugins-builtin is a placeholder or lacks dist/; stage the plugins (see cloudbuild.yaml)" >&2; exit 1; } \
  && test ! -e /axle/plugins-builtin/mattermost && test ! -e /axle/plugins-builtin/msteams \
  && chmod -R a-w,a+rX /axle
