@@ -15,6 +15,7 @@ const builder = require(path.join(__dirname, '..', 'dist', 'builder.js'));
 const { classifyToolCall } = require(
   path.join(__dirname, '..', 'dist', 'turn-read-budget-enforcer.js'),
 );
+const gatewayMessageReceived = require('./fixtures/openclaw-2026.10.35-message-received.json');
 
 const NO_ACTIONS = { handoff: false, message: false, write: false };
 
@@ -884,14 +885,13 @@ describe('turn read budget enforcement: config, stacking, purity, side-effect lo
   });
 });
 
-// Pinned OpenClaw Gateway hook fixture matching plugins/litellm-end-user:
+// Pinned OpenClaw Gateway hook fixture:
 // - before_agent_run carries runId, agentId, sessionKey, sessionId, trigger, channelId on context.
 // - before_tool_call carries sessionKey, sessionId, toolCallId, channelId on context and NO runId
 //   (and may omit agentId).
-// - message_received, from plugins/litellm-end-user/test/specialist-passthrough.test.js, uses
-//   event { senderId, messageId? } and context { sessionKey, channelContext }. sessionKey may be
-//   absent; litellm-end-user resolveIdentity reads event.sessionKey or ctx.sessionKey and has an
-//   explicit branch when both are missing.
+// - message_received matches openclaw@2026.10.35 PluginHookMessageReceivedEvent /
+//   PluginHookMessageContext: event { from, content, senderId?, messageId?, sessionKey? }
+//   and context { channelId, sessionKey?, senderId?, messageId? }. sessionKey may be absent.
 function createGatewayHookDriver(mock) {
   const beforeRun = mock.hook('before_agent_run');
   const beforeTool = mock.hook('before_tool_call');
@@ -901,13 +901,18 @@ function createGatewayHookDriver(mock) {
   const gatewayStop = mock.hook('gateway_stop');
   return {
     messageReceived(sessionKey, extra = {}) {
-      const event = { senderId: extra.senderId || 'user-1' };
+      const senderId = extra.senderId || 'user-1';
+      const event = {
+        from: extra.from || `msteams:${senderId}`,
+        content: extra.content || 'inbound',
+        senderId,
+      };
       if (extra.messageId) event.messageId = extra.messageId;
-      const ctx = {};
+      if (sessionKey) event.sessionKey = sessionKey;
+      const ctx = { channelId: extra.channelId || 'msteams', senderId };
       if (sessionKey) ctx.sessionKey = sessionKey;
       if (extra.sessionId) ctx.sessionId = extra.sessionId;
-      if (extra.channelContext) ctx.channelContext = extra.channelContext;
-      else ctx.channelContext = { sender: { aadObjectId: extra.senderId || 'user-1' } };
+      if (extra.messageId) ctx.messageId = extra.messageId;
       return messageReceived(event, ctx);
     },
     startRun(sessionKey, runId, eventExtra = {}, ctxExtra = {}) {
@@ -1736,5 +1741,181 @@ describe('turn read budget enforcement: cross-review regressions', () => {
     assert.equal(second.block, true);
     assert.match(second.blockReason, /read_budget_exhausted/);
     assert.equal(pe.getTurnReadBudgetSnapshot('run-n4').counts.remoteReads, 1);
+  });
+
+  it('parses the bundled gateway message_received payload and records the inbound turn', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 1, maxDiscovery: 0 },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const pe = mock.runtime.policyEngine;
+    const fixture = gatewayMessageReceived.withSession;
+    const sk = fixture.event.sessionKey;
+
+    gw.startRun(sk, 'run-shape-1', { prompt: 'audit fleet' });
+    assert.equal(gw.toolCall(sk, 'tc-shape-1', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-shape-2', 'axle__diagnostics_pods', {}).block, true);
+    gw.endRun(sk, 'run-shape-1');
+
+    mock.hook('message_received')(fixture.event, fixture.context);
+    gw.startRun(sk, 'run-shape-2', { prompt: fixture.event.content });
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-shape-1').counts.remoteReads, 0);
+    assert.equal(gw.toolCall(sk, 'tc-shape-3', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-shape-4', 'message', { text: 'done' }), undefined);
+  });
+
+  it('parses message_received when sessionKey is only on the event', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 1, maxDiscovery: 0 },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const fixture = gatewayMessageReceived.withSession;
+    const sk = fixture.event.sessionKey;
+    const context = { ...fixture.context };
+    delete context.sessionKey;
+
+    gw.startRun(sk, 'run-shape-event-1', { prompt: 'audit fleet' });
+    assert.equal(gw.toolCall(sk, 'tc-shape-e1', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-shape-e2', 'axle__diagnostics_pods', {}).block, true);
+    gw.endRun(sk, 'run-shape-event-1');
+
+    mock.hook('message_received')(fixture.event, context);
+    gw.startRun(sk, 'run-shape-event-2', { prompt: 'please audit the fleet' });
+    assert.equal(gw.toolCall(sk, 'tc-shape-e3', 'axle__fleet_status', {}), undefined);
+  });
+
+  it('releases a hold when a later participant message starts a genuine new turn', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 1, maxDiscovery: 0 },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const pe = mock.runtime.policyEngine;
+    const first = gatewayMessageReceived.withSession;
+    const later = gatewayMessageReceived.laterParticipant;
+    const sk = first.event.sessionKey;
+
+    mock.hook('message_received')(first.event, first.context);
+    gw.startRun(sk, 'run-later-1', { prompt: first.event.content });
+    assert.equal(gw.toolCall(sk, 'tc-later-1', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-later-2', 'axle__diagnostics_pods', {}).block, true);
+    gw.endRun(sk, 'run-later-1');
+
+    mock.hook('message_received')(later.event, later.context);
+    gw.startRun(sk, 'run-later-2', { prompt: later.event.content });
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-later-1').counts.remoteReads, 0);
+    assert.equal(gw.toolCall(sk, 'tc-later-3', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-later-4', 'message', { text: 'done' }), undefined);
+  });
+
+  it('releases a hold when a queued message becomes the next genuine turn', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 1, maxDiscovery: 0 },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const pe = mock.runtime.policyEngine;
+    const first = gatewayMessageReceived.withSession;
+    const queued = gatewayMessageReceived.laterParticipant;
+    const sk = first.event.sessionKey;
+
+    mock.hook('message_received')(first.event, first.context);
+    gw.startRun(sk, 'run-queued-1', { prompt: first.event.content });
+    assert.equal(gw.toolCall(sk, 'tc-queued-1', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-queued-2', 'axle__diagnostics_pods', {}).block, true);
+
+    // Arrives while the held run is still active, then becomes the next turn.
+    mock.hook('message_received')(queued.event, queued.context);
+    gw.startRun(sk, 'run-queued-retry', { prompt: first.event.content }, { trigger: 'retry' });
+    assert.equal(gw.toolCall(sk, 'tc-queued-3', 'axle__fleet_status', {}).block, true);
+    gw.endRun(sk, 'run-queued-retry');
+
+    gw.startRun(sk, 'run-queued-2', { prompt: queued.event.content });
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-queued-1').counts.remoteReads, 0);
+    assert.equal(gw.toolCall(sk, 'tc-queued-4', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-queued-5', 'message', { text: 'done' }), undefined);
+  });
+
+  it('releases a hold when a later message_received omits every session identifier', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 1, maxDiscovery: 0 },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const pe = mock.runtime.policyEngine;
+    const first = gatewayMessageReceived.withSession;
+    const unbound = gatewayMessageReceived.withoutSession;
+    const sk = first.event.sessionKey;
+
+    mock.hook('message_received')(first.event, first.context);
+    gw.startRun(sk, 'run-unbound-1', { prompt: first.event.content });
+    assert.equal(gw.toolCall(sk, 'tc-unbound-1', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-unbound-2', 'axle__diagnostics_pods', {}).block, true);
+    gw.endRun(sk, 'run-unbound-1');
+
+    mock.hook('message_received')(unbound.event, unbound.context);
+    gw.startRun(sk, 'run-unbound-2', { prompt: unbound.event.content });
+    assert.equal(pe.getTurnReadBudgetSnapshot('run-unbound-1').counts.remoteReads, 0);
+    assert.equal(gw.toolCall(sk, 'tc-unbound-3', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(sk, 'tc-unbound-4', 'message', { text: 'done' }), undefined);
+  });
+
+  it('does not leak an unbound inbound message onto a second held session', () => {
+    const mock = mockPluginApi({
+      enabled: true,
+      adminPolicies: [],
+      turnReadBudget: {
+        enabled: true,
+        defaultLimits: { maxReads: 1, maxDiscovery: 0 },
+      },
+    });
+    mod.register(mock.api);
+    const gw = createGatewayHookDriver(mock);
+    const unbound = gatewayMessageReceived.withoutSession;
+    const skA = 'agent:main:msteams:channel:room-a';
+    const skB = 'agent:main:msteams:channel:room-b';
+
+    gw.startRun(skA, 'run-leak-a', { prompt: 'audit a' });
+    assert.equal(gw.toolCall(skA, 'tc-leak-a1', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(skA, 'tc-leak-a2', 'axle__diagnostics_pods', {}).block, true);
+    gw.endRun(skA, 'run-leak-a');
+
+    gw.startRun(skB, 'run-leak-b', { prompt: 'audit b' });
+    assert.equal(gw.toolCall(skB, 'tc-leak-b1', 'axle__fleet_status', {}), undefined);
+    assert.equal(gw.toolCall(skB, 'tc-leak-b2', 'axle__diagnostics_pods', {}).block, true);
+    gw.endRun(skB, 'run-leak-b');
+
+    mock.hook('message_received')(unbound.event, unbound.context);
+    gw.startRun(skA, 'run-leak-a2', { prompt: 'retry a' });
+    assert.equal(gw.toolCall(skA, 'tc-leak-a3', 'axle__fleet_status', {}).block, true);
+    gw.startRun(skB, 'run-leak-b2', { prompt: 'retry b' });
+    assert.equal(gw.toolCall(skB, 'tc-leak-b3', 'axle__fleet_status', {}).block, true);
   });
 });
