@@ -46,9 +46,7 @@ The reviewer token needs `repos:read`. Other roles without that scope are refuse
 
 ## Isolated rerun
 
-An isolated exact-head test rerun is not a supported route. The existing coding runner Job is the sandbox available today: the root filesystem is read-only, the container drops every capability, and no Kubernetes API token is mounted. That Job still allows outbound HTTPS for clone and package install, `/work` stays writable, and a coding claim mints repository write credentials. The Job cannot drop network access for untrusted tests, and it cannot keep credentials out of a coding claim. Offering a rerun on that Job would weaken isolation.
-
-No Control API route starts such a rerun, and none is enabled by default. A later isolated route would need a runner sandbox that keeps the checkout read-only, mounts no push credentials, pins an immutable head SHA, bounds the test commands, denies test egress, and returns a sanitized receipt. Until that sandbox exists, stay on the supported verification route above.
+An isolated exact-head test rerun is not offered yet because the current runner sandbox does not meet the isolation requirements; see the maintainers for the tracked follow-up. No Control API route starts such a rerun, and none is enabled by default. Stay on the supported verification route above.
 
 ## Hard Boundaries
 

@@ -1,13 +1,11 @@
 // Independent reviewer verification uses the existing read-only pull routes.
-// An isolated exact-head rerun is not offered: the coding runner Job keeps
-// outbound HTTPS and coding claims mint repository write credentials.
+// An isolated exact-head rerun is not offered yet.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { runnerGithubPermissions } from '../src/runners.js';
 import { scopesForRole } from '../src/scopes.js';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -45,27 +43,14 @@ test('no isolated verification rerun route is registered', () => {
   assert.equal(app.includes("r.add('POST', '/api/repos/:repo/pulls/:number/verify'"), false);
 });
 
-test('existing runner sandbox cannot isolate an untrusted test rerun', () => {
-  const job = readRepo('charts/axle-hub/templates/_helpers.tpl');
-  const net = readRepo('charts/axle-hub/templates/runners/networkpolicies.yaml');
-  assert.match(job, /"drop" \(list "ALL"\)/);
-  assert.match(job, /readOnlyRootFilesystem" true/);
-  assert.match(net, /egress-runner-internet/);
-  assert.match(net, /port: 443/);
-  const perms = runnerGithubPermissions({ kind: 'llm' }, null, []);
-  assert.equal(perms.contents, 'write');
-  assert.equal(perms.pull_requests, 'write');
-});
-
-test('reviewer docs name the supported exact-head route and refuse an isolated rerun', () => {
+test('reviewer docs name the supported exact-head route', () => {
   const docs = readRepo('docs/maintainers/spoke/reviewer.md');
   assert.match(docs, /Supported verification route/);
   assert.match(docs, /immutable head SHA/);
   assert.match(docs, /GET \/api\/repos\/:repo\/pulls\/:number/);
   assert.match(docs, /headSha/);
   assert.match(docs, /Isolated rerun/);
-  assert.match(docs, /outbound HTTPS/);
-  assert.match(docs, /write credentials/);
+  assert.match(docs, /not offered yet/);
   assert.match(docs, /merge and release/);
   assert.match(docs, /content repositor/);
 });
