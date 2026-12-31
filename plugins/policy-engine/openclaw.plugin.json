@@ -31,6 +31,40 @@
         "type": "string",
         "default": "/home/node/.openclaw/overlay/specialists.local.json5",
         "description": "Path to the sidecar-managed specialists.local.json5 index."
+      },
+      "wordRequestPreflight": {
+        "type": "object",
+        "additionalProperties": false,
+        "default": { "enabled": false },
+        "description": "Opt-in Word request checks. Off unless enabled is true. When the channel audience guard is on, an unverified channel or group reply is replaced by the neutral instruction. A new DOCX save is refused until required preflight fields are present.",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "default": false
+          },
+          "channelAudienceGuard": {
+            "type": "boolean",
+            "default": false
+          },
+          "requiredSaveFields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["workReference", "reviewer", "requester", "purpose", "audience", "destination"]
+            },
+            "default": []
+          },
+          "neutralInstruction": {
+            "type": "string",
+            "description": "Administrator wording for an unverified shared audience. Links, mentions, digits, and multi-line text are replaced by the default instruction, which contains no URL."
+          },
+          "verifiedAudienceIds": {
+            "type": "array",
+            "items": { "type": "string" },
+            "default": [],
+            "description": "Conversation ids whose shared audience an administrator has verified. A directed mention does not verify an audience."
+          }
+        }
       }
     }
   }

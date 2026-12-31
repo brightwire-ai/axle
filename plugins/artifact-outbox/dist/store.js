@@ -437,7 +437,12 @@ async function rewriteOffice(params, opts) {
     nextLines.push(`!image ${rel}`);
     changed = true;
   }
-  return changed ? { ...params, content: nextLines.join("\n") } : null;
+  if (!changed) return null;
+  const next = { ...params, content: nextLines.join("\n") };
+  // The save tool rejects unknown arguments. Drop the hook-only preflight
+  // object if a later rewrite rebuilt params from the original call.
+  if (Object.hasOwn(next, "preflight")) delete next.preflight;
+  return next;
 }
 
 async function rewriteToolParams(toolName, params, opts) {

@@ -24,6 +24,7 @@ const {
   decideSpecialistRedirect,
   resetCache: resetSpecialistRedirectCache,
 } = require("./specialist-redirect");
+const { createWordPreflightHandler } = require("./word-preflight-hook");
 
 const LOG_PREFIX = "[policy-engine]";
 
@@ -33,13 +34,18 @@ const builtins = Object.freeze({
   cost_budget: costBudget,
 });
 
-/** @type {{ enabled: boolean, adminPolicies: any[], specialistRedirects: boolean, specialistsPath: string }} */
+/** @type {{ enabled: boolean, adminPolicies: any[], specialistRedirects: boolean, specialistsPath: string, wordRequestPreflight: object }} */
 let STATE = {
   enabled: true,
   adminPolicies: [],
   specialistRedirects: false,
   specialistsPath: DEFAULT_SPECIALISTS_PATH,
+  wordRequestPreflight: { enabled: false },
 };
+
+function normalizeWordRequestPreflight(raw) {
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : { enabled: false };
+}
 
 function normalizeSpecialistRedirects(raw) {
   if (raw === true || raw === "true" || raw === 1) return true;
@@ -312,6 +318,7 @@ const runtimeApi = {
       adminPolicies: normalizeAdminPolicies(s && s.adminPolicies),
       specialistRedirects: normalizeSpecialistRedirects(s && s.specialistRedirects),
       specialistsPath: normalizeSpecialistsPath(s && s.specialistsPath),
+      wordRequestPreflight: normalizeWordRequestPreflight(s && s.wordRequestPreflight),
     };
   },
 };
@@ -328,6 +335,7 @@ function register(pluginApi) {
     adminPolicies: normalizeAdminPolicies(cfg.adminPolicies),
     specialistRedirects: normalizeSpecialistRedirects(cfg.specialistRedirects),
     specialistsPath: normalizeSpecialistsPath(cfg.specialistsPath),
+    wordRequestPreflight: normalizeWordRequestPreflight(cfg.wordRequestPreflight),
   };
   console.log(
     `${LOG_PREFIX} enabled=${STATE.enabled} adminPolicies=${STATE.adminPolicies.length} specialistRedirects=${STATE.specialistRedirects}`
@@ -370,6 +378,12 @@ function register(pluginApi) {
         priority: 80,
       });
       console.log(`${LOG_PREFIX} before_tool_call hook attached (priority 80)`);
+      pluginApi.on(
+        "before_tool_call",
+        createWordPreflightHandler(() => STATE.wordRequestPreflight),
+        { priority: 40 }
+      );
+      console.log(`${LOG_PREFIX} word-request-preflight hook attached (priority 40)`);
     } else {
       console.warn(
         `${LOG_PREFIX} api.on missing; before_tool_call hook not attached (non-fatal)`

@@ -1216,6 +1216,15 @@ policy:
   adminPolicies: []
   # Self-correcting before_tool_call redirect hints for claimed exclusive tools (plugins/policy-engine, SC05). Default off.
   specialistRedirects: false
+  # Opt-in Word request checks (plugins/policy-engine wordRequestPreflight). Default off.
+  # When enabled with channelAudienceGuard, an unverified channel or group reply is
+  # replaced by neutralInstruction. The instruction never contains a URL: a value
+  # with a link, mention, digit, or line break is replaced by the default wording.
+  wordRequestPreflight:
+    enabled: false
+    channelAudienceGuard: false
+    requiredSaveFields: []
+    verifiedAudienceIds: []
   # Per-persona allow/deny from the pack manifest is applied by the plugin at
   # runtime; this is the operator (Tier-0) layer only.
 
