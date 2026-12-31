@@ -9,9 +9,9 @@ description: >-
   not use this to approve a proposal or for a one-off worker.
 metadata:
   owner: axle-platform
-  version: 1.6.1
+  version: 1.6.2
   verification: fixtures/runtime-specialists.eval.yaml
-  origin: "new (2026-10-24): one skill for every specialty (plan D15). 1.1.0 (2026-11-01): Website author seat create fields. 1.2.0 (Casey 2026-11-02, axle PRD website-module-and-website-specialist v0.3 section 5.5, C1-C9): capable by default, role templates, gap check, verify and drift, pending approval said plainly, bound-channel asks. 1.2.1 (2026-11-02, D12 decided, axle P10): when the per-turn passthrough applies, the one-time person notice. 1.3.0 (2026-11-07, ACCT U1): the accounting role template ships (templates/accounting/, the books-module doctrine; the Books MCP server is an extraTools proposal an admin approves). 1.4.0 (2026-11-16, ACCT U1 final): Books/bank sources, scoped Books board, four template crons, booksDeletes opt-out and posting ladder. 1.5.0 (2026-11-20, SALES U1): the sales role template ships (templates/sales/, crm-module, neutral twenty-crm). Offer once, create on an explicit yes. No default cron. CRM tools are not projected by this content. 1.6.0 (2026-12-11, SC08 / ADR-020): outlook and gmail Mail & Calendar role templates ship with defaultDataAccess, exclusiveDomains, laneContract, Outlook 5-tool deny list, zero Drive/SharePoint bundling, and opt-in admin-approved gmailDraftDeletes. History: spoke-base pack.yaml changelog."
+  origin: "new (2026-10-24): one skill for every specialty (plan D15). 1.1.0 (2026-11-01): Website author seat create fields. 1.2.0 (Casey 2026-11-02, axle PRD website-module-and-website-specialist v0.3 section 5.5, C1-C9): capable by default, role templates, gap check, verify and drift, pending approval said plainly, bound-channel asks. 1.2.1 (2026-11-02, D12 decided, axle P10): when the per-turn passthrough applies, the one-time person notice. 1.3.0 (2026-11-07, ACCT U1): the accounting role template ships (templates/accounting/, the books-module doctrine; the Books MCP server is an extraTools proposal an admin approves). 1.4.0 (2026-11-16, ACCT U1 final): Books/bank sources, scoped Books board, four template crons, booksDeletes opt-out and posting ladder. 1.5.0 (2026-11-20, SALES U1): the sales role template ships (templates/sales/, crm-module, neutral twenty-crm). Offer once, create on an explicit yes. No default cron. CRM tools are not projected by this content. 1.6.0 (2026-12-11, SC08 / ADR-020): outlook and gmail Mail & Calendar role templates ship with defaultDataAccess, exclusiveDomains, laneContract, Outlook 5-tool deny list, zero Drive/SharePoint bundling, and opt-in admin-approved gmailDraftDeletes. 1.6.2 (2026-12-31): current runtime has no owner-bound task key for a synchronous specialist send; isolate unrelated briefs on the card route. History: spoke-base pack.yaml changelog."
 ---
 
 # Runtime specialists
@@ -320,10 +320,44 @@ stay off `main` when `sidecar.stripExclusiveTools` is enabled.
 - `status` `pending`: an admin still has to approve. Read `approvalSurface.relay` and tell the
   user. You cannot approve. The seat is not in the overlay until the decision approves it.
 - Reach the seat with `sessions_send` (or `delegate_to_specialist` when enabled) so it keeps its
-  own memory and its document client. For a bounded off-seat job, dispatch a sub-agent card
+  own memory and its document client. That synchronous send uses the seat's configured primary
+  conversation. When two briefs must not share history, use the card route in
+  **Task isolation on the current runtime**. For a bounded off-seat job, dispatch a sub-agent card
   (`BRIEF`, `BUDGET` `runner: subagent` and `budget_usd`, `SCOPE` `agent: <seat>`) via
   `control_api_request POST /api/tenants/<slug>/runners {"cardId": "<id>"}` (see
   `delegation-tiers`); never call task `sessions_spawn`.
+
+## Task isolation on the current runtime
+
+The current gateway runtime creates a missing `sessions_send` target only when the key is the
+specialist's configured primary conversation (`agent:<seat>:main`). A fresh agent-prefixed task
+key returns no session. Callers do not invent a session key and do not need gateway
+administration.
+
+A synchronous `sessions_send`, or `delegate_to_specialist` while per-request sessions stay off,
+lands on that primary conversation. A later unrelated brief can reuse the same history. Use that
+path only when sharing the seat's standing conversation is acceptable, such as a verify ping or a
+follow-up that belongs on the same standing thread.
+
+When two briefs must not read or continue each other, including one brief from a direct chat and
+another from a directed channel conversation, route each brief through the card route so each
+task has its own card and worker context:
+
+1. Put the whole brief on a card (`BRIEF`, `BUDGET` `runner: subagent` and `budget_usd`,
+   `SCOPE` `agent: <seat>`).
+2. Dispatch once with `control_api_request POST /api/tenants/<slug>/runners {"cardId": "<id>"}`.
+3. Read the seat's reply from the card's `## REPORT`. Do not also `sessions_send` the same brief.
+
+The specialist keeps its configured role and tools. Channel actions stay on the signed-in
+originating turn. The card is the durable context for that requester and role. Main receives the
+card report; the seat does not make an independent external delivery for that brief. A timeout
+does not authorize a second dispatch of the same card or an external send; read the card and the
+directive first. Baseline identity and tool restrictions stay in effect.
+
+A runtime pin move is owner-gated. A later runtime can add a session-create tool that starts an
+independent session, but that tool is not on the current pin. Even after a pin move, Axle would
+still need a governed derivation bound to the verified requester and role. Until that exists,
+callers still do not invent keys, and unrelated briefs stay on separate cards.
 
 ## Pending approval, said plainly (C8)
 
@@ -397,6 +431,7 @@ The workspace files stay. Do not delete them.
 - The call was `control_api_request` on your turn, so the persona header is `x-axle-persona: main`.
 - Pending: you relayed `approvalSurface.relay`, named the approver, and did not approve.
 - Active: a verify turn ran and you reported ready or the gaps.
+- Unrelated briefs that must not share history used the card route, not an invented session key.
 
 Promotion hand-off: only main or engineering calls POST /api/tenants/<slug>/site-promote for an approved exact preview sha. The specialist never opens an llm runner or card brief for promote. Route404 means not pinned: STOP; no handwritten runner fallback. Publisher withdraw is terminal for that sha/round: no refile; stop any continuing runner.
 
