@@ -12,6 +12,8 @@
 | Plan | `docs/plan/documentation-strategy-plan.md`, written after the two P0 spikes (section 3) |
 | Cost estimate | dev: 20-26 runner cards at the measured USD 5-25 per card (about USD 200-450) plus 5-7 human hours; run: no new steady-state cost (section 9) |
 
+Historical decision records are marked; current canary decision: ADR-017.
+
 ---
 
 ## Executive summary
@@ -23,7 +25,7 @@ This PRD takes five positions:
 1. **The Docs module owns the shell; tenants own pages.** The builder generates the landing page, section order, search and freshness badges. A build without a homepage fails at build time, not at serve time, and the failure reaches telemetry.
 2. **The wikis are the product.** Every spoke has its own wiki by default: the source of truth for what the spoke is for, who and what works on it, and what is happening, written so that a new employee who knows little about the business, or a new persona being created, can get oriented from it alone. It carries business facts, not sensitive details or infrastructure. The hub product wiki and the spoke wikis already have the right design (whole-page rewrites, sources per page, reviewer approval, one auto-merge). What they need is upkeep running on every spoke, distribution of the product wiki to every tenant, renderer-neutral front matter and a quality loop that surfaces stale pages.
 3. **Public docs live on the Website module, under the tenant's domain, behind the existing human-approved publish request.** Not on the ungated `docs-public` variant of the Docs module, which is retired.
-4. **Brightwire's public docs are the product wiki.** It was written customer-facing for this reason; Tenant A Energy is the canary for the public docs path (ADR-007).
+4. **Brightwire's public docs are the product wiki.** It was written customer-facing for this reason; Tenant A Energy is the canary for the public docs path (ADR-007) (historical; superseded by ADR-017).
 5. **Docusaurus stays for the internal Docs module; public docs are a page type of the Website module.** The internal wiki sites keep their renderer and get the fixes above. Public docs are rendered by the same Astro site kit that renders a tenant's blog and insights pages, under the tenant's domain. The renderer choice has no effect on what it costs agents to keep a wiki current: they write Markdown pages through a PR either way. (v0.1/v0.2 proposed converging both on the Astro builder; withdrawn in v0.3, D2.)
 
 ---
@@ -160,7 +162,7 @@ Bounded: two rounds, USD 40, three days. Most questions were answered during the
 
 - **Landing page content leaks structure.** The generated landing lists section names and counts only, never page bodies. Private-site sections are behind oauth2-proxy as before; the public collection is a separate source.
 - **Product wiki fan-out widens a grant.** Publishing to every tenant store means the docs repo's publisher identity writes to more stores. Mitigation: a hub-side fan-out (one identity reads the wiki once and writes each store) or per-store Terraform grants scoped to `product-wiki/`; Casey applies. The wiki validator already rejects hostnames, secrets and identifiers.
-- **Public docs are customer-facing.** Only the site-publish request path reaches prod; dev targets stay `noindex`. The canary is Tenant A Energy per ADR-007, whose public site is an accepted soak risk.
+- **Public docs are customer-facing.** Only the site-publish request path reaches prod; dev targets stay `noindex`. The canary follows the current canary decision (ADR-017). The dated ADR-007 designation is historical; superseded by ADR-017. That public site is an accepted soak risk.
 - **Two renderers, by design.** Docusaurus renders the private Docs sites and the Astro site kit renders public docs; F8 keeps the wiki front matter neutral so a page can be published on either without edits. The Docs module shell fixes (F1-F9) and the site kit docs layout (F13) are separate, small pieces of platform code.
 - **Rollback.** Every site is a derived cache: revert the fleet pin and the previous builder rebuilds from the same documents (the module's existing rollback). F3 means the revert also triggers the rebuild.
 - **Policy hard limits.** No new merge path, no new unattended publish, no persona holding a bucket or GitHub credential (ADR-006 (3)); runners keep `write` ops under `wiki/**` and `site/**` only.

@@ -12,6 +12,8 @@
 | Plan | `docs/plan/pageforge-module-plan.md`, written after the P0 spike (section 7) |
 | Cost estimate | dev: 25-30 runner cards at the measured USD 5-25 per card, so about USD 300-500 in LLM and runner spend, plus 6-8 human hours (Terraform apply, fleet PRs, font licence check, gate reviews); run: USD 10-15 per opted-in spoke per month (section 7.3) |
 
+Historical decision records are marked; current canary decision: ADR-017.
+
 ---
 
 ## Executive summary
@@ -291,7 +293,7 @@ A WYSIWYG editor; motion decks, video export and the continuous-scene player (th
 | **P1 module** | `modules/pageforge` package (manifest, contract, chart, image, verify), Terraform `assets` purpose plus identity bindings (Casey applies), `brand-kit.v2` schema and content-repo CI, templates `report/brief`, `onepager/product`, `diagram/architecture`, `social/announcement`, `social/og`, golden renders in CI, render server with `/render`, `/check`, `/assets`, Pulse asset browser with human Publish, legacy archive Job | Installed on Brightwire by fleet PR; verify suite green; a runner renders the brochure through the renderer from a spec; Pulse shows it with checks |
 | **P2 tool surface** | `services/mcp/pageforge` with the read tools and `pageforge_render`, `pageforge_preview` as image content, `pageforge_export`; hub registration; canary smoke from the spoke gateway | A persona on Brightwire renders a one-pager through the governed gateway; `decision: allow` in the gateway audit; publish answers 403 |
 | **P3 formats and publish** | Deck templates plus PPTX export, remaining social sizes, `chart/default`, `print` variant on every report template, PDF/A `archive` variant, `pageforge_publish` behind the Control API approval record tied to a Human Review card | Every v1 family has a golden; publish from a persona completes only with an approval id |
-| **P4 canary and stable** | Opt in tenant-a-energy (ADR-007) with a demo brand kit; soak; promote the module to `stable`; catalog entry in Pulse (M12) | Verify suite green on two spokes for two weeks; `channel: stable` |
+| **P4 canary and stable** | Opt in the roster canary named by ADR-017 with a demo brand kit; soak; promote the module to `stable`; catalog entry in Pulse (M12). The dated ADR-007 opt-in is historical; superseded by ADR-017 | Verify suite green on two spokes for two weeks; `channel: stable` |
 | **P5 retirement** | Delete the Pulse write and render routes, `featureFlags.pageforge`, `PAGEFORGE_PDF_URL`, `brand-kits/*.css`; remove `documents/**.html` from opted-in spokes' docs buckets by fleet PR; amend the platform PRD rows | Layering step forbids the old paths; changelog |
 
 The team PRD's lifecycle skills are written against the P2 tool surface and piloted in its own phases; the pilot's three assets exercise P1-P3 here.

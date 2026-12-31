@@ -46,7 +46,7 @@ People, agents, and the control plane are the principals. The assistant is a mod
 
 | Principal | Kind | Reach | What the policy is for |
 |---|---|---|---|
-| Hub admin | Human. Keycloak group `hub-admins` in the hub realm. The legacy `operators` group is the same role | The hub and every spoke | Enterprise operations. Core approval. The only person who can hold the human-only actions |
+| Hub admin | Human. Keycloak group `hub-admins` in the hub realm | The hub and every spoke | Enterprise operations. Core approval. The only person who can hold the human-only actions |
 | Spoke admin | Human. Group `spoke-admins` in that spoke's realm | That spoke | Approves production publish and rollback. Manages that spoke. Does not gain hub tools or another spoke |
 | Spoke user | Human. Group `spoke-users` in that spoke's realm | That spoke | Works with agents and builds the dev site. Can request a publish. Cannot approve one |
 | Hub agent | Agent on the hub gateway. Seven personas, one machine role each (`scopes.js` `ROLES`). Never an admin role | Hub routines inside the role's scopes | Propose and request. The policy keeps DNS, Terraform apply, IAM, egress, secret values, and publish approval off this principal. v1 treats every hub persona alike; a `roles` qualifier is reserved for a later version (D7 is the first case that would use it) |
@@ -57,7 +57,7 @@ People, agents, and the control plane are the principals. The assistant is a mod
 
 No agent holds an admin role. No group maps to `admin`. That is already true in `scopes.js` and it becomes a floor rule.
 
-Spoke admin and spoke user are the groups in an earlier change. Until that change is merged, the Control API still maps only `hub-admins` (and legacy `operators`) to `hub-admin`. This PRD specifies the policy those groups will be evaluated against. It does not depend on the email publisher list remaining an authority. That Keycloak publish-roles change also supersedes decision D1 of the [Pulse Website review PRD](pulse-website-review-prd.md), which chose the publisher list over a Keycloak group so there would be one source of truth; with that change, the group is that source and the list is the transition (section 10).
+Spoke admin and spoke user are the groups in an earlier change. Until that change is merged, the Control API still maps only `hub-admins` to `hub-admin`. The retired `operators` group maps to nothing. This PRD specifies the policy those groups will be evaluated against. It does not depend on the email publisher list remaining an authority. That Keycloak publish-roles change also supersedes decision D1 of the [Pulse Website review PRD](pulse-website-review-prd.md), which chose the publisher list over a Keycloak group so there would be one source of truth; with that change, the group is that source and the list is the transition (section 10).
 
 ## 4. Policy schema
 
@@ -621,7 +621,7 @@ version: "2026-10-06"
 extends: axle-default
 groups:
   # Extra Keycloak groups onto existing kinds only (D2). No new kinds.
-  hub-admin: [hub-admins, operators]
+  hub-admin: [hub-admins]
 rules:
   # Configurable rule, replaced: this is the statement that turns yellow on
   # for this operator (D3). The template treats yellow paths as red.

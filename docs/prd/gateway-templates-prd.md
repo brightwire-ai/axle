@@ -13,6 +13,8 @@
 | Companion | `docs/operations/fleet-operations-guide.md` section 2; `docs/runbooks/agent-memory.md` 5, 9; `docs/runbooks/pack-authoring.md`; `docs/plan/msteams-bots-plan.md`; `docs/plan/spoke-project-workflow-plan.md`; `docs/plan/hub-agent-capabilities-plan.md` |
 | Cost estimate | dev: ~350 USD LLM + ~6 runner hours + ~2 Casey hours · run: 0 USD/month added, bootstrap tokens per turn expected to fall (section 9) |
 
+Historical decision records are marked; current canary decision: ADR-017.
+
 ---
 
 > **2026-11-04 amendment:** [Section 14](#14-ec-chief-of-staff-completion-and-gateway-conformance-ec-cos) adds the EC chief-of-staff review/recovery contract, current version/configuration evidence, gateway conformance gates and Casey decisions D1–D9. Earlier current-state tables retain their September date.
@@ -182,7 +184,7 @@ plan_ok, with O1-O4 decided on the board before P2. Q8 (leaf model) blocks nothi
 | P4 | Seat activation (F11): request kind, `prd-draft` seat plan, Diego's procedure, audit | A specialist is a ticket measured in minutes | Reviewer seat; Casey merges `policies/delegation.yaml` |
 | P5 | Nightly harness review (F12); guide section 2 and runbooks updated; ADR-009 accepted | The loop runs | Reviewer seat |
 
-Verification per phase is the acceptance column of section 5. The canary soak is the roster's window (ADR-007).
+Verification per phase is the acceptance column of section 5. The canary soak is the roster's window (ADR-017).
 
 ## 9. Cost estimate
 
@@ -214,7 +216,7 @@ Verification per phase is the acceptance column of section 5. The canary soak is
 - `brightwire-ai/axle:docs/prd/reviewer-seat-prd.md` — D1-D7; `docs/prd/spoke-project-workflow-prd.md` — section 4 lessons; `docs/prd/axle-platform-prd.md` — 9.2, 11, out of scope
 - `brightwire-ai/axle:docs/plan/msteams-bots-plan.md` — single Teams app, legacy per-channel routing; `docs/plan/platform-improvement-backlog.md` — C8
 - `brightwire-ai/axle:docs/operations/fleet-operations-guide.md` section 2; `docs/runbooks/agent-memory.md` 5, 9.2, 9.3
-- `ADR-006` — operating model and 2026-09-24 amendment; `ADR-007` — the canary; `ADR-009` — this design
+- `ADR-006` — operating model and 2026-09-24 amendment; `ADR-007` — the canary (historical; superseded by ADR-017); `ADR-017` — current canary decision; `ADR-009` — this design
 - OpenClaw 2026.3 docs: `tools/subagents`, `tools/subagents/nesting`, `concepts/multi-agent`, `concepts/session-tool`, `channels/msteams`, `gateway/configuration-reference`
 - Anthropic engineering, "Effective context engineering for AI agents"; "How we built our multi-agent research system"; Princeton NLP, single-agent vs multi-agent (2026)
 
