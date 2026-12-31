@@ -1,17 +1,58 @@
 // Tenant-built MCP server registration (issue 75).
 // A spoke lists servers in tenantMcpServers. Registration is refused unless the
 // manifest carries a risk tier per tool, declared egress, a status smoke tool,
-// a digest-pinned image, and a signature reference. The spoke never stores a
-// delegated user token; that mode uses the existing credential path only.
-// A remote URL, when present, must satisfy the same static rules as
-// assertSafeRemoteMcpUrl (HTTPS, no embedded credentials, no private hosts).
+// a digest-pinned image, and a signature reference bound to that digest.
+// Declared egress hosts must already be on the spoke allowlist. The spoke never
+// stores a delegated user token; that mode uses the existing credential path only.
+// A remote URL, when present, must satisfy the same address rules as the remote
+// MCP URL guard.
 
 import net from 'node:net';
+import { isPrivateIp } from './remote-mcp.js';
 
 export const TENANT_MCP_NAME_RE = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 export const TENANT_MCP_TIERS = Object.freeze(['read', 'write', 'destructive']);
 export const TENANT_MCP_IDENTITY = Object.freeze(['service', 'delegated-user']);
+/** Built-in MCP and spoke client names a tenant registration must not reuse. */
+export const BUILTIN_MCP_SERVER_NAMES = Object.freeze([
+  'akaunting',
+  'aws',
+  'cloudflare',
+  'crm',
+  'drawio',
+  'fireflies',
+  'gdrive',
+  'github',
+  'gmail',
+  'image-gen',
+  'mail',
+  'mattermost',
+  'mempalace',
+  'mempalace-legacy',
+  'mercury',
+  'ms-teams',
+  'outlook',
+  'pageforge',
+  'planka',
+  'rag',
+  'rag-api',
+  'serpapi',
+  'sharepoint',
+  'sign',
+  'youtube',
+]);
 const DIGEST_IMAGE_RE = /^[a-z0-9.-]+(?::[0-9]+)?(?:\/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}$/;
+const HOST_RE =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const ALLOWED_KEYS = new Set([
+  'name',
+  'image',
+  'signatureRef',
+  'identityMode',
+  'url',
+  'egress',
+  'tools',
+]);
 const TOKEN_KEYS = Object.freeze([
   'userToken',
   'accessToken',
@@ -37,31 +78,66 @@ const BLOCKED_EXACT_HOSTS = new Set([
   'metadata.goog',
 ]);
 
-function isPrivateIpv4(ip) {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255))
-    return true;
-  const a = parts[0] ?? 0;
-  const b = parts[1] ?? 0;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a >= 224) return true;
+export function isBuiltinMcpServerName(name) {
+  const n = String(name || '');
+  return BUILTIN_MCP_SERVER_NAMES.some((builtin) => n === builtin || n.startsWith(`${builtin}-`));
+}
+
+export function egressHostsFromAllowlist(allowlist) {
+  const hosts = [];
+  if (!Array.isArray(allowlist)) return hosts;
+  for (const entry of allowlist) {
+    if (!entry || typeof entry !== 'object' || !Array.isArray(entry.hosts)) continue;
+    for (const host of entry.hosts) {
+      if (typeof host === 'string' && host.trim()) hosts.push(host.trim().toLowerCase());
+    }
+  }
+  return hosts;
+}
+
+function hostAllowed(host, allowedHosts) {
+  const h = String(host || '')
+    .trim()
+    .toLowerCase();
+  if (!h) return false;
+  for (const raw of allowedHosts) {
+    const pattern = String(raw || '')
+      .trim()
+      .toLowerCase();
+    if (!pattern) continue;
+    if (pattern.startsWith('.')) {
+      const base = pattern.slice(1);
+      if (h === base || h.endsWith(pattern)) return true;
+    } else if (h === pattern) {
+      return true;
+    }
+  }
   return false;
 }
 
-function isPrivateIp(host) {
-  const kind = net.isIP(host);
-  if (kind === 4) return isPrivateIpv4(host);
-  if (kind === 6) {
-    const h = host.toLowerCase();
-    return (
-      h === '::1' || h === '::' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80:')
-    );
-  }
-  return false;
+function normalizeUrlHost(hostname) {
+  return String(hostname || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
+}
+
+/** IPv4 embedded in an IPv4-mapped IPv6 literal, dotted or hex form. */
+function mappedIpv4(host) {
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(host);
+  if (dotted) return dotted[1];
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(host);
+  if (!hex) return '';
+  const hi = Number.parseInt(hex[1], 16);
+  const lo = Number.parseInt(hex[2], 16);
+  return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+}
+
+function blockedAddress(host) {
+  if (net.isIP(host) && isPrivateIp(host)) return true;
+  const mapped = mappedIpv4(host);
+  return Boolean(mapped && isPrivateIp(mapped));
 }
 
 /** Static subset of the remote MCP URL guard. DNS is checked by assertSafeRemoteMcpUrl. */
@@ -78,12 +154,12 @@ export function assertStaticRemoteMcpUrl(rawUrl) {
   }
   if (parsed.protocol !== 'https:') return 'remote MCP servers must use https://';
   if (parsed.username || parsed.password) return 'url must not include embedded credentials';
-  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  const host = normalizeUrlHost(parsed.hostname);
   if (!host) return 'url hostname is required';
   if (BLOCKED_EXACT_HOSTS.has(host) || BLOCKED_HOST_SUFFIXES.some((s) => host.endsWith(s))) {
     return 'remote MCP host is blocked (internal or loopback address)';
   }
-  if (net.isIP(host) && isPrivateIp(host)) {
+  if (blockedAddress(host)) {
     return 'remote MCP IP address is private or reserved';
   }
   return '';
@@ -94,18 +170,30 @@ function tokenFieldPresent(entry) {
   return TOKEN_KEYS.some((key) => entry[key] != null && entry[key] !== '');
 }
 
+function imageDigest(image) {
+  const m = /@sha256:([a-f0-9]{64})$/.exec(String(image || ''));
+  return m ? m[1] : '';
+}
+
 /**
  * Validate one tenant MCP registration. Returns { ok, reasons, server }.
  * `server` is a copy without credential values.
+ * `options.allowedHosts` is the spoke egress allowlist. A declared host that is
+ * not already on that list is refused.
  */
-export function validateTenantMcpServer(entry) {
+export function validateTenantMcpServer(entry, options = {}) {
   const reasons = [];
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
     return { ok: false, reasons: ['tenant MCP registration must be a mapping'], server: null };
   }
+  for (const key of Object.keys(entry)) {
+    if (!ALLOWED_KEYS.has(key)) reasons.push(`unknown field ${key}`);
+  }
   const name = typeof entry.name === 'string' ? entry.name.trim() : '';
   if (!TENANT_MCP_NAME_RE.test(name)) {
     reasons.push('name must be a lowercase slug');
+  } else if (isBuiltinMcpServerName(name)) {
+    reasons.push(`name ${name} collides with a built-in MCP server`);
   }
   const image = typeof entry.image === 'string' ? entry.image.trim() : '';
   if (!DIGEST_IMAGE_RE.test(image)) {
@@ -114,6 +202,11 @@ export function validateTenantMcpServer(entry) {
   const signatureRef = typeof entry.signatureRef === 'string' ? entry.signatureRef.trim() : '';
   if (!signatureRef) {
     reasons.push('signature reference is required');
+  } else {
+    const digest = imageDigest(image);
+    if (!digest || !signatureRef.toLowerCase().includes(digest)) {
+      reasons.push('signature reference must name the image digest');
+    }
   }
   const identityMode = entry.identityMode || 'service';
   if (!TENANT_MCP_IDENTITY.includes(identityMode)) {
@@ -122,6 +215,7 @@ export function validateTenantMcpServer(entry) {
   if (tokenFieldPresent(entry)) {
     reasons.push('registration must not store a user token or credential value');
   }
+  const allowedHosts = Array.isArray(options.allowedHosts) ? options.allowedHosts : [];
   if (!Array.isArray(entry.egress)) {
     reasons.push('declared egress is required');
   } else {
@@ -129,6 +223,15 @@ export function validateTenantMcpServer(entry) {
       if (!rule || typeof rule !== 'object' || !Array.isArray(rule.hosts)) {
         reasons.push('each egress entry must declare hosts');
         break;
+      }
+      for (const host of rule.hosts) {
+        if (typeof host !== 'string' || !HOST_RE.test(host.trim().toLowerCase())) {
+          reasons.push('egress host must be a DNS hostname');
+          break;
+        }
+        if (!hostAllowed(host, allowedHosts)) {
+          reasons.push(`egress host ${host} is not on the spoke allowlist`);
+        }
       }
     }
   }
@@ -166,22 +269,22 @@ export function validateTenantMcpServer(entry) {
 }
 
 /** Names of tenant MCP servers whose manifests pass validation. Invalid entries are omitted. */
-export function registeredTenantMcpServers(list) {
+export function registeredTenantMcpServers(list, options = {}) {
   if (!Array.isArray(list)) return [];
   const names = [];
   for (const entry of list) {
-    const result = validateTenantMcpServer(entry);
+    const result = validateTenantMcpServer(entry, options);
     if (result.ok && !names.includes(result.server.name)) names.push(result.server.name);
   }
   return names;
 }
 
 /** Remote URLs of validated registrations, for the async DNS guard. */
-export function registeredTenantMcpUrls(list) {
+export function registeredTenantMcpUrls(list, options = {}) {
   if (!Array.isArray(list)) return [];
   const urls = [];
   for (const entry of list) {
-    const result = validateTenantMcpServer(entry);
+    const result = validateTenantMcpServer(entry, options);
     if (result.ok && result.server.url) urls.push(result.server.url);
   }
   return urls;

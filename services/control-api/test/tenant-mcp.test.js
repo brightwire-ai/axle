@@ -18,7 +18,7 @@ const FIXTURE = {
   image: IMAGE,
   signatureRef: `cosign:${IMAGE}`,
   identityMode: 'service',
-  egress: [{ description: 'Ledger API', hosts: ['api.example.com'] }],
+  egress: [{ description: 'In-cluster ledger', hosts: [] }],
   tools: [
     { name: 'ledger_status', tier: 'read' },
     { name: 'ledger_list', tier: 'read' },
@@ -169,6 +169,105 @@ test('a remote tenant MCP URL must pass the existing remote MCP URL rules', () =
     url: 'https://ledger.platform.svc.cluster.local/mcp',
   });
   assert.equal(cluster.ok, false);
+
+  for (const url of [
+    'https://[::1]/mcp',
+    'https://[::ffff:127.0.0.1]/mcp',
+    'https://[::ffff:7f00:1]/mcp',
+    'https://[::ffff:10.0.0.1]/mcp',
+    'https://[fe80::1]/mcp',
+    'https://[fd12:3456:789a::1]/mcp',
+    'https://10.1.2.3/mcp',
+    'https://169.254.169.254/mcp',
+  ]) {
+    const blocked = validateTenantMcpServer({ ...FIXTURE, url });
+    assert.equal(blocked.ok, false, url);
+    assert.match(blocked.reasons.join(' '), /private|blocked|loopback|internal|reserved/i);
+  }
+});
+
+test('a tenant server name that collides with a built-in server is refused', () => {
+  for (const name of ['planka', 'sharepoint', 'gdrive', 'sharepoint-docs']) {
+    const result = validateTenantMcpServer({
+      ...FIXTURE,
+      name,
+      tools: [{ name: `${name}_status`, tier: 'read' }],
+    });
+    assert.equal(result.ok, false, name);
+    assert.match(result.reasons.join(' '), /collides|built-in/i);
+  }
+  const entitlement = readSpokeEntitlement(
+    `
+tenantMcpServers:
+  - name: planka
+    image: ${IMAGE}
+    signatureRef: cosign:${IMAGE}
+    identityMode: service
+    egress:
+      - description: In-cluster
+        hosts: []
+    tools:
+      - name: planka_status
+        tier: read
+`,
+    {},
+  );
+  assert.equal((entitlement.tenantMcpServers || []).includes('planka'), false);
+  assert.equal((entitlement.mcpServers || []).includes('planka'), false);
+});
+
+test('signature, digest, and egress fields are enforced rather than ignored', () => {
+  const unbound = validateTenantMcpServer({
+    ...FIXTURE,
+    signatureRef: `cosign:registry.example.com/mcp/ledger@sha256:${'b'.repeat(64)}`,
+  });
+  assert.equal(unbound.ok, false);
+  assert.match(unbound.reasons.join(' '), /signature|digest/i);
+
+  const undeclaredHost = validateTenantMcpServer({
+    ...FIXTURE,
+    egress: [{ description: 'Ledger API', hosts: ['api.example.com'] }],
+  });
+  assert.equal(undeclaredHost.ok, false);
+  assert.match(undeclaredHost.reasons.join(' '), /allowlist|egress/i);
+
+  const allowed = validateTenantMcpServer(
+    {
+      ...FIXTURE,
+      egress: [{ description: 'Ledger API', hosts: ['api.example.com'] }],
+    },
+    { allowedHosts: ['api.example.com'] },
+  );
+  assert.equal(allowed.ok, true, allowed.reasons?.join('; '));
+});
+
+test('extraTools sharepoint- and gdrive- names are checked against connected servers', async () => {
+  const closed = harness({ ...ENT, dataAccess: ['workspace'], mcpServers: ['planka'] });
+  await assert.rejects(
+    () => closed.api.create('acme', marketing({ extraTools: ['sharepoint-other/*'] }), MAIN),
+    (e) => e.status === 400 && /sharepoint-other/.test(e.message),
+  );
+  await assert.rejects(
+    () =>
+      closed.api.create(
+        'acme',
+        marketing({ dataAccess: ['workspace'], extraTools: ['gdrive-marketing/*'] }),
+        MAIN,
+      ),
+    (e) => e.status === 400 && /gdrive-marketing/.test(e.message),
+  );
+
+  const open = harness({
+    ...ENT,
+    dataAccess: ['workspace', 'sharepoint'],
+    mcpServers: ['planka', 'sharepoint'],
+  });
+  const pending = await open.api.create(
+    'acme',
+    marketing({ extraTools: ['sharepoint-marketing/*'] }),
+    MAIN,
+  );
+  assert.equal(pending.status, 'pending');
 });
 
 test('readSpokeEntitlement lists a registered tenant server and ignores an invalid one', () => {
@@ -184,9 +283,8 @@ tenantMcpServers:
     signatureRef: cosign:${IMAGE}
     identityMode: service
     egress:
-      - description: Ledger API
-        hosts:
-          - api.example.com
+      - description: In-cluster ledger
+        hosts: []
     tools:
       - name: ledger_status
         tier: read

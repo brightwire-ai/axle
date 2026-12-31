@@ -25,9 +25,8 @@ tenantMcpServers:
     signatureRef: cosign:${IMAGE}
     identityMode: service
     egress:
-      - description: Ledger API
-        hosts:
-          - api.example.com
+      - description: In-cluster ledger
+        hosts: []
     tools:
       - name: ledger_status
         tier: read
@@ -52,7 +51,7 @@ tenantMcpServers:
     identityMode: service
     egress:
       - description: Ledger API
-        hosts: [api.example.com]
+        hosts: []
     tools:
       - name: ledger_status
       - name: ledger_list
@@ -87,7 +86,7 @@ tenantMcpServers:
     identityMode: service
     egress:
       - description: Ledger API
-        hosts: [api.example.com]
+        hosts: []
     tools:
       - name: ledger_status
         tier: read
@@ -107,7 +106,7 @@ tenantMcpServers:
     url: http://mcp.example.com/mcp
     egress:
       - description: Ledger API
-        hosts: [api.example.com]
+        hosts: []
     tools:
       - name: ledger_status
         tier: read
@@ -127,7 +126,7 @@ tenantMcpServers:
     userToken: fixture-not-a-secret
     egress:
       - description: Ledger API
-        hosts: [api.example.com]
+        hosts: []
     tools:
       - name: ledger_status
         tier: read
@@ -135,5 +134,83 @@ EOF
 if render -f "$vals" > "$out" 2>"$out.err"; then
   fail "delegated-user registration must not accept a stored user token"
 fi
+
+# Built-in name collision
+cat > "$vals" <<EOF
+tenantMcpServers:
+  - name: planka
+    image: ${IMAGE}
+    signatureRef: cosign:${IMAGE}
+    identityMode: service
+    egress:
+      - description: In-cluster ledger
+        hosts: []
+    tools:
+      - name: planka_status
+        tier: read
+EOF
+if render -f "$vals" > "$out" 2>"$out.err"; then
+  fail "tenant server name planka must fail render"
+fi
+grep -qiE 'collides|built-in' "$out.err" || fail "built-in name collision error names the rule"
+
+# Signature must name the image digest
+cat > "$vals" <<EOF
+tenantMcpServers:
+  - name: ledger
+    image: ${IMAGE}
+    signatureRef: cosign:registry.example.com/mcp/ledger@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    identityMode: service
+    egress:
+      - description: In-cluster ledger
+        hosts: []
+    tools:
+      - name: ledger_status
+        tier: read
+EOF
+if render -f "$vals" > "$out" 2>"$out.err"; then
+  fail "signature reference that does not name the image digest must fail render"
+fi
+grep -qiE 'signature|digest' "$out.err" || fail "unbound signature error names the rule"
+
+# Declared egress host must already be on the spoke allowlist
+cat > "$vals" <<EOF
+tenantMcpServers:
+  - name: ledger
+    image: ${IMAGE}
+    signatureRef: cosign:${IMAGE}
+    identityMode: service
+    egress:
+      - description: Ledger API
+        hosts: [api.example.com]
+    tools:
+      - name: ledger_status
+        tier: read
+EOF
+if render -f "$vals" > "$out" 2>"$out.err"; then
+  fail "egress host that is not on the spoke allowlist must fail render"
+fi
+grep -qiE 'allowlist|egress' "$out.err" || fail "egress allowlist error names the rule"
+
+# IPv6 loopback and mapped private addresses
+for url in 'https://[::1]/mcp' 'https://[::ffff:127.0.0.1]/mcp' 'https://[::ffff:7f00:1]/mcp' 'https://[fe80::1]/mcp'; do
+  cat > "$vals" <<EOF
+tenantMcpServers:
+  - name: ledger
+    image: ${IMAGE}
+    signatureRef: cosign:${IMAGE}
+    identityMode: service
+    url: ${url}
+    egress:
+      - description: In-cluster ledger
+        hosts: []
+    tools:
+      - name: ledger_status
+        tier: read
+EOF
+  if render -f "$vals" > "$out" 2>"$out.err"; then
+    fail "private or loopback tenant MCP URL ${url} must fail render"
+  fi
+done
 
 pass

@@ -15,12 +15,12 @@ Registration on the spoke copies the same contract into
 
 | Field | Rule |
 |---|---|
-| `name` | Lowercase slug. Becomes the governed-gateway server name. |
+| `name` | Lowercase slug. Becomes the governed-gateway server name. A built-in server name, or a name that starts with a built-in server name plus `-`, is refused. |
 | `tools` | Every tool has `tier`: `read`, `write`, or `destructive`. |
 | smoke tool | `<name>_status` with `tier: read`. No upstream call. |
-| `egress` | Declared list. Each entry has `hosts`. An empty host list is allowed for an in-cluster server. |
+| `egress` | Declared list. Each entry has `hosts`. An empty host list is allowed for an in-cluster server. A declared host must already be on the spoke egress allowlist. |
 | `image` | Digest pin `@sha256:` plus 64 hex characters. |
-| `signatureRef` | Non-empty reference to the signature of that digest (for example `cosign:<image>`). |
+| `signatureRef` | Reference that names the same image digest (for example `cosign:<image>`). |
 | `identityMode` | `service` (tenant service credential) or `delegated-user` (delegated user token). |
 | `url` | Optional remote HTTPS URL. Omit it when the hub runs the signed image in-cluster. |
 
@@ -42,10 +42,10 @@ as a server the spoke has.
 
 ## 3. Egress
 
-Declared egress is a record of the hosts the server needs. Registration does
-not widen spoke or platform egress and does not edit NetworkPolicy. If a host
-is not already allowed, the hub admin follows the existing egress procedure.
-A registration that would require a new allow is not applied by this list.
+Declared egress is checked against the spoke egress allowlist. Registration
+does not widen spoke or platform egress and does not edit NetworkPolicy. If a
+host is not already allowed, registration is refused and the hub admin follows
+the existing egress procedure.
 
 ## 4. Signing
 

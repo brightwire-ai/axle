@@ -37,7 +37,11 @@ import {
   recheckBinding,
   sameBinding,
 } from './specialist-templates.js';
-import { registeredTenantMcpServers, validateTenantMcpServer } from './tenant-mcp.js';
+import {
+  egressHostsFromAllowlist,
+  registeredTenantMcpServers,
+  validateTenantMcpServer,
+} from './tenant-mcp.js';
 
 export const SPECIALIST_ID_RE = /^[a-z][a-z0-9-]{0,30}$/;
 export const SKILL_RE = /^[a-z][a-z0-9-]{0,40}$/;
@@ -598,10 +602,12 @@ export function readSpokeEntitlement(text, budgets = {}, options = {}) {
     }
   }
   const tenantManifests = parseTenantMcpServers(src, parsed);
-  const tenantMcpServers = registeredTenantMcpServers(tenantManifests);
+  const allowedHosts = egressHostsFromAllowlist(parsed ? getPath(parsed, 'egress.allowlist') : []);
+  const tenantOpts = { allowedHosts };
+  const tenantMcpServers = registeredTenantMcpServers(tenantManifests, tenantOpts);
   const tenantMcpUrlByName = {};
   for (const entry of tenantManifests) {
-    const checked = validateTenantMcpServer(entry);
+    const checked = validateTenantMcpServer(entry, tenantOpts);
     if (checked.ok && checked.server.url)
       tenantMcpUrlByName[checked.server.name] = checked.server.url;
   }
@@ -1281,11 +1287,11 @@ export function classifySpecialist(
     if (Array.isArray(entitlement.mcpServers)) {
       for (const entry of spec.extraTools || []) {
         const server = String(entry).split('/')[0];
-        const perSeat =
-          server.startsWith('sharepoint-') ||
-          server.startsWith('gdrive-') ||
-          entitlement.mcpServers.some((name) => server === `${name}-${spec.id}`);
-        if (!perSeat && !entitlement.mcpServers.includes(server)) {
+        const perSeat = entitlement.mcpServers.some((name) => server === `${name}-${spec.id}`);
+        const documentSeat =
+          (server === `sharepoint-${spec.id}` && entitlement.dataAccess.includes('sharepoint')) ||
+          (server === `gdrive-${spec.id}` && entitlement.dataAccess.includes('gdrive'));
+        if (!perSeat && !documentSeat && !entitlement.mcpServers.includes(server)) {
           hard.push(`extraTools ${entry} names a server this spoke does not have`);
         }
       }
