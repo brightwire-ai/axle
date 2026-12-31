@@ -940,6 +940,10 @@ files:
     sha256: da973f6c08cdd8a7d12a4139d56797a01ea5dfe0eec81f78a63d23ac1555e6be
   - path: defaults/personas/sonya-support/SOUL.md
     sha256: b34c122f2f76922dfecfef87fb7e0b6fe639338423e3972b1ee5051fad5b7c0d
+  - path: plugins/control-api/dist/index.js
+    sha256: 5665dd2124276bd06bb71afb8e07f7561f7389622bf19314cb90cb76addf9dd3
+  - path: plugins/control-api/dist/render.js
+    sha256: 580424295e6b7aee752a2de2ed4e0a21769e14c284766c2d3ca3305b51eceae2
   - path: plugins/control-api/openclaw.plugin.json
     sha256: bf1bddae3f81773ce84800178b364d48919ae5bc8061f56d9ec7df52febd2a96
   - path: plugins/control-api/package.json
