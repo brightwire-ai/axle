@@ -106,18 +106,23 @@ function stripPreflight(params) {
   return next;
 }
 
-function saveInputFrom(params, sessionKey, classified) {
+function personVerifiedFrom(context, classified) {
+  if (classified && classified.confirmedPrivate === true) return true;
+  const ctx = isPlainObject(context) ? context : {};
+  if (ctx.personVerified === true) return true;
+  const requester = isPlainObject(ctx.requester) ? ctx.requester : {};
+  return requester.verified === true;
+}
+
+function saveInputFrom(params, sessionKey, classified, context) {
   const p = isPlainObject(params) ? params : {};
   const pre = isPlainObject(p.preflight) ? p.preflight : {};
   const fields = isPlainObject(pre.fields) ? pre.fields : pre;
   return {
     format: p.format,
     fields,
-    currentContextId:
-      typeof pre.currentContextId === "string" && pre.currentContextId
-        ? pre.currentContextId
-        : sessionKey,
-    personVerified: pre.personVerified === true || classified.confirmedPrivate === true,
+    currentContextId: sessionKey,
+    personVerified: personVerifiedFrom(context, classified),
   };
 }
 
@@ -126,14 +131,6 @@ function refuseReason(decision) {
     return `missing required fields: ${decision.missingFields.join(", ")}`;
   }
   return `word document save refused: ${decision.reason}`;
-}
-
-function contentHasArtifactHandle(params) {
-  return (
-    isPlainObject(params) &&
-    typeof params.content === "string" &&
-    params.content.includes("axle-artifact:")
-  );
 }
 
 /**
@@ -181,17 +178,13 @@ function createWordPreflightHandler(getPolicy) {
     if (tool === "office_document_save") {
       const decision = checkDocxSavePreflight({
         policy,
-        ...saveInputFrom(params, sessionKey, classified),
+        ...saveInputFrom(params, sessionKey, classified, context),
       });
       if (decision.decision === "refuse") {
         const reason = refuseReason(decision);
         console.warn(`${LOG_PREFIX} REFUSE word-save reason=${decision.reason}`);
         return { block: true, blockReason: reason };
       }
-      // The artifact-outbox hook runs earlier and rebuilds params from the
-      // original call. Leave those calls unchanged here so that rewrite stays;
-      // that plugin drops preflight itself.
-      if (contentHasArtifactHandle(params)) return undefined;
       const stripped = stripPreflight(params);
       return stripped ? { params: stripped } : undefined;
     }
