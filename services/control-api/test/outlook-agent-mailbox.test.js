@@ -896,22 +896,64 @@ apps:
           reason: `forbidden Bearer fake.jwt.value with ${secretVal} and ${leakedBody}`,
         }),
       },
-      exchangeProbe: async ({ kind }) => {
+      exchangeProbe: async ({
+        kind,
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxAddress,
+        canaryDeniedMailbox,
+      }) => {
         if (kind === 'access_boundaries') {
           return {
-            allowedMailbox: { status: 'pending_propagation', detail: leakedBody },
-            deniedMailbox: { inScope: true, detail: leakedBody },
+            slug: reqSlug,
+            tenantId,
+            appId,
+            servicePrincipalObjectId,
+            allowedMailbox: {
+              target: mailboxAddress,
+              status: 'pending_propagation',
+              detail: leakedBody,
+            },
+            deniedMailbox: {
+              target: canaryDeniedMailbox,
+              inScope: true,
+              detail: leakedBody,
+            },
           };
         }
         throw Object.assign(new Error(`denied ${secretVal} ${leakedBody}`), { status: 403 });
       },
-      subscriptionProbe: async () => ({
+      subscriptionProbe: async ({
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxObjectId,
+      }) => ({
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxObjectId,
         status: 'pending_propagation',
         summary: leakedBody,
         detail: leakedBody,
         nextAction: leakedBody,
       }),
-      replyPathProbe: async () => ({
+      replyPathProbe: async ({
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxObjectId,
+      }) => ({
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxObjectId,
         ok: false,
         summary: leakedBody,
         detail: leakedBody,
@@ -1680,7 +1722,18 @@ test('review cff39a13 regressions: required canaryDeniedMailbox, target-bound Ex
       pool,
       audit: scrubAudit,
       ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
-      replyPathProbe: async () => ({
+      replyPathProbe: async ({
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxObjectId,
+      }) => ({
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxObjectId,
         status: 'pending_propagation',
         summary: leakedBody,
         detail: leakedBody,
@@ -2442,6 +2495,9 @@ test('review 059da443 regressions: contradictory and status-only passed probe re
       exchangeProbe: async ({
         kind,
         slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
         mailboxAddress,
         canaryDeniedMailbox,
         inboundRuleName,
@@ -2449,12 +2505,19 @@ test('review 059da443 regressions: contradictory and status-only passed probe re
       }) =>
         kind === 'access_boundaries'
           ? {
+              slug: reqSlug,
+              tenantId,
+              appId,
+              servicePrincipalObjectId,
               allowedMailbox: { target: mailboxAddress, inScope: true },
               deniedMailbox: { target: canaryDeniedMailbox, inScope: false },
             }
           : {
               status: 'passed',
               slug: reqSlug,
+              tenantId,
+              appId,
+              servicePrincipalObjectId,
               mailboxAddress,
               inboundRuleName,
               outboundRuleName,
@@ -2462,18 +2525,36 @@ test('review 059da443 regressions: contradictory and status-only passed probe re
               outboundEnabled: true,
               internalOnly: true,
             },
-      subscriptionProbe: async ({ slug: reqSlug, mailboxObjectId }) => ({
+      subscriptionProbe: async ({
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxObjectId,
+      }) => ({
         status: 'passed',
         slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
         mailboxObjectId,
         active: false,
         ageHours: 1,
         lifecycleUrlValid: true,
         deltaCursorHealthy: true,
       }),
-      replyPathProbe: async ({ slug: reqSlug, mailboxObjectId }) => ({
+      replyPathProbe: async ({
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxObjectId,
+      }) => ({
         status: 'passed',
         slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
         mailboxObjectId,
         ok: false,
       }),
@@ -3028,6 +3109,116 @@ test('review 1471b771 regressions: all probes and round-trip verifier must echo 
     await assert.rejects(
       () => badRtSvc.recordRoundTrip('acme', {}, 'human:admin'),
       (err) => err.status === 502,
+    );
+  } finally {
+    await close();
+  }
+});
+
+test('review 7b69b4ce regressions: non-passing probe statuses also validate identity and target bindings', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    const baseProbes = makeAllPassingProbes('acme', ACME_MAILBOX_ID);
+
+    // 1. Mismatched non-passing responses are rejected as action_required (not accepted as pending_propagation / missing_privileges)
+    const mismatchedNonPassingSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...baseProbes,
+      exchangeProbe: async ({
+        kind,
+        slug: reqSlug,
+        tenantId,
+        servicePrincipalObjectId,
+        mailboxAddress,
+        canaryDeniedMailbox,
+        inboundRuleName,
+        outboundRuleName,
+      }) =>
+        kind === 'access_boundaries'
+          ? {
+              slug: reqSlug,
+              tenantId,
+              appId: BETA_APP_ID,
+              servicePrincipalObjectId,
+              allowedMailbox: { target: mailboxAddress, status: 'pending_propagation' },
+              deniedMailbox: { target: canaryDeniedMailbox, status: 'missing_privileges' },
+            }
+          : {
+              slug: 'beta',
+              tenantId,
+              appId: ACME_APP_ID,
+              servicePrincipalObjectId,
+              mailboxAddress,
+              inboundRuleName,
+              outboundRuleName,
+              status: 'pending_propagation',
+            },
+      subscriptionProbe: async ({ slug: reqSlug, tenantId, appId, servicePrincipalObjectId }) => ({
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId,
+        mailboxObjectId: BETA_MAILBOX_ID,
+        status: 'pending_propagation',
+      }),
+      replyPathProbe: async ({ slug: reqSlug, tenantId, appId, mailboxObjectId }) => ({
+        slug: reqSlug,
+        tenantId,
+        appId,
+        servicePrincipalObjectId: BETA_SP_ID,
+        mailboxObjectId,
+        status: 'missing_privileges',
+      }),
+    });
+    await mismatchedNonPassingSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    const misRes = await mismatchedNonPassingSvc.verify('acme', {}, 'human:admin');
+    const misAccess = misRes.checks.find((c) => c.id === 'access_boundaries');
+    assert.equal(misAccess.status, 'action_required');
+    assert.equal(
+      misAccess.subchecks.find((s) => s.name === 'allowed_mailbox_probe').status,
+      'action_required',
+    );
+    assert.equal(
+      misAccess.subchecks.find((s) => s.name === 'denied_mailbox_probe').status,
+      'action_required',
+    );
+    assert.equal(misRes.checks.find((c) => c.id === 'mail_flow_rules').status, 'action_required');
+    assert.equal(
+      misRes.checks.find((c) => c.id === 'inbound_subscription').status,
+      'action_required',
+    );
+    assert.equal(
+      misRes.checks.find((c) => c.id === 'governed_reply_path').status,
+      'action_required',
+    );
+
+    // 2. Omitted bindings on non-passing responses return unavailable (not pending_propagation)
+    const unboundNonPassingSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...baseProbes,
+      exchangeProbe: async ({ kind }) =>
+        kind === 'access_boundaries'
+          ? {
+              allowedMailbox: { status: 'pending_propagation' },
+              deniedMailbox: { status: 'pending_propagation' },
+            }
+          : { status: 'pending_propagation' },
+      subscriptionProbe: async () => ({ status: 'pending_propagation' }),
+      replyPathProbe: async () => ({ status: 'pending_propagation' }),
+    });
+    const unboundRes = await unboundNonPassingSvc.verify('acme', {}, 'human:admin');
+    const unboundAccess = unboundRes.checks.find((c) => c.id === 'access_boundaries');
+    assert.equal(unboundAccess.status, 'unavailable');
+    assert.equal(unboundRes.checks.find((c) => c.id === 'mail_flow_rules').status, 'unavailable');
+    assert.equal(
+      unboundRes.checks.find((c) => c.id === 'inbound_subscription').status,
+      'unavailable',
+    );
+    assert.equal(
+      unboundRes.checks.find((c) => c.id === 'governed_reply_path').status,
+      'unavailable',
     );
   } finally {
     await close();

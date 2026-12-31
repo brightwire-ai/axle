@@ -2426,6 +2426,49 @@ export class OutlookAgentMailbox {
     const probedTarget = typeof rawTarget === 'string' ? rawTarget.trim().toLowerCase() : '';
     const expectedTarget = isValidSmtpAddress(target) ? target.toLowerCase() : '';
 
+    if (typeof result.inScope === 'boolean' && result.inScope !== expectedInScope) {
+      return {
+        name,
+        status: 'action_required',
+        detail: expectedInScope
+          ? `Allowed mailbox ${target} returned InScope = False (expected True).`
+          : `Denied mailbox ${target} returned InScope = True (expected False).`,
+      };
+    }
+    if (!probedTarget) {
+      return {
+        name,
+        status: 'unavailable',
+        detail: 'Exchange probe response omitted the verified target mailbox address.',
+      };
+    }
+    if (!expectedTarget || probedTarget !== expectedTarget) {
+      return {
+        name,
+        status: 'action_required',
+        detail: 'Exchange probe response target did not match the configured mailbox address.',
+      };
+    }
+    if (expectedIdentity) {
+      const idCheck = checkProbeIdentityBindings(result, expectedIdentity, envelope);
+      if (idCheck === 'missing') {
+        return {
+          name,
+          status: 'unavailable',
+          detail:
+            'Exchange probe response omitted required spoke/tenant/app/service-principal bindings.',
+        };
+      }
+      if (idCheck === 'mismatch') {
+        return {
+          name,
+          status: 'action_required',
+          detail:
+            'Exchange probe response identity bindings did not match this spoke or dedicated app.',
+        };
+      }
+    }
+
     if (result.status && NON_PASSING_CHECK_STATUSES.has(result.status)) {
       return {
         name,
@@ -2446,48 +2489,6 @@ export class OutlookAgentMailbox {
       };
     }
     if (typeof result.inScope === 'boolean') {
-      if (result.inScope !== expectedInScope) {
-        return {
-          name,
-          status: 'action_required',
-          detail: expectedInScope
-            ? `Allowed mailbox ${target} returned InScope = False (expected True).`
-            : `Denied mailbox ${target} returned InScope = True (expected False).`,
-        };
-      }
-      if (!probedTarget) {
-        return {
-          name,
-          status: 'unavailable',
-          detail: 'Exchange probe response omitted the verified target mailbox address.',
-        };
-      }
-      if (!expectedTarget || probedTarget !== expectedTarget) {
-        return {
-          name,
-          status: 'action_required',
-          detail: 'Exchange probe response target did not match the configured mailbox address.',
-        };
-      }
-      if (expectedIdentity) {
-        const idCheck = checkProbeIdentityBindings(result, expectedIdentity, envelope);
-        if (idCheck === 'missing') {
-          return {
-            name,
-            status: 'unavailable',
-            detail:
-              'Exchange probe response omitted required spoke/tenant/app/service-principal bindings.',
-          };
-        }
-        if (idCheck === 'mismatch') {
-          return {
-            name,
-            status: 'action_required',
-            detail:
-              'Exchange probe response identity bindings did not match this spoke or dedicated app.',
-          };
-        }
-      }
       return {
         name,
         status: 'passed',
@@ -2620,6 +2621,8 @@ export class OutlookAgentMailbox {
         }
         return null;
       };
+      const mailFlowBindingError = checkMailFlowBinding();
+      if (mailFlowBindingError) return mailFlowBindingError;
       if (res?.status && NON_PASSING_CHECK_STATUSES.has(res.status)) {
         return {
           id: 'mail_flow_rules',
@@ -2638,8 +2641,6 @@ export class OutlookAgentMailbox {
         res?.outboundEnabled === true &&
         res?.internalOnly === true
       ) {
-        const bindingError = checkMailFlowBinding();
-        if (bindingError) return bindingError;
         return {
           id: 'mail_flow_rules',
           label,
@@ -2806,6 +2807,8 @@ export class OutlookAgentMailbox {
         }
         return null;
       };
+      const subscriptionBindingError = checkSubscriptionBinding();
+      if (subscriptionBindingError) return subscriptionBindingError;
       if (res?.status && NON_PASSING_CHECK_STATUSES.has(res.status)) {
         return {
           id: 'inbound_subscription',
@@ -2824,8 +2827,6 @@ export class OutlookAgentMailbox {
       const lifecycleOk = res?.lifecycleUrlValid === true;
       const deltaOk = res?.deltaCursorHealthy === true;
       if (active && ageOk && lifecycleOk && deltaOk) {
-        const bindingError = checkSubscriptionBinding();
-        if (bindingError) return bindingError;
         return {
           id: 'inbound_subscription',
           label,
@@ -3038,6 +3039,8 @@ export class OutlookAgentMailbox {
         }
         return null;
       };
+      const replyPathBindingError = checkReplyPathBinding();
+      if (replyPathBindingError) return replyPathBindingError;
       if (res?.status && NON_PASSING_CHECK_STATUSES.has(res.status)) {
         return {
           id: 'governed_reply_path',
@@ -3052,8 +3055,6 @@ export class OutlookAgentMailbox {
         };
       }
       if (res?.ok === true) {
-        const bindingError = checkReplyPathBinding();
-        if (bindingError) return bindingError;
         return {
           id: 'governed_reply_path',
           label,
