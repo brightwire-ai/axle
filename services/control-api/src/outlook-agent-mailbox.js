@@ -2913,59 +2913,37 @@ export class OutlookAgentMailbox {
       await this._checkGovernedReplyPath(slug, row, checkedAt),
     ];
 
-    const allPassed = hasAllPassedChecks(checks);
-    const activationRevoked = row.activation_state === 'enabled' && !allPassed;
-    const query = activationRevoked
-      ? `UPDATE outlook_agent_mailboxes
-            SET verification_checks = $2::jsonb,
-                last_verified_at = $3,
-                activation_state = 'inactive',
-                activated_at = NULL,
-                activated_by = NULL,
-                live_round_trip_status = 'not_run',
-                live_round_trip_evidence = '{}'::jsonb,
-                live_round_trip_checked_at = NULL,
-                updated_at = $3,
-                updated_by = $4
-          WHERE slug = $1
-            AND updated_at IS NOT DISTINCT FROM $5::timestamptz
-            AND mailbox_address = $6
-            AND mailbox_object_id = $7
-            AND tenant_id = $8
-            AND app_id = $9
-            AND service_principal_object_id = $10
-            AND canary_denied_mailbox = $11
-            AND activation_state = $12
-          RETURNING *`
-      : `UPDATE outlook_agent_mailboxes
-            SET verification_checks = $2::jsonb,
-                last_verified_at = $3,
-                updated_at = $3,
-                updated_by = $4
-          WHERE slug = $1
-            AND updated_at IS NOT DISTINCT FROM $5::timestamptz
-            AND mailbox_address = $6
-            AND mailbox_object_id = $7
-            AND tenant_id = $8
-            AND app_id = $9
-            AND service_principal_object_id = $10
-            AND canary_denied_mailbox = $11
-            AND activation_state = $12
-          RETURNING *`;
-    const { rows } = await this.pool.query(query, [
-      slug,
-      JSON.stringify(checks),
-      checkedAt,
-      actor,
-      isoOrNull(row.updated_at),
-      row.mailbox_address,
-      row.mailbox_object_id,
-      row.tenant_id,
-      row.app_id,
-      row.service_principal_object_id,
-      row.canary_denied_mailbox,
-      row.activation_state,
-    ]);
+    const { rows } = await this.pool.query(
+      `UPDATE outlook_agent_mailboxes
+          SET verification_checks = $2::jsonb,
+              last_verified_at = $3,
+              updated_at = $3,
+              updated_by = $4
+        WHERE slug = $1
+          AND updated_at IS NOT DISTINCT FROM $5::timestamptz
+          AND mailbox_address = $6
+          AND mailbox_object_id = $7
+          AND tenant_id = $8
+          AND app_id = $9
+          AND service_principal_object_id = $10
+          AND canary_denied_mailbox = $11
+          AND activation_state = $12
+        RETURNING *`,
+      [
+        slug,
+        JSON.stringify(checks),
+        checkedAt,
+        actor,
+        isoOrNull(row.updated_at),
+        row.mailbox_address,
+        row.mailbox_object_id,
+        row.tenant_id,
+        row.app_id,
+        row.service_principal_object_id,
+        row.canary_denied_mailbox,
+        row.activation_state,
+      ],
+    );
     if (rows.length === 0) {
       throw new HttpError(
         409,
@@ -2978,7 +2956,6 @@ export class OutlookAgentMailbox {
     await this._appendAudit(slug, 'outlook.agent_mailbox.verified', actor, {
       checks: summary,
       checkedAt,
-      ...(activationRevoked ? { activationRevoked: true } : {}),
     });
 
     return this._buildResponse(slug, rows[0]);
@@ -2997,7 +2974,7 @@ export class OutlookAgentMailbox {
         'Activate this verified spoke binding before running the live synthetic round-trip check.',
       );
     }
-    if (!hasAllPassedChecks(row.verification_checks)) {
+    if (!hasAllPassedChecks(row.verification_checks) || !isoOrNull(row.last_verified_at)) {
       throw new HttpError(
         409,
         'All 5 verification checks must pass before running the live synthetic round-trip check.',

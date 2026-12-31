@@ -2016,7 +2016,8 @@ test('review ac4ed619 regressions: verify drift revokes activation and email-tur
     assert.equal(rt.ready, true);
     assert.equal(await svc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID), true);
 
-    // Subsequent verify() detecting a denied-mailbox breach revokes activation and resets round-trip
+    // Subsequent verify() detecting drift preserves activation/round-trip (observational verify)
+    // while runtime and Ready strictly fail closed until checks pass again.
     const driftSvc = new OutlookAgentMailbox({
       pool,
       audit,
@@ -2045,18 +2046,42 @@ test('review ac4ed619 regressions: verify drift revokes activation and email-tur
             },
     });
     const drifted = await driftSvc.verify('acme', {}, 'human:admin');
-    assert.equal(drifted.activationState, 'inactive');
-    assert.equal(drifted.activatedAt, null);
-    assert.equal(drifted.liveRoundTrip.status, 'not_run');
+    assert.equal(drifted.activationState, 'enabled');
+    assert.ok(drifted.activatedAt !== null);
+    assert.equal(drifted.liveRoundTrip.status, 'passed');
     assert.equal(drifted.ready, false);
-    const verifyEvent = audit.events
-      .filter((e) => e.event === 'outlook.agent_mailbox.verified')
-      .at(-1);
-    assert.equal(verifyEvent?.data?.activationRevoked, true);
+    assert.equal(drifted.overallStatus, 'action_required');
     await assert.rejects(
       () => driftSvc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID),
       (err) => err.status === 403,
     );
+    await assert.rejects(
+      () => driftSvc.recordRoundTrip('acme', {}, 'human:admin'),
+      (err) => err.status === 409,
+    );
+
+    // Transient unavailable probe also preserves activation while failing closed, and recovers cleanly
+    const unavailableSvc = new OutlookAgentMailbox({
+      pool,
+      audit,
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      subscriptionProbe: async () => {
+        throw Object.assign(new Error('transient timeout'), { status: 503 });
+      },
+    });
+    const transient = await unavailableSvc.verify('acme', {}, 'human:admin');
+    assert.equal(transient.activationState, 'enabled');
+    assert.equal(transient.liveRoundTrip.status, 'passed');
+    assert.equal(transient.ready, false);
+    assert.equal(transient.overallStatus, 'awaiting_admin_handoff');
+    await assert.rejects(
+      () => unavailableSvc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID),
+      (err) => err.status === 403,
+    );
+    const recovered = await svc.verify('acme', {}, 'human:admin');
+    assert.equal(recovered.activationState, 'enabled');
+    assert.equal(recovered.ready, true);
+    assert.equal(await svc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID), true);
 
     // Even if a DB row is manually left enabled with failing checks or NULL last_verified_at, runtime gates fail closed
     await pool.query(
