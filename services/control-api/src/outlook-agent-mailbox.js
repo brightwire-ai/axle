@@ -2924,6 +2924,14 @@ export class OutlookAgentMailbox {
                 updated_at = $3,
                 updated_by = $4
           WHERE slug = $1
+            AND updated_at IS NOT DISTINCT FROM $5::timestamptz
+            AND mailbox_address = $6
+            AND mailbox_object_id = $7
+            AND tenant_id = $8
+            AND app_id = $9
+            AND service_principal_object_id = $10
+            AND canary_denied_mailbox = $11
+            AND activation_state = $12
           RETURNING *`
       : `UPDATE outlook_agent_mailboxes
             SET verification_checks = $2::jsonb,
@@ -2931,8 +2939,36 @@ export class OutlookAgentMailbox {
                 updated_at = $3,
                 updated_by = $4
           WHERE slug = $1
+            AND updated_at IS NOT DISTINCT FROM $5::timestamptz
+            AND mailbox_address = $6
+            AND mailbox_object_id = $7
+            AND tenant_id = $8
+            AND app_id = $9
+            AND service_principal_object_id = $10
+            AND canary_denied_mailbox = $11
+            AND activation_state = $12
           RETURNING *`;
-    const { rows } = await this.pool.query(query, [slug, JSON.stringify(checks), checkedAt, actor]);
+    const { rows } = await this.pool.query(query, [
+      slug,
+      JSON.stringify(checks),
+      checkedAt,
+      actor,
+      isoOrNull(row.updated_at),
+      row.mailbox_address,
+      row.mailbox_object_id,
+      row.tenant_id,
+      row.app_id,
+      row.service_principal_object_id,
+      row.canary_denied_mailbox,
+      row.activation_state,
+    ]);
+    if (rows.length === 0) {
+      throw new HttpError(
+        409,
+        'Outlook agent mailbox configuration or state changed while verification was in flight; re-run Verify.',
+        { error: 'stale_write' },
+      );
+    }
 
     const summary = Object.fromEntries(checks.map((c) => [c.id, c.status]));
     await this._appendAudit(slug, 'outlook.agent_mailbox.verified', actor, {
@@ -3015,9 +3051,39 @@ export class OutlookAgentMailbox {
               updated_at = $4,
               updated_by = $5
         WHERE slug = $1
+          AND updated_at IS NOT DISTINCT FROM $6::timestamptz
+          AND last_verified_at IS NOT DISTINCT FROM $7::timestamptz
+          AND activation_state = 'enabled'
+          AND mailbox_address = $8
+          AND mailbox_object_id = $9
+          AND tenant_id = $10
+          AND app_id = $11
+          AND service_principal_object_id = $12
+          AND canary_denied_mailbox = $13
         RETURNING *`,
-      [slug, verified.status, JSON.stringify(verified.evidence), checkedAt, actor],
+      [
+        slug,
+        verified.status,
+        JSON.stringify(verified.evidence),
+        checkedAt,
+        actor,
+        isoOrNull(row.updated_at),
+        isoOrNull(row.last_verified_at),
+        row.mailbox_address,
+        row.mailbox_object_id,
+        row.tenant_id,
+        row.app_id,
+        row.service_principal_object_id,
+        row.canary_denied_mailbox,
+      ],
     );
+    if (rows.length === 0) {
+      throw new HttpError(
+        409,
+        'Outlook agent mailbox configuration or activation state changed while the live round trip was in flight; re-run Verify and retry.',
+        { error: 'stale_write' },
+      );
+    }
 
     await this._appendAudit(slug, 'outlook.agent_mailbox.round_trip_verified', actor, {
       status: verified.status,
@@ -3204,9 +3270,38 @@ export class OutlookAgentMailbox {
               updated_at = $2,
               updated_by = $3
         WHERE slug = $1
+          AND updated_at IS NOT DISTINCT FROM $4::timestamptz
+          AND last_verified_at IS NOT DISTINCT FROM $5::timestamptz
+          AND activation_state = $6
+          AND mailbox_address = $7
+          AND mailbox_object_id = $8
+          AND tenant_id = $9
+          AND app_id = $10
+          AND service_principal_object_id = $11
+          AND canary_denied_mailbox = $12
         RETURNING *`,
-      [slug, nowIso, actor],
+      [
+        slug,
+        nowIso,
+        actor,
+        isoOrNull(row.updated_at),
+        isoOrNull(row.last_verified_at),
+        row.activation_state,
+        row.mailbox_address,
+        row.mailbox_object_id,
+        row.tenant_id,
+        row.app_id,
+        row.service_principal_object_id,
+        row.canary_denied_mailbox,
+      ],
     );
+    if (rows.length === 0) {
+      throw new HttpError(
+        409,
+        'Outlook agent mailbox configuration or verification state changed while activation was in flight; re-run Verify and retry.',
+        { error: 'stale_write' },
+      );
+    }
 
     await this._appendAudit(slug, 'outlook.agent_mailbox.activated', actor, {
       mailboxAddress: row.mailbox_address,

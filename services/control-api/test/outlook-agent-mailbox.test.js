@@ -2064,3 +2064,113 @@ test('review ac4ed619 regressions: verify drift revokes activation and email-tur
     await close();
   }
 });
+
+test('review d09fb1cd regressions: verify, activate, and recordRoundTrip reject stale concurrent writes', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    let tick = Date.parse('2026-12-31T19:00:00.000Z');
+    const nextNow = () => {
+      tick += 1000;
+      return tick;
+    };
+    const baseProbes = makeAllPassingProbes('acme', ACME_MAILBOX_ID);
+    const writer = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      now: nextNow,
+      ...baseProbes,
+    });
+
+    // 1. Concurrent update() during verify() rejects stale verify with 409 and preserves empty checks
+    await writer.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    const racingVerifySvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      now: nextNow,
+      ...baseProbes,
+      subscriptionProbe: async ({ slug: reqSlug, mailboxObjectId, mailboxAddress }) => {
+        await writer.update(
+          'acme',
+          { ...VALID_CONFIG_ACME, mailboxAddress: 'agent-acme-v2@example.com' },
+          'human:admin',
+        );
+        return {
+          slug: reqSlug,
+          mailboxObjectId,
+          mailboxAddress,
+          active: true,
+          ageHours: 1,
+          lifecycleUrlValid: true,
+          deltaCursorHealthy: true,
+        };
+      },
+    });
+    await assert.rejects(
+      () => racingVerifySvc.verify('acme', {}, 'human:admin'),
+      (err) => err.status === 409 && err.details?.error === 'stale_write',
+    );
+    const afterVerifyRace = await writer.get('acme');
+    assert.equal(afterVerifyRace.mailbox.address, 'agent-acme-v2@example.com');
+    assert.equal(afterVerifyRace.checks.length, 0);
+    assert.equal(afterVerifyRace.lastVerifiedAt, null);
+
+    // 2. Concurrent update() during activate()'s fleet check rejects stale activate with 409
+    await writer.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    await writer.verify('acme', {}, 'human:admin');
+    let racedActivate = false;
+    const racingActivateSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      now: nextNow,
+      ...baseProbes,
+      github: {
+        headSha: async () => {
+          if (!racedActivate) {
+            racedActivate = true;
+            await writer.update(
+              'acme',
+              { ...VALID_CONFIG_ACME, mailboxAddress: 'agent-acme-v3@example.com' },
+              'human:admin',
+            );
+          }
+          return 'deadbeef';
+        },
+        getFile: async () => {
+          throw Object.assign(new Error('Not Found'), { status: 404 });
+        },
+      },
+    });
+    await assert.rejects(
+      () => racingActivateSvc.activate('acme', {}, 'human:admin'),
+      (err) => err.status === 409 && err.details?.error === 'stale_write',
+    );
+    const afterActivateRace = await writer.get('acme');
+    assert.equal(afterActivateRace.mailbox.address, 'agent-acme-v3@example.com');
+    assert.equal(afterActivateRace.activationState, 'inactive');
+
+    // 3. Concurrent disable() during recordRoundTrip() rejects stale round-trip with 409
+    await writer.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    await writer.verify('acme', {}, 'human:admin');
+    await writer.activate('acme', {}, 'human:admin');
+    const racingRoundTripSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      now: nextNow,
+      ...baseProbes,
+      roundTripVerifier: async () => {
+        await writer.disable('acme', {}, 'human:admin');
+        return PASSING_ROUND_TRIP;
+      },
+    });
+    await assert.rejects(
+      () => racingRoundTripSvc.recordRoundTrip('acme', {}, 'human:admin'),
+      (err) => err.status === 409 && err.details?.error === 'stale_write',
+    );
+    const afterRtRace = await writer.get('acme');
+    assert.equal(afterRtRace.activationState, 'disabled');
+    assert.equal(afterRtRace.liveRoundTrip.status, 'not_run');
+    assert.equal(afterRtRace.ready, false);
+  } finally {
+    await close();
+  }
+});
