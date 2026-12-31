@@ -909,40 +909,48 @@ export class Directives {
         lane,
       ],
     );
-    await this.audit.append({
-      slug,
-      event: 'directive.created',
-      actor: requester,
-      subject: id,
-      data: {
-        type: input.type,
-        reason: input.reason,
-        ticket: input.ticket,
-        ...(input.params?.cardAccess
-          ? {
-              cardAccess: input.params.cardAccess,
-              persona: input.params.cardAccessPersona,
-            }
-          : {}),
-        ...onBehalfOf,
-      },
-    });
-    await this.modelAuthAudit(
-      {
-        id,
+    try {
+      await this.audit.append({
         slug,
-        type: input.type,
-        params: input.params,
+        event: 'directive.created',
+        actor: requester,
+        subject: id,
+        data: {
+          type: input.type,
+          reason: input.reason,
+          ticket: input.ticket,
+          ...(input.params?.cardAccess
+            ? {
+                cardAccess: input.params.cardAccess,
+                persona: input.params.cardAccessPersona,
+              }
+            : {}),
+          ...onBehalfOf,
+        },
+      });
+      await this.modelAuthAudit(
+        {
+          id,
+          slug,
+          type: input.type,
+          params: input.params,
+          requester,
+          reason: input.reason,
+          ticket: input.ticket,
+        },
+        'requested',
         requester,
-        reason: input.reason,
-        ticket: input.ticket,
-      },
-      'requested',
-      requester,
-      onBehalfOf,
-    );
-    await this.dispatchNext(slug, lane);
-    return this.get(slug, id);
+        onBehalfOf,
+      );
+      await this.dispatchNext(slug, lane);
+      return this.get(slug, id);
+    } catch (err) {
+      if (err && typeof err === 'object') {
+        err.directiveStored = true;
+        err.directiveId = id;
+      }
+      throw err;
+    }
   }
 
   /** One directive (a model-auth one without its device code once terminal or expired). */
