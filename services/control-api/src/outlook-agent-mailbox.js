@@ -41,8 +41,7 @@ const SMTP_RE = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$/;
 const DISPLAY_NAME_SAFE_RE = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$/;
 
 const VALID_MODES = new Set(['existing', 'new']);
-const VALID_CHECK_STATUSES = new Set([
-  'passed',
+const NON_PASSING_CHECK_STATUSES = new Set([
   'pending_propagation',
   'missing_privileges',
   'unavailable',
@@ -2310,23 +2309,7 @@ export class OutlookAgentMailbox {
     const probedTarget = typeof rawTarget === 'string' ? rawTarget.trim().toLowerCase() : '';
     const expectedTarget = isValidSmtpAddress(target) ? target.toLowerCase() : '';
 
-    if (result.status && VALID_CHECK_STATUSES.has(result.status)) {
-      if (result.status === 'passed') {
-        if (!probedTarget) {
-          return {
-            name,
-            status: 'unavailable',
-            detail: 'Exchange probe response omitted the verified target mailbox address.',
-          };
-        }
-        if (!expectedTarget || probedTarget !== expectedTarget) {
-          return {
-            name,
-            status: 'action_required',
-            detail: 'Exchange probe response target did not match the configured mailbox address.',
-          };
-        }
-      }
+    if (result.status && NON_PASSING_CHECK_STATUSES.has(result.status)) {
       return {
         name,
         status: result.status,
@@ -2467,20 +2450,15 @@ export class OutlookAgentMailbox {
         }
         return null;
       };
-      if (res?.status && VALID_CHECK_STATUSES.has(res.status)) {
-        if (res.status === 'passed') {
-          const bindingError = checkMailFlowBinding();
-          if (bindingError) return bindingError;
-        }
+      if (res?.status && NON_PASSING_CHECK_STATUSES.has(res.status)) {
         return {
           id: 'mail_flow_rules',
           label,
           status: res.status,
           summary: `Mail flow rules check reported status ${res.status}.`,
           detail: null,
-          nextAction:
-            res.status === 'passed' ? null : `Verify in Exchange Online PowerShell: ${verifyCmd}`,
-          actor: res.status === 'passed' ? 'none' : 'microsoft_admin',
+          nextAction: `Verify in Exchange Online PowerShell: ${verifyCmd}`,
+          actor: 'microsoft_admin',
           checkedAt,
           subchecks: [],
         };
@@ -2624,19 +2602,15 @@ export class OutlookAgentMailbox {
         }
         return null;
       };
-      if (res?.status && VALID_CHECK_STATUSES.has(res.status)) {
-        if (res.status === 'passed') {
-          const bindingError = checkSubscriptionBinding();
-          if (bindingError) return bindingError;
-        }
+      if (res?.status && NON_PASSING_CHECK_STATUSES.has(res.status)) {
         return {
           id: 'inbound_subscription',
           label,
           status: res.status,
           summary: `Inbound subscription check reported status ${res.status}.`,
           detail: null,
-          nextAction: res.status === 'passed' ? null : defaultNextAction,
-          actor: res.status === 'passed' ? 'none' : 'hub_admin',
+          nextAction: defaultNextAction,
+          actor: 'hub_admin',
           checkedAt,
           subchecks: [],
         };
@@ -2826,22 +2800,15 @@ export class OutlookAgentMailbox {
         }
         return null;
       };
-      if (res?.status && VALID_CHECK_STATUSES.has(res.status)) {
-        if (res.status === 'passed') {
-          const bindingError = checkReplyPathBinding();
-          if (bindingError) return bindingError;
-        }
+      if (res?.status && NON_PASSING_CHECK_STATUSES.has(res.status)) {
         return {
           id: 'governed_reply_path',
           label,
           status: res.status,
           summary: `Governed reply path check reported status ${res.status}.`,
           detail: null,
-          nextAction:
-            res.status === 'passed'
-              ? null
-              : 'Verify governed reply path configuration and re-run Verify.',
-          actor: res.status === 'passed' ? 'none' : 'hub_admin',
+          nextAction: 'Verify governed reply path configuration and re-run Verify.',
+          actor: 'hub_admin',
           checkedAt,
           subchecks: [],
         };

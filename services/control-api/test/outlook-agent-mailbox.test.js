@@ -1923,8 +1923,13 @@ test('review 2c05476f regressions: immutable PowerShell identity constants and b
               allowedMailbox: { target: mailboxAddress, inScope: true },
               deniedMailbox: { target: canaryDeniedMailbox, inScope: false },
             }
-          : { status: 'passed' },
-      subscriptionProbe: async () => ({ status: 'passed' }),
+          : { inboundEnabled: true, outboundEnabled: true, internalOnly: true },
+      subscriptionProbe: async () => ({
+        active: true,
+        ageHours: 1,
+        lifecycleUrlValid: true,
+        deltaCursorHealthy: true,
+      }),
       replyPathProbe: async () => ({ ok: true }),
     });
     await unboundSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
@@ -2170,6 +2175,187 @@ test('review d09fb1cd regressions: verify, activate, and recordRoundTrip reject 
     assert.equal(afterRtRace.activationState, 'disabled');
     assert.equal(afterRtRace.liveRoundTrip.status, 'not_run');
     assert.equal(afterRtRace.ready, false);
+  } finally {
+    await close();
+  }
+});
+
+test('review 059da443 regressions: contradictory and status-only passed probe responses fail closed', async () => {
+  const { pool, close } = await createPgPool();
+  try {
+    const baseProbes = makeAllPassingProbes('acme', ACME_MAILBOX_ID);
+
+    // 1. Contradictory deniedMailbox ({ status: 'passed', inScope: true }) fails closed and blocks activation
+    const contradictoryDeniedSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...baseProbes,
+      exchangeProbe: async ({
+        kind,
+        slug: reqSlug,
+        mailboxAddress,
+        canaryDeniedMailbox,
+        inboundRuleName,
+        outboundRuleName,
+      }) =>
+        kind === 'access_boundaries'
+          ? {
+              allowedMailbox: { target: mailboxAddress, inScope: true },
+              deniedMailbox: { status: 'passed', target: canaryDeniedMailbox, inScope: true },
+            }
+          : {
+              slug: reqSlug,
+              mailboxAddress,
+              inboundRuleName,
+              outboundRuleName,
+              inboundEnabled: true,
+              outboundEnabled: true,
+              internalOnly: true,
+            },
+    });
+    await contradictoryDeniedSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    const deniedRes = await contradictoryDeniedSvc.verify('acme', {}, 'human:admin');
+    const deniedAccess = deniedRes.checks.find((c) => c.id === 'access_boundaries');
+    assert.equal(deniedAccess.status, 'action_required');
+    assert.equal(
+      deniedAccess.subchecks.find((s) => s.name === 'denied_mailbox_probe').status,
+      'action_required',
+    );
+    await assert.rejects(
+      () => contradictoryDeniedSvc.activate('acme', {}, 'human:admin'),
+      (err) => err.status === 409,
+    );
+
+    // 2. Contradictory allowedMailbox ({ status: 'passed', inScope: false }) fails closed
+    const contradictoryAllowedSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...baseProbes,
+      exchangeProbe: async ({
+        kind,
+        slug: reqSlug,
+        mailboxAddress,
+        canaryDeniedMailbox,
+        inboundRuleName,
+        outboundRuleName,
+      }) =>
+        kind === 'access_boundaries'
+          ? {
+              allowedMailbox: { status: 'passed', target: mailboxAddress, inScope: false },
+              deniedMailbox: { target: canaryDeniedMailbox, inScope: false },
+            }
+          : {
+              slug: reqSlug,
+              mailboxAddress,
+              inboundRuleName,
+              outboundRuleName,
+              inboundEnabled: true,
+              outboundEnabled: true,
+              internalOnly: true,
+            },
+    });
+    const allowedRes = await contradictoryAllowedSvc.verify('acme', {}, 'human:admin');
+    assert.equal(
+      allowedRes.checks
+        .find((c) => c.id === 'access_boundaries')
+        .subchecks.find((s) => s.name === 'allowed_mailbox_probe').status,
+      'action_required',
+    );
+
+    // 3. Status-only allowed/denied probes (missing inScope) return unavailable
+    const statusOnlySvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...baseProbes,
+      exchangeProbe: async ({
+        kind,
+        slug: reqSlug,
+        mailboxAddress,
+        canaryDeniedMailbox,
+        inboundRuleName,
+        outboundRuleName,
+      }) =>
+        kind === 'access_boundaries'
+          ? {
+              allowedMailbox: { status: 'passed', target: mailboxAddress },
+              deniedMailbox: { status: 'passed', target: canaryDeniedMailbox },
+            }
+          : {
+              slug: reqSlug,
+              mailboxAddress,
+              inboundRuleName,
+              outboundRuleName,
+              inboundEnabled: true,
+              outboundEnabled: true,
+              internalOnly: true,
+            },
+    });
+    const statusOnlyRes = await statusOnlySvc.verify('acme', {}, 'human:admin');
+    const statusOnlyAccess = statusOnlyRes.checks.find((c) => c.id === 'access_boundaries');
+    assert.equal(statusOnlyAccess.status, 'unavailable');
+    assert.equal(
+      statusOnlyAccess.subchecks.find((s) => s.name === 'allowed_mailbox_probe').status,
+      'unavailable',
+    );
+    assert.equal(
+      statusOnlyAccess.subchecks.find((s) => s.name === 'denied_mailbox_probe').status,
+      'unavailable',
+    );
+
+    // 4. Contradictory status:'passed' on mail_flow_rules, inbound_subscription, and governed_reply_path fails closed
+    const contradictoryOtherSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...baseProbes,
+      exchangeProbe: async ({
+        kind,
+        slug: reqSlug,
+        mailboxAddress,
+        canaryDeniedMailbox,
+        inboundRuleName,
+        outboundRuleName,
+      }) =>
+        kind === 'access_boundaries'
+          ? {
+              allowedMailbox: { target: mailboxAddress, inScope: true },
+              deniedMailbox: { target: canaryDeniedMailbox, inScope: false },
+            }
+          : {
+              status: 'passed',
+              slug: reqSlug,
+              mailboxAddress,
+              inboundRuleName,
+              outboundRuleName,
+              inboundEnabled: false,
+              outboundEnabled: true,
+              internalOnly: true,
+            },
+      subscriptionProbe: async ({ slug: reqSlug, mailboxObjectId }) => ({
+        status: 'passed',
+        slug: reqSlug,
+        mailboxObjectId,
+        active: false,
+        ageHours: 1,
+        lifecycleUrlValid: true,
+        deltaCursorHealthy: true,
+      }),
+      replyPathProbe: async ({ slug: reqSlug, mailboxObjectId }) => ({
+        status: 'passed',
+        slug: reqSlug,
+        mailboxObjectId,
+        ok: false,
+      }),
+    });
+    const otherRes = await contradictoryOtherSvc.verify('acme', {}, 'human:admin');
+    assert.equal(otherRes.checks.find((c) => c.id === 'mail_flow_rules').status, 'action_required');
+    assert.equal(
+      otherRes.checks.find((c) => c.id === 'inbound_subscription').status,
+      'action_required',
+    );
+    assert.equal(
+      otherRes.checks.find((c) => c.id === 'governed_reply_path').status,
+      'action_required',
+    );
   } finally {
     await close();
   }
