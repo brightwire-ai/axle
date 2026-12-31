@@ -14,6 +14,11 @@
 # branch is a no-op: the versions already differ from the base and the hashes are
 # already current.
 #
+# After rebasing onto a newer base, rerun this script with that base. A pack
+# whose version still matches the new base is bumped from that base, so the
+# next free patch is chosen. Lint fails when a changed pack version is not
+# strictly greater than the version on the base branch.
+#
 # No commits and no push: the caller commits the result. Run from the repo root.
 #
 # pack.yaml is read line-wise for the top-level `extends:` / `version:` keys
