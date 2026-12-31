@@ -5,6 +5,7 @@ import { HaaAccessTile } from '@/components/haa-access-tile';
 import { IntegrationCredentials } from '@/components/integration-credentials';
 import { MercuryTile } from '@/components/mercury-tile';
 import { MicrosoftPermissionsTile } from '@/components/microsoft-permissions-tile';
+import { OutlookAgentMailboxTile } from '@/components/outlook-agent-mailbox-tile';
 import { RemoteMcpTile } from '@/components/remote-mcp-tile';
 import { Notice } from '@/components/shared/pulse-ui';
 import { StatusBadge } from '@/components/status-badge';
@@ -179,6 +180,7 @@ export function IntegrationsPanel({
   rosterError,
   showMercury = false,
   showRemoteMcp = showMercury,
+  showOutlookAgentMailbox = showMercury,
   spoke = false,
 }: {
   isAdmin: boolean;
@@ -196,6 +198,8 @@ export function IntegrationsPanel({
   showMercury?: boolean;
   /** Spoke Integrations Remote MCP tile (PRD remote-mcp-integrations, U5). */
   showRemoteMcp?: boolean;
+  /** Spoke Integrations Outlook agent email setup tile (brightwire-ai/axle#345). */
+  showOutlookAgentMailbox?: boolean;
   /** Spoke Admin opts into 44 px touch targets, stacking cards, and shared plain notices without altering Hub Admin. */
   spoke?: boolean;
 }) {
@@ -243,6 +247,13 @@ export function IntegrationsPanel({
           permissionsUrl={permissionsUrl}
           spoke={spoke}
         />
+        {showOutlookAgentMailbox ? (
+          <OutlookAgentMailboxTile
+            isAdmin={isAdmin}
+            controlApiConfigured={controlApiConfigured}
+            spoke={spoke}
+          />
+        ) : null}
         {haaAccessUrl ? (
           <HaaAccessTile
             isAdmin={isAdmin}
