@@ -180,6 +180,8 @@ export function parseRoster(text) {
 // Kubernetes namespace name (DNS label): the optional per-tenant override.
 export const NAMESPACE_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 
+export const TENANT_STATUSES = Object.freeze(['active', 'pending', 'decommissioned']);
+
 export const TELEMETRY_OPT_IN_LEVELS = Object.freeze(['off', 'config', 'logs', 'handoff']);
 const TELEMETRY_RANK = Object.freeze({ off: 0, config: 1, logs: 2, handoff: 3 });
 
@@ -223,7 +225,11 @@ export function validateTenantInput(body) {
     displayName: String(body.displayName || ''),
     packName: String(body.packName || body.pack?.name || ''),
     packVersion: String(body.packVersion || body.pack?.version || ''),
-    status: String(body.status || 'active'),
+    status: (() => {
+      const status = String(body.status || 'active');
+      if (!TENANT_STATUSES.includes(status)) throw new HttpError(400, 'invalid status');
+      return status;
+    })(),
     policySet: String(body.policySet || 'default'),
     budgets: typeof body.budgets === 'object' && body.budgets ? body.budgets : {},
     pulseUrl,

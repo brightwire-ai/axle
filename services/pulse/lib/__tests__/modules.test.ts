@@ -61,6 +61,13 @@ describe('feature flags (shared image)', () => {
       expect(isGatedPath(path, { PULSE_MODE: 'spoke' })).toBe(true);
       expect(isGatedPath(path, { PULSE_MODE: 'hub' })).toBe(false);
     }
+    expect(isGatedPath('/fleet/decisions', { PULSE_MODE: 'hub' })).toBe(true);
+    expect(
+      isGatedPath('/fleet/decisions', {
+        PULSE_MODE: 'hub',
+        FEATURE_SPOKE_LIFECYCLE_DECISIONS: 'true',
+      }),
+    ).toBe(false);
     for (const path of [
       '/assistant-other',
       '/fleet-other',

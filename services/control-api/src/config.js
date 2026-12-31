@@ -1167,6 +1167,11 @@ export function loadConfig(env = process.env) {
     partnerTelemetry: {
       enabled: env.PARTNER_TELEMETRY_ENABLED === 'true',
     },
+    // Spoke lifecycle decisions (Hub Pulse pending review). Off unless
+    // SPOKE_LIFECYCLE_DECISIONS_ENABLED=true. Approval never executes.
+    spokeLifecycleDecisions: {
+      enabled: env.SPOKE_LIFECYCLE_DECISIONS_ENABLED === 'true',
+    },
     // Opt-in hub-mediated cross-spoke handoff broker (#2266): off by default (fail closed).
     spokeHandoffs: {
       enabled: env.SPOKE_HANDOFFS_ENABLED === 'true',

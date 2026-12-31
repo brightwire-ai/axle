@@ -6105,6 +6105,17 @@
         }
       }
     },
+    "spokeLifecycleDecisions": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Spoke commissioning and decommissioning decisions. Off by default. Approval never executes.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable SPOKE_LIFECYCLE_DECISIONS_ENABLED on control-api."
+        }
+      }
+    },
     "spokeHandoffs": {
       "type": "object",
       "additionalProperties": false,

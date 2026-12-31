@@ -170,6 +170,10 @@ describe('HUB_ROUTES (the one routing table)', () => {
       'human-only      GET /api/llm-proxy/budgets (budgets)',
       'human-only      POST /api/llm-proxy/budgets/policy (budgets)',
       'human-only      POST /api/llm-proxy/budgets/reconcile (budgets)',
+      'human-only      GET /api/hub/spoke-lifecycle/decisions (lifecycle-decisions)',
+      'human-only      GET /api/hub/spoke-lifecycle/decisions/:id (lifecycle-decisions)',
+      'human-only      POST /api/hub/spoke-lifecycle/decisions (lifecycle-decisions)',
+      'human-only      POST /api/hub/spoke-lifecycle/decisions/:id/decide (lifecycle-decisions)',
     ]);
   });
 
@@ -223,6 +227,8 @@ describe('HUB_ROUTES (the one routing table)', () => {
       '/api/testbed/leases',
       '/api/tenants/:slug/telemetry-opt-in',
       '/api/llm-proxy/budgets',
+      '/api/hub/spoke-lifecycle/decisions',
+      '/api/hub/spoke-lifecycle/decisions/:id',
     ]);
   });
 

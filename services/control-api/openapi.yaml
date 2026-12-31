@@ -6326,6 +6326,62 @@ paths:
         '401': { description: authentication required }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { description: assistant settings not configured }
+  /api/hub/spoke-lifecycle/decisions:
+    get:
+      security: [ { bearer: [] } ]
+      summary: list pending spoke lifecycle decisions (hub or hub-admin)
+      description: >-
+        Off unless SPOKE_LIFECYCLE_DECISIONS_ENABLED=true (404 otherwise).
+        Pending and changes-requested rows by default; history=1 returns every
+        decision plus retired spokes. Approval is not execution.
+      parameters:
+        - { name: history, in: query, schema: { type: string } }
+      responses:
+        '200': { description: decisions and retired spokes }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: feature off }
+    post:
+      security: [ { bearer: [] } ]
+      summary: file a pending spoke commissioning or decommissioning decision
+      responses:
+        '200': { description: pending decision }
+        '400': { description: invalid plan }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: feature off }
+  /api/hub/spoke-lifecycle/decisions/{id}:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    get:
+      security: [ { bearer: [] } ]
+      summary: read one spoke lifecycle decision
+      responses:
+        '200': { description: decision }
+        '404': { description: unknown decision or feature off }
+  /api/hub/spoke-lifecycle/decisions/{id}/plan:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: revise the plan; a changed hash invalidates a prior approval
+      responses:
+        '200': { description: pending decision with a new plan hash }
+        '409': { description: decision cannot be revised }
+  /api/hub/spoke-lifecycle/decisions/{id}/decide:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: approve, decline, or request changes; does not execute
+      responses:
+        '200': { description: decision recorded }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: stale plan hash or duplicate decision }
+  /api/hub/spoke-lifecycle/decisions/{id}/execute:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+    post:
+      security: [ { bearer: [] } ]
+      summary: record execution state for an approved decision; no fleet side effects
+      responses:
+        '200': { description: blocked or verified execution state }
+        '409': { description: not approved, stale approval, or already verified }
   /api/hub/support/overview:
     get:
       security: [ { bearer: [] } ]

@@ -1621,6 +1621,43 @@ CREATE TABLE IF NOT EXISTS github_spoke_routing_revocations (
   revoked_at    timestamptz NOT NULL DEFAULT now()
 );
 
+-- Spoke commissioning and decommissioning decisions. Approval is bound to
+-- plan_hash and never executes the lifecycle change.
+CREATE TABLE IF NOT EXISTS spoke_lifecycle_decisions (
+  id                         text PRIMARY KEY,
+  hub_slug                   text NOT NULL,
+  spoke_slug                 text NOT NULL,
+  spoke_id                   text NOT NULL,
+  direction                  text NOT NULL CHECK (direction IN ('commission', 'decommission')),
+  source                     text NOT NULL CHECK (source IN ('fleet', 'api')),
+  requester                  text NOT NULL,
+  reason                     text NOT NULL,
+  plan_revision              integer NOT NULL CHECK (plan_revision > 0),
+  plan_hash                  text NOT NULL,
+  plan                       jsonb NOT NULL DEFAULT '{}'::jsonb,
+  expected_costs             jsonb NOT NULL DEFAULT '{}'::jsonb,
+  affected_resources         jsonb NOT NULL DEFAULT '[]'::jsonb,
+  checks                     jsonb NOT NULL DEFAULT '{}'::jsonb,
+  evidence                   jsonb NOT NULL DEFAULT '{}'::jsonb,
+  status                     text NOT NULL CHECK (status IN (
+                               'pending', 'approved', 'declined', 'changes-requested',
+                               'executing', 'blocked', 'verified'
+                             )),
+  decision_actor             text NOT NULL DEFAULT '',
+  decision_at                timestamptz,
+  decision_reason            text NOT NULL DEFAULT '',
+  decision_plan_hash         text NOT NULL DEFAULT '',
+  idempotency_key            text NOT NULL,
+  decision_idempotency_key   text NOT NULL DEFAULT '',
+  execution_key              text NOT NULL DEFAULT '',
+  created_at                 timestamptz NOT NULL DEFAULT now(),
+  updated_at                 timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS spoke_lifecycle_idempotency_idx
+  ON spoke_lifecycle_decisions (idempotency_key);
+CREATE INDEX IF NOT EXISTS spoke_lifecycle_status_idx
+  ON spoke_lifecycle_decisions (status, created_at DESC);
+
 
 
 

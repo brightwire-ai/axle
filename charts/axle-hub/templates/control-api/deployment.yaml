@@ -458,6 +458,12 @@ spec:
             - name: PARTNER_TELEMETRY_ENABLED
               value: "true"
             {{- end }}
+            {{- $sld := $.Values.spokeLifecycleDecisions | default dict }}
+            {{- if eq $sld.enabled true }}
+            # Spoke lifecycle decisions; approval never executes. Off by default.
+            - name: SPOKE_LIFECYCLE_DECISIONS_ENABLED
+              value: "true"
+            {{- end }}
             {{- $sh := $.Values.spokeHandoffs | default dict }}
             {{- if eq $sh.enabled true }}
             # Opt-in hub-mediated cross-spoke handoff broker (#2266); off by default.
