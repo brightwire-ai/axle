@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
@@ -1215,9 +1216,81 @@ test('email-turn runtime gate enforces activation/disable per spoke, and SP/app/
       () => crossSpokeSvc.update('acme', VALID_CONFIG_ACME, 'human:admin'),
       (err) => err.status === 409 && err.details?.error === 'identity_collision',
     );
+
+    // Missing tenantId fails verification and blocks activate() (cannot activate a draft row)
+    await acmeSvc.update('acme', { ...VALID_CONFIG_ACME, tenantId: null }, 'human:admin');
+    const noTenantVerify = await acmeSvc.verify('acme', {}, 'human:admin');
+    assert.equal(
+      noTenantVerify.checks.find((c) => c.id === 'access_boundaries').status,
+      'action_required',
+    );
+    await assert.rejects(
+      () => acmeSvc.activate('acme', {}, 'human:admin'),
+      (err) => err.status === 409,
+    );
+    await assert.rejects(
+      () => acmeSvc.assertEmailTurnAllowed('acme', ACME_MAILBOX_ID),
+      (err) => err.status === 403,
+    );
   } finally {
     await close();
   }
+});
+
+test('PowerShell tenant check executes safely under Set-StrictMode -Version Latest', {
+  skip: (() => {
+    try {
+      execFileSync('pwsh', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.ToString()'], {
+        stdio: 'ignore',
+      });
+      return false;
+    } catch {
+      return 'pwsh not installed';
+    }
+  })(),
+}, () => {
+  const script = buildExchangeSetupScript({
+    slug: 'acme',
+    mode: 'existing',
+    mailboxAddress: 'agent-acme@example.com',
+    tenantId: TENANT_ID,
+    appId: ACME_APP_ID,
+    servicePrincipalObjectId: ACME_SP_ID,
+  });
+  const start = script.indexOf('$conn = Get-ConnectionInformation');
+  const end = script.indexOf('Write-Host "[ok] Verified connected Microsoft tenant');
+  assert.ok(start > 0 && end > start, 'tenant verification block must exist in script');
+  const snippet = script.slice(start, end);
+
+  const runSnippet = (connExpr) => {
+    const cmd = [
+      'Set-StrictMode -Version Latest',
+      "$ErrorActionPreference = 'Stop'",
+      `$ExpectedTenantId = '${TENANT_ID}'`,
+      `function Get-ConnectionInformation { ${connExpr} }`,
+      snippet,
+      "Write-Output 'TENANT_OK'",
+    ].join('\n');
+    return execFileSync('pwsh', ['-NoProfile', '-Command', cmd], { encoding: 'utf8' }).trim();
+  };
+
+  // Matching TenantID passes
+  assert.equal(
+    runSnippet(`[pscustomobject]@{ TenantID = '${TENANT_ID.toUpperCase()}' }`),
+    'TENANT_OK',
+  );
+  // Missing TenantID property with GUID Organization passes without StrictMode throw
+  assert.equal(runSnippet(`[pscustomobject]@{ Organization = '${TENANT_ID}' }`), 'TENANT_OK');
+  // Missing both properties fails closed cleanly (not PropertyNotFoundException)
+  assert.throws(
+    () => runSnippet(`[pscustomobject]@{ UserPrincipalName = 'admin@example.com' }`),
+    /does not match ExpectedTenantId/,
+  );
+  // Mismatched tenant aborts
+  assert.throws(
+    () => runSnippet(`[pscustomobject]@{ TenantID = '99999999-9999-9999-9999-999999999999' }`),
+    /does not match ExpectedTenantId/,
+  );
 });
 
 test('review regressions: authoritative Mail.* role IDs, strict Graph mailbox identity, disabled-spoke identity reservation, <slug>/mail collision, and OpenAPI 7-check parity', async () => {

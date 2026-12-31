@@ -318,6 +318,16 @@ function validateRoundTripPayload(body) {
   };
 }
 
+export function hasCompleteOutlookIdentity(row) {
+  return Boolean(
+    isValidSmtpAddress(row?.mailbox_address) &&
+      isValidGuid(row?.tenant_id) &&
+      isValidGuid(row?.app_id) &&
+      isValidGuid(row?.service_principal_object_id) &&
+      isValidGuid(row?.mailbox_object_id),
+  );
+}
+
 /**
  * Generate a reviewable, versioned, idempotent Exchange Online PowerShell setup script
  * strictly scoped to one spoke. Refuses invalid or metacharacter-bearing inputs without interpolation.
@@ -450,9 +460,24 @@ export function buildExchangeSetupScript(input = {}) {
     '',
     'Connect-ExchangeOnline -Organization $ExpectedTenantId -ShowBanner:$false',
     'try {',
-    '  # Verify signed-in tenant matches ExpectedTenantId before any change.',
+    '  # Verify signed-in tenant matches ExpectedTenantId before any change (StrictMode-safe).',
     '  $conn = Get-ConnectionInformation | Select-Object -First 1',
-    "  $actualTenantId = if ($null -ne $conn -and $conn.TenantID) { $conn.TenantID.ToString().ToLowerInvariant() } else { '' }",
+    "  $actualTenantId = ''",
+    '  if ($null -ne $conn) {',
+    "    $tenantProp = $conn.PSObject.Properties['TenantID']",
+    "    if ($null -eq $tenantProp) { $tenantProp = $conn.PSObject.Properties['TenantId'] }",
+    "    if ($null -ne $tenantProp -and $null -ne $tenantProp.Value -and [string]$tenantProp.Value -ne '') {",
+    '      $actualTenantId = ([string]$tenantProp.Value).Trim().ToLowerInvariant()',
+    '    } else {',
+    "      $orgProp = $conn.PSObject.Properties['Organization']",
+    '      if ($null -ne $orgProp -and $null -ne $orgProp.Value) {',
+    '        $orgGuid = [guid]::Empty',
+    '        if ([guid]::TryParse(([string]$orgProp.Value).Trim(), [ref]$orgGuid)) {',
+    '          $actualTenantId = $orgGuid.ToString().ToLowerInvariant()',
+    '        }',
+    '      }',
+    '    }',
+    '  }',
     '  if (-not $actualTenantId -or $actualTenantId -ne $ExpectedTenantId.ToLowerInvariant()) {',
     '    throw "Connected tenant ($actualTenantId) does not match ExpectedTenantId ($ExpectedTenantId). Aborting."',
     '  }',
@@ -1123,13 +1148,14 @@ export class OutlookAgentMailbox {
   async assertEmailTurnAllowed(slug, mailboxId) {
     assertValidSlug(slug);
     const row = await this._getRow(slug);
-    const expectedId = String(row?.mailbox_object_id || '')
-      .trim()
-      .toLowerCase();
     const gotId = String(mailboxId || '')
       .trim()
       .toLowerCase();
-    if (row?.activation_state !== 'enabled' || !expectedId || expectedId !== gotId) {
+    if (
+      row?.activation_state !== 'enabled' ||
+      !hasCompleteOutlookIdentity(row) ||
+      String(row.mailbox_object_id).trim().toLowerCase() !== gotId
+    ) {
       throw new HttpError(403, 'Outlook agent mailbox is not activated for this spoke');
     }
     return true;
@@ -1740,37 +1766,43 @@ export class OutlookAgentMailbox {
 
   async _checkAccessBoundaries(slug, row, checkedAt) {
     const label = 'Scoped app & access boundaries';
+    const tenantId = (row.tenant_id || '').trim().toLowerCase();
     const appId = (row.app_id || '').trim().toLowerCase();
     const spId = (row.service_principal_object_id || '').trim().toLowerCase();
     const address = row.mailbox_address || '';
     const canary = row.canary_denied_mailbox || '';
 
-    if (!isValidGuid(appId) || !isValidGuid(spId)) {
+    if (!isValidGuid(tenantId) || !isValidGuid(appId) || !isValidGuid(spId)) {
       return {
         id: 'access_boundaries',
         label,
         status: 'action_required',
-        summary: 'Dedicated appId and servicePrincipalObjectId are required.',
+        summary: 'Complete tenantId, appId, and servicePrincipalObjectId are required.',
         detail: null,
         nextAction:
-          'Create a dedicated Entra app for this spoke and save its appId and servicePrincipalObjectId.',
+          'Save a valid Entra tenantId, dedicated appId, and servicePrincipalObjectId for this spoke.',
         actor: 'spoke_admin',
         checkedAt,
         subchecks: [
           {
+            name: 'sp_app_tenant_binding',
+            status: 'unavailable',
+            detail: 'Complete Entra identity not configured.',
+          },
+          {
             name: 'org_wide_mail_grants_absent',
             status: 'unavailable',
-            detail: 'App identity not configured.',
+            detail: 'Complete Entra identity not configured.',
           },
           {
             name: 'allowed_mailbox_probe',
             status: 'unavailable',
-            detail: 'App identity not configured.',
+            detail: 'Complete Entra identity not configured.',
           },
           {
             name: 'denied_mailbox_probe',
             status: 'unavailable',
-            detail: 'App identity not configured.',
+            detail: 'Complete Entra identity not configured.',
           },
         ],
       };
@@ -2659,6 +2691,23 @@ export class OutlookAgentMailbox {
           },
         ],
       });
+    }
+
+    if (!hasCompleteOutlookIdentity(row)) {
+      throw new HttpError(
+        409,
+        'Complete mailbox identity (mailboxAddress, mailboxObjectId, tenantId, appId, and servicePrincipalObjectId) is required before activating.',
+        {
+          blockingChecks: [
+            {
+              id: 'access_boundaries',
+              status: 'action_required',
+              nextAction:
+                'Save valid mailboxObjectId, tenantId, appId, and servicePrincipalObjectId, then re-run Verify before activating.',
+            },
+          ],
+        },
+      );
     }
 
     const activeCollision = await this._findActiveMailboxCollision(slug, row.mailbox_address);
