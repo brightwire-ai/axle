@@ -291,7 +291,7 @@
         },
         "requireOtp": {
           "type": "boolean",
-          "description": "Bind this client to the operator-otp flow: username and password, then a required OTP form. Other clients keep the realm browser flow."
+          "description": "Bind this client to the operator-otp flow: username and password, then passkey, OTP or recovery-code verification (with enroll sub-flow matching broker-mfa). Other clients keep the realm browser flow."
         },
         "includeAmr": {
           "type": "boolean",
@@ -363,7 +363,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^[A-Z_]+$"
+            "pattern": "^([A-Z_]+|webauthn-register|webauthn-register-passwordless)$"
           }
         },
         "initialPasswordRemoteKey": {
@@ -5017,6 +5017,14 @@
                     "boolean",
                     "null"
                   ]
+                },
+                "passkeyRequired": {
+                  "type": "boolean",
+                  "description": "Opt-in (default false): require every enabled human member of adminGroup to register a passkey (webauthn-register). Enroll sub-flows stay OTP-only. The Job assigns the action when it runs; rolling back to false leaves pending webauthn-register actions."
+                },
+                "inviteEmail": {
+                  "type": "boolean",
+                  "description": "Opt-in (default false): when mail.enabled is true, send a one-time Keycloak execute-actions-email onboarding invite when ensure_user creates a new hubRealm.users[] user. A mail failure records axle.inviteEmailFailed and the next Job run retries."
                 },
                 "clients": {
                   "type": "array",

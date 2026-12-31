@@ -31,6 +31,51 @@ In Claude Code, run `/mcp`, pick `axle` and authenticate again.
 `postBrokerLogin: otp` (the older value) still works. It asks only for an authenticator-app code and
 issues no recovery codes.
 
+## Require passkeys for hub admins
+
+`hubRealm.passkeyRequired` is opt-in (default `false`). Set it in the fleet's `hub/values.yaml`
+once existing admins are ready to register a passkey:
+
+```yaml
+keycloak:
+  realmBootstrap:
+    hubRealm:
+      passkeyRequired: true
+```
+
+On the next sync, the realm-bootstrap Job:
+
+1. Enables `webauthn-register` and names the WebAuthn relying party (if still `keycloak`).
+2. Adds the `webauthn-register` required action to every enabled human member of `adminGroup`
+   (`hub-admins`) who has neither a `webauthn` nor a `webauthn-passwordless` credential.
+   `GET /api/hub/identity/mfa` reports `mfaPending: true` (`status: MFA pending`) while
+   `webauthn-register` is pending.
+
+`broker-mfa-enroll` and `operator-otp-enroll` stay OTP-only. The passkey requirement is
+scoped to `adminGroup` through the required action and through invite actions for new
+admins. Non-admin hub users are not asked to register a passkey at first enrollment.
+
+This enforcement is applied when the Job runs. An admin added to the group later, or one
+who deletes their passkey, can still sign in OTP-only until the next sync. Rolling
+`passkeyRequired` back to `false` does not clear pending `webauthn-register` actions;
+remove those actions by hand if a rollback should drop the registration prompt.
+
+Verify on the testbed deployment before enabling `passkeyRequired` on other hubs.
+
+## Password-mode realms (`operator-otp`)
+
+Clients bound with `requireOtp: true` use `operator-otp`. After username and password (`amr`
+`pwd`), it runs `operator-otp-verify` (passkey `hwk`, OTP `otp`, or recovery code `otp`) and
+`operator-otp-enroll` (OTP). The Job converges those sub-flows first and disables any legacy
+top-level `auth-otp-form` execution last, so a bound client is not left with username and
+password alone during upgrade. Hubs that use Google or Entra sign-in only are not affected.
+
+That `operator-otp` upgrade is not gated on `passkeyRequired` or `inviteEmail`. On every
+realm that has a `requireOtp` client, including a tenant realm, the Job enables Recovery
+Authentication Codes and WebAuthn Register, chains recovery codes after OTP setup, and
+asks enabled users who already have OTP or a passkey but no recovery codes to save codes
+at next sign-in. The backfill runs once per realm and pages the user list.
+
 ## Turn it on
 
 In the fleet's `hub/values.yaml`, on the hub realm's identity provider:
@@ -176,6 +221,9 @@ they add a passkey again. Adding a new hub admin is [Hub admin onboarding](hub-a
 
 ## Verify on an installation
 
+- `GET /admin/realms/hub/authentication/flows/operator-otp/executions` (when `requireOtp: true`
+  is used) lists `auth-username-password-form`, `operator-otp-verify`, and `operator-otp-enroll`
+  (any legacy top-level `auth-otp-form` is `DISABLED`).
 - `GET /admin/realms/hub/authentication/flows/broker-mfa/executions` lists `broker-mfa-verify`
   (CONDITIONAL; condition, WebAuthn, OTP, recovery code) and `broker-mfa-enroll` (CONDITIONAL;
   sub-flow-executed `not-executed`, OTP REQUIRED).

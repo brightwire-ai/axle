@@ -133,6 +133,9 @@ Desired realm state for the bootstrap Job, as JSON.
 {{- $hub := $rb.hubRealm }}
 {{- $group := $hub.adminGroup | default (first .Values.admin.groups) }}
 {{- $mfa := ternary $hub.mfaRequired .Values.admin.mfaRequired (not (kindIs "invalid" $hub.mfaRequired)) }}
+{{- $passkeyRequired := $hub.passkeyRequired | default false }}
+{{- $inviteEmail := $hub.inviteEmail | default false }}
+{{- if and $inviteEmail (not .Values.mail.enabled) }}{{ fail "hubRealm.inviteEmail requires mail.enabled: true (docs/runbooks/platform-mail.md)" }}{{ end }}
 {{- $users := list }}
 {{- range ($hub.users | default list) }}
 {{- $u := omit . "initialPasswordRemoteKey" }}
@@ -160,7 +163,7 @@ Desired realm state for the bootstrap Job, as JSON.
 {{- range $idps }}{{ if eq (toString .firstBrokerLogin) "auto-create" }}{{ fail (printf "hubRealm.exclusiveUsers would disable every user the auto-create broker %q signs up; keep exclusiveUsers false" .alias) }}{{ end }}{{ end }}
 {{- end }}
 {{- $hubSession := include "axle-hub.realmSession" (dict "label" "hubRealm" "realm" $hub) | fromJson }}
-{{- $hubOut := dict "name" $hub.name "displayName" $hub.displayName "adminGroup" $group "groups" ($hub.groups | default list) "mfaRequired" $mfa "smtpFrom" ($hub.smtpFrom | default "") "clients" $hub.clients "responderClients" (include "axle-hub.responderClients" . | fromJsonArray) "users" $users "identityProviders" $idps "browserLogin" $browserLogin "exclusiveUsers" ($hub.exclusiveUsers | default false) }}
+{{- $hubOut := dict "name" $hub.name "displayName" $hub.displayName "adminGroup" $group "groups" ($hub.groups | default list) "mfaRequired" $mfa "passkeyRequired" $passkeyRequired "inviteEmail" $inviteEmail "smtpFrom" ($hub.smtpFrom | default "") "clients" $hub.clients "responderClients" (include "axle-hub.responderClients" . | fromJsonArray) "users" $users "identityProviders" $idps "browserLogin" $browserLogin "exclusiveUsers" ($hub.exclusiveUsers | default false) }}
 {{- if $hubSession }}{{ $hubOut = merge $hubOut $hubSession }}{{ end }}
 {{- $dcr := include "axle-hub.dynamicClientRegistration" . | fromJson }}
 {{- $hubOut = merge $hubOut (dict "dynamicClientRegistration" $dcr) }}

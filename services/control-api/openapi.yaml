@@ -1827,9 +1827,9 @@ paths:
         A hub-realm hub admin reads each hub admin's enrolled second-factor types and the
         date each was created. The body is
         `{ admins: [{ userId, username, mfaPending, status, factors: [{ type, createdAt }] }] }`.
-        `status` is `MFA pending` when CONFIGURE_TOTP or CONFIGURE_RECOVERY_AUTHN_CODES is still
-        required, otherwise `enrolled`. `type` is `otp`, `webauthn`, `webauthn-passwordless` or
-        `recovery-authn-codes`.
+        `status` is `MFA pending` when `CONFIGURE_TOTP`, `CONFIGURE_RECOVERY_AUTHN_CODES` or
+        `webauthn-register` is still required, otherwise `enrolled`. `type` is `otp`, `webauthn`,
+        `webauthn-passwordless` or `recovery-authn-codes`.
         `createdAt` is ISO-8601 or null. Credential ids, secrets, public keys and email
         addresses are not returned. Service accounts in the hub admin group are omitted.
         The hub token, a hub agent and any other human are 403. No client secret: 503.
@@ -1880,6 +1880,27 @@ paths:
         '410': { description: the request expired one hour after it was filed }
         '500': { description: the reset was applied but the audit row failed }
         '502': { description: the identity provider refused the reset }
+        '503': { description: identity reset is not configured, or the audit store is unavailable }
+  /api/hub/identity/invites:
+    post:
+      security: [ { bearer: [] } ]
+      summary: send an onboarding invite email to a hub admin
+      description: >-
+        A hub-realm hub admin sends a Keycloak `execute-actions-email` onboarding invite to an
+        enabled human hub admin who has no second factor enrolled yet. Body is `{ userId }`.
+        Sends `CONFIGURE_TOTP` and `CONFIGURE_RECOVERY_AUTHN_CODES` (plus `webauthn-register` when
+        `KEYCLOAK_ADMIN_PASSKEY_REQUIRED` is true). Writes audit event `identity.mfa_invite`
+        before sending mail. Never returns the target email address. Service accounts, disabled
+        accounts, non-hub-admins, and already-enrolled users are refused.
+      responses:
+        '200': { description: invite email sent }
+        '400': { description: userId is invalid or the hub admin has no email address }
+        '401': { description: missing or invalid bearer token }
+        '403': { description: caller is not a hub-realm hub admin, or target is not a human hub admin }
+        '404': { description: hub admin not found }
+        '409': { description: hub admin is disabled or already has a second factor enrolled }
+        '500': { description: invite email sent but the audit record failed }
+        '502': { description: onboarding invite email could not be sent }
         '503': { description: identity reset is not configured, or the audit store is unavailable }
   /api/hub/memory/notes:
     get:

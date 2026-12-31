@@ -231,7 +231,7 @@ data:
       cp "$WORK/out" "$WORK/execs"
       while read -r provider; do
         [ -n "$provider" ] || continue
-        if [ "$(jq -r --arg p "$provider" '[.[] | select(.providerId==$p)] | length' "$WORK/execs")" = 0 ]; then
+        if [ "$(jq -r --arg p "$provider" '[.[] | select((.level // 0) == 0 and .providerId==$p)] | length' "$WORK/execs")" = 0 ]; then
           code=$(api POST "/realms/$realm/authentication/flows/$alias/executions/execution" "$(jq -nc --arg p "$provider" '{provider:$p}')")
           expect "$code" 201 "add $provider to $alias"
         fi
@@ -243,13 +243,13 @@ data:
         [ -n "$e" ] || continue
         n=$((n+1))
         provider=$(jq -r .provider <<<"$e"); req=$(jq -r '.requirement // "REQUIRED"' <<<"$e"); pri=$(jq -r --argjson d $((n*10)) '.priority // $d' <<<"$e")
-        exec=$(jq -r --arg p "$provider" '[.[] | select(.providerId==$p)][0].id // empty' "$WORK/execs")
+        exec=$(jq -r --arg p "$provider" '[.[] | select((.level // 0) == 0 and .providerId==$p)][0].id // empty' "$WORK/execs")
         [ -n "$exec" ] || fail "execution $provider missing from $alias"
         body=$(jq -nc --arg id "$exec" --arg req "$req" --argjson pri "$pri" '{id:$id,requirement:$req,priority:$pri}')
         code=$(api PUT "/realms/$realm/authentication/flows/$alias/executions" "$body"); expect "$code" '202|204' "set $provider in $alias to $req"
         cfg=$(jq -c '.config // empty' <<<"$e")
         [ -n "$cfg" ] || continue
-        cfgid=$(jq -r --arg p "$provider" '[.[] | select(.providerId==$p)][0].authenticationConfig // empty' "$WORK/execs")
+        cfgid=$(jq -r --arg p "$provider" '[.[] | select((.level // 0) == 0 and .providerId==$p)][0].authenticationConfig // empty' "$WORK/execs")
         body=$(jq -nc --arg a "$alias-$provider" --argjson c "$cfg" '{alias:$a,config:$c}')
         if [ -z "$cfgid" ]; then
           code=$(api POST "/realms/$realm/authentication/executions/$exec/config" "$body"); expect "$code" 201 "configure $provider in $alias"
@@ -281,46 +281,23 @@ data:
       printf '%s' "$id"
     }
 
-    # operator-otp is username/password and then a required OTP form. Only clients
+    # operator-otp is username/password and then the same verify/enroll second-factor
+    # sub-flows as broker-mfa (passkey, OTP or recovery code; enroll OTP). Only clients
     # that set requireOtp are bound to it. The shared browser flow is unchanged.
-    # Prints the flow id.
+    # Verify and enroll sub-flows are converged first; any legacy top-level
+    # auth-otp-form execution is disabled last so a bound client is never left
+    # with username and password alone. Prints the flow id.
     ensure_otp_flow() {
-      local realm=$1 code id exec provider cfgid pri amr_val body
-      login
-      code=$(api GET "/realms/$realm/authentication/flows"); expect "$code" 200 "list authentication flows"
-      id=$(jq -r '.[] | select(.alias=="operator-otp") | .id // empty' "$WORK/out")
-      if [ -z "$id" ]; then
-        log "creating operator-otp flow in $realm"
-        code=$(api POST "/realms/$realm/authentication/flows" '{"alias":"operator-otp","description":"Username, password, then OTP","providerId":"basic-flow","topLevel":true,"builtIn":false}')
-        expect "$code" 201 "create operator-otp flow"
-        code=$(api POST "/realms/$realm/authentication/flows/operator-otp/executions/execution" '{"provider":"auth-username-password-form"}')
-        expect "$code" 201 "add username-password execution"
-        code=$(api POST "/realms/$realm/authentication/flows/operator-otp/executions/execution" '{"provider":"auth-otp-form"}')
-        expect "$code" 201 "add otp execution"
-        code=$(api GET "/realms/$realm/authentication/flows"); expect "$code" 200 "list authentication flows"
-        id=$(jq -r '.[] | select(.alias=="operator-otp") | .id' "$WORK/out")
-      fi
-      [ -n "$id" ] || fail "operator-otp flow id missing"
+      local realm=$1 id code legacy
+      ensure_second_factor_actions "$realm"
+      id=$(ensure_flow "$realm" '{"alias":"operator-otp","description":"Username, password, then passkey, OTP or recovery code, or enroll OTP","executions":[{"provider":"auth-username-password-form","requirement":"REQUIRED","priority":10,"config":{"default.reference.value":"pwd","default.reference.maxAge":"86400"}}]}')
+      converge_second_factor_subflows "$realm" operator-otp 20 30
       code=$(api GET "/realms/$realm/authentication/flows/operator-otp/executions"); expect "$code" 200 "list operator-otp executions"
-      cp "$WORK/out" "$WORK/otp-execs"
-      while IFS=$(printf '\t') read -r exec provider cfgid; do
-        [ -n "$exec" ] || continue
-        pri=10; amr_val=pwd
-        if [ "$provider" = auth-otp-form ]; then pri=20; amr_val=otp; fi
-        body=$(jq -nc --arg id "$exec" --argjson pri "$pri" '{id:$id,requirement:"REQUIRED",priority:$pri}')
-        code=$(api PUT "/realms/$realm/authentication/flows/operator-otp/executions" "$body")
-        expect "$code" '202|204' "require execution $provider"
-        if [ "$provider" = auth-username-password-form ] || [ "$provider" = auth-otp-form ]; then
-          body=$(jq -nc --arg a "operator-otp-$provider" --arg v "$amr_val" '{alias:$a,config:{"default.reference.value":$v,"default.reference.maxAge":"86400"}}')
-          if [ -z "$cfgid" ]; then
-            code=$(api POST "/realms/$realm/authentication/executions/$exec/config" "$body")
-            expect "$code" 201 "configure amr on $provider in operator-otp"
-          else
-            code=$(api PUT "/realms/$realm/authentication/config/$cfgid" "$(jq -c --arg id "$cfgid" '. + {id:$id}' <<<"$body")")
-            expect "$code" 204 "reconfigure amr on $provider in operator-otp"
-          fi
-        fi
-      done < <(jq -r '.[] | [.id, (.providerId // ""), (.authenticationConfig // "")] | @tsv' "$WORK/otp-execs")
+      while read -r legacy; do
+        [ -n "$legacy" ] || continue
+        code=$(api PUT "/realms/$realm/authentication/flows/operator-otp/executions" "$(jq -nc --arg id "$legacy" '{id:$id,requirement:"DISABLED",priority:40}')")
+        expect "$code" '202|204' "disable legacy top-level auth-otp-form in operator-otp"
+      done < <(jq -r '.[] | select((.level // 0) == 0 and .providerId == "auth-otp-form" and .requirement != "DISABLED") | .id' "$WORK/out")
       printf '%s' "$id"
     }
 
@@ -330,17 +307,46 @@ data:
     converge_subflow() {
       local realm=$1 parent=$2 alias=$3 req=$4 pri=$5 code exec body
       code=$(api GET "/realms/$realm/authentication/flows/$parent/executions"); expect "$code" 200 "list $parent executions"
-      exec=$(jq -r --arg a "$alias" '[.[] | select(.level == 0 and .authenticationFlow == true and .displayName == $a)][0].id // empty' "$WORK/out")
+      exec=$(jq -r --arg a "$alias" '[.[] | select((.level // 0) == 0 and .authenticationFlow == true and .displayName == $a)][0].id // empty' "$WORK/out")
       if [ -z "$exec" ]; then
         log "creating sub-flow $realm/$parent/$alias"
         code=$(api POST "/realms/$realm/authentication/flows/$parent/executions/flow" "$(jq -nc --arg a "$alias" '{alias:$a,description:$a,type:"basic-flow",provider:"registration-page-form"}')")
         expect "$code" 201 "create sub-flow $alias"
         code=$(api GET "/realms/$realm/authentication/flows/$parent/executions"); expect "$code" 200 "list $parent executions"
-        exec=$(jq -r --arg a "$alias" '[.[] | select(.level == 0 and .authenticationFlow == true and .displayName == $a)][0].id // empty' "$WORK/out")
+        exec=$(jq -r --arg a "$alias" '[.[] | select((.level // 0) == 0 and .authenticationFlow == true and .displayName == $a)][0].id // empty' "$WORK/out")
       fi
       [ -n "$exec" ] || fail "sub-flow $alias missing from $parent"
       body=$(jq -nc --arg id "$exec" --arg req "$req" --argjson pri "$pri" '{id:$id,requirement:$req,priority:$pri}')
       code=$(api PUT "/realms/$realm/authentication/flows/$parent/executions" "$body"); expect "$code" '202|204' "set sub-flow $alias to $req"
+    }
+
+    # converge_second_factor_subflows REALM PARENT VERIFY_PRI ENROLL_PRI:
+    # converges <PARENT>-verify (CONDITIONAL: passkey hwk, OTP otp or recovery code otp)
+    # and <PARENT>-enroll (CONDITIONAL when verify did not execute: OTP required).
+    # Passkey enrollment for hub admins is a required action on adminGroup members,
+    # not a realm-wide enroll-flow execution. Any leftover enroll webauthn-authenticator
+    # from an earlier run is disabled.
+    converge_second_factor_subflows() {
+      local realm=$1 parent=$2 verify_pri=$3 enroll_pri=$4
+      local verify="${parent}-verify" enroll="${parent}-enroll" amr_otp amr_hwk code exec
+      amr_otp='{"default.reference.value":"otp","default.reference.maxAge":"86400"}'
+      amr_hwk='{"default.reference.value":"hwk","default.reference.maxAge":"86400"}'
+      converge_subflow "$realm" "$parent" "$verify" CONDITIONAL "$verify_pri"
+      converge_executions "$realm" "$verify" "$(jq -nc --argjson otp "$amr_otp" --argjson hwk "$amr_hwk" '{executions:[
+        {provider:"conditional-user-configured",requirement:"REQUIRED"},
+        {provider:"webauthn-authenticator",requirement:"ALTERNATIVE",config:$hwk},
+        {provider:"auth-otp-form",requirement:"ALTERNATIVE",config:$otp},
+        {provider:"auth-recovery-authn-code-form",requirement:"ALTERNATIVE",config:$otp}]}')"
+      converge_subflow "$realm" "$parent" "$enroll" CONDITIONAL "$enroll_pri"
+      converge_executions "$realm" "$enroll" "$(jq -nc --arg v "$verify" --argjson otp "$amr_otp" '{executions:[
+        {provider:"conditional-sub-flow-executed",requirement:"REQUIRED",config:{flow_to_check:$v,check_result:"not-executed"}},
+        {provider:"auth-otp-form",requirement:"REQUIRED",config:$otp}]}')"
+      code=$(api GET "/realms/$realm/authentication/flows/$enroll/executions"); expect "$code" 200 "list $enroll executions"
+      while read -r exec; do
+        [ -n "$exec" ] || continue
+        code=$(api PUT "/realms/$realm/authentication/flows/$enroll/executions" "$(jq -nc --arg id "$exec" '{id:$id,requirement:"DISABLED",priority:30}')")
+        expect "$code" '202|204' "disable webauthn-authenticator in $enroll"
+      done < <(jq -r '.[] | select((.level // 0) == 0 and .providerId == "webauthn-authenticator" and .requirement != "DISABLED") | .id' "$WORK/out")
     }
 
     # broker-mfa (postBrokerLogin mfa) is the second factor after a brokered login:
@@ -348,39 +354,30 @@ data:
     #     passkey or security key (amr hwk), OTP (amr otp) or a recovery code (amr otp),
     #     any one of them;
     #   broker-mfa-enroll (CONDITIONAL, runs when verify did not): a required OTP form,
-    #     so a user with no second factor sets up OTP, then recovery codes, before
-    #     the sign-in completes.
+    #     so a user with no second factor sets up OTP and recovery codes before completing.
     # A flow of alternatives alone refuses a user with nothing enrolled ("credential
     # setup required"); the enroll branch is what makes first sign-in work.
     # ensure_second_factor_actions runs first, so the realm is ready before the
     # identity provider is bound to the flow.
     ensure_mfa_flow() {
-      local realm=$1 amr_otp amr_hwk
-      amr_otp='{"default.reference.value":"otp","default.reference.maxAge":"86400"}'
-      amr_hwk='{"default.reference.value":"hwk","default.reference.maxAge":"86400"}'
+      local realm=$1
       ensure_second_factor_actions "$realm"
       ensure_flow "$realm" '{"alias":"broker-mfa","description":"Second factor after a brokered login: passkey, OTP or recovery code, or enroll OTP","executions":[]}' >/dev/null
-      converge_subflow "$realm" broker-mfa broker-mfa-verify CONDITIONAL 10
-      converge_executions "$realm" broker-mfa-verify "$(jq -nc --argjson otp "$amr_otp" --argjson hwk "$amr_hwk" '{executions:[
-        {provider:"conditional-user-configured",requirement:"REQUIRED"},
-        {provider:"webauthn-authenticator",requirement:"ALTERNATIVE",config:$hwk},
-        {provider:"auth-otp-form",requirement:"ALTERNATIVE",config:$otp},
-        {provider:"auth-recovery-authn-code-form",requirement:"ALTERNATIVE",config:$otp}]}')"
-      converge_subflow "$realm" broker-mfa broker-mfa-enroll CONDITIONAL 20
-      converge_executions "$realm" broker-mfa-enroll "$(jq -nc --argjson otp "$amr_otp" '{executions:[
-        {provider:"conditional-sub-flow-executed",requirement:"REQUIRED",config:{flow_to_check:"broker-mfa-verify",check_result:"not-executed"}},
-        {provider:"auth-otp-form",requirement:"REQUIRED",config:$otp}]}')"
+      converge_second_factor_subflows "$realm" broker-mfa 10 20
     }
 
-    # Required actions behind broker-mfa: OTP setup chains into recovery codes
-    # (CONFIGURE_TOTP add-recovery-codes), recovery codes and passkey registration
-    # are enabled, and the WebAuthn relying-party name shown by passkey managers is
-    # the realm display name instead of "keycloak". Users who already have OTP or a
-    # passkey but no recovery codes get CONFIGURE_RECOVERY_AUTHN_CODES, because
-    # Keycloak only chains codes for a new OTP. Credentials are never read or changed.
+    # Required actions behind broker-mfa and operator-otp: OTP setup chains into
+    # recovery codes (CONFIGURE_TOTP add-recovery-codes), recovery codes and passkey
+    # registration are enabled, and the WebAuthn relying-party name shown by passkey
+    # managers is the realm display name instead of "keycloak". Users who already
+    # have OTP or a passkey but no recovery codes get CONFIGURE_RECOVERY_AUTHN_CODES,
+    # because Keycloak only chains codes for a new OTP. Credentials are never read
+    # or changed. Runs at most once per realm in this Job. User listing is paged so
+    # a realm with 1000 or more enabled users is not a hard failure.
     ensure_second_factor_actions() {
-      local realm=$1 code a id username actions types display
+      local realm=$1 code a id username actions types display first n
       login
+      [ -f "$WORK/second-factor-done.$realm" ] && return 0
       for a in CONFIGURE_TOTP CONFIGURE_RECOVERY_AUTHN_CODES webauthn-register; do
         code=$(api GET "/realms/$realm/authentication/required-actions/$a"); expect "$code" 200 "get required action $a"
         if [ "$(jq -r .enabled "$WORK/out")" != true ]; then
@@ -395,9 +392,19 @@ data:
         display=$(jq -r '.displayName // .realm' "$WORK/out")
         code=$(api PUT "/realms/$realm" "$(jq -nc --arg n "$display" '{webAuthnPolicyRpEntityName:$n}')"); expect "$code" 204 "name WebAuthn relying party"
       fi
-      code=$(api GET "/realms/$realm/users?max=1000&enabled=true"); expect "$code" 200 "list users of $realm"
-      [ "$(jq length "$WORK/out")" -lt 1000 ] || fail "realm $realm has too many users for the recovery-code backfill"
-      cp "$WORK/out" "$WORK/mfa-users"
+      echo '[]' > "$WORK/mfa-users"
+      first=0
+      while :; do
+        if [ "$first" -eq 0 ]; then
+          code=$(api GET "/realms/$realm/users?max=1000&enabled=true"); expect "$code" 200 "list users of $realm"
+        else
+          code=$(api GET "/realms/$realm/users?max=1000&enabled=true&first=$first"); expect "$code" 200 "list users of $realm from $first"
+        fi
+        n=$(jq length "$WORK/out")
+        jq -s 'add' "$WORK/mfa-users" "$WORK/out" > "$WORK/mfa-users.next" && mv "$WORK/mfa-users.next" "$WORK/mfa-users"
+        [ "$n" -lt 1000 ] && break
+        first=$((first + 1000))
+      done
       while IFS=$(printf '\t') read -r id username actions; do
         [ -n "$id" ] || continue
         jq -e 'index("CONFIGURE_RECOVERY_AUTHN_CODES") != null' <<<"$actions" >/dev/null && continue
@@ -408,6 +415,49 @@ data:
         expect "$code" 204 "ask $username for recovery codes"
         log "realm $realm: $username will save recovery codes at next sign-in"
       done < <(jq -r '.[] | select(.serviceAccountClientId == null) | [.id, .username, (.requiredActions // [] | tojson)] | @tsv' "$WORK/mfa-users")
+      : > "$WORK/second-factor-done.$realm"
+    }
+
+    # Require every enabled human member of GROUP in REALM to register a passkey
+    # (webauthn-register) when they have neither webauthn nor webauthn-passwordless.
+    # Fetches the full user record before updating requiredActions so existing
+    # required actions are preserved. Credentials are never created or deleted.
+    ensure_passkey_required() {
+      local realm=$1 group=$2 code display gid id username enabled sa actions types
+      login
+      code=$(api GET "/realms/$realm/authentication/required-actions/webauthn-register"); expect "$code" 200 "get required action webauthn-register"
+      if [ "$(jq -r .enabled "$WORK/out")" != true ]; then
+        code=$(api PUT "/realms/$realm/authentication/required-actions/webauthn-register" "$(jq -c '.enabled=true' "$WORK/out")"); expect "$code" 204 "enable required action webauthn-register"
+        log "realm $realm: required action webauthn-register enabled"
+      fi
+      code=$(api GET "/realms/$realm"); expect "$code" 200 "get realm $realm"
+      if [ "$(jq -r '.webAuthnPolicyRpEntityName // "keycloak"' "$WORK/out")" = keycloak ]; then
+        display=$(jq -r '.displayName // .realm' "$WORK/out")
+        code=$(api PUT "/realms/$realm" "$(jq -nc --arg n "$display" '{webAuthnPolicyRpEntityName:$n}')"); expect "$code" 204 "name WebAuthn relying party"
+      fi
+      code=$(api GET "/realms/$realm/groups?search=$group&exact=true"); expect "$code" 200 "list group $group"
+      gid=$(jq -r --arg g "$group" '[.[] | select(.name==$g)][0].id // empty' "$WORK/out")
+      [ -n "$gid" ] || fail "group $realm/$group missing for passkeyRequired"
+      code=$(api GET "/realms/$realm/groups/$gid/members?max=1000"); expect "$code" 200 "list members of $realm/$group"
+      [ "$(jq length "$WORK/out")" -lt 1000 ] || fail "group $realm/$group has too many members for passkeyRequired"
+      cp "$WORK/out" "$WORK/passkey-members"
+      while IFS=$(printf '\t') read -r id username; do
+        [ -n "$id" ] || continue
+        case "$username" in service-account-*) continue ;; esac
+        code=$(api GET "/realms/$realm/users/$id"); expect "$code" 200 "get user $username"
+        enabled=$(jq -r '.enabled // false' "$WORK/out")
+        sa=$(jq -r '.serviceAccountClientId // empty' "$WORK/out")
+        [ "$enabled" = true ] || continue
+        [ -z "$sa" ] || continue
+        actions=$(jq -c '.requiredActions // []' "$WORK/out")
+        jq -e 'index("webauthn-register") != null' <<<"$actions" >/dev/null && continue
+        code=$(api GET "/realms/$realm/users/$id/credentials"); expect "$code" 200 "list credential types of $username"
+        types=$(jq -c '[.[].type]' "$WORK/out")
+        jq -e 'index("webauthn") == null and index("webauthn-passwordless") == null' <<<"$types" >/dev/null || continue
+        code=$(api PUT "/realms/$realm/users/$id" "$(jq -nc --argjson a "$actions" '{requiredActions:($a + ["webauthn-register"])}')")
+        expect "$code" 204 "ask $username to register a passkey"
+        log "realm $realm: $username will register a passkey at next sign-in"
+      done < <(jq -r '.[] | select(.serviceAccountClientId == null) | [.id, (.username // "")] | @tsv' "$WORK/passkey-members")
     }
 
     # Anonymous client-registration component. provider is the Keycloak provider id
@@ -1092,19 +1142,39 @@ data:
       done < <(jq -r 'keys[]' <<<"$members")
     }
 
+    # Required actions included in a new user's execute-actions-email onboarding invite.
+    # Defaults to OTP + recovery codes when the user spec omits requiredActions, and
+    # appends webauthn-register for admin-group members when passkeyRequired is true.
+    invite_actions_for_user() {
+      local spec=$1 passkey_required=${2:-false} admin_group=${3:-hub-admins}
+      jq -c --argjson pr "$([ "$passkey_required" = true ] && echo true || echo false)" --arg g "$admin_group" '
+        ((.requiredActions // []) | if length > 0 then . else ["CONFIGURE_TOTP", "CONFIGURE_RECOVERY_AUTHN_CODES"] end) as $base |
+        if $pr and ((.groups // []) | index($g) != null) and ($base | index("webauthn-register") == null)
+        then $base + ["webauthn-register"]
+        else $base
+        end' <<<"$spec"
+    }
+
     # Bootstrap user: created once (temporary password from a Kubernetes Secret
     # synced from Secret Manager, required actions as listed); group membership
-    # is converged on every run. Existing users are never reset.
+    # is converged on every run. When invite_email is true and the user is newly
+    # created with an email address, sends one execute-actions-email onboarding
+    # invite after group convergence. A mail failure warns, never fails bootstrap,
+    # and records user attribute axle.inviteEmailFailed so a later run retries.
+    # Existing users without that attribute are never reset or re-emailed.
     ensure_user() {
-      local realm=$1 spec=$2 code id username rep pw pwsecret
+      local realm=$1 spec=$2 invite_email=${3:-false} passkey_required=${4:-false} admin_group=${5:-hub-admins}
+      local code id username rep pw pwsecret created=false email invite_actions send_invite=false user
       login
       username=$(jq -r .username <<<"$spec")
+      email=$(jq -r '.email // empty' <<<"$spec")
       code=$(api GET "/realms/$realm/users?username=$username&exact=true"); expect "$code" 200 "list users"
       id=$(jq -r '.[0].id // empty' "$WORK/out")
       if [ -z "$id" ]; then
         log "creating user $realm/$username"
         rep=$(jq '{username, email, firstName, lastName, enabled:true, emailVerified:true, requiredActions:(.requiredActions // [])} | with_entries(select(.value != null))' <<<"$spec")
         code=$(api POST "/realms/$realm/users" "$rep"); expect "$code" 201 "create user $username"
+        created=true
         code=$(api GET "/realms/$realm/users?username=$username&exact=true"); expect "$code" 200 "list users"
         id=$(jq -r '.[0].id' "$WORK/out")
         pwsecret=$(jq -r '.passwordSecret // empty' <<<"$spec")
@@ -1123,6 +1193,31 @@ data:
         gid=$(jq -r --arg g "$g" '.[] | select(.name==$g) | .id' "$WORK/out")
         code=$(api PUT "/realms/$realm/users/$id/groups/$gid"); expect "$code" 204 "add $username to $g"
       done < <(jq -r '.groups[]?' <<<"$spec")
+      if [ "$invite_email" = true ] && [ -n "$email" ]; then
+        if [ "$created" = true ]; then
+          send_invite=true
+        else
+          code=$(api GET "/realms/$realm/users/$id"); expect "$code" 200 "get user $username"
+          jq -e '.attributes["axle.inviteEmailFailed"][]? == "true"' "$WORK/out" >/dev/null && send_invite=true
+        fi
+      fi
+      if [ "$send_invite" = true ]; then
+        invite_actions=$(invite_actions_for_user "$spec" "$passkey_required" "$admin_group")
+        code=$(api PUT "/realms/$realm/users/$id/execute-actions-email" "$invite_actions")
+        if [[ "$code" =~ ^(200|204)$ ]]; then
+          log "realm $realm: sent onboarding invite email to $username"
+          if [ "$created" != true ]; then
+            code=$(api GET "/realms/$realm/users/$id"); expect "$code" 200 "get user $username"
+            user=$(jq -c '{attributes: ((.attributes // {}) | del(.["axle.inviteEmailFailed"]))}' "$WORK/out")
+            code=$(api PUT "/realms/$realm/users/$id" "$user"); expect "$code" 204 "clear invite failure for $username"
+          fi
+        else
+          log "WARN: realm $realm: onboarding invite email for $username failed (HTTP $code); recorded for retry"
+          code=$(api GET "/realms/$realm/users/$id"); expect "$code" 200 "get user $username"
+          user=$(jq -c '{attributes: ((.attributes // {}) + {"axle.inviteEmailFailed":["true"]})}' "$WORK/out")
+          code=$(api PUT "/realms/$realm/users/$id" "$user"); expect "$code" 204 "record invite failure for $username"
+        fi
+      fi
       log "user $realm/$username converged (id $id)"
     }
 
@@ -1180,8 +1275,11 @@ data:
     }
 
     HUB=$(jq -r .hubRealm.name "$CFG")
+    HUB_ADMIN_GROUP=$(jq -r .hubRealm.adminGroup "$CFG")
+    HUB_PASSKEY_REQUIRED=$(jq -r '.hubRealm.passkeyRequired // false' "$CFG")
+    HUB_INVITE_EMAIL=$(jq -r '.hubRealm.inviteEmail // false' "$CFG")
     ensure_realm "$HUB" "$(jq -r .hubRealm.displayName "$CFG")" "$(jq -r '.hubRealm.smtpFrom // ""' "$CFG")" "$(realm_session "$(jq -c .hubRealm "$CFG")")"
-    ensure_group "$HUB" "$(jq -r .hubRealm.adminGroup "$CFG")"
+    ensure_group "$HUB" "$HUB_ADMIN_GROUP"
     while read -r group; do [ -n "$group" ] && ensure_group "$HUB" "$group"; done < <(jq -r '.hubRealm.groups[]?' "$CFG")
     if [ "$(jq -r .hubRealm.mfaRequired "$CFG")" = true ]; then require_totp "$HUB"; fi
     SCOPE=$(ensure_groups_scope "$HUB")
@@ -1191,8 +1289,14 @@ data:
     while read -r c; do [ -n "$c" ] && ensure_responder_client "$HUB" "$c" "$SCOPE" "$DCR_SCOPE"; done < <(jq -c '.hubRealm.responderClients[]?' "$CFG")
     DIR_CLIENT=$(jq -c '.hubRealm.directoryClient // empty' "$CFG")
     if [ -n "$DIR_CLIENT" ]; then ensure_directory_client "$HUB" "$DIR_CLIENT" "$SCOPE" "$DCR_SCOPE"; fi
-    while read -r u; do ensure_user "$HUB" "$u"; done < <(jq -c '.hubRealm.users[]?' "$CFG")
+    if [ "$HUB_INVITE_EMAIL" = true ] || [ "$HUB_PASSKEY_REQUIRED" = true ]; then
+      ensure_second_factor_actions "$HUB"
+    fi
+    while read -r u; do ensure_user "$HUB" "$u" "$HUB_INVITE_EMAIL" "$HUB_PASSKEY_REQUIRED" "$HUB_ADMIN_GROUP"; done < <(jq -c '.hubRealm.users[]?' "$CFG")
     while read -r idp; do [ -n "$idp" ] && ensure_idp "$HUB" "$idp"; done < <(jq -c '.hubRealm.identityProviders[]?' "$CFG")
+    if [ "$HUB_PASSKEY_REQUIRED" = true ]; then
+      ensure_passkey_required "$HUB" "$HUB_ADMIN_GROUP"
+    fi
     ensure_browser_flow "$HUB" "$(jq -c '.hubRealm.browserLogin // {}' "$CFG")"
     if [ "$(jq -r '.hubRealm.exclusiveUsers // false' "$CFG")" = true ]; then
       enforce_declared_users "$HUB" "$(jq -c '[.hubRealm.users[]?.username]' "$CFG")"

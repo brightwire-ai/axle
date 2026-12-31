@@ -1966,6 +1966,17 @@ keycloak:
       # sign-ins; docs/runbooks/hub-chat.md).
       groups: []
       mfaRequired: null
+      # Opt-in (default false): require every enabled human member of adminGroup
+      # to register a passkey (webauthn-register). Enroll sub-flows stay OTP-only.
+      # The Job assigns the action when it runs; it does not refuse OTP-only
+      # sign-in on every later login. Rolling back to false leaves pending
+      # webauthn-register actions in place.
+      passkeyRequired: false
+      # Opt-in (default false): when mail.enabled is true, send a one-time Keycloak
+      # execute-actions-email onboarding invite when ensure_user creates a new
+      # hubRealm.users[] account. A mail failure records axle.inviteEmailFailed
+      # and the next Job run retries.
+      inviteEmail: false
       # From address for this realm's mail; empty = the platform SMTP_FROM
       # (mail.* above). Tenant realm entries take the same key.
       smtpFrom: ""

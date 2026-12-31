@@ -169,7 +169,7 @@ grep -q 'must not carry audience control-api' "$tmp/n13-client.err" || fail "exp
 
 # 5. Execute ensure_client and ensure_otp_flow from bootstrap.sh against a stub Keycloak API.
 bash -n "$tmp/bootstrap.sh" || fail "bootstrap.sh syntax error"
-for fn in ensure_flow converge_executions ensure_otp_flow ensure_client; do
+for fn in ensure_flow converge_executions converge_subflow converge_second_factor_subflows ensure_second_factor_actions ensure_otp_flow ensure_client; do
   sed -n "/^$fn() {\$/,/^}\$/p" "$tmp/bootstrap.sh" >> "$tmp/fns.sh"
   grep -q "^$fn() {\$" "$tmp/fns.sh" || fail "$fn missing from bootstrap.sh"
 done
@@ -193,7 +193,7 @@ done
   # shellcheck disable=SC2329
   api() {
     printf '%s %s\n' "$1" "$2" >> "$tmp/calls"
-    local n m=$1 p=$2 body=${3:-}
+    local n m=$1 p=$2 body=${3:-} alias
     n=$(wc -l < "$tmp/calls" | tr -d ' ')
     [ -z "$body" ] || printf '%s' "$body" > "$tmp/body.$n"
     case "$m $p" in
@@ -206,15 +206,30 @@ done
         echo 201 ;;
       "PUT /realms/hub/clients/"*"/default-client-scopes/"*) echo 204 ;;
       "GET /realms/hub/clients/"*"/client-secret") echo '{"value":"s3cr3t"}' > "$WORK/out"; echo 200 ;;
+      "GET /realms/hub/authentication/required-actions/"*)
+        alias=${p##*/}
+        jq -nc --arg a "$alias" '{alias:$a, enabled:false, defaultAction:false}' > "$WORK/out"; echo 200 ;;
+      "PUT /realms/hub/authentication/required-actions/"*) echo 204 ;;
+      "GET /realms/hub") echo '{"realm":"hub","displayName":"Axle hub","webAuthnPolicyRpEntityName":"Axle hub"}' > "$WORK/out"; echo 200 ;;
+      "GET /realms/hub/users?max=1000&enabled=true") echo '[]' > "$WORK/out"; echo 200 ;;
       "GET /realms/hub/authentication/flows") cp "$tmp/state/flows" "$WORK/out"; echo 200 ;;
       "POST /realms/hub/authentication/flows")
+        alias=$(jq -r .alias <<<"$body")
         jq -c --arg id "f$n" --argjson b "$body" '. + [{id:$id, alias:$b.alias}]' "$tmp/state/flows" > "$tmp/state/flows.new" && mv "$tmp/state/flows.new" "$tmp/state/flows"
-        echo '[]' > "$tmp/state/otp-execs"; echo 201 ;;
-      "POST /realms/hub/authentication/flows/operator-otp/executions/execution")
-        jq -c --arg id "e$n" --argjson b "$body" '. + [{id:$id, providerId:$b.provider}]' "$tmp/state/otp-execs" > "$tmp/state/x" && mv "$tmp/state/x" "$tmp/state/otp-execs"
+        echo '[]' > "$tmp/state/execs.$alias"; echo 201 ;;
+      "GET /realms/hub/authentication/flows/"*/executions)
+        alias=${p#/realms/hub/authentication/flows/}; alias=${alias%/executions}
+        [ -f "$tmp/state/execs.$alias" ] || echo '[]' > "$tmp/state/execs.$alias"
+        cp "$tmp/state/execs.$alias" "$WORK/out"; echo 200 ;;
+      "POST /realms/hub/authentication/flows/"*/executions/flow)
+        alias=${p#/realms/hub/authentication/flows/}; alias=${alias%/executions/flow}
+        jq -c --arg id "s$n" --argjson b "$body" '. + [{id:$id, displayName:$b.alias, level:0, authenticationFlow:true, requirement:"DISABLED", priority:0}]' "$tmp/state/execs.$alias" > "$tmp/state/x" && mv "$tmp/state/x" "$tmp/state/execs.$alias"
+        echo '[]' > "$tmp/state/execs.$(jq -r .alias <<<"$body")"; echo 201 ;;
+      "POST /realms/hub/authentication/flows/"*/executions/execution)
+        alias=${p#/realms/hub/authentication/flows/}; alias=${alias%/executions/execution}
+        jq -c --arg id "e$n" --argjson b "$body" '. + [{id:$id, providerId:$b.provider, level:0}]' "$tmp/state/execs.$alias" > "$tmp/state/x" && mv "$tmp/state/x" "$tmp/state/execs.$alias"
         echo 201 ;;
-      "GET /realms/hub/authentication/flows/operator-otp/executions") cp "$tmp/state/otp-execs" "$WORK/out"; echo 200 ;;
-      "PUT /realms/hub/authentication/flows/operator-otp/executions") echo 204 ;;
+      "PUT /realms/hub/authentication/flows/"*/executions) echo 204 ;;
       "POST /realms/hub/authentication/executions/"*"/config")
         printf '%s\n' "$body" >> "$tmp/otp-configs.jsonl"
         echo 201 ;;
@@ -255,7 +270,10 @@ assert cb["authenticationFlowBindingOverrides"]["browser"]
 cfgs = [json.loads(line) for line in open(sys.argv[3]) if line.strip()]
 by_alias = {c["alias"]: c["config"] for c in cfgs}
 assert by_alias["operator-otp-auth-username-password-form"] == {"default.reference.value": "pwd", "default.reference.maxAge": "86400"}, by_alias
-assert by_alias["operator-otp-auth-otp-form"] == {"default.reference.value": "otp", "default.reference.maxAge": "86400"}, by_alias
+assert by_alias["operator-otp-verify-webauthn-authenticator"] == {"default.reference.value": "hwk", "default.reference.maxAge": "86400"}, by_alias
+assert by_alias["operator-otp-verify-auth-otp-form"] == {"default.reference.value": "otp", "default.reference.maxAge": "86400"}, by_alias
+assert by_alias["operator-otp-verify-auth-recovery-authn-code-form"] == {"default.reference.value": "otp", "default.reference.maxAge": "86400"}, by_alias
+assert by_alias["operator-otp-enroll-auth-otp-form"] == {"default.reference.value": "otp", "default.reference.maxAge": "86400"}, by_alias
 print("ensure_client customAudiences + oidc-amr-mapper + operator-otp AMR config ok")
 PY
 
