@@ -770,12 +770,14 @@ function isFixedScheduledSessionKey(sessionKey) {
  * (carrying counters, repeat keys, pinned role, and holds).
  * @param {any} prevMeta
  * @param {{ trigger: string, promptDigest: string | null, messageId: string | null, provenanceKind: string, provenanceKey: string | null, senderId: string | null, sessionKey: string | undefined }} nextInfo
- * @param {{ seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null } | undefined} sessionMsg
+ * @param {{ seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null, contentDigest: string | null } | undefined} sessionMsg
  * @returns {boolean}
  */
 function isGenuineNewTurn(prevMeta, nextInfo, sessionMsg) {
   const trigger = nextInfo.trigger;
   if (trigger && NON_USER_TRIGGERS.has(trigger)) return false;
+  // Peer deliveries must not clear a hold, even if a leftover inbound record exists.
+  if (nextInfo.provenanceKind === "inter_session") return false;
 
   const hasNewInboundMessage = Boolean(sessionMsg && sessionMsg.seq > prevMeta.userMessageSeq);
   if (hasNewInboundMessage && sessionMsg) {
@@ -790,8 +792,17 @@ function isGenuineNewTurn(prevMeta, nextInfo, sessionMsg) {
         prevMeta.promptDigest &&
         nextInfo.promptDigest !== prevMeta.promptDigest
     );
-    // Idle inbound after agent_end is a new request, including a same-text resend.
-    if (prevMeta.ended && sessionMsg.idle && (sameSender || senderUnknown)) return true;
+    const queuedPromptMatches = Boolean(
+      sessionMsg.contentDigest &&
+        nextInfo.promptDigest &&
+        sessionMsg.contentDigest === nextInfo.promptDigest
+    );
+    // After agent_end, an idle inbound message is a genuine new request,
+    // including another participant in a shared channel or a same-text resend.
+    // A message queued while the previous run was active becomes the next turn
+    // when the following prompt matches that inbound content.
+    if (prevMeta.ended && sessionMsg.idle) return true;
+    if (prevMeta.ended && queuedPromptMatches) return true;
     // Unclosed turns reset only for the original requester, or for a distinct
     // prompt when sender identity is unavailable. Other participants cannot.
     if (!prevMeta.ended && sameSender) return true;
@@ -865,9 +876,9 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
   const turnMetaByTurn = new Map();
   /** @type {Map<string, string>} */
   const sessionKeyBySessionId = new Map();
-  /** @type {Map<string, { seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null }>} */
+  /** @type {Map<string, { seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null, contentDigest: string | null }>} */
   const userMessageBySession = new Map();
-  /** @type {{ seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null } | null} */
+  /** @type {{ seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null, contentDigest: string | null } | null} */
   let pendingUnboundMessage = null;
   /** @type {Map<string, { turnId: string, pageKey: string | undefined, discoveryKey: string | undefined, at: number }>} */
   const inFlightRepeatKeys = new Map();
@@ -1179,19 +1190,49 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
    * @param {any} context
    */
   function extractSenderId(ev, ctxIn) {
+    const metadataSender =
+      ev && isPlainObject(ev.metadata) && isNonBlankString(ev.metadata.senderId)
+        ? ev.metadata.senderId
+        : undefined;
     const channelSender =
       ctxIn &&
       isPlainObject(ctxIn.channelContext) &&
       isPlainObject(ctxIn.channelContext.sender) &&
       ctxIn.channelContext.sender.aadObjectId;
-    const raw = ev.senderId || ctxIn.senderId || channelSender;
+    // Bundled gateway payloads carry senderId on the event and context. event.from
+    // is the conversation address in group chats, so it is not a participant id.
+    const raw = ev.senderId || ctxIn.senderId || metadataSender || channelSender;
     return isNonBlankString(raw) ? raw.trim() : null;
+  }
+
+  /**
+   * Sessions currently holding an active or carried turn.
+   * @returns {Set<string>}
+   */
+  function trackedSessionKeys() {
+    const keys = new Set();
+    for (const key of activeTurnBySession.keys()) keys.add(key);
+    for (const key of carriedTurnBySession.keys()) keys.add(key);
+    return keys;
+  }
+
+  /**
+   * Bind an inbound record that omitted every session identifier only when
+   * exactly one session is tracked, so a hold cannot leak onto another session.
+   * @param {string | undefined} sessionKey
+   * @returns {boolean}
+   */
+  function canBindUnboundMessage(sessionKey) {
+    if (!pendingUnboundMessage || !sessionKey) return false;
+    const tracked = trackedSessionKeys();
+    if (tracked.size === 0) return true;
+    return tracked.size === 1 && tracked.has(sessionKey);
   }
 
   /**
    * @param {string | undefined} sessionKey
    * @param {string | undefined} sessionId
-   * @returns {{ seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null } | undefined}
+   * @returns {{ seq: number, messageId: string | null, at: number, idle: boolean, senderId: string | null, contentDigest: string | null } | undefined}
    */
   function lookupSessionMessage(sessionKey, sessionId) {
     if (sessionKey && userMessageBySession.has(sessionKey)) {
@@ -1216,19 +1257,53 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     const messageIdRaw = ev.messageId || ctxIn.messageId;
     const messageId = isNonBlankString(messageIdRaw) ? messageIdRaw.trim() : null;
     const senderId = extractSenderId(ev, ctxIn);
+    const contentDigest = hashPromptText(ev.content);
     messageSeqCounter += 1;
-    const idle = sessionKey ? !activeTurnBySession.has(sessionKey) : activeTurnBySession.size === 0;
-    const recorded = { seq: messageSeqCounter, messageId, at: now, idle, senderId };
-    if (!sessionKey) {
-      pendingUnboundMessage = recorded;
+    if (sessionKey) {
+      const idle = !activeTurnBySession.has(sessionKey);
+      const recorded = {
+        seq: messageSeqCounter,
+        messageId,
+        at: now,
+        idle,
+        senderId,
+        contentDigest,
+      };
+      userMessageBySession.delete(sessionKey);
+      userMessageBySession.set(sessionKey, recorded);
+      const sessionIdRaw = ctxIn.sessionId || ev.sessionId;
+      if (isNonBlankString(sessionIdRaw) && sessionIdRaw.trim() !== sessionKey) {
+        userMessageBySession.set(sessionIdRaw.trim(), recorded);
+      }
       return;
     }
-    userMessageBySession.delete(sessionKey);
-    userMessageBySession.set(sessionKey, recorded);
-    const sessionIdRaw = ctxIn.sessionId || ev.sessionId;
-    if (isNonBlankString(sessionIdRaw) && sessionIdRaw.trim() !== sessionKey) {
-      userMessageBySession.set(sessionIdRaw.trim(), recorded);
+
+    const tracked = trackedSessionKeys();
+    if (tracked.size === 1) {
+      const only = tracked.values().next().value;
+      const idle = !activeTurnBySession.has(only);
+      const recorded = {
+        seq: messageSeqCounter,
+        messageId,
+        at: now,
+        idle,
+        senderId,
+        contentDigest,
+      };
+      userMessageBySession.delete(only);
+      userMessageBySession.set(only, recorded);
+      pendingUnboundMessage = null;
+      return;
     }
+
+    pendingUnboundMessage = {
+      seq: messageSeqCounter,
+      messageId,
+      at: now,
+      idle: tracked.size === 0,
+      senderId,
+      contentDigest,
+    };
   }
 
   /**
@@ -1259,7 +1334,13 @@ function createTurnReadBudgetEnforcer(rawConfig, options) {
     const provenanceKey = hashInterSessionProvenance(provenance);
     const sessionId = isNonBlankString(i.sessionId) ? i.sessionId.trim() : undefined;
     let sessionMsg = lookupSessionMessage(sessionKey, sessionId);
-    if (!sessionMsg && pendingUnboundMessage) sessionMsg = pendingUnboundMessage;
+    if (
+      pendingUnboundMessage &&
+      canBindUnboundMessage(sessionKey) &&
+      (!sessionMsg || pendingUnboundMessage.seq > sessionMsg.seq)
+    ) {
+      sessionMsg = pendingUnboundMessage;
+    }
 
     const prevId =
       (sessionKey && (activeTurnBySession.get(sessionKey) || carriedTurnBySession.get(sessionKey))) ||
