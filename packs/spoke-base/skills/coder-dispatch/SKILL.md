@@ -228,9 +228,10 @@ so its outcome is **unknown**.
   or via `X-Axle-Dispatch-Acknowledged` / `X-Axle-Dispatch-Runner-Id` / `X-Axle-Dispatch-Transport`
   headers (optional `X-Axle-Dispatch-Id` correlates the dispatch). Omitting reconciliation metadata
   still triggers server-side enforcement: active runs across all branches and unacknowledged
-  `failed` or `timed-out` rows hold with HTTP `409`. A plain re-dispatch after `succeeded`,
-  `cancelled`, or `needs-input` starts the next generation. Lost-response `submission` metadata
-  still holds a late completion.
+  `failed` or `timed-out` rows hold with HTTP `409`. The hold follows the latest relevant
+  run for that card and brief: a plain re-dispatch after `succeeded`, `cancelled`, or
+  `needs-input` starts the next generation, including when an earlier run failed or timed
+  out. Lost-response `submission` metadata still holds a late completion.
 
 On a later turn (an event wakes you, or the sweep's turn): `control_api_request GET
 /api/tenants/<slug>/runners/<id>`. The runner's `status` is one of **queued**, **running**,
