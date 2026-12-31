@@ -121,6 +121,7 @@ import { MergePermissionsService } from './merge-permissions.js';
 import { ModelAuthStatus, parseVerificationHosts } from './modelauth.js';
 import { ObserverConsent } from './observer-consent.js';
 import { OidcVerifier } from './oidc.js';
+import { createOutlookMailboxProbes, OutlookAgentMailbox } from './outlook-agent-mailbox.js';
 import { PageforgeService } from './pageforge.js';
 import { personaAliasMaps } from './persona-alias.js';
 import {
@@ -1722,11 +1723,33 @@ async function main() {
   } else if (!loadedEmailTurns.receiverBindings && process.env.EMAIL_TURN_CONSUMER === 'sidecar') {
     log.warn('EMAIL_TURN_CONSUMER is set but EMAIL_TURN_BINDINGS is empty; intake stays disabled');
   }
+  const requireAllOutlookActivation =
+    process.env.OUTLOOK_AGENT_MAILBOX_REQUIRE_ACTIVATION === 'true';
   const emailTurns = {
     bindings: loadedEmailTurns.bindings,
     consumerBound: loadedEmailTurns.consumerBound,
     enqueue: (...args) => enqueueEmailTurn(pool, audit, ...args),
+    checkActivation: (slug, mailboxId, binding) =>
+      outlookAgentMailbox.assertEmailTurnAllowed(slug, mailboxId, {
+        allowUnmanaged: !requireAllOutlookActivation && binding?.requireActivation !== true,
+      }),
   };
+  const outlookProbes = createOutlookMailboxProbes(process.env);
+  for (const err of outlookProbes.errors) {
+    log.warn('invalid Outlook agent mailbox probe configuration; probe disabled', { error: err });
+  }
+  const outlookAgentMailbox = new OutlookAgentMailbox({
+    pool,
+    audit,
+    github,
+    graphClient: hubChat.teamsClient,
+    exchangeProbe: outlookProbes.exchangeProbe,
+    subscriptionProbe: outlookProbes.subscriptionProbe,
+    replyPathProbe: outlookProbes.replyPathProbe,
+    roundTripVerifier: outlookProbes.roundTripVerifier,
+    fleet: cfg.fleet,
+    emailTurns,
+  });
   const mercury = new MercuryProbe({
     secrets,
     gateway: tenantJwt
@@ -1934,6 +1957,7 @@ async function main() {
     siterender,
     teamspackage,
     graphPermissions,
+    outlookAgentMailbox,
     haaAccess,
     conversations,
     hubPlanka,

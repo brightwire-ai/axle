@@ -162,6 +162,7 @@ function collectRegisteredRoutes() {
     modelAuthStatus: stub,
     mercuryProbe: stub,
     graphPermissions: stub,
+    outlookAgentMailbox: stub,
     teamsPackage: stub,
     workspaceBindings: stub,
     turnToken: stub,
