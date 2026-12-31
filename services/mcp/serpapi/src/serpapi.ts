@@ -12,8 +12,10 @@ const TIMEOUT_MS = 20_000;
 
 export type Fetch = typeof fetch;
 
-export function scrub(text: string): string {
-  return text.replace(/api_key=[^&\s"']*/gi, 'api_key=[REDACTED]');
+export function scrub(text: string, apiKey?: string): string {
+  let out = text.replace(/api_key=[^&\s"']*/gi, 'api_key=[REDACTED]');
+  if (apiKey) out = out.split(apiKey).join('[REDACTED]');
+  return out.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]');
 }
 
 export async function serpapi(
@@ -59,7 +61,9 @@ export async function serpapi(
       continue;
     }
     if (!res.ok)
-      throw new Error(`SerpApi HTTP ${res.status}: ${scrub((await res.text()).slice(0, 300))}`);
+      throw new Error(
+        `SerpApi HTTP ${res.status}: ${scrub((await res.text()).slice(0, 300), creds.apiKey)}`,
+      );
     return res.json();
   }
 }

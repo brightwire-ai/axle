@@ -67,6 +67,18 @@ test('429 retries with backoff then succeeds; 4xx errors are scrubbed of the key
   );
 });
 
+test('4xx error text omits a tenant key echoed without an api_key prefix', async () => {
+  await assert.rejects(
+    () =>
+      serpapi(
+        creds,
+        { q: 'x' },
+        async () => new Response('bad request for sk-alpha-secret', { status: 400 }),
+      ),
+    (e: Error) => /SerpApi HTTP 400/.test(e.message) && !/sk-alpha-secret/.test(e.message),
+  );
+});
+
 test('formatters render the legacy shapes and tolerate empty responses', () => {
   assert.equal(fmtLinks({}, 8), '(no results)');
   assert.match(

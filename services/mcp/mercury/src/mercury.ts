@@ -68,8 +68,8 @@ async function mercuryFetch(
       }
 
       if (resp.status < 200 || resp.status >= 300) {
-        const body = await resp.text().catch(() => '?');
-        throw new Error(`Mercury HTTP ${resp.status} (${creds.slug}): ${body.slice(0, 300)}`);
+        await resp.text().catch(() => undefined);
+        throw new Error(`Mercury HTTP ${resp.status} (${creds.slug})`);
       }
 
       return await resp.json();

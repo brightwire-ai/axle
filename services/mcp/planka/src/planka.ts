@@ -78,12 +78,12 @@ export function quoteSnowflakeIds(body: string): string {
   return out;
 }
 
-/** Structured error for non-2xx Planka REST responses while preserving the existing message format. */
+/** Structured error for non-2xx Planka REST responses. Upstream body is not copied into the message. */
 export class PlankaHttpError extends Error {
   readonly status: number;
 
-  constructor(status: number, slug: string, body: string) {
-    super(`Planka HTTP ${status} (${slug}): ${body.slice(0, 300)}`);
+  constructor(status: number, slug: string, _body: string) {
+    super(`Planka HTTP ${status} (${slug})`);
     this.name = 'PlankaHttpError';
     this.status = status;
   }
