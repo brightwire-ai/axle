@@ -21,7 +21,7 @@ function signInRedirect(req: Request): NextResponse {
   target.searchParams.set('callbackUrl', LAUNCH_CALLBACK);
   const res = NextResponse.redirect(target, 302);
   res.headers.set('Cache-Control', 'no-store');
-  clearPulseSessionCookies(res);
+  clearPulseSessionCookies(res, { cookieHeader: req.headers.get('cookie') });
   return res;
 }
 

@@ -37,8 +37,11 @@ afterEach(() => {
   delete process.env.PULSE_SESSION_MAX_SECONDS;
 });
 
-function req(path: string, init: { method?: string; cookie?: string } = {}) {
-  const headers = new Headers();
+function req(
+  path: string,
+  init: { method?: string; cookie?: string; headers?: Record<string, string> } = {},
+) {
+  const headers = new Headers(init.headers);
   if (init.cookie) headers.set('cookie', init.cookie);
   return new NextRequest(`https://hub-pulse.example.test${path}`, {
     method: init.method ?? 'GET',
@@ -67,6 +70,35 @@ describe('Pulse middleware session policy', () => {
     expect(res.cookies.get(SECURE)?.maxAge).toBe(3600);
   });
 
+  it('slides a chunked session by rewriting chunks and clearing the base cookie', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW + 7_200_000,
+      lastActivityAt: NOW - ACTIVITY_TOUCH_INTERVAL_MS - 1_000,
+    };
+    jwtMock.encode.mockResolvedValueOnce(`${'a'.repeat(4000)}${'b'.repeat(100)}`);
+    const res = await middleware(req('/models', { cookie: `${SECURE}.0=aaa; ${SECURE}.1=bbb` }));
+    expect(res.status).toBe(200);
+    expect(res.cookies.get(`${SECURE}.0`)?.value).toBe('a'.repeat(3936));
+    expect(res.cookies.get(`${SECURE}.1`)?.value).toBe(`${'a'.repeat(64)}${'b'.repeat(100)}`);
+    expect(res.cookies.get(SECURE)?.maxAge).toBe(0);
+    expect(res.cookies.get(`${SECURE}.0`)?.maxAge).toBe(3600);
+  });
+
+  it('does not slide lastActivityAt for a background refresh request', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW + 7_200_000,
+      lastActivityAt: NOW - ACTIVITY_TOUCH_INTERVAL_MS - 1_000,
+    };
+    const res = await middleware(
+      req('/models', { cookie: `${SECURE}=tok`, headers: { 'x-pulse-background': '1' } }),
+    );
+    expect(res.status).toBe(200);
+    expect(jwtMock.encode).not.toHaveBeenCalled();
+    expect(res.cookies.get(SECURE)).toBeUndefined();
+  });
+
   it('clears cookies and redirects pages / 401s APIs on idle timeout', async () => {
     jwtMock.tokens[SECURE] = {
       sub: 'u1',
@@ -88,6 +120,19 @@ describe('Pulse middleware session policy', () => {
       signInPath: '/auth/signin',
     });
     expect(api.cookies.get(SECURE)?.maxAge).toBe(0);
+  });
+
+  it('clears chunked session cookies on idle timeout', async () => {
+    jwtMock.tokens[SECURE] = {
+      sub: 'u1',
+      sessionMaxExpiresAt: NOW + 3_600_000,
+      lastActivityAt: NOW - 3_600_000,
+    };
+    const page = await middleware(req('/models', { cookie: `${SECURE}.0=aaa; ${SECURE}.1=bbb` }));
+    expect(page.status).toBe(307);
+    expect(page.cookies.get(SECURE)?.maxAge).toBe(0);
+    expect(page.cookies.get(`${SECURE}.0`)?.maxAge).toBe(0);
+    expect(page.cookies.get(`${SECURE}.1`)?.maxAge).toBe(0);
   });
 
   it('rejects max-lifespan-expired sessions even when recently active', async () => {

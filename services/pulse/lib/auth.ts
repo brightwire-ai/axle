@@ -185,6 +185,15 @@ export function buildAuthConfig(): NextAuthConfig {
           if (hub) token.hub = hub;
           else delete token.hub;
         } else {
+          const stampedAt = Date.now();
+          // Tokens minted before idle/max tracking get a bounded window once.
+          // Do not derive these from `iat`: Auth.js resets `iat` on every re-encode.
+          if (typeof token.sessionMaxExpiresAt !== 'number') {
+            token.sessionMaxExpiresAt = stampedAt + cfg.auth.sessionMaxSeconds * 1000;
+          }
+          if (typeof token.lastActivityAt !== 'number') {
+            token.lastActivityAt = stampedAt;
+          }
           const mode = pulseMode();
           const check = evaluateSession(token as Record<string, unknown>, {
             mode,

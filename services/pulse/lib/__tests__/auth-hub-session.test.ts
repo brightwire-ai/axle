@@ -162,6 +162,32 @@ describe('hub session tokens', () => {
     expect(await jwt({ token: { ...signed, lastActivityAt: start + 86_000_000 } })).toBeNull();
   });
 
+  it('stamps missing session timestamps once and does not take max lifespan from iat', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.parse('2026-12-31T12:00:00Z');
+    vi.setSystemTime(start);
+    const stamped = await jwt({
+      token: {
+        sub: 'u1',
+        iat: Math.floor(start / 1000) - 10_000,
+        roles: ['pulse-admin'],
+      },
+    });
+    expect(stamped.lastActivityAt).toBe(start);
+    expect(stamped.sessionMaxExpiresAt).toBe(start + 86_400_000);
+
+    vi.setSystemTime(start + 86_400_000);
+    expect(
+      await jwt({
+        token: {
+          ...stamped,
+          lastActivityAt: start + 86_400_000,
+          iat: Math.floor(Date.now() / 1000),
+        },
+      }),
+    ).toBeNull();
+  });
+
   it('recovers from a transient Keycloak failure: keeps the refresh token, says retry, then refreshes', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-07T12:00:00Z'));

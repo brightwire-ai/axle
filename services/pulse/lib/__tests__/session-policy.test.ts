@@ -109,16 +109,19 @@ describe('evaluateSession', () => {
     ).toEqual({ valid: false, reason: 'max-lifespan' });
   });
 
-  it('falls back to iat when explicit timestamps are absent and fails closed when required', () => {
+  it('does not use iat for idle or max lifespan and fails closed when timestamps are required', () => {
     const iatSec = Math.floor((NOW - 1_000) / 1000);
-    const fromIat = evaluateSession({ iat: iatSec }, { ...base, requireTimestamps: true });
-    expect(fromIat.valid).toBe(true);
-
+    expect(evaluateSession({ iat: iatSec }, { ...base, requireTimestamps: true })).toEqual({
+      valid: false,
+      reason: 'missing-timestamps',
+    });
     expect(evaluateSession({}, { ...base, requireTimestamps: true })).toEqual({
       valid: false,
       reason: 'missing-timestamps',
     });
-    expect(evaluateSession({}, { ...base, requireTimestamps: false }).valid).toBe(true);
+    expect(evaluateSession({ iat: iatSec }, { ...base, requireTimestamps: false }).valid).toBe(
+      true,
+    );
   });
 
   it('rejects hub refresh-failed sessions in hub mode only', () => {
@@ -166,10 +169,25 @@ describe('cookie helpers', () => {
     }
   });
 
+  it('clears chunked Auth.js session cookies present on the request', () => {
+    const res = clearPulseSessionCookies(NextResponse.next(), {
+      cookieHeader:
+        '__Secure-authjs.session-token.0=aaa; __Secure-authjs.session-token.1=bbb; authjs.session-token.0=ccc',
+    });
+    expect(res.cookies.get('__Secure-authjs.session-token')?.maxAge).toBe(0);
+    expect(res.cookies.get('__Secure-authjs.session-token.0')?.maxAge).toBe(0);
+    expect(res.cookies.get('__Secure-authjs.session-token.1')?.maxAge).toBe(0);
+    expect(res.cookies.get('authjs.session-token')?.maxAge).toBe(0);
+    expect(res.cookies.get('authjs.session-token.0')?.maxAge).toBe(0);
+  });
+
   it('detects Auth.js session cookies in raw headers', () => {
     expect(hasSessionCookieHeader('foo=bar; __Secure-authjs.session-token=abc')).toBe(true);
     expect(hasSessionCookieHeader('authjs.session-token=abc')).toBe(true);
+    expect(hasSessionCookieHeader('__Secure-authjs.session-token.0=aaa')).toBe(true);
+    expect(hasSessionCookieHeader('authjs.session-token.1=bbb')).toBe(true);
     expect(hasSessionCookieHeader('foo=bar; other-authjs.session-token=abc')).toBe(false);
+    expect(hasSessionCookieHeader('__Secure-authjs.session-token.x=abc')).toBe(false);
     expect(hasSessionCookieHeader(null)).toBe(false);
   });
 });

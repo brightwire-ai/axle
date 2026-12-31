@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { runBackgroundRefresh } from '@/lib/background-refresh';
 
 /** Today refreshes every two minutes while the tab is visible. */
 export const REFRESH_MS = 120_000;
@@ -53,7 +54,8 @@ export function startAutoRefresh(
 export function AutoRefresh({ intervalMs = REFRESH_MS }: { intervalMs?: number }) {
   const router = useRouter();
   useEffect(
-    () => startAutoRefresh(document, () => router.refresh(), intervalMs),
+    () =>
+      startAutoRefresh(document, () => runBackgroundRefresh(() => router.refresh()), intervalMs),
     [router, intervalMs],
   );
   return (

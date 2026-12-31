@@ -38,6 +38,9 @@ export async function GET(req?: Request) {
 
   const res = NextResponse.redirect(logout.toString(), 302);
   res.headers.set('Cache-Control', 'no-store');
-  clearPulseSessionCookies(res, { includeCsrf: true });
+  clearPulseSessionCookies(res, {
+    includeCsrf: true,
+    cookieHeader: req?.headers.get('cookie'),
+  });
   return res;
 }

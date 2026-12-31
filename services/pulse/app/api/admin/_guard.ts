@@ -1,3 +1,4 @@
+import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { isAdmin, isViewer, type PulseUser } from '@/lib/auth-types';
@@ -19,7 +20,13 @@ export async function requireRole(
       },
       { status: 401 },
     );
-    clearPulseSessionCookies(res);
+    let cookieHeader: string | null = null;
+    try {
+      cookieHeader = (await headers()).get('cookie');
+    } catch {
+      cookieHeader = null;
+    }
+    clearPulseSessionCookies(res, { cookieHeader });
     return { response: res };
   }
   // Operator sessions (MS11) are read-only: refused on every admin-level route before any role check.

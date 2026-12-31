@@ -25,6 +25,17 @@ export const PULSE_SESSION_COOKIES = [
 
 export const PULSE_CSRF_COOKIES = ['__Host-authjs.csrf-token', 'authjs.csrf-token'] as const;
 
+/** Auth.js splits a session cookie at 4096 - 160 bytes (`@auth/core` SessionStore). */
+export const AUTHJS_SESSION_CHUNK_SIZE = 3936;
+
+const SESSION_COOKIE_ATTRS = {
+  httpOnly: true,
+  sameSite: 'lax' as const,
+  path: '/',
+};
+
+const CHUNK_INDEX_RE = /^[0-9]+$/;
+
 export type SessionEnv = Record<string, string | undefined>;
 
 export interface SessionTimeouts {
@@ -160,12 +171,8 @@ export function evaluateSession(
     return { valid: false, reason: 'hub-refresh-failed' };
   }
 
-  const iatSec = finiteNumber(token.iat);
-  const iatMs = iatSec !== null ? iatSec * 1000 : null;
-  const maxExpiresAt =
-    finiteNumber(token.sessionMaxExpiresAt) ??
-    (iatMs !== null ? iatMs + opts.maxSeconds * 1000 : null);
-  const lastActivityAt = finiteNumber(token.lastActivityAt) ?? iatMs;
+  const maxExpiresAt = finiteNumber(token.sessionMaxExpiresAt);
+  const lastActivityAt = finiteNumber(token.lastActivityAt);
 
   if (maxExpiresAt === null || lastActivityAt === null) {
     if (opts.requireTimestamps) {
@@ -200,32 +207,113 @@ export function evaluateSession(
   };
 }
 
+function cookieSecure(name: string): boolean {
+  return name.startsWith('__Secure-') || name.startsWith('__Host-');
+}
+
+function expireCookie(res: NextResponse, name: string): void {
+  res.cookies.set(name, '', {
+    expires: new Date(0),
+    maxAge: 0,
+    ...SESSION_COOKIE_ATTRS,
+    secure: cookieSecure(name),
+  });
+}
+
+/** Cookie names from a raw `Cookie` header, in request order. */
+export function cookieNamesFromHeader(cookieHeader: string | null | undefined): string[] {
+  if (!cookieHeader) return [];
+  const names: string[] = [];
+  for (const part of cookieHeader.split(';')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf('=');
+    names.push(eq === -1 ? trimmed : trimmed.slice(0, eq));
+  }
+  return names;
+}
+
+/** True for a Pulse session cookie base name or an Auth.js chunk (`<name>.N`). */
+export function isPulseSessionCookieName(name: string): boolean {
+  return PULSE_SESSION_COOKIES.some((base) => {
+    if (name === base) return true;
+    if (!name.startsWith(`${base}.`)) return false;
+    return CHUNK_INDEX_RE.test(name.slice(base.length + 1));
+  });
+}
+
+function sessionCookieNamesForBase(base: string, cookieHeader?: string | null): string[] {
+  const names = new Set<string>([base]);
+  for (const name of cookieNamesFromHeader(cookieHeader)) {
+    if (
+      name === base ||
+      (name.startsWith(`${base}.`) && CHUNK_INDEX_RE.test(name.slice(base.length + 1)))
+    ) {
+      names.add(name);
+    }
+  }
+  return [...names];
+}
+
 /** Clear Auth.js session cookies (and optionally CSRF cookies) on a NextResponse. */
 export function clearPulseSessionCookies(
   res: NextResponse,
-  opts: { includeCsrf?: boolean } = {},
+  opts: { includeCsrf?: boolean; cookieHeader?: string | null } = {},
 ): NextResponse {
-  const names: readonly string[] = opts.includeCsrf
-    ? [...PULSE_SESSION_COOKIES, ...PULSE_CSRF_COOKIES]
-    : PULSE_SESSION_COOKIES;
-  for (const name of names) {
-    res.cookies.set(name, '', {
-      expires: new Date(0),
-      maxAge: 0,
-      path: '/',
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: name.startsWith('__Secure-') || name.startsWith('__Host-'),
-    });
+  const names = new Set<string>(
+    opts.includeCsrf
+      ? [...PULSE_SESSION_COOKIES, ...PULSE_CSRF_COOKIES]
+      : [...PULSE_SESSION_COOKIES],
+  );
+  for (const name of cookieNamesFromHeader(opts.cookieHeader)) {
+    if (isPulseSessionCookieName(name)) names.add(name);
+  }
+  for (const name of names) expireCookie(res, name);
+  return res;
+}
+
+/**
+ * Write a re-encoded session using the Auth.js chunking scheme.
+ * Clears the base cookie and any stale `<name>.N` chunks from the request.
+ */
+export function writePulseSessionCookie(
+  res: NextResponse,
+  opts: {
+    cookieName: string;
+    value: string;
+    secure: boolean;
+    maxAge: number;
+    cookieHeader?: string | null;
+  },
+): NextResponse {
+  const chunkCount = Math.max(1, Math.ceil(opts.value.length / AUTHJS_SESSION_CHUNK_SIZE));
+  const nextNames = new Set<string>();
+  if (chunkCount === 1) nextNames.add(opts.cookieName);
+  else {
+    for (let i = 0; i < chunkCount; i++) nextNames.add(`${opts.cookieName}.${i}`);
+  }
+  for (const name of sessionCookieNamesForBase(opts.cookieName, opts.cookieHeader)) {
+    if (!nextNames.has(name)) expireCookie(res, name);
+  }
+  if (chunkCount > 1) expireCookie(res, opts.cookieName);
+
+  const attrs = { ...SESSION_COOKIE_ATTRS, secure: opts.secure, maxAge: opts.maxAge };
+  if (chunkCount === 1) {
+    res.cookies.set(opts.cookieName, opts.value, attrs);
+  } else {
+    for (let i = 0; i < chunkCount; i++) {
+      const start = i * AUTHJS_SESSION_CHUNK_SIZE;
+      res.cookies.set(
+        `${opts.cookieName}.${i}`,
+        opts.value.slice(start, start + AUTHJS_SESSION_CHUNK_SIZE),
+        attrs,
+      );
+    }
   }
   return res;
 }
 
-/** True when a raw Cookie header carries either Auth.js session cookie name. */
+/** True when a raw Cookie header carries a Pulse session cookie or one of its chunks. */
 export function hasSessionCookieHeader(cookieHeader: string | null | undefined): boolean {
-  if (!cookieHeader) return false;
-  return cookieHeader
-    .split(';')
-    .map((part) => part.trim())
-    .some((part) => PULSE_SESSION_COOKIES.some((name) => part.startsWith(`${name}=`)));
+  return cookieNamesFromHeader(cookieHeader).some(isPulseSessionCookieName);
 }

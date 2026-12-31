@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { encode, getToken } from 'next-auth/jwt';
+import { isBackgroundRefresh } from '@/lib/background-refresh';
 import { isGatedPath, pulseMode } from '@/lib/modules';
 import { operatorMayRequest } from '@/lib/operator';
 import {
@@ -7,6 +8,7 @@ import {
   evaluateSession,
   hasSessionCookieHeader,
   sessionTimeoutsFromEnv,
+  writePulseSessionCookie,
 } from '@/lib/session-policy';
 
 /**
@@ -133,7 +135,10 @@ export async function middleware(req: NextRequest) {
       })
     : null;
 
-  if (!token || !check || !check.valid) {
+  const pendingTimestampStamp = Boolean(
+    token && check && !check.valid && check.reason === 'missing-timestamps',
+  );
+  if (!token || !check || (!check.valid && !pendingTimestampStamp)) {
     const shouldClear = Boolean(token) || hasSessionCookieHeader(cookieHeader);
     if (isApiPath(pathname)) {
       const res = NextResponse.json(
@@ -144,7 +149,7 @@ export async function middleware(req: NextRequest) {
         },
         { status: 401 },
       );
-      if (shouldClear) clearPulseSessionCookies(res);
+      if (shouldClear) clearPulseSessionCookies(res, { cookieHeader });
       return res;
     }
     const signInUrl = req.nextUrl.clone();
@@ -152,8 +157,13 @@ export async function middleware(req: NextRequest) {
     signInUrl.search = '';
     signInUrl.searchParams.set('callbackUrl', req.nextUrl.pathname + req.nextUrl.search);
     const res = NextResponse.redirect(signInUrl);
-    if (shouldClear) clearPulseSessionCookies(res);
+    if (shouldClear) clearPulseSessionCookies(res, { cookieHeader });
     return res;
+  }
+
+  if (!check.valid) {
+    // Let the jwt callback stamp missing idle/max fields once.
+    return NextResponse.next();
   }
 
   const operator = check.operator;
@@ -174,7 +184,13 @@ export async function middleware(req: NextRequest) {
   }
 
   const res = NextResponse.next();
-  if (!operator && check.needsActivityTouch && secret && matchedCookieName) {
+  if (
+    !operator &&
+    check.needsActivityTouch &&
+    secret &&
+    matchedCookieName &&
+    !isBackgroundRefresh(req.headers)
+  ) {
     const remainingSeconds = Math.max(
       1,
       Math.min(timeouts.idleSeconds, Math.ceil((check.maxExpiresAt - now) / 1000)),
@@ -186,12 +202,12 @@ export async function middleware(req: NextRequest) {
         salt: matchedCookieName,
         maxAge: remainingSeconds,
       });
-      res.cookies.set(matchedCookieName, encoded, {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/',
+      writePulseSessionCookie(res, {
+        cookieName: matchedCookieName,
+        value: encoded,
         secure: matchedSecure,
         maxAge: remainingSeconds,
+        cookieHeader,
       });
     } catch {
       // Never fail a valid request if sliding the activity timestamp fails.

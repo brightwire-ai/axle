@@ -62,6 +62,22 @@ describe('GET /api/auth/federated-logout', () => {
     expect(res.cookies.get('authjs.csrf-token')?.maxAge).toBe(0);
   });
 
+  it('clears chunked session cookies on logout', async () => {
+    jwtMock.tokens['__Secure-authjs.session-token'] = { idToken: 'id-tok-https' };
+    const res = await federatedLogout(
+      new Request('http://pulse:3000/api/auth/federated-logout', {
+        headers: {
+          cookie:
+            '__Secure-authjs.session-token.0=aaa; __Secure-authjs.session-token.1=bbb; authjs.session-token.0=ccc',
+        },
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(res.cookies.get('__Secure-authjs.session-token.0')?.maxAge).toBe(0);
+    expect(res.cookies.get('__Secure-authjs.session-token.1')?.maxAge).toBe(0);
+    expect(res.cookies.get('authjs.session-token.0')?.maxAge).toBe(0);
+  });
+
   it('falls back to authjs.session-token when the secure cookie is absent', async () => {
     jwtMock.tokens['authjs.session-token'] = { idToken: 'id-tok-http' };
     const res = await federatedLogout(new Request('http://pulse:3000/api/auth/federated-logout'));
@@ -87,6 +103,40 @@ describe('GET /api/auth/session-expired', () => {
     );
     expect(res.cookies.get('__Secure-authjs.session-token')?.maxAge).toBe(0);
     expect(res.cookies.get('authjs.session-token')?.maxAge).toBe(0);
+  });
+
+  it('clears chunked session cookies when the session is expired', async () => {
+    jwtMock.tokens['__Secure-authjs.session-token'] = {
+      sessionMaxExpiresAt: Date.now() - 1,
+      lastActivityAt: Date.now() - 1_000,
+    };
+    const res = await sessionExpired(
+      new Request('http://pulse:3000/api/auth/session-expired?callbackUrl=%2Fmodels', {
+        headers: {
+          cookie: '__Secure-authjs.session-token.0=aaa; __Secure-authjs.session-token.1=bbb',
+        },
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(res.cookies.get('__Secure-authjs.session-token.0')?.maxAge).toBe(0);
+    expect(res.cookies.get('__Secure-authjs.session-token.1')?.maxAge).toBe(0);
+  });
+
+  it('leaves a valid session unchanged', async () => {
+    const now = Date.now();
+    jwtMock.tokens['__Secure-authjs.session-token'] = {
+      sessionMaxExpiresAt: now + 3_600_000,
+      lastActivityAt: now - 1_000,
+    };
+    const res = await sessionExpired(
+      new Request('http://pulse:3000/api/auth/session-expired?callbackUrl=%2Fmodels', {
+        headers: { cookie: '__Secure-authjs.session-token=tok' },
+      }),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toBe('https://hub-pulse.example.test/models');
+    expect(res.cookies.get('__Secure-authjs.session-token')).toBeUndefined();
+    expect(res.cookies.get('authjs.session-token')).toBeUndefined();
   });
 
   it('rejects unsafe callbackUrl values and falls back to /', async () => {
