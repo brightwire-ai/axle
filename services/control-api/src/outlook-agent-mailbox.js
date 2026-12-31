@@ -1,0 +1,2209 @@
+// Per-spoke Outlook agent mailbox guided setup, versioned Exchange PowerShell handoff,
+// read-only verification across 5 domains, synthetic round-trip gating, and activation
+// lifecycle (#345).
+//
+// Security boundaries:
+// - Zero Microsoft credentials, client secrets, passwords, tokens, message subjects, or bodies
+//   are accepted, logged, audited, or stored.
+// - All Exchange/Entra changes stay out of the Control API; admins run the generated versioned
+//   PowerShell script directly via Microsoft's interactive sign-in flow.
+// - All remote error messages are scrubbed before surfacing or storing.
+
+import { parse as parseYaml } from 'yaml';
+import { scrubSecrets } from './chat.js';
+import { normalizeManifestDoc, spokeGraphPermissionsPath } from './graph-permissions.js';
+import { HttpError } from './http.js';
+
+export const SCRIPT_VERSION = '1.0.0';
+
+/**
+ * Microsoft Graph application role IDs that grant org-wide Mail.* access.
+ * None of these may ever be granted to a spoke's dedicated Outlook agent email app.
+ */
+export const ORG_WIDE_MAIL_ROLE_IDS = Object.freeze({
+  '810c84a8-4a9e-49e6-bf7d-12d183f40d01': 'Mail.Read',
+  'e2a3a72e-5f79-4c64-b1b1-878b674786c9': 'Mail.ReadWrite',
+  'b633e1c5-b582-4048-a93e-9f11b44c7e96': 'Mail.Send',
+  '6be147d2-ea4f-4b5a-a3fa-3eab6f3c140a': 'Mail.ReadBasic',
+  '693c5e45-0940-467d-9b8a-1022fb9d42ef': 'Mail.ReadBasic.All',
+});
+
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ZERO_GUID = '00000000-0000-0000-0000-000000000000';
+const SMTP_RE = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$/;
+const DISPLAY_NAME_SAFE_RE = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$/;
+
+const VALID_MODES = new Set(['existing', 'new']);
+const VALID_CHECK_STATUSES = new Set([
+  'passed',
+  'pending_propagation',
+  'missing_privileges',
+  'unavailable',
+  'action_required',
+]);
+const CHECK_IDS = Object.freeze([
+  'mailbox_identity',
+  'access_boundaries',
+  'mail_flow_rules',
+  'inbound_subscription',
+  'governed_reply_path',
+]);
+
+const PUT_ALLOWED_KEYS = new Set([
+  'mode',
+  'mailboxAddress',
+  'mailboxDisplayName',
+  'mailboxObjectId',
+  'tenantId',
+  'appId',
+  'servicePrincipalObjectId',
+  'canaryDeniedMailbox',
+]);
+
+const FORBIDDEN_CREDENTIAL_KEYS = new Set([
+  'clientsecret',
+  'client_secret',
+  'password',
+  'passwd',
+  'secret',
+  'token',
+  'bearer',
+  'cookie',
+  'cookies',
+  'accesstoken',
+  'access_token',
+  'refreshtoken',
+  'refresh_token',
+  'privatekey',
+  'private_key',
+  'certificate',
+  'pfx',
+  'apikey',
+  'api_key',
+  'authorization',
+  'credential',
+  'credentials',
+]);
+
+const CORE_ROUND_TRIP_KEYS = Object.freeze([
+  'inboundTurnOnIntendedSpoke',
+  'specialistUnderForwarderAuthority',
+  'reviewerApproved',
+  'singleReplyInOriginalThreadAndSentItems',
+  'blockedReviewYieldedNoReply',
+  'duplicateNotificationSuppressed',
+]);
+const ALL_ROUND_TRIP_KEYS = Object.freeze([...CORE_ROUND_TRIP_KEYS, 'crossSpokeIsolationVerified']);
+const ROUND_TRIP_KEY_SET = new Set(ALL_ROUND_TRIP_KEYS);
+
+const READY_REQUIREMENT_NOTICE =
+  'Ready appears only after a live synthetic round trip succeeds. Microsoft sign-in, copying the script, or saving a draft is insufficient.';
+const CREDENTIALS_POLICY =
+  "Microsoft administrator credentials stay out of Pulse. Sign in directly through Microsoft's own flow in Exchange Online PowerShell.";
+const REQUIRED_ROLE =
+  'Exchange Administrator (and Privileged Role Administrator or Global Administrator for Entra app verification)';
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isValidGuid = (v) =>
+  typeof v === 'string' && GUID_RE.test(v) && v.toLowerCase() !== ZERO_GUID;
+
+function isValidSmtpAddress(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (trimmed !== value || trimmed.length === 0 || trimmed.length > 254) return false;
+  if (!SMTP_RE.test(trimmed)) return false;
+  const [local, domain] = trimmed.split('@');
+  if (!local || !domain) return false;
+  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+  if (domain.includes('..')) return false;
+  const labels = domain.split('.');
+  if (labels.some((l) => !l || l.startsWith('-') || l.endsWith('-'))) return false;
+  return true;
+}
+
+function assertValidSlug(slug) {
+  if (typeof slug !== 'string' || !SLUG_RE.test(slug)) {
+    throw new HttpError(400, 'invalid spoke slug');
+  }
+  return slug;
+}
+
+function assertValidSmtp(value, fieldName) {
+  if (!isValidSmtpAddress(value)) {
+    throw new HttpError(400, `${fieldName} must be a valid email address with no special characters`);
+  }
+  return value.toLowerCase();
+}
+
+function assertValidGuidField(value, fieldName) {
+  if (!isValidGuid(value)) {
+    throw new HttpError(400, `${fieldName} must be a valid non-empty GUID`);
+  }
+  return value.toLowerCase();
+}
+
+function assertValidDisplayName(value, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (typeof value !== 'string' || !DISPLAY_NAME_SAFE_RE.test(value.trim())) {
+    throw new HttpError(
+      400,
+      'mailboxDisplayName must contain only letters, numbers, spaces, and basic punctuation (._()-)',
+    );
+  }
+  return value.trim();
+}
+
+function sanitizeErrorText(text, extraSecrets = []) {
+  const scrubbed = scrubSecrets(String(text ?? ''), extraSecrets)
+    .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(/(client_secret|password|passwd|access_token|refresh_token|api_key)\s*[=:]\s*\S+/gi, '$1=[REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/g, '[REDACTED_JWT]')
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+  return scrubbed.slice(0, 400);
+}
+
+function scopeNamesFor(slug) {
+  return {
+    managementScopeName: `axle-email-${slug}`,
+    readWriteAssignmentName: `axle-email-${slug}-readwrite`,
+    sendAssignmentName: `axle-email-${slug}-send`,
+    inboundRuleName: `axle-agent-no-external-in-${slug}`,
+    outboundRuleName: `axle-agent-no-external-out-${slug}`,
+    customAttributeValue: `axle-email-channel-${slug}`,
+    appDisplayName: `Axle Outlook agent email (${slug})`,
+    multiSpokeNote:
+      'Resources are scoped per spoke slug so adding or disabling another spoke in the same Microsoft organization does not replace this binding.',
+  };
+}
+
+function assertEmptyBody(body) {
+  if (body === undefined || body === null) return;
+  if (!isPlainObject(body)) {
+    throw new HttpError(400, 'request body must be a JSON object');
+  }
+  const keys = Object.keys(body);
+  if (keys.length > 0) {
+    for (const k of keys) {
+      if (FORBIDDEN_CREDENTIAL_KEYS.has(k.toLowerCase())) {
+        throw new HttpError(400, `credential field "${k}" is not accepted`);
+      }
+    }
+    throw new HttpError(400, `unexpected field "${keys[0]}"`);
+  }
+}
+
+function validatePutPayload(body) {
+  if (!isPlainObject(body)) {
+    throw new HttpError(400, 'request body must be a JSON object');
+  }
+  for (const key of Object.keys(body)) {
+    if (FORBIDDEN_CREDENTIAL_KEYS.has(key.toLowerCase())) {
+      throw new HttpError(
+        400,
+        `credential field "${key}" is rejected; Microsoft credentials stay out of Pulse`,
+      );
+    }
+    if (!PUT_ALLOWED_KEYS.has(key)) {
+      throw new HttpError(400, `unknown field "${key}"`);
+    }
+  }
+  const mode = body.mode;
+  if (!VALID_MODES.has(mode)) {
+    throw new HttpError(400, 'mode must be "existing" or "new"');
+  }
+  const mailboxAddress = assertValidSmtp(body.mailboxAddress, 'mailboxAddress');
+  const mailboxDisplayName =
+    body.mailboxDisplayName === undefined || body.mailboxDisplayName === ''
+      ? ''
+      : assertValidDisplayName(body.mailboxDisplayName, '');
+  const mailboxObjectId =
+    body.mailboxObjectId === undefined || body.mailboxObjectId === ''
+      ? ''
+      : assertValidGuidField(body.mailboxObjectId, 'mailboxObjectId');
+  const tenantId =
+    body.tenantId === undefined || body.tenantId === ''
+      ? ''
+      : assertValidGuidField(body.tenantId, 'tenantId');
+  const appId =
+    body.appId === undefined || body.appId === ''
+      ? ''
+      : assertValidGuidField(body.appId, 'appId');
+  const servicePrincipalObjectId =
+    body.servicePrincipalObjectId === undefined || body.servicePrincipalObjectId === ''
+      ? ''
+      : assertValidGuidField(body.servicePrincipalObjectId, 'servicePrincipalObjectId');
+  const canaryDeniedMailbox =
+    body.canaryDeniedMailbox === undefined || body.canaryDeniedMailbox === ''
+      ? ''
+      : assertValidSmtp(body.canaryDeniedMailbox, 'canaryDeniedMailbox');
+  if (canaryDeniedMailbox && canaryDeniedMailbox === mailboxAddress) {
+    throw new HttpError(400, 'canaryDeniedMailbox must differ from mailboxAddress');
+  }
+  return {
+    mode,
+    mailboxAddress,
+    mailboxDisplayName,
+    mailboxObjectId,
+    tenantId,
+    appId,
+    servicePrincipalObjectId,
+    canaryDeniedMailbox,
+  };
+}
+
+function defaultEvidence() {
+  return {
+    inboundTurnOnIntendedSpoke: false,
+    specialistUnderForwarderAuthority: false,
+    reviewerApproved: false,
+    singleReplyInOriginalThreadAndSentItems: false,
+    blockedReviewYieldedNoReply: false,
+    duplicateNotificationSuppressed: false,
+    crossSpokeIsolationVerified: false,
+  };
+}
+
+function validateRoundTripPayload(body) {
+  if (!isPlainObject(body)) {
+    throw new HttpError(400, 'request body must be a JSON object');
+  }
+  for (const key of Object.keys(body)) {
+    if (FORBIDDEN_CREDENTIAL_KEYS.has(key.toLowerCase())) {
+      throw new HttpError(400, `credential field "${key}" is not accepted`);
+    }
+    if (key !== 'passed' && key !== 'evidence') {
+      throw new HttpError(400, `unknown field "${key}"`);
+    }
+  }
+  if (typeof body.passed !== 'boolean') {
+    throw new HttpError(400, 'passed must be a boolean');
+  }
+  if (!isPlainObject(body.evidence)) {
+    throw new HttpError(400, 'evidence must be an object of boolean flags');
+  }
+  for (const key of Object.keys(body.evidence)) {
+    if (!ROUND_TRIP_KEY_SET.has(key)) {
+      throw new HttpError(400, `unknown or disallowed evidence field "${key}"`);
+    }
+    if (typeof body.evidence[key] !== 'boolean') {
+      throw new HttpError(400, `evidence.${key} must be a boolean`);
+    }
+  }
+  const normalized = defaultEvidence();
+  for (const key of ALL_ROUND_TRIP_KEYS) {
+    if (Object.hasOwn(body.evidence, key)) {
+      normalized[key] = body.evidence[key];
+    }
+  }
+  if (body.passed === true) {
+    const missing = CORE_ROUND_TRIP_KEYS.filter((k) => normalized[k] !== true);
+    if (missing.length > 0) {
+      throw new HttpError(
+        400,
+        `passed: true requires all core round-trip checks to be true (false/missing: ${missing.join(', ')})`,
+      );
+    }
+  }
+  return {
+    passed: body.passed,
+    status: body.passed ? 'passed' : 'failed',
+    evidence: normalized,
+  };
+}
+
+/**
+ * Generate a reviewable, versioned, idempotent Exchange Online PowerShell setup script
+ * strictly scoped to one spoke. Refuses invalid or metacharacter-bearing inputs without interpolation.
+ */
+export function buildExchangeSetupScript(input = {}) {
+  const slug = assertValidSlug(input.slug);
+  const mode = input.mode ?? 'existing';
+  if (!VALID_MODES.has(mode)) {
+    throw new HttpError(400, 'mode must be "existing" or "new"');
+  }
+  const mailboxAddress = assertValidSmtp(input.mailboxAddress, 'mailboxAddress');
+  const tenantId = assertValidGuidField(input.tenantId, 'tenantId');
+  const appId = assertValidGuidField(input.appId, 'appId');
+  const servicePrincipalObjectId = assertValidGuidField(
+    input.servicePrincipalObjectId,
+    'servicePrincipalObjectId',
+  );
+  const mailboxDisplayName = assertValidDisplayName(
+    input.mailboxDisplayName,
+    `Agent Email (${slug})`,
+  );
+  const canaryDeniedMailbox =
+    input.canaryDeniedMailbox === undefined ||
+    input.canaryDeniedMailbox === null ||
+    input.canaryDeniedMailbox === ''
+      ? ''
+      : assertValidSmtp(input.canaryDeniedMailbox, 'canaryDeniedMailbox');
+  if (canaryDeniedMailbox && canaryDeniedMailbox === mailboxAddress) {
+    throw new HttpError(400, 'canaryDeniedMailbox must differ from mailboxAddress');
+  }
+
+  const names = scopeNamesFor(slug);
+  const deniedParamBlock = canaryDeniedMailbox
+    ? `  [string]$DeniedMailboxAddress = '${canaryDeniedMailbox}'`
+    : `  [Parameter(Mandatory = $true)]\n  [string]$DeniedMailboxAddress`;
+
+  const mailboxStep =
+    mode === 'new'
+      ? [
+          '$existingMailbox = Get-EXOMailbox -Identity $MailboxAddress -ErrorAction SilentlyContinue',
+          'if ($null -eq $existingMailbox) {',
+          '  if ($PSCmdlet.ShouldProcess($MailboxAddress, "Create shared mailbox")) {',
+          '    $null = New-Mailbox -Shared -Name $MailboxDisplayName -DisplayName $MailboxDisplayName -PrimarySmtpAddress $MailboxAddress',
+          '    Write-Host "[created] Shared mailbox $MailboxAddress"',
+          '  }',
+          '} elseif ($existingMailbox.RecipientTypeDetails -ne \'SharedMailbox\') {',
+          '  throw "Mailbox $MailboxAddress already exists with RecipientTypeDetails=$($existingMailbox.RecipientTypeDetails); expected SharedMailbox."',
+          '} else {',
+          '  Write-Host "[ok] Shared mailbox $MailboxAddress already exists"',
+          '}',
+        ]
+      : [
+          '$existingMailbox = Get-EXOMailbox -Identity $MailboxAddress -ErrorAction SilentlyContinue',
+          'if ($null -eq $existingMailbox) {',
+          '  throw "Existing shared mailbox $MailboxAddress was not found. Create it first or switch mode to new."',
+          '}',
+          'if ($existingMailbox.RecipientTypeDetails -ne \'SharedMailbox\') {',
+          '  throw "Mailbox $MailboxAddress is $($existingMailbox.RecipientTypeDetails); expected SharedMailbox."',
+          '}',
+          'Write-Host "[ok] Verified existing shared mailbox $MailboxAddress"',
+        ];
+
+  const lines = [
+    '#Requires -Version 5.1',
+    '<#',
+    '.SYNOPSIS',
+    `  Idempotent Exchange Online RBAC setup for Axle Outlook agent email spoke '${slug}'.`,
+    '.NOTES',
+    `  ScriptVersion: ${SCRIPT_VERSION}`,
+    `  SpokeSlug: ${slug}`,
+    `  Mode: ${mode}`,
+    `  ExpectedTenantId: ${tenantId}`,
+    `  MailboxAddress: ${mailboxAddress}`,
+    `  DedicatedAppId: ${appId}`,
+    `  ServicePrincipalObjectId: ${servicePrincipalObjectId}`,
+    ...(canaryDeniedMailbox ? [`  CanaryDeniedMailbox: ${canaryDeniedMailbox}`] : []),
+    `  ManagementScope: ${names.managementScopeName}`,
+    '  Security: Never embeds or requests client secrets or passwords. Uses Microsoft interactive sign-in.',
+    '  Important: Do NOT grant org-wide Mail.Read, Mail.ReadWrite, Mail.Send, Mail.ReadBasic, or Mail.ReadBasic.All in Entra ID.',
+    '#>',
+    '[CmdletBinding(SupportsShouldProcess = $true)]',
+    'param(',
+    '  [switch]$AutoApprove,',
+    `  [string]$ExpectedTenantId = '${tenantId}',`,
+    `  [string]$MailboxAddress = '${mailboxAddress}',`,
+    `  [string]$MailboxDisplayName = '${mailboxDisplayName}',`,
+    `  [string]$AppId = '${appId}',`,
+    `  [string]$ServicePrincipalObjectId = '${servicePrincipalObjectId}',`,
+    deniedParamBlock,
+    ')',
+    '',
+    'Set-StrictMode -Version Latest',
+    '$ErrorActionPreference = \'Stop\'',
+    '',
+    `$ScopeName = '${names.managementScopeName}'`,
+    `$ReadWriteAssignment = '${names.readWriteAssignmentName}'`,
+    `$SendAssignment = '${names.sendAssignmentName}'`,
+    `$InboundRuleName = '${names.inboundRuleName}'`,
+    `$OutboundRuleName = '${names.outboundRuleName}'`,
+    `$CustomAttr = '${names.customAttributeValue}'`,
+    `$SpDisplayName = '${names.appDisplayName}'`,
+    `$ExpectedFilter = "PrimarySmtpAddress -eq '$MailboxAddress'"`,
+    '',
+    'if ($DeniedMailboxAddress.ToLowerInvariant() -eq $MailboxAddress.ToLowerInvariant()) {',
+    '  throw "DeniedMailboxAddress must be a different mailbox than MailboxAddress."',
+    '}',
+    '',
+    'Write-Host "=== Axle Outlook Agent Mailbox Setup (v' + SCRIPT_VERSION + ') ==="',
+    `Write-Host "Spoke: ${slug} | Mode: ${mode}"`,
+    'Write-Host "Expected tenant: $ExpectedTenantId"',
+    'Write-Host "Mailbox: $MailboxAddress"',
+    'Write-Host "Dedicated appId: $AppId | SP objectId: $ServicePrincipalObjectId"',
+    'Write-Host "Scope: $ScopeName ($ExpectedFilter)"',
+    'Write-Host "Role assignments: $ReadWriteAssignment, $SendAssignment"',
+    'Write-Host "Transport rules: $InboundRuleName, $OutboundRuleName"',
+    'Write-Host "Canary denied mailbox: $DeniedMailboxAddress"',
+    '',
+    'if (-not $WhatIfPreference -and -not $AutoApprove) {',
+    '  $confirm = Read-Host "Type APPLY to continue"',
+    '  if ($confirm -cne \'APPLY\') {',
+    '    Write-Host "Aborted. No Exchange Online changes were made."',
+    '    return',
+    '  }',
+    '}',
+    '',
+    'if (-not (Get-Module -ListAvailable -Name ExchangeOnlineManagement)) {',
+    '  throw "Install ExchangeOnlineManagement first: Install-Module ExchangeOnlineManagement -Scope CurrentUser"',
+    '}',
+    'Import-Module ExchangeOnlineManagement -ErrorAction Stop',
+    '',
+    'Connect-ExchangeOnline -Organization $ExpectedTenantId -ShowBanner:$false',
+    'try {',
+    '  # Verify signed-in tenant matches ExpectedTenantId before any change.',
+    '  $conn = Get-ConnectionInformation | Select-Object -First 1',
+    '  $actualTenantId = if ($null -ne $conn -and $conn.TenantID) { $conn.TenantID.ToString().ToLowerInvariant() } else { \'\' }',
+    '  if (-not $actualTenantId -or $actualTenantId -ne $ExpectedTenantId.ToLowerInvariant()) {',
+    '    throw "Connected tenant ($actualTenantId) does not match ExpectedTenantId ($ExpectedTenantId). Aborting."',
+    '  }',
+    '  Write-Host "[ok] Verified connected Microsoft tenant: $actualTenantId"',
+    '',
+    '  # 1. Shared mailbox setup (idempotent, blocks sign-in reminder, MessageCopyForSentAsEnabled, CustomAttribute1).',
+    ...mailboxStep.map((l) => `  ${l}`),
+    '  if ($PSCmdlet.ShouldProcess($MailboxAddress, "Ensure MessageCopyForSentAsEnabled and CustomAttribute1")) {',
+    '    Set-Mailbox -Identity $MailboxAddress -MessageCopyForSentAsEnabled $true -CustomAttribute1 $CustomAttr',
+    '    Write-Host "[ok] Ensured MessageCopyForSentAsEnabled and CustomAttribute1=$CustomAttr on $MailboxAddress"',
+    '  }',
+    '  Write-Host "[reminder] Ensure Entra sign-in is blocked (accountEnabled = false) for $MailboxAddress in Microsoft 365 Admin Center."',
+    '',
+    '  # 2. Exchange service principal for the spoke dedicated app (skip if present).',
+    '  $exoSp = Get-ServicePrincipal -Identity $ServicePrincipalObjectId -ErrorAction SilentlyContinue',
+    '  if ($null -eq $exoSp) {',
+    '    $exoSp = Get-ServicePrincipal -ErrorAction SilentlyContinue | Where-Object { $_.AppId -eq $AppId } | Select-Object -First 1',
+    '  }',
+    '  if ($null -eq $exoSp) {',
+    '    if ($PSCmdlet.ShouldProcess($AppId, "Create Exchange service principal")) {',
+    '      $null = New-ServicePrincipal -AppId $AppId -ObjectId $ServicePrincipalObjectId -DisplayName $SpDisplayName',
+    '      Write-Host "[created] Exchange service principal $ServicePrincipalObjectId for app $AppId"',
+    '    }',
+    '  } else {',
+    '    Write-Host "[ok] Exchange service principal already present for app $AppId"',
+    '  }',
+    '',
+    '  # 3. Per-spoke management scope strictly filtering to PrimarySmtpAddress.',
+    '  $existingScope = Get-ManagementScope -Identity $ScopeName -ErrorAction SilentlyContinue',
+    '  if ($null -eq $existingScope) {',
+    '    if ($PSCmdlet.ShouldProcess($ScopeName, "Create management scope")) {',
+    '      $null = New-ManagementScope -Name $ScopeName -RecipientRestrictionFilter $ExpectedFilter',
+    '      Write-Host "[created] Management scope $ScopeName ($ExpectedFilter)"',
+    '    }',
+    '  } elseif ($existingScope.RecipientFilter -ne $ExpectedFilter) {',
+    '    if ($PSCmdlet.ShouldProcess($ScopeName, "Update management scope filter")) {',
+    '      Set-ManagementScope -Identity $ScopeName -RecipientRestrictionFilter $ExpectedFilter',
+    '      Write-Host "[updated] Management scope $ScopeName filter to $ExpectedFilter"',
+    '    }',
+    '  } else {',
+    '    Write-Host "[ok] Management scope $ScopeName already matches $ExpectedFilter"',
+    '  }',
+    '',
+    '  # 4. Per-spoke Exchange RBAC role assignments.',
+    '  $roleSpecs = @(',
+    '    @{ Name = $ReadWriteAssignment; Role = \'Application Mail.ReadWrite\' },',
+    '    @{ Name = $SendAssignment; Role = \'Application Mail.Send\' }',
+    '  )',
+    '  foreach ($spec in $roleSpecs) {',
+    '    $existingAssignment = Get-ManagementRoleAssignment -Identity $spec.Name -ErrorAction SilentlyContinue',
+    '    if ($null -eq $existingAssignment) {',
+    '      if ($PSCmdlet.ShouldProcess($spec.Name, "Create role assignment $($spec.Role)")) {',
+    '        $null = New-ManagementRoleAssignment -Name $spec.Name -App $AppId -Role $spec.Role -CustomResourceScope $ScopeName',
+    '        Write-Host "[created] Role assignment $($spec.Name) ($($spec.Role)) on $ScopeName"',
+    '      }',
+    '    } else {',
+    '      Write-Host "[ok] Role assignment $($spec.Name) already exists"',
+    '    }',
+    '  }',
+    '',
+    '  # 5. Per-spoke internal-only transport rules.',
+    '  $inRule = Get-TransportRule -Identity $InboundRuleName -ErrorAction SilentlyContinue',
+    '  if ($null -eq $inRule) {',
+    '    if ($PSCmdlet.ShouldProcess($InboundRuleName, "Create inbound internal-only transport rule")) {',
+    '      $null = New-TransportRule -Name $InboundRuleName -FromScope \'NotInOrganization\' -SentTo $MailboxAddress -RejectMessageReasonText \'External mail is not accepted by this internal agent mailbox.\' -Enabled $true',
+    '      Write-Host "[created] Transport rule $InboundRuleName"',
+    '    }',
+    '  } else {',
+    '    if ($PSCmdlet.ShouldProcess($InboundRuleName, "Ensure inbound transport rule is enabled and scoped")) {',
+    '      Set-TransportRule -Identity $InboundRuleName -FromScope \'NotInOrganization\' -SentTo $MailboxAddress -RejectMessageReasonText \'External mail is not accepted by this internal agent mailbox.\'',
+    '      Enable-TransportRule -Identity $InboundRuleName -Confirm:$false',
+    '      Write-Host "[ok] Ensured transport rule $InboundRuleName is enabled"',
+    '    }',
+    '  }',
+    '',
+    '  $outRule = Get-TransportRule -Identity $OutboundRuleName -ErrorAction SilentlyContinue',
+    '  if ($null -eq $outRule) {',
+    '    if ($PSCmdlet.ShouldProcess($OutboundRuleName, "Create outbound internal-only transport rule")) {',
+    '      $null = New-TransportRule -Name $OutboundRuleName -From $MailboxAddress -SentToScope \'NotInOrganization\' -RejectMessageReasonText \'This internal agent mailbox cannot send mail outside the organization.\' -Enabled $true',
+    '      Write-Host "[created] Transport rule $OutboundRuleName"',
+    '    }',
+    '  } else {',
+    '    if ($PSCmdlet.ShouldProcess($OutboundRuleName, "Ensure outbound transport rule is enabled and scoped")) {',
+    '      Set-TransportRule -Identity $OutboundRuleName -From $MailboxAddress -SentToScope \'NotInOrganization\' -RejectMessageReasonText \'This internal agent mailbox cannot send mail outside the organization.\'',
+    '      Enable-TransportRule -Identity $OutboundRuleName -Confirm:$false',
+    '      Write-Host "[ok] Ensured transport rule $OutboundRuleName is enabled"',
+    '    }',
+    '  }',
+    '',
+    '  # 6. Post-apply read-only verification.',
+    '  if (-not $WhatIfPreference) {',
+    '    Write-Host "=== Post-apply verification (read-only) ==="',
+    '    $allowedCheck = Test-ServicePrincipalAuthorization -Identity $ServicePrincipalObjectId -Resource $MailboxAddress',
+    '    $allowedInScope = [bool]($allowedCheck | Where-Object { $_.InScope -eq $true })',
+    '    Write-Host "Allowed mailbox ($MailboxAddress) InScope: $allowedInScope"',
+    '    if (-not $allowedInScope) {',
+    '      Write-Warning "Allowed mailbox is not yet InScope. Exchange RBAC propagation can take up to 30-120 minutes; re-verify later in Pulse."',
+    '    }',
+    '',
+    '    $deniedCheck = Test-ServicePrincipalAuthorization -Identity $ServicePrincipalObjectId -Resource $DeniedMailboxAddress',
+    '    $deniedInScope = [bool]($deniedCheck | Where-Object { $_.InScope -eq $true })',
+    '    Write-Host "Denied mailbox ($DeniedMailboxAddress) InScope: $deniedInScope"',
+    '    if ($deniedInScope) {',
+    '      throw "SECURITY FAILURE: Dedicated app has InScope=$true on denied mailbox $DeniedMailboxAddress. Inspect management scope and Entra app role assignments immediately."',
+    '    }',
+    '  }',
+    '',
+    '  Write-Host "[reminder] Confirm in Entra ID that NO org-wide Mail.Read, Mail.ReadWrite, Mail.Send, Mail.ReadBasic, or Mail.ReadBasic.All application roles are granted to $AppId."',
+    '} finally {',
+    '  Disconnect-ExchangeOnline -Confirm:$false -ErrorAction SilentlyContinue | Out-Null',
+    '}',
+    '',
+  ];
+
+  return lines.join('\n');
+}
+
+function buildPendingScriptNotice({ slug, mode, mailboxAddress, tenantId, appId, servicePrincipalObjectId }) {
+  const missing = [];
+  if (!mailboxAddress) missing.push('mailboxAddress');
+  if (!tenantId) missing.push('tenantId');
+  if (!appId) missing.push('appId');
+  if (!servicePrincipalObjectId) missing.push('servicePrincipalObjectId');
+  return [
+    '# Axle Outlook agent mailbox Exchange Online setup script',
+    `# ScriptVersion: ${SCRIPT_VERSION}`,
+    `# SpokeSlug: ${slug}`,
+    `# Mode: ${mode || 'existing'}`,
+    `# Status: awaiting required fields (${missing.join(', ')}) before generating executable commands.`,
+    '# Save the complete mailbox and dedicated Entra app identity first.',
+    '',
+  ].join('\n');
+}
+
+/** Ordered manual instructions for Microsoft admins, spoke admins, and hub admins. */
+export function buildManualInstructions(input = {}) {
+  const slug = SLUG_RE.test(input.slug || '') ? input.slug : 'spoke';
+  const mode = input.mode === 'new' ? 'new' : 'existing';
+  const mailbox = isValidSmtpAddress(input.mailboxAddress)
+    ? input.mailboxAddress
+    : '<agent-mailbox@example.com>';
+  const names = scopeNamesFor(slug);
+  return [
+    {
+      step: 1,
+      scope: 'tenant_prerequisite',
+      title: 'Identify Microsoft Entra tenant',
+      detail: 'Confirm the target Microsoft 365 tenant GUID and ensure Exchange Online RBAC for Applications is available.',
+      actor: 'microsoft_admin',
+    },
+    {
+      step: 2,
+      scope: 'per_spoke',
+      title: 'Create dedicated Entra app registration for this spoke',
+      detail: `Create a separate app named "${names.appDisplayName}" solely for spoke ${slug}. Do not reuse general Graph, calendar, or Outlook read apps. Do NOT grant org-wide Mail.* application roles.`,
+      actor: 'microsoft_admin',
+    },
+    {
+      step: 3,
+      scope: 'per_spoke',
+      title: mode === 'new' ? 'Prepare new shared mailbox' : 'Verify existing shared mailbox',
+      detail:
+        mode === 'new'
+          ? `Create shared mailbox ${mailbox}, block interactive Entra sign-in, enable MessageCopyForSentAsEnabled, and record its Entra object ID in Pulse.`
+          : `Confirm ${mailbox} exists as a SharedMailbox with interactive sign-in blocked, MessageCopyForSentAsEnabled enabled, and record its Entra object ID in Pulse.`,
+      actor: 'microsoft_admin',
+    },
+    {
+      step: 4,
+      scope: 'per_spoke',
+      title: 'Run the versioned Exchange Online PowerShell script',
+      detail: `Review the generated v${SCRIPT_VERSION} script with -WhatIf first, then run it interactively as Exchange Administrator to create ${names.managementScopeName}, ${names.readWriteAssignmentName}, ${names.sendAssignmentName}, ${names.inboundRuleName}, and ${names.outboundRuleName}.`,
+      actor: 'microsoft_admin',
+    },
+    {
+      step: 5,
+      scope: 'per_spoke',
+      title: 'Verify access boundaries and no org-wide Mail.* grants',
+      detail: `Confirm Test-ServicePrincipalAuthorization returns InScope = True for ${mailbox} and InScope = False for a different mailbox, and confirm zero org-wide Mail.* roles in Entra ID.`,
+      actor: 'microsoft_admin',
+    },
+    {
+      step: 6,
+      scope: 'per_spoke',
+      title: 'Bind email-turn consumer and inbound subscription',
+      detail: `Configure EMAIL_TURN_BINDINGS and EMAIL_TURN_CONSUMER=sidecar for spoke ${slug} with the shared mailbox object ID, and verify the Graph change-notification subscription and delta sweep cursor.`,
+      actor: 'hub_admin',
+    },
+    {
+      step: 7,
+      scope: 'per_spoke',
+      title: 'Run verification, activate, and complete live synthetic round trip',
+      detail: 'Click Verify in Pulse until all 5 checks pass, activate the spoke binding, and execute a live synthetic round trip before the channel reports Ready.',
+      actor: 'spoke_admin',
+    },
+  ];
+}
+
+function normalizeChecks(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((c) => isPlainObject(c) && CHECK_IDS.includes(c.id));
+}
+
+function normalizeEvidence(raw) {
+  const out = defaultEvidence();
+  if (!isPlainObject(raw)) return out;
+  for (const key of ALL_ROUND_TRIP_KEYS) {
+    out[key] = raw[key] === true;
+  }
+  return out;
+}
+
+/**
+ * Compute overall status, ready boolean, nextAction, and nextActor from persisted state.
+ * Guarantees overallStatus === 'ready' && ready === true ONLY when:
+ * - activationState === 'enabled'
+ * - collision.hasCollision === false
+ * - all 5 checks are 'passed'
+ * - liveRoundTrip.status === 'passed'
+ */
+export function computeOutlookAgentStatus({
+  configured = false,
+  activationState = 'inactive',
+  identity = {},
+  collision = { hasCollision: false, kind: 'none', detail: null },
+  checks = [],
+  liveRoundTrip = { status: 'not_run' },
+} = {}) {
+  const state =
+    activationState === 'enabled' || activationState === 'disabled' ? activationState : 'inactive';
+  if (state === 'disabled') {
+    return {
+      overallStatus: 'disabled',
+      ready: false,
+      summary: 'Outlook agent email channel is disabled for this spoke.',
+      nextAction: 'Re-run verification and activate the mailbox binding when ready to resume.',
+      nextActor: 'spoke_admin',
+    };
+  }
+  if (!configured) {
+    return {
+      overallStatus: 'not_configured',
+      ready: false,
+      summary: 'Outlook agent email channel is not configured yet.',
+      nextAction: 'Choose an existing or new shared mailbox and save the spoke configuration.',
+      nextActor: 'spoke_admin',
+    };
+  }
+  if (collision?.hasCollision) {
+    return {
+      overallStatus: 'action_required',
+      ready: false,
+      summary: 'Outlook agent email channel has a mailbox or identity collision.',
+      nextAction: collision.detail || 'Choose a unique shared mailbox and dedicated per-spoke app identity.',
+      nextActor: 'spoke_admin',
+    };
+  }
+  const hasCompleteIdentity = Boolean(
+    isValidGuid(identity?.tenantId) &&
+      isValidGuid(identity?.appId) &&
+      isValidGuid(identity?.servicePrincipalObjectId),
+  );
+  if (!hasCompleteIdentity) {
+    return {
+      overallStatus: 'draft',
+      ready: false,
+      summary: 'Draft saved. Dedicated Microsoft identity details are still incomplete.',
+      nextAction: 'Fill in tenantId, appId, and servicePrincipalObjectId to generate the Exchange handoff script.',
+      nextActor: 'spoke_admin',
+    };
+  }
+
+  const normalizedChecks = normalizeChecks(checks);
+  const byId = new Map(normalizedChecks.map((c) => [c.id, c]));
+  if (normalizedChecks.length === 0) {
+    return {
+      overallStatus: 'awaiting_admin_handoff',
+      ready: false,
+      summary: 'Handoff script ready. Waiting for Microsoft administrator setup and verification.',
+      nextAction: 'Hand off the generated PowerShell script to a Microsoft admin, then run Verify in Pulse.',
+      nextActor: 'microsoft_admin',
+    };
+  }
+
+  const ordered = CHECK_IDS.map((id) => byId.get(id)).filter(Boolean);
+  const actionRequired = ordered.find((c) => c.status === 'action_required');
+  if (actionRequired) {
+    return {
+      overallStatus: 'action_required',
+      ready: false,
+      summary: `Verification failed on ${actionRequired.label || actionRequired.id}.`,
+      nextAction: actionRequired.nextAction || actionRequired.summary || 'Fix the failing check and re-run Verify.',
+      nextActor: actionRequired.actor || 'microsoft_admin',
+    };
+  }
+
+  const pending = ordered.find((c) => c.status === 'pending_propagation');
+  if (pending) {
+    return {
+      overallStatus: 'pending_propagation',
+      ready: false,
+      summary: `Waiting for Microsoft propagation on ${pending.label || pending.id}.`,
+      nextAction: pending.nextAction || 'Wait for Exchange/Entra propagation and re-run Verify.',
+      nextActor: pending.actor || 'microsoft_admin',
+    };
+  }
+
+  const missingOrUnavailable = ordered.find(
+    (c) => c.status === 'missing_privileges' || c.status === 'unavailable',
+  );
+  if (missingOrUnavailable || ordered.length < CHECK_IDS.length) {
+    const first = missingOrUnavailable;
+    return {
+      overallStatus: 'awaiting_admin_handoff',
+      ready: false,
+      summary: first
+        ? `Verification incomplete (${first.label || first.id}: ${first.status}).`
+        : 'Verification incomplete across all 5 required domains.',
+      nextAction:
+        first?.nextAction || 'Complete the Microsoft admin handoff and re-run Verify in Pulse.',
+      nextActor: first?.actor || 'microsoft_admin',
+    };
+  }
+
+  const allPassed = ordered.every((c) => c.status === 'passed');
+  if (!allPassed) {
+    return {
+      overallStatus: 'action_required',
+      ready: false,
+      summary: 'One or more verification checks did not pass.',
+      nextAction: 'Resolve the failing checks and re-run Verify.',
+      nextActor: 'microsoft_admin',
+    };
+  }
+
+  if (state !== 'enabled') {
+    return {
+      overallStatus: 'verified_inactive',
+      ready: false,
+      summary: 'All 5 checks passed. Activation is still required.',
+      nextAction: 'Activate this spoke binding, then run the live synthetic round trip.',
+      nextActor: 'spoke_admin',
+    };
+  }
+
+  if (liveRoundTrip?.status === 'passed') {
+    return {
+      overallStatus: 'ready',
+      ready: true,
+      summary: 'Outlook agent email channel is verified, activated, and passed its live synthetic round trip.',
+      nextAction: 'No action required.',
+      nextActor: 'none',
+    };
+  }
+
+  if (liveRoundTrip?.status === 'failed') {
+    return {
+      overallStatus: 'action_required',
+      ready: false,
+      summary: 'The last live synthetic round trip failed.',
+      nextAction: 'Investigate the failed round trip, re-run verification if needed, and record a passing live synthetic round trip.',
+      nextActor: 'spoke_admin',
+    };
+  }
+
+  return {
+    overallStatus: 'awaiting_round_trip',
+    ready: false,
+    summary: 'Verified and activated, awaiting a passing live synthetic round trip.',
+    nextAction: 'Run a live synthetic round trip and record all 6 required evidence checks.',
+    nextActor: 'spoke_admin',
+  };
+}
+
+function isoOrNull(value) {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+export class OutlookAgentMailbox {
+  constructor({
+    pool,
+    audit = null,
+    github = null,
+    graphClient = null,
+    exchangeProbe = null,
+    subscriptionProbe = null,
+    replyPathProbe = null,
+    fleet = {},
+    emailTurns = null,
+    now = Date.now,
+  } = {}) {
+    this.pool = pool;
+    this.audit = audit;
+    this.github = github;
+    this.graphClient = graphClient;
+    this.exchangeProbe = exchangeProbe;
+    this.subscriptionProbe = subscriptionProbe;
+    this.replyPathProbe = replyPathProbe;
+    this.fleet = { repo: fleet?.repo || '', base: fleet?.base || 'main' };
+    this.emailTurns = emailTurns;
+    this.now = now;
+  }
+
+  _nowIso() {
+    return new Date(this.now()).toISOString();
+  }
+
+  _graphAvailable() {
+    return Boolean(
+      this.graphClient &&
+        typeof this.graphClient.graph === 'function' &&
+        this.graphClient.credentialPresent !== false,
+    );
+  }
+
+  _graphSecrets() {
+    if (typeof this.graphClient?.secrets === 'function') {
+      try {
+        return this.graphClient.secrets();
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }
+
+  _scrub(text) {
+    return sanitizeErrorText(text, this._graphSecrets());
+  }
+
+  async _getRow(slug) {
+    const { rows } = await this.pool.query(
+      'SELECT * FROM outlook_agent_mailboxes WHERE slug = $1',
+      [slug],
+    );
+    return rows[0] || null;
+  }
+
+  async _findActiveMailboxCollision(slug, mailboxAddress) {
+    if (!mailboxAddress) return null;
+    const { rows } = await this.pool.query(
+      `SELECT slug, mailbox_address, activation_state
+         FROM outlook_agent_mailboxes
+        WHERE LOWER(mailbox_address) = LOWER($1)
+          AND slug <> $2
+          AND activation_state <> 'disabled'
+        LIMIT 1`,
+      [mailboxAddress, slug],
+    );
+    return rows[0] || null;
+  }
+
+  async _findIdentityCollision(slug, appId, spId) {
+    if (!appId && !spId) return null;
+    const { rows } = await this.pool.query(
+      `SELECT slug, app_id, service_principal_object_id, activation_state
+         FROM outlook_agent_mailboxes
+        WHERE slug <> $1
+          AND activation_state <> 'disabled'
+          AND (
+            ($2 <> '' AND LOWER(app_id) = LOWER($2))
+            OR ($3 <> '' AND LOWER(service_principal_object_id) = LOWER($3))
+          )
+        LIMIT 1`,
+      [slug, appId || '', spId || ''],
+    );
+    return rows[0] || null;
+  }
+
+  async _checkFleetAppCollision(slug, appId, spId) {
+    if (!this.github || !this.fleet.repo || (!appId && !spId)) {
+      return { collision: null, notice: null };
+    }
+    try {
+      const path = spokeGraphPermissionsPath(slug);
+      const ref =
+        typeof this.github.headSha === 'function'
+          ? await this.github.headSha(this.fleet.repo, this.fleet.base)
+          : this.fleet.base;
+      const file = await this.github.getFile(this.fleet.repo, path, ref);
+      if (!file?.text) return { collision: null, notice: null };
+      const parsed = parseYaml(file.text);
+      const manifest = normalizeManifestDoc(parsed);
+      if (!manifest?.apps?.length) return { collision: null, notice: null };
+      const lowerApp = (appId || '').toLowerCase();
+      const lowerSp = (spId || '').toLowerCase();
+      for (const app of manifest.apps) {
+        const keyLower = String(app.key || '').toLowerCase();
+        const isGeneral =
+          keyLower.includes('graph') ||
+          keyLower.includes('outlook') ||
+          keyLower === `${slug}-graph` ||
+          keyLower === `${slug}/graph`;
+        if (!isGeneral) continue;
+        const appMatch = lowerApp && app.appId && app.appId.toLowerCase() === lowerApp;
+        const spMatch =
+          lowerSp &&
+          app.servicePrincipalObjectId &&
+          app.servicePrincipalObjectId.toLowerCase() === lowerSp;
+        if (appMatch || spMatch) {
+          return {
+            collision: app.key,
+            notice: `Configured identity reuses general fleet app "${app.key}" from ${path}; a dedicated per-spoke app is required.`,
+          };
+        }
+      }
+      return { collision: null, notice: null };
+    } catch (err) {
+      return {
+        collision: null,
+        notice: `Could not inspect fleet graph-permissions.yaml: ${this._scrub(err?.message || err)}`,
+      };
+    }
+  }
+
+  async _buildResponse(slug, row) {
+    const configured = Boolean(row && row.mailbox_address);
+    const mode = row?.mode === 'new' ? 'new' : 'existing';
+    const mailboxAddress = row?.mailbox_address || '';
+    const mailboxDisplayName = row?.mailbox_display_name || '';
+    const mailboxObjectId = row?.mailbox_object_id || '';
+    const tenantId = row?.tenant_id || '';
+    const appId = row?.app_id || '';
+    const servicePrincipalObjectId = row?.service_principal_object_id || '';
+    const canaryDeniedMailbox = row?.canary_denied_mailbox || '';
+    const activationState =
+      row?.activation_state === 'enabled' || row?.activation_state === 'disabled'
+        ? row.activation_state
+        : 'inactive';
+
+    let collision = { hasCollision: false, kind: 'none', detail: null };
+    if (mailboxAddress && activationState !== 'disabled') {
+      const other = await this._findActiveMailboxCollision(slug, mailboxAddress);
+      if (other) {
+        collision = {
+          hasCollision: true,
+          kind: 'bound_to_other_spoke',
+          detail: `Mailbox ${mailboxAddress} is already bound to another active spoke.`,
+        };
+      }
+    }
+
+    const checks = normalizeChecks(row?.verification_checks);
+    const identityCheck = checks.find((c) => c.id === 'mailbox_identity');
+    const mailboxVerified = identityCheck?.status === 'passed';
+    if (!collision.hasCollision && identityCheck?.collision?.hasCollision) {
+      collision = {
+        hasCollision: true,
+        kind: identityCheck.collision.kind || 'existing_directory_object',
+        detail: identityCheck.collision.detail || 'Directory object collision detected.',
+      };
+    }
+
+    const liveRoundTrip = {
+      status:
+        row?.live_round_trip_status === 'passed' || row?.live_round_trip_status === 'failed'
+          ? row.live_round_trip_status
+          : 'not_run',
+      checkedAt: isoOrNull(row?.live_round_trip_checked_at),
+      readyRequirementNotice: READY_REQUIREMENT_NOTICE,
+      evidence: normalizeEvidence(row?.live_round_trip_evidence),
+    };
+
+    const identity = {
+      tenantId,
+      appId,
+      servicePrincipalObjectId,
+      appDisplayName: `Axle Outlook agent email (${slug})`,
+      dedicatedAppPerSpoke: true,
+      canaryDeniedMailbox,
+    };
+
+    const computed = computeOutlookAgentStatus({
+      configured,
+      activationState,
+      identity,
+      collision,
+      checks,
+      liveRoundTrip,
+    });
+
+    const scopeNames = scopeNamesFor(slug);
+    const hasScriptInputs = Boolean(
+      isValidSmtpAddress(mailboxAddress) &&
+        isValidGuid(tenantId) &&
+        isValidGuid(appId) &&
+        isValidGuid(servicePrincipalObjectId),
+    );
+    const powerShellScript = hasScriptInputs
+      ? buildExchangeSetupScript({
+          slug,
+          mode,
+          mailboxAddress,
+          mailboxDisplayName: mailboxDisplayName || undefined,
+          tenantId,
+          appId,
+          servicePrincipalObjectId,
+          canaryDeniedMailbox: canaryDeniedMailbox || undefined,
+        })
+      : buildPendingScriptNotice({
+          slug,
+          mode,
+          mailboxAddress,
+          tenantId,
+          appId,
+          servicePrincipalObjectId,
+        });
+
+    const tenantPrerequisites = [
+      {
+        id: 'entra_tenant',
+        label: 'Microsoft Entra tenant identified',
+        status: isValidGuid(tenantId) ? 'passed' : 'action_required',
+        detail: isValidGuid(tenantId)
+          ? `Target Microsoft Entra tenant ID ${tenantId} is configured.`
+          : 'Provide the Microsoft Entra tenant GUID before generating the handoff script.',
+        actor: isValidGuid(tenantId) ? 'none' : 'microsoft_admin',
+      },
+    ];
+
+    return {
+      slug,
+      configured,
+      overallStatus: computed.overallStatus,
+      ready: computed.ready,
+      activationState,
+      mode,
+      mailbox: {
+        address: mailboxAddress,
+        displayName: mailboxDisplayName,
+        objectId: mailboxObjectId,
+        verified: mailboxVerified,
+      },
+      identity,
+      collision,
+      channelAvailability: {
+        status: computed.overallStatus,
+        ready: computed.ready,
+        activationState,
+        summary: computed.summary,
+        separateFromMailboxAccess: true,
+      },
+      mailboxCapabilities: {
+        calendarAccess: 'separate',
+        inboxReadAccess: 'separate',
+        draftAccess: 'separate',
+        note: 'Outlook agent email channel uses its own dedicated per-spoke app identity and shared mailbox, separate from calendar, Inbox read, and draft access.',
+      },
+      nextAction: computed.nextAction,
+      nextActor: computed.nextActor,
+      lastVerifiedAt: isoOrNull(row?.last_verified_at),
+      tenantPrerequisites,
+      spokeScope: {
+        managementScopeName: scopeNames.managementScopeName,
+        readWriteAssignmentName: scopeNames.readWriteAssignmentName,
+        sendAssignmentName: scopeNames.sendAssignmentName,
+        inboundRuleName: scopeNames.inboundRuleName,
+        outboundRuleName: scopeNames.outboundRuleName,
+        multiSpokeNote: scopeNames.multiSpokeNote,
+      },
+      handoff: {
+        scriptVersion: SCRIPT_VERSION,
+        requiredRole: REQUIRED_ROLE,
+        credentialsPolicy: CREDENTIALS_POLICY,
+        powerShellScript,
+        manualSteps: buildManualInstructions({
+          slug,
+          mode,
+          mailboxAddress,
+          tenantId,
+          appId,
+          servicePrincipalObjectId,
+          canaryDeniedMailbox,
+        }),
+      },
+      checks,
+      liveRoundTrip,
+      updatedAt: isoOrNull(row?.updated_at),
+      activatedAt: isoOrNull(row?.activated_at),
+      disabledAt: isoOrNull(row?.disabled_at),
+    };
+  }
+
+  async _appendAudit(slug, event, actor, data = {}) {
+    if (!this.audit || typeof this.audit.append !== 'function') return;
+    await this.audit.append({
+      slug,
+      event,
+      actor,
+      subject: slug,
+      data,
+    });
+  }
+
+  async get(slug) {
+    assertValidSlug(slug);
+    const row = await this._getRow(slug);
+    return this._buildResponse(slug, row);
+  }
+
+  async update(slug, body, actor) {
+    assertValidSlug(slug);
+    const input = validatePutPayload(body);
+
+    const activeCollision = await this._findActiveMailboxCollision(slug, input.mailboxAddress);
+    if (activeCollision) {
+      throw new HttpError(
+        409,
+        `Mailbox ${input.mailboxAddress} is already bound to another active spoke.`,
+        {
+          error: 'mailbox_collision',
+          kind: 'bound_to_other_spoke',
+          message: `Mailbox ${input.mailboxAddress} is already bound to another active spoke.`,
+        },
+      );
+    }
+
+    const existing = await this._getRow(slug);
+    const identityChanged = Boolean(
+      existing &&
+        ((existing.mailbox_address || '').toLowerCase() !== input.mailboxAddress ||
+          (existing.app_id || '').toLowerCase() !== input.appId ||
+          (existing.service_principal_object_id || '').toLowerCase() !==
+            input.servicePrincipalObjectId),
+    );
+
+    const nowIso = this._nowIso();
+    let row;
+    try {
+      if (!existing) {
+        const { rows } = await this.pool.query(
+          `INSERT INTO outlook_agent_mailboxes (
+             slug, mode, mailbox_address, mailbox_display_name, mailbox_object_id,
+             tenant_id, app_id, service_principal_object_id, canary_denied_mailbox,
+             verification_checks, last_verified_at,
+             live_round_trip_status, live_round_trip_evidence, live_round_trip_checked_at,
+             activation_state, updated_at, updated_by
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'[]'::jsonb,NULL,'not_run','{}'::jsonb,NULL,'inactive',$10,$11)
+           RETURNING *`,
+          [
+            slug,
+            input.mode,
+            input.mailboxAddress,
+            input.mailboxDisplayName,
+            input.mailboxObjectId,
+            input.tenantId,
+            input.appId,
+            input.servicePrincipalObjectId,
+            input.canaryDeniedMailbox,
+            nowIso,
+            actor,
+          ],
+        );
+        row = rows[0];
+      } else {
+        const nextActivationState =
+          identityChanged && existing.activation_state === 'enabled'
+            ? 'inactive'
+            : existing.activation_state === 'disabled'
+              ? 'inactive'
+              : existing.activation_state;
+        const query = identityChanged
+          ? `UPDATE outlook_agent_mailboxes
+                SET mode = $2,
+                    mailbox_address = $3,
+                    mailbox_display_name = $4,
+                    mailbox_object_id = $5,
+                    tenant_id = $6,
+                    app_id = $7,
+                    service_principal_object_id = $8,
+                    canary_denied_mailbox = $9,
+                    verification_checks = '[]'::jsonb,
+                    last_verified_at = NULL,
+                    live_round_trip_status = 'not_run',
+                    live_round_trip_evidence = '{}'::jsonb,
+                    live_round_trip_checked_at = NULL,
+                    activation_state = $10,
+                    activated_at = CASE WHEN $10 <> 'enabled' THEN NULL ELSE activated_at END,
+                    activated_by = CASE WHEN $10 <> 'enabled' THEN NULL ELSE activated_by END,
+                    updated_at = $11,
+                    updated_by = $12
+              WHERE slug = $1
+              RETURNING *`
+          : `UPDATE outlook_agent_mailboxes
+                SET mode = $2,
+                    mailbox_address = $3,
+                    mailbox_display_name = $4,
+                    mailbox_object_id = $5,
+                    tenant_id = $6,
+                    app_id = $7,
+                    service_principal_object_id = $8,
+                    canary_denied_mailbox = $9,
+                    activation_state = $10,
+                    updated_at = $11,
+                    updated_by = $12
+              WHERE slug = $1
+              RETURNING *`;
+        const { rows } = await this.pool.query(query, [
+          slug,
+          input.mode,
+          input.mailboxAddress,
+          input.mailboxDisplayName,
+          input.mailboxObjectId,
+          input.tenantId,
+          input.appId,
+          input.servicePrincipalObjectId,
+          input.canaryDeniedMailbox,
+          nextActivationState,
+          nowIso,
+          actor,
+        ]);
+        row = rows[0];
+      }
+    } catch (err) {
+      if (err?.code === '23505') {
+        throw new HttpError(
+          409,
+          `Mailbox ${input.mailboxAddress} is already bound to another active spoke.`,
+          {
+            error: 'mailbox_collision',
+            kind: 'bound_to_other_spoke',
+            message: `Mailbox ${input.mailboxAddress} is already bound to another active spoke.`,
+          },
+        );
+      }
+      throw err;
+    }
+
+    await this._appendAudit(slug, 'outlook.agent_mailbox.updated', actor, {
+      mode: input.mode,
+      mailboxAddress: input.mailboxAddress,
+      identityChanged,
+    });
+
+    return this._buildResponse(slug, row);
+  }
+
+  async _checkMailboxIdentity(slug, row, checkedAt) {
+    const label = 'Shared mailbox identity';
+    const address = row.mailbox_address || '';
+    if (!isValidSmtpAddress(address)) {
+      return {
+        id: 'mailbox_identity',
+        label,
+        status: 'action_required',
+        summary: 'Configured mailbox address is missing or invalid.',
+        detail: null,
+        nextAction: 'Save a valid shared mailbox SMTP address.',
+        actor: 'spoke_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    const activeCollision = await this._findActiveMailboxCollision(slug, address);
+    if (activeCollision) {
+      return {
+        id: 'mailbox_identity',
+        label,
+        status: 'action_required',
+        summary: 'Mailbox address collides with another active spoke binding.',
+        detail: `Mailbox ${address} is already assigned to another active spoke.`,
+        nextAction: 'Assign a unique shared mailbox address for this spoke.',
+        actor: 'spoke_admin',
+        checkedAt,
+        collision: {
+          hasCollision: true,
+          kind: 'bound_to_other_spoke',
+          detail: `Mailbox ${address} is already bound to another active spoke.`,
+        },
+        subchecks: [],
+      };
+    }
+
+    if (!this._graphAvailable()) {
+      return {
+        id: 'mailbox_identity',
+        label,
+        status: 'unavailable',
+        summary: 'Live Microsoft Graph lookup is not configured on this hub.',
+        detail: 'Verify the shared mailbox manually in Exchange Online and confirm sign-in is blocked.',
+        nextAction: 'Run Get-EXOMailbox and confirm RecipientTypeDetails is SharedMailbox with sign-in blocked.',
+        actor: 'microsoft_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    let res;
+    try {
+      res = await this.graphClient.graph(
+        `/users/${encodeURIComponent(address)}?$select=id,mail,accountEnabled,userType`,
+      );
+    } catch (err) {
+      return {
+        id: 'mailbox_identity',
+        label,
+        status: 'unavailable',
+        summary: 'Microsoft Graph lookup failed.',
+        detail: this._scrub(err?.message || 'Graph request failed'),
+        nextAction: 'Retry verification once Microsoft Graph is reachable.',
+        actor: 'hub_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    if (!res?.ok) {
+      if (res?.status === 401 || res?.status === 403) {
+        return {
+          id: 'mailbox_identity',
+          label,
+          status: 'missing_privileges',
+          summary: 'Hub identity lacks permission to inspect the shared mailbox in Microsoft Graph.',
+          detail: this._scrub(res.reason || `Graph returned HTTP ${res.status}`),
+          nextAction: 'Grant User.Read.All (or verify manually in Microsoft 365 Admin Center) and re-run Verify.',
+          actor: 'microsoft_admin',
+          checkedAt,
+          subchecks: [],
+        };
+      }
+      if (res?.status === 404) {
+        return {
+          id: 'mailbox_identity',
+          label,
+          status: 'action_required',
+          summary: `Shared mailbox ${address} was not found in Microsoft Graph.`,
+          detail: this._scrub(res.reason || 'Mailbox not found (404)'),
+          nextAction:
+            row.mode === 'new'
+              ? 'Run the generated PowerShell script with mode=new to create the shared mailbox, then re-run Verify.'
+              : 'Confirm the shared mailbox SMTP address exists in Exchange Online, then re-run Verify.',
+          actor: 'microsoft_admin',
+          checkedAt,
+          subchecks: [],
+        };
+      }
+      return {
+        id: 'mailbox_identity',
+        label,
+        status: 'unavailable',
+        summary: 'Microsoft Graph could not verify the shared mailbox.',
+        detail: this._scrub(res?.reason || `Graph returned HTTP ${res?.status || 502}`),
+        nextAction: 'Retry verification in a few minutes.',
+        actor: 'hub_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    const user = res.body || {};
+    const remoteId = typeof user.id === 'string' ? user.id.trim().toLowerCase() : '';
+    const configuredId = (row.mailbox_object_id || '').trim().toLowerCase();
+    if (configuredId && remoteId && configuredId !== remoteId) {
+      return {
+        id: 'mailbox_identity',
+        label,
+        status: 'action_required',
+        summary: 'Directory object ID does not match the configured mailboxObjectId.',
+        detail: `Graph returned object ID ${remoteId}, expected ${configuredId}.`,
+        nextAction: 'Update mailboxObjectId to match the shared mailbox or confirm you targeted the right mailbox.',
+        actor: 'spoke_admin',
+        checkedAt,
+        collision: {
+          hasCollision: true,
+          kind: 'existing_directory_object',
+          detail: `Address ${address} resolves to a different Entra directory object (${remoteId}).`,
+        },
+        subchecks: [],
+      };
+    }
+
+    if (user.accountEnabled === true) {
+      return {
+        id: 'mailbox_identity',
+        label,
+        status: 'action_required',
+        summary: 'Shared mailbox sign-in is still enabled.',
+        detail: 'Interactive sign-in must be blocked on an agent shared mailbox.',
+        nextAction: 'Block sign-in (accountEnabled = false) for the shared mailbox in Microsoft 365 Admin Center, then re-run Verify.',
+        actor: 'microsoft_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    return {
+      id: 'mailbox_identity',
+      label,
+      status: 'passed',
+      summary: `Shared mailbox ${address} verified with interactive sign-in blocked.`,
+      detail: remoteId ? `objectId=${remoteId}` : null,
+      nextAction: null,
+      actor: 'none',
+      checkedAt,
+      subchecks: [],
+    };
+  }
+
+  async _checkAccessBoundaries(slug, row, checkedAt) {
+    const label = 'Scoped app & access boundaries';
+    const appId = (row.app_id || '').trim().toLowerCase();
+    const spId = (row.service_principal_object_id || '').trim().toLowerCase();
+    const address = row.mailbox_address || '';
+    const canary = row.canary_denied_mailbox || '';
+
+    if (!isValidGuid(appId) || !isValidGuid(spId)) {
+      return {
+        id: 'access_boundaries',
+        label,
+        status: 'action_required',
+        summary: 'Dedicated appId and servicePrincipalObjectId are required.',
+        detail: null,
+        nextAction: 'Create a dedicated Entra app for this spoke and save its appId and servicePrincipalObjectId.',
+        actor: 'spoke_admin',
+        checkedAt,
+        subchecks: [
+          { name: 'org_wide_mail_grants_absent', status: 'unavailable', detail: 'App identity not configured.' },
+          { name: 'allowed_mailbox_probe', status: 'unavailable', detail: 'App identity not configured.' },
+          { name: 'denied_mailbox_probe', status: 'unavailable', detail: 'App identity not configured.' },
+        ],
+      };
+    }
+
+    const dbIdentityCollision = await this._findIdentityCollision(slug, appId, spId);
+    if (dbIdentityCollision) {
+      return {
+        id: 'access_boundaries',
+        label,
+        status: 'action_required',
+        summary: 'App identity is already used by another active spoke.',
+        detail: 'Each spoke must use its own dedicated Entra app registration and service principal.',
+        nextAction: 'Create a dedicated Entra app for this spoke and update appId and servicePrincipalObjectId.',
+        actor: 'microsoft_admin',
+        checkedAt,
+        subchecks: [
+          { name: 'org_wide_mail_grants_absent', status: 'unavailable', detail: 'Blocked by app identity collision.' },
+          { name: 'allowed_mailbox_probe', status: 'unavailable', detail: 'Blocked by app identity collision.' },
+          { name: 'denied_mailbox_probe', status: 'unavailable', detail: 'Blocked by app identity collision.' },
+        ],
+      };
+    }
+
+    const fleetCheck = await this._checkFleetAppCollision(slug, appId, spId);
+    if (fleetCheck.collision) {
+      return {
+        id: 'access_boundaries',
+        label,
+        status: 'action_required',
+        summary: `Dedicated app collides with general fleet app "${fleetCheck.collision}".`,
+        detail: fleetCheck.notice,
+        nextAction: 'Provision a dedicated per-spoke Entra app separate from general graph/outlook apps.',
+        actor: 'microsoft_admin',
+        checkedAt,
+        subchecks: [
+          { name: 'org_wide_mail_grants_absent', status: 'unavailable', detail: fleetCheck.notice },
+          { name: 'allowed_mailbox_probe', status: 'unavailable', detail: 'Blocked by non-dedicated app identity.' },
+          { name: 'denied_mailbox_probe', status: 'unavailable', detail: 'Blocked by non-dedicated app identity.' },
+        ],
+      };
+    }
+
+    // Subcheck 1: No additive org-wide Mail.* Graph appRoleAssignments.
+    let orgWideSubcheck;
+    if (!this._graphAvailable()) {
+      orgWideSubcheck = {
+        name: 'org_wide_mail_grants_absent',
+        status: 'unavailable',
+        detail: 'Microsoft Graph client is not configured to inspect appRoleAssignments.',
+      };
+    } else {
+      try {
+        const res = await this.graphClient.graph(
+          `/servicePrincipals/${encodeURIComponent(spId)}/appRoleAssignments?$select=appRoleId,resourceId`,
+        );
+        if (!res?.ok) {
+          if (res?.status === 401 || res?.status === 403) {
+            orgWideSubcheck = {
+              name: 'org_wide_mail_grants_absent',
+              status: 'missing_privileges',
+              detail: this._scrub(res.reason || 'Insufficient Graph privileges to read appRoleAssignments (403).'),
+            };
+          } else {
+            orgWideSubcheck = {
+              name: 'org_wide_mail_grants_absent',
+              status: 'unavailable',
+              detail: this._scrub(res?.reason || `Graph returned HTTP ${res?.status || 502}.`),
+            };
+          }
+        } else {
+          const assignments = Array.isArray(res.body?.value) ? res.body.value : [];
+          const badRoles = [];
+          for (const a of assignments) {
+            const rid = String(a?.appRoleId || '').trim().toLowerCase();
+            if (Object.hasOwn(ORG_WIDE_MAIL_ROLE_IDS, rid)) {
+              badRoles.push(ORG_WIDE_MAIL_ROLE_IDS[rid]);
+            }
+          }
+          if (badRoles.length > 0) {
+            const unique = [...new Set(badRoles)];
+            orgWideSubcheck = {
+              name: 'org_wide_mail_grants_absent',
+              status: 'action_required',
+              detail: `Org-wide Microsoft Graph Mail roles detected: ${unique.join(', ')}. Remove them immediately; use Exchange RBAC for Applications only.`,
+            };
+          } else {
+            orgWideSubcheck = {
+              name: 'org_wide_mail_grants_absent',
+              status: 'passed',
+              detail: 'Zero org-wide Mail.* application roles assigned in Microsoft Graph.',
+            };
+          }
+        }
+      } catch (err) {
+        orgWideSubcheck = {
+          name: 'org_wide_mail_grants_absent',
+          status: 'unavailable',
+          detail: this._scrub(err?.message || 'Graph appRoleAssignments lookup failed.'),
+        };
+      }
+    }
+
+    // Subchecks 2 & 3: Positive (allowed mailbox) and negative (denied mailbox) probes.
+    let allowedSubcheck;
+    let deniedSubcheck;
+    if (typeof this.exchangeProbe !== 'function') {
+      allowedSubcheck = {
+        name: 'allowed_mailbox_probe',
+        status: 'unavailable',
+        detail: `No live Exchange RBAC probe wired. Run: Test-ServicePrincipalAuthorization -Identity ${spId} -Resource ${address}`,
+      };
+      deniedSubcheck = {
+        name: 'denied_mailbox_probe',
+        status: 'unavailable',
+        detail: canary
+          ? `No live Exchange RBAC probe wired. Run: Test-ServicePrincipalAuthorization -Identity ${spId} -Resource ${canary}`
+          : 'No canaryDeniedMailbox configured and no live Exchange RBAC probe wired.',
+      };
+    } else {
+      try {
+        const probe = await this.exchangeProbe({
+          kind: 'access_boundaries',
+          slug,
+          tenantId: row.tenant_id || '',
+          appId,
+          servicePrincipalObjectId: spId,
+          mailboxAddress: address,
+          canaryDeniedMailbox: canary,
+        });
+        allowedSubcheck = this._normalizeProbeSubcheck(
+          'allowed_mailbox_probe',
+          probe?.allowedMailbox,
+          { expectedInScope: true, target: address },
+        );
+        deniedSubcheck = this._normalizeProbeSubcheck(
+          'denied_mailbox_probe',
+          probe?.deniedMailbox,
+          { expectedInScope: false, target: canary || 'denied-mailbox' },
+        );
+      } catch (err) {
+        const status = err?.status === 401 || err?.status === 403 ? 'missing_privileges' : 'unavailable';
+        const msg = this._scrub(err?.message || 'Exchange probe failed.');
+        allowedSubcheck = { name: 'allowed_mailbox_probe', status, detail: msg };
+        deniedSubcheck = { name: 'denied_mailbox_probe', status, detail: msg };
+      }
+    }
+
+    const subchecks = [orgWideSubcheck, allowedSubcheck, deniedSubcheck];
+    const overall = this._rollupSubchecks(subchecks);
+
+    let summary = 'Dedicated app identity verified with strict mailbox boundaries and zero org-wide Mail.* grants.';
+    let nextAction = null;
+    let actor = 'none';
+    if (orgWideSubcheck.status === 'action_required') {
+      summary = 'Org-wide Microsoft Graph Mail.* roles are assigned to this app.';
+      nextAction = orgWideSubcheck.detail;
+      actor = 'microsoft_admin';
+    } else if (allowedSubcheck.status === 'action_required') {
+      summary = 'Allowed mailbox positive probe failed.';
+      nextAction = allowedSubcheck.detail || 'Run the generated Exchange RBAC script and verify the management scope.';
+      actor = 'microsoft_admin';
+    } else if (deniedSubcheck.status === 'action_required') {
+      summary = 'Denied mailbox negative probe failed (app can reach outside its scope).';
+      nextAction = deniedSubcheck.detail || 'Restrict the management scope and remove any broader Mail.* grants immediately.';
+      actor = 'microsoft_admin';
+    } else if (overall === 'pending_propagation') {
+      summary = 'Exchange RBAC scope changes are still propagating.';
+      nextAction = 'Wait for Exchange Online RBAC propagation (30-120 minutes) and re-run Verify.';
+      actor = 'microsoft_admin';
+    } else if (overall === 'missing_privileges') {
+      summary = 'Missing privileges to verify app role assignments or Exchange RBAC probes.';
+      nextAction = 'Grant Application.Read.All for Graph checks or run Test-ServicePrincipalAuthorization as Exchange Administrator.';
+      actor = 'microsoft_admin';
+    } else if (overall === 'unavailable') {
+      summary = 'Live access boundary checks are not fully available from this hub.';
+      nextAction = `Run Test-ServicePrincipalAuthorization in Exchange Online for ${address} (expect True) and ${canary || '<denied-mailbox>'} (expect False).`;
+      actor = 'microsoft_admin';
+    }
+
+    return {
+      id: 'access_boundaries',
+      label,
+      status: overall,
+      summary,
+      detail: fleetCheck.notice || null,
+      nextAction,
+      actor,
+      checkedAt,
+      subchecks,
+    };
+  }
+
+  _normalizeProbeSubcheck(name, result, { expectedInScope, target }) {
+    if (!result || typeof result !== 'object') {
+      return {
+        name,
+        status: 'unavailable',
+        detail: `Probe result unavailable for ${target}.`,
+      };
+    }
+    if (result.status && VALID_CHECK_STATUSES.has(result.status)) {
+      return {
+        name,
+        status: result.status,
+        detail: result.detail ? this._scrub(result.detail) : `${name}: ${result.status}.`,
+      };
+    }
+    if (result.httpStatus === 401 || result.httpStatus === 403 || result.code === 401 || result.code === 403) {
+      return {
+        name,
+        status: 'missing_privileges',
+        detail: this._scrub(result.detail || `Insufficient privileges to probe ${target}.`),
+      };
+    }
+    if (typeof result.inScope === 'boolean') {
+      if (result.inScope === expectedInScope) {
+        return {
+          name,
+          status: 'passed',
+          detail: expectedInScope
+            ? `Allowed mailbox ${target} is InScope = True.`
+            : `Denied mailbox ${target} is InScope = False.`,
+        };
+      }
+      return {
+        name,
+        status: 'action_required',
+        detail: expectedInScope
+          ? `Allowed mailbox ${target} returned InScope = False (expected True).`
+          : `Denied mailbox ${target} returned InScope = True (expected False).`,
+      };
+    }
+    return {
+      name,
+      status: 'unavailable',
+      detail: this._scrub(result.detail || `No conclusive probe result for ${target}.`),
+    };
+  }
+
+  _rollupSubchecks(subchecks) {
+    const statuses = subchecks.map((s) => s.status);
+    if (statuses.includes('action_required')) return 'action_required';
+    if (statuses.includes('pending_propagation')) return 'pending_propagation';
+    if (statuses.includes('missing_privileges')) return 'missing_privileges';
+    if (statuses.includes('unavailable')) return 'unavailable';
+    if (statuses.every((s) => s === 'passed')) return 'passed';
+    return 'unavailable';
+  }
+
+  async _checkMailFlowRules(slug, row, checkedAt) {
+    const label = 'Internal-only mail flow rules';
+    const names = scopeNamesFor(slug);
+    const verifyCmd = `Get-TransportRule -Identity '${names.inboundRuleName}','${names.outboundRuleName}' | Select-Object Name,State,FromScope,SentToScope`;
+
+    if (typeof this.exchangeProbe !== 'function') {
+      return {
+        id: 'mail_flow_rules',
+        label,
+        status: 'unavailable',
+        summary: 'Exchange Online transport rule probe is not wired on this hub.',
+        detail: null,
+        nextAction: `Verify in Exchange Online PowerShell: ${verifyCmd}`,
+        actor: 'microsoft_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    try {
+      const res = await this.exchangeProbe({
+        kind: 'mail_flow_rules',
+        slug,
+        tenantId: row.tenant_id || '',
+        appId: row.app_id || '',
+        servicePrincipalObjectId: row.service_principal_object_id || '',
+        mailboxAddress: row.mailbox_address || '',
+        inboundRuleName: names.inboundRuleName,
+        outboundRuleName: names.outboundRuleName,
+      });
+      if (res?.status && VALID_CHECK_STATUSES.has(res.status)) {
+        return {
+          id: 'mail_flow_rules',
+          label,
+          status: res.status,
+          summary: this._scrub(res.summary || `Mail flow rules check: ${res.status}.`),
+          detail: res.detail ? this._scrub(res.detail) : null,
+          nextAction: res.status === 'passed' ? null : this._scrub(res.nextAction || `Verify in Exchange Online PowerShell: ${verifyCmd}`),
+          actor: res.status === 'passed' ? 'none' : res.actor || 'microsoft_admin',
+          checkedAt,
+          subchecks: [],
+        };
+      }
+      if (res?.inboundEnabled === true && res?.outboundEnabled === true && res?.internalOnly === true) {
+        return {
+          id: 'mail_flow_rules',
+          label,
+          status: 'passed',
+          summary: `Both ${names.inboundRuleName} and ${names.outboundRuleName} are enabled and internal-only.`,
+          detail: null,
+          nextAction: null,
+          actor: 'none',
+          checkedAt,
+          subchecks: [],
+        };
+      }
+      return {
+        id: 'mail_flow_rules',
+        label,
+        status: 'action_required',
+        summary: 'Internal-only transport rules are missing, disabled, or not scoped to internal mail.',
+        detail: res?.detail ? this._scrub(res.detail) : null,
+        nextAction: `Re-run the generated PowerShell script or verify: ${verifyCmd}`,
+        actor: 'microsoft_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    } catch (err) {
+      const status = err?.status === 401 || err?.status === 403 ? 'missing_privileges' : 'unavailable';
+      return {
+        id: 'mail_flow_rules',
+        label,
+        status,
+        summary:
+          status === 'missing_privileges'
+            ? 'Insufficient privileges to read Exchange transport rules.'
+            : 'Exchange transport rule probe failed.',
+        detail: this._scrub(err?.message || 'Exchange probe error'),
+        nextAction: `Verify in Exchange Online PowerShell: ${verifyCmd}`,
+        actor: 'microsoft_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+  }
+
+  async _checkInboundSubscription(slug, row, checkedAt) {
+    const label = 'Inbound Graph subscription & delta cursor';
+    const defaultNextAction =
+      'Configure and verify the Microsoft Graph change-notification subscription (< 24h age, valid lifecycle URL) and healthy delta sweep cursor for this spoke.';
+
+    if (typeof this.subscriptionProbe !== 'function') {
+      return {
+        id: 'inbound_subscription',
+        label,
+        status: 'unavailable',
+        summary: 'Inbound subscription and delta sweep probe is not wired on this hub.',
+        detail: null,
+        nextAction: defaultNextAction,
+        actor: 'hub_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    try {
+      const res = await this.subscriptionProbe({
+        slug,
+        tenantId: row.tenant_id || '',
+        appId: row.app_id || '',
+        servicePrincipalObjectId: row.service_principal_object_id || '',
+        mailboxAddress: row.mailbox_address || '',
+        mailboxObjectId: row.mailbox_object_id || '',
+      });
+      if (res?.status && VALID_CHECK_STATUSES.has(res.status)) {
+        return {
+          id: 'inbound_subscription',
+          label,
+          status: res.status,
+          summary: this._scrub(res.summary || `Inbound subscription check: ${res.status}.`),
+          detail: res.detail ? this._scrub(res.detail) : null,
+          nextAction: res.status === 'passed' ? null : this._scrub(res.nextAction || defaultNextAction),
+          actor: res.status === 'passed' ? 'none' : res.actor || 'hub_admin',
+          checkedAt,
+          subchecks: [],
+        };
+      }
+      const active = res?.active === true;
+      const ageOk = typeof res?.ageHours === 'number' ? res.ageHours < 24 : false;
+      const lifecycleOk = res?.lifecycleUrlValid === true;
+      const deltaOk = res?.deltaCursorHealthy === true;
+      if (active && ageOk && lifecycleOk && deltaOk) {
+        return {
+          id: 'inbound_subscription',
+          label,
+          status: 'passed',
+          summary: 'Active Graph subscription (< 24h), valid lifecycle URL, and healthy delta sweep cursor verified.',
+          detail: null,
+          nextAction: null,
+          actor: 'none',
+          checkedAt,
+          subchecks: [],
+        };
+      }
+      const problems = [];
+      if (!active) problems.push('subscription inactive');
+      if (!ageOk) problems.push('subscription age >= 24h or unknown');
+      if (!lifecycleOk) problems.push('lifecycle URL invalid');
+      if (!deltaOk) problems.push('delta sweep cursor unhealthy');
+      return {
+        id: 'inbound_subscription',
+        label,
+        status: 'action_required',
+        summary: `Inbound subscription check failed: ${problems.join(', ')}.`,
+        detail: res?.detail ? this._scrub(res.detail) : null,
+        nextAction: defaultNextAction,
+        actor: 'hub_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    } catch (err) {
+      const status = err?.status === 401 || err?.status === 403 ? 'missing_privileges' : 'unavailable';
+      return {
+        id: 'inbound_subscription',
+        label,
+        status,
+        summary:
+          status === 'missing_privileges'
+            ? 'Insufficient privileges to inspect the inbound Graph subscription.'
+            : 'Inbound subscription probe failed.',
+        detail: this._scrub(err?.message || 'Subscription probe error'),
+        nextAction: defaultNextAction,
+        actor: 'hub_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+  }
+
+  async _checkGovernedReplyPath(slug, row, checkedAt) {
+    const label = 'Governed email-turn & reply path';
+    const mailboxObjectId = (row.mailbox_object_id || '').trim().toLowerCase();
+    const consumerBound = this.emailTurns?.consumerBound === true;
+    const binding =
+      this.emailTurns?.bindings && typeof this.emailTurns.bindings.get === 'function'
+        ? this.emailTurns.bindings.get(slug)
+        : null;
+    const bindingMatches = Boolean(
+      binding &&
+        mailboxObjectId &&
+        String(binding.mailboxId || '').trim().toLowerCase() === mailboxObjectId,
+    );
+
+    if (!consumerBound) {
+      return {
+        id: 'governed_reply_path',
+        label,
+        status: 'unavailable',
+        summary: 'EMAIL_TURN_CONSUMER=sidecar is not enabled on this hub.',
+        detail: null,
+        nextAction: 'Enable EMAIL_TURN_CONSUMER=sidecar and bind EMAIL_TURN_BINDINGS for this spoke.',
+        actor: 'hub_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+    if (!binding) {
+      return {
+        id: 'governed_reply_path',
+        label,
+        status: 'action_required',
+        summary: `No email-turn receiver binding is configured for spoke ${slug}.`,
+        detail: null,
+        nextAction: `Add spoke "${slug}" with mailboxId ${mailboxObjectId || '<mailbox-object-id>'} to EMAIL_TURN_BINDINGS.`,
+        actor: 'hub_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+    if (!bindingMatches) {
+      return {
+        id: 'governed_reply_path',
+        label,
+        status: 'action_required',
+        summary: 'email-turn receiver binding mailboxId does not match the configured mailboxObjectId.',
+        detail: null,
+        nextAction: 'Update EMAIL_TURN_BINDINGS or mailboxObjectId so both reference the same shared mailbox object ID.',
+        actor: 'hub_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    if (typeof this.replyPathProbe !== 'function') {
+      return {
+        id: 'governed_reply_path',
+        label,
+        status: 'unavailable',
+        summary: 'email-turn consumer and binding match, but governed reply path probe is not wired.',
+        detail: null,
+        nextAction: 'Verify the governed reply path (reviewer gate + thread reply) and wire replyPathProbe or complete verification.',
+        actor: 'hub_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+
+    try {
+      const res = await this.replyPathProbe({
+        slug,
+        tenantId: row.tenant_id || '',
+        appId: row.app_id || '',
+        servicePrincipalObjectId: row.service_principal_object_id || '',
+        mailboxAddress: row.mailbox_address || '',
+        mailboxObjectId,
+      });
+      if (res?.status && VALID_CHECK_STATUSES.has(res.status)) {
+        return {
+          id: 'governed_reply_path',
+          label,
+          status: res.status,
+          summary: this._scrub(res.summary || `Governed reply path check: ${res.status}.`),
+          detail: res.detail ? this._scrub(res.detail) : null,
+          nextAction:
+            res.status === 'passed'
+              ? null
+              : this._scrub(res.nextAction || 'Verify governed reply path configuration and re-run Verify.'),
+          actor: res.status === 'passed' ? 'none' : res.actor || 'hub_admin',
+          checkedAt,
+          subchecks: [],
+        };
+      }
+      if (res?.ok === true) {
+        return {
+          id: 'governed_reply_path',
+          label,
+          status: 'passed',
+          summary: 'email-turn consumer, spoke binding, and governed reply path are verified.',
+          detail: null,
+          nextAction: null,
+          actor: 'none',
+          checkedAt,
+          subchecks: [],
+        };
+      }
+      return {
+        id: 'governed_reply_path',
+        label,
+        status: 'action_required',
+        summary: this._scrub(res?.summary || 'Governed reply path is not ready.'),
+        detail: res?.detail ? this._scrub(res.detail) : null,
+        nextAction: this._scrub(res?.nextAction || 'Fix the governed reply path and re-run Verify.'),
+        actor: res?.actor || 'hub_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    } catch (err) {
+      const status = err?.status === 401 || err?.status === 403 ? 'missing_privileges' : 'unavailable';
+      return {
+        id: 'governed_reply_path',
+        label,
+        status,
+        summary: 'Governed reply path probe failed.',
+        detail: this._scrub(err?.message || 'Reply path probe error'),
+        nextAction: 'Retry verification once the governed reply path is reachable.',
+        actor: 'hub_admin',
+        checkedAt,
+        subchecks: [],
+      };
+    }
+  }
+
+  async verify(slug, body, actor) {
+    assertValidSlug(slug);
+    assertEmptyBody(body);
+    const row = await this._getRow(slug);
+    if (!row || !row.mailbox_address) {
+      throw new HttpError(409, 'Outlook agent mailbox is not configured for this spoke');
+    }
+
+    const checkedAt = this._nowIso();
+    const checks = [
+      await this._checkMailboxIdentity(slug, row, checkedAt),
+      await this._checkAccessBoundaries(slug, row, checkedAt),
+      await this._checkMailFlowRules(slug, row, checkedAt),
+      await this._checkInboundSubscription(slug, row, checkedAt),
+      await this._checkGovernedReplyPath(slug, row, checkedAt),
+    ];
+
+    const { rows } = await this.pool.query(
+      `UPDATE outlook_agent_mailboxes
+          SET verification_checks = $2::jsonb,
+              last_verified_at = $3,
+              updated_at = $3,
+              updated_by = $4
+        WHERE slug = $1
+        RETURNING *`,
+      [slug, JSON.stringify(checks), checkedAt, actor],
+    );
+
+    const summary = Object.fromEntries(checks.map((c) => [c.id, c.status]));
+    await this._appendAudit(slug, 'outlook.agent_mailbox.verified', actor, {
+      checks: summary,
+      checkedAt,
+    });
+
+    return this._buildResponse(slug, rows[0]);
+  }
+
+  async recordRoundTrip(slug, body, actor) {
+    assertValidSlug(slug);
+    const input = validateRoundTripPayload(body);
+    const row = await this._getRow(slug);
+    if (!row || !row.mailbox_address) {
+      throw new HttpError(409, 'Outlook agent mailbox is not configured for this spoke');
+    }
+
+    const checkedAt = this._nowIso();
+    const { rows } = await this.pool.query(
+      `UPDATE outlook_agent_mailboxes
+          SET live_round_trip_status = $2,
+              live_round_trip_evidence = $3::jsonb,
+              live_round_trip_checked_at = $4,
+              updated_at = $4,
+              updated_by = $5
+        WHERE slug = $1
+        RETURNING *`,
+      [slug, input.status, JSON.stringify(input.evidence), checkedAt, actor],
+    );
+
+    await this._appendAudit(slug, 'outlook.agent_mailbox.round_trip_recorded', actor, {
+      status: input.status,
+      evidence: input.evidence,
+      checkedAt,
+    });
+
+    return this._buildResponse(slug, rows[0]);
+  }
+
+  async activate(slug, body, actor) {
+    assertValidSlug(slug);
+    assertEmptyBody(body);
+    const row = await this._getRow(slug);
+    if (!row || !row.mailbox_address) {
+      throw new HttpError(409, 'Outlook agent mailbox is not configured for this spoke', {
+        blockingChecks: [
+          {
+            id: 'mailbox_identity',
+            status: 'action_required',
+            nextAction: 'Configure the shared mailbox before activating.',
+          },
+        ],
+      });
+    }
+
+    const activeCollision = await this._findActiveMailboxCollision(slug, row.mailbox_address);
+    if (activeCollision) {
+      throw new HttpError(
+        409,
+        `Mailbox ${row.mailbox_address} is already bound to another active spoke.`,
+        {
+          error: 'mailbox_collision',
+          kind: 'bound_to_other_spoke',
+          blockingChecks: [
+            {
+              id: 'mailbox_identity',
+              status: 'action_required',
+              nextAction: 'Assign a unique shared mailbox address for this spoke.',
+            },
+          ],
+        },
+      );
+    }
+
+    const checks = normalizeChecks(row.verification_checks);
+    const byId = new Map(checks.map((c) => [c.id, c]));
+    const blockingChecks = [];
+    for (const id of CHECK_IDS) {
+      const check = byId.get(id);
+      if (!check || check.status !== 'passed') {
+        blockingChecks.push({
+          id,
+          status: check?.status || 'unavailable',
+          nextAction: check?.nextAction || `Run Verify and ensure ${id} passes before activating.`,
+        });
+      }
+    }
+    if (blockingChecks.length > 0) {
+      throw new HttpError(
+        409,
+        `Cannot activate until all 5 verification checks pass (blocking: ${blockingChecks.map((b) => b.id).join(', ')}).`,
+        { blockingChecks },
+      );
+    }
+
+    const nowIso = this._nowIso();
+    const { rows } = await this.pool.query(
+      `UPDATE outlook_agent_mailboxes
+          SET activation_state = 'enabled',
+              activated_at = $2,
+              activated_by = $3,
+              disabled_at = NULL,
+              disabled_by = NULL,
+              updated_at = $2,
+              updated_by = $3
+        WHERE slug = $1
+        RETURNING *`,
+      [slug, nowIso, actor],
+    );
+
+    await this._appendAudit(slug, 'outlook.agent_mailbox.activated', actor, {
+      mailboxAddress: row.mailbox_address,
+      activatedAt: nowIso,
+    });
+
+    return this._buildResponse(slug, rows[0]);
+  }
+
+  async disable(slug, body, actor) {
+    assertValidSlug(slug);
+    assertEmptyBody(body);
+    const row = await this._getRow(slug);
+    if (!row) {
+      throw new HttpError(409, 'Outlook agent mailbox is not configured for this spoke');
+    }
+
+    const nowIso = this._nowIso();
+    const { rows } = await this.pool.query(
+      `UPDATE outlook_agent_mailboxes
+          SET activation_state = 'disabled',
+              disabled_at = $2,
+              disabled_by = $3,
+              updated_at = $2,
+              updated_by = $3
+        WHERE slug = $1
+        RETURNING *`,
+      [slug, nowIso, actor],
+    );
+
+    await this._appendAudit(slug, 'outlook.agent_mailbox.disabled', actor, {
+      mailboxAddress: row.mailbox_address,
+      disabledAt: nowIso,
+    });
+
+    return this._buildResponse(slug, rows[0]);
+  }
+}

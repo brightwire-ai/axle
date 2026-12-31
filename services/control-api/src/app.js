@@ -365,6 +365,12 @@ export function requireHumanRoute(principal, method, pattern, params = {}) {
     key === 'GET /api/tenants/:slug/remote-mcp/:id' ||
     key === 'PATCH /api/tenants/:slug/remote-mcp/:id' ||
     key === 'DELETE /api/tenants/:slug/remote-mcp/:id' ||
+    key === 'GET /api/tenants/:slug/integrations/outlook-agent-mailbox' ||
+    key === 'PUT /api/tenants/:slug/integrations/outlook-agent-mailbox' ||
+    key === 'POST /api/tenants/:slug/integrations/outlook-agent-mailbox/verify' ||
+    key === 'POST /api/tenants/:slug/integrations/outlook-agent-mailbox/round-trip' ||
+    key === 'POST /api/tenants/:slug/integrations/outlook-agent-mailbox/activate' ||
+    key === 'POST /api/tenants/:slug/integrations/outlook-agent-mailbox/disable' ||
     key === 'GET /api/tenants/:slug/automations/capabilities' ||
     key === 'GET /api/tenants/:slug/automations' ||
     key === 'GET /api/tenants/:slug/automations/:jobId'
@@ -1402,6 +1408,7 @@ export function buildRouter(svc) {
     siterender = null,
     teamspackage = null,
     graphPermissions = null,
+    outlookAgentMailbox = null,
     haaAccess = null,
     conversations = null,
     hubPlanka = null,
@@ -4586,6 +4593,93 @@ export function buildRouter(svc) {
         );
       await tenants.mustExist(params.slug);
       return graphPermissions.read(params.slug);
+    },
+  );
+
+  // Per-spoke Outlook agent mailbox guided setup, verification, round-trip evidence, and activation (#345).
+  const requireOutlookMailboxRead = (principal, slug) => {
+    const allowed =
+      principal?.kind === 'hub' ||
+      (principal?.kind === 'tenant' && principal.slug === slug) ||
+      (principal?.kind === 'human' &&
+        ((principal.role === 'hub-admin' && principal.binding === 'hub') ||
+          (principal.role === 'spoke-admin' && principal.binding === `tenant:${slug}`))) ||
+      (['hub-agent', 'assistant', 'observer', 'partner-telemetry'].includes(principal?.kind) &&
+        hasScope(principal, 'tenants:read'));
+    if (!allowed) {
+      throw new HttpError(403, 'not authorized to read Outlook agent mailbox setup');
+    }
+  };
+  const requireOutlookMailboxAdminHuman = (principal, slug) => {
+    const allowed =
+      principal?.kind === 'human' &&
+      ((principal.role === 'hub-admin' && principal.binding === 'hub') ||
+        (principal.role === 'spoke-admin' && principal.binding === `tenant:${slug}`));
+    if (!allowed) {
+      throw new HttpError(
+        403,
+        'only a spoke admin for this tenant or a hub admin may manage Outlook agent mailbox setup',
+      );
+    }
+  };
+  const outlookMailboxReady = () => {
+    if (!outlookAgentMailbox) {
+      throw new HttpError(503, 'Outlook agent mailbox setup is not configured');
+    }
+    return outlookAgentMailbox;
+  };
+  r.add(
+    'GET',
+    '/api/tenants/:slug/integrations/outlook-agent-mailbox',
+    async ({ principal, params }) => {
+      requireOutlookMailboxRead(principal, params.slug);
+      await tenants.mustExist(params.slug);
+      return outlookMailboxReady().get(params.slug);
+    },
+  );
+  r.add(
+    'PUT',
+    '/api/tenants/:slug/integrations/outlook-agent-mailbox',
+    async ({ principal, params, body }) => {
+      requireOutlookMailboxAdminHuman(principal, params.slug);
+      await tenants.mustExist(params.slug);
+      return outlookMailboxReady().update(params.slug, body, actorOf(principal));
+    },
+  );
+  r.add(
+    'POST',
+    '/api/tenants/:slug/integrations/outlook-agent-mailbox/verify',
+    async ({ principal, params, body }) => {
+      requireOutlookMailboxAdminHuman(principal, params.slug);
+      await tenants.mustExist(params.slug);
+      return outlookMailboxReady().verify(params.slug, body, actorOf(principal));
+    },
+  );
+  r.add(
+    'POST',
+    '/api/tenants/:slug/integrations/outlook-agent-mailbox/round-trip',
+    async ({ principal, params, body }) => {
+      requireOutlookMailboxAdminHuman(principal, params.slug);
+      await tenants.mustExist(params.slug);
+      return outlookMailboxReady().recordRoundTrip(params.slug, body, actorOf(principal));
+    },
+  );
+  r.add(
+    'POST',
+    '/api/tenants/:slug/integrations/outlook-agent-mailbox/activate',
+    async ({ principal, params, body }) => {
+      requireOutlookMailboxAdminHuman(principal, params.slug);
+      await tenants.mustExist(params.slug);
+      return outlookMailboxReady().activate(params.slug, body, actorOf(principal));
+    },
+  );
+  r.add(
+    'POST',
+    '/api/tenants/:slug/integrations/outlook-agent-mailbox/disable',
+    async ({ principal, params, body }) => {
+      requireOutlookMailboxAdminHuman(principal, params.slug);
+      await tenants.mustExist(params.slug);
+      return outlookMailboxReady().disable(params.slug, body, actorOf(principal));
     },
   );
 
