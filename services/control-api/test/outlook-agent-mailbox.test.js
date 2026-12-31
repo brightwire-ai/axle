@@ -1217,6 +1217,45 @@ test('email-turn runtime gate enforces activation/disable per spoke, and SP/app/
       (err) => err.status === 409 && err.details?.error === 'identity_collision',
     );
 
+    // GitHub / manifest read failure fails closed (503 on update/activate, unavailable on verify); 404 still allowed
+    const failingFleetSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      fleet: { repo: 'example-org/fleet', base: 'main' },
+      github: {
+        headSha: async () => 'deadbeef',
+        getFile: async () => {
+          throw Object.assign(new Error('GitHub 502'), { status: 502 });
+        },
+      },
+    });
+    await assert.rejects(
+      () => failingFleetSvc.update('acme', VALID_CONFIG_ACME, 'human:admin'),
+      (err) => err.status === 503 && err.details?.error === 'fleet_collision_unavailable',
+    );
+    const failVerify = await failingFleetSvc.verify('acme', {}, 'human:admin');
+    assert.equal(failVerify.checks.find((c) => c.id === 'access_boundaries').status, 'unavailable');
+    await assert.rejects(
+      () => failingFleetSvc.activate('acme', {}, 'human:admin'),
+      (err) => err.status === 503 && err.details?.error === 'fleet_collision_unavailable',
+    );
+
+    const missingManifestSvc = new OutlookAgentMailbox({
+      pool,
+      audit: new FakeAudit(),
+      ...makeAllPassingProbes('acme', ACME_MAILBOX_ID),
+      fleet: { repo: 'example-org/fleet', base: 'main' },
+      github: {
+        headSha: async () => 'deadbeef',
+        getFile: async () => {
+          throw Object.assign(new Error('Not Found'), { status: 404 });
+        },
+      },
+    });
+    const okMissing = await missingManifestSvc.update('acme', VALID_CONFIG_ACME, 'human:admin');
+    assert.equal(okMissing.mailbox.address, 'agent-acme@example.com');
+
     // Missing tenantId fails verification and blocks activate() (cannot activate a draft row)
     await acmeSvc.update('acme', { ...VALID_CONFIG_ACME, tenantId: null }, 'human:admin');
     const noTenantVerify = await acmeSvc.verify('acme', {}, 'human:admin');

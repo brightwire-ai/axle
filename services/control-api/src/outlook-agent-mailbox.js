@@ -1081,7 +1081,7 @@ export class OutlookAgentMailbox {
 
   async _checkFleetAppCollision(slug, appId, spId) {
     if (!this.github || !this.fleet.repo || (!appId && !spId)) {
-      return { collision: null, notice: null };
+      return { collision: null, unavailable: false, notice: null };
     }
     try {
       const ref =
@@ -1090,15 +1090,11 @@ export class OutlookAgentMailbox {
           : this.fleet.base;
       const ownPath = spokeGraphPermissionsPath(slug);
       const manifestPaths = new Set([HUB_GRAPH_PERMISSIONS_PATH, ownPath]);
-      try {
-        const { rows } = await this.pool.query('SELECT slug FROM tenants WHERE slug <> $1', [slug]);
-        for (const r of rows || []) {
-          if (typeof r?.slug === 'string' && SLUG_RE.test(r.slug)) {
-            manifestPaths.add(spokeGraphPermissionsPath(r.slug));
-          }
+      const { rows } = await this.pool.query('SELECT slug FROM tenants WHERE slug <> $1', [slug]);
+      for (const r of rows || []) {
+        if (typeof r?.slug === 'string' && SLUG_RE.test(r.slug)) {
+          manifestPaths.add(spokeGraphPermissionsPath(r.slug));
         }
-      } catch {
-        // Ignore if tenants lookup fails in isolated unit tests; hub + own spoke still checked.
       }
       const lowerApp = (appId || '').toLowerCase();
       const lowerSp = (spId || '').toLowerCase();
@@ -1110,8 +1106,16 @@ export class OutlookAgentMailbox {
         let file = null;
         try {
           file = await this.github.getFile(this.fleet.repo, path, ref);
-        } catch {
-          file = null;
+        } catch (err) {
+          if (err?.status === 404 || err?.statusCode === 404) {
+            file = null;
+          } else {
+            return {
+              collision: null,
+              unavailable: true,
+              notice: 'Could not inspect fleet graph-permissions manifests.',
+            };
+          }
         }
         if (!file?.text) continue;
         const parsed = parseYaml(file.text);
@@ -1130,16 +1134,18 @@ export class OutlookAgentMailbox {
           if (appMatch || spMatch) {
             return {
               collision: 'fleet_app_reused',
+              unavailable: false,
               notice:
                 'Configured identity matches an existing Entra app in fleet graph-permissions manifests; a dedicated per-spoke app is required.',
             };
           }
         }
       }
-      return { collision: null, notice: null };
+      return { collision: null, unavailable: false, notice: null };
     } catch {
       return {
         collision: null,
+        unavailable: true,
         notice: 'Could not inspect fleet graph-permissions manifests.',
       };
     }
@@ -1392,6 +1398,17 @@ export class OutlookAgentMailbox {
       input.appId,
       input.servicePrincipalObjectId,
     );
+    if (fleetIdentityCollision.unavailable) {
+      throw new HttpError(
+        503,
+        'Could not verify Entra identity uniqueness against fleet graph-permissions manifests; try again once GitHub is reachable.',
+        {
+          error: 'fleet_collision_unavailable',
+          message:
+            'Could not verify Entra identity uniqueness against fleet graph-permissions manifests; try again once GitHub is reachable.',
+        },
+      );
+    }
     if (fleetIdentityCollision.collision) {
       throw new HttpError(
         409,
@@ -1842,6 +1859,25 @@ export class OutlookAgentMailbox {
     }
 
     const fleetCheck = await this._checkFleetAppCollision(slug, appId, spId);
+    if (fleetCheck.unavailable) {
+      return {
+        id: 'access_boundaries',
+        label,
+        status: 'unavailable',
+        summary: 'Could not verify Entra identity uniqueness against fleet manifests.',
+        detail: fleetCheck.notice,
+        nextAction:
+          'Retry verification once fleet graph-permissions manifests are readable from GitHub.',
+        actor: 'hub_admin',
+        checkedAt,
+        subchecks: [
+          { name: 'sp_app_tenant_binding', status: 'unavailable', detail: fleetCheck.notice },
+          { name: 'org_wide_mail_grants_absent', status: 'unavailable', detail: fleetCheck.notice },
+          { name: 'allowed_mailbox_probe', status: 'unavailable', detail: fleetCheck.notice },
+          { name: 'denied_mailbox_probe', status: 'unavailable', detail: fleetCheck.notice },
+        ],
+      };
+    }
     if (fleetCheck.collision) {
       return {
         id: 'access_boundaries',
@@ -2761,6 +2797,25 @@ export class OutlookAgentMailbox {
       row.app_id,
       row.service_principal_object_id,
     );
+    if (fleetCollision.unavailable) {
+      throw new HttpError(
+        503,
+        'Could not verify Entra identity uniqueness against fleet graph-permissions manifests; activation is blocked until GitHub is reachable.',
+        {
+          error: 'fleet_collision_unavailable',
+          message:
+            'Could not verify Entra identity uniqueness against fleet graph-permissions manifests; activation is blocked until GitHub is reachable.',
+          blockingChecks: [
+            {
+              id: 'access_boundaries',
+              status: 'unavailable',
+              nextAction:
+                'Retry verification and activation once fleet graph-permissions manifests are readable.',
+            },
+          ],
+        },
+      );
+    }
     if (fleetCollision.collision) {
       throw new HttpError(
         409,
