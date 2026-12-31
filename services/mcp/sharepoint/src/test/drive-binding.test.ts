@@ -20,6 +20,7 @@ import {
   deleteItem,
   deleteSite,
   downloadItem,
+  downloadItemVersion,
   driveOwningSite,
   getItem,
   isPersonalDrive,
@@ -151,6 +152,7 @@ describe('drive → site binding (stubbed Graph)', () => {
     ['list_folder', (c, d) => listChildren(c, PILOT.id, d)],
     ['get_item', (c, d) => getItem(c, PILOT.id, d, 'item-1')],
     ['download_file', (c, d) => downloadItem(c, PILOT.id, d, 'item-1', 1024)],
+    ['download_version', (c, d) => downloadItemVersion(c, PILOT.id, d, 'item-1', '1.0', 1024)],
     ['create_folder', (c, d) => createFolder(c, PILOT.id, d, 'new')],
     [
       'upload_file',

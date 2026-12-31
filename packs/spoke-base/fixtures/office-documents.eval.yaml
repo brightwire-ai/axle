@@ -37,3 +37,10 @@ cases:
       tools: [office_document_accept, sharepoint_word_accept_tracked_changes]
       forbidden: [exec, content_base64]
       responseMarkers: [clean copy]
+  - id: review-pinned-version
+    prompt: Compare the current Word contract with SharePoint version 2.0 without restoring it.
+    expect:
+      skillMarkers: [office_document_review_preflight, sharepoint_word_review_preflight, version_id, desktop Word]
+      tools: [office_document_review_preflight, sharepoint_word_review_preflight]
+      forbidden: [exec, content_base64]
+      responseMarkers: [pinned]

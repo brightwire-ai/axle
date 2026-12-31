@@ -51,6 +51,8 @@ test('tools.yaml lists every tool exactly once with a valid tier', () => {
     'sharepoint_list_sites',
     'sharepoint_search',
     'sharepoint_download_file',
+    'sharepoint_download_version',
+    'sharepoint_word_review_preflight',
     'sharepoint_list_archive',
     'sharepoint_read_archive_file',
     'sharepoint_access_scope',
@@ -92,6 +94,8 @@ test('tools.yaml lists every tool exactly once with a valid tier', () => {
   ])
     assert.equal(tier(n), 'write', n);
   assert.equal(tier('sharepoint_list_versions'), 'read');
+  assert.equal(tier('sharepoint_download_version'), 'read');
+  assert.equal(tier('sharepoint_word_review_preflight'), 'read');
   // Recycle-bin delete is a write (2026-10-08); only the site delete stays destructive (approval).
   assert.deepEqual(
     entries.filter((e) => e.tier === 'destructive').map((e) => e.name),
