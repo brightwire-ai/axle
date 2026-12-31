@@ -10,7 +10,12 @@ import test from 'node:test';
 
 import { buildRouter, createHandler } from '../src/app.js';
 import { createAuthenticator } from '../src/auth.js';
-import { ChatIdentities, MemoryChatIdentitiesStore } from '../src/chat-identities.js';
+import {
+  ChatIdentities,
+  MemoryChatIdentitiesStore,
+  recordPendingSharedBoardGrant,
+  verifiedPendingGrantSubject,
+} from '../src/chat-identities.js';
 import { HubAdminDirectory, hasGroupOverage } from '../src/hub-admins.js';
 import { HumanPlankaBindings } from '../src/human-planka-bindings.js';
 import { OidcVerifier } from '../src/oidc.js';
@@ -666,4 +671,59 @@ test('pending Planka board membership stays off by default and fails closed when
   assert.equal(skipped.ok, false);
   assert.equal(skipped.reason, 'disabled');
   assert.equal(calls.length, 0);
+});
+
+test('pending grant subject comes from the verified Control API principal, not a raw header', () => {
+  const principal = {
+    kind: 'human',
+    role: 'hub-admin',
+    subject: 'kc-sub-requester',
+    email: 'requester@example.test',
+  };
+  assert.equal(verifiedPendingGrantSubject(principal), 'kc-sub-requester');
+  assert.equal(verifiedPendingGrantSubject({ kind: 'agent', subject: 'kc-sub-requester' }), '');
+  const rows = [];
+  const store = {
+    record(grant) {
+      rows.push(grant);
+      return true;
+    },
+  };
+  assert.equal(
+    recordPendingSharedBoardGrant({
+      enabled: true,
+      store,
+      principal,
+      tenant: 'hub',
+      boardId: 'b1',
+      projectId: 'p1',
+      headerSubject: 'kc-sub-header',
+    }),
+    false,
+  );
+  assert.equal(rows.length, 0);
+  assert.equal(
+    recordPendingSharedBoardGrant({
+      enabled: true,
+      store,
+      principal,
+      tenant: 'hub',
+      boardId: 'b1',
+      projectId: 'p1',
+      headerSubject: 'kc-sub-requester',
+    }),
+    true,
+  );
+  assert.equal(rows[0].subject, 'kc-sub-requester');
+  assert.equal(
+    recordPendingSharedBoardGrant({
+      enabled: false,
+      store,
+      principal,
+      tenant: 'hub',
+      boardId: 'b2',
+      projectId: 'p1',
+    }),
+    false,
+  );
 });

@@ -12,17 +12,24 @@ import type { TenantCreds } from './tenants.js';
 const SUBJECT_RE = /^[A-Za-z0-9._:@+/=-]{1,200}$/;
 const USER_ID_RE = /^[A-Za-z0-9._:-]{1,200}$/;
 
+export const PENDING_MEMBERSHIP_MAX_ENTRIES = 256;
+export const PENDING_MEMBERSHIP_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 export type PendingGrant = {
   tenant: string;
   subject: string;
   boardId: string;
   projectId: string;
   role: 'editor';
+  createdAt: number;
+  expiresAt: number;
 };
 
 export type PendingMembershipRuntime = {
   enabled: boolean;
   store: PendingMembershipStore;
+  /** Subject from the identity Control API already resolved. Raw request headers are ignored. */
+  verifiedSubject?: string;
 };
 
 export type ReconcileResult = {
@@ -32,7 +39,7 @@ export type ReconcileResult = {
 };
 
 export interface PendingMembershipStore {
-  record(grant: PendingGrant): void;
+  record(grant: Omit<PendingGrant, 'createdAt' | 'expiresAt'> & Partial<PendingGrant>): boolean;
   list(filter?: { tenant?: string; subject?: string; boardId?: string }): PendingGrant[];
   revoke(filter: { tenant: string; subject: string; boardId: string }): boolean;
   consume(filter: { tenant: string; subject: string; boardId: string }): PendingGrant | null;
@@ -48,14 +55,34 @@ function grantKey(grant: { tenant: string; subject: string; boardId: string }): 
 
 export class MemoryPendingMembershipStore implements PendingMembershipStore {
   private readonly rows = new Map<string, PendingGrant>();
+  private readonly maxEntries: number;
+  private readonly ttlMs: number;
+  private readonly now: () => number;
 
-  record(grant: PendingGrant): void {
-    const clean = normalizeGrant(grant);
-    if (!clean) return;
-    this.rows.set(grantKey(clean), clean);
+  constructor(
+    opts: {
+      maxEntries?: number;
+      ttlMs?: number;
+      now?: () => number;
+    } = {},
+  ) {
+    this.maxEntries = opts.maxEntries ?? PENDING_MEMBERSHIP_MAX_ENTRIES;
+    this.ttlMs = opts.ttlMs ?? PENDING_MEMBERSHIP_TTL_MS;
+    this.now = opts.now ?? Date.now;
+  }
+
+  record(grant: Omit<PendingGrant, 'createdAt' | 'expiresAt'> & Partial<PendingGrant>): boolean {
+    this.purgeExpired();
+    const clean = normalizeGrant(grant, this.now(), this.ttlMs);
+    if (!clean) return false;
+    const key = grantKey(clean);
+    if (!this.rows.has(key) && this.rows.size >= this.maxEntries) return false;
+    this.rows.set(key, clean);
+    return true;
   }
 
   list(filter: { tenant?: string; subject?: string; boardId?: string } = {}): PendingGrant[] {
+    this.purgeExpired();
     const out: PendingGrant[] = [];
     for (const row of this.rows.values()) {
       if (filter.tenant && row.tenant !== filter.tenant) continue;
@@ -67,15 +94,24 @@ export class MemoryPendingMembershipStore implements PendingMembershipStore {
   }
 
   revoke(filter: { tenant: string; subject: string; boardId: string }): boolean {
+    this.purgeExpired();
     return this.rows.delete(grantKey(filter));
   }
 
   consume(filter: { tenant: string; subject: string; boardId: string }): PendingGrant | null {
+    this.purgeExpired();
     const key = grantKey(filter);
     const row = this.rows.get(key);
     if (!row) return null;
     this.rows.delete(key);
     return { ...row };
+  }
+
+  private purgeExpired(): void {
+    const now = this.now();
+    for (const [key, row] of this.rows) {
+      if (row.expiresAt <= now) this.rows.delete(key);
+    }
   }
 }
 
@@ -89,13 +125,20 @@ export function normalizePlankaUserId(raw: unknown): string {
   return USER_ID_RE.test(clean) ? clean : '';
 }
 
-function normalizeGrant(grant: PendingGrant): PendingGrant | null {
+function normalizeGrant(
+  grant: Omit<PendingGrant, 'createdAt' | 'expiresAt'> & Partial<PendingGrant>,
+  now: number,
+  ttlMs: number,
+): PendingGrant | null {
   const tenant = String(grant?.tenant ?? '').trim();
   const subject = normalizeSubject(grant?.subject);
   const boardId = String(grant?.boardId ?? '').trim();
   const projectId = String(grant?.projectId ?? '').trim();
   if (!tenant || !subject || !boardId || !projectId) return null;
-  return { tenant, subject, boardId, projectId, role: 'editor' };
+  const createdAt = typeof grant.createdAt === 'number' ? grant.createdAt : now;
+  const expiresAt = typeof grant.expiresAt === 'number' ? grant.expiresAt : createdAt + ttlMs;
+  if (expiresAt <= now) return null;
+  return { tenant, subject, boardId, projectId, role: 'editor', createdAt, expiresAt };
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: Planka project payloads stay loosely typed
@@ -118,16 +161,13 @@ export function recordRequesterPendingGrant(opts: {
 }): boolean {
   if (!opts.enabled || !opts.store) return false;
   if (isPrivateProject(opts.project)) return false;
-  const grant = normalizeGrant({
+  return opts.store.record({
     tenant: opts.tenant,
     subject: opts.subject,
     boardId: opts.boardId,
     projectId: opts.projectId,
     role: 'editor',
   });
-  if (!grant) return false;
-  opts.store.record(grant);
-  return true;
 }
 
 function isConflict(e: unknown): boolean {
@@ -144,8 +184,10 @@ export async function reconcilePendingBoardMembership(opts: {
   enrolledSubject: string;
   candidateUserIds?: string[];
   projectPolicyAllows?: (grant: PendingGrant) => Promise<boolean>;
+  isHubAdmin?: boolean;
 }): Promise<ReconcileResult> {
   if (!opts.enabled) return { ok: false, granted: 0, reason: 'disabled' };
+  if (opts.isHubAdmin !== true) return { ok: false, granted: 0, reason: 'not_hub_admin' };
 
   const tenant = String(opts.tenant ?? '').trim();
   const subject = normalizeSubject(opts.subject);

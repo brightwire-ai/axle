@@ -61,21 +61,24 @@ async function createBoard(
   opts: {
     enabled?: boolean;
     human?: { subject: string; email: string } | null;
+    verifiedSubject?: string;
     slug?: string;
     projectId?: string;
     name?: string;
   } = {},
 ) {
+  const human = opts.human === undefined ? REQUESTER : opts.human;
+  const verifiedSubject = opts.verifiedSubject ?? (human?.subject ? human.subject : '');
   const mcp = buildMcpServer(
     opts.slug ?? 'alpha',
     resolver,
     true,
     null,
-    opts.human === undefined ? REQUESTER : opts.human,
+    human,
     [],
     { actorKind: 'human', directHuman: false },
     null,
-    { enabled: opts.enabled ?? true, store },
+    { enabled: opts.enabled ?? true, store, verifiedSubject },
   ) as unknown as {
     _registeredTools: Record<
       string,
@@ -145,6 +148,7 @@ test('requester without a Planka user: pending grant recorded; first sign-in mak
     tenant: 'alpha',
     subject: REQUESTER.subject,
     plankaUserId: 'u-requester',
+    isHubAdmin: true,
     enrolledSubject: REQUESTER.subject,
     projectPolicyAllows: async () => true,
   });
@@ -169,6 +173,7 @@ test('ambiguous Planka match grants nothing', async () => {
     tenant: 'alpha',
     subject: REQUESTER.subject,
     plankaUserId: 'u-dup-a',
+    isHubAdmin: true,
     enrolledSubject: REQUESTER.subject,
     candidateUserIds: ['u-dup-a', 'u-dup-b'],
     projectPolicyAllows: async () => true,
@@ -196,6 +201,7 @@ test('identity mismatch grants nothing', async () => {
     tenant: 'alpha',
     subject: REQUESTER.subject,
     plankaUserId: 'u-mismatch',
+    isHubAdmin: true,
     enrolledSubject: OTHER.subject,
     projectPolicyAllows: async () => true,
   });
@@ -222,6 +228,7 @@ test('revoked before sign-in grants nothing', async () => {
     tenant: 'alpha',
     subject: REQUESTER.subject,
     plankaUserId: 'u-revoked',
+    isHubAdmin: true,
     enrolledSubject: REQUESTER.subject,
     projectPolicyAllows: async () => true,
   });
@@ -258,6 +265,7 @@ test('retry does not duplicate membership', async () => {
     tenant: 'alpha',
     subject: REQUESTER.subject,
     plankaUserId: 'u-retry',
+    isHubAdmin: true,
     enrolledSubject: REQUESTER.subject,
     projectPolicyAllows: async () => true,
   });
@@ -268,6 +276,8 @@ test('retry does not duplicate membership', async () => {
     boardId,
     projectId: 'p1',
     role: 'editor',
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 60_000,
   });
   const second = await reconcilePendingBoardMembership({
     enabled: true,
@@ -276,6 +286,7 @@ test('retry does not duplicate membership', async () => {
     tenant: 'alpha',
     subject: REQUESTER.subject,
     plankaUserId: 'u-retry',
+    isHubAdmin: true,
     enrolledSubject: REQUESTER.subject,
     projectPolicyAllows: async () => true,
   });
@@ -307,6 +318,7 @@ test('private project records no pending grant and adds no requester', async () 
       tenant: 'alpha',
       subject: REQUESTER.subject,
       plankaUserId: 'u-private',
+      isHubAdmin: true,
       enrolledSubject: REQUESTER.subject,
       projectPolicyAllows: async () => true,
     });
@@ -335,6 +347,7 @@ test('unrelated user sign-in does not receive the requester board', async () => 
     tenant: 'alpha',
     subject: OTHER.subject,
     plankaUserId: 'u-unrelated',
+    isHubAdmin: true,
     enrolledSubject: OTHER.subject,
     projectPolicyAllows: async () => true,
   });
@@ -360,6 +373,7 @@ test('other tenant reconcile does not grant membership', async () => {
     tenant: 'beta',
     subject: REQUESTER.subject,
     plankaUserId: 'u-beta',
+    isHubAdmin: true,
     enrolledSubject: REQUESTER.subject,
     projectPolicyAllows: async () => true,
   });
@@ -380,6 +394,7 @@ test('standing project member is not added unless they are the authorized reques
     tenant: 'alpha',
     subject: 'sub-standing',
     plankaUserId: 'u1',
+    isHubAdmin: true,
     enrolledSubject: 'sub-standing',
     projectPolicyAllows: async () => true,
   });
@@ -402,6 +417,7 @@ test('display name or email is never used to grant membership', async () => {
     tenant: 'alpha',
     subject: REQUESTER.subject,
     plankaUserId: '',
+    isHubAdmin: true,
     enrolledSubject: REQUESTER.subject,
     projectPolicyAllows: async () => true,
   });
@@ -426,10 +442,123 @@ test('project policy denial drops the grant', async () => {
     tenant: 'alpha',
     subject: REQUESTER.subject,
     plankaUserId: 'u-policy',
+    isHubAdmin: true,
     enrolledSubject: REQUESTER.subject,
     projectPolicyAllows: async () => false,
   });
   assert.equal(result.granted, 0);
   assert.equal(memberships(alpha, boardId).includes('u-policy'), false);
   assert.equal(store.list({ tenant: 'alpha', subject: REQUESTER.subject }).length, 0);
+});
+
+test('pending grant subject comes from the Control API verified identity, not a raw header', async () => {
+  const store = new MemoryPendingMembershipStore();
+  const headerOnly = await createBoard(store, {
+    name: 'Header only',
+    human: { subject: 'sub-header', email: 'header@example.test' },
+    verifiedSubject: '',
+  });
+  assert.equal(headerOnly.isError, false, headerOnly.text);
+  assert.equal(store.list({ tenant: 'alpha' }).length, 0);
+
+  const mismatched = await createBoard(store, {
+    name: 'Header mismatch',
+    human: { subject: 'sub-header', email: 'header@example.test' },
+    verifiedSubject: REQUESTER.subject,
+  });
+  assert.equal(mismatched.isError, false, mismatched.text);
+  const pending = store.list({ tenant: 'alpha' });
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0]?.subject, REQUESTER.subject);
+  assert.equal(
+    pending.some((row) => row.subject === 'sub-header'),
+    false,
+  );
+});
+
+test('reconcile without a hub-admin check grants nothing', async () => {
+  const store = new MemoryPendingMembershipStore();
+  const created = await createBoard(store, { name: 'Needs hub admin' });
+  const boardId = String(created.json?.boardId);
+  alpha.fixture.users.items.push({
+    id: 'u-noadmin',
+    username: 'no-admin',
+    name: 'No Admin',
+    email: null,
+  });
+  const result = await reconcilePendingBoardMembership({
+    enabled: true,
+    store,
+    creds: { slug: 'alpha', apiUrl: alpha.apiUrl, apiKey: 'key-alpha' },
+    tenant: 'alpha',
+    subject: REQUESTER.subject,
+    plankaUserId: 'u-noadmin',
+    enrolledSubject: REQUESTER.subject,
+    isHubAdmin: false,
+    projectPolicyAllows: async () => true,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'not_hub_admin');
+  assert.equal(memberships(alpha, boardId).includes('u-noadmin'), false);
+  assert.equal(store.list({ tenant: 'alpha', subject: REQUESTER.subject }).length, 1);
+});
+
+test('pending store refuses a new grant at the size cap', () => {
+  const store = new MemoryPendingMembershipStore({ maxEntries: 1 });
+  assert.equal(
+    store.record({
+      tenant: 'alpha',
+      subject: REQUESTER.subject,
+      boardId: 'b-cap-1',
+      projectId: 'p1',
+      role: 'editor',
+    }),
+    true,
+  );
+  assert.equal(
+    store.record({
+      tenant: 'alpha',
+      subject: OTHER.subject,
+      boardId: 'b-cap-2',
+      projectId: 'p1',
+      role: 'editor',
+    }),
+    false,
+  );
+  assert.equal(store.list({ tenant: 'alpha' }).length, 1);
+});
+
+test('expired pending grants are dropped and grant nothing', async () => {
+  let now = 1_000;
+  const store = new MemoryPendingMembershipStore({ ttlMs: 50, now: () => now });
+  assert.equal(
+    store.record({
+      tenant: 'alpha',
+      subject: REQUESTER.subject,
+      boardId: 'b-exp',
+      projectId: 'p1',
+      role: 'editor',
+    }),
+    true,
+  );
+  now = 1_060;
+  assert.equal(store.list({ tenant: 'alpha', subject: REQUESTER.subject }).length, 0);
+  alpha.fixture.users.items.push({
+    id: 'u-expired',
+    username: 'expired-user',
+    name: 'Expired',
+    email: null,
+  });
+  const result = await reconcilePendingBoardMembership({
+    enabled: true,
+    store,
+    creds: { slug: 'alpha', apiUrl: alpha.apiUrl, apiKey: 'key-alpha' },
+    tenant: 'alpha',
+    subject: REQUESTER.subject,
+    plankaUserId: 'u-expired',
+    enrolledSubject: REQUESTER.subject,
+    isHubAdmin: true,
+    projectPolicyAllows: async () => true,
+  });
+  assert.equal(result.granted, 0);
 });

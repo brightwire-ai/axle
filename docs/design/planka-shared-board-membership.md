@@ -21,7 +21,9 @@ This note compares three approaches, records the choice, and documents the defau
 
 ## 2. Chosen behavior
 
-Membership uses the stable verified identity: the Keycloak subject on the signed human header, then the enrolled Planka user id. Display name, username and email never grant.
+Membership uses the stable verified identity the Control API already resolves: the authenticated principal subject, then the enrolled Planka user id. A raw request header is not the grant subject. Display name, username and email never grant.
+
+Enablement depends on signed identity headers. Unsigned human headers are not enough to record or apply a pending grant.
 
 1. Flag off: board creation is unchanged. No pending grant is stored. First sign-in grants nothing.
 2. Flag on, shared project, verified requester subject present, requester has no unique enrolled Planka user yet: record a pending grant for that subject and board only. The create reply may include `membersPending: true`.
@@ -39,6 +41,11 @@ Least privilege: only the authorized requester of that board gains access throug
 |---|---|
 | Flag off, or flag value other than `true` | No pending record, no reconcile grant |
 | Missing or invalid subject | No pending record |
+| Subject taken from a raw request header rather than the Control API verified identity | No pending record |
+| Unsigned identity headers | Enablement blocked; no pending record |
+| Reconcile caller is not a hub admin | `not_hub_admin`, no grant |
+| Pending store at its size cap | New grant refused |
+| Pending grant past its expiry | Row dropped, no grant |
 | Private project, or project later private | No grant |
 | Enrolled subject differs from the pending subject | `identity_mismatch`, no grant |
 | More than one candidate Planka user id | `ambiguous_match`, no grant |
@@ -54,9 +61,10 @@ Least privilege: only the authorized requester of that board gains access throug
 Migration, when a later review enables the flag:
 
 1. Keep the flag off while the images roll.
-2. Provide a durable pending-grant store. The default-off draft keeps grants in process memory, which is enough for tests and is not a live store.
-3. Wire the Control API reconciler to mcp-planka for the same tenant. Until that wire exists, enrollment does not change board membership.
-4. Turn the flag on only after that review. Do not add a realm-wide editor default.
+2. Provide a durable pending-grant store with the same size cap and expiry. The default-off draft keeps grants in process memory, which is enough for tests and is not a live store.
+3. Require signed identity headers, and take the grant subject from the Control API verified principal.
+4. Wire the Control API reconciler to mcp-planka for the same tenant. Until that wire exists, enrollment does not change board membership.
+5. Turn the flag on only after that review. Do not add a realm-wide editor default.
 
 Rollback:
 
@@ -76,6 +84,9 @@ No chart default, fleet pin, or live membership is changed by this note.
 - Retry: one membership.
 - Private project, unrelated user, other tenant, standing member who is not the requester: no visibility change.
 - Flag off: current create behavior.
+- Grant subject comes from the Control API verified identity, not a raw request header.
+- Reconcile without a hub-admin check grants nothing.
+- Store size cap refuses a new grant. Expired grants are dropped.
 
 ## 6. Non-goals
 

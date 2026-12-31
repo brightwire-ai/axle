@@ -23,6 +23,38 @@ const SUBJECT_RE = /^[A-Za-z0-9._:@+/=-]{1,200}$/;
 const EMAIL_RE = /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$/;
 const MAX_TURN_GROUPS = 64;
 
+/**
+ * Subject for a pending shared-board grant. Uses the identity Control API already
+ * resolved on the authenticated principal. A raw request header is ignored.
+ */
+export function verifiedPendingGrantSubject(principal) {
+  if (principal?.kind !== 'human') return '';
+  const subject = String(principal.subject || '').trim();
+  return SUBJECT_RE.test(subject) ? subject : '';
+}
+
+export function recordPendingSharedBoardGrant({
+  enabled = false,
+  store,
+  principal,
+  tenant,
+  boardId,
+  projectId,
+  headerSubject = '',
+} = {}) {
+  if (enabled !== true || !store || typeof store.record !== 'function') return false;
+  const subject = verifiedPendingGrantSubject(principal);
+  if (!subject) return false;
+  if (headerSubject && String(headerSubject).trim() !== subject) return false;
+  return store.record({
+    tenant: String(tenant || '').trim(),
+    subject,
+    boardId: String(boardId || '').trim(),
+    projectId: String(projectId || '').trim(),
+    role: 'editor',
+  });
+}
+
 function normalizeProvider(provider) {
   const clean = String(provider || '')
     .trim()
