@@ -9,7 +9,8 @@ const { duplicateSlides, MAX_INPUT_BYTES } = require('./pptx.js');
 const AGENT_ID_RE = /^[a-z][a-z0-9-]{0,40}$/;
 const HANDLE_RE = /^axle-artifact:[0-9a-f]{32}$/;
 const INBOUND_NAME_RE = /^[A-Za-z0-9._ -]{1,180}\.pptx$/i;
-const CONV_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+const CONV_ID_RE = /^[A-Za-z0-9@._:+ =-]{1,512}$/;
+const ARTIFACT_TTL_MS = 24 * 60 * 60 * 1000;
 const ALLOWED_ARG_KEYS = new Set([
   'inbound_name',
   'artifact',
@@ -126,7 +127,16 @@ function conversationOf(ctx = {}, opts = {}) {
   const raw = opts.conversationId || ctx.conversationId || ctx.sessionKey || ctx.sessionId || '';
   if (!raw) return '';
   const id = String(raw).trim();
-  if (!CONV_ID_RE.test(id)) fail('conversation id is invalid');
+  if (
+    !CONV_ID_RE.test(id) ||
+    id === '.' ||
+    id === '..' ||
+    id.includes('..') ||
+    id.includes('/') ||
+    id.includes('\\')
+  ) {
+    fail('conversation id is invalid');
+  }
   return id;
 }
 
@@ -153,41 +163,44 @@ async function readRegularFile(filePath, maxBytes) {
 }
 
 async function resolveInbound(stateDir, inboundName, conversationId) {
+  if (!conversationId) fail('inbound folder for this conversation is not available');
   const inboundRoot = path.join(stateDir, 'media', 'inbound');
   let realRoot;
   try {
     realRoot = await fsp.realpath(inboundRoot);
   } catch {
-    fail('inbound media for this conversation is not available');
+    fail('inbound folder for this conversation is not available');
   }
-  const candidates = [];
-  if (conversationId) {
-    const convDir = path.join(realRoot, conversationId);
-    try {
-      const realConv = await fsp.realpath(convDir);
-      if (isInside(realRoot, realConv) || realConv === realRoot) {
-        candidates.push({ file: path.join(realConv, inboundName), root: realConv });
-      }
-    } catch {
-      // No conversation subdirectory: accept a file delivered into the inbound root.
-    }
+  const convDir = path.join(realRoot, conversationId);
+  let realConv;
+  try {
+    realConv = await fsp.realpath(convDir);
+  } catch {
+    fail('inbound folder for this conversation is not available');
   }
-  if (!candidates.length) candidates.push({ file: path.join(realRoot, inboundName), root: realRoot });
-  for (const candidate of candidates) {
-    let realFile;
-    try {
-      realFile = await fsp.realpath(candidate.file);
-    } catch {
-      continue;
-    }
-    if (!isInside(candidate.root, realFile)) continue;
-    const bytes = await readRegularFile(realFile, MAX_INPUT_BYTES);
-    return { kind: 'inbound', bytes, name: inboundName };
+  if (!isInside(realRoot, realConv)) fail('inbound folder for this conversation is not available');
+  let realFile;
+  try {
+    realFile = await fsp.realpath(path.join(realConv, inboundName));
+  } catch {
+    fail('inbound file is not available for this conversation');
   }
-  fail('inbound file is not available for this conversation');
+  if (!isInside(realConv, realFile)) fail('inbound file is not available for this conversation');
+  const bytes = await readRegularFile(realFile, MAX_INPUT_BYTES);
+  return { kind: 'inbound', bytes, name: inboundName };
 }
 
-async function resolveArtifact(stateDir, handle) {
+function artifactBelongsToCaller(record, opts = {}) {
+  const agentId = typeof opts.agentId === 'string' ? opts.agentId.trim() : '';
+  const conversationId = typeof opts.conversationId === 'string' ? opts.conversationId.trim() : '';
+  const recordAgent = typeof record.agentId === 'string' ? record.agentId.trim() : '';
+  const recordConv = typeof record.conversationId === 'string' ? record.conversationId.trim() : '';
+  if (agentId && recordAgent && agentId === recordAgent) return true;
+  if (conversationId && recordConv && conversationId === recordConv) return true;
+  return false;
+}
+
+async function resolveArtifact(stateDir, handle, opts = {}) {
   const id = handle.slice('axle-artifact:'.length);
   const dir = path.join(stateDir, 'media', 'outbound', 'axle-artifacts');
   let realDir;
@@ -204,6 +217,17 @@ async function resolveArtifact(stateDir, handle) {
     fail('artifact handle is unknown or expired');
   }
   if (!record || record.id !== id || record.ext !== '.pptx') fail('artifact handle is not a PPTX');
+  const now = typeof opts.now === 'number' ? opts.now : Date.now();
+  if (
+    !Number.isFinite(record.createdAt) ||
+    now - record.createdAt > ARTIFACT_TTL_MS ||
+    record.createdAt > now + 60_000
+  ) {
+    fail('artifact handle is unknown or expired');
+  }
+  if (!artifactBelongsToCaller(record, opts)) {
+    fail('artifact handle does not belong to the calling persona or conversation');
+  }
   const filePath = path.join(realDir, `${id}.pptx`);
   const realFile = await fsp.realpath(filePath);
   if (!isInside(realDir, realFile)) fail('artifact handle is unknown or expired');
@@ -229,12 +253,12 @@ async function stageSource(raw, opts = {}) {
     if (typeof raw.artifact !== 'string' || !HANDLE_RE.test(raw.artifact.trim())) {
       fail('artifact must be an axle-artifact handle');
     }
-    return resolveArtifact(stateDir, raw.artifact.trim());
+    return resolveArtifact(stateDir, raw.artifact.trim(), opts);
   }
   fail('pass exactly one of inbound_name or artifact');
 }
 
-async function publishPptx(stateDir, bytes, name, agentId) {
+async function publishPptx(stateDir, bytes, name, agentId, conversationId) {
   const outbound = path.join(stateDir, 'media', 'outbound');
   await fsp.mkdir(path.join(outbound, 'axle-artifacts'), { recursive: true, mode: 0o750 });
   const dir = await fsp.realpath(path.join(outbound, 'axle-artifacts'));
@@ -260,6 +284,7 @@ async function publishPptx(stateDir, bytes, name, agentId) {
     name,
     mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     agentId,
+    conversationId: conversationId || '',
     width: null,
     height: null,
     createdAt: Date.now(),
@@ -316,9 +341,11 @@ function createTool(ctx, allowedAgents, opts = {}) {
     async execute(_toolCallId, params) {
       try {
         const args = validateArgs(params);
+        const conversationId = conversationOf(ctx, opts);
         const staged = await stageSource(args, {
           ...opts,
-          conversationId: conversationOf(ctx, opts),
+          agentId,
+          conversationId,
         });
         const result = duplicateSlides(staged.bytes, {
           slide: args.slide,
@@ -330,6 +357,7 @@ function createTool(ctx, allowedAgents, opts = {}) {
           result.buffer,
           args.name || 'duplicated-slides.pptx',
           agentId,
+          conversationId,
         );
         return {
           content: [
@@ -372,5 +400,6 @@ module.exports.register = register;
 module.exports.validateAllowedAgents = validateAllowedAgents;
 module.exports.validateArgs = validateArgs;
 module.exports.stageSource = stageSource;
+module.exports.conversationOf = conversationOf;
 module.exports.createTool = createTool;
 module.exports.duplicateSlides = duplicateSlides;
