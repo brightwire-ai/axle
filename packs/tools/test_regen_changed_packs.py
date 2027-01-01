@@ -121,7 +121,7 @@ class RegenChangedPacksTest(unittest.TestCase):
         for line in text.splitlines():
             if line.startswith("version:"):
                 return line.split(":", 1)[1].strip()
-        self.fail(f"no version in {pack}")
+        raise AssertionError(f"no version in {pack}")
 
     def manifest(self, pack: str) -> str:
         return (self.repo / "packs" / pack / "pack.yaml").read_text(encoding="utf-8")
