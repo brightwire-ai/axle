@@ -1189,6 +1189,39 @@ test('connector: unchanged modified time still refreshes a changed ACL without r
   assert.strictEqual(w.calls.acl.length, 1);
   assert.strictEqual(w.calls.acl[0].body.acl.site_id, 'site-b');
   assert.strictEqual(r.indexed, 1);
+
+  const failed = world({ tools: {}, indexed });
+  const fetchImpl = async (url, opts = {}) => {
+    if (String(url).endsWith('/acl') && opts.method === 'PATCH')
+      return { ok: false, status: 503, text: async () => 'unavailable' };
+    return failed.fetchImpl(url, opts);
+  };
+  const err = await runConnector({
+    name: 'sharepoint',
+    collection: 'sharepoint',
+    ragUrl: 'http://rag',
+    env: { ...ENV, RAG_RECONCILE: 'false' },
+    fetchImpl,
+    listItems: async () => ({
+      items: [
+        {
+          key: 'I1',
+          name: 'Site/file.txt',
+          modifiedAt: '2026-09-20T00:00:00Z',
+          acl: {
+            visibility: 'restricted',
+            source: 'sharepoint',
+            site_id: 'site-b',
+          },
+        },
+      ],
+    }),
+    fetchDocument: async () => {
+      throw new Error('ACL-only update must not download');
+    },
+  });
+  assert.strictEqual(err.skip_reasons.acl_update_failed, 1);
+  assert.strictEqual(err.error, 'acl update failed');
 });
 
 test('connector: RAG_EXCLUDE_PATH_REGEX skips (and reconciles away) matching paths; RAG_MAX_DOC_CHUNKS skips giant documents', async () => {

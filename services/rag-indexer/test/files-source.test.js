@@ -68,6 +68,47 @@ test('files: a complete listing deletes indexed rows for files removed from disk
   }
 });
 
+test('files: an existing root with no indexable files skips deletion', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-files-empty-'));
+  const calls = { deletes: [] };
+  const prev = { ...process.env };
+  process.env.RAG_API_TOKEN = 'tok';
+  process.env.RAG_RECONCILE = 'true';
+  try {
+    const result = await files.run({
+      filesRoot: root,
+      filesCollection: 'files',
+      ragUrl: 'http://rag',
+      fetchImpl: async (url, opts = {}) => {
+        const u = String(url);
+        const ok = (body) => ({
+          ok: true,
+          status: 200,
+          json: async () => body,
+          text: async () => JSON.stringify(body),
+        });
+        if (u.includes('/documents?'))
+          return ok([
+            { id: 'gone-id', source: 'file:///gone.md', metadata: { collection: 'files' } },
+          ]);
+        if (opts.method === 'DELETE') {
+          calls.deletes.push(u);
+          return ok({});
+        }
+        throw new Error(`unexpected ${opts.method || 'GET'} ${u}`);
+      },
+    });
+    assert.strictEqual(result.reconciled, 0);
+    assert.deepStrictEqual(calls.deletes, []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
 test('files: a missing root is an incomplete listing and does not reconcile', async () => {
   const missing = path.join(os.tmpdir(), `rag-files-missing-${Date.now()}`);
   const calls = { deletes: [] };

@@ -80,19 +80,6 @@ function storedAcl(prev) {
   return undefined;
 }
 
-async function readIndexedDocument(ragUrl, id, { fetchImpl }) {
-  const res = await fetchImpl(
-    `${ragUrl}/documents/${encodeURIComponent(id)}?access_all=true&chunks=0-99`,
-    { headers: rag._authHeaders() },
-  );
-  if (!res.ok) return null;
-  try {
-    return JSON.parse(await res.text());
-  } catch {
-    return null;
-  }
-}
-
 async function updateStoredAcl(ragUrl, id, acl, { fetchImpl }) {
   const res = await fetchImpl(`${ragUrl}/documents/${encodeURIComponent(id)}/acl`, {
     method: 'PATCH',
@@ -105,12 +92,9 @@ async function updateStoredAcl(ragUrl, id, acl, { fetchImpl }) {
 async function refreshAclIfChanged({ prev, nextAcl, ragUrl, fetchImpl, log, name, item }) {
   // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
   if (!prev || !prev.id) return false;
-  let stored = storedAcl(prev);
-  if (stored === undefined) {
-    const doc = await readIndexedDocument(ragUrl, prev.id, { fetchImpl });
-    // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
-    if (doc && doc.acl && typeof doc.acl === 'object') stored = doc.acl;
-  }
+  // Listing rows carry the stored ACL snapshot. Single-document reads may omit
+  // acl, so this path does not fetch /documents/{id} to compare.
+  const stored = storedAcl(prev);
   if (stored === undefined || aclKey(stored) === aclKey(nextAcl)) return false;
   await updateStoredAcl(ragUrl, prev.id, nextAcl, { fetchImpl });
   log(`${name}: acl updated ${item.name || item.key}`);
@@ -340,26 +324,29 @@ async function runConnector({
   // nonreconciling probes can still report their partial coverage without failing.
   const readFailed = Boolean(reasons.tool_error || reasons.fetch_failed || reasons.download_format);
   const incomplete =
-    (allowReconcile || requireComplete) &&
-    (!indexedDocs ||
-      listing.truncated ||
-      listing.partial ||
-      readFailed ||
-      Boolean(reasons.ingest_failed) ||
-      reconcileFailed > 0);
-  const error = !indexedDocs
-    ? 'index listing failed'
-    : listing.truncated
-      ? 'listing truncated'
-      : listing.partial
-        ? 'listing partial'
-        : readFailed
-          ? 'document read failed'
-          : reasons.ingest_failed
-            ? 'ingest failed'
-            : reconcileFailed
-              ? 'reconcile failed'
-              : null;
+    Boolean(reasons.acl_update_failed) ||
+    ((allowReconcile || requireComplete) &&
+      (!indexedDocs ||
+        listing.truncated ||
+        listing.partial ||
+        readFailed ||
+        Boolean(reasons.ingest_failed) ||
+        reconcileFailed > 0));
+  const error = reasons.acl_update_failed
+    ? 'acl update failed'
+    : !indexedDocs
+      ? 'index listing failed'
+      : listing.truncated
+        ? 'listing truncated'
+        : listing.partial
+          ? 'listing partial'
+          : readFailed
+            ? 'document read failed'
+            : reasons.ingest_failed
+              ? 'ingest failed'
+              : reconcileFailed
+                ? 'reconcile failed'
+                : null;
   return {
     source: name,
     indexed,

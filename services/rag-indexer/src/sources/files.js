@@ -273,6 +273,10 @@ async function run({
           log(`files: reconcile skipped (${collection}: listing incomplete)`);
           continue;
         }
+        if (live.size === 0) {
+          log(`files: reconcile skipped (${collection}: listing empty)`);
+          continue;
+        }
         for (const id of computeOrphans(indexedDocs, live, collection)) {
           try {
             await deleteDocument(ragUrl, id, { fetchImpl });
