@@ -564,7 +564,8 @@ def persona_seed_tool_findings_for_pack(pack_dir):
     if not os.path.isfile(path):
         return []
     try:
-        text = open(path, encoding="utf-8").read()
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
     except OSError as err:
         return [f"defaults/agents.local.json5: cannot read persona seed ({err})"]
     return persona_seed_tool_findings(text)
