@@ -3,13 +3,23 @@
  *
  *   - NS/SOA refuse
  *   - MX refuse unless force
+ *   - mail-authentication names refuse unless force
+ *   - multi-value TXT replace requires expected_values
  *   - zone pin rejects wrong zone id
  *   - writes disabled path: upsert/delete can run with execute:false after safety
  *   - server-level write gate message covered via pure check of WRITES pattern
  */
 
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
+import {
+  ChangeResourceRecordSetsCommand,
+  GetHostedZoneCommand,
+  ListHostedZonesCommand,
+  ListResourceRecordSetsCommand,
+  type ResourceRecordSet,
+  Route53Client,
+} from '@aws-sdk/client-route-53';
 import {
   assertWriteRecordType,
   DEFAULT_ALLOWED_WRITE_TYPES,
@@ -36,6 +46,81 @@ const unpinned: TenantCreds = {
   secretAccessKey: 'sec-bw',
   region: 'us-east-1',
 };
+
+const ZONE_NAME = 'example.com.';
+
+type StubState = {
+  zoneName: string;
+  records: ResourceRecordSet[];
+  getZoneCalls: number;
+  listZoneCalls: number;
+  listRecordCalls: number;
+  changeCalls: number;
+};
+
+const originalSend = Route53Client.prototype.send;
+
+function txtRecord(name: string, values: string[]): ResourceRecordSet {
+  return {
+    Name: name.endsWith('.') ? name : `${name}.`,
+    Type: 'TXT',
+    TTL: 300,
+    ResourceRecords: values.map((Value) => ({ Value })),
+  };
+}
+
+function installRoute53Stub(
+  opts: { zoneName?: string; records?: ResourceRecordSet[] } = {},
+): StubState {
+  const state: StubState = {
+    zoneName: opts.zoneName ?? ZONE_NAME,
+    records: opts.records ?? [],
+    getZoneCalls: 0,
+    listZoneCalls: 0,
+    listRecordCalls: 0,
+    changeCalls: 0,
+  };
+  // biome-ignore lint/suspicious/noExplicitAny: SDK send is overloaded; tests stub the prototype
+  (Route53Client.prototype as any).send = async (command: unknown) => {
+    if (command instanceof GetHostedZoneCommand) {
+      state.getZoneCalls += 1;
+      return {
+        HostedZone: {
+          Id: '/hostedzone/Z0500707184K07VLQ6O1Y',
+          Name: state.zoneName,
+        },
+      };
+    }
+    if (command instanceof ListHostedZonesCommand) {
+      state.listZoneCalls += 1;
+      return {
+        HostedZones: [
+          {
+            Id: '/hostedzone/Z0500707184K07VLQ6O1Y',
+            Name: state.zoneName,
+          },
+        ],
+        IsTruncated: false,
+      };
+    }
+    if (command instanceof ListResourceRecordSetsCommand) {
+      state.listRecordCalls += 1;
+      return { ResourceRecordSets: state.records, IsTruncated: false };
+    }
+    if (command instanceof ChangeResourceRecordSetsCommand) {
+      state.changeCalls += 1;
+      return { ChangeInfo: { Id: '/change/C123', Status: 'PENDING' } };
+    }
+    throw new Error(
+      `unexpected Route 53 command: ${(command as { constructor?: { name?: string } })?.constructor?.name}`,
+    );
+  };
+  return state;
+}
+
+afterEach(() => {
+  Route53Client.prototype.send = originalSend;
+});
 
 describe('normalizeHostedZoneId', () => {
   it('strips /hostedzone/ prefix', () => {
@@ -136,6 +221,7 @@ describe('upsert/delete safety without calling AWS', () => {
   });
 
   it('upsert with execute:false returns planned record without AWS', async () => {
+    const stub = installRoute53Stub();
     const result = await upsertRecord(pinned, {
       name: 'probe.tenant-c.com',
       type: 'TXT',
@@ -147,6 +233,7 @@ describe('upsert/delete safety without calling AWS', () => {
     assert.equal(result.record.Type, 'TXT');
     assert.equal(result.record.Name, 'probe.tenant-c.com.');
     assert.equal(result.change, undefined);
+    assert.equal(stub.changeCalls, 0);
   });
 
   it('delete requires values and refuses SOA', async () => {
@@ -174,6 +261,7 @@ describe('upsert/delete safety without calling AWS', () => {
   });
 
   it('delete with execute:false does not call AWS', async () => {
+    const stub = installRoute53Stub();
     const result = await deleteRecord(pinned, {
       name: 'probe.tenant-c.com',
       type: 'TXT',
@@ -183,6 +271,437 @@ describe('upsert/delete safety without calling AWS', () => {
     });
     assert.equal(result.change, undefined);
     assert.equal(result.hostedZoneId, 'Z0500707184K07VLQ6O1Y');
+    assert.equal(stub.changeCalls, 0);
+  });
+});
+
+describe('mail-authentication record guard', () => {
+  it('refuses apex TXT upsert unless force=true', async () => {
+    installRoute53Stub();
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: 'example.com',
+          type: 'TXT',
+          values: ['"v=spf1 include:example.test ~all"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+  });
+
+  it('refuses apex TXT delete unless force=true', async () => {
+    installRoute53Stub();
+    await assert.rejects(
+      () =>
+        deleteRecord(pinned, {
+          name: 'example.com.',
+          type: 'TXT',
+          values: ['"v=spf1 include:example.test ~all"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+  });
+
+  it('refuses _dmarc names unless force=true', async () => {
+    installRoute53Stub();
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: '_dmarc.example.com',
+          type: 'TXT',
+          values: ['"v=DMARC1; p=none"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        deleteRecord(pinned, {
+          name: '_dmarc.example.com',
+          type: 'TXT',
+          values: ['"v=DMARC1; p=none"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+  });
+
+  it('refuses _domainkey TXT and CNAME unless force=true', async () => {
+    installRoute53Stub();
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: 'selector._domainkey.example.com',
+          type: 'TXT',
+          values: ['"v=DKIM1; k=rsa; p=abc"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: 'selector._domainkey.example.com',
+          type: 'CNAME',
+          values: ['selector._domainkey.example.test'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+  });
+
+  it('allows mail-authentication mutations when force=true', async () => {
+    const stub = installRoute53Stub();
+    const apex = await upsertRecord(pinned, {
+      name: 'example.com',
+      type: 'TXT',
+      values: ['"v=spf1 include:example.test ~all"'],
+      force: true,
+      execute: false,
+    });
+    assert.equal(apex.record.Name, 'example.com.');
+    assert.equal(apex.change, undefined);
+
+    const dmarc = await deleteRecord(pinned, {
+      name: '_dmarc.example.com',
+      type: 'TXT',
+      values: ['"v=DMARC1; p=none"'],
+      force: true,
+      execute: false,
+    });
+    assert.equal(dmarc.record.Name, '_dmarc.example.com.');
+
+    const dkim = await upsertRecord(pinned, {
+      name: 'selector._domainkey.example.com',
+      type: 'CNAME',
+      values: ['selector._domainkey.example.test'],
+      force: true,
+      execute: false,
+    });
+    assert.equal(dkim.record.Type, 'CNAME');
+    assert.equal(stub.changeCalls, 0);
+  });
+
+  it('takes the zone apex from the hosted zone, not from the caller name', async () => {
+    const stub = installRoute53Stub({ zoneName: 'example.com.' });
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: 'example.com',
+          type: 'TXT',
+          values: ['"apex"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    const allowed = await upsertRecord(pinned, {
+      name: 'www.example.com',
+      type: 'TXT',
+      values: ['"not-apex"'],
+      execute: false,
+    });
+    assert.equal(allowed.record.Name, 'www.example.com.');
+    assert.ok(stub.getZoneCalls + stub.listZoneCalls >= 1);
+  });
+
+  it('caches the hosted zone lookup once per call', async () => {
+    const stub = installRoute53Stub({
+      records: [txtRecord('www.example.com.', ['"one"'])],
+    });
+    await upsertRecord(pinned, {
+      name: 'www.example.com',
+      type: 'TXT',
+      values: ['"two"'],
+      execute: false,
+    });
+    assert.equal(stub.getZoneCalls + stub.listZoneCalls, 1);
+  });
+});
+
+function octalEscape(label: string): string {
+  return [...label].map((ch) => `\\${ch.charCodeAt(0).toString(8).padStart(3, '0')}`).join('');
+}
+
+describe('mail-authentication guard canonical names', () => {
+  const dmarcOctal = `${octalEscape('_dmarc')}.example.com`;
+  const dkimOctal = `selector.${octalEscape('_domainkey')}.example.com`;
+  const apexOctal = `${octalEscape('e')}xample.com`;
+
+  it('refuses octal spellings of mail-authentication names unless force=true', async () => {
+    installRoute53Stub();
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: dmarcOctal,
+          type: 'TXT',
+          values: ['"v=DMARC1; p=none"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        deleteRecord(pinned, {
+          name: dmarcOctal,
+          type: 'TXT',
+          values: ['"v=DMARC1; p=none"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: dkimOctal,
+          type: 'TXT',
+          values: ['"v=DKIM1; k=rsa; p=abc"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        deleteRecord(pinned, {
+          name: dkimOctal,
+          type: 'TXT',
+          values: ['"v=DKIM1; k=rsa; p=abc"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: dkimOctal,
+          type: 'CNAME',
+          values: ['selector._domainkey.example.test'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        deleteRecord(pinned, {
+          name: dkimOctal,
+          type: 'CNAME',
+          values: ['selector._domainkey.example.test'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: apexOctal,
+          type: 'TXT',
+          values: ['"v=spf1 include:example.test ~all"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        deleteRecord(pinned, {
+          name: apexOctal,
+          type: 'TXT',
+          values: ['"v=spf1 include:example.test ~all"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+  });
+
+  it('allows octal spellings of mail-authentication names when force=true', async () => {
+    const stub = installRoute53Stub();
+    const dmarc = await upsertRecord(pinned, {
+      name: dmarcOctal,
+      type: 'TXT',
+      values: ['"v=DMARC1; p=none"'],
+      force: true,
+      execute: false,
+    });
+    const dkimTxt = await deleteRecord(pinned, {
+      name: dkimOctal,
+      type: 'TXT',
+      values: ['"v=DKIM1; k=rsa; p=abc"'],
+      force: true,
+      execute: false,
+    });
+    const dkimCname = await upsertRecord(pinned, {
+      name: dkimOctal,
+      type: 'CNAME',
+      values: ['selector._domainkey.example.test'],
+      force: true,
+      execute: false,
+    });
+    const apex = await deleteRecord(pinned, {
+      name: apexOctal,
+      type: 'TXT',
+      values: ['"v=spf1 include:example.test ~all"'],
+      force: true,
+      execute: false,
+    });
+    assert.equal(dmarc.change, undefined);
+    assert.equal(dkimTxt.change, undefined);
+    assert.equal(dkimCname.record.Type, 'CNAME');
+    assert.equal(apex.change, undefined);
+    assert.equal(stub.changeCalls, 0);
+  });
+
+  it('refuses mixed case plus octal escapes unless force=true', async () => {
+    installRoute53Stub();
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: `${octalEscape('_DMARC')}.Example.COM`,
+          type: 'TXT',
+          values: ['"v=DMARC1; p=none"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        deleteRecord(pinned, {
+          name: `Selector.${octalEscape('_DomainKey')}.EXAMPLE.COM`,
+          type: 'CNAME',
+          values: ['selector._domainkey.example.test'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: `${octalEscape('E')}XAMPLE.COM`,
+          type: 'TXT',
+          values: ['"apex"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+  });
+});
+
+describe('multi-value TXT upsert expected_values', () => {
+  it('refuses replace of a multi-value TXT set when expected_values is omitted', async () => {
+    installRoute53Stub({
+      records: [txtRecord('notes.example.com.', ['"alpha"', '"beta"'])],
+    });
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: 'notes.example.com',
+          type: 'TXT',
+          values: ['"gamma"'],
+          execute: false,
+        }),
+      /aws_route53_get_record/,
+    );
+  });
+
+  it('refuses replace when expected_values does not match current values', async () => {
+    installRoute53Stub({
+      records: [txtRecord('notes.example.com.', ['"alpha"', '"beta"'])],
+    });
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: 'notes.example.com',
+          type: 'TXT',
+          values: ['"gamma"'],
+          expected_values: ['"alpha"'],
+          execute: false,
+        }),
+      /expected_values/,
+    );
+  });
+
+  it('allows replace when expected_values matches current values order-insensitively', async () => {
+    const stub = installRoute53Stub({
+      records: [txtRecord('notes.example.com.', ['"alpha"', '"beta"'])],
+    });
+    const result = await upsertRecord(pinned, {
+      name: 'notes.example.com',
+      type: 'TXT',
+      values: ['"gamma"'],
+      expected_values: ['"beta"', '"alpha"'],
+      execute: false,
+    });
+    assert.equal(result.record.Name, 'notes.example.com.');
+    assert.deepEqual(
+      result.record.ResourceRecords?.map((r) => r.Value),
+      ['"gamma"'],
+    );
+    assert.equal(stub.changeCalls, 0);
+  });
+
+  it('allows single-value TXT replace without expected_values', async () => {
+    installRoute53Stub({
+      records: [txtRecord('notes.example.com.', ['"only"'])],
+    });
+    const result = await upsertRecord(pinned, {
+      name: 'notes.example.com',
+      type: 'TXT',
+      values: ['"next"'],
+      execute: false,
+    });
+    assert.equal(result.change, undefined);
+  });
+});
+
+describe('A/AAAA/CNAME writes elsewhere stay unchanged', () => {
+  it('upserts A, AAAA, and CNAME without force', async () => {
+    const stub = installRoute53Stub();
+    const a = await upsertRecord(pinned, {
+      name: 'www.example.com',
+      type: 'A',
+      values: ['192.0.2.10'],
+      execute: false,
+    });
+    const aaaa = await upsertRecord(pinned, {
+      name: 'www.example.com',
+      type: 'AAAA',
+      values: ['2001:db8::10'],
+      execute: false,
+    });
+    const cname = await upsertRecord(pinned, {
+      name: 'cdn.example.com',
+      type: 'CNAME',
+      values: ['cdn.example.test'],
+      execute: false,
+    });
+    assert.equal(a.record.Type, 'A');
+    assert.equal(aaaa.record.Type, 'AAAA');
+    assert.equal(cname.record.Type, 'CNAME');
+    assert.equal(stub.changeCalls, 0);
+  });
+
+  it('deletes A, AAAA, and CNAME without force', async () => {
+    installRoute53Stub();
+    const a = await deleteRecord(pinned, {
+      name: 'www.example.com',
+      type: 'A',
+      values: ['192.0.2.10'],
+      execute: false,
+    });
+    const aaaa = await deleteRecord(pinned, {
+      name: 'www.example.com',
+      type: 'AAAA',
+      values: ['2001:db8::10'],
+      execute: false,
+    });
+    const cname = await deleteRecord(pinned, {
+      name: 'cdn.example.com',
+      type: 'CNAME',
+      values: ['cdn.example.test'],
+      execute: false,
+    });
+    assert.equal(a.change, undefined);
+    assert.equal(aaaa.change, undefined);
+    assert.equal(cname.change, undefined);
   });
 });
 

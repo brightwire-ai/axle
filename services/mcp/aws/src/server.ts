@@ -7,7 +7,7 @@
  * that slug to the tenant's credentials (credsFor) and nothing else. Ported from the
  * legacy hub mcp-aws: bearer/SPOKE_TOKENS resolution replaced by the gateway header,
  * AWS__<SLUG>__* env replaced by int--aws--<slug>--<KEY> read at request time;
- * tools and client unchanged. Route53 safety rules (never NS/SOA, zone pin) unchanged; aws_route53_delete_record is destructive.
+ * tools and client unchanged. Route53 safety rules (never NS/SOA, MX and mail-authentication records need force, zone pin) unchanged; aws_route53_delete_record is destructive.
  *
  * Endpoints:
  *   GET  /healthz   -> 200 (no tenant)
@@ -247,19 +247,33 @@ export function buildMcpServer(
       description:
         "WHAT: UPSERT a Route 53 resource record set (create or replace) for THIS spoke's AWS account. " +
         'WHEN to use: Point A/AAAA/CNAME/TXT at a new target after hub cert/ingress readiness (e.g. Ghost BYO DNS). ' +
-        'WHEN NOT: Never for NS/SOA. Do not touch MX unless force=true and you intend mail changes. ' +
+        'WHEN NOT: Never for NS/SOA. Do not touch MX or mail-authentication records unless force=true. ' +
+        'Replacing a multi-value TXT set requires expected_values matching the current values; fetch with aws_route53_get_record first. ' +
         'Requires AWS_WRITES_ENABLED=true on the server. Default types only: A, AAAA, CNAME, TXT. ' +
         'Refuse if writes disabled or safety checks fail — no partial AWS call.',
       inputSchema: {
         name: z.string().describe('DNS name to upsert'),
-        type: z.string().describe('Record type (A/AAAA/CNAME/TXT; MX only with force=true)'),
+        type: z
+          .string()
+          .describe(
+            'Record type (A/AAAA/CNAME/TXT; MX and mail-authentication records only with force=true)',
+          ),
         values: z
           .array(z.string())
           .min(1)
           .describe('Record values (e.g. IP, hostname, TXT string)'),
+        expected_values: z
+          .array(z.string())
+          .optional()
+          .describe(
+            'Current TXT values (order-insensitive). Required when replacing a multi-value TXT set.',
+          ),
         ttl: z.number().int().min(0).max(86400).optional().describe('TTL seconds (default 300)'),
         hosted_zone_id: z.string().optional().describe('Hosted zone id; optional if pin set'),
-        force: z.boolean().optional().describe('Required true to mutate protected types like MX'),
+        force: z
+          .boolean()
+          .optional()
+          .describe('Required true to mutate MX or mail-authentication records'),
         comment: z.string().optional().describe('Optional change batch comment'),
       },
     },
@@ -277,6 +291,7 @@ export function buildMcpServer(
           name: a.name,
           type: a.type,
           values: a.values,
+          expected_values: a.expected_values,
           ttl: a.ttl,
           force: a.force,
           comment: a.comment,
@@ -304,11 +319,15 @@ export function buildMcpServer(
       description:
         'WHAT: DELETE a Route 53 resource record set for THIS spoke. Requires exact name, type, and values matching the existing set. ' +
         'WHEN to use: Remove a probe TXT, old CNAME, or superseded A record after cutover verification. ' +
-        'WHEN NOT: Never for NS/SOA. Do not delete MX unless force=true. Do not guess values — fetch with get_record first. ' +
+        'WHEN NOT: Never for NS/SOA. Do not delete MX or mail-authentication records unless force=true. Do not guess values — fetch with get_record first. ' +
         'Requires AWS_WRITES_ENABLED=true. Fails closed if writes disabled (no AWS call).',
       inputSchema: {
         name: z.string().describe('DNS name to delete'),
-        type: z.string().describe('Record type (A/AAAA/CNAME/TXT; MX only with force=true)'),
+        type: z
+          .string()
+          .describe(
+            'Record type (A/AAAA/CNAME/TXT; MX and mail-authentication records only with force=true)',
+          ),
         values: z
           .array(z.string())
           .min(1)
@@ -321,7 +340,10 @@ export function buildMcpServer(
           .optional()
           .describe('TTL of the existing set (default 300; must match for DELETE)'),
         hosted_zone_id: z.string().optional().describe('Hosted zone id; optional if pin set'),
-        force: z.boolean().optional().describe('Required true to mutate protected types like MX'),
+        force: z
+          .boolean()
+          .optional()
+          .describe('Required true to mutate MX or mail-authentication records'),
         comment: z.string().optional().describe('Optional change batch comment'),
       },
     },

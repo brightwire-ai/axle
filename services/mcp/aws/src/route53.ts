@@ -4,6 +4,8 @@
  * Safety:
  *   - Always refuse NS / SOA mutations
  *   - Refuse MX unless force=true
+ *   - Refuse mail-authentication records unless force=true
+ *   - Multi-value TXT replace requires expected_values matching the current set
  *   - Default allowlist for writes: A / AAAA / CNAME / TXT
  *   - If tenant has route53HostedZoneId pin, reject other zone ids
  */
@@ -14,6 +16,7 @@ import {
   type ResourceRecordSet,
   type RRType,
   r53ChangeResourceRecordSets,
+  r53GetHostedZone,
   r53ListHostedZones,
   r53ListResourceRecordSets,
 } from './aws.js';
@@ -93,6 +96,127 @@ function ensureFqdn(name: string): string {
   return n.endsWith('.') ? n : `${n}.`;
 }
 
+/** Marker for a decoded `\056` so a literal dot inside a label is not a separator. */
+const ESCAPED_DOT = '\u0000';
+
+function decodeRoute53OctalEscapes(name: string): string {
+  return name.replace(/\\([0-7]{3})/g, (_match, oct: string) => {
+    const code = Number.parseInt(oct, 8);
+    if (code === 0o056) return ESCAPED_DOT;
+    return String.fromCharCode(code);
+  });
+}
+
+/**
+ * Canonical Route 53 name for safety comparisons: trim, decode octal escapes,
+ * lowercase, collapse repeated trailing dots, strip a leading dot, one trailing dot.
+ */
+export function canonicalRecordName(name: string): string {
+  let n = (name ?? '').trim();
+  if (!n) throw new Route53SafetyError('record name is required');
+  n = decodeRoute53OctalEscapes(n).toLowerCase();
+  n = n.replace(/^\.+/, '').replace(/\.+$/, '');
+  if (!n) throw new Route53SafetyError('record name is required');
+  return `${n}.`;
+}
+
+function dnsLabels(name: string): string[] {
+  return canonicalRecordName(name).replace(/\.$/, '').split('.').filter(Boolean);
+}
+
+function isDmarcName(name: string): boolean {
+  return dnsLabels(name)[0] === '_dmarc';
+}
+
+function hasDomainkeyLabel(name: string): boolean {
+  return dnsLabels(name).includes('_domainkey');
+}
+
+function recordValues(record: ResourceRecordSet | null): string[] {
+  return (record?.ResourceRecords ?? []).map((r) => String(r.Value ?? '').trim()).filter(Boolean);
+}
+
+function sameValues(left: string[], right: string[]): boolean {
+  const a = left
+    .map((v) => String(v).trim())
+    .filter(Boolean)
+    .sort();
+  const b = right
+    .map((v) => String(v).trim())
+    .filter(Boolean)
+    .sort();
+  if (a.length !== b.length) return false;
+  return a.every((v, i) => v === b[i]);
+}
+
+type RequestCache = {
+  zoneName?: string;
+};
+
+async function hostedZoneApex(
+  creds: TenantCreds,
+  zoneId: string,
+  cache: RequestCache,
+): Promise<string> {
+  if (cache.zoneName) return cache.zoneName;
+  const zone = await r53GetHostedZone(creds, zoneId);
+  const name = (zone.Name ?? '').trim();
+  if (!name) {
+    throw new Route53SafetyError('hosted zone name is unavailable');
+  }
+  cache.zoneName = canonicalRecordName(name);
+  return cache.zoneName;
+}
+
+async function assertMailAuthWrite(
+  creds: TenantCreds,
+  zoneId: string,
+  name: string,
+  type: string,
+  force: boolean | undefined,
+  cache: RequestCache,
+): Promise<void> {
+  if (force) return;
+  const fqdn = canonicalRecordName(name);
+  const t = type.toUpperCase();
+  let mailAuth = isDmarcName(fqdn);
+  if (!mailAuth && (t === 'TXT' || t === 'CNAME') && hasDomainkeyLabel(fqdn)) {
+    mailAuth = true;
+  }
+  if (!mailAuth && t === 'TXT') {
+    const apex = await hostedZoneApex(creds, zoneId, cache);
+    mailAuth = fqdn === apex;
+  }
+  if (mailAuth) {
+    throw new Route53SafetyError(
+      `Refusing to mutate ${t} records unless force=true (mail protection)`,
+    );
+  }
+}
+
+async function assertTxtReplaceGuard(
+  creds: TenantCreds,
+  zoneId: string,
+  name: string,
+  type: string,
+  expectedValues: string[] | undefined,
+): Promise<void> {
+  if (type !== 'TXT') return;
+  const { record } = await getRecord(creds, { hostedZoneId: zoneId, name, type });
+  const current = recordValues(record);
+  if (expectedValues != null) {
+    if (!sameValues(expectedValues, current)) {
+      throw new Route53SafetyError('expected_values does not match the current TXT record set');
+    }
+    return;
+  }
+  if (current.length > 1) {
+    throw new Route53SafetyError(
+      'Refusing to replace a multi-value TXT set without expected_values; fetch with aws_route53_get_record first',
+    );
+  }
+}
+
 function buildRecordSet(opts: {
   name: string;
   type: string;
@@ -132,7 +256,7 @@ export async function getRecord(
   opts: { hostedZoneId?: string | null; name: string; type: string },
 ): Promise<{ hostedZoneId: string; record: ResourceRecordSet | null }> {
   const zoneId = resolveHostedZoneId(creds, opts.hostedZoneId);
-  const wantName = ensureFqdn(opts.name).toLowerCase();
+  const wantName = canonicalRecordName(opts.name);
   const wantType = (opts.type ?? '').trim().toUpperCase();
   if (!wantType) throw new Route53SafetyError('record type is required');
 
@@ -143,9 +267,16 @@ export async function getRecord(
     maxItems: 100,
   });
   const match =
-    records.find(
-      (r) => (r.Name ?? '').toLowerCase() === wantName && (r.Type ?? '').toUpperCase() === wantType,
-    ) ?? null;
+    records.find((r) => {
+      try {
+        return (
+          canonicalRecordName(r.Name ?? '') === wantName &&
+          (r.Type ?? '').toUpperCase() === wantType
+        );
+      } catch {
+        return false;
+      }
+    }) ?? null;
   return { hostedZoneId: zoneId, record: match };
 }
 
@@ -155,9 +286,10 @@ export type UpsertInput = {
   type: string;
   ttl?: number;
   values: string[];
+  expected_values?: string[];
   force?: boolean;
   comment?: string;
-  /** When false, skip AWS call (used by write gate tests / dry paths). Default true. */
+  /** When false, skip the change call (used by write gate tests / dry paths). Default true. */
   execute?: boolean;
 };
 
@@ -167,6 +299,9 @@ export async function upsertRecord(
 ): Promise<{ hostedZoneId: string; change?: ChangeInfo; record: ResourceRecordSet }> {
   const type = assertWriteRecordType(input.type, { force: input.force });
   const zoneId = resolveHostedZoneId(creds, input.hostedZoneId);
+  const cache: RequestCache = {};
+  await assertMailAuthWrite(creds, zoneId, input.name, type, input.force, cache);
+  await assertTxtReplaceGuard(creds, zoneId, input.name, type, input.expected_values);
   const ttl = input.ttl != null && input.ttl > 0 ? input.ttl : 300;
   const record = buildRecordSet({
     name: input.name,
@@ -206,6 +341,8 @@ export async function deleteRecord(
 ): Promise<{ hostedZoneId: string; change?: ChangeInfo; record: ResourceRecordSet }> {
   const type = assertWriteRecordType(input.type, { force: input.force });
   const zoneId = resolveHostedZoneId(creds, input.hostedZoneId);
+  const cache: RequestCache = {};
+  await assertMailAuthWrite(creds, zoneId, input.name, type, input.force, cache);
   if (!input.values?.length) {
     throw new Route53SafetyError('delete requires exact values[] to match the existing record set');
   }
