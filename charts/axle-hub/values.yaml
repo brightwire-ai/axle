@@ -2974,6 +2974,9 @@ mcp:
   #        sendAs: [assistant@example.com]       # replaces OUTLOOK_MAIL_SEND_ALLOWLIST for this tenant
   #        allowedRecipientDomains: [example.com]  # to/cc/bcc and, unless allowExternalAttendees, attendees
   #        mailReadMailboxes: [agent@example.com, intake@example.com]  # optional: the only mailboxes mail read may touch
+  #        # personScope: off                 # default off; enforce limits a verified human to their mailbox
+  #        # personScopeServiceIdentities: [ingest]
+  #        # personMailboxes: { alex@example.com: [intake@example.com] }
   #  gmail:   # Gmail read + drafts + opt-in persona/allowlist-scoped send via keyless DWD (services/mcp/gmail/README.md)
   #    enabled: true
   #    image: registry.example.com/axle/mcp-gmail@sha256:...
@@ -2998,6 +3001,11 @@ mcp:
   #      GDRIVE_WRITES_ENABLED: "true"
   #      # GDRIVE_DEFAULT_SHARE_DOMAIN: "example.com"   # optional server fallback; tenant DEFAULT_SHARE_DOMAIN wins, and the domain must be internal
   #      # GDRIVE_DEFAULT_SHARE_ROLE: "writer"          # reader | commenter | writer; default writer
+  #    # tenantPolicy:
+  #    #   example:
+  #    #     internalDomains: [example.com]
+  #    #     # personScope: off               # default off; enforce limits Meet transcripts to the verified human
+  #    #     # personScopeServiceIdentities: [ingest]
   #  sharepoint:  # sites, files, and (opt-in) site provisioning. See services/mcp/sharepoint/README.md.
   #    enabled: true
   #    image: registry.example.com/axle/mcp-sharepoint@sha256:...

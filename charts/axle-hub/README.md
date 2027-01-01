@@ -612,9 +612,13 @@ without `subPath` so the server's per-request reads see a merged change within a
 no restart. Every slug must be in `mcp.servers.<name>.tenants` (render fails otherwise). The
 schema checks the mcp-outlook keys strictly (`$defs.outlookTenantPolicy`: `mailRead`,
 `mailWrites`, `mailDrafts`, `draftMailboxes`, `calendarWrites`, `allowExternalAttendees`, `calendarMailboxes`,
-`sendAs`, `allowedRecipientDomains`, `mailReadMailboxes`) and the
+`sendAs`, `allowedRecipientDomains`, `mailReadMailboxes`, `personScope`,
+`personScopeServiceIdentities`, `personMailboxes`) and the
 mcp-gmail keys (`$defs.gmailTenantPolicy`: `mailDrafts`, `draftMailboxes`, `mailDraftDeletes`,
-`allowedDraftRecipientDomains`, and opt-in `mailSend: { persona, mailbox, allowedRecipients }`); other servers take a free-form object. No `tenantPolicy` renders nothing extra. For mcp-outlook, once any tenant has
+`allowedDraftRecipientDomains`, and opt-in `mailSend: { persona, mailbox, allowedRecipients }`),
+mcp-fireflies (`$defs.firefliesTenantPolicy`: `personScope`, `personScopeServiceIdentities`) and
+mcp-gdrive (`$defs.gdriveTenantPolicy`: `internalDomains`, `personScope`, `personScopeServiceIdentities`);
+other servers take a free-form object. `personScope` defaults to `off`. No `tenantPolicy` renders nothing extra. For mcp-outlook, once any tenant has
 an entry every write and mail read is a per-tenant opt-in (a listed tenant without an entry gets
 none), so turning an env write flag on for one tenant does not open the others.
 

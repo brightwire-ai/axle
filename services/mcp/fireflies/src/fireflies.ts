@@ -78,6 +78,21 @@ query Transcripts($fromDate: DateTime, $toDate: DateTime, $limit: Int, $skip: In
   }
 }`;
 
+const LIST_QUERY_SCOPE = `
+query Transcripts($fromDate: DateTime, $toDate: DateTime, $limit: Int, $skip: Int, $participants: [String!], $hostEmail: String) {
+  transcripts(fromDate: $fromDate, toDate: $toDate, limit: $limit, skip: $skip, participants: $participants, host_email: $hostEmail) {
+    id
+    title
+    date
+    duration
+    host_email
+    organizer_email
+    participants
+    meeting_attendees { displayName email name }
+    transcript_url
+  }
+}`;
+
 const SUMMARY_FIELDS = `
     id
     title
@@ -116,6 +131,17 @@ ${SUMMARY_FIELDS}
   }
 }`;
 
+const GET_QUERY_SCOPE = `
+query Transcript($id: String!) {
+  transcript(id: $id) {
+    id
+    host_email
+    organizer_email
+    participants
+    meeting_attendees { displayName email name }
+  }
+}`;
+
 const GET_QUERY_FULL = `
 query Transcript($id: String!) {
   transcript(id: $id) {
@@ -133,9 +159,12 @@ export interface ListOpts {
   hostEmail?: string;
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
-export async function listTranscripts(creds: TenantCreds, opts: ListOpts = {}): Promise<any[]> {
-  const data = await gql(creds, LIST_QUERY, {
+export async function listTranscripts(
+  creds: TenantCreds,
+  opts: ListOpts & { personScope?: boolean } = {},
+  // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+): Promise<any[]> {
+  const data = await gql(creds, opts.personScope ? LIST_QUERY_SCOPE : LIST_QUERY, {
     fromDate: opts.fromDate,
     toDate: opts.toDate,
     limit: Math.min(opts.limit ?? 10, 50),
@@ -160,6 +189,16 @@ export async function getTranscript(
   const includeSentences = opts.includeSentences !== false;
   const query = includeSentences ? GET_QUERY_FULL : GET_QUERY_SUMMARY;
   const data = await gql(creds, query, { id });
+  return data?.transcript ?? null;
+}
+
+/** Membership fields only, used under personScope=enforce before any transcript content is fetched. */
+export async function getTranscriptScope(
+  creds: TenantCreds,
+  id: string,
+  // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+): Promise<any> {
+  const data = await gql(creds, GET_QUERY_SCOPE, { id });
   return data?.transcript ?? null;
 }
 

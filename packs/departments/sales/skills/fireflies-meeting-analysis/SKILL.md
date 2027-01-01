@@ -23,7 +23,8 @@ owns the *job* against its own CRM and Planka.
 
 - **Hub owns:** the `mcp-fireflies` MCP server (holds the Fireflies API key, enforces
   token→slug isolation, read-only), this skill, and Fireflies-as-a-recommended-default
-  in provisioning.
+  in provisioning. Optional tenant `personScope` defaults to `off`. When it is `enforce`,
+  a verified human receives only transcripts they organized or attended.
 - **Spoke owns:** its nightly cron, the attendee→CRM match logic, the CRM note format,
   the Planka cards, and its own idempotency state. Business logic lives here, NOT at the
   hub. The hub never authors data into a tenant.

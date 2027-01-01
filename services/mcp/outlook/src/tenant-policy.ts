@@ -15,7 +15,10 @@
  *     "allowedRecipientDomains": ["example.com"], // to/cc/bcc and, unless allowExternalAttendees, event attendees
  *     "mailReadMailboxes": ["agent@example.com"], // optional: the only mailboxes mail read may touch
  *     "draftMailboxes": ["agent@example.com"],    // optional: the only mailboxes that may hold drafts
- *     "calendarMailboxes": ["agent@example.com"]  // the only mailboxes create/update/cancel may change
+ *     "calendarMailboxes": ["agent@example.com"], // the only mailboxes create/update/cancel may change
+ *     "personScope": "off",              // off (default) | enforce: per-person mail read
+ *     "personScopeServiceIdentities": ["ingest"], // ingest/service identities that keep tenant-wide mail read
+ *     "personMailboxes": { "alex@example.com": ["intake@example.com"] } // extra mailboxes mapped to an actor
  *   }
  *
  * mailReadMailboxes narrows mail read (it never turns it on): when set, outlook_list_mailboxes
@@ -56,6 +59,13 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  PERSON_SCOPE_KEYS,
+  type PersonScopeMode,
+  parsePersonMailboxes,
+  parsePersonScopeMode,
+  parseServiceIdentities,
+} from './person-scope.js';
 import { mailWritesGateMessage, type OutlookPolicy, writesGateMessage } from './policy.js';
 import { normalizeDomain, parseStrictAddress } from './recipients.js';
 
@@ -75,6 +85,7 @@ export const TENANT_POLICY_KEYS: readonly string[] = [
   'mailReadMailboxes',
   'draftMailboxes',
   'calendarMailboxes',
+  ...PERSON_SCOPE_KEYS,
 ];
 
 export type TenantPolicy = {
@@ -95,6 +106,12 @@ export type TenantPolicy = {
   draftMailboxes?: string[];
   /** Lowercase mailbox addresses; the only calendars create/update/cancel may change once tenant policies are in use. */
   calendarMailboxes?: string[];
+  /** off (default) keeps tenant-wide mail read; enforce limits a verified human to their mailboxes. */
+  personScope?: PersonScopeMode;
+  /** Ingest/service identities that keep tenant-wide mail read under enforce. */
+  personScopeServiceIdentities?: string[];
+  /** Extra mailboxes a verified human actor may read, keyed by actor email. */
+  personMailboxes?: Record<string, string[]>;
 };
 
 export type TenantPolicyStatus = {
@@ -167,6 +184,12 @@ export function parseTenantPolicy(raw: unknown): TenantPolicy {
   if (obj.calendarMailboxes !== undefined) {
     policy.calendarMailboxes = mailboxAddressList(obj.calendarMailboxes, 'calendarMailboxes');
   }
+  const mode = parsePersonScopeMode(obj.personScope);
+  if (mode !== undefined) policy.personScope = mode;
+  const ids = parseServiceIdentities(obj.personScopeServiceIdentities);
+  if (ids !== undefined) policy.personScopeServiceIdentities = ids;
+  const mapped = parsePersonMailboxes(obj.personMailboxes);
+  if (mapped !== undefined) policy.personMailboxes = mapped;
   return policy;
 }
 

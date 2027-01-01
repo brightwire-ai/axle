@@ -6,7 +6,9 @@
  * change applies without a restart.
  *
  *   {
- *     "internalDomains": ["example.com"]   // the tenant's own email domains; turns on internal sharing
+ *     "internalDomains": ["example.com"],  // the tenant's own email domains; turns on internal sharing
+ *     "personScope": "off",               // off (default) | enforce: per-person Meet transcript reads
+ *     "personScopeServiceIdentities": ["ingest"]
  *   }
  *
  * Sharing is internal-only (Casey 2026-10-08, amending Workspace PRD F23): gdrive_share grants access only to
@@ -16,14 +18,22 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import {
+  PERSON_SCOPE_KEYS,
+  type PersonScopeMode,
+  parsePersonScopeMode,
+  parseServiceIdentities,
+} from './person-scope.js';
 import { SafetyError } from './policy.js';
 
 const SLUG_RE = /^[a-z][a-z0-9-]{1,22}$/;
 const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-const KNOWN_KEYS = new Set(['internalDomains']);
+const KNOWN_KEYS = new Set(['internalDomains', ...PERSON_SCOPE_KEYS]);
 
 export interface GdriveTenantPolicy {
   internalDomains: string[];
+  personScope?: PersonScopeMode;
+  personScopeServiceIdentities?: string[];
 }
 
 export type TenantPolicyStatus =
@@ -49,7 +59,12 @@ export function parseTenantPolicy(raw: unknown): GdriveTenantPolicy {
       throw new Error(`internalDomains entry '${String(entry).slice(0, 60)}' is not a domain`);
     if (!internalDomains.includes(d)) internalDomains.push(d);
   }
-  return { internalDomains };
+  const policy: GdriveTenantPolicy = { internalDomains };
+  const mode = parsePersonScopeMode((raw as Record<string, unknown>).personScope);
+  if (mode !== undefined) policy.personScope = mode;
+  const ids = parseServiceIdentities((raw as Record<string, unknown>).personScopeServiceIdentities);
+  if (ids !== undefined) policy.personScopeServiceIdentities = ids;
+  return policy;
 }
 
 export interface TenantPolicySource {

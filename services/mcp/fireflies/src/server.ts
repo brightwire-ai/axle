@@ -19,9 +19,23 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
-import { getTranscript, listTranscripts } from './fireflies.js';
+import { getTranscript, getTranscriptScope, listTranscripts } from './fireflies.js';
 import { fmtList, fmtTranscript } from './format.js';
+import {
+  type CallerIdentity,
+  DENIED_TRANSCRIPT,
+  decidePersonScope,
+  NO_CALLER,
+  resolveCaller,
+  transcriptIncludesActor,
+} from './person-scope.js';
 import { TenantHeader } from './tenant-header.js';
+import {
+  NO_TENANT_POLICY,
+  personScopePolicy,
+  type TenantPolicyStatus,
+  tenantPolicySourceFromEnv,
+} from './tenant-policy.js';
 // biome-ignore lint/correctness/noUnusedImports: removal can drop a module side effect
 import { credSourceFromEnv, NotConfiguredError, TenantResolver } from './tenants.js';
 
@@ -39,7 +53,15 @@ function err(text: string) {
   return { content: [{ type: 'text' as const, text }], isError: true };
 }
 
-export function buildMcpServer(slug: string, resolver: TenantResolver): McpServer {
+export function buildMcpServer(
+  slug: string,
+  resolver: TenantResolver,
+  tenantPolicy: TenantPolicyStatus = NO_TENANT_POLICY,
+  caller: CallerIdentity = NO_CALLER,
+): McpServer {
+  const scopePolicy = personScopePolicy(tenantPolicy);
+  const person = decidePersonScope(scopePolicy, caller, slug);
+  const policyInvalid = tenantPolicy.state === 'invalid';
   const mcp = new McpServer({ name: 'mcp-fireflies', version: VERSION });
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
@@ -87,6 +109,12 @@ export function buildMcpServer(slug: string, resolver: TenantResolver): McpServe
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
     async (a: any) => {
       try {
+        if (policyInvalid) {
+          return err(
+            `Fireflies tenant policy for '${slug}' is invalid (${tenantPolicy.state === 'invalid' ? tenantPolicy.error : 'invalid'}); refusing list_transcripts`,
+          );
+        }
+        if (person.kind === 'refuse') return err(person.error);
         const creds = resolver.credsFor(slug);
         const rows = await listTranscripts(creds, {
           fromDate: a.fromDate,
@@ -94,8 +122,13 @@ export function buildMcpServer(slug: string, resolver: TenantResolver): McpServe
           limit: a.limit ?? 10,
           participants: a.participants,
           hostEmail: a.hostEmail,
+          personScope: person.kind === 'human',
         });
-        return ok(fmtList(rows));
+        const visible =
+          person.kind === 'human'
+            ? rows.filter((r) => transcriptIncludesActor(r, person.email))
+            : rows;
+        return ok(fmtList(visible));
         // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
       } catch (e: any) {
         return err(e?.message ?? String(e));
@@ -121,8 +154,20 @@ export function buildMcpServer(slug: string, resolver: TenantResolver): McpServe
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
     async (a: any) => {
       try {
+        if (policyInvalid) {
+          return err(
+            `Fireflies tenant policy for '${slug}' is invalid (${tenantPolicy.state === 'invalid' ? tenantPolicy.error : 'invalid'}); refusing get_transcript`,
+          );
+        }
+        if (person.kind === 'refuse') return err(person.error);
         const creds = resolver.credsFor(slug);
         const includeSentences = a.includeSentences !== false;
+        if (person.kind === 'human') {
+          const scope = await getTranscriptScope(creds, a.id);
+          if (!scope || !transcriptIncludesActor(scope, person.email)) {
+            return err(DENIED_TRANSCRIPT);
+          }
+        }
         const t = await getTranscript(creds, a.id, { includeSentences });
         return ok(fmtTranscript(t, { includeSentences }));
         // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
@@ -137,6 +182,7 @@ export function buildMcpServer(slug: string, resolver: TenantResolver): McpServe
 
 export function createApp(env: NodeJS.ProcessEnv = process.env) {
   const resolver = new TenantResolver(credSourceFromEnv(env));
+  const tenantPolicies = tenantPolicySourceFromEnv(env);
   const pubKey = env.AXLE_TENANT_PUBLIC_KEY_FILE
     ? readFileSync(env.AXLE_TENANT_PUBLIC_KEY_FILE, 'utf8')
     : (env.AXLE_TENANT_PUBLIC_KEY ?? null);
@@ -170,7 +216,8 @@ export function createApp(env: NodeJS.ProcessEnv = process.env) {
       return;
     }
     try {
-      const server = buildMcpServer(slug, resolver);
+      const caller = resolveCaller(req.headers, { publicKeyPem: pubKey || null });
+      const server = buildMcpServer(slug, resolver, tenantPolicies.forSlug(slug), caller);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       res.on('close', () => {
         transport.close();
@@ -211,7 +258,7 @@ export function createApp(env: NodeJS.ProcessEnv = process.env) {
       id: null,
     }),
   );
-  return { app, resolver, tenantHeader };
+  return { app, resolver, tenantHeader, tenantPolicies };
 }
 
 if (process.argv[1] && /server\.js$/.test(process.argv[1])) {

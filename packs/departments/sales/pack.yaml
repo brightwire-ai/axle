@@ -15,7 +15,8 @@ name: sales
 # 0.1.62 (2026-12-26): compatibility.openclaw is >=2026.9.5 <2026.11.0, so the range contains the pinned
 #   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
 # 0.1.63 (2026-12-27): persona AGENTS.md routes sub-agent jobs via a Planka card dispatched by main instead of task sessions_spawn. Bakes spoke-base 0.4.118.
-version: 0.1.64
+# 0.1.65 (2027-01-01): fireflies-meeting-analysis notes optional tenant personScope (default off).
+version: 0.1.65
 description: 'Sales department pack: sales engineering and vertical markets personas with CRM, calendar, meeting-analysis,
   Gmail (read-only reads, governed drafts, opt-in scoped send) and web search doctrine (serpapi and shopping search live here, not in
   spoke-base). Composes on spoke-base.'
@@ -192,7 +193,7 @@ files:
   - path: defaults/personas/santiago-sales/SOUL.md
     sha256: 55215860df1a573ccda68f9449b728be4b2aa639000e950faf9ff7a352b2b56f
   - path: skills/fireflies-meeting-analysis/SKILL.md
-    sha256: 18d984dd6bd8c0a59031c466b81ca6469f135b37df812ba74679ef5c2bd2ef04
+    sha256: a1636cc103867337a9336ae8f5399085bac5c807423c400a2483f8ff01301bae
   - path: skills/gmail-client/SKILL.md
     sha256: cd7b7c761b4275af34df059ba4713f5903b8a2f5a44cd9a24029645999f36d08
   - path: skills/gmail-crm-ingest/SKILL.md

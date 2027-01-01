@@ -215,6 +215,8 @@ days. Older meetings are reached only through the exported Doc (`documentId`).
 attendee (participant display name while the conference record still exists).
 The `shared-drive-reader` profile cannot impersonate, so it cannot use these tools.
 
+Tenant policy `mcp.servers.gdrive.tenantPolicy.<slug>.personScope` defaults to `off`, which keeps the organizer-allowlist reach. `enforce` returns only transcripts whose organizer or attendee list contains the verified human actor, and checks membership before transcript entries or the exported Doc are downloaded. `personScopeServiceIdentities` lists ingest or service identities that keep tenant-wide Meet reads. A persona turn with no verified human actor is refused. Drive file tools are unchanged.
+
 ## Brand profiles (0.5.5)
 
 `gdrive_create_doc` and `gdrive_doc_apply_brand` accept the strict version-1 profile from canonical BRAND.md as
