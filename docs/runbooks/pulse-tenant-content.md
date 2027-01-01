@@ -110,6 +110,10 @@ impersonating `content-publisher@<project>`, which holds `roles/storage.objectAd
 dashboards and docs buckets (Terraform identities module; live for the canary since 2026-09-21). A failed
 publish run can be re-run with `gh run rerun <id> --failed`; Pulse's brand cache is 5 minutes.
 
+Per-tenant publisher identities (opt-in, `content_publisher_isolation`): `<slug>-content` can publish as
+`cp-<slug>@<project>`, which holds `roles/storage.objectAdmin` only on that tenant's dashboards and docs buckets.
+See [`content-publisher-identities.md`](content-publisher-identities.md).
+
 ## Platform dataset: `projects` (spoke project workflow)
 
 > **No public data producer yet.** The public repository does not ship a dataset producer. Until one ships, nothing

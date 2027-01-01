@@ -99,6 +99,10 @@ terraform_runner_workflows = [
 ]
 # Tenant content repos and the hub content repo (GitHub OIDC -> content-publisher, plan unit A3).
 content_publisher_repositories = ["example-tenant-content", "hub-content"]
+# Opt-in per-tenant publisher identities (docs/runbooks/content-publisher-identities.md).
+# Default "shared" keeps the single content-publisher identity. Apply "dual" first, move
+# repositories one at a time, then apply "per_tenant".
+# content_publisher_isolation = "shared"
 # Repositories created after 2026-07-15 issue immutable OIDC subjects: after new-fleet.sh created the fleet repository,
 # list each repository's sub_claim_prefix (gh api repos/<org>/<repo>/actions/oidc/customization/sub) and apply again.
 # github_subject_prefixes = {

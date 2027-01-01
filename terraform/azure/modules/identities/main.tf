@@ -121,7 +121,7 @@ locals {
         }
       }
     ]...),
-    local.github_enabled ? {
+    local.content_publisher_shared_bound ? {
       for r in var.content_publisher_repositories : "content-publisher/${r}" => {
         identity = "content-publisher"
         name     = substr("gh-${replace(lower(r), "/[^a-z0-9-]/", "-")}", 0, 120)
@@ -132,7 +132,7 @@ locals {
 
   # content-publisher writes where the content repos publish: each tenant's dashboards (brand kit,
   # dashboards) and docs (site, documents, wiki) containers, and the hub's for the hub content repo.
-  content_publisher_blob_grants = local.github_enabled ? merge(
+  content_publisher_blob_grants = local.content_publisher_shared_bound ? merge(
     merge([
       for s, c in var.tenant_container_ids : {
         for purpose in ["dashboards", "docs"] : "${s}/${purpose}" => c[purpose] if contains(keys(c), purpose)
@@ -361,6 +361,116 @@ resource "azurerm_role_assignment" "content_publisher_blob" {
   scope                = each.value
   role_definition_name = "Storage Blob Data Contributor"
   principal_id         = azurerm_user_assigned_identity.github["content-publisher"].principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# --- Per-tenant content publishers (docs/runbooks/content-publisher-identities.md) -------------------
+# content_publisher_isolation:
+#   shared     (default) only the shared content-publisher identity, exactly as before.
+#   dual       adds id-<prefix>-cp-<slug> per tenant and id-<prefix>-docs-publisher for the hub and docs
+#              repositories, beside the shared identity, so each content repository can move to its own
+#              identity without a publishing outage.
+#   per_tenant keeps the per-tenant identities and removes the shared identity's federated credentials and
+#              blob grants (the identity itself stays, so a rollback to dual restores them).
+# A content repository named <slug>-content belongs to that tenant; any other repository in
+# content_publisher_repositories (the hub content repo, docs repositories) uses docs-publisher.
+
+locals {
+  content_publisher_shared_bound = local.github_enabled && var.content_publisher_isolation != "per_tenant"
+  content_publisher_split        = local.github_enabled && var.content_publisher_isolation != "shared"
+
+  content_publisher_tenant_slugs = local.content_publisher_split ? toset(var.tenant_slugs) : toset([])
+
+  content_publisher_repo_tenant = {
+    for r in var.content_publisher_repositories : r => trimsuffix(r, "-content")
+    if endswith(r, "-content") && contains(var.tenant_slugs, trimsuffix(r, "-content"))
+  }
+  content_docs_publisher_repositories = [
+    for r in var.content_publisher_repositories : r if !contains(keys(local.content_publisher_repo_tenant), r)
+  ]
+  content_docs_publisher_containers = merge(
+    { for purpose, cid in var.hub_pulse_container_ids : "hub/${purpose}" => cid if purpose == "dashboards" },
+    { for purpose, cid in var.hub_gateway_container_ids : "hub/${purpose}" => cid if purpose == "docs" },
+  )
+  content_docs_publisher_enabled = local.content_publisher_split && (
+    length(local.content_docs_publisher_repositories) > 0 || length(local.content_docs_publisher_containers) > 0
+  )
+
+  content_publisher_tenant_credentials = local.content_publisher_split ? {
+    for r, slug in local.content_publisher_repo_tenant : "cp-${slug}/${r}" => {
+      slug    = slug
+      name    = substr("gh-${replace(lower(r), "/[^a-z0-9-]/", "-")}", 0, 120)
+      subject = lookup(var.github_subject_prefixes, r, "repo:${var.github_repository_owner}/${r}")
+    }
+  } : {}
+  content_docs_publisher_credentials = local.content_docs_publisher_enabled ? {
+    for r in local.content_docs_publisher_repositories : "docs-publisher/${r}" => {
+      name    = substr("gh-${replace(lower(r), "/[^a-z0-9-]/", "-")}", 0, 120)
+      subject = lookup(var.github_subject_prefixes, r, "repo:${var.github_repository_owner}/${r}")
+    }
+  } : {}
+
+  content_publisher_tenant_blob_grants = local.content_publisher_split ? merge([
+    for s, c in var.tenant_container_ids : {
+      for purpose in ["dashboards", "docs"] : "${s}/${purpose}" => { slug = s, container_id = c[purpose] }
+      if contains(keys(c), purpose) && contains(var.tenant_slugs, s)
+    }
+  ]...) : {}
+}
+
+resource "azurerm_user_assigned_identity" "content_publisher_tenant" {
+  for_each = local.content_publisher_tenant_slugs
+
+  name                = "id-${var.name_prefix}-cp-${each.value}"
+  location            = var.location
+  resource_group_name = var.platform_resource_group_name
+  tags                = merge(var.tags, { "axle-plane" = "tenant", "axle-tenant" = each.value, "axle-federation" = "github" })
+}
+
+resource "azurerm_user_assigned_identity" "content_docs_publisher" {
+  count = local.content_docs_publisher_enabled ? 1 : 0
+
+  name                = "id-${var.name_prefix}-docs-publisher"
+  location            = var.location
+  resource_group_name = var.platform_resource_group_name
+  tags                = merge(var.tags, { "axle-plane" = "hub", "axle-federation" = "github" })
+}
+
+resource "azurerm_federated_identity_credential" "content_publisher_tenant" {
+  for_each = local.content_publisher_tenant_credentials
+
+  name                      = each.value.name
+  user_assigned_identity_id = azurerm_user_assigned_identity.content_publisher_tenant[each.value.slug].id
+  issuer                    = "https://token.actions.githubusercontent.com"
+  subject                   = each.value.subject
+  audience                  = ["api://AzureADTokenExchange"]
+}
+
+resource "azurerm_federated_identity_credential" "content_docs_publisher" {
+  for_each = local.content_docs_publisher_credentials
+
+  name                      = each.value.name
+  user_assigned_identity_id = azurerm_user_assigned_identity.content_docs_publisher[0].id
+  issuer                    = "https://token.actions.githubusercontent.com"
+  subject                   = each.value.subject
+  audience                  = ["api://AzureADTokenExchange"]
+}
+
+resource "azurerm_role_assignment" "content_publisher_tenant_blob" {
+  for_each = local.content_publisher_tenant_blob_grants
+
+  scope                = each.value.container_id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azurerm_user_assigned_identity.content_publisher_tenant[each.value.slug].principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "content_docs_publisher_blob" {
+  for_each = local.content_docs_publisher_enabled ? local.content_docs_publisher_containers : {}
+
+  scope                = each.value
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azurerm_user_assigned_identity.content_docs_publisher[0].principal_id
   principal_type       = "ServicePrincipal"
 }
 

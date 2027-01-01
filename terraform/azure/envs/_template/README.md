@@ -120,6 +120,13 @@ Also, once per GitHub repository listed in `image_publisher_workflows` / `terraf
 (`modules/identities/README.md`). It is a repository-admin setting outside Azure and Microsoft 365, left for
 the installer (unit 26) to script.
 
+`content_publisher_isolation` (default `shared`) is passed through to `module.identities`. Leave it unset
+to keep the single `content-publisher` identity. `dual` and `per_tenant` are opt-in; migration, rollback
+and the repository variable `AZURE_CONTENT_PUBLISHER_CLIENT_ID` are in
+[`docs/runbooks/content-publisher-identities.md`](../../../../docs/runbooks/content-publisher-identities.md).
+Outputs `content_publisher_client_ids`, `content_publisher_principal_ids` and
+`content_publisher_tenant_subjects` are empty while the layout is `shared`.
+
 ## Bootstrap order
 
 ### 1. Sign in as the Terraform identity

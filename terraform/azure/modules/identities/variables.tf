@@ -228,6 +228,17 @@ variable "terraform_runner_workflows" {
   default = []
 }
 
+variable "content_publisher_isolation" {
+  description = "Content publisher identity layout (docs/runbooks/content-publisher-identities.md): shared (default) keeps the single content-publisher identity; dual adds one identity per tenant (id-<prefix>-cp-<slug>) and docs-publisher for the hub and docs repositories beside it; per_tenant keeps those and removes the shared identity's federated credentials and blob grants. Changing it is an apply by the installation owner."
+  type        = string
+  default     = "shared"
+
+  validation {
+    condition     = contains(["shared", "dual", "per_tenant"], var.content_publisher_isolation)
+    error_message = "content_publisher_isolation must be shared, dual or per_tenant."
+  }
+}
+
 variable "content_publisher_repositories" {
   description = "Content repositories (<slug>-content, the hub content repo) whose GitHub Actions publish as content-publisher (Storage Blob Data Contributor on the tenant dashboards and docs containers and the hub's). One federated credential per repository, subject repo:<owner>/<repo>."
   type        = list(string)

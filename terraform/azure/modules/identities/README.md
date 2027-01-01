@@ -72,3 +72,13 @@ The fleet repository uses the same subject template (`tools/fleet/new-fleet.sh` 
 
 Outputs: `client_ids` (including `content-publisher`, and `installer` / `release-importer` with `fleet_repository`), `principal_ids`, `workload_identity_bindings`
 (`<namespace>/<ksa>` -> client id), `llm_proxy_principal_id`, `github_subjects`.
+
+## Per-tenant content publishers (opt-in)
+
+`content_publisher_isolation` (default `shared`) can split the shared `content-publisher` identity into one
+`id-<prefix>-cp-<slug>` per tenant, federated only to `<slug>-content` and granted only on that tenant's dashboards
+and docs containers, plus `id-<prefix>-docs-publisher` for the hub content and docs repositories. `dual` runs both
+layouts side by side while repositories move; `per_tenant` removes the shared identity's credentials and grants.
+Outputs `content_publisher_client_ids`, `content_publisher_principal_ids` and `content_publisher_tenant_subjects`
+list the new identities. Migration, rollback and repository settings:
+[`docs/runbooks/content-publisher-identities.md`](../../../../docs/runbooks/content-publisher-identities.md).

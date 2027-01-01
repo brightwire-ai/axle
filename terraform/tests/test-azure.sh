@@ -66,3 +66,4 @@ copy_env "$PWD" "$work"
 (cd azure/modules/observability && "$TERRAFORM" init -backend=false -input=false >/dev/null && "$TERRAFORM" test)
 (cd azure/modules/foundry && "$TERRAFORM" init -backend=false -input=false >/dev/null && "$TERRAFORM" test)
 (cd azure/modules/aks && "$TERRAFORM" init -backend=false -input=false >/dev/null && "$TERRAFORM" test)
+(cd azure/modules/identities && "$TERRAFORM" init -backend=false -input=false >/dev/null && "$TERRAFORM" test)
