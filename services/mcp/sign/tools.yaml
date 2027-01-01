@@ -25,8 +25,8 @@ spec:
     - name: sign_replace_pdf
       tier: write
     - name: sign_add_recipient
-      tier: write
+      tier: identity
     - name: sign_add_field
       tier: write
     - name: sign_distribute
-      tier: write
+      tier: identity

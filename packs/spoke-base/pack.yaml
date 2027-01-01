@@ -378,7 +378,9 @@ name: spoke-base
 #   PageForge handoff notes to website-module, mermaid, and google-docs.
 # 0.4.121 (2026-12-30): office-documents 1.4.1. Clean-source redline refuses
 #   protected documents, unresolved revision markup, and no-op replacements.
-version: 0.4.121
+# 0.4.122: sign-module 1.2.1. Added recipients and distribution go through
+#   gateway approval. confirmed and emailRequested stay intent markers.
+version: 0.4.122
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -673,7 +675,7 @@ skills:
       distribute without email by default, and check status through this spoke's Sign
       MCP tools. Available to every persona; no shell or engineering handoff.
     verification: fixtures/sign-module.eval.yaml
-    origin: "Sign module through tenant-scoped MCP tools; human approval for each document and distribution. 1.2.0: the measured Brightwire signature page (our paper only, exact field percentages, sign_add_field adds SIGNATURE only)."
+    origin: "Sign module through tenant-scoped MCP tools; gateway approval for added recipients and distribution. 1.2.1: confirmed and emailRequested stay intent markers. 1.2.0: the measured signature page (our paper only, exact field percentages, sign_add_field adds SIGNATURE only)."
   - name: books-module
     owner: axle-platform
     description: "Keep this spoke's Books module (the accounting ledger) through the governed akaunting MCP tools: accounts, categories, transactions, invoices, bills, contacts and reports. Follow the posting ladder: L0 reads, L1 drafts, L2 explicit status asks, L3 ledger writes under an approved rule or exact-item approval, L4 record-first deletes. Parity before posting, receipts per attempt; never move money or handle credentials. The accounting seat runs its own mercury-books-sync skill and Books board client."
@@ -1198,7 +1200,7 @@ files:
   - path: skills/session-concurrency-guardrails/SKILL.md
     sha256: d57c01a9c6f06c5881c170a852cf53402cace662723b27fed390d828d4771b5e
   - path: skills/sign-module/SKILL.md
-    sha256: 471ea4cbac872a0f0d2a77bb169c7b9e0e1383a5c0890e172580c50ca45d40cb
+    sha256: 69956239f05de244807ead07a4960608b2917801cc34c88ac5172e11e117d934
   - path: skills/spoke-admin-provision/SKILL.md
     sha256: a33ea6eea7a61f913f8ac6119f6f2755131af72036de5a2b2597c2ffa7ca29db
   - path: skills/spoke-admin-standing/SKILL.md

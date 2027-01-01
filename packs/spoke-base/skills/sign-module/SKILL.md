@@ -6,9 +6,9 @@ description: >-
   MCP tools. Available to every persona; no shell or engineering handoff.
 metadata:
   owner: axle-platform
-  version: 1.2.0
+  version: 1.2.1
   verification: fixtures/sign-module.eval.yaml
-  origin: "Sign module through tenant-scoped MCP tools; human approval for each document and distribution."
+  origin: "Sign module through tenant-scoped MCP tools; gateway approval for added recipients and distribution."
 ---
 
 # sign-module
@@ -32,7 +32,9 @@ Read that list back and wait for an explicit yes. A pasted recipient list is not
 One document per confirmation. No bulk sends: do not walk a folder, spreadsheet, CRM list
 or any address the human has not confirmed. Never add a CC or signer on your own.
 Set `confirmed: true` only after that approval. It records your assertion of the human's
-approval; the tool cannot verify the conversation for you.
+approval; the tool cannot verify the conversation for you. `confirmed` and `emailRequested`
+are intent markers, not the control. `sign_add_recipient` and `sign_distribute` go through
+gateway approval.
 
 ## Prepare and read back
 
@@ -47,7 +49,8 @@ approval; the tool cannot verify the conversation for you.
    This creates a draft with no email. Create exactly once. If the outcome is uncertain,
    list/get existing documents before any retry; never blindly create again.
 3. If needed, `sign_add_recipient` adds one separately confirmed recipient with
-   `documentId`, `recipient` and `confirmed: true`. Do not re-add recipients included at creation.
+   `documentId`, `recipient` and `confirmed: true`. That call goes through gateway approval.
+   Do not re-add recipients included at creation.
 4. Call `sign_get_document` to obtain recipient ids, then `sign_add_field` with
    `documentId`, `confirmed: true` and `field`. For example:
 
@@ -91,7 +94,8 @@ create or email a Sign document; the confirm-before-send rules above stand.
 ## Distribute
 
 Call `sign_distribute` with one `documentId`, `confirmed: true`, and `distributionMethod`.
-Its upstream operation is `POST /api/v2/document/distribute`.
+Distribution goes through gateway approval. `confirmed` and `emailRequested` remain intent
+markers, not the control. Its upstream operation is `POST /api/v2/document/distribute`.
 
 - `NONE` prepares In-app signing without emailing a signing link. This is the default.
 - `EMAIL` also requires `emailRequested: true`, only when the human explicitly asked for
