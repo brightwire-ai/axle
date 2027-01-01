@@ -316,7 +316,7 @@ class TestBootstrap(Base):
         self.assertEqual(s["servicePrincipalObjectId"], st["sps"][0]["id"])
         self.assertEqual(
             sorted(x["roleDefinitionId"] for x in st["dir_roles"]),
-            sorted([APP_ADMIN, GROUPS_ADMIN, PRA]),
+            sorted([APP_ADMIN, GROUPS_ADMIN]),
         )
         self.assertTrue(
             all(
@@ -416,10 +416,12 @@ class TestBootstrap(Base):
             "Acme-Corp",
             TENANT,
             "admin@customer.example",
-            "Privileged Role Administrator",
+            "Application Administrator",
+            "Groups Administrator",
             "none requested",
         ):
             self.assertIn(s, head)
+        self.assertNotIn("Privileged Role Administrator", head)
 
     def test_without_billing_ids_does_entra_and_explains_the_portal_step(self):
         r = self.run_bootstrap()
@@ -429,7 +431,7 @@ class TestBootstrap(Base):
             r"subscription +todo +no Enabled subscription named acme-axle\. Create it in the portal",
         )
         st = self.state()
-        self.assertEqual(len(st["dir_roles"]), 3)
+        self.assertEqual(len(st["dir_roles"]), 2)
         self.assertNotIn("rbac", st)
         s = self.summary(r)
         self.assertIsNone(s["subscriptionId"])
@@ -479,7 +481,7 @@ class TestBootstrap(Base):
         self.assertEqual(
             r.stderr.count("waiting for Entra/Azure replication"), 5, r.stderr
         )
-        self.assertEqual(len(self.state()["dir_roles"]), 3)
+        self.assertEqual(len(self.state()["dir_roles"]), 2)
 
     def test_other_errors_stop_at_once(self):
         self.patch(
@@ -644,6 +646,60 @@ class TestBootstrap(Base):
         )
         self.assertIn(BILLING, r.stdout)
 
+    def test_legacy_terraform_consent_grants_privileged_role_administrator(self):
+        r = self.run_bootstrap("--legacy-terraform-consent")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("Privileged Role Administrator", r.stdout)
+        self.assertIn("entra_admin_consent_enabled = true", r.stdout)
+        self.assertEqual(
+            sorted(x["roleDefinitionId"] for x in self.state()["dir_roles"]),
+            sorted([APP_ADMIN, GROUPS_ADMIN, PRA]),
+        )
+
+    def test_legacy_terraform_consent_env_var_grants_the_third_role(self):
+        r = self.run_bootstrap(AXLE_LEGACY_TERRAFORM_CONSENT="1")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("Privileged Role Administrator", r.stdout)
+        self.assertIn("entra_admin_consent_enabled = true", r.stdout)
+        self.assertEqual(
+            sorted(x["roleDefinitionId"] for x in self.state()["dir_roles"]),
+            sorted([APP_ADMIN, GROUPS_ADMIN, PRA]),
+        )
+
+    def test_existing_privileged_role_is_kept_and_noticed_when_flag_is_off(self):
+        r = self.run_bootstrap()
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        st = self.state()
+        sp = st["sps"][0]["id"]
+        st["dir_roles"].append(
+            {
+                "id": "pra-existing",
+                "principalId": sp,
+                "roleDefinitionId": PRA,
+                "directoryScopeId": "/",
+            }
+        )
+        self.state(st)
+        r = self.run_bootstrap("--check")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("Privileged Role Administrator is already assigned", r.stdout)
+        self.assertIn("legacy Terraform consent", r.stdout)
+        self.assertEqual(
+            [x["roleDefinitionId"] for x in self.state()["dir_roles"]].count(PRA), 1
+        )
+        self.assertFalse(
+            any(c.startswith("DELETE ") for c in self.calls()),
+            self.calls(),
+        )
+        r = self.run_bootstrap()
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("Privileged Role Administrator is already assigned", r.stdout)
+        self.assertIn("can be removed after confirming", r.stdout)
+        self.assertEqual(
+            sorted(x["roleDefinitionId"] for x in self.state()["dir_roles"]),
+            sorted([APP_ADMIN, GROUPS_ADMIN, PRA]),
+        )
+
 
 class TestMakePaste(Base):
     def make(self, *args, **env):
@@ -691,7 +747,27 @@ class TestMakePaste(Base):
         self.assertEqual(
             p.returncode, 3, p.stdout + p.stderr
         )  # no subscription and no billing ids: Entra done, portal step left
-        self.assertEqual(len(self.state()["dir_roles"]), 3)
+        self.assertEqual(len(self.state()["dir_roles"]), 2)
+
+    def test_legacy_terraform_consent_flag_is_passed_through(self):
+        r = self.make(
+            "acme",
+            str(self.keys / "cert.pem"),
+            "--legacy-terraform-consent",
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--legacy-terraform-consent", r.stdout)
+        p = subprocess.run(
+            ["bash", "-c", r.stdout.strip().replace("; rc=", " --yes; rc=", 1)],
+            capture_output=True,
+            text=True,
+            env=self.env(),
+        )
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual(
+            sorted(x["roleDefinitionId"] for x in self.state()["dir_roles"]),
+            sorted([APP_ADMIN, GROUPS_ADMIN, PRA]),
+        )
 
     def test_new_key_writes_the_customer_files_once(self):
         d = self.t / "sp"
@@ -762,9 +838,42 @@ class TestVerifySp(Base):
     def test_missing_role_fails_after_timeout(self):
         s = self.summary(self.full_apply())
         st = self.state()
-        st["dir_roles"] = st["dir_roles"][:2]
+        st["dir_roles"] = st["dir_roles"][:1]
         self.state(st)
         r = self.verify(s, AXLE_PROPAGATION_TIMEOUT="0")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("missing directory roles: " + GROUPS_ADMIN, r.stderr)
+
+    def test_two_directory_roles_are_enough_by_default(self):
+        s = self.summary(self.full_apply())
+        self.assertEqual(
+            sorted(x["roleDefinitionId"] for x in self.state()["dir_roles"]),
+            sorted([APP_ADMIN, GROUPS_ADMIN]),
+        )
+        r = self.verify(s)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ready:", r.stdout)
+
+    def test_legacy_consent_verify_requires_privileged_role_administrator(self):
+        r = self.run_bootstrap(
+            "--legacy-terraform-consent",
+            "--billing-scope",
+            BILLING,
+            "--budget-amount",
+            "500",
+            "--budget-email",
+            "it@acme.example,ops@op.example",
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        s = self.summary(r)
+        st = self.state()
+        st["dir_roles"] = [x for x in st["dir_roles"] if x["roleDefinitionId"] != PRA]
+        self.state(st)
+        r = self.verify(
+            s,
+            AXLE_PROPAGATION_TIMEOUT="0",
+            AXLE_LEGACY_TERRAFORM_CONSENT="1",
+        )
         self.assertEqual(r.returncode, 1)
         self.assertIn("missing directory roles: " + PRA, r.stderr)
 

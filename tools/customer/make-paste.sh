@@ -9,13 +9,14 @@
 # --new-key first makes the per-customer key pair in ${AXLE_SP_DIR:-~/.azure-<slug>/sp} (the private key never
 # leaves this machine): <slug>-axle-terraform.pem (key + certificate, for az login), .pfx (Terraform) and .cer
 # (public). It refuses to overwrite an existing key. Extra flags (--region, --budget-amount, --budget-email,
-# --billing-scope, --github-org, --check) are passed to bootstrap.sh; --slug, --cert-b64 and --thumbprint are
-# set here. The certificate input may be a combined key + certificate PEM: only the certificate is put in the line.
+# --billing-scope, --github-org, --check, --legacy-terraform-consent) are passed to bootstrap.sh; --slug,
+# --cert-b64 and --thumbprint are set here. The certificate input may be a combined key + certificate PEM: only
+# the certificate is put in the line.
 # The line goes to stdout (or to -o FILE); notes for the operator go to stderr.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
 NEW_KEY=0; OUT=""
 if [ "${1:-}" = --new-key ]; then NEW_KEY=1; shift; fi
@@ -53,7 +54,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -o) OUT=$2; shift 2 ;;
     --slug|--cert-b64|--cert-url|--cert-file|--thumbprint) echo "error: $1 is set by make-paste.sh" >&2; exit 2 ;;
-    --check|--yes|-y) PASS+=("$1"); shift ;;
+    --check|--yes|-y|--legacy-terraform-consent) PASS+=("$1"); shift ;;
     --*) [ $# -ge 2 ] || { echo "error: $1 needs a value" >&2; exit 2; }; PASS+=("$1" "$2"); shift 2 ;;
     *) echo "error: unexpected argument $1" >&2; exit 2 ;;
   esac

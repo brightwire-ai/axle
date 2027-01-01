@@ -46,7 +46,7 @@ read 2026-10-26). If the tenant has no subscription at all yet, create `<slug>-a
 
 Paste the whole line at the prompt and press Enter. The script first prints what it is about to do: tenant,
 your account, the subscription and app names, the certificate thumbprint (compare it with the one your operator
-told you), the three directory roles, the Owner assignment and the budget. Answer `y` to continue.
+told you), the directory roles, the Owner assignment and the budget. Answer `y` to continue.
 
 To look without changing anything first, ask your operator for the check line (the same line rendered with `--check`). It reports
 the same steps, with `would` where something would change.
@@ -61,7 +61,7 @@ Every step reads first and changes only what is missing, so the same paste can r
 | App registration | `<slug>-axle-terraform`, single tenant, no client secret |
 | Certificate | the operator's public certificate on that app (your other credentials on it are kept) |
 | Service principal | the app's enterprise application |
-| Directory roles | Application Administrator, Groups Administrator, Privileged Role Administrator. Why each: `terraform/azure/modules/entra/README.md`, section "Entra roles of the Terraform identity" |
+| Directory roles | Application Administrator and Groups Administrator by default. Privileged Role Administrator only when the paste includes `--legacy-terraform-consent` (or `AXLE_LEGACY_TERRAFORM_CONSENT`), which is only for `entra_admin_consent_enabled = true`. Why each: `terraform/azure/modules/entra/README.md`, section "Entra roles of the Terraform identity" |
 | Owner | on the subscription, with the portal's recommended condition: the app may assign every role except Owner, User Access Administrator and Role Based Access Control Administrator. An existing Owner without the condition gets it added |
 | Budget | `<slug>-axle-monthly`, alerts at 80% and 100% of actual and 100% of forecast spend, when your operator set an amount |
 | Resource providers | the ones the install uses, so its first run does not wait for them |
@@ -109,7 +109,8 @@ All on the operator's machine, in the axle checkout.
 
    Add `--billing-scope /providers/Microsoft.Billing/billingAccounts/<a>/billingProfiles/<p>/invoiceSections/<i>`
    (or `--billing-account`, `--billing-profile`, `--invoice-section`) when the customer gave you their invoice
-   section, so the paste creates the subscription. The command prints the line's length, the axle commit of the
+   section, so the paste creates the subscription. Add `--legacy-terraform-consent` only when the fleet sets
+   `entra_admin_consent_enabled = true`. The command prints the line's length, the axle commit of the
    embedded script and the certificate thumbprint. Tell the admin the thumbprint through a second channel.
 2. Send `paste.txt` to the admin. It is public material.
 3. When the summary line comes back, sign in as the app and wait for replication:
@@ -119,8 +120,10 @@ All on the operator's machine, in the axle checkout.
    ```
 
    It signs in with the certificate into `~/.azure-<slug>` (`AZURE_CONFIG_DIR`), retries until the identity can
-   read the subscription and holds its three directory roles (up to 15 minutes), and sets the subscription as the
-   default. Then continue with [Azure hub install](azure-hub-install.md) section 3.1.
+   read the subscription and holds its directory roles (up to 15 minutes), and sets the subscription as the
+   default. By default that is Application Administrator and Groups Administrator. When the paste used
+   `--legacy-terraform-consent`, set `AXLE_LEGACY_TERRAFORM_CONSENT=1` so the check also requires Privileged
+   Role Administrator. Then continue with [Azure hub install](azure-hub-install.md) section 3.1.
 4. Carry two values from the summary into Terraform. When the paste made the budget, set `budget_amount = null`, so
    the subscription does not get a second one (EC got two). Put `servicePrincipalObjectId` into `cluster_readers` so
    the seat can read the cluster from day 0 ([Azure hub install](azure-hub-install.md) section 3.7). Then run the
@@ -168,15 +171,19 @@ to send that way. The private key stays on the operator's machine, and nobody as
 
 Do not create a client secret. This app never uses one.
 
-### 4. Give the app its three directory roles
+### 4. Give the app its directory roles
 
 Registering the app also created its service principal (its "enterprise application"). That is why the app now
-shows up in role searches. Repeat these steps for **Application Administrator**, **Groups Administrator** and
-**Privileged Role Administrator**:
+shows up in role searches. Repeat these steps for **Application Administrator** and **Groups Administrator**.
+Add **Privileged Role Administrator** only when your operator says the install keeps the legacy Terraform
+consent path (`entra_admin_consent_enabled = true`):
 
 1. Open **Entra ID** > **Roles & admins** > **Roles & admins** and select the role.
 2. Select **+ Add assignments**. Search for `<slug>-axle-terraform`, tick it and select **Add**. Choose Active
    if you are asked.
+
+If Privileged Role Administrator is already assigned and the fleet does not use that legacy path, it can be
+removed after confirming with your operator. The paste never removes an existing assignment.
 
 Why each role is needed: `terraform/azure/modules/entra/README.md`, section "Entra roles of the Terraform
 identity".

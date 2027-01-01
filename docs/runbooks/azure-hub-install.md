@@ -61,7 +61,7 @@ what that tool runs, kept so one row can be repeated by hand.
 
 | # | Item | Check | Pass | If not | Owner |
 |---|---|---|---|---|---|
-| P1 | Subscription and Terraform identity | `tools/customer/verify-sp.sh <slug> summary.json` | signs in, reads the subscription, three directory roles present | the paste's `todo` lines (step 1) | customer admin, then operator |
+| P1 | Subscription and Terraform identity | `tools/customer/verify-sp.sh <slug> summary.json` | signs in, reads the subscription, Application Administrator and Groups Administrator present (Privileged Role Administrator too when legacy Terraform consent is on) | the paste's `todo` lines (step 1) | customer admin, then operator |
 | P2 | Regional vCPU quota | P2 command below | limit at least 24 | raise it with the same command (auto-approved) | operator |
 | P3 | VM sizes and zones | P3 command below | the profile's sizes have no `restrictions` in the zones you use | `profile_overrides` sizes and zones (`as_v6`, offered zones) | operator |
 | P4 | VM family quota | P4 command below, or `preflight.py` | family limit covers the nodes, or a second family takes the third node | `workload_node_count = 2` plus `workload_extra_pool` (keeps three nodes). A single family needs a quota request to 12 before the install. Two nodes alone leave pods Pending | operator; the request is the customer admin |
@@ -252,7 +252,7 @@ On an `ngf` edge (`edge.flavor: ngf`), `axle-spoke` (`pulse.inCluster: null` -> 
 | What | Detail |
 |---|---|
 | Azure subscription | Empty, in the customer's Entra tenant, named `<slug>-axle`. The customer admin's paste creates it on a Microsoft Customer Agreement invoice section, or finds it by name (step 1) |
-| Terraform identity | App registration `<slug>-axle-terraform` with a certificate credential (the operator's key, never a client secret), Owner on the subscription with the recommended condition, and the Entra roles Application Administrator, Groups Administrator and Privileged Role Administrator. Created by the paste (step 1). Not a person: Entra security defaults block device code and user CLI sign-in (step 1) |
+| Terraform identity | App registration `<slug>-axle-terraform` with a certificate credential (the operator's key, never a client secret), Owner on the subscription with the recommended condition, and the Entra roles Application Administrator and Groups Administrator. Privileged Role Administrator is added only for the legacy Terraform consent path (`entra_admin_consent_enabled = true`). Created by the paste (step 1). Not a person: Entra security defaults block device code and user CLI sign-in (step 1) |
 | GitHub organization | Owned by the customer, Team plan, 2FA required, Actions allowed to open pull requests (person step 6). `gh` signed in with `repo` scope on it (the generator creates the private fleet repository). Two GitHub Apps on the fleet repository only, made with the manifest tool (section 4.4) |
 | DNS | A zone the customer controls, from which one subdomain (`<zone>`) is delegated to Azure DNS (person step 2) |
 | Microsoft 365 | Teams for the hub and the spokes; Exchange Online for mail ([mail runbook](mail-exchange-online.md)) |
@@ -352,7 +352,7 @@ read 2026-10-26. On EC the admin's `az login --use-device-code` and browser `az 
    Send `paste.txt` to the customer admin (it is public material), and the printed certificate thumbprint through a
    second channel.
 2. **Person step (customer admin):** paste the line in Azure Cloud Shell (Bash, no storage account) and answer `y`.
-   It creates or finds `<slug>-axle`, the app, its certificate, the three directory roles, conditioned Owner, the
+   It creates or finds `<slug>-axle`, the app, its certificate, the directory roles, conditioned Owner, the
    budget and the resource providers, and prints one summary line of ids. Full page:
    [Customer admin bootstrap](customer-admin-bootstrap.md#one-command-bootstrap-in-cloud-shell). A tenant with no
    subscription at all creates `<slug>-axle` in the portal first (Cloud Shell needs one).
