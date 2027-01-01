@@ -1,0 +1,661 @@
+{
+  "github_close_issue": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "number": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "description": "Issue or pull request number"
+      },
+      "state": {
+        "description": "Target state (default: closed)",
+        "type": "string",
+        "enum": [
+          "closed",
+          "open"
+        ]
+      }
+    },
+    "required": [
+      "repo",
+      "number"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_close_pull": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "number": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "description": "Issue or pull request number"
+      },
+      "state": {
+        "description": "Target state (default: closed)",
+        "type": "string",
+        "enum": [
+          "closed",
+          "open"
+        ]
+      }
+    },
+    "required": [
+      "repo",
+      "number"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_create_comment": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "number": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "description": "Issue or pull request number"
+      },
+      "body": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Comment body (markdown, no secrets)"
+      }
+    },
+    "required": [
+      "repo",
+      "number",
+      "body"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_delete_comment": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "id": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          {
+            "type": "string",
+            "pattern": "^\\d+$"
+          }
+        ],
+        "description": "GitHub comment numeric ID"
+      }
+    },
+    "required": [
+      "repo",
+      "id"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_file_issue": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Issue title"
+      },
+      "body": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Issue body (markdown, no secrets)"
+      },
+      "labels": {
+        "description": "Optional issue labels (hub only)",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "affects": {
+        "description": "Optional affected caller slug (hub only)",
+        "type": "string"
+      },
+      "request_id": {
+        "description": "Optional linked hub request ID (hub only)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo",
+      "title",
+      "body"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_get_comment": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "id": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          {
+            "type": "string",
+            "pattern": "^\\d+$"
+          }
+        ],
+        "description": "GitHub comment numeric ID"
+      }
+    },
+    "required": [
+      "repo",
+      "id"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_get_file": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "path": {
+        "type": "string",
+        "minLength": 1,
+        "description": "File path within the repository"
+      },
+      "ref": {
+        "description": "Optional branch, tag, or commit SHA",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo",
+      "path"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_get_issue": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "number": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "description": "Issue or pull request number"
+      }
+    },
+    "required": [
+      "repo",
+      "number"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_get_pull": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "number": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "description": "Issue or pull request number"
+      }
+    },
+    "required": [
+      "repo",
+      "number"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_get_pull_diff": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "number": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "description": "Issue or pull request number"
+      },
+      "page": {
+        "description": "Page number (1-indexed)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "offset": {
+        "description": "UTF-8 byte offset into the redacted unified diff (0-indexed); pass the nextOffset of the previous page",
+        "type": "integer",
+        "minimum": 0
+      },
+      "limit": {
+        "description": "Page size in bytes (1024-204800; default 204800)",
+        "type": "integer",
+        "minimum": 1024,
+        "maximum": 204800
+      },
+      "head_sha": {
+        "description": "Optional 40-hex commit SHA to guard against stale head reads (409 on mismatch)",
+        "type": "string",
+        "pattern": "^[0-9a-fA-F]{40}$"
+      }
+    },
+    "required": [
+      "repo",
+      "number"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_get_tree": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "path": {
+        "description": "Directory path within the repository (empty for root)",
+        "type": "string"
+      },
+      "ref": {
+        "description": "Optional branch, tag, or commit SHA",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_issue_status": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "github_list_comments": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "number": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "description": "Issue or pull request number"
+      },
+      "page": {
+        "description": "Page number (1-indexed)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "per_page": {
+        "description": "Results per page (1-100)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "repo",
+      "number"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_list_issues": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "state": {
+        "description": "Issue state filter",
+        "type": "string",
+        "enum": [
+          "open",
+          "closed",
+          "all"
+        ]
+      },
+      "page": {
+        "description": "Page number (1-indexed)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "per_page": {
+        "description": "Results per page (1-100)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "from": {
+        "description": "Optional hub filter for from:<caller> label",
+        "type": "string"
+      },
+      "affects": {
+        "description": "Optional hub filter for affects:<caller> label",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_list_pulls": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "state": {
+        "description": "Pull request state filter",
+        "type": "string",
+        "enum": [
+          "open",
+          "closed",
+          "all"
+        ]
+      },
+      "page": {
+        "description": "Page number (1-indexed)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "per_page": {
+        "description": "Results per page (1-100)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "head": {
+        "description": "Filter by head branch (owner:branch or branch)",
+        "type": "string"
+      },
+      "base": {
+        "description": "Filter by base branch",
+        "type": "string"
+      },
+      "sort": {
+        "description": "Sort field",
+        "type": "string",
+        "enum": [
+          "created",
+          "updated",
+          "popularity",
+          "long-running"
+        ]
+      },
+      "direction": {
+        "description": "Sort direction",
+        "type": "string",
+        "enum": [
+          "asc",
+          "desc"
+        ]
+      }
+    },
+    "required": [
+      "repo"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_list_repos": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "github_manage_labels": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "number": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "description": "Issue or pull request number"
+      },
+      "add": {
+        "description": "Labels to add",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "remove": {
+        "description": "Labels to remove",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "required": [
+      "repo",
+      "number"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_pull_draft_ready": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "number": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "description": "Issue or pull request number"
+      },
+      "draft": {
+        "type": "boolean",
+        "description": "true to convert to draft; false to mark ready for review"
+      }
+    },
+    "required": [
+      "repo",
+      "number",
+      "draft"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_pull_merge": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "number": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "description": "Issue or pull request number"
+      },
+      "sha": {
+        "description": "Optional expected 40-char head commit SHA to guard against races",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo",
+      "number"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_pull_review": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "number": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "description": "Issue or pull request number"
+      },
+      "event": {
+        "type": "string",
+        "enum": [
+          "COMMENT",
+          "APPROVE",
+          "REQUEST_CHANGES"
+        ],
+        "description": "GitHub review event type"
+      },
+      "body": {
+        "description": "Review summary text (required for COMMENT and REQUEST_CHANGES)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo",
+      "number",
+      "event"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_search_code": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "q": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Code search query terms"
+      },
+      "page": {
+        "description": "Page number (1-indexed)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "per_page": {
+        "description": "Results per page (1-100)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "repo",
+      "q"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "github_status": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "github_update_comment": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "minLength": 3,
+        "description": "Repository in 'owner/name' format (e.g. 'example-org/example-repo')"
+      },
+      "id": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          {
+            "type": "string",
+            "pattern": "^\\d+$"
+          }
+        ],
+        "description": "GitHub comment numeric ID"
+      },
+      "body": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Replacement comment body (markdown, no secrets)"
+      }
+    },
+    "required": [
+      "repo",
+      "id",
+      "body"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  }
+}

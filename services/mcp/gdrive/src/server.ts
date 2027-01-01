@@ -31,6 +31,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
 import { brandProfileSchema } from './brand-profile.js';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import { docOutline, editSection, insertImage, replaceText } from './docs-edit.js';
 import {
   appendDoc,
@@ -94,6 +95,8 @@ import {
 } from './tenants.js';
 
 export const VERSION = '0.5.5';
+export const sheetOpSchema = z.looseObject({ op: z.string() });
+export const slideOpSchema = z.looseObject({ op: z.string() });
 export const TOOL_NAMES = [
   'gdrive_status',
   'gdrive_list_folder',
@@ -211,6 +214,7 @@ export function buildMcpServer(
   tenantPolicy: TenantPolicySource = NO_TENANT_POLICY,
 ): McpServer {
   const mcp = new McpServer({ name: 'mcp-gdrive', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
 
@@ -671,7 +675,7 @@ export function buildMcpServer(
 
   // ─── Structure and formatting of Sheets ──────────────────────────────────────
 
-  const sheetOp = z.object({ op: z.string() }).passthrough();
+  const sheetOp = sheetOpSchema;
   server.registerTool(
     'gdrive_sheet_update',
     {
@@ -1212,7 +1216,7 @@ export function buildMcpServer(
       inputSchema: {
         presentationId: z.string().describe('Google Slides id'),
         operations: z
-          .array(z.object({ op: z.string() }).passthrough())
+          .array(slideOpSchema)
           .describe(`Operations in order (at most ${policy.maxOperations})`),
         revisionId: z
           .string()

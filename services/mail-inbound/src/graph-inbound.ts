@@ -5,17 +5,17 @@ import type { GraphInboxEvent } from './graph-queue.js';
 import { SLUG_RE } from './tenants.js';
 
 export const graphBinding = z.object({
-  tenantId: z.string().uuid(),
-  mailboxId: z.string().uuid(),
-  subscriptionId: z.string().uuid().nullable(),
+  tenantId: z.guid(),
+  mailboxId: z.guid(),
+  subscriptionId: z.guid().nullable(),
   clientState: z.string().min(32).max(128),
 });
 export type Binding = z.infer<typeof graphBinding>;
 
 const notification = z.object({
   changeType: z.literal('created'),
-  tenantId: z.string().uuid(),
-  subscriptionId: z.string().uuid(),
+  tenantId: z.guid(),
+  subscriptionId: z.guid(),
   clientState: z.string().max(128),
   resource: z.string().max(4096),
   resourceData: z.object({

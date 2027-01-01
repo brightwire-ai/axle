@@ -20,6 +20,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import { plankaSeedClient, seedInstall } from './deploy-seed.js';
 import { loadProfile } from './install-manifest.js';
 import {
@@ -669,6 +670,7 @@ export function buildMcpServer(
   ownershipGuard: IssueOwnershipGuard | null = null,
 ): McpServer {
   const mcp = new McpServer({ name: 'mcp-planka', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
   const actorKind: 'human' | 'autonomous' =

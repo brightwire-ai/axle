@@ -26,6 +26,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import { renderCrmError, reshapeCrmError } from './errors.js';
 import { findRecentDuplicate, noteKeyFilter, threadKeyFromTitle } from './notedupe.js';
 import { formatQueryResponse, projectRecords } from './query.js';
@@ -144,6 +145,7 @@ export function buildMcpServer(
   identity?: Partial<Pick<ResolvedIdentity, 'persona' | 'actorKind' | 'human' | 'requestId'>>,
 ): McpServer {
   const mcp = new McpServer({ name: 'mcp-crm', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
   const persona = identity?.persona ?? null;
@@ -380,7 +382,7 @@ export function buildMcpServer(
         "Create a record in ANY object in THIS tenant's Twenty CRM (for notes/tasks prefer crm_create_note / crm_create_task, which handle bodyV2 markdown and target linking). `data` is the record's fields (crm_list_objects for the schema); currency uses amountMicros. Write tier.",
       inputSchema: {
         object: z.string().min(1).max(80).describe('Object plural name'),
-        data: z.record(z.any()).describe('Field map for the new record'),
+        data: z.record(z.string(), z.any()).describe('Field map for the new record'),
       },
     },
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
@@ -413,7 +415,7 @@ export function buildMcpServer(
       inputSchema: {
         object: z.string().min(1).max(80),
         id: z.string().min(1).max(64).describe('Record UUID'),
-        data: z.record(z.any()).describe('Fields to update'),
+        data: z.record(z.string(), z.any()).describe('Fields to update'),
       },
     },
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope

@@ -1,0 +1,1404 @@
+{
+  "gdrive_append_doc": {
+    "type": "object",
+    "properties": {
+      "docId": {
+        "type": "string",
+        "description": "Google Doc id"
+      },
+      "text": {
+        "type": "string",
+        "description": "Text to append: markdown by default, or plain text with format 'plain'"
+      },
+      "format": {
+        "description": "How to read text: 'markdown' (default) or 'plain'",
+        "type": "string",
+        "enum": [
+          "markdown",
+          "plain"
+        ]
+      }
+    },
+    "required": [
+      "docId",
+      "text"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_comment": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file id"
+      },
+      "content": {
+        "type": "string",
+        "description": "Comment text"
+      }
+    },
+    "required": [
+      "fileId",
+      "content"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_comment_reply": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file id"
+      },
+      "commentId": {
+        "type": "string",
+        "description": "Comment id from gdrive_list_comments"
+      },
+      "content": {
+        "description": "Reply text (optional when resolving or reopening)",
+        "type": "string"
+      },
+      "resolve": {
+        "type": "boolean"
+      },
+      "reopen": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "fileId",
+      "commentId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_copy": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Source file id"
+      },
+      "folderId": {
+        "description": "Destination folder id (default: the source's folder)",
+        "type": "string"
+      },
+      "name": {
+        "description": "Name of the copy",
+        "type": "string"
+      },
+      "convertToGoogle": {
+        "description": "Convert an Office or CSV file to the matching Google format",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "fileId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_create_doc": {
+    "type": "object",
+    "properties": {
+      "folderId": {
+        "type": "string",
+        "description": "Allowlisted Drive folder id (or a subfolder of one) to create the document in"
+      },
+      "brand": {
+        "description": "Exact profile returned by brand_profile_get or canonical BRAND.md axle-brand-v1 block. DRAFT uses standard styles unless explicitly previewing.",
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "type": "number",
+            "const": 1
+          },
+          "company": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[^\\x00-\\x1f<>]+$"
+          },
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "LOCKED"
+            ]
+          },
+          "colors": {
+            "type": "object",
+            "properties": {
+              "primary": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "secondary": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "accent": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "muted": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              }
+            },
+            "required": [
+              "primary",
+              "secondary",
+              "accent",
+              "muted"
+            ],
+            "additionalProperties": false
+          },
+          "fonts": {
+            "type": "object",
+            "properties": {
+              "heading": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80,
+                "pattern": "^[^\\x00-\\x1f<>]+$"
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80,
+                "pattern": "^[^\\x00-\\x1f<>]+$"
+              }
+            },
+            "required": [
+              "heading",
+              "body"
+            ],
+            "additionalProperties": false
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "publicUrl": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000,
+                    "pattern": "^[^\\x00-\\x1f<>]+$"
+                  }
+                },
+                "required": [
+                  "sha256"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "footerText": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[^\\x00-\\x1f<>]+$"
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "by": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "pattern": "^[^\\x00-\\x1f<>]+$"
+                  },
+                  "at": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "pattern": "^[^\\x00-\\x1f<>]+$"
+                  },
+                  "evidence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "pattern": "^[^\\x00-\\x1f<>]+$"
+                  }
+                },
+                "required": [
+                  "by",
+                  "at",
+                  "evidence"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "company",
+          "revision",
+          "status",
+          "colors",
+          "fonts",
+          "logo",
+          "approval"
+        ],
+        "additionalProperties": false
+      },
+      "brandPreview": {
+        "description": "Explicit draft preview; requires DRAFT- title. Never implies owner approval.",
+        "type": "boolean"
+      },
+      "title": {
+        "type": "string",
+        "description": "Document title (single line)"
+      },
+      "text": {
+        "description": "Initial body: markdown by default, or plain text with format 'plain'",
+        "type": "string"
+      },
+      "format": {
+        "description": "How to read text: 'markdown' (default, rendered to Docs structure) or 'plain' (inserted as-is)",
+        "type": "string",
+        "enum": [
+          "markdown",
+          "plain"
+        ]
+      }
+    },
+    "required": [
+      "folderId",
+      "title"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_create_folder": {
+    "type": "object",
+    "properties": {
+      "parentId": {
+        "type": "string",
+        "description": "Allowlisted Drive folder id (or a subfolder of one)"
+      },
+      "name": {
+        "type": "string",
+        "description": "Folder name"
+      }
+    },
+    "required": [
+      "parentId",
+      "name"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_doc_apply_brand": {
+    "type": "object",
+    "properties": {
+      "docId": {
+        "type": "string",
+        "description": "Google Doc id to restyle. The same id is returned."
+      },
+      "brand": {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "type": "number",
+            "const": 1
+          },
+          "company": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[^\\x00-\\x1f<>]+$"
+          },
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "LOCKED"
+            ]
+          },
+          "colors": {
+            "type": "object",
+            "properties": {
+              "primary": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "secondary": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "accent": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              },
+              "muted": {
+                "type": "string",
+                "pattern": "^#[0-9a-f]{6}$"
+              }
+            },
+            "required": [
+              "primary",
+              "secondary",
+              "accent",
+              "muted"
+            ],
+            "additionalProperties": false
+          },
+          "fonts": {
+            "type": "object",
+            "properties": {
+              "heading": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80,
+                "pattern": "^[^\\x00-\\x1f<>]+$"
+              },
+              "body": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80,
+                "pattern": "^[^\\x00-\\x1f<>]+$"
+              }
+            },
+            "required": [
+              "heading",
+              "body"
+            ],
+            "additionalProperties": false
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "publicUrl": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000,
+                    "pattern": "^[^\\x00-\\x1f<>]+$"
+                  }
+                },
+                "required": [
+                  "sha256"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "footerText": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[^\\x00-\\x1f<>]+$"
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "by": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "pattern": "^[^\\x00-\\x1f<>]+$"
+                  },
+                  "at": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "pattern": "^[^\\x00-\\x1f<>]+$"
+                  },
+                  "evidence": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000,
+                    "pattern": "^[^\\x00-\\x1f<>]+$"
+                  }
+                },
+                "required": [
+                  "by",
+                  "at",
+                  "evidence"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "company",
+          "revision",
+          "status",
+          "colors",
+          "fonts",
+          "logo",
+          "approval"
+        ],
+        "additionalProperties": false,
+        "description": "Exact profile returned by brand_profile_get or the canonical BRAND.md axle-brand-v1 block. logo null means no header logo."
+      },
+      "brandPreview": {
+        "description": "Apply a DRAFT profile as an explicit preview. Does not rename the document and does not imply owner approval. Omit it for a DRAFT and no styles are applied.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "docId",
+      "brand"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_doc_insert_image": {
+    "type": "object",
+    "properties": {
+      "docId": {
+        "type": "string",
+        "description": "Google Doc id"
+      },
+      "heading": {
+        "type": "string",
+        "description": "Exact heading text to insert the image below (gdrive_doc_outline)"
+      },
+      "imageBase64": {
+        "type": "string",
+        "description": "The PNG's bytes, base64 (at most 2 MiB)"
+      },
+      "occurrence": {
+        "description": "Which match when the heading text repeats (1-based)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "revisionId": {
+        "description": "Refuse if the document changed since this revision (from gdrive_doc_outline)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "docId",
+      "heading",
+      "imageBase64"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_doc_outline": {
+    "type": "object",
+    "properties": {
+      "docId": {
+        "type": "string",
+        "description": "Google Doc id"
+      }
+    },
+    "required": [
+      "docId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_doc_replace_text": {
+    "type": "object",
+    "properties": {
+      "docId": {
+        "type": "string",
+        "description": "Google Doc id"
+      },
+      "find": {
+        "type": "string",
+        "description": "Exact text to find"
+      },
+      "replace": {
+        "type": "string",
+        "description": "Replacement ('' deletes the matches)"
+      },
+      "matchCase": {
+        "type": "boolean"
+      },
+      "expectedCount": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "revisionId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "docId",
+      "find",
+      "replace"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_doc_section": {
+    "type": "object",
+    "properties": {
+      "docId": {
+        "type": "string",
+        "description": "Google Doc id"
+      },
+      "heading": {
+        "type": "string",
+        "description": "Exact heading text (gdrive_doc_outline)"
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "replace",
+          "delete",
+          "append_to",
+          "insert_before",
+          "insert_after"
+        ]
+      },
+      "text": {
+        "description": "New content (markdown by default); not used by delete",
+        "type": "string"
+      },
+      "format": {
+        "type": "string",
+        "enum": [
+          "markdown",
+          "plain"
+        ]
+      },
+      "occurrence": {
+        "description": "Which match when the heading text repeats (1-based)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "revisionId": {
+        "description": "Refuse if the document changed since this revision (from gdrive_doc_outline)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "docId",
+      "heading",
+      "action"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_download_file": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file id inside the tenant allowlist"
+      }
+    },
+    "required": [
+      "fileId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_export": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Google Doc, Sheet or Slides id"
+      },
+      "format": {
+        "type": "string",
+        "enum": [
+          "docx",
+          "xlsx",
+          "pptx",
+          "pdf",
+          "csv",
+          "txt",
+          "md"
+        ],
+        "description": "Target format"
+      },
+      "folderId": {
+        "description": "Destination folder (default: the source's folder)",
+        "type": "string"
+      },
+      "name": {
+        "description": "File name (default: source name plus extension)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "fileId",
+      "format"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_get_doc": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file id"
+      }
+    },
+    "required": [
+      "fileId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_get_file": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file or folder id"
+      }
+    },
+    "required": [
+      "fileId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_list_comments": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file id"
+      },
+      "includeResolved": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "fileId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_list_folder": {
+    "type": "object",
+    "properties": {
+      "folderId": {
+        "description": "Drive folder id (default: the tenant's first allowlisted folder)",
+        "type": "string"
+      },
+      "maxResults": {
+        "description": "Page size (clamped to GDRIVE_MAX_RESULTS=50)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "pageToken": {
+        "description": "Opaque nextPageToken returned by the previous page",
+        "type": "string",
+        "maxLength": 2048
+      },
+      "trashed": {
+        "description": "true: list what was moved to Trash from this folder (to find something for gdrive_restore)",
+        "type": "boolean"
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_list_permissions": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file or folder id"
+      }
+    },
+    "required": [
+      "fileId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_list_revisions": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file id"
+      }
+    },
+    "required": [
+      "fileId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_move": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file or folder id"
+      },
+      "folderId": {
+        "type": "string",
+        "description": "Destination folder id inside the allowlist"
+      }
+    },
+    "required": [
+      "fileId",
+      "folderId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_rename": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file or folder id"
+      },
+      "name": {
+        "type": "string",
+        "description": "New name"
+      }
+    },
+    "required": [
+      "fileId",
+      "name"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_restore": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file or folder id (in Trash)"
+      }
+    },
+    "required": [
+      "fileId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_search": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "description": "Search terms (Drive fullText contains)"
+      },
+      "maxResults": {
+        "description": "Page size (default 20, clamped to 50)",
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_share": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file or folder id"
+      },
+      "recipients": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "email": {
+              "type": "string"
+            },
+            "domain": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "user",
+                "group",
+                "domain"
+              ]
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "reader",
+                "commenter",
+                "writer"
+              ]
+            }
+          },
+          "required": [
+            "role"
+          ],
+          "additionalProperties": false
+        },
+        "description": "Who gets access (at most 20)"
+      },
+      "notify": {
+        "description": "Email the people (default true)",
+        "type": "boolean"
+      },
+      "message": {
+        "description": "Note in the notification email",
+        "type": "string"
+      }
+    },
+    "required": [
+      "fileId",
+      "recipients"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_sheet_add": {
+    "type": "object",
+    "properties": {
+      "spreadsheetId": {
+        "type": "string",
+        "description": "Google Sheet id"
+      },
+      "title": {
+        "type": "string",
+        "description": "New tab name"
+      },
+      "header": {
+        "description": "Optional header row",
+        "type": "array",
+        "items": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "required": [
+      "spreadsheetId",
+      "title"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_sheet_append": {
+    "type": "object",
+    "properties": {
+      "spreadsheetId": {
+        "type": "string",
+        "description": "Google Sheet id"
+      },
+      "range": {
+        "type": "string",
+        "description": "A1 range of the table, e.g. Sheet1!A:D or a tab name"
+      },
+      "values": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "description": "Rows to append"
+      }
+    },
+    "required": [
+      "spreadsheetId",
+      "range",
+      "values"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_sheet_create": {
+    "type": "object",
+    "properties": {
+      "folderId": {
+        "type": "string",
+        "description": "Allowlisted Drive folder id (or a subfolder of one)"
+      },
+      "title": {
+        "type": "string",
+        "description": "Spreadsheet title"
+      },
+      "sheets": {
+        "description": "Tabs to create, in order, each with an optional header row (the first replaces the default tab)",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "header": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "folderId",
+      "title"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_sheet_read": {
+    "type": "object",
+    "properties": {
+      "spreadsheetId": {
+        "type": "string",
+        "description": "Google Sheet id"
+      },
+      "range": {
+        "description": "A1 range, e.g. Sheet1!A1:D20, 'Q3 plan'!A:C or a tab name; omit to list the tabs",
+        "type": "string"
+      },
+      "valueRenderOption": {
+        "description": "Default FORMATTED_VALUE",
+        "type": "string",
+        "enum": [
+          "FORMATTED_VALUE",
+          "UNFORMATTED_VALUE",
+          "FORMULA"
+        ]
+      }
+    },
+    "required": [
+      "spreadsheetId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_sheet_update": {
+    "type": "object",
+    "properties": {
+      "spreadsheetId": {
+        "type": "string",
+        "description": "Google Sheet id"
+      },
+      "operations": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": true
+        },
+        "description": "Operations in order (at most GDRIVE_MAX_OPERATIONS=50)"
+      }
+    },
+    "required": [
+      "spreadsheetId",
+      "operations"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_sheet_write": {
+    "type": "object",
+    "properties": {
+      "spreadsheetId": {
+        "type": "string",
+        "description": "Google Sheet id"
+      },
+      "range": {
+        "type": "string",
+        "description": "A1 range where the top-left of values lands, e.g. Sheet1!A1"
+      },
+      "values": {
+        "type": "array",
+        "items": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "description": "Rows of cells (strings, numbers, booleans, null)"
+      }
+    },
+    "required": [
+      "spreadsheetId",
+      "range",
+      "values"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_slides_create": {
+    "type": "object",
+    "properties": {
+      "folderId": {
+        "type": "string",
+        "description": "Allowlisted folder id"
+      },
+      "title": {
+        "type": "string",
+        "description": "Presentation title"
+      },
+      "slides": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "layout": {
+              "description": "TITLE, TITLE_AND_BODY (default), SECTION_HEADER, TITLE_ONLY, TITLE_AND_TWO_COLUMNS, ONE_COLUMN_TEXT, MAIN_POINT, BIG_NUMBER, CAPTION_ONLY, BLANK",
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "body": {
+              "description": "Body text; one bullet or line per newline",
+              "type": "string"
+            },
+            "notes": {
+              "description": "Speaker notes",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "folderId",
+      "title"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_slides_read": {
+    "type": "object",
+    "properties": {
+      "presentationId": {
+        "type": "string",
+        "description": "Google Slides id"
+      }
+    },
+    "required": [
+      "presentationId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_slides_update": {
+    "type": "object",
+    "properties": {
+      "presentationId": {
+        "type": "string",
+        "description": "Google Slides id"
+      },
+      "operations": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "additionalProperties": true
+        },
+        "description": "Operations in order (at most 50)"
+      },
+      "revisionId": {
+        "description": "Refuse if the deck changed since this revision (from gdrive_slides_read)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "presentationId",
+      "operations"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_status": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "gdrive_trash": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file or folder id"
+      },
+      "confirmName": {
+        "type": "string",
+        "description": "The item's exact current name, as a safety check"
+      }
+    },
+    "required": [
+      "fileId",
+      "confirmName"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_unshare": {
+    "type": "object",
+    "properties": {
+      "fileId": {
+        "type": "string",
+        "description": "Drive file or folder id"
+      },
+      "permissionId": {
+        "type": "string",
+        "description": "Grant id from gdrive_list_permissions"
+      }
+    },
+    "required": [
+      "fileId",
+      "permissionId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gdrive_upload_file": {
+    "type": "object",
+    "properties": {
+      "folderId": {
+        "description": "Folder for a new file",
+        "type": "string"
+      },
+      "fileId": {
+        "description": "Existing stored file whose content is replaced",
+        "type": "string"
+      },
+      "name": {
+        "description": "File name with extension (required for a new file)",
+        "type": "string"
+      },
+      "text": {
+        "description": "UTF-8 content",
+        "type": "string"
+      },
+      "base64": {
+        "description": "Binary content, base64",
+        "type": "string"
+      },
+      "gmailAttachment": {
+        "description": "Copy a Gmail attachment by reference through the governed gateway, without bytes in tool results. Exactly one of filename or index. Pass folderId and name for a new file.",
+        "type": "object",
+        "properties": {
+          "mailbox": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "Gmail message id"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "mailbox",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "attachmentBase64": {
+        "description": "Binary content as the base64 gmail_get_message returns for one attachment",
+        "type": "string"
+      },
+      "mimeType": {
+        "description": "Media type (default from the extension)",
+        "type": "string"
+      },
+      "convertToGoogle": {
+        "description": "Store an Office/CSV upload as a Google file",
+        "type": "boolean"
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "meet_get_transcript": {
+    "type": "object",
+    "properties": {
+      "organizer": {
+        "type": "string",
+        "description": "Workspace email of the meeting organizer; must match MEET_ORGANIZERS"
+      },
+      "name": {
+        "description": "Transcript resource name: conferenceRecords/<id>/transcripts/<id>",
+        "type": "string"
+      },
+      "documentId": {
+        "description": "Drive file id of the exported transcript Doc (required once the conference record has expired)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "organizer"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "meet_list_conferences": {
+    "type": "object",
+    "properties": {
+      "organizer": {
+        "type": "string",
+        "description": "Workspace email of the meeting organizer; must match MEET_ORGANIZERS"
+      },
+      "timeMin": {
+        "description": "Range start, RFC 3339 or YYYY-MM-DD (default: 30 days before timeMax)",
+        "type": "string"
+      },
+      "timeMax": {
+        "description": "Range end, RFC 3339 or YYYY-MM-DD (default: now)",
+        "type": "string"
+      },
+      "meetingCode": {
+        "description": "Meet code, abc-defg-hij",
+        "type": "string"
+      },
+      "maxResults": {
+        "description": "Page size (clamped to GDRIVE_MAX_RESULTS=50)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "pageToken": {
+        "description": "Opaque nextPageToken from the previous page",
+        "type": "string",
+        "maxLength": 2048
+      }
+    },
+    "required": [
+      "organizer"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "meet_list_transcripts": {
+    "type": "object",
+    "properties": {
+      "organizer": {
+        "type": "string",
+        "description": "Workspace email of the meeting organizer; must match MEET_ORGANIZERS"
+      },
+      "timeMin": {
+        "description": "Range start, RFC 3339 or YYYY-MM-DD (default: 30 days before timeMax)",
+        "type": "string"
+      },
+      "timeMax": {
+        "description": "Range end, RFC 3339 or YYYY-MM-DD (default: now)",
+        "type": "string"
+      },
+      "meetingCode": {
+        "description": "Meet code, abc-defg-hij",
+        "type": "string"
+      },
+      "title": {
+        "description": "Case-insensitive substring of the exported Doc name",
+        "type": "string"
+      },
+      "attendee": {
+        "description": "Case-insensitive substring of a participant display name",
+        "type": "string"
+      },
+      "maxResults": {
+        "description": "Page size (clamped to GDRIVE_MAX_RESULTS=50)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "pageToken": {
+        "description": "Opaque nextPageToken from the previous page of conference records",
+        "type": "string",
+        "maxLength": 2048
+      }
+    },
+    "required": [
+      "organizer"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  }
+}

@@ -19,6 +19,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import {
   getAccount,
   // biome-ignore lint/correctness/noUnusedImports: removal can drop a module side effect
@@ -80,6 +81,7 @@ export function buildMcpServer(slug: string, resolver: TenantResolver): McpServe
   // biome-ignore lint/correctness/noUnusedVariables: removal can drop an initializer side effect
   const WRITES_ENABLED = false;
   const mcp = new McpServer({ name: 'mcp-mercury', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
 

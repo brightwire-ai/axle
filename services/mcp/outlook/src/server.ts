@@ -31,6 +31,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import {
   attachmentKind,
   calendarView,
@@ -307,6 +308,7 @@ export function buildMcpServer(
   const calendarGate = (action: string, user: string | undefined) =>
     calendarWritesGate(policy, slug, action) ?? calendarMailboxGate(policy, slug, user, action);
   const mcp = new McpServer({ name: 'mcp-outlook', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
 

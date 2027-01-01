@@ -1,0 +1,146 @@
+{
+  "cf_delete_record": {
+    "type": "object",
+    "properties": {
+      "record_id": {
+        "description": "Cloudflare DNS record id (preferred)",
+        "type": "string"
+      },
+      "name": {
+        "description": "DNS name if resolving without id",
+        "type": "string"
+      },
+      "type": {
+        "description": "Record type if resolving without id",
+        "type": "string"
+      },
+      "content": {
+        "description": "Exact content to disambiguate multiple matches",
+        "type": "string"
+      },
+      "zone_id": {
+        "description": "Zone id; optional if pin set",
+        "type": "string"
+      },
+      "force": {
+        "description": "Required true to mutate protected types like MX",
+        "type": "boolean"
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "cf_get_record": {
+    "type": "object",
+    "properties": {
+      "record_id": {
+        "description": "Cloudflare DNS record id",
+        "type": "string"
+      },
+      "name": {
+        "description": "DNS name (e.g. www.example.com)",
+        "type": "string"
+      },
+      "type": {
+        "description": "Record type (A, AAAA, CNAME, TXT, MX, ...)",
+        "type": "string"
+      },
+      "zone_id": {
+        "description": "Zone id; optional if pin set",
+        "type": "string"
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "cf_list_records": {
+    "type": "object",
+    "properties": {
+      "zone_id": {
+        "description": "Cloudflare zone id. Optional if tenant zone pin is set.",
+        "type": "string"
+      },
+      "name": {
+        "description": "Optional filter by DNS name",
+        "type": "string"
+      },
+      "type": {
+        "description": "Optional filter by record type",
+        "type": "string"
+      },
+      "max_items": {
+        "description": "Max records to return (default 100)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 300
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "cf_list_zones": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "cf_status": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "cf_upsert_record": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "DNS name to upsert"
+      },
+      "type": {
+        "type": "string",
+        "description": "Record type (A/AAAA/CNAME/TXT; MX only with force=true)"
+      },
+      "content": {
+        "type": "string",
+        "description": "Record content (IP, hostname, TXT string)"
+      },
+      "ttl": {
+        "description": "TTL seconds (default 300; 1=auto on CF)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 86400
+      },
+      "proxied": {
+        "description": "Orange-cloud proxy (default false / DNS-only)",
+        "type": "boolean"
+      },
+      "zone_id": {
+        "description": "Zone id; optional if pin set",
+        "type": "string"
+      },
+      "record_id": {
+        "description": "Existing record id to force update",
+        "type": "string"
+      },
+      "force": {
+        "description": "Required true to mutate protected types like MX",
+        "type": "boolean"
+      },
+      "comment": {
+        "description": "Optional CF record comment",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "type",
+      "content"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "cf_verify_token": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  }
+}

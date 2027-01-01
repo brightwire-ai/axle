@@ -1,0 +1,50 @@
+{
+  "drawio_get_reference": {
+    "type": "object",
+    "properties": {
+      "topic": {
+        "default": "xml-essentials",
+        "type": "string",
+        "enum": [
+          "xml-essentials",
+          "xml-reference",
+          "mermaid-reference"
+        ]
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "drawio_search_shapes": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "default": "",
+        "type": "string",
+        "maxLength": 120
+      },
+      "limit": {
+        "default": 8,
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "drawio_validate_and_repair": {
+    "type": "object",
+    "properties": {
+      "xml": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "xml"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  }
+}

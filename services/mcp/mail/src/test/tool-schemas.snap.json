@@ -1,0 +1,92 @@
+{
+  "mail_send": {
+    "type": "object",
+    "properties": {
+      "to": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Recipient email addresses (non-empty; to+cc capped by MAIL_MAX_RECIPIENTS)"
+      },
+      "subject": {
+        "type": "string",
+        "description": "Message subject"
+      },
+      "text": {
+        "type": "string",
+        "description": "Plain text body"
+      },
+      "cc": {
+        "description": "Optional CC recipients",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "html": {
+        "description": "Optional HTML alternative body",
+        "type": "string"
+      }
+    },
+    "required": [
+      "to",
+      "subject",
+      "text"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "mail_send_reply": {
+    "type": "object",
+    "properties": {
+      "to": {
+        "type": "string",
+        "description": "The original sender's email address (one address)"
+      },
+      "subject": {
+        "type": "string",
+        "description": "The inbound subject; 'Re: ' is prefixed unless already present"
+      },
+      "text": {
+        "type": "string",
+        "description": "Plain text reply body"
+      },
+      "inReplyTo": {
+        "type": "string",
+        "description": "The inbound Message-Id (with or without angle brackets); required"
+      },
+      "references": {
+        "description": "The inbound References header ids, oldest first; inReplyTo is appended",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "cc": {
+        "description": "Optional CC recipients (count toward MAIL_MAX_RECIPIENTS)",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "html": {
+        "description": "Optional HTML alternative body",
+        "type": "string"
+      }
+    },
+    "required": [
+      "to",
+      "subject",
+      "text",
+      "inReplyTo"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "mail_status": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  }
+}

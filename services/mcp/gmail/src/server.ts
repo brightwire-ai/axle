@@ -33,6 +33,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
 import { getEvent, listEvents } from './calendar.js';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import { createDraft, deleteDraft, updateDraft, validateDraftArgs } from './drafts.js';
 import { getMessage, getProfile, getThread, search } from './gmail.js';
 import { GoogleApiError } from './google-auth.js';
@@ -186,6 +187,7 @@ export function buildMcpServer(
   onSendAudit: SendAuditLogger = defaultSendAudit,
 ): McpServer {
   const mcp = new McpServer({ name: 'mcp-gmail', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
 

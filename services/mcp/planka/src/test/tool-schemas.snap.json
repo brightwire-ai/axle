@@ -1,0 +1,952 @@
+{
+  "deploy_seed_board": {
+    "type": "object",
+    "properties": {
+      "customer": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "description": "Customer or hub name, used in the board title. Not a secret."
+      },
+      "profile": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 41,
+        "description": "Install profile id, for example azure-customer or gcp-hub."
+      },
+      "projectId": {
+        "description": "Project to create the board in. Required to write unless boardId is set.",
+        "type": "string"
+      },
+      "boardId": {
+        "description": "Reuse this board instead of creating one.",
+        "type": "string"
+      },
+      "dryRun": {
+        "description": "Return the plan and write nothing.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "customer",
+      "profile"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_add_board_member": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string"
+      },
+      "user": {
+        "type": "string",
+        "minLength": 1
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "editor",
+          "viewer"
+        ]
+      }
+    },
+    "required": [
+      "boardId",
+      "user"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_add_checklist_item": {
+    "type": "object",
+    "properties": {
+      "cardId": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "checklist": {
+        "description": "Checklist name (default Acceptance)",
+        "type": "string"
+      }
+    },
+    "required": [
+      "cardId",
+      "name"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_add_label": {
+    "type": "object",
+    "properties": {
+      "cardId": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string",
+        "description": "Label name"
+      },
+      "color": {
+        "description": "Planka colour for a new tenant-local label",
+        "type": "string"
+      }
+    },
+    "required": [
+      "cardId",
+      "label"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_add_project_manager": {
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "description": "Project id. Give exactly one of projectId and project.",
+        "type": "string"
+      },
+      "project": {
+        "description": "Exact project name among the projects visible to the caller.",
+        "type": "string",
+        "minLength": 1
+      },
+      "user": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "user"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_archive_board": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "boardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_archive_list": {
+    "type": "object",
+    "properties": {
+      "listId": {
+        "type": "string",
+        "description": "List id"
+      }
+    },
+    "required": [
+      "listId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_assign_member": {
+    "type": "object",
+    "properties": {
+      "cardId": {
+        "type": "string"
+      },
+      "user": {
+        "type": "string",
+        "description": "Username, display name or user id"
+      },
+      "remove": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "cardId",
+      "user"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_board_summary": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string",
+        "description": "Board id"
+      },
+      "withComments": {
+        "description": "Also fetch each card's comments (one request per card, the 60 most recently updated cards) and report the last comment's id and shape",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "boardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_create_board": {
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "description": "Project id. Give exactly one of projectId and project.",
+        "type": "string"
+      },
+      "project": {
+        "description": "Exact project name among the projects visible to the caller.",
+        "type": "string",
+        "minLength": 1
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "position": {
+        "type": "number"
+      },
+      "members": {
+        "description": "Usernames or display names added as board editors",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_create_board_from_template": {
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "description": "Project id (from planka_list_projects). Give exactly one of projectId and project.",
+        "type": "string"
+      },
+      "project": {
+        "description": "Exact project name, resolved among the projects visible to the caller (e.g. 'Marketing', 'Cross-department'). Give exactly one of projectId and project.",
+        "type": "string",
+        "minLength": 1
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "project",
+          "workflow"
+        ]
+      },
+      "epic": {
+        "type": "object",
+        "properties": {
+          "archetype": {
+            "type": "string"
+          },
+          "risk_class": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "reviewer": {
+            "type": "string"
+          },
+          "contributors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "human": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "estimate_usd": {
+            "type": "number"
+          },
+          "cap_usd": {
+            "type": "number"
+          },
+          "topology": {
+            "type": "string"
+          },
+          "prd": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "cadence": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string"
+          },
+          "weekly_capacity": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "publish_rules": {
+            "type": "string"
+          },
+          "due_date_rule": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "members": {
+        "description": "Usernames or names added as board editors",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "position": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "name",
+      "kind"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_create_card": {
+    "type": "object",
+    "properties": {
+      "listId": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "idempotencyKey": {
+        "type": "string",
+        "maxLength": 200
+      },
+      "reservationId": {
+        "type": "string",
+        "maxLength": 120
+      }
+    },
+    "required": [
+      "listId",
+      "name"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_create_comment": {
+    "type": "object",
+    "properties": {
+      "cardId": {
+        "type": "string"
+      },
+      "text": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "cardId",
+      "text"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_create_label": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "color": {
+        "type": "string",
+        "minLength": 1
+      },
+      "position": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "boardId",
+      "name",
+      "color"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_create_list": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string",
+        "description": "Board id"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "description": "List name"
+      },
+      "position": {
+        "description": "Planka position (lists are spaced 65536 apart)",
+        "type": "number",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "boardId",
+      "name"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_create_project": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": {
+        "type": "string"
+      },
+      "type": {
+        "type": "string",
+        "enum": [
+          "shared",
+          "private"
+        ]
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_delete_board": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "boardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_delete_card": {
+    "type": "object",
+    "properties": {
+      "cardId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "cardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_delete_label": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string"
+      },
+      "labelId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "boardId",
+      "labelId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_delete_list": {
+    "type": "object",
+    "properties": {
+      "listId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "listId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_delete_project": {
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "projectId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_get_card": {
+    "type": "object",
+    "properties": {
+      "cardId": {
+        "type": "string",
+        "description": "Card id"
+      }
+    },
+    "required": [
+      "cardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_list_board_members": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "boardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_list_boards": {
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "description": "Project id"
+      }
+    },
+    "required": [
+      "projectId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_list_card_actions": {
+    "type": "object",
+    "properties": {
+      "cardId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "cardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_list_cards": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string",
+        "description": "Board id"
+      },
+      "listId": {
+        "description": "Only cards in this list",
+        "type": "string"
+      }
+    },
+    "required": [
+      "boardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_list_comments": {
+    "type": "object",
+    "properties": {
+      "cardId": {
+        "type": "string",
+        "description": "Card id"
+      },
+      "all": {
+        "description": "Enumerate every page; fails if history cannot be completed",
+        "type": "boolean"
+      },
+      "limit": {
+        "description": "Newest N comments (default all, max 200)",
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 200
+      }
+    },
+    "required": [
+      "cardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_list_labels": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string",
+        "description": "Board id"
+      }
+    },
+    "required": [
+      "boardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_list_lists": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string",
+        "description": "Board id"
+      }
+    },
+    "required": [
+      "boardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_list_mentions": {
+    "type": "object",
+    "properties": {
+      "unreadOnly": {
+        "type": "boolean"
+      },
+      "since": {
+        "description": "ISO date-time; only notifications created at or after it",
+        "type": "string"
+      },
+      "types": {
+        "description": "Planka notification types to include (default [mentionInComment])",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_list_projects": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "planka_move_card": {
+    "type": "object",
+    "properties": {
+      "cardId": {
+        "type": "string"
+      },
+      "listName": {
+        "description": "Target list name (case-insensitive) on the card's board",
+        "type": "string"
+      },
+      "listId": {
+        "description": "Or the list id",
+        "type": "string"
+      },
+      "position": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "cardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_remove_board_member": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string"
+      },
+      "user": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "boardId",
+      "user"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_remove_label": {
+    "type": "object",
+    "properties": {
+      "cardId": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "cardId",
+      "label"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_remove_project_manager": {
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "description": "Project id. Give exactly one of projectId and project.",
+        "type": "string"
+      },
+      "project": {
+        "description": "Exact project name among the projects visible to the caller.",
+        "type": "string",
+        "minLength": 1
+      },
+      "user": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "user"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_rename_board": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "boardId",
+      "name"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_search_cards": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Text to find"
+      },
+      "boardId": {
+        "description": "Search this board",
+        "type": "string"
+      },
+      "projectId": {
+        "description": "Or every board of this project",
+        "type": "string"
+      },
+      "listName": {
+        "description": "Only cards in the list with this name",
+        "type": "string"
+      },
+      "limit": {
+        "description": "Max matches (default 50)",
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 200
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_set_checklist_item": {
+    "type": "object",
+    "properties": {
+      "taskId": {
+        "type": "string"
+      },
+      "cardId": {
+        "type": "string"
+      },
+      "name": {
+        "description": "Item name on the card (with cardId)",
+        "type": "string"
+      },
+      "isCompleted": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "isCompleted"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_set_due_date": {
+    "type": "object",
+    "properties": {
+      "cardId": {
+        "type": "string"
+      },
+      "dueDate": {
+        "description": "ISO 8601, or null to clear",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "isDueCompleted": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "cardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_status": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "planka_update_card": {
+    "type": "object",
+    "properties": {
+      "cardId": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "description": {
+        "type": "string"
+      },
+      "position": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "cardId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_update_label": {
+    "type": "object",
+    "properties": {
+      "boardId": {
+        "type": "string"
+      },
+      "labelId": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "color": {
+        "type": "string",
+        "minLength": 1
+      },
+      "position": {
+        "type": "number"
+      }
+    },
+    "required": [
+      "boardId",
+      "labelId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_update_list": {
+    "type": "object",
+    "properties": {
+      "listId": {
+        "type": "string",
+        "description": "List id"
+      },
+      "name": {
+        "description": "New name",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "position": {
+        "description": "New Planka position",
+        "type": "number",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "listId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "planka_update_project": {
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "projectId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  }
+}

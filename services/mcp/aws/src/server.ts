@@ -20,6 +20,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import express, { type Request, type Response } from 'express';
 import { z } from 'zod';
 import { stsGetCallerIdentity } from './aws.js';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import {
   deleteRecord,
   getRecord,
@@ -74,6 +75,7 @@ export function buildMcpServer(
 ): McpServer {
   const WRITES_ENABLED = allowWrites;
   const mcp = new McpServer({ name: 'mcp-aws', version: VERSION });
+  publishCompatToolSchemas(mcp);
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
   const server = mcp as any;
 

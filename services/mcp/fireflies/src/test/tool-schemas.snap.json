@@ -1,0 +1,57 @@
+{
+  "fireflies_get_transcript": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "Transcript id (from fireflies_list_transcripts or a webhook)"
+      },
+      "includeSentences": {
+        "description": "Include full speaker-attributed sentences[] (default true). false = summary-only.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "fireflies_list_transcripts": {
+    "type": "object",
+    "properties": {
+      "fromDate": {
+        "description": "ISO 8601 start, e.g. 2026-06-01T00:00:00.000Z",
+        "type": "string"
+      },
+      "toDate": {
+        "description": "ISO 8601 end",
+        "type": "string"
+      },
+      "limit": {
+        "description": "Max results (default 10, max 50)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      },
+      "participants": {
+        "description": "Filter to meetings with any of these attendee emails",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "hostEmail": {
+        "description": "Filter to meetings hosted by this email",
+        "type": "string"
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "fireflies_status": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  }
+}

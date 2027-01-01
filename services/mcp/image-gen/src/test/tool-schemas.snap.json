@@ -1,0 +1,41 @@
+{
+  "image_generate": {
+    "type": "object",
+    "properties": {
+      "prompt": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 12000
+      },
+      "format": {
+        "default": "png",
+        "type": "string",
+        "enum": [
+          "png",
+          "jpeg"
+        ]
+      },
+      "aspect": {
+        "type": "string",
+        "enum": [
+          "16:9",
+          "1:1",
+          "9:16"
+        ]
+      },
+      "size": {
+        "type": "string",
+        "enum": [
+          "1536x864",
+          "1024x1024",
+          "864x1536"
+        ]
+      }
+    },
+    "required": [
+      "prompt"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  }
+}

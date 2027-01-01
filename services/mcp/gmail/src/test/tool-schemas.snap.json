@@ -1,0 +1,387 @@
+{
+  "gcal_get_event": {
+    "type": "object",
+    "properties": {
+      "mailbox": {
+        "type": "string",
+        "description": "Mailbox address to read as; must be on this tenant's allowlist (gmail_list_mailboxes)"
+      },
+      "eventId": {
+        "type": "string",
+        "description": "Event id from gcal_list_events"
+      }
+    },
+    "required": [
+      "mailbox",
+      "eventId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gcal_list_events": {
+    "type": "object",
+    "properties": {
+      "mailbox": {
+        "type": "string",
+        "description": "Mailbox address to read as; must be on this tenant's allowlist (gmail_list_mailboxes)"
+      },
+      "timeMin": {
+        "description": "Window start, RFC 3339 (2026-09-28T00:00:00-05:00) or a date (2026-09-28); default now",
+        "type": "string"
+      },
+      "timeMax": {
+        "description": "Window end, same format; default timeMin + 7 days",
+        "type": "string"
+      },
+      "q": {
+        "description": "Free-text filter, e.g. an account name or an attendee address",
+        "type": "string"
+      },
+      "maxResults": {
+        "description": "Events to return (clamped to GCAL_MAX_RESULTS=50)",
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "mailbox"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gmail_create_draft": {
+    "type": "object",
+    "properties": {
+      "mailbox": {
+        "type": "string",
+        "description": "Mailbox that will hold the draft; must be on this tenant's allowlist (and draftMailboxes when the tenant policy sets it)"
+      },
+      "subject": {
+        "type": "string",
+        "description": "Draft subject (one line)"
+      },
+      "body": {
+        "description": "Plain-text fallback; required unless bodyHtml is supplied. Legacy body_content_type=html is supported.",
+        "type": "string"
+      },
+      "bodyHtml": {
+        "description": "HTML draft body; multipart/alternative with body or a derived plain-text fallback",
+        "type": "string"
+      },
+      "includeSignature": {
+        "description": "Append Gmail send-as signature by default; false disables automatic signature lookup and insertion",
+        "type": "boolean"
+      },
+      "to": {
+        "description": "Optional To addresses (plain addresses; the person can add them later)",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "cc": {
+        "description": "Optional Cc addresses",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "bcc": {
+        "description": "Optional Bcc addresses",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "body_content_type": {
+        "description": "Body content type (default text)",
+        "type": "string",
+        "enum": [
+          "text",
+          "html"
+        ]
+      },
+      "source_thread_id": {
+        "description": "Thread id the reply draft joins (from gmail_search/gmail_get_thread); supply together with source_message_id",
+        "type": "string"
+      },
+      "source_message_id": {
+        "description": "Id of the message being replied to (from gmail_search/gmail_get_message); its Message-Id and References derive the draft's In-Reply-To/References and its thread must match source_thread_id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "mailbox",
+      "subject"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gmail_delete_draft": {
+    "type": "object",
+    "properties": {
+      "mailbox": {
+        "type": "string",
+        "description": "Mailbox holding the unsent draft; must be on this tenant's allowlist (and draftMailboxes when set)"
+      },
+      "draft_id": {
+        "type": "string",
+        "description": "Unsent draft id to delete"
+      }
+    },
+    "required": [
+      "mailbox",
+      "draft_id"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gmail_get_message": {
+    "type": "object",
+    "properties": {
+      "mailbox": {
+        "type": "string",
+        "description": "Mailbox address to read as; must be on this tenant's allowlist (gmail_list_mailboxes)"
+      },
+      "id": {
+        "type": "string",
+        "description": "Message id from gmail_search"
+      },
+      "attachment": {
+        "description": "Fetch one attachment's base64 content instead of the message (exactly one of filename or index)",
+        "type": "object",
+        "properties": {
+          "filename": {
+            "description": "Exact attachment filename from the message's attachments list",
+            "type": "string"
+          },
+          "index": {
+            "description": "0-based position in the message's attachments list",
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "mailbox",
+      "id"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gmail_get_profile": {
+    "type": "object",
+    "properties": {
+      "mailbox": {
+        "type": "string",
+        "description": "Mailbox address to read as; must be on this tenant's allowlist (gmail_list_mailboxes)"
+      }
+    },
+    "required": [
+      "mailbox"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gmail_get_thread": {
+    "type": "object",
+    "properties": {
+      "mailbox": {
+        "type": "string",
+        "description": "Mailbox address to read as; must be on this tenant's allowlist (gmail_list_mailboxes)"
+      },
+      "threadId": {
+        "type": "string",
+        "description": "Thread id from gmail_search"
+      }
+    },
+    "required": [
+      "mailbox",
+      "threadId"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gmail_list_mailboxes": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "gmail_search": {
+    "type": "object",
+    "properties": {
+      "mailbox": {
+        "type": "string",
+        "description": "Mailbox address to read as; must be on this tenant's allowlist (gmail_list_mailboxes)"
+      },
+      "q": {
+        "type": "string",
+        "description": "Gmail search query (same syntax as the Gmail search box)"
+      },
+      "maxResults": {
+        "description": "Page size (default 20, clamped to 50)",
+        "type": "integer",
+        "minimum": 1
+      },
+      "pageToken": {
+        "description": "nextPageToken from a previous gmail_search call",
+        "type": "string"
+      }
+    },
+    "required": [
+      "mailbox",
+      "q"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gmail_send": {
+    "type": "object",
+    "properties": {
+      "mailbox": {
+        "type": "string",
+        "description": "Single from-mailbox allowed by tenant policy mailSend.mailbox (must also be on this tenant's MAILBOXES allowlist)"
+      },
+      "subject": {
+        "type": "string",
+        "description": "Draft subject (one line)"
+      },
+      "body": {
+        "description": "Plain-text fallback; required unless bodyHtml is supplied. Legacy body_content_type=html is supported.",
+        "type": "string"
+      },
+      "bodyHtml": {
+        "description": "HTML draft body; multipart/alternative with body or a derived plain-text fallback",
+        "type": "string"
+      },
+      "includeSignature": {
+        "description": "Append Gmail send-as signature by default; false disables automatic signature lookup and insertion",
+        "type": "boolean"
+      },
+      "to": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Required non-empty list of plain To email addresses; every address must exactly match tenant policy mailSend.allowedRecipients"
+      },
+      "cc": {
+        "description": "Optional Cc addresses; every address must exactly match tenant policy mailSend.allowedRecipients",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "bcc": {
+        "description": "Optional Bcc addresses; every address must exactly match tenant policy mailSend.allowedRecipients",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "body_content_type": {
+        "description": "Body content type (default text)",
+        "type": "string",
+        "enum": [
+          "text",
+          "html"
+        ]
+      },
+      "source_thread_id": {
+        "description": "Thread id the reply draft joins (from gmail_search/gmail_get_thread); supply together with source_message_id",
+        "type": "string"
+      },
+      "source_message_id": {
+        "description": "Id of the message being replied to (from gmail_search/gmail_get_message); its Message-Id and References derive the draft's In-Reply-To/References and its thread must match source_thread_id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "mailbox",
+      "subject",
+      "to"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "gmail_status": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "gmail_update_draft": {
+    "type": "object",
+    "properties": {
+      "mailbox": {
+        "type": "string",
+        "description": "Mailbox that will hold the draft; must be on this tenant's allowlist (and draftMailboxes when the tenant policy sets it)"
+      },
+      "subject": {
+        "type": "string",
+        "description": "Draft subject (one line)"
+      },
+      "body": {
+        "description": "Plain-text fallback; required unless bodyHtml is supplied. Legacy body_content_type=html is supported.",
+        "type": "string"
+      },
+      "bodyHtml": {
+        "description": "HTML draft body; multipart/alternative with body or a derived plain-text fallback",
+        "type": "string"
+      },
+      "includeSignature": {
+        "description": "Append Gmail send-as signature by default; false disables automatic signature lookup and insertion",
+        "type": "boolean"
+      },
+      "to": {
+        "description": "Optional To addresses (plain addresses; the person can add them later)",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "cc": {
+        "description": "Optional Cc addresses",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "bcc": {
+        "description": "Optional Bcc addresses",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "body_content_type": {
+        "description": "Body content type (default text)",
+        "type": "string",
+        "enum": [
+          "text",
+          "html"
+        ]
+      },
+      "source_thread_id": {
+        "description": "Thread id the reply draft joins (from gmail_search/gmail_get_thread); supply together with source_message_id",
+        "type": "string"
+      },
+      "source_message_id": {
+        "description": "Id of the message being replied to (from gmail_search/gmail_get_message); its Message-Id and References derive the draft's In-Reply-To/References and its thread must match source_thread_id",
+        "type": "string"
+      },
+      "draft_id": {
+        "type": "string",
+        "description": "Draft id returned by gmail_create_draft"
+      }
+    },
+    "required": [
+      "mailbox",
+      "subject",
+      "draft_id"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  }
+}

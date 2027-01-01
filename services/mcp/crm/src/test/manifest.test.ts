@@ -67,6 +67,8 @@ test('401 without tenant header; tools/list for any tenant; unconfigured tenant 
     assert.equal(res.status, 200);
     const text = await res.text();
     for (const t of TOOL_NAMES) assert.ok(text.includes(`"${t}"`), `tools/list includes ${t}`);
+    assert.equal(text.includes('propertyNames'), false);
+    assert.match(text, /"additionalProperties":false/);
     const t2 = await (
       await post(
         {

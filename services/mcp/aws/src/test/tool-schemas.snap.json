@@ -1,0 +1,153 @@
+{
+  "aws_route53_delete_record": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "DNS name to delete"
+      },
+      "type": {
+        "type": "string",
+        "description": "Record type (A/AAAA/CNAME/TXT; MX only with force=true)"
+      },
+      "values": {
+        "minItems": 1,
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Exact values of the existing record set (required by Route 53 DELETE)"
+      },
+      "ttl": {
+        "description": "TTL of the existing set (default 300; must match for DELETE)",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 86400
+      },
+      "hosted_zone_id": {
+        "description": "Hosted zone id; optional if pin set",
+        "type": "string"
+      },
+      "force": {
+        "description": "Required true to mutate protected types like MX",
+        "type": "boolean"
+      },
+      "comment": {
+        "description": "Optional change batch comment",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "type",
+      "values"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "aws_route53_get_record": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "DNS name (e.g. www.example.com or www.example.com.)"
+      },
+      "type": {
+        "type": "string",
+        "description": "Record type (A, AAAA, CNAME, TXT, MX, …)"
+      },
+      "hosted_zone_id": {
+        "description": "Hosted zone id (Z…). Optional if tenant zone pin is set.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "type"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "aws_route53_list_records": {
+    "type": "object",
+    "properties": {
+      "hosted_zone_id": {
+        "description": "Hosted zone id (Z…). Optional if tenant zone pin is set.",
+        "type": "string"
+      },
+      "start_record_name": {
+        "description": "Optional start name for pagination",
+        "type": "string"
+      },
+      "max_items": {
+        "description": "Max records to return (default 100)",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 300
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "aws_route53_list_zones": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "aws_route53_upsert_record": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "DNS name to upsert"
+      },
+      "type": {
+        "type": "string",
+        "description": "Record type (A/AAAA/CNAME/TXT; MX only with force=true)"
+      },
+      "values": {
+        "minItems": 1,
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Record values (e.g. IP, hostname, TXT string)"
+      },
+      "ttl": {
+        "description": "TTL seconds (default 300)",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 86400
+      },
+      "hosted_zone_id": {
+        "description": "Hosted zone id; optional if pin set",
+        "type": "string"
+      },
+      "force": {
+        "description": "Required true to mutate protected types like MX",
+        "type": "boolean"
+      },
+      "comment": {
+        "description": "Optional change batch comment",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "type",
+      "values"
+    ],
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false
+  },
+  "aws_status": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "aws_sts_whoami": {
+    "type": "object",
+    "properties": {},
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  }
+}

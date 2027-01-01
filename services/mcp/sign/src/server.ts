@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express from 'express';
+import { publishCompatToolSchemas } from './compat-json-schema.js';
 import { SignClient, schemas, type ToolName, TransferError } from './sign.js';
 import { TenantHeader } from './tenant-header.js';
 import { credSourceFromEnv, TenantResolver } from './tenants.js';
@@ -23,6 +24,7 @@ const descriptions: Record<ToolName, string> = {
 };
 export function buildMcpServer(client: () => SignClient) {
   const server = new McpServer({ name: 'mcp-sign', version: '0.1.0' });
+  publishCompatToolSchemas(server);
   for (const name of Object.keys(schemas) as ToolName[]) {
     server.registerTool(
       name,
