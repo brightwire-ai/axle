@@ -202,6 +202,39 @@ export class MemoryMaintainerHandoffStore {
     return next;
   }
 
+  async appendReply(id, { status, result, exchange, artifacts, updatedAt }) {
+    const cur = this.byId.get(id);
+    if (!cur || cur.status === 'closed' || cur.status === 'declined') return null;
+    const nextStatus =
+      status === 'declined' || cur.exchangeCount >= cur.maxExchanges ? 'closed' : status;
+    const next = normalizeRow({
+      ...cur,
+      status: nextStatus,
+      result,
+      exchanges: [...(cur.exchanges || []), { ...exchange, exchange: cur.exchangeCount }],
+      artifacts: [...(cur.artifacts || []), ...(artifacts || [])],
+      updatedAt,
+    });
+    this.byId.set(id, next);
+    return next;
+  }
+
+  async appendFollowup(id, { exchange, updatedAt }) {
+    const cur = this.byId.get(id);
+    if (!cur || cur.status === 'closed' || cur.status === 'declined') return null;
+    if (cur.exchangeCount >= cur.maxExchanges) return null;
+    const nextExchange = cur.exchangeCount + 1;
+    const next = normalizeRow({
+      ...cur,
+      status: 'pending',
+      exchangeCount: nextExchange,
+      exchanges: [...(cur.exchanges || []), { ...exchange, exchange: nextExchange }],
+      updatedAt,
+    });
+    this.byId.set(id, next);
+    return next;
+  }
+
   async purgeBodiesBefore(cutoffIso, purgedAtIso) {
     const cutoff = Date.parse(cutoffIso);
     let count = 0;
@@ -315,6 +348,45 @@ export class PgMaintainerHandoffStore {
     const res = await this.pool.query(
       `UPDATE maintainer_handoffs SET ${sets.join(', ')} WHERE id = $${args.length} RETURNING *`,
       args,
+    );
+    return normalizeRow(res.rows[0] || null);
+  }
+
+  async appendReply(id, { status, result, exchange, artifacts, updatedAt }) {
+    const res = await this.pool.query(
+      `UPDATE maintainer_handoffs
+          SET status = CASE
+                WHEN $2 = 'declined' OR exchange_count >= max_exchanges THEN 'closed'
+                ELSE $2
+              END,
+              result = $3,
+              exchanges = exchanges || jsonb_build_array(
+                ($4::jsonb || jsonb_build_object('exchange', exchange_count))
+              ),
+              artifacts = artifacts || $5::jsonb,
+              updated_at = $6
+        WHERE id = $1
+          AND status NOT IN ('closed', 'declined')
+        RETURNING *`,
+      [id, status, result, JSON.stringify(exchange), JSON.stringify(artifacts || []), updatedAt],
+    );
+    return normalizeRow(res.rows[0] || null);
+  }
+
+  async appendFollowup(id, { exchange, updatedAt }) {
+    const res = await this.pool.query(
+      `UPDATE maintainer_handoffs
+          SET status = 'pending',
+              exchange_count = exchange_count + 1,
+              exchanges = exchanges || jsonb_build_array(
+                ($2::jsonb || jsonb_build_object('exchange', exchange_count + 1))
+              ),
+              updated_at = $3
+        WHERE id = $1
+          AND status NOT IN ('closed', 'declined')
+          AND exchange_count < max_exchanges
+        RETURNING *`,
+      [id, JSON.stringify(exchange), updatedAt],
     );
     return normalizeRow(res.rows[0] || null);
   }
@@ -608,14 +680,10 @@ export class MaintainerHandoffs {
     }
     const input = validateHandoffReplyInput(body);
     const nowIso = iso(this.now());
-    const nextStatus =
-      input.status === 'declined' || row.exchangeCount >= row.maxExchanges
-        ? 'closed'
-        : input.status;
-    const exchanges = [
-      ...(Array.isArray(row.exchanges) ? row.exchanges : []),
-      {
-        exchange: row.exchangeCount,
+    const updated = await this.store.appendReply(row.id, {
+      status: input.status,
+      result: input.result,
+      exchange: {
         role: 'responder',
         actor: actorOf(principal),
         status: input.status,
@@ -624,15 +692,14 @@ export class MaintainerHandoffs {
         artifacts: input.artifacts,
         createdAt: nowIso,
       },
-    ];
-    const artifacts = [...(Array.isArray(row.artifacts) ? row.artifacts : []), ...input.artifacts];
-    const updated = await this.store.update(row.id, {
-      status: nextStatus,
-      result: input.result,
-      exchanges,
-      artifacts,
+      artifacts: input.artifacts,
       updatedAt: nowIso,
     });
+    if (!updated) {
+      const fresh = await this.store.getById(id);
+      if (!fresh) throw new HttpError(404, `maintainer handoff ${id} not found`);
+      throw new HttpError(409, `maintainer handoff ${id} is already terminal (${fresh.status})`);
+    }
 
     if (this.audit?.append) {
       await this.audit.append({
@@ -680,24 +747,24 @@ export class MaintainerHandoffs {
 
     const nowMs = this.now();
     const nowIso = iso(nowMs);
-    const nextExchange = row.exchangeCount + 1;
-    const exchanges = [
-      ...(Array.isArray(row.exchanges) ? row.exchanges : []),
-      {
-        exchange: nextExchange,
+    const updated = await this.store.appendFollowup(row.id, {
+      exchange: {
         role: 'observer',
         label: row.observerLabel,
         summary: input.summary,
         checks: input.checks,
         createdAt: nowIso,
       },
-    ];
-    const updated = await this.store.update(row.id, {
-      status: 'pending',
-      exchangeCount: nextExchange,
-      exchanges,
       updatedAt: nowIso,
     });
+    if (!updated) {
+      const fresh = await this.store.getById(id);
+      if (!fresh) throw new HttpError(404, `maintainer handoff ${id} not found`);
+      throw new HttpError(
+        409,
+        `maintainer handoff ${id} reached its exchange cap (${fresh.exchangeCount}/${fresh.maxExchanges}) or is closed`,
+      );
+    }
     const wake = await this.dispatchWake(updated, nowMs);
 
     if (this.audit?.append) {
