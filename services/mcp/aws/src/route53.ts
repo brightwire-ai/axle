@@ -96,16 +96,36 @@ function ensureFqdn(name: string): string {
   return n.endsWith('.') ? n : `${n}.`;
 }
 
-function normalizeFqdn(name: string): string {
-  return ensureFqdn(name).toLowerCase();
+/** Marker for a decoded `\056` so a literal dot inside a label is not a separator. */
+const ESCAPED_DOT = '\u0000';
+
+function decodeRoute53OctalEscapes(name: string): string {
+  return name.replace(/\\([0-7]{3})/g, (_match, oct: string) => {
+    const code = Number.parseInt(oct, 8);
+    if (code === 0o056) return ESCAPED_DOT;
+    return String.fromCharCode(code);
+  });
+}
+
+/**
+ * Canonical Route 53 name for safety comparisons: trim, decode octal escapes,
+ * lowercase, collapse repeated trailing dots, strip a leading dot, one trailing dot.
+ */
+export function canonicalRecordName(name: string): string {
+  let n = (name ?? '').trim();
+  if (!n) throw new Route53SafetyError('record name is required');
+  n = decodeRoute53OctalEscapes(n).toLowerCase();
+  n = n.replace(/^\.+/, '').replace(/\.+$/, '');
+  if (!n) throw new Route53SafetyError('record name is required');
+  return `${n}.`;
 }
 
 function dnsLabels(name: string): string[] {
-  return normalizeFqdn(name).replace(/\.$/, '').split('.').filter(Boolean);
+  return canonicalRecordName(name).replace(/\.$/, '').split('.').filter(Boolean);
 }
 
 function isDmarcName(name: string): boolean {
-  return normalizeFqdn(name).startsWith('_dmarc.');
+  return dnsLabels(name)[0] === '_dmarc';
 }
 
 function hasDomainkeyLabel(name: string): boolean {
@@ -144,7 +164,7 @@ async function hostedZoneApex(
   if (!name) {
     throw new Route53SafetyError('hosted zone name is unavailable');
   }
-  cache.zoneName = normalizeFqdn(name);
+  cache.zoneName = canonicalRecordName(name);
   return cache.zoneName;
 }
 
@@ -157,7 +177,7 @@ async function assertMailAuthWrite(
   cache: RequestCache,
 ): Promise<void> {
   if (force) return;
-  const fqdn = normalizeFqdn(name);
+  const fqdn = canonicalRecordName(name);
   const t = type.toUpperCase();
   let mailAuth = isDmarcName(fqdn);
   if (!mailAuth && (t === 'TXT' || t === 'CNAME') && hasDomainkeyLabel(fqdn)) {
@@ -236,7 +256,7 @@ export async function getRecord(
   opts: { hostedZoneId?: string | null; name: string; type: string },
 ): Promise<{ hostedZoneId: string; record: ResourceRecordSet | null }> {
   const zoneId = resolveHostedZoneId(creds, opts.hostedZoneId);
-  const wantName = ensureFqdn(opts.name).toLowerCase();
+  const wantName = canonicalRecordName(opts.name);
   const wantType = (opts.type ?? '').trim().toUpperCase();
   if (!wantType) throw new Route53SafetyError('record type is required');
 
@@ -247,9 +267,16 @@ export async function getRecord(
     maxItems: 100,
   });
   const match =
-    records.find(
-      (r) => (r.Name ?? '').toLowerCase() === wantName && (r.Type ?? '').toUpperCase() === wantType,
-    ) ?? null;
+    records.find((r) => {
+      try {
+        return (
+          canonicalRecordName(r.Name ?? '') === wantName &&
+          (r.Type ?? '').toUpperCase() === wantType
+        );
+      } catch {
+        return false;
+      }
+    }) ?? null;
   return { hostedZoneId: zoneId, record: match };
 }
 

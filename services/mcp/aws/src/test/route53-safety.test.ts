@@ -420,6 +420,171 @@ describe('mail-authentication record guard', () => {
   });
 });
 
+function octalEscape(label: string): string {
+  return [...label].map((ch) => `\\${ch.charCodeAt(0).toString(8).padStart(3, '0')}`).join('');
+}
+
+describe('mail-authentication guard canonical names', () => {
+  const dmarcOctal = `${octalEscape('_dmarc')}.example.com`;
+  const dkimOctal = `selector.${octalEscape('_domainkey')}.example.com`;
+  const apexOctal = `${octalEscape('e')}xample.com`;
+
+  it('refuses octal spellings of mail-authentication names unless force=true', async () => {
+    installRoute53Stub();
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: dmarcOctal,
+          type: 'TXT',
+          values: ['"v=DMARC1; p=none"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        deleteRecord(pinned, {
+          name: dmarcOctal,
+          type: 'TXT',
+          values: ['"v=DMARC1; p=none"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: dkimOctal,
+          type: 'TXT',
+          values: ['"v=DKIM1; k=rsa; p=abc"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        deleteRecord(pinned, {
+          name: dkimOctal,
+          type: 'TXT',
+          values: ['"v=DKIM1; k=rsa; p=abc"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: dkimOctal,
+          type: 'CNAME',
+          values: ['selector._domainkey.example.test'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        deleteRecord(pinned, {
+          name: dkimOctal,
+          type: 'CNAME',
+          values: ['selector._domainkey.example.test'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: apexOctal,
+          type: 'TXT',
+          values: ['"v=spf1 include:example.test ~all"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        deleteRecord(pinned, {
+          name: apexOctal,
+          type: 'TXT',
+          values: ['"v=spf1 include:example.test ~all"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+  });
+
+  it('allows octal spellings of mail-authentication names when force=true', async () => {
+    const stub = installRoute53Stub();
+    const dmarc = await upsertRecord(pinned, {
+      name: dmarcOctal,
+      type: 'TXT',
+      values: ['"v=DMARC1; p=none"'],
+      force: true,
+      execute: false,
+    });
+    const dkimTxt = await deleteRecord(pinned, {
+      name: dkimOctal,
+      type: 'TXT',
+      values: ['"v=DKIM1; k=rsa; p=abc"'],
+      force: true,
+      execute: false,
+    });
+    const dkimCname = await upsertRecord(pinned, {
+      name: dkimOctal,
+      type: 'CNAME',
+      values: ['selector._domainkey.example.test'],
+      force: true,
+      execute: false,
+    });
+    const apex = await deleteRecord(pinned, {
+      name: apexOctal,
+      type: 'TXT',
+      values: ['"v=spf1 include:example.test ~all"'],
+      force: true,
+      execute: false,
+    });
+    assert.equal(dmarc.change, undefined);
+    assert.equal(dkimTxt.change, undefined);
+    assert.equal(dkimCname.record.Type, 'CNAME');
+    assert.equal(apex.change, undefined);
+    assert.equal(stub.changeCalls, 0);
+  });
+
+  it('refuses mixed case plus octal escapes unless force=true', async () => {
+    installRoute53Stub();
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: `${octalEscape('_DMARC')}.Example.COM`,
+          type: 'TXT',
+          values: ['"v=DMARC1; p=none"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        deleteRecord(pinned, {
+          name: `Selector.${octalEscape('_DomainKey')}.EXAMPLE.COM`,
+          type: 'CNAME',
+          values: ['selector._domainkey.example.test'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+    await assert.rejects(
+      () =>
+        upsertRecord(pinned, {
+          name: `${octalEscape('E')}XAMPLE.COM`,
+          type: 'TXT',
+          values: ['"apex"'],
+          execute: false,
+        }),
+      /force=true/,
+    );
+  });
+});
+
 describe('multi-value TXT upsert expected_values', () => {
   it('refuses replace of a multi-value TXT set when expected_values is omitted', async () => {
     installRoute53Stub({
