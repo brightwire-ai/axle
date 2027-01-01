@@ -91,6 +91,11 @@ function cleanText(value, max = 500) {
 function iso(value) {
   if (!value) return null;
   if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return null;
+    const d = new Date(value);
+    return Number.isFinite(d.getTime()) ? d.toISOString() : null;
+  }
   const t = Date.parse(String(value));
   return Number.isFinite(t) ? new Date(t).toISOString() : null;
 }
