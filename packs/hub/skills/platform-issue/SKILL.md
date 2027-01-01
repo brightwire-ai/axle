@@ -19,7 +19,7 @@ metadata:
 
 You can open, read, search, and update issues on the Axle platform repo. **`control_api_request` is the hub agent route** for every platform-issue operation, using your own Control API token (`repos:read` for reads, `repos:write` for filing and comments). Hub-admin MCP tool names (`repos_issue`, `repos_issues`, `repos_issue_create`, `repos_issue_comment`) belong to human hub-admin and assistant MCP sessions, not hub gateway agent seats — never diagnose a missing admin MCP tool when `control_api_request` and `repo_read`/`repo_search` are available. Do not say you cannot file until you have made the call below and read its error. Filing GitHub issues and posting issue comments are pre-approved and actively encouraged as you see fit without asking permission (keep content secret-free and stay within deployment scope and daily caps).
 
-There is no `repo_issue_create` or `repos_issue` tool in this pack, and you never use `gh`, a personal token or a browser for the platform repo. The Control API calls the platform repo for you. On the platform hub it uses that hub's GitHub App. On a customer hub it forwards the call to the platform hub, adds `from:<this deployment>` and opens a hub support request that links the issue.
+There is no `repo_issue_create` or `repos_issue` tool in this pack, and you never use `gh`, a personal token or a browser for the platform repo. The Control API calls the platform repo for you. On the platform hub it uses that hub's GitHub App and applies generic `from:hub` (and `affects:hub` when `affects` is `hub`). On a customer hub it forwards the call to the platform hub, applies the neutral public label `src:hub` with a private `issue_caller_links` mapping for this deployment (falling back to legacy `from:<this deployment>` only if link storage is unavailable or a link write fails), and opens a hub support request that links the issue.
 
 ## 1. File only for a maintainer change
 
@@ -86,10 +86,15 @@ control_api_request {
 
 - `repo` in the path is the bare name `axle`. Never `owner/axle`.
 - `labels` is optional and only from: `bug`, `docs`, `enhancement`,
-  `question`. Never send `from:*` or `affects:*` in `labels`: the platform adds
-  `from:` itself and refuses yours.
+  `question`. Never send `from:*` or `affects:*` in `labels` (nor `src:hub`):
+  the platform applies attribution itself (`from:hub` for `hub`; `src:hub`
+  plus a private `issue_caller_links` link for non-hub callers, with legacy
+  `from:`/`affects:` fallback only if link storage is unavailable or fails)
+  and refuses caller-supplied attribution labels.
 - `affects` (optional, top level of the body, not a label) is another
-  deployment id when the fault is waiting on that deployment.
+  deployment id when the fault is waiting on that deployment (`affects:hub`
+  for `hub`; `src:hub` plus a private `issue_caller_links` link for non-hub
+  deployments).
 
 ### The audit line
 
@@ -150,9 +155,13 @@ control_api_request {
 }
 ```
 
-Allowed only on an issue labeled `from:<this deployment>` or
-`affects:<this deployment>`, and only when the platform hub lists this
-deployment as a comment caller. Five comments a day per deployment. You cannot
+Allowed only on an issue attributed to this deployment—`src:hub` plus a
+private `issue_caller_links` link (`from` or `affects`), generic `from:hub`
+or `affects:hub` for `hub`, or legacy `from:<this deployment>` /
+`affects:<this deployment>` labels on an unmigrated issue (`src:hub` alone
+does not grant access, and link-store failures fail closed for non-hub
+attribution)—and only when the platform hub allows this deployment as a
+comment caller. Five comments a day per deployment. You cannot
 close, reopen, relabel, assign or edit an issue: a person closes it. When the
 comment is refused, put the evidence on the hub ticket instead.
 
@@ -162,7 +171,7 @@ comment is refused, put the evidence on the hub ticket instead.
 |---|---|---|
 | 403 `hub agent write requires the audit line Hub agent (<name>) for <person>` | `audit` missing or not the exact pattern | Fix `audit` per section 3 and retry once |
 | 403 no `repos:write` | Your token predates the scope | Escalate (`hub-escalation`): the token needs a re-mint; do not retry |
-| 403 `a closed platform issue is readable only when this caller filed it or is affected by it` | The closed issue lacks `from:<this deployment>` or `affects:<this deployment>` (for example, its label was altered) | Check local `payload.hubIssue` evidence on `/api/requests` and report the HTTP status and exact error; do not blame a missing admin MCP tool |
+| 403 `a closed platform issue is readable only when this caller filed it or is affected by it` | The closed issue is not attributed to this deployment via `src:hub` plus a private `issue_caller_links` link (or `from:hub` / `affects:hub` for `hub`, or legacy `from:<this deployment>` / `affects:<this deployment>` on an unmigrated issue); `src:hub` alone does not grant access (for example, the link or label is missing, altered, or link storage failed closed) | Check local `payload.hubIssue` evidence on `/api/requests` and report the HTTP status and exact error; do not blame a missing admin MCP tool |
 | 403 repo outside the issue allowlist | Wrong repo name | Use `axle` |
 | 400 bad title, body or labels | Empty or too long, or a label off the list | Fix and retry once |
 | 429 or cap message | 10 filings (or 5 comments) per caller per UTC day | Stop; file tomorrow or put it on the hub ticket |
