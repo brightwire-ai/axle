@@ -91,7 +91,7 @@ describe('HUB_ROUTES (the one routing table)', () => {
       'human-preferred GET /api/tenants/:slug/requests (requests:read)',
       'human-preferred GET /api/tenants/:slug/teams/package (requests:read)',
       'human-preferred GET /api/tenants/:slug (tenants:read)',
-      'human-preferred GET /api/tenants/:slug/decommission-preview (tenants:read)',
+      'human-only      GET /api/tenants/:slug/decommission-preview (tenants:read)',
       'human-preferred GET /api/tenants/:slug/specialists (tenants:read)',
       'human-preferred GET /api/tenants/:slug/pods (diagnostics:read)',
       'human-preferred GET /api/tenants/:slug/events (diagnostics:read)',
@@ -206,6 +206,7 @@ describe('HUB_ROUTES (the one routing table)', () => {
     expect(
       HUB_ROUTES.filter((r) => r.method === 'GET' && r.auth === 'human-only').map((r) => r.pattern),
     ).toEqual([
+      '/api/tenants/:slug/decommission-preview',
       '/api/fleet/model-auth',
       '/api/tenants/:slug/model-auth',
       '/api/tenants/:slug/directives/:id',

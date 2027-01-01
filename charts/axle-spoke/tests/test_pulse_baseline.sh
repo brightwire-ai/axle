@@ -30,6 +30,7 @@ assert cfg["FEATURE_DASHBOARDS_V2"] == "true", cfg
 assert cfg["FEATURE_INTEGRATIONS"] == "true", cfg
 assert cfg["FEATURE_PUBLIC_DASHBOARDS"] == "false", cfg
 assert cfg["FEATURE_PAGEFORGE"] == "false", cfg
+assert cfg["FEATURE_SPOKE_DECOMMISSION_PREVIEW"] == "false", cfg
 assert "FEATURE_WEBSITE_REVIEW" not in cfg, cfg
 dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "pulse")
 envs = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}

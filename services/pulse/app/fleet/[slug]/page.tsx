@@ -14,7 +14,7 @@ import { loadTenantModelAuth } from '@/lib/hub/model-auth';
 import { modelAuthGate } from '@/lib/hub/model-auth-gate';
 import { safeHref } from '@/lib/hub/queue';
 import { loadTenantDetail } from '@/lib/hub/tenant-detail';
-import { getServiceUrls } from '@/lib/modules';
+import { getServiceUrls, isSpokeDecommissionPreviewEnabled } from '@/lib/modules';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,10 +47,15 @@ export default async function TenantDetailPage({ params }: { params: Promise<{ s
         <Link href={`/fleet/${slug}/specialists`} className="text-brand-purple underline">
           Specialists
         </Link>{' '}
-        /{' '}
-        <Link href={`/fleet/${slug}/decommission`} className="text-brand-purple underline">
-          Decommission preview
-        </Link>
+        {caller.admin && isSpokeDecommissionPreviewEnabled() ? (
+          <>
+            {' '}
+            /{' '}
+            <Link href={`/fleet/${slug}/decommission`} className="text-brand-purple underline">
+              Decommission preview
+            </Link>
+          </>
+        ) : null}
       </p>
       <HubHeader
         title={name ? `${name} (${slug})` : slug}

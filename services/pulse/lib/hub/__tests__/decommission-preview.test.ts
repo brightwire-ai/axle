@@ -54,6 +54,7 @@ describe('decommission preview loader', () => {
     const result = await loadDecommissionPreview('acme', {
       baseUrl: 'https://control.example.test',
       token: 'a'.repeat(24),
+      humanToken: 'b'.repeat(24),
       fetchImpl,
     });
     expect(result.ok).toBe(true);

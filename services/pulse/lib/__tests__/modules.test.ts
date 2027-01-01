@@ -5,6 +5,7 @@ import {
   isFeatureEnabled,
   isGatedPath,
   isPageforgeEnabled,
+  isSpokeDecommissionPreviewEnabled,
 } from '../modules';
 
 const base = { PULSE_TENANT_SLUG: 't' };
@@ -72,6 +73,17 @@ describe('feature flags (shared image)', () => {
     ]) {
       expect(isGatedPath(path, { PULSE_MODE: 'spoke' })).toBe(false);
     }
+  });
+  it('hides the decommission preview page and API unless the hub flag is on', () => {
+    const off = { PULSE_MODE: 'hub' };
+    const on = { PULSE_MODE: 'hub', FEATURE_SPOKE_DECOMMISSION_PREVIEW: 'true' };
+    expect(isSpokeDecommissionPreviewEnabled(off)).toBe(false);
+    expect(isSpokeDecommissionPreviewEnabled(on)).toBe(true);
+    expect(isGatedPath('/fleet/acme/decommission', off)).toBe(true);
+    expect(isGatedPath('/api/hub/fleet/acme/decommission-preview', off)).toBe(true);
+    expect(isGatedPath('/fleet/acme/decommission', on)).toBe(false);
+    expect(isGatedPath('/api/hub/fleet/acme/decommission-preview', on)).toBe(false);
+    expect(isGatedPath('/fleet/acme', off)).toBe(false);
   });
   it('/model-usage is shared: never hub-gated', () => {
     for (const env of [{ PULSE_MODE: 'spoke' }, { PULSE_MODE: 'hub' }, {}]) {

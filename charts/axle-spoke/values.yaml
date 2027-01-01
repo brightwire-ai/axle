@@ -1470,6 +1470,7 @@ pulse:
       integrations: true
       publicDashboards: false
       pageforge: false
+      spokeDecommissionPreview: false
     serviceUrls: {}
     # Website review (featureFlags.websiteReview, needs modules.site): extra inventory tabs, each
     # {id, label, glob} over the content repo, e.g. {id: learn, label: Learning Hub, glob: "site/pages/learn/**"}.

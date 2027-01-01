@@ -44,17 +44,59 @@ function itemName(row) {
   return String(row.name || row.id || '').trim();
 }
 
-function namesSpoke(row, spoke) {
-  const name = itemName(row).toLowerCase();
-  const slug = String(spoke.slug || '').toLowerCase();
-  if (!slug) return false;
-  return name === slug || name.startsWith(`${slug}-`) || name.startsWith(`spoke-${slug}`);
+function labelSlug(row) {
+  const labels = row.labels && typeof row.labels === 'object' ? row.labels : {};
+  const raw = labels['axle.dev/tenant'] || labels['axle.dev/slug'] || row.tenant || '';
+  return String(raw || '')
+    .trim()
+    .toLowerCase();
 }
 
-function isShared(row, { sourceHub, spoke }) {
+function slugList(knownSlugs) {
+  return (Array.isArray(knownSlugs) ? knownSlugs : [])
+    .map((s) =>
+      String(s || '')
+        .trim()
+        .toLowerCase(),
+    )
+    .filter(Boolean);
+}
+
+function nameMatchesSlug(name, slug) {
+  return (
+    name === slug ||
+    name === `spoke-${slug}` ||
+    name.startsWith(`${slug}-`) ||
+    name.startsWith(`spoke-${slug}-`)
+  );
+}
+
+function namesSpoke(row, spoke, knownSlugs = []) {
+  const slug = String(spoke.slug || '')
+    .trim()
+    .toLowerCase();
+  if (!slug) return false;
+  const labeled = labelSlug(row);
+  if (labeled) return labeled === slug;
+  if (row.slug) return String(row.slug).trim().toLowerCase() === slug;
+  const name = itemName(row).toLowerCase();
+  if (!nameMatchesSlug(name, slug)) return false;
+  for (const other of slugList(knownSlugs)) {
+    if (other === slug) continue;
+    if (other.length > slug.length && nameMatchesSlug(name, other)) return false;
+  }
+  return true;
+}
+
+function isShared(row, { sourceHub, spoke, knownSlugs }) {
   if (row.shared === true) return true;
   const ns = typeof row.namespace === 'string' ? row.namespace : '';
-  if (ns && SHARED_NAMESPACES.has(ns) && !namesSpoke(row, spoke) && ns !== spoke.namespace)
+  if (
+    ns &&
+    SHARED_NAMESPACES.has(ns) &&
+    !namesSpoke(row, spoke, knownSlugs) &&
+    ns !== spoke.namespace
+  )
     return true;
   if (ns && (ns === sourceHub || ns === 'hub') && ns !== spoke.namespace) return true;
   return false;
@@ -67,11 +109,12 @@ function belongsToDestination(row, destinationHub) {
   return name === destinationHub || name.includes(destinationHub);
 }
 
-function belongsToSpoke(row, { sourceHub, spoke }) {
+function belongsToSpoke(row, { sourceHub, spoke, knownSlugs }) {
   if (row.hub && row.hub !== sourceHub) return false;
   if (row.slug && row.slug === spoke.slug) return true;
+  if (labelSlug(row) && labelSlug(row) === String(spoke.slug || '').toLowerCase()) return true;
   if (row.namespace && spoke.namespace && row.namespace === spoke.namespace) return true;
-  return namesSpoke(row, spoke);
+  return namesSpoke(row, spoke, knownSlugs);
 }
 
 function shapeItem(row, extra = {}) {
@@ -144,6 +187,7 @@ export function buildDecommissionPreview({
   backupScope,
   retentionDays,
   unobserved = [],
+  knownSlugs = [],
 } = {}) {
   if (!sourceHub || !SLUG_RE.test(sourceHub)) throw new HttpError(400, 'sourceHub must be a slug');
   if (!spoke || !SLUG_RE.test(spoke.slug)) throw new HttpError(400, 'spoke slug required');
@@ -161,7 +205,7 @@ export function buildDecommissionPreview({
     dedicatedCloud: [],
   };
   const protectedRows = [];
-  const ctx = { sourceHub, spoke };
+  const ctx = { sourceHub, spoke, knownSlugs };
 
   const consider = (bucket, row, kind) => {
     if (belongsToDestination(row, dest)) {
@@ -259,6 +303,7 @@ export function liveInventorySource({ tenants, diagnostics, hubSlug, namespacePr
               namespace: ns,
               hub: hubSlug,
               kind: 'workload',
+              labels: pod.labels || {},
             });
           }
         } catch {
@@ -342,6 +387,14 @@ export class SpokeDecommissionPreview {
     const collected = await this.inventorySource.collect(spoke);
     const inventory = collected?.inventory || collected || {};
     const unobserved = collected?.unobserved || [];
+    let knownSlugs = [];
+    if (this.tenants && typeof this.tenants.list === 'function') {
+      try {
+        knownSlugs = (await this.tenants.list()).map((t) => t?.slug).filter(Boolean);
+      } catch {
+        knownSlugs = [];
+      }
+    }
     return buildDecommissionPreview({
       sourceHub: this.hubSlug,
       spoke,
@@ -350,6 +403,7 @@ export class SpokeDecommissionPreview {
       backupScope: queryValue(query, 'backupScope'),
       retentionDays: queryValue(query, 'retentionDays'),
       unobserved,
+      knownSlugs,
     });
   }
 }

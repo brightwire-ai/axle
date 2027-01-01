@@ -10,7 +10,7 @@ A migrated or retired spoke can stay visible and leave dedicated resources runni
 
 The Control API serves `GET /api/tenants/:slug/decommission-preview` only when `SPOKE_DECOMMISSION_PREVIEW_ENABLED=true`. The hub chart value `controlApi.spokeDecommissionPreview.enabled` stays `false`. With the flag off the route answers 404 and does not collect inventory.
 
-Hub Pulse shows the same preview at `/fleet/<slug>/decommission`. The page reads the Control API and never offers an execute action.
+Hub Pulse shows the same preview at `/fleet/<slug>/decommission` only when `FEATURE_SPOKE_DECOMMISSION_PREVIEW=true`. The page and its link stay hidden while that flag is off. The page is for hub admins and reads the Control API with the admin token. It never offers an execute action.
 
 ## What the preview returns
 
@@ -36,4 +36,4 @@ Later phases can add approved execution. Those steps stay out of this change.
 
 ## Callers
 
-Hub token, hub-admin human, and a hub-agent token with `tenants:read` may read the preview. A tenant token is refused. The hub slug itself is not a spoke target.
+Hub token, hub-admin human, and a hub-agent token with `tenants:read` may read the Control API preview. Hub Pulse admits hub admins only. A tenant token is refused. The hub slug itself is not a spoke target.

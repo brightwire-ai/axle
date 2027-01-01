@@ -186,6 +186,55 @@ test('preview lists synthetic resources and marks shared infrastructure and the 
   assert.equal(typeof preview.backup.estimatedRetentionCostUsd, 'number');
 });
 
+test('spoke alpha does not claim alpha-two resources by name prefix', () => {
+  const preview = buildDecommissionPreview({
+    sourceHub: SOURCE_HUB,
+    spoke: { slug: 'alpha', status: 'active', namespace: 'spoke-alpha' },
+    knownSlugs: ['alpha', 'alpha-two'],
+    inventory: {
+      workloads: [
+        { id: 'deploy/alpha', name: 'alpha-gateway', namespace: 'argocd', hub: SOURCE_HUB },
+        { id: 'deploy/alpha-two', name: 'alpha-two-gateway', namespace: 'argocd', hub: SOURCE_HUB },
+        {
+          id: 'deploy/labeled',
+          name: 'shared-runner',
+          namespace: 'argocd',
+          hub: SOURCE_HUB,
+          labels: { 'axle.dev/tenant': 'alpha-two' },
+        },
+      ],
+      schedules: [],
+      reconcilers: [
+        { id: 'app/spoke-alpha', name: 'spoke-alpha', namespace: 'argocd', hub: SOURCE_HUB },
+        {
+          id: 'app/spoke-alpha-two',
+          name: 'spoke-alpha-two',
+          namespace: 'argocd',
+          hub: SOURCE_HUB,
+        },
+      ],
+      storage: [],
+      dedicatedCloud: [],
+    },
+  });
+  assert.deepEqual(
+    preview.inventory.workloads.map((r) => r.name),
+    ['alpha-gateway'],
+  );
+  assert.deepEqual(
+    preview.inventory.reconcilers.map((r) => r.name),
+    ['spoke-alpha'],
+  );
+  assert.equal(
+    preview.inventory.workloads.some((r) => r.name === 'alpha-two-gateway'),
+    false,
+  );
+  assert.equal(
+    preview.inventory.reconcilers.some((r) => r.name === 'spoke-alpha-two'),
+    false,
+  );
+});
+
 test('preview refuses an unknown backup scope or retention and never records a write', () => {
   assert.throws(
     () =>
