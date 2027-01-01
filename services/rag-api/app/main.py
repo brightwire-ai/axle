@@ -447,6 +447,10 @@ class IngestRequest(BaseModel):
     sync_run_id: str | None = None
 
 
+class AclUpdateRequest(BaseModel):
+    acl: dict = Field(default_factory=dict)
+
+
 class SearchFilters(BaseModel):
     collection: str | None = None
     source_prefix: str | None = None
@@ -890,6 +894,42 @@ def delete_document(doc_id: str, conn=Depends(get_db), _=Depends(verify_token)):
     if not deleted:
         raise HTTPException(status_code=404, detail="Document not found")
     return {"deleted": doc_id}
+
+
+@app.patch("/documents/{doc_id}/acl")
+def update_document_acl(
+    doc_id: str,
+    req: AclUpdateRequest,
+    conn=Depends(get_db),
+    _=Depends(verify_token),
+):
+    """Replace a document ACL without rewriting chunks or embeddings."""
+    acl = _sanitize_jsonable(req.acl or {})
+    cur = conn.cursor()
+    cur.execute("SELECT metadata FROM documents WHERE id = %s", (doc_id,))
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        raise HTTPException(status_code=404, detail="Document not found")
+    metadata = row[0] if isinstance(row[0], dict) else json.loads(row[0] or "{}")
+    if not isinstance(metadata, dict):
+        metadata = {}
+    metadata["acl"] = acl
+    cur.execute(
+        """
+        UPDATE documents
+        SET acl = %s, metadata = %s, updated_at = NOW()
+        WHERE id = %s
+        RETURNING id;
+        """,
+        (json.dumps(acl), json.dumps(metadata), doc_id),
+    )
+    updated = cur.fetchone()
+    conn.commit()
+    cur.close()
+    if not updated:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return {"updated": doc_id}
 
 
 def _sync_rows(conn) -> dict:

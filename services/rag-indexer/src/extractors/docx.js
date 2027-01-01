@@ -3,9 +3,18 @@
 // DOCX extractors via mammoth (pure JS). extractDocx returns plain text (v1); extractDocxMarkdown
 // converts through HTML so headings and tables survive for the structure-aware chunker.
 const mammoth = require('mammoth');
+const { overLimit } = require('./docxZip');
 
 function _buf(buf) {
   return Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+}
+
+function assertWithinZipCaps(buf, env) {
+  const over = overLimit(buf, env);
+  if (!over) return;
+  const err = new Error(`DOCX skipped: ${over.detail}`);
+  err.reason = over.reason;
+  throw err;
 }
 
 function _empty() {
@@ -30,8 +39,10 @@ async function readDocx(operation) {
   }
 }
 
-async function extractDocx(buf) {
-  const result = await readDocx(() => mammoth.extractRawText({ buffer: _buf(buf) }));
+async function extractDocx(buf, env = process.env) {
+  const bytes = _buf(buf);
+  assertWithinZipCaps(bytes, env);
+  const result = await readDocx(() => mammoth.extractRawText({ buffer: bytes }));
   if (!result || typeof result.value !== 'string') {
     throw new Error('mammoth returned no text value');
   }
@@ -40,7 +51,9 @@ async function extractDocx(buf) {
   return text;
 }
 
-async function extractDocxMarkdown(buf) {
+async function extractDocxMarkdown(buf, env = process.env) {
+  const bytes = _buf(buf);
+  assertWithinZipCaps(bytes, env);
   const { htmlToMarkdown } = require('./html');
   // The Title style becomes the document's H1; Heading 1..n keep their levels below it.
   const styleMap = [
@@ -50,7 +63,7 @@ async function extractDocxMarkdown(buf) {
     "p[style-name='Heading 3'] => h4:fresh",
     "p[style-name='Heading 4'] => h5:fresh",
   ];
-  const result = await readDocx(() => mammoth.convertToHtml({ buffer: _buf(buf) }, { styleMap }));
+  const result = await readDocx(() => mammoth.convertToHtml({ buffer: bytes }, { styleMap }));
   // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
   const md = htmlToMarkdown((result && result.value) || '').trim();
   if (!md) throw _empty();

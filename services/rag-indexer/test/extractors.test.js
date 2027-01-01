@@ -33,6 +33,92 @@ test('docx: corrupt ZIP bytes are an explicit permanent extraction skip', async 
   );
 });
 
+function crc32(buf) {
+  return require('node:zlib').crc32(buf) >>> 0;
+}
+
+function u16(n) {
+  const b = Buffer.alloc(2);
+  b.writeUInt16LE(n);
+  return b;
+}
+
+function u32(n) {
+  const b = Buffer.alloc(4);
+  b.writeUInt32LE(n >>> 0);
+  return b;
+}
+
+/** Minimal DOCX-like ZIP with one highly compressible deflated entry. */
+function compressibleDocx(uncompressedBytes) {
+  const name = Buffer.from('word/document.xml');
+  const raw = Buffer.alloc(uncompressedBytes, 0x61);
+  const deflated = require('node:zlib').deflateRawSync(raw);
+  const crc = crc32(raw);
+  const local = Buffer.concat([
+    u32(0x04034b50),
+    u16(20),
+    u16(0),
+    u16(8),
+    u16(0),
+    u16(0),
+    u32(crc),
+    u32(deflated.length),
+    u32(raw.length),
+    u16(name.length),
+    u16(0),
+    name,
+    deflated,
+  ]);
+  const central = Buffer.concat([
+    u32(0x02014b50),
+    u16(20),
+    u16(20),
+    u16(0),
+    u16(8),
+    u16(0),
+    u16(0),
+    u32(crc),
+    u32(deflated.length),
+    u32(raw.length),
+    u16(name.length),
+    u16(0),
+    u16(0),
+    u16(0),
+    u16(0),
+    u32(0),
+    u32(0),
+    name,
+  ]);
+  const eocd = Buffer.concat([
+    u32(0x06054b50),
+    u16(0),
+    u16(0),
+    u16(1),
+    u16(1),
+    u32(central.length),
+    u32(local.length),
+    u16(0),
+  ]);
+  return Buffer.concat([local, central, eocd]);
+}
+
+test('docx fallback skips a small highly compressible file over the declared size cap', async () => {
+  const buf = compressibleDocx(256 * 1024);
+  assert.ok(buf.length < 8 * 1024, `compressed size ${buf.length} should stay small`);
+  await assert.rejects(
+    () =>
+      toDocument('bomb.docx', buf, {
+        env: { PARSE_URL: '', RAG_DOCX_MAX_UNCOMPRESSED_BYTES: '65536' },
+      }),
+    (e) => e.reason === 'docx_over_limit' && /declared uncompressed bytes/.test(e.message),
+  );
+  const ok = await toDocument('agreement.docx', fixture('agreement.docx'), {
+    env: { PARSE_URL: '' },
+  });
+  assert.match(ok.text, /SICHARGE D/);
+});
+
 test('pdf: text per page; a scanned page is pdf_empty_text', async () => {
   const d = await toDocument('manual.pdf', fixture('two-pages.pdf'));
   assert.deepStrictEqual(

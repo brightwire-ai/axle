@@ -6,7 +6,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { chunkText } = require('../chunk');
-const { ingest, listDocuments, indexBySource } = require('../ragClient');
+const {
+  ingest,
+  listDocuments,
+  listAllDocuments,
+  indexBySource,
+  computeOrphans,
+  deleteDocument,
+} = require('../ragClient');
 const { withTimeout } = require('../fetchTimeout');
 const { computeContentHash } = require('../contentHash');
 const { mapPool } = require('../pool');
@@ -26,19 +33,23 @@ function _isIndexable(name) {
   return INDEXABLE.has(path.extname(name).toLowerCase());
 }
 
-function _walk(root) {
+function _walk(root, state = { incomplete: false }) {
   const out = [];
-  if (!fs.existsSync(root)) return out;
+  if (!fs.existsSync(root)) {
+    state.incomplete = true;
+    return out;
+  }
   let entries;
   try {
     entries = fs.readdirSync(root, { withFileTypes: true });
   } catch {
+    state.incomplete = true;
     return out;
   }
   for (const e of entries) {
     if (e.isDirectory()) {
       if (SKIP_DIRS.has(e.name)) continue;
-      out.push(..._walk(path.join(root, e.name)));
+      out.push(..._walk(path.join(root, e.name), state));
     } else if (_isIndexable(e.name)) {
       out.push(path.join(root, e.name));
     }
@@ -119,14 +130,18 @@ async function _runOneRoot({
     unchanged = 0;
   if (!fs.existsSync(root)) {
     log(`files: root missing ${root} (skip)`);
-    return { indexed, skipped, unchanged, total: 0 };
+    return { indexed, skipped, unchanged, total: 0, live: [], complete: false };
   }
-  const all = _walk(root);
+  const walkState = { incomplete: false };
+  const all = _walk(root, walkState);
+  const live = [];
   const concurrency = Math.max(1, Number(process.env.RAG_CONCURRENCY) || 4);
   log(`files: walking ${all.length} file(s) under ${root} concurrency=${concurrency}`);
   let done = 0;
   const outcomes = await mapPool(all, concurrency, async (f) => {
     const rel = path.relative(root, f);
+    const source = sourceUriFor({ root, filePath: f, collection, sourceRootMap });
+    live.push(source);
     let text;
     try {
       text = fs.readFileSync(f, 'utf8');
@@ -135,8 +150,6 @@ async function _runOneRoot({
       done++;
       return 'skipped';
     }
-
-    const source = sourceUriFor({ root, filePath: f, collection, sourceRootMap });
     const contentHash = computeContentHash(text);
     if (existingHashes && !forceReindex) {
       if (existingHashes.get(source) === contentHash) {
@@ -174,7 +187,14 @@ async function _runOneRoot({
     else if (o === 'unchanged') unchanged++;
     else skipped++;
   }
-  return { indexed, skipped, unchanged, total: all.length };
+  return {
+    indexed,
+    skipped,
+    unchanged,
+    total: all.length,
+    live,
+    complete: !walkState.incomplete,
+  };
 }
 
 async function run({
@@ -196,14 +216,19 @@ async function run({
 
   const incremental = String(process.env.RAG_INCREMENTAL || '').toLowerCase() === 'true';
   const forceReindex = String(process.env.RAG_FORCE_REINDEX || '').toLowerCase() === 'true';
+  const reconcile = !/^(0|false|no|off)$/i.test(String(process.env.RAG_RECONCILE || 'true').trim());
   let existingHashes = null;
-  if (incremental && !forceReindex) {
+  let indexedDocs = null;
+  if ((incremental && !forceReindex) || reconcile) {
     try {
-      const indexedDocs = await listDocuments(ragUrl, { fetchImpl });
+      indexedDocs = reconcile
+        ? await listAllDocuments(ragUrl, { fetchImpl })
+        : await listDocuments(ragUrl, { fetchImpl });
       existingHashes = indexBySource(indexedDocs);
       log(`incremental: loaded ${existingHashes.size} existing doc hash(es)`);
     } catch (e) {
       log(`incremental: listDocuments failed (${e.message}), falling back to full re-embed`);
+      indexedDocs = null;
     }
   }
 
@@ -211,7 +236,10 @@ async function run({
   let indexed = 0,
     skipped = 0,
     unchanged = 0,
-    total = 0;
+    total = 0,
+    reconciled = 0;
+  const liveByCollection = new Map();
+  const completeByCollection = new Map();
   for (const r of roots) {
     log(`files: root=${r.root} collection=${r.collection}`);
     const out = await _runOneRoot({
@@ -228,8 +256,35 @@ async function run({
     skipped += out.skipped;
     unchanged += out.unchanged;
     total += out.total;
+    const live = liveByCollection.get(r.collection) || new Set();
+    for (const source of out.live) live.add(source);
+    liveByCollection.set(r.collection, live);
+    const prevComplete = completeByCollection.get(r.collection);
+    completeByCollection.set(
+      r.collection,
+      (prevComplete === undefined ? true : prevComplete) && out.complete,
+    );
   }
-  return { source: 'files', indexed, skipped, unchanged, total };
+  if (reconcile) {
+    if (!indexedDocs) log('files: reconcile skipped (no indexed listing)');
+    else {
+      for (const [collection, live] of liveByCollection) {
+        if (!completeByCollection.get(collection)) {
+          log(`files: reconcile skipped (${collection}: listing incomplete)`);
+          continue;
+        }
+        for (const id of computeOrphans(indexedDocs, live, collection)) {
+          try {
+            await deleteDocument(ragUrl, id, { fetchImpl });
+            reconciled++;
+          } catch (e) {
+            log(`files: reconcile delete ${id} failed: ${e.message}`);
+          }
+        }
+      }
+    }
+  }
+  return { source: 'files', indexed, skipped, unchanged, total, reconciled };
 }
 
 module.exports = { run, _isIndexable, _walk, parseRoots, parseSourceRootMap, sourceUriFor };

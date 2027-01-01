@@ -55,6 +55,68 @@ function excludePathRe(env = process.env) {
   return raw ? new RegExp(raw, 'i') : null;
 }
 
+function canonicalAcl(value) {
+  if (Array.isArray(value)) return value.map(canonicalAcl);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value).sort()) out[key] = canonicalAcl(value[key]);
+    return out;
+  }
+  return value;
+}
+
+function aclKey(acl) {
+  return JSON.stringify(
+    canonicalAcl(acl && typeof acl === 'object' ? acl : { visibility: 'tenant' }),
+  );
+}
+
+function storedAcl(prev) {
+  if (!prev) return undefined;
+  if (prev.acl && typeof prev.acl === 'object') return prev.acl;
+  // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+  if (prev.metadata && prev.metadata.acl && typeof prev.metadata.acl === 'object')
+    return prev.metadata.acl;
+  return undefined;
+}
+
+async function readIndexedDocument(ragUrl, id, { fetchImpl }) {
+  const res = await fetchImpl(
+    `${ragUrl}/documents/${encodeURIComponent(id)}?access_all=true&chunks=0-99`,
+    { headers: rag._authHeaders() },
+  );
+  if (!res.ok) return null;
+  try {
+    return JSON.parse(await res.text());
+  } catch {
+    return null;
+  }
+}
+
+async function updateStoredAcl(ragUrl, id, acl, { fetchImpl }) {
+  const res = await fetchImpl(`${ragUrl}/documents/${encodeURIComponent(id)}/acl`, {
+    method: 'PATCH',
+    headers: rag._authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ acl }),
+  });
+  if (!res.ok) throw new Error(`acl ${id} -> HTTP ${res.status}`);
+}
+
+async function refreshAclIfChanged({ prev, nextAcl, ragUrl, fetchImpl, log, name, item }) {
+  // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+  if (!prev || !prev.id) return false;
+  let stored = storedAcl(prev);
+  if (stored === undefined) {
+    const doc = await readIndexedDocument(ragUrl, prev.id, { fetchImpl });
+    // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+    if (doc && doc.acl && typeof doc.acl === 'object') stored = doc.acl;
+  }
+  if (stored === undefined || aclKey(stored) === aclKey(nextAcl)) return false;
+  await updateStoredAcl(ragUrl, prev.id, nextAcl, { fetchImpl });
+  log(`${name}: acl updated ${item.name || item.key}`);
+  return true;
+}
+
 async function runConnector({
   name,
   collection,
@@ -134,6 +196,7 @@ async function runConnector({
     const prev = bySource.get(source);
     // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
     const pm = (prev && prev.metadata) || {};
+    const nextAcl = item.acl || { visibility: 'tenant' };
     const sameProfile = !embedProfile || (prev && prev.embed_profile === embedProfile);
     const sameModification =
       item.modifiedAt &&
@@ -143,8 +206,31 @@ async function runConnector({
         (!pm.modified_time &&
           prev?.updated_at &&
           unchangedSinceIndex(item.modifiedAt, prev.updated_at)));
-    if (!forceReindex && prev && sameModification && pm.chunker === CHUNKER_VERSION && sameProfile)
+    if (
+      !forceReindex &&
+      prev &&
+      sameModification &&
+      pm.chunker === CHUNKER_VERSION &&
+      sameProfile
+    ) {
+      try {
+        if (
+          await refreshAclIfChanged({
+            prev,
+            nextAcl,
+            ragUrl,
+            fetchImpl: timed,
+            log,
+            name,
+            item,
+          })
+        )
+          return 'indexed';
+      } catch (e) {
+        return skip(item, 'acl_update_failed', e.message);
+      }
       return 'unchanged';
+    }
     let doc;
     try {
       doc = await fetchDocument(item);
@@ -163,8 +249,25 @@ async function runConnector({
       pm.content_hash === contentHash &&
       pm.chunker === CHUNKER_VERSION &&
       sameProfile
-    )
+    ) {
+      try {
+        if (
+          await refreshAclIfChanged({
+            prev,
+            nextAcl,
+            ragUrl,
+            fetchImpl: timed,
+            log,
+            name,
+            item,
+          })
+        )
+          return 'indexed';
+      } catch (e) {
+        return skip(item, 'acl_update_failed', e.message);
+      }
       return 'unchanged';
+    }
     const title = doc.title || item.title || item.name;
     const chunks = chunkDocument(doc.pages ? { pages: doc.pages } : doc.text, { title, maxTokens });
     if (chunks.length === 0) return skip(item, 'too_short');
@@ -183,12 +286,13 @@ async function runConnector({
           title,
           url: item.url,
           modifiedAt: item.modifiedAt,
-          acl: item.acl || { visibility: 'tenant' },
+          acl: nextAcl,
           extra: {
             connector: name,
             modified_time: item.modifiedAt || null,
             format: doc.format || null,
             ...(item.meta || {}),
+            acl: nextAcl,
           },
         },
         { fetchImpl: timed },
@@ -209,7 +313,10 @@ async function runConnector({
   }
   let reconciled = 0,
     reconcileFailed = 0;
-  if (allowReconcile && indexedDocs && !listing.truncated && live.size > 0 && !listing.partial) {
+  // Reconcile after a complete listing even when every listed file was excluded by
+  // filters: those rows must leave the index. An empty listing still skips, so a
+  // transient empty crawl cannot delete the corpus.
+  if (allowReconcile && indexedDocs && !listing.truncated && !listing.partial && items.length > 0) {
     // A source may name rows it could not re-list but must keep (SharePoint: a site Graph no longer finds).
     if (typeof listing.keep === 'function')
       // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
@@ -268,4 +375,10 @@ async function runConnector({
   };
 }
 
-module.exports = { sensitiveNameRe, excludePathRe, DEFAULT_SENSITIVE_NAME, runConnector };
+module.exports = {
+  sensitiveNameRe,
+  excludePathRe,
+  DEFAULT_SENSITIVE_NAME,
+  runConnector,
+  aclKey,
+};

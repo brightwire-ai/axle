@@ -70,6 +70,9 @@ function world(fail = false) {
       calls.deletes.push(url);
       return ok({});
     }
+    if (String(url).includes('/documents/') && (opts.method || 'GET') === 'GET') {
+      return { ok: false, status: 404, json: async () => ({}), text: async () => 'missing' };
+    }
     // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
     throw new Error('unexpected ' + url);
   };
