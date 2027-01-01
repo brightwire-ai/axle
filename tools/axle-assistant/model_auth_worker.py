@@ -328,6 +328,7 @@ def model_auth_http(
         try:
             _http_safe.read_capped(err)
         except (OSError, ValueError):
+            # Error responses only need the status; drain failures are ignored.
             pass
         return int(err.code), None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as err:

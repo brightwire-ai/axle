@@ -522,6 +522,7 @@ def http_get_json(url: str, token: str, timeout: int = 30):
         try:
             _http_safe.read_capped(err)
         except ValueError:
+            # Error responses only need the status; a body over the cap is ignored.
             pass
         return err.code, None
     except (

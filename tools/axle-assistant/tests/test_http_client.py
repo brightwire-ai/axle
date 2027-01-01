@@ -6,7 +6,6 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import axle_assistant as aa  # noqa: E402
@@ -90,10 +89,10 @@ class PollerHttpClientTest(unittest.TestCase):
 
     def test_response_body_is_capped(self):
         limit = getattr(aa, "MAX_HTTP_BODY", 8 * 1024 * 1024)
-        response = mock.MagicMock(status=200)
+        response = unittest.mock.MagicMock(status=200)
         response.read.return_value = b"x" * (limit + 1)
         response.__enter__.return_value = response
-        with mock.patch.object(aa._OPENER, "open", return_value=response):
+        with unittest.mock.patch.object(aa._OPENER, "open", return_value=response):
             with self.assertRaises(aa.HttpStatusError):
                 aa.http_json({"mcpBase": "http://127.0.0.1"}, "tok", "GET", "/me")
         response.read.assert_called()
