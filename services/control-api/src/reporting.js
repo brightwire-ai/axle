@@ -84,6 +84,65 @@ export function isPlankaBoardNotFound(err) {
   return /\b404\b/.test(msg) && /E_NOT_FOUND|Board not found/i.test(msg);
 }
 
+const BOARD_LOOKUP_CLASSES = new Set([
+  'not-found',
+  'permission',
+  'unreachable',
+  'malformed',
+  'unreadable',
+]);
+
+/**
+ * Classify a board-membership lookup failure for a fail-closed dispatch refusal.
+ * The HTTP response names only this class. Unknown errors stay `unreadable`.
+ * A gateway 404 is unreachable: it is not a Planka board 404.
+ */
+export function classifyBoardLookupFailure(err) {
+  const msg = String(err?.message || err || '');
+  if (
+    /returned no members array/i.test(msg) ||
+    /unresolved usernames/i.test(msg) ||
+    /\bmalformed\b/i.test(msg)
+  ) {
+    return 'malformed';
+  }
+  if (/gateway 404\b/i.test(msg)) return 'unreachable';
+  if (isPlankaBoardNotFound(err)) return 'not-found';
+  if (
+    /\b(?:HTTP\s*)?40[13]\b/.test(msg) ||
+    /Denied:.*is not a seat tool/i.test(msg) ||
+    /\bForbidden\b/i.test(msg) ||
+    /\bUnauthorized\b/i.test(msg)
+  ) {
+    return 'permission';
+  }
+  if (
+    /gateway 5\d\d\b/i.test(msg) ||
+    /\bHTTP\s*5\d\d\b/.test(msg) ||
+    /ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|fetch failed|network error|timed out|timeout|gateway unavailable|non-JSON/i.test(
+      msg,
+    )
+  ) {
+    return 'unreachable';
+  }
+  return 'unreadable';
+}
+
+/** Parenthetical lookup classes for a membership refusal. Empty when no class is known. */
+export function boardLookupRefusalDetail({
+  primaryClass = '',
+  fallbackClass = '',
+  fallbackPersona = '',
+} = {}) {
+  const parts = [];
+  if (BOARD_LOOKUP_CLASSES.has(primaryClass)) parts.push(`primary: ${primaryClass}`);
+  if (BOARD_LOOKUP_CLASSES.has(fallbackClass)) {
+    const persona = String(fallbackPersona || '').trim();
+    parts.push(persona ? `fallback ${persona}: ${fallbackClass}` : `fallback: ${fallbackClass}`);
+  }
+  return parts.length ? ` (${parts.join('; ')})` : '';
+}
+
 export function isPlankaTenantKeyMissing(err) {
   const msg = String(err?.message || err);
   return /Planka tenant key for '[^']+' is not configured \(only persona keys are\); call as a persona/.test(

@@ -86,7 +86,9 @@ import { runtimeRoleModels } from './modelauth.js';
 import { assertRepairColour } from './prrepair.js';
 import {
   boardIdOf,
+  boardLookupRefusalDetail,
   CODING_AGENT_USERNAME,
+  classifyBoardLookupFailure,
   extractCardRef,
   isPlankaBoardNotFound,
   isPlankaTenantKeyMissing,
@@ -3018,9 +3020,14 @@ export class Runners {
       return this.startSubagent({ spec: runSpec, ref, slug, principal, previous, child });
     }
     this.requireEnabled();
+    const membershipBoardId =
+      spec.boardId ||
+      (typeof spec.ownershipBoardId === 'string' && /^\d{1,32}$/.test(spec.ownershipBoardId)
+        ? spec.ownershipBoardId
+        : null);
     await this.assertBoardSeatsCodingAgent({
       slug,
-      boardId: spec.boardId,
+      boardId: membershipBoardId,
       cardId: ref.cardId,
       actor: actor || principal?.persona || principal?.name || principal?.kind || '',
       cardAccess: spec.cardAccess
@@ -3651,6 +3658,8 @@ export class Runners {
     reason,
     error = '',
     role = '',
+    primaryClass = '',
+    fallbackClass = '',
   }) {
     try {
       await this.audit?.append?.({
@@ -3664,6 +3673,8 @@ export class Runners {
           missingMember: CODING_AGENT_USERNAME,
           reason,
           ...(role ? { role } : {}),
+          ...(primaryClass ? { primaryClass } : {}),
+          ...(fallbackClass ? { fallbackClass } : {}),
           ...(error ? { error: String(error).slice(0, 200) } : {}),
         },
       });
@@ -3673,7 +3684,10 @@ export class Runners {
   }
 
   async assertBoardSeatsCodingAgent({ slug, boardId, cardId, actor = '', cardAccess = null }) {
-    if (!boardId) return;
+    if (!boardId) {
+      log.warn('board membership check skipped because no board id is known', { slug, cardId });
+      return;
+    }
     const client = this.cardClient();
     const primaryPersona = String(cardAccess?.cardAccessPersona || '')
       .trim()
@@ -3690,7 +3704,7 @@ export class Runners {
         primaryPersona !== reportPersona &&
         (primaryPersona || clientDefaultPersona !== reportPersona),
     );
-    const refuseUnreadable = async (error) => {
+    const refuseUnreadable = async (error, { primaryClass = '', fallbackClass = '' } = {}) => {
       await this.auditBoardMemberRefusal({
         slug,
         actor,
@@ -3698,10 +3712,17 @@ export class Runners {
         boardId,
         reason: 'board-members-unreadable',
         error,
+        primaryClass,
+        fallbackClass,
+      });
+      const detail = boardLookupRefusalDetail({
+        primaryClass,
+        fallbackClass,
+        fallbackPersona: fallbackClass ? reportPersona : '',
       });
       throw new HttpError(
         403,
-        `board ${boardId} could not be checked for ${CODING_AGENT_USERNAME}; coding dispatch refused before a job was started`,
+        `board ${boardId} could not be checked for ${CODING_AGENT_USERNAME}${detail}; coding dispatch refused before a job was started`,
       );
     };
     const refuseMissing = async () => {
@@ -3718,13 +3739,18 @@ export class Runners {
       );
     };
     let membersDoc;
+    let primaryClass = '';
+    let fallbackClass = '';
+    let usedFallback = false;
     try {
       membersDoc = await client.call(slug, 'planka_list_board_members', { boardId }, options);
     } catch (primaryErr) {
+      primaryClass = classifyBoardLookupFailure(primaryErr);
       if (!canFallbackToReporter) {
-        await refuseUnreadable(primaryErr?.message || String(primaryErr));
+        await refuseUnreadable(primaryErr?.message || String(primaryErr), { primaryClass });
       }
       try {
+        usedFallback = true;
         membersDoc = await client.call(
           slug,
           'planka_list_board_members',
@@ -3732,9 +3758,11 @@ export class Runners {
           { persona: reportPersona },
         );
       } catch (fallbackErr) {
+        fallbackClass = classifyBoardLookupFailure(fallbackErr);
         // The card read already proved boardId exists. In Planka 2.1, GET /boards/:id
         // answers 404 E_NOT_FOUND to a boardUser who is not a member of that board.
-        if (isPlankaBoardNotFound(fallbackErr)) {
+        // A gateway 404 is unreachable, not a missing member.
+        if (fallbackClass === 'not-found' && isPlankaBoardNotFound(fallbackErr)) {
           await refuseMissing();
         }
         const primaryMsg = String(primaryErr?.message || primaryErr || '');
@@ -3743,11 +3771,16 @@ export class Runners {
           fallbackMsg && fallbackMsg !== primaryMsg
             ? `${primaryMsg}; fallback (${reportPersona}): ${fallbackMsg}`
             : primaryMsg || fallbackMsg;
-        await refuseUnreadable(combined);
+        await refuseUnreadable(combined, { primaryClass, fallbackClass });
       }
     }
+    const malformedClass = (error) => {
+      if (usedFallback) fallbackClass = 'malformed';
+      else primaryClass = 'malformed';
+      return refuseUnreadable(error, { primaryClass, fallbackClass });
+    };
     if (!membersDoc || typeof membersDoc !== 'object' || !Array.isArray(membersDoc.members)) {
-      await refuseUnreadable('planka_list_board_members returned no members array');
+      await malformedClass('planka_list_board_members returned no members array');
     }
     const members = membersDoc.members;
     const match = members.find(
@@ -3759,7 +3792,7 @@ export class Runners {
     if (!match) {
       // If any membership lacked a resolved username, absence cannot be proved: treat as unreadable.
       if (members.some((m) => !String(m?.username || '').trim())) {
-        await refuseUnreadable('board member list contained unresolved usernames');
+        await malformedClass('board member list contained unresolved usernames');
       }
       await refuseMissing();
     }

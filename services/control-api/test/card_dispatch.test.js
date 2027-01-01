@@ -3094,6 +3094,173 @@ test('dispatchCard (#2429): seat fallback succeeds when coding_agent is editor, 
   }
 });
 
+test('dispatchCard (#80): unreadable board membership refusals name sanitized lookup classes', async () => {
+  const prefix = (boardId) => `board ${boardId} could not be checked for coding_agent`;
+  const suffix = 'coding dispatch refused before a job was started';
+
+  // Primary denied as not a seat tool, fallback transport error.
+  const transportRig = setup({ item: { boardId: '9003' }, config: TENANT_RUNNER_CONFIG });
+  transportRig.cards.call = async (slug, tool, args, options) => {
+    transportRig.cards.calls.push({ slug, tool, args, options });
+    if (tool === 'planka_get_card') {
+      if (!options?.persona) throw new Error(PERSONA_ONLY);
+      return { item: { id: args.cardId, boardId: '9003', description: description() } };
+    }
+    if (tool === 'planka_list_board_members') {
+      if (options?.persona === TENANT_PERSONA.persona) {
+        throw new Error("tool error: Denied: 'planka_list_board_members' is not a seat tool");
+      }
+      throw new Error('fetch failed: ECONNREFUSED boards.example.test');
+    }
+    throw new Error(`unexpected tool ${tool}`);
+  };
+  await issueCardRead(transportRig);
+  await assert.rejects(
+    () => transportRig.runners.dispatchCard({ card: CARD }, TENANT_PERSONA, ADMITTED),
+    (err) =>
+      err.status === 403 &&
+      err.message.startsWith(prefix('9003')) &&
+      err.message.includes('primary: permission') &&
+      err.message.includes('fallback coding-agent: unreachable') &&
+      err.message.endsWith(suffix) &&
+      !err.message.includes('ECONNREFUSED') &&
+      !err.message.includes('boards.example.test') &&
+      !err.message.includes('not a seat tool'),
+  );
+  assert.equal(transportRig.kube.jobs.length, 0);
+  const transportAudit = transportRig.audit.events.find(
+    (e) => e.event === 'runner.board-member-refused',
+  );
+  assert.equal(transportAudit?.data?.reason, 'board-members-unreadable');
+  assert.equal(transportAudit?.data?.primaryClass, 'permission');
+  assert.equal(transportAudit?.data?.fallbackClass, 'unreachable');
+
+  // Primary and fallback both Planka 403.
+  const deniedRig = setup({ item: { boardId: '9003' }, config: TENANT_RUNNER_CONFIG });
+  deniedRig.cards.call = async (slug, tool, args, options) => {
+    deniedRig.cards.calls.push({ slug, tool, args, options });
+    if (tool === 'planka_get_card') {
+      return { item: { id: args.cardId, boardId: '9003', description: description() } };
+    }
+    throw new Error('tool error: Planka HTTP 403 (spoke): Forbidden');
+  };
+  await assert.rejects(
+    () =>
+      deniedRig.runners.dispatchCard({ card: CARD }, TENANT_PERSONA, {
+        slug: 'spoke',
+        route: 'tenant',
+      }),
+    (err) =>
+      err.status === 403 &&
+      err.message.startsWith(prefix('9003')) &&
+      err.message.includes('primary: permission') &&
+      err.message.includes('fallback coding-agent: permission') &&
+      err.message.endsWith(suffix) &&
+      !err.message.includes('Forbidden'),
+  );
+  assert.equal(deniedRig.kube.jobs.length, 0);
+  const deniedAudit = deniedRig.audit.events.find((e) => e.event === 'runner.board-member-refused');
+  assert.equal(deniedAudit?.data?.reason, 'board-members-unreadable');
+  assert.equal(deniedAudit?.data?.primaryClass, 'permission');
+  assert.equal(deniedAudit?.data?.fallbackClass, 'permission');
+
+  // Fallback gateway 404 is unreachable, not a missing board or missing member.
+  const gatewayRig = setup({ item: { boardId: '9003' }, config: TENANT_RUNNER_CONFIG });
+  gatewayRig.cards.call = async (slug, tool, args, options) => {
+    gatewayRig.cards.calls.push({ slug, tool, args, options });
+    if (tool === 'planka_get_card') {
+      if (!options?.persona) throw new Error(PERSONA_ONLY);
+      return { item: { id: args.cardId, boardId: '9003', description: description() } };
+    }
+    if (tool === 'planka_list_board_members') {
+      if (options?.persona === TENANT_PERSONA.persona) {
+        throw new Error("tool error: Denied: 'planka_list_board_members' is not a seat tool");
+      }
+      throw new Error('gateway 404 on planka_list_board_members: Not Found');
+    }
+    throw new Error(`unexpected tool ${tool}`);
+  };
+  await issueCardRead(gatewayRig);
+  await assert.rejects(
+    () => gatewayRig.runners.dispatchCard({ card: CARD }, TENANT_PERSONA, ADMITTED),
+    (err) =>
+      err.status === 403 &&
+      err.message.startsWith(prefix('9003')) &&
+      err.message.includes('fallback coding-agent: unreachable') &&
+      !err.message.includes('not-found') &&
+      !err.message.includes('does not seat') &&
+      err.message.endsWith(suffix),
+  );
+  assert.equal(gatewayRig.kube.jobs.length, 0);
+  const gatewayAudit = gatewayRig.audit.events.find(
+    (e) => e.event === 'runner.board-member-refused',
+  );
+  assert.equal(gatewayAudit?.data?.reason, 'board-members-unreadable');
+  assert.equal(gatewayAudit?.data?.fallbackClass, 'unreachable');
+  assert.notEqual(gatewayAudit?.data?.reason, 'missing-board-member');
+
+  // Members payload malformed.
+  const malformedRig = setup({ item: { boardId: '9003' }, config: TENANT_RUNNER_CONFIG });
+  malformedRig.cards.call = async (slug, tool, args, options) => {
+    malformedRig.cards.calls.push({ slug, tool, args, options });
+    if (tool === 'planka_get_card') {
+      return { item: { id: args.cardId, boardId: '9003', description: description() } };
+    }
+    if (tool === 'planka_list_board_members') return { boardId: args.boardId };
+    throw new Error(`unexpected tool ${tool}`);
+  };
+  await assert.rejects(
+    () =>
+      malformedRig.runners.dispatchCard({ card: CARD }, TENANT_PERSONA, {
+        slug: 'spoke',
+        route: 'tenant',
+      }),
+    (err) =>
+      err.status === 403 &&
+      err.message.startsWith(prefix('9003')) &&
+      err.message.includes('malformed') &&
+      err.message.endsWith(suffix),
+  );
+  assert.equal(malformedRig.kube.jobs.length, 0);
+  const malformedAudit = malformedRig.audit.events.find(
+    (e) => e.event === 'runner.board-member-refused',
+  );
+  assert.equal(malformedAudit?.data?.reason, 'board-members-unreadable');
+  assert.equal(malformedAudit?.data?.primaryClass, 'malformed');
+});
+
+test('dispatchCard (#80): membership check uses a decimal ownershipBoardId when boardId is absent', async () => {
+  const absentRig = setup({ config: TENANT_RUNNER_CONFIG });
+  absentRig.cards.call = async (slug, tool, args, options) => {
+    absentRig.cards.calls.push({ slug, tool, args, options });
+    if (tool === 'planka_get_card') {
+      return { item: { id: args.cardId, boardId: ' 9004 ', description: description() } };
+    }
+    if (tool === 'planka_list_board_members') {
+      return {
+        boardId: args.boardId,
+        members: [{ userId: 'u1', username: 'main', name: 'main', role: 'editor' }],
+      };
+    }
+    throw new Error(`unexpected tool ${tool}`);
+  };
+  await assert.rejects(
+    () =>
+      absentRig.runners.dispatchCard({ card: CARD }, TENANT_PERSONA, {
+        slug: 'spoke',
+        route: 'tenant',
+      }),
+    (err) =>
+      err.status === 403 &&
+      err.message.includes('9004') &&
+      err.message.includes('does not seat coding_agent'),
+  );
+  assert.equal(absentRig.kube.jobs.length, 0);
+  const memberCalls = absentRig.cards.calls.filter((c) => c.tool === 'planka_list_board_members');
+  assert.equal(memberCalls.length, 1);
+  assert.equal(memberCalls[0].args.boardId, '9004');
+});
+
 function buildCardDescription({
   header = '## BUILD',
   fields = {
