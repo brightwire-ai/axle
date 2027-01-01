@@ -20,12 +20,21 @@ axle_objects_join() { printf '%s/%s' "${1%/}" "$2"; }
 EOF
 cat > "$work/bin/psql" <<'EOF'
 #!/usr/bin/env bash
-{ printf 'ARGS %s\n' "$*"; [ -t 0 ] || cat | sed 's/^/STDIN /'; } >> "$PSQL_LOG"
-sql="$* $( [ -t 0 ] || true )"
-if grep -q 'axle_restore_marker' "$PSQL_LOG" 2>/dev/null; then :; fi
-# Marker read: last argv form uses -v k=...
+printf 'ARGS %s\n' "$*" >> "$PSQL_LOG"
+# Long-lived advisory-lock session: restore-once.sh keeps this psql open.
+if printf '%s\n' "$*" | grep -q -- '-qtA' && ! printf '%s\n' "$*" | grep -q -- '-v k='; then
+  while IFS= read -r line; do
+    printf 'STDIN %s\n' "$line" >> "$PSQL_LOG"
+    case "$line" in
+      *pg_advisory_lock*|*pg_advisory_unlock*) echo 1 ;;
+    esac
+  done
+  exit 0
+fi
+if [ ! -t 0 ]; then
+  cat | sed 's/^/STDIN /' >> "$PSQL_LOG"
+fi
 if printf '%s\n' "$*" | grep -q -- "-v k="; then
-  key=$(printf '%s\n' "$*" | sed -n 's/.*-v k=\([^ ]*\).*/\1/p')
   if [ -f "$MARKER_FILE" ]; then cat "$MARKER_FILE"; fi
   exit 0
 fi

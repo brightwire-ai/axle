@@ -40,13 +40,18 @@ else
     || { log "ERROR: $RESTORE_OBJECT is truncated (no pg_dump completion footer)"; exit 1; }
 fi
 before=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
-log "tables before: $before; dropping public schema"
-psql -v ON_ERROR_STOP=1 -qc "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-if [ "$format" = custom ]; then
-  pg_restore --no-owner --no-privileges --dbname="$PGDATABASE" /tmp/restore.dump
-  rm -f /tmp/restore.dump
-else
-  gunzip -c /tmp/restore.sql.gz | psql -v ON_ERROR_STOP=1 -q
+log "tables before: $before; dropping public schema and replaying in one transaction"
+if gunzip -c /tmp/restore.sql.gz | grep -qE '^(BEGIN|COMMIT|ROLLBACK)[[:space:];]'; then
+  log "ERROR: $RESTORE_OBJECT contains transaction control statements"; exit 1
 fi
+{
+  printf '%s\n' 'DROP SCHEMA public CASCADE;' 'CREATE SCHEMA public;'
+  if [ "$format" = custom ]; then
+    pg_restore --no-owner --no-privileges --exit-on-error -f - /tmp/restore.dump
+  else
+    gunzip -c /tmp/restore.sql.gz
+  fi
+} | psql --single-transaction -v ON_ERROR_STOP=1 -q
+rm -f /tmp/restore.dump
 after=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 log "restore complete; tables after: $after"

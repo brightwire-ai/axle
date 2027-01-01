@@ -65,8 +65,16 @@ fi
 # and the module role cannot re-create them ("Must be superuser to create this extension";
 # tenant-f rag-api, 2026-09-21). Objects that belong to an extension (pg_depend
 # deptype 'e') stay; everything else in public goes, so the result equals the dump.
-drop_public_objects() {
-psql -v ON_ERROR_STOP=1 -q <<'SQL'
+before=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
+log "tables before: $before; dropping the public objects (extensions kept) and replaying in one transaction"
+# Drop and replay share one transaction: a mid-replay error rolls the drop back and
+# leaves the original data in place. Custom dumps are expanded to SQL so they use
+# the same session as the drop.
+if gunzip -c /tmp/restore.sql.gz | grep -qE '^(BEGIN|COMMIT|ROLLBACK)[[:space:];]'; then
+  log "ERROR: $RESTORE_OBJECT contains transaction control statements"; exit 1
+fi
+{
+  cat <<'SQL'
 DO $$
 DECLARE r record;
 BEGIN
@@ -92,16 +100,13 @@ BEGIN
   LOOP EXECUTE r.q; END LOOP;
 END $$;
 SQL
-}
-before=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
-log "tables before: $before; dropping the public objects (extensions kept)"
-drop_public_objects
-if [ "$format" = custom ]; then
-  pg_restore --no-owner --no-privileges --dbname="$PGDATABASE" /tmp/restore.dump
-  rm -f /tmp/restore.dump
-else
-  gunzip -c /tmp/restore.sql.gz | psql -v ON_ERROR_STOP=1 -q
-fi
+  if [ "$format" = custom ]; then
+    pg_restore --no-owner --no-privileges --exit-on-error -f - /tmp/restore.dump
+  else
+    gunzip -c /tmp/restore.sql.gz
+  fi
+} | psql --single-transaction -v ON_ERROR_STOP=1 -q
+rm -f /tmp/restore.dump
 after=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 log "restore complete; tables after: $after"
 # A module may ship post-restore.sh beside this script (planka: re-key its local admin to this install's email).

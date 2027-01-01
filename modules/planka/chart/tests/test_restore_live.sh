@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Live PostgreSQL: a dump that fails mid-replay must roll back, and two overlapping
+# restore-once hooks must restore the object once.
+source "$(dirname "$0")/lib.sh"
+
+if [ "$(id -u)" -eq 0 ]; then
+  echo "SKIP: $(basename "$0") cannot initialize PostgreSQL as root"
+  exit 0
+fi
+
+have_pg_bins() {
+  command -v initdb >/dev/null 2>&1 \
+    && command -v pg_ctl >/dev/null 2>&1 \
+    && command -v psql >/dev/null 2>&1 \
+    && command -v pg_dump >/dev/null 2>&1 \
+    && command -v pg_restore >/dev/null 2>&1
+}
+if ! have_pg_bins; then
+  for d in /usr/lib/postgresql/*/bin; do
+    if [ -x "$d/initdb" ] && [ -x "$d/pg_ctl" ] && [ -x "$d/psql" ] && [ -x "$d/pg_dump" ] && [ -x "$d/pg_restore" ]; then
+      PATH="$d:$PATH"
+      export PATH
+      break
+    fi
+  done
+fi
+if ! have_pg_bins; then
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    fail "PostgreSQL binaries not found"
+  fi
+  echo "SKIP: PostgreSQL binaries not installed"
+  exit 0
+fi
+
+tmp=$(mktemp -d)
+pg_ctl -D "$tmp/data" -m fast stop >/dev/null 2>&1 || true
+trap 'pg_ctl -D "$tmp/data" -m fast stop >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+initdb -D "$tmp/data" --auth=trust >/dev/null
+pg_ctl -D "$tmp/data" -o "-k $tmp -p 55433" -w start >/dev/null
+
+app=planka_live
+db=planka_live
+psql -h "$tmp" -p 55433 -d postgres -v ON_ERROR_STOP=1 \
+  -c "CREATE ROLE ${app} LOGIN NOSUPERUSER;" \
+  -c "CREATE DATABASE ${db} OWNER ${app};" >/dev/null
+psql -h "$tmp" -p 55433 -d "$db" -v ON_ERROR_STOP=1 \
+  -c "CREATE TABLE keep_me(id int primary key, note text); INSERT INTO keep_me VALUES (1, 'original'); ALTER TABLE keep_me OWNER TO ${app};" >/dev/null
+
+mkdir -p "$tmp/hooks" "$tmp/store"
+cp "${MODULE_DIR}/migrations/restore.sh" "$tmp/hooks/restore.sh"
+cp "${MODULE_DIR}/migrations/restore-once.sh" "$tmp/hooks/restore-once.sh"
+[ -f "${MODULE_DIR}/migrations/post-restore.sh" ] && cp "${MODULE_DIR}/migrations/post-restore.sh" "$tmp/hooks/post-restore.sh"
+cat > "$tmp/hooks/axle-objects.sh" <<'EOF'
+axle_objects() {
+  case "$1" in
+    get) [ -f "$FAKE_STORE/${2##*/}" ] || return 1; cp "$FAKE_STORE/${2##*/}" "$3" ;;
+    stat) [ -f "$FAKE_STORE/${2##*/}" ] && echo 7 || true ;;
+    put) cp "$3" "$FAKE_STORE/${2##*/}"; echo 42 ;;
+  esac
+}
+EOF
+
+put_store() {
+  local name=$1
+  cp "$2" "$tmp/store/$name"
+  printf '%s  %s\n' "$(sha256sum "$tmp/store/$name" | cut -d' ' -f1)" "$name" > "$tmp/store/$name.sha256"
+}
+
+run_restore() {
+  FAKE_STORE="$tmp/store" PGHOST="$tmp" PGPORT=55433 PGDATABASE="$db" PGUSER="$app" PGPASSWORD=x PGSSLMODE=disable \
+    RESTORE_OBJECT="gs://bucket/$1" bash "$tmp/hooks/restore.sh"
+}
+run_once() {
+  FAKE_STORE="$tmp/store" PGHOST="$tmp" PGPORT=55433 PGDATABASE="$db" PGUSER="$app" PGPASSWORD=x PGSSLMODE=disable \
+    RESTORE_OBJECT="gs://bucket/$1" PLANKA_ADMIN_EMAIL=admin@example.com PLANKA_ADMIN_USERNAME=admin \
+    bash "$tmp/hooks/restore-once.sh"
+}
+kept() { psql -h "$tmp" -p 55433 -d "$db" -tAqc "select note from keep_me where id=1" 2>/dev/null || true; }
+
+# Mid-replay failure on a plain dump must leave the original row.
+{
+  printf '%s\n' '--' '-- PostgreSQL database dump' '--'
+  printf '%s\n' 'CREATE TABLE public.partial_t (id int);'
+  printf '%s\n' 'SELECT 1/0;'
+  printf '%s\n' '--' '-- PostgreSQL database dump complete' '--'
+} | gzip > "$tmp/plain-fail.sql.gz"
+put_store plain-fail.sql.gz "$tmp/plain-fail.sql.gz"
+! run_restore plain-fail.sql.gz >"$tmp/plain-fail.out" 2>&1 || fail "plain mid-replay dump must fail"
+[ "$(kept)" = original ] || fail "plain mid-replay left original data missing: $(cat "$tmp/plain-fail.out")"
+psql -h "$tmp" -p 55433 -d "$db" -tAqc "select 1 from information_schema.tables where table_name='partial_t'" | grep -q 1 \
+  && fail "plain mid-replay left a partial table"
+
+# Custom dump with flipped bytes that still lists must also roll back.
+psql -h "$tmp" -p 55433 -d "$db" -v ON_ERROR_STOP=1 \
+  -c "CREATE TABLE dump_src(id int primary key, note text); INSERT INTO dump_src VALUES (1, 'from-dump'); ALTER TABLE dump_src OWNER TO ${app};" >/dev/null
+pg_dump -h "$tmp" -p 55433 -d "$db" --no-owner --no-privileges -Fc -f "$tmp/custom.dump"
+pg_restore --list "$tmp/custom.dump" >/dev/null || fail "seed custom dump must list"
+python3 - "$tmp/custom.dump" "$tmp/custom-bad.dump" <<'PY'
+import sys
+src, dst = sys.argv[1], sys.argv[2]
+data = bytearray(open(src, "rb").read())
+# Flip a few bytes near the end so the TOC still lists and the payload does not restore.
+for i in range(1, 5):
+    data[-i] ^= 0xFF
+open(dst, "wb").write(data)
+PY
+gzip -c "$tmp/custom-bad.dump" > "$tmp/custom-bad.sql.gz"
+if pg_restore --list "$tmp/custom-bad.dump" >/dev/null 2>&1; then
+  put_store custom-bad.sql.gz "$tmp/custom-bad.sql.gz"
+  ! run_restore custom-bad.sql.gz >"$tmp/custom-fail.out" 2>&1 || fail "corrupt custom dump must fail"
+  [ "$(kept)" = original ] || fail "custom mid-replay left original data missing: $(cat "$tmp/custom-fail.out")"
+else
+  echo "note: flipped custom dump no longer lists; skipping custom rollback check"
+fi
+psql -h "$tmp" -p 55433 -d "$db" -v ON_ERROR_STOP=1 -c "DROP TABLE IF EXISTS dump_src;" >/dev/null
+
+# Concurrent restore-once runs restore the object once.
+{
+  printf '%s\n' '--' '-- PostgreSQL database dump' '--'
+  printf '%s\n' 'CREATE TABLE public.restored_ok (id int);'
+  printf '%s\n' 'SELECT pg_sleep(2);'
+  printf '%s\n' '--' '-- PostgreSQL database dump complete' '--'
+} | gzip > "$tmp/ok.sql.gz"
+put_store ok.sql.gz "$tmp/ok.sql.gz"
+run_once ok.sql.gz >"$tmp/once-a.out" 2>&1 &
+pid_a=$!
+run_once ok.sql.gz >"$tmp/once-b.out" 2>&1 &
+pid_b=$!
+wait "$pid_a"; rc_a=$?
+wait "$pid_b"; rc_b=$?
+[ "$rc_a" = 0 ] && [ "$rc_b" = 0 ] || fail "concurrent restore-once failed: $(cat "$tmp/once-a.out") $(cat "$tmp/once-b.out")"
+restores=$(grep -c 'restore complete' "$tmp/once-a.out" "$tmp/once-b.out" | awk -F: '{s+=$2} END {print s+0}')
+skips=$(grep -c 'already restored' "$tmp/once-a.out" "$tmp/once-b.out" | awk -F: '{s+=$2} END {print s+0}')
+[ "$restores" = 1 ] || fail "expected one restore, got $restores ($(cat "$tmp/once-a.out") $(cat "$tmp/once-b.out"))"
+[ "$skips" = 1 ] || fail "expected one skip after the lock, got $skips"
+pass

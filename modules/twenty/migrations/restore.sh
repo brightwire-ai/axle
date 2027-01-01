@@ -44,8 +44,17 @@ fi
 # and the module role cannot re-create them ("Must be superuser to create this extension";
 # tenant-f rag-api, 2026-09-21). Objects that belong to an extension (pg_depend)
 # deptype 'e') stay; everything else in public goes, so the result equals the dump.
-drop_public_objects() {
-psql -v ON_ERROR_STOP=1 -q <<'SQL'
+before=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
+log "tables before: $before; dropping the non-system schemas and the public objects (extensions kept) and replaying in one transaction"
+if gunzip -c /tmp/restore.sql.gz | grep -qE '^(BEGIN|COMMIT|ROLLBACK)[[:space:];]'; then
+  log "ERROR: $RESTORE_OBJECT contains transaction control statements"; exit 1
+fi
+# Stale completion markers must not survive a restore. Schema drops and the replay share one transaction.
+drop_schemas=$(psql -v ON_ERROR_STOP=1 -tAqc "select format('DROP SCHEMA %I CASCADE;', nspname) from pg_namespace where nspname not in ('pg_catalog','information_schema','pg_toast','public','axle_migrate') and nspname not like 'pg_temp%' and nspname not like 'pg_toast_temp%'")
+{
+  printf '%s\n' 'DROP SCHEMA IF EXISTS axle_migrate CASCADE;'
+  [ -z "$drop_schemas" ] || printf '%s\n' "$drop_schemas"
+  cat <<'SQL'
 DO $$
 DECLARE r record;
 BEGIN
@@ -71,18 +80,12 @@ BEGIN
   LOOP EXECUTE r.q; END LOOP;
 END $$;
 SQL
-}
-before=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
-log "tables before: $before; dropping the non-system schemas and the public objects (extensions kept)"
-# Stale completion markers must not survive a restore.
-psql -v ON_ERROR_STOP=1 -q -c "DROP SCHEMA IF EXISTS axle_migrate CASCADE;"
-psql -v ON_ERROR_STOP=1 -tAqc "select format('DROP SCHEMA %I CASCADE;', nspname) from pg_namespace where nspname not in ('pg_catalog','information_schema','pg_toast','public') and nspname not like 'pg_temp%' and nspname not like 'pg_toast_temp%'" | psql -v ON_ERROR_STOP=1 -q
-drop_public_objects
-if [ "$format" = custom ]; then
-  pg_restore --no-owner --no-privileges --dbname="$PGDATABASE" /tmp/restore.dump
-  rm -f /tmp/restore.dump
-else
-  gunzip -c /tmp/restore.sql.gz | psql -v ON_ERROR_STOP=1 -q
-fi
+  if [ "$format" = custom ]; then
+    pg_restore --no-owner --no-privileges --exit-on-error -f - /tmp/restore.dump
+  else
+    gunzip -c /tmp/restore.sql.gz
+  fi
+} | psql --single-transaction -v ON_ERROR_STOP=1 -q
+rm -f /tmp/restore.dump
 after=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 log "restore complete; tables after: $after"

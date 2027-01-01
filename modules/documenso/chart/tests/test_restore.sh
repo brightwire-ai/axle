@@ -23,7 +23,19 @@ EOF
 cat > "$work/bin/psql" <<'EOF'
 #!/usr/bin/env bash
 # records argv and stdin; answers the count queries
-{ printf 'ARGS %s\n' "$*"; [ -t 0 ] || { sed 's/^/STDIN /'; }; } >> "$PSQL_LOG"
+printf 'ARGS %s\n' "$*" >> "$PSQL_LOG"
+if printf '%s\n' "$*" | grep -q -- '-qtA' && ! printf '%s\n' "$*" | grep -q -- '-v k='; then
+  while IFS= read -r line; do
+    printf 'STDIN %s\n' "$line" >> "$PSQL_LOG"
+    case "$line" in
+      *pg_advisory_lock*|*pg_advisory_unlock*) echo 1 ;;
+    esac
+  done
+  exit 0
+fi
+if [ ! -t 0 ]; then
+  sed 's/^/STDIN /' >> "$PSQL_LOG"
+fi
 if printf '%s\n' "$*" | grep -q -- "-v k="; then
   [ -f "$MARKER_FILE" ] && cat "$MARKER_FILE"
   exit 0
@@ -42,10 +54,11 @@ dump_body() {
 dump_body | gzip > "$work/clean.sql.gz"
 RESTORE_OBJECT="file://$work/clean.sql.gz" bash "${MODULE_DIR}/migrations/restore.sh" > "$work/out" 2>&1 || { cat "$work/out"; fail "restore of a clean dump failed"; }
 grep -q 'restore complete; tables after: 52' "$work/out" || fail "no completion line: $(cat "$work/out")"
-drop=$(grep -n 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;' "$PSQL_LOG" | head -1 | cut -d: -f1)
+drop=$(grep -n 'STDIN DROP SCHEMA public CASCADE;' "$PSQL_LOG" | head -1 | cut -d: -f1)
 replay=$(grep -n 'STDIN CREATE TABLE public."User"' "$PSQL_LOG" | head -1 | cut -d: -f1)
 [ -n "$drop" ] && [ -n "$replay" ] && [ "$drop" -lt "$replay" ] || fail "schema must be dropped before the replay ($(cat "$PSQL_LOG"))"
-grep -q '^ARGS -v ON_ERROR_STOP=1 -q' "$PSQL_LOG" || fail "replay must run with ON_ERROR_STOP"
+grep -q -- '--single-transaction' "$PSQL_LOG" || fail "replay must run in one transaction"
+grep -q 'ON_ERROR_STOP=1' "$PSQL_LOG" || fail "replay must run with ON_ERROR_STOP"
 [ ! -e "$work/tmp/restore.sql.gz" ] || fail "working copy must be removed"
 # An unsanitized gcloud sql export is refused before anything is dropped.
 : > "$PSQL_LOG"

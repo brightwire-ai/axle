@@ -64,14 +64,19 @@ if gunzip -c "$work" | grep -qE '^(\\restrict|GRANT .* TO (cloudsqlsuperuser|azu
 fi
 log "fetched $RESTORE_OBJECT ($(stat -c %s "$work") bytes)"
 before=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
-log "tables before: $before; dropping public schema"
-psql -v ON_ERROR_STOP=1 -qc "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-if [ "$format" = custom ]; then
-  pg_restore --no-owner --no-privileges --dbname="$PGDATABASE" "${work%.sql.gz}.dump" >/dev/null
-  rm -f "${work%.sql.gz}.dump"
-else
-  gunzip -c "$work" | psql -v ON_ERROR_STOP=1 -q >/dev/null
+log "tables before: $before; dropping public schema and replaying in one transaction"
+if gunzip -c "$work" | grep -qE '^(BEGIN|COMMIT|ROLLBACK)[[:space:];]'; then
+  log "ERROR: $RESTORE_OBJECT contains transaction control statements"; exit 1
 fi
+{
+  printf '%s\n' 'DROP SCHEMA public CASCADE;' 'CREATE SCHEMA public;'
+  if [ "$format" = custom ]; then
+    pg_restore --no-owner --no-privileges --exit-on-error -f - "${work%.sql.gz}.dump"
+  else
+    gunzip -c "$work"
+  fi
+} | psql --single-transaction -v ON_ERROR_STOP=1 -q >/dev/null
+rm -f "${work%.sql.gz}.dump"
 after=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 latest=$(psql -tAqc "select coalesce(max(migration_name), '(none)') from _prisma_migrations where finished_at is not null" 2>/dev/null || echo '(no _prisma_migrations)')
 counts=$(psql -tAqc 'select json_build_object('"'"'users'"'"', (select count(*) from "User"), '"'"'envelopes'"'"', (select count(*) from "Envelope"), '"'"'recipients'"'"', (select count(*) from "Recipient"), '"'"'documentData'"'"', (select count(*) from "DocumentData"))' 2>/dev/null || echo '{}')
