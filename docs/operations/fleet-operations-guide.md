@@ -88,7 +88,7 @@ Law (ADR-005): **core knows no tenants, fleet knows no code, tenant knows no inf
 | fleet (`<org>-fleet`) | `bootstrap/` (app-of-apps and values for argocd, external-secrets, keycloak, llm-proxy, hub-chat, hub-agents), `hub/values.yaml` (axle-hub: Control API, runners, reviewer, MCP servers and tenants, tenant realms, mail relay), `hub/agents-values.yaml` (the hub gateway: pack pin and placeholders, persona accounts, tokens), `versions.yaml` (stable pins for charts, packs, modules), `roster.yaml` (`canary`: the spoke where candidates land first, `tenant-a` since ADR-007, `fleet-canary` from the ADR-012 switch; `order`; `soakMinutes`), `policies/` (`delegation.yaml`, `model-allowlist.yaml`, `tool-policies/`), `spokes/<slug>/{values,modules,egress-allowlist,pulse-values,microsoft-365,google-workspace}.yaml` (`microsoft-365.yaml` is the ADR-013 baseline version, capability flags, and the secret name `int--m365-grant--<slug>--CONFIG`; tenant id, application id, host, and sites are that secret's value, not this file. `google-workspace.yaml` is the ADR-014 baseline version, capability flags, and the secret name `int--workspace-grant--<slug>--CONFIG`; domain, customer id, client ids, and Drive targets are that secret's value, not this file), `docs/migration/` (per-tenant inventory, provision, data-import, cutover, test reports) | runner PR; routine paths `docs/**`, `spokes/*/values.yaml`, `spokes/*/modules.yaml`, `versions.yaml` may be approved by the reviewer; `hub/**`, `policies/**`, `bootstrap/**` need a human. CI `no-silent-deletions` demands `[remove:<key>]` in the PR text when an entry disappears. |
 | packs (this repository, `packs/`) | `packs/spoke-base/` (every spoke), `packs/hub/` (this team: `pack.yaml`, `skills/`, `plugins/`, `defaults/personas/<id>/{SOUL,AGENTS,IDENTITY,MEMORY}.md`, `fixtures/`), `packs/hub-customer/`, `packs/departments/`, `packs/schemas/`, `packs/keys/cosign.pub`, `packs/tools/`. Tenant packs are installation-owned and are not in this public tree. | runner PR; a skill needs owner, description, verification fixture, no hostnames, no infra CLIs (`packs/tools/lint-skill.sh`); after merge the coordinator seat builds and signs the pack (Cloud Build) and the digest goes into the fleet (`pack.image`) by PR. Runbook: `docs/runbooks/pack-authoring.md`. |
 | tenant content (`<slug>-content`) | brand, kiosk bundles, dataset producers, tenant skills, published `documents/` | the tenant, through its own spoke (`docs/runbooks/pulse-tenant-content.md`). A hub admin, a hub agent, or the hub token may also open a **draft** on that repo when fleet `hub/values.yaml` copies chart `runners.hubPolicyDefaults` onto `runners.allowedRepos` and `runners.repoPolicies` (section 5). The tenant path list is unchanged |
-| docs (`axle-docs`) | `wiki/**`: the product wiki (functional, customer-facing, one page per capability; style guide `wiki/README.md`); later the docs site build | runner PR from `wiki-upkeep` (`write` ops on `wiki/**` only, `RUNNER_REPO_POLICIES`) or a human PR; `wiki/**` is a routine path for the reviewer and the Control API auto-merges an approved wiki PR after CI (section 13); the publish workflow syncs `wiki/**` to the Brightwire documents store |
+| docs (`axle-docs`) | `wiki/**`: the product wiki (functional, customer-facing, one page per capability; style guide `wiki/README.md`); later the docs site build | card-dispatched coding runner PR from `wiki-upkeep` (`owns` within `wiki/**` only, enforced by `RUNNER_REPO_POLICIES`) or a human PR; `wiki/**` is a routine path for the reviewer and the Control API auto-merges an approved wiki PR after CI (section 13); the publish workflow syncs `wiki/**` to the Brightwire documents store |
 
 Where a fact lives: roster and cutover order `roster.yaml`; live chart/pack/module versions
 `versions.yaml` (global) and `spokes/<slug>/values.yaml` `chartVersion` / `modules.yaml` `version`
@@ -129,7 +129,7 @@ id of the session and never shows it. Every mutation is audited under tenant `hu
 | `POST /api/requests/{id}/cancel {reason}` | cancel a pending `site-publish` — the one the site-promote `continue` step filed — (`open`, `needs-human`, or `approved` with no release tag). Status becomes `cancelled`. Already published is 409 and production is not changed. A second cancel is a no-op. Axle MCP tool `requests_cancel` is a human hub-admin session only (never a hub agent or spoke agent; it never approves). Not `requests:approve` | `requests:cancel` on every hub-agent role (reliability, deployment, modelops, support, governance, reviewer). Re-mint those hub-agent persona tokens. The hub token and a human hub admin (Keycloak `hub-admins`) pass without that scope. A human spoke admin of that tenant passes from the tenant realm. Spoke agents are 403 |
 | `POST /api/requests/{id}/reject`, `.../needs-human`, `.../applied` | reject is the hub token or a human hub admin (`requests:approve`). Axle MCP `requests_reject` is that hub-admin session only and uses the same preview hash as approve. needs-human stays off the MCP edge. Axle MCP `requests_applied` is the same hub-admin session, `channel: mcp`, only for kinds with no automated application path (`support`), and is the only open -> applied path | `requests:approve` for reject. needs-human is a hub agent with `requests:triage` or the hub token. applied is the hub token (and the seat-activation executor), or the hub-realm hub admin on `channel: mcp` for manual kinds; never a hub agent or a spoke |
 | `POST /api/requests/{id}/close {closeReason, note?, trackingRef?}` | Close a ticket without refusing it. Status becomes `closed`. A person uses `closeReason` `superseded`, `tracked_elsewhere`, `duplicate`, `no_longer_needed`, `completed_elsewhere`, or `other`. `note` and `trackingRef` (URL or card/PR id) are optional for that person. A hub agent closes kind `support` only, with a required note, without `other`, and with a GitHub pull request URL or a request id when the reason is `tracked_elsewhere` or `completed_elsewhere`. From `open`, `needs-human`, or `approved`, and once from `rejected` (audit `request.closed`, `correction: true`, actor `hub-agent:<persona>` when an agent closed it). `applied` and `cancelled` are 409. Axle MCP `requests_close` compare-and-sets the preview hash and `updatedAt`. `site-publish` (filed by the site-promote `continue` step, never by an agent approval) and every non-support kind stay human. Closing does not revert an in-flight application | The hub token or a human hub admin (`requests:approve`). A hub agent of any role may close support (the kind is the grant; no new scope). A spoke agent and a spoke user are 403 |
-| `POST /api/runners {repo, title, body?, base?, branch?, reason, ticket?, review?, task}` | brief a coding runner (section 5) | `runners:create` (all but reviewer) |
+| `POST /api/runners` (`{"cardId": "123456"}` or `{"card": "https://boards.example.com/cards/123456"}`) | dispatch a coding runner or `runner: subagent` card from Planka; body carries `card` and/or `cardId` only (1–32 decimal digits as a string, or an HTTPS Planka card URL; any other key is 400; section 5) | `runners:create` (all but reviewer) |
 | `GET /api/runners[?status=&slug=&limit=]`, `GET /api/runners/{id}` | follow your runner; `pr.url` appears on success | `runners:read` |
 | `GET /api/reviews[?status=]`, `GET /api/reviews/{id}` | the reviewer's records (`verdict`, `postedAs`, `routine`) | `reviews:post` or `runners:read` |
 | `GET /api/reviews/{id}/diff`, `POST /api/reviews/{id}/decision {event, body}` | manual review by Gabriela (approve only on routine paths) | `reviews:post` |
@@ -235,93 +235,172 @@ must not put them in chat or memory).
 
 ## 5. Runner tasks: what a brief can do
 
-A runner is a Kubernetes Job the Control API creates from a chart-owned template; it clones the repo,
-applies your ops, commits as `your-org-agent[bot] <agent@brightwire.ai>`, pushes `runner/<id8>`
-(or your `branch`) and opens the PR against `base` (`main`). You never see its token. Flow, states and
-limits: `services/control-api/README.md` "Runners"; skill `github-agent-lifecycle`.
+A coding runner is a Kubernetes Job the Control API creates from a chart-owned template; it clones
+the card's `SCOPE.repo`, runs the coder CLI against the LLM proxy (feature flag `RUNNER_LLM_ENABLED`),
+commits as the deployment's configured runner author (`RUNNER_AUTHOR_NAME` / `RUNNER_AUTHOR_EMAIL`,
+default `axle-runner[bot] <axle-runner@noreply.invalid>`), pushes `card/<cardId>-<slug>` (or an
+existing `SCOPE` `branch:` / `pr:` head, or `site-preview/<slug>` on a preview push), and opens or
+updates the pull request against `SCOPE.base` (`main`). You never see its token. A `runner: subagent`
+card (`SCOPE` `agent: <seat>`) queues a `run-subagent` directive on the gateway and creates no Job.
+Flow, states and limits: `services/control-api/README.md` "Runners"; skill `github-agent-lifecycle`.
 
-`POST /api/runners` body:
+**Card-only dispatch (`assertCardOnlyDispatch`).** `POST /api/runners` (hub token or hub-agent token
+holding `runners:create`) accepts a Planka card reference and nothing else. `POST /api/tenants/<slug>/runners`
+(tenant token through the sidecar proxy, or hub token; hub-agent tokens always get 403) accepts the
+same card-only body, with one narrow cardless exception (`site_preview_push`, below). The hub-admin
+MCP edge (`POST /api/hub/runners`, tool `runners_create`) also dispatches from a Planka card only
+(strict HTTPS `card` URL, plus optional `pullRequest: false` and `branch: "site-preview/<slug>"` for
+a card-backed preview push; `docs/runbooks/axle-mcp-hub-runners.md`).
 
-| Field | Rule |
+```json
+{"cardId": "123456"}
+```
+
+or:
+
+```json
+{"card": "https://boards.example.com/cards/123456"}
+```
+
+| Field | Rule (`assertCardOnlyDispatch`) |
 |---|---|
-| `repo` | one of the allowlist (`RUNNER_ALLOWED_REPOS`: the fleet, packs and platform repos); anything else is 403 |
-| `title` | 3–120 chars, conventional (`docs(...)`, `fleet(<slug>): ...`, `pins: ...`) |
-| `body` | <= 8 KiB; say why, cite the request/ticket, end with the evidence you expect |
-| `reason`, `ticket` | 3–500 chars; a ticket id when there is one (request id, digest window, incident id) |
-| `review` | default `true`: the reviewer persona is asked when the PR exists |
-| `task` | `{kind: "edit", ops: [...]}`; 1–20 ops; total content <= 64 KiB; paths relative, normalised, no `..` |
+| `cardId` | string of **1–32 ASCII decimal digits** (`^[0-9]{1,32}$`; surrounding whitespace is trimmed by the parser before matching). A JSON number is refused (`400 cardId must be a decimal string`) so snowflake ids are not rounded |
+| `card` | HTTPS Planka card URL (`https://<host>/cards/<id>`, optionally with a path prefix, trailing slash, or query string, normalized to `https://<host>/cards/<id>`), or a bare 1–32 decimal-digit string |
+| both `card` and `cardId` | accepted only when both resolve to the same decimal id (`400 card and cardId do not match`) |
+| any other key | refused with `400 dispatch carries only a card; <key> is not accepted` (`repo`, `title`, `body`, `base`, `branch`, `reason`, `ticket`, `review`, `task`, `pull`, `pullRequest`, `budget_usd`, `timeout_seconds`, `tier`, `owns`). A body with neither `card` nor `cardId` is `400 dispatch requires a card` |
 
-Ops (`edit` tasks, deterministic; `llm` tasks are described at the end of this section):
+**Card description sections and reconciled limits.** The Control API reads `## BRIEF`, `## SCOPE`,
+`## VERIFY`, and `## BUDGET` from the Planka card (`services/control-api/src/card-dispatch.js`,
+`services/control-api/src/runners.js`). Every limit below is enforced before a Job is created:
 
-| Op | Does | Use it for |
-|---|---|---|
-| `{op: "append-line", path, line}` | appends `line` (with a newline) to `path`, creating the file if absent | status notes, change logs, this guide's change log (section 13) |
-| `{op: "write", path, content}` | replaces or creates the whole file | a new spoke directory from the template, a new runbook, a new fixture |
-| `{op: "replace", path, find, replace, all?}` | replaces the first (or every, `all: true`) exact occurrence of `find`; a `find` that is absent fails the runner | pin bumps in `versions.yaml` / `spokes/<slug>/values.yaml`, `enabled: true` -> `false` on one module entry, a `restore.fromObject` line |
+| Card section | Rule and limits |
+|---|---|
+| `## BRIEF` | required; at least **20 characters** (`MIN_BRIEF = 20`); maximum **7,500 UTF-8 bytes** (`RUNNER_BRIEF_MAX_BYTES = 7500`, measured with `Buffer.byteLength` on the built brief — including the `## MODEL` suffix when `model_tier` is set, or the full `cardTaskText` + `## Previous run` block on recovery). A longer BRIEF is refused with HTTP 400 (`BRIEF is <n> bytes; the runner body holds 7500`) and is **never truncated**. The first non-empty line is the PR title (**3–120 characters**, `TITLE_MAX = 120`). A `/` next to an angle-bracket placeholder word (`/<word>` or `<word>/`) is 400; a docs-only card (`owns` all under `docs/`) asking for a live Google Drive/Docs action is 400; a repository policy with `requireSources: true` (and every hub `runners_create` draft) needs a cited source (`owner/repo#N`, `ADR-00N`, `docs/status/<note>.md`, or `owner/repo:path/file`) |
+| `## SCOPE` | `repo:` (`owner/repo`, required for `runner: coding`; must be in `RUNNER_ALLOWED_REPOS` for hub/operator routes or the tenant's `RUNNER_TENANT_REPOS` for tenant routes, else 403); `agent:` (`^[a-z0-9][a-z0-9-]{0,40}$`, required for `runner: subagent`); `base:` (default `main`, 1–100 char ref matching `^[A-Za-z0-9._/-]{1,100}$`); `owns:` globs (and/or `## OWNS` bullets), optional **1–20 entries** (`MAX_OWNS = 20`), each **1–200 characters**, relative, normalized, no `..`, no `<` or `>` (400 otherwise; every glob must stay inside the binding repo/tenant policy — `owns` only narrows, never widens, else 403); optional `branch:` (1–100 char ref) and `pr:` (existing head, see below); optional `promote:` / `pullRequest:` booleans (tenant preview vs PR); optional `ticket:` / `ticket_id:` / `request_id:` (clipped to **120 characters**); optional build-lane fields (`target`, `track`, `build_id`, `parent_run_id`) |
+| `## VERIFY` | optional; at most **20 lines** (`MAX_VERIFY = 20`), each **<= 500 characters**. A line whose first word is a command runs only as an optional leading `cd <relative dir> &&` followed by `npm ci`, `npm test`, `python[3] <script.py>`, `python[3] -m unittest [target]`, or `[python[3] -m] pytest [target]` (chained with `&&`, plain unquoted argv); any other command is 400. A prose line is accepted and not executed. (Runner result `verify` evidence on `POST /api/runners/:id/result` is separately capped at 50 lines and 4 KiB) |
+| `## BUDGET` | `budget_usd` required, `> 0` and at most `RUNNER_MAX_BUDGET_USD` (default **500**; `>= 8` when `model_tier: max`); `timeout_seconds` optional integer **60** through `RUNNER_TIMEOUT_SECONDS` (hub chart ceiling **3600**; omitted on a coding card defaults to `min(3600, RUNNER_TIMEOUT_SECONDS)` or 1800 if unset; omitted on a sub-agent card stays unset); `tier` optional `budget` or `premium`; `model_tier` optional `plan`, `review`, `coding`, or `max` (must match card STATE `model_tier` if both set); `runner` optional `coding` (default) or `subagent`; `resume` optional boolean (`true` default continues the existing card branch, `false` opens a fresh branch) |
+| card / branch | the PR body automatically gains `Card: <url>` (at most `CARD_BODY_SUFFIX_MAX = 182` bytes for the longest 174-byte `CARD_URL_RE` URL) unless already present; the default branch is `card/<cardId>-<slug>` and later dispatches of the same card reuse it unless `resume: false` or `SCOPE` names `branch:` / `pr:` (a branch bound to another card is 409) |
+| other `##` headings | text inside the section above them (put `## ACCEPTANCE` after `## BUDGET` so reviewer prose stays out of `## VERIFY`); with `runners.briefIsData` off (default), the first `BRIEF`/`SCOPE`/`VERIFY`/`BUDGET` wins and fences do not hide headings; with `runners.briefIsData` on, a fence hides headings, `## OWNS` is one section, and a second unfenced `SCOPE`, `VERIFY`, `BUDGET` or `OWNS` heading is 400 |
 
-Per-repo op policy (`RUNNER_REPO_POLICIES`): the docs repo accepts `write` ops on `wiki/**` only;
-any other op or path against it is 403 before a Job is created. For hub personas the platform repo
-accepts `write` ops under `docs/plan/**`, `docs/prd/**` and `docs/status/**` only (the **planning-PR
-class**, skill `plan-document`): the PR opens as a **draft**, the body must cite its sources
+**Reconciling the size caps (`7,500` bytes vs `8 KiB` vs `64 KiB`):**
+- **7,500 UTF-8 bytes (`RUNNER_BRIEF_MAX_BYTES`)** is the hard cap on a card's rendered `BRIEF` sent to a coding runner.
+- **8 KiB (`MAX_BODY = 8,192` UTF-8 bytes)** is the runner PR body limit enforced after `validateRunnerInput` appends `\n\nCard: <url>` (up to 182 bytes, so `7,500 + 182 = 7,682 <= 8,192`), and the limit on the optional commit-note `body` in `site_preview_push`.
+- **64 KiB (`MAX_TASK_CONTENT = 65,536` UTF-8 bytes)** is the total text-content cap across `task.ops` (`1–20` ops) on deterministic `edit` tasks (the cardless `site_preview_push` exception below). Card-dispatched `llm` briefs are capped first at 7,500 UTF-8 bytes, never 8 KiB or 64 KiB.
+
+Per-repo policy (`RUNNER_REPO_POLICIES`): the docs repo restricts changes to `wiki/**` only; any
+card whose `owns` leaves `wiki/**` is 403 before a Job is created. For hub personas the platform
+repo restricts changes to `docs/plan/**`, `docs/prd/**` and `docs/status/**` (the **planning-PR
+class**, skill `plan-document`): the PR opens as a **draft**, the brief must cite its sources
 (`owner/repo#N`, `ADR-00N`, `docs/status/<note>.md`, or a file you read as `owner/repo:path`; an
 unsourced brief is 400), Gabriela reviews it on the routine `docs/**` path and a **human** marks it
-ready and merges (never the Control API). The fleet and packs repos accept every op on every path
-(the hard-limit list in section 1 still applies to you); the hub token is not bound by that
-hub-agent-only policy. A content-repo entry that names `hub` does bind the hub token (below).
+ready and merges (never the Control API). The fleet and packs repos admit every path allowed by
+their policy entries (the hard-limit list in section 1 still applies to you); the hub token is not
+bound by a hub-agent-only policy. A content-repo entry that names `hub` does bind the hub token
+(below). `ops` on a policy restricts deterministic `edit` tasks (such as `site_preview_push`).
 
 A content repo (`<org>/<slug>-content`) listed in `runners.allowedRepos` with a `runners.repoPolicies`
-entry copied from chart `runners.hubPolicyDefaults` accepts `write`, `replace`, and `append-line` on
-`**` and `.github/workflows/**` for principals `human`, `hub-agent`, and `hub`. The entry sets
+entry copied from chart `runners.hubPolicyDefaults` admits `**` and `.github/workflows/**` (and `ops`
+`write`, `replace`, `append-line`) for principals `human`, `hub-agent`, and `hub`. The entry sets
 `draft: true` and `requireSources: true` and has no `readyPaths`. Naming `hub` binds the hub token to
 the same paths and draft; a kind the entry omits stays unrestricted, not refused. `fetch` stays
 opt-in. Spoke agents stay on that slug's `tenantPaths` (`wiki/**` and `site/**`); those paths do not
 gain workflow globs. `POST /api/tenants/<slug>/runners` stays slug-bound: the hub token and that
 tenant's token pass, and a hub-agent token is 403.
 
-Review stays on when an edit touches `.github/workflows/**`, and when an `llm` brief is bound by a
-policy that names a workflow glob. A non-workflow brief may still pass `review: false`. The claim
-mints `workflows: write` only when that binding policy names a workflow glob (a catch-all `**` does
-not) and the task may edit those files. The runner opens a draft. It does not merge. When checks are
-green and the pull request is no longer a draft, `repos_pull_merge` squash-merges it.
-That is not auto-merge. The class is recomputed from the current head. Green and class `a` (yellow)
-need a hub-reviewer or reserved-human GitHub approval and green checks. When those checks are
-already green and GitHub reports the head BEHIND, `repos_pull_merge` updates a green or class `a`
-pull request once from the base and does not merge it; wait for the new head's checks. Class `b`
-and `core` are not updated. A hub agent may also repair
-that pull request: `POST /api/runners` with `pull` set to the number, an edit task, and paths that
-stay green or class `a`. The repair commits on the pull request head and does not mark it draft.
-Class `b` and `core`, including `.github/**`, tool allowlists, and policy files, stay human-only.
-A persona cannot mark a workflow draft ready.
+Review stays on for card-dispatched pull-request runs (and when an edit touches `.github/workflows/**`,
+or an `llm` brief is bound by a policy that names a workflow glob). The claim mints `workflows: write`
+only when that binding policy names a workflow glob (a catch-all `**` does not) and the task may edit
+those files (a non-empty `owns` that names no workflow path narrows it out). The runner opens a draft
+when the policy sets `draft: true`, on `runners_create`, or when `runners.forceDraft` is on. It does
+not merge. When checks are green and the pull request is no longer a draft, `repos_pull_merge`
+squash-merges it. That is not auto-merge. The class is recomputed from the current head. Green and
+class `a` (yellow) need a hub-reviewer or reserved-human GitHub approval and green checks. When those
+checks are already green and GitHub reports the head BEHIND, `repos_pull_merge` updates a green or
+class `a` pull request once from the base and does not merge it; wait for the new head's checks.
+Class `b` and `core` are not updated. To repair or update an open pull request whose checks went red,
+a hub agent puts `pr: owner/repo#N` (or `branch: <head>`) under the card's `## SCOPE` and dispatches
+the card on `POST /api/runners` (`{"cardId": "123456"}`); inline `POST /api/runners` bodies carrying
+`pull` and an edit task are refused with 400. The card-backed run checks out the open pull request's
+head, pushes normally without marking it draft, and keeps the pull request's paths bounded by `owns`
+and the repo policy. Class `b` and `core`, including `.github/**`, tool allowlists, and policy files,
+stay human-only. A persona cannot mark a workflow draft ready.
 
-Rules: one concern per PR; quote the current text in `find` exactly (read the file first through
-`GET /api/docs`); when the brief pins a pack, `pack.image` is the `@sha256:` digest from the pack release
+Rules: one concern per PR; read the current files first through `GET /api/docs` or `GET /api/repos`,
+name the exact `SCOPE` `owns:` globs, and keep `## BRIEF` within 7,500 UTF-8 bytes; when the card
+pins a pack, `pack.image` is the `@sha256:` digest from the pack release
 (`docs/runbooks/pack-authoring.md` section 6), never a tag: a tag pinned before the image exists leaves Argo
 in `ComparisonError` (later replaced with digests), and no digest means "pack release needed", not a
 guessed reference; never write a secret value or a token. A tenant content repo is a draft under the
 hub policy shape above, or that tenant's own token on the slug-bound route; never touch paths in the
 hard-limit list (section 1) without a human named in the body as reviewer; when a runner ends
-`failed`, read `result.log` on the record, fix the brief, resubmit once, then escalate.
+`failed`, read `result.log` on the record, fix the card, dispatch again once, then escalate.
 
-**Tenant briefs from a card** (spoke project workflow; `POST /api/tenants/<slug>/runners`, tenant token
-through the sidecar proxy, `x-axle-persona` names the persona). The repo must be one of the tenant's
-`RUNNER_TENANT_REPOS` entries (`runners.tenantContentRepos` in `hub/values.yaml`, rendered by the fleet
-from `spokes/<slug>/runners.yaml`): each entry is `{repo, paths, ops}`, the first is the content
-repository and the default `repo`; a bare `owner/repo` entry means write on `wiki/**`. The body is
-only a card reference (`{"cardId": "<id>"}` or `{"card": "<card URL>"}`); any other key is 400
-`dispatch carries only a card; <key> is not accepted`. The brief comes from the card description.
-The one cardless body is the spoke `site_preview_push` tool's preview push. Card description
-sections:
+**Tenant dispatch and preview delivery** (`POST /api/tenants/<slug>/runners`, tenant token through
+the sidecar proxy, `x-axle-persona` names the persona, `x-axle-agent` / `x-axle-turn` admit the
+session). The target repo must be one of the tenant's `RUNNER_TENANT_REPOS` entries
+(`runners.tenantContentRepos` in `hub/values.yaml`, rendered by the fleet from
+`spokes/<slug>/runners.yaml`, each entry naming `repo`, `paths`, and `ops`; the first entry is the
+primary content repository and the default `repo`; a bare `owner/repo` string means `write` on
+`wiki/**`). Card-only dispatches (`{"cardId": "123456"}` or
+`{"card": "https://boards.example.com/cards/123456"}`) follow the same `assertCardOnlyDispatch` and
+card-section limits above, with `review: true` on pull-request runs (section 6, spoke wiki rules
+apply) and automatic preview delivery for ordinary website edits:
 
-| Card section | Rule |
-|---|---|
-| `## BRIEF` | required, at least 20 characters; the first non-empty line is the title (3 to 120 characters) and becomes the pull request title; a `/` next to an angle-bracket placeholder word is 400; a repository policy with `requireSources` needs a cited source |
-| `## SCOPE` | `repo:` (required on a coding card; one of the tenant's repos), `base:` (default `main`), `owns:` globs, one per line (at most 20; every changed path must match one of them and the repo entry's paths; anything else is 403 before a Job exists; `owns` never widens the policy; a `<` or `>` in a glob is 400), `branch:` and `pr:` (existing head, see below) |
-| `## VERIFY` | optional, one check per line; a line whose first word is a command runs only as `npm ci`, `npm test`, or both joined by `&&`, optionally after `cd <relative dir> &&`; any other command is 400; a prose line is not run |
-| `## BUDGET` | `budget_usd` required, > 0 and at most `RUNNER_MAX_BUDGET_USD` (500); recorded on the runner and the `runner.created` audit; the `llm` task kind enforces it through the run's LiteLLM key **[not yet built]**; `timeout_seconds` 60 to `RUNNER_TIMEOUT_SECONDS`; `tier` `budget` or `premium`; `runner` `coding` (default) or `subagent` (with SCOPE `agent:`) |
-| card | the pull request body gains `Card: <url>`; the branch is `card/<cardId>-<slug>` and every later dispatch of the same card lands on that branch unless SCOPE names `branch:` or `pr:` (see below); a branch bound to another card is 409 |
-| other `##` headings | text inside the section above them; with `runners.briefIsData` on, a fence hides headings and a second `SCOPE`, `VERIFY`, `BUDGET` or `OWNS` heading is 400 |
+- **Card-backed preview delivery (tenant route):** When `SCOPE` does not set `pr:`, `SCOPE.repo` is
+  the tenant's primary content repository (first `RUNNER_TENANT_REPOS` entry), and
+  `.github/workflows/publish.yml` at `SCOPE.base` (default `main`) defines a `publish-preview:` job
+  (cached 5 minutes; a GitHub read error stays on the pull-request path), ordinary `site/` edits —
+  `owns` strictly under `site/`, or no `owns` outside `site/` and card text naming a `site/` path or
+  `site-preview/<slug>`, or `SCOPE` setting `branch: site-preview/<slug>` or `pullRequest: false` —
+  commit directly to `site-preview/<slug>` with `pullRequest: false` and `review: false` (no pull
+  request). Promotions (`SCOPE` `promote: true`, `pullRequest: true`, or prose requesting promotion
+  to `main`/`production`) and wiki/docs or mixed-`owns` cards stay pull requests (`pullRequest: true`,
+  `review: true`). An explicit `SCOPE` `pullRequest: false` that cannot satisfy these preconditions
+  (promotion, wrong repo, missing `publish-preview` job, `owns` leaving `site/`, or non-site card) is
+  refused with HTTP 400 rather than silently opening a pull request.
+- **Hub-admin preview delivery (`POST /api/hub/runners`, `runners_create`):** Still requires a Planka
+  card URL (`card`), and takes `pullRequest: false` together with `branch: "site-preview/<slug>"`
+  (where `SCOPE.repo` is that tenant's primary content repository) to push `site-preview/<slug>`
+  without opening a pull request or requesting review (`docs/runbooks/axle-mcp-hub-runners.md`).
 
-`review` is forced on; the review is the tenant's (section 6, spoke wiki rules apply).
+**The narrow cardless `site_preview_push` exception.** Accepted **only** on
+`POST /api/tenants/<slug>/runners` (never on `POST /api/runners` or `POST /api/hub/runners`). This
+is the sole cardless dispatch body the Control API accepts (`isSitePreviewPushBody` and
+`assertSitePreviewPushBody` in `services/control-api/src/runners.js`). A body that also names `card`
+or `cardId` is never treated as `site_preview_push` and is refused as `400 dispatch carries only a
+card`. Requirements, all enforced before a runner exists:
+
+- No `card`, no `cardId`, no `pull`, and `task.draft` must not be `true`.
+- `pullRequest: false` (boolean) and `branch` exactly `"site-preview/<slug>"` matching `:slug`.
+- `title` (3–120 chars), `reason` (3–500 chars), optional `base: "main"`, optional `repo` (must match
+  the tenant's primary content repo if set), optional `body` (`<= 8 KiB`), optional `review: false`,
+  optional `owns` (1–20 relative normalized globs `<= 200` chars, strictly under `site/`).
+- `task`: `{kind: "edit", ops: [...]}` with **1–20 ops**, total text content **<= 64 KiB**
+  (`MAX_TASK_CONTENT`), every op path relative, normalized, `<= 200` chars, and strictly under
+  `site/`. Static pre-check (`services/control-api/src/site-push-check.js`): refuses files under
+  `site/components/` (other than `.astro`/`.css`) or `site/pages/` that the site builder does not
+  copy, and refuses unresolvable relative or `@kit/components/` imports with HTTP 400 before creating
+  a runner. Does not read Planka or `publish.yml`, opens no PR, and requests no review (`review: false`).
+
+Deterministic `edit` ops accepted inside `site_preview_push`:
+
+| Op | Does | Notes |
+|---|---|---|
+| `{op: "write", path, content, allowShrink?}` | replaces or creates the file under `site/` | placeholder-only content is 400 unless `allowShrink: true` |
+| `{op: "replace", path, find, replace, all?}` | replaces the first (or every, `all: true`) exact occurrence of `find` | absent `find` fails the runner |
+| `{op: "append-line", path, line}` | appends `line` (with a newline) under `site/`, creating the file if absent | |
+| `{op: "fetch", path, url \| sharepoint, sha256?}` | uploads binary media under `site/media/<file>` as a GitHub blob | opt-in per tenant entry (`ops` must list `fetch`; `sharepoint: {drive_id, item_id}` also needs `fetchSources: ["sharepoint"]`); 10 MiB/file, 30 MiB/brief |
+| `{op: "delete", path}` | removes one existing file under `site/` | accepted **only** in `site_preview_push`; authorized by the tenant entry's `write` op; refused everywhere else |
+
+Example `site_preview_push` body on `POST /api/tenants/example/runners`:
+
+```json
+{
+  "pullRequest": false, "branch": "site-preview/example",
+  "title": "site: update home hero copy", "reason": "preview site copy edit on dev branch",
+  "task": {"kind": "edit", "ops": [{"op": "write", "path": "site/pages/index.mdx", "content": "---\ntitle: Home\n---\n\nWelcome to Example.\n"}]}
+}
+```
 
 A card-first dispatch (`POST /api/runners`, `POST /api/hub/runners`) reads `branch:` and `pr:` from the card's SCOPE. On a hub or operator card, either field checks out that existing head in `SCOPE.repo` and the runner pushes it with a normal push instead of allocating `card/<cardId>-<slug>`. The head must already exist and must not be the default branch, a protected branch, a tag, or `site-preview/<slug>`. A fork head is refused. There is no force-push. `pr:` (a number, `owner/repo#N`, or a github.com pull URL) updates that pull request and does not open a second one. A tenant card with only `branch:` keeps the preview and card-branch rules. `pr:` on a tenant card pins that pull request the same way. See `docs/runbooks/axle-mcp-hub-runners.md`.
 
@@ -332,12 +411,13 @@ PR, failed with the error and a log tail, timed-out), by the Control API through
 failed post never fails the runner. The gateway policy must list `coding-agent` among the tenant's personas
 and mcp-planka must hold its key; the owner persona's `## Runner` mirror at check-in (v1) stays as it is.
 
-**`llm` task kind** (`task: {kind: "llm", brief, verify[]}`, feature flag `RUNNER_LLM_ENABLED`, `budget_usd`
+**`llm` task kind** (built from every `runner: coding` card, feature flag `RUNNER_LLM_ENABLED`, `budget_usd`
 required). The runner image runs a coder CLI (chart-owned `runners.llm.coderCommand`) against the LLM proxy with
-a virtual key the Control API mints at claim: `max_budget` = `budget_usd` (LiteLLM refuses further calls once
-spent, the hard stop), lifetime = the run's timeout plus a grace, tagged `runner:`, `tenant:`, `card:`,
-`project:`. The key exists only in the claim response; the Job spec carries no secret; the key is revoked on
-result or timeout and its spend recorded (`result.keySpendUsd`; audit `runner.llm-key-minted` /
+a virtual key the Control API mints at claim: `soft_budget` = `budget_usd` (warn-only by default; when
+`runners.spendCeiling` / `RUNNER_SPEND_CEILING` is on, `max_budget` = `min(2 x budget_usd, RUNNER_MAX_BUDGET_USD)`
+checkpoints in-scope work and ends the run), lifetime = the run's timeout plus a grace, tagged `runner:`,
+`tenant:`, `card:`, `project:`. The key exists only in the claim response; the Job spec carries no secret; the
+key is revoked on result or timeout and its spend recorded (`result.keySpendUsd`; audit `runner.llm-key-minted` /
 `runner.llm-key-revoked`). The runner reverts and fails on any changed file outside the repo entry's paths
 and the brief's `owns`, then commits, pushes and opens the PR with a report (brief, files, VERIFY checkboxes,
 spend vs budget). Spend read-back by tag is card C23 (`GET /api/tenants/<slug>/spend`).
@@ -383,7 +463,7 @@ spend vs budget). Spend read-back by tag is card C23 (`GET /api/tenants/<slug>/s
 4. Argo reconciles fleet changes (spoke Applications and `spoke-<slug>-<module>` Applications,
    selfHeal + prune). Verify the effect through telemetry (`GET .../telemetry`), the module
    Application state a human reports, or the next digest.
-5. Rollback is a revert PR (a runner `replace` back to the previous value, or a human `git revert`).
+5. Rollback is a revert PR (a runner card reverting the change, or a human `git revert`).
 
 6. **PR conventions** (plan M5; they are what keeps the human decision count low):
    - **One PR per change, not one per spoke.** A fleet change that touches seven `spokes/<slug>/`
@@ -500,9 +580,7 @@ a public website pins the `site` module entry's `version` to the stable value fo
 
 Procedure for a promotion PR: read the canary value and the current stable value through
 `GET /api/docs`; confirm the canary telemetry has been `ok` without drift since the pin landed
-(`GET /api/tenants/<canary>/telemetry?history=20`) and the apex and every public hostname answered 200 throughout; brief one runner with a `replace` op per file
-(`find` = the exact current line); title `pins: <chart> <old> -> <new> (canary soaked <n>h)`; body
-with the canary evidence. Never pin a range or a floating tag (Argo follows exact versions only);
+(`GET /api/tenants/<canary>/telemetry?history=20`) and the apex and every public hostname answered 200 throughout; write one Planka card (`## BRIEF` starting with title `pins: <chart> <old> -> <new> (canary soaked <n>h)` and citing the canary evidence, `## SCOPE` naming the fleet repo and exact `owns:` files, `## VERIFY`, `## BUDGET`) and dispatch it via `POST /api/runners` (`{"cardId": "123456"}`). Never pin a range or a floating tag (Argo follows exact versions only);
 never remove a per-spoke override that a human placed as a soak without asking; a rollback is the
 same PR with the values swapped.
 
@@ -648,13 +726,16 @@ Procedure (Carlos, skill `wiki-upkeep`, cron `hub-wiki-upkeep` at 13:00 UTC, age
    the sections, keep "Changed on" newest first with a dated line naming the source
    (`- <date> — <what> (<repo>#<n> / ADR-nnn)`), mark unbuilt things "planned", and add a dated
    entry to `whats-new.md`. Never paste code, hostnames, bucket names, digests or secret names.
-5. **One runner PR.** Brief exactly one runner against the docs repo:
-   `title: wiki: <YYYY-MM-DD> — <n> pages from <m> merged changes`, `reason: wiki upkeep <since>..<until>`,
-   `ticket: wiki-<YYYY-MM-DD>`, `review: true`, `task.ops` = one `write` per changed page under
-   `wiki/` (the repo policy refuses anything else; 20 ops and 64 KiB total, so keep pages small),
-   `body` = per page one line `- wiki/<page>.md: <what changed> — sources: <repo>#<n>, ADR-nnn` (the
-   reviewer needs the sources: a body that cites none gets `request_changes`), ending with the PR
-   footer the docs conventions require. No wiki change: no runner, one line in `memory/<date>.md`.
+5. **One runner PR.** Write one Planka card against the docs repo and dispatch it via
+   `POST /api/runners` (`{"cardId": "123456"}`):
+   `## BRIEF` (within the 7,500 UTF-8-byte limit) starts with title
+   `wiki: <YYYY-MM-DD> — <n> pages from <m> merged changes`, lists each page and its cited sources
+   (`- wiki/<page>.md: <what changed> — sources: <repo>#<n>, ADR-nnn`; the reviewer requests changes
+   if sources are missing), and gives the full rewrite instructions; `## SCOPE` names the docs repo
+   with `owns:` limited to the changed `wiki/<page>.md` files (the repo policy refuses anything
+   outside `wiki/**`) and `ticket: wiki-<YYYY-MM-DD>`; `## VERIFY` lists the checks; `## BUDGET` sets
+   `budget_usd` and `runner: coding`. Review is always on. No wiki change: no card or runner, one
+   line in `memory/<date>.md`.
 6. **Review and merge.** Gabriela reviews (routine path `<docs repo>:wiki/**`) and checks each page
    against the cited sources, which the Control API fetches for her prompt (titles and changed files
    of the cited PRs). On `approve` the Control API waits for the head commit's checks. When the base
@@ -675,15 +756,17 @@ Procedure (Carlos, skill `wiki-upkeep`, cron `hub-wiki-upkeep` at 13:00 UTC, age
 8. **Record.** In `memory/<date>.md`: the window, pages changed, runner id, review id. Follow the
    runner once per later turn (`GET /api/runners/<id>`, `GET /api/reviews?status=approved`).
 
-Keeping **this guide** current is unchanged: when `practiceChanges` is non-empty, check whether the
-section already says what the change says (`GET /api/docs` on the guide), drop the covered lines,
-and brief a **second** runner against the platform repo with the remaining `guideProposal.ops`
-(`append-line`; the change log below is the last section, so appended lines land under it),
-`title: docs(operations): digest <date> — fold N practice changes into the guide`,
-`reason: daily digest <since>..<until>`, `review: true`. Gabriela reviews (routine path `docs/**`);
-a **human merges** (the auto-merge covers the docs repo's `wiki/**` only). Prose changes inside a
-section are a further brief with `replace` ops, or a `support` request to the coordinator seat when
-the change is a code contract.
+Keeping **this guide** current uses the same card-only dispatch: when `practiceChanges` is
+non-empty, check whether the section already says what the change says (`GET /api/docs` on the
+guide), drop the covered lines, and create a **second** Planka card against the platform repo
+(`## BRIEF` within 7,500 UTF-8 bytes starting with title
+`docs(operations): digest <date> — fold N practice changes into the guide` and listing the
+remaining lines from `guideProposal.ops` to append under the change log at the end of this file,
+`## SCOPE` owning `docs/operations/fleet-operations-guide.md`, `## VERIFY`, `## BUDGET`), then
+dispatch it via `POST /api/runners` (`{"cardId": "123456"}`). Gabriela reviews (routine path
+`docs/**`); a **human merges** (the auto-merge covers the docs repo's `wiki/**` only). Prose
+changes inside a section are a further card-dispatched runner brief, or a `support` request to the
+coordinator seat when the change is a code contract.
 
 Note: the project-board sweep (section 4) is an in-process Control API schedule, not a cron and
 not an agent turn; its output reaches the wiki through the `projects` dataset and the digest's
@@ -832,7 +915,7 @@ directory, so no cheap flip exists. Plan, in order, none of it built:
 
 ## Change log (digest proposals)
 
-This section stays last in the file: runner `append-line` ops append at the end. Lines below are appended by runner PRs from the daily digest (`- <date> <repo>#<n> (<kind>, <status>) <title> — path → fold into <section>`) and removed when the section has absorbed them.
+This section stays last in the file so card-dispatched coding runners append new digest entries at the end without rewriting earlier sections. Lines below are appended by runner PRs from the daily digest (`- <date> <repo>#<n> (<kind>, <status>) <title> — path → fold into <section>`) and removed when the section has absorbed them.
 - 2026-11-17 fleet change (policy, modified) the platform hub lists the caller ids whose deployments may comment on the platform-repo issues they filed — `hub/values.yaml` (`REPOS_ISSUE_COMMENT_CALLERS`) → the exact comment rule folded into Control API surface (section 4)
 - 2026-11-17 packs change (hub-pack + skills, modified) red or blocked hub work mentions Casey and the hub admin assistant — `hub/pack.yaml`, `spoke-base/skills/**` → folded into What to escalate (section 12)
 - 2026-11-17 fleet change (policy, modified) three archived HK-D6 rules ported into `policies/hub-admin.yaml` `conventions` — the hub admin's standing rules from the archive take effect as policy keys, read through `GET /api/hub/admin-policy`; no procedure text in this guide changes

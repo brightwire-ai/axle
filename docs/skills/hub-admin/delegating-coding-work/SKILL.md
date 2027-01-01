@@ -13,7 +13,7 @@ Load this at run time with `docs_read`, repo `platform`, path `docs/skills/hub-a
 ## Hub runner first
 
 1. Put the change on one Planka card in the shape below. STATE and BUDGET both say `runner: coding`.
-2. Dispatch with `runners_create` and only the card (`{ card }` or `{ cardId }`). Title, body, task, and budget on the request are refused. The run opens a draft pull request.
+2. Dispatch with `runners_create` and only the canonical HTTPS card URL (`{"card": "https://boards.example.com/cards/123456"}`, where the card id is 1–32 decimal digits; on `POST /api/runners` and `POST /api/tenants/<slug>/runners`, `{"cardId": "123456"}` as a 1–32 decimal-digit string is also accepted). Title, body, task, and budget on the request are refused. The run opens a draft pull request (or pushes `site-preview/<slug>` when `runners_create` passes `pullRequest: false` with `branch: "site-preview/<slug>"` for that tenant's content repository).
 3. Review the draft. Merge it when the class and the checks allow. Record the pull request on the card.
 
 Seat work that is not a repository edit stays `runner: subagent` with `agent` under SCOPE. That path is not this skill.
@@ -40,11 +40,11 @@ With `runners.briefIsData` off (the default), any other `##` heading stays insid
 |---|---|
 | STATE | JSON fence, schema `card-state.v1`, including `"runner": "coding"`. |
 | Source | A `Source:` line inside BRIEF. Hub dispatch refuses a body that cites none of `owner/repo#N`, `ADR-00N`, a `docs/status/*.md` note, or `owner/repo:path/file`. When the card answers a thread, name the thread on that same line. |
-| BRIEF | At least 20 characters. The first line is the title (3 to 120 characters). `## GOAL` belongs here, before SCOPE, so the runner sees it. |
-| SCOPE | `repo: owner/name` (required), `base:` (default `main`), and `owns:` globs. Each glob has to sit inside that repo's `runners.repoPolicies` paths. A glob outside the policy is refused. |
-| VERIFY | One check per line. A line whose first word is a command runs only as `npm ci`, `npm test`, or those two joined by `&&`, with an optional leading `cd <relative-dir> &&`. Any other command is a 400 and no job is created. A prose line is accepted and is not run; put reviewer checks in ACCEPTANCE. |
+| BRIEF | At least 20 characters and at most **7,500 UTF-8 bytes** (`RUNNER_BRIEF_MAX_BYTES`; measured including the `## MODEL` note when `model_tier` is set; longer text is refused with 400 and never cut, leaving room for `\n\nCard: <url>` inside the 8 KiB `MAX_BODY` runner PR body). The first line is the title (3 to 120 characters). `## GOAL` belongs here, before SCOPE, so the runner sees it. |
+| SCOPE | `repo: owner/name` (required for `coding`; `agent` matching `^[a-z0-9][a-z0-9-]{0,40}$` for `subagent`), `base:` (default `main`, 1–100 chars), optional `owns:` globs (1–20 relative normalized globs, 1–200 chars each, no `<` or `>`; each glob has to sit inside that repo's `runners.repoPolicies` paths, else refused), optional `branch:` (1–100 chars) / `pr:`, optional `ticket:` (<= 120 chars). |
+| VERIFY | Optional, at most 20 checks (`MAX_VERIFY`), each <= 500 characters. A line whose first word is a command runs only as an optional leading `cd <relative-dir> &&` followed by `npm ci`, `npm test`, `python[3] <script.py>`, `python[3] -m unittest [target]`, or `[python[3] -m] pytest [target]` (chained with `&&`, plain unquoted argv). Any other command is a 400 and no job is created. A prose line is accepted and is not run; put reviewer checks in ACCEPTANCE. |
 | ACCEPTANCE | Reviewer checks that are not shell commands. Put this heading after BUDGET so the lines stay out of VERIFY. |
-| BUDGET | `budget_usd: N` (required, a positive number within the hub cap) and `runner: coding`. `timeout_seconds` is optional: an integer from 60 through the hub ceiling (the chart ceiling is 3600). Omitted, a coding run takes `min(3600, that ceiling)`. |
+| BUDGET | `budget_usd: N` (required, `> 0` and at most `RUNNER_MAX_BUDGET_USD`, default 500; `>= 8` when `model_tier: max`) and `runner: coding`. `timeout_seconds` is optional: an integer from 60 through the hub ceiling (the chart ceiling is 3600). Omitted, a coding run takes `min(3600, that ceiling)`. |
 
 `runner` other than `coding` or `subagent` is a 400. A coding card with no `SCOPE.repo`, or a missing `budget_usd`, is a 400.
 

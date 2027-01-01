@@ -699,10 +699,16 @@ components:
     RunnerTaskOp:
       oneOf:
         - { type: object, required: [op, path, line], properties: { op: { const: append-line }, path: { type: string }, line: { type: string } } }
-        - { type: object, required: [op, path, content], properties: { op: { const: write }, path: { type: string }, content: { type: string } } }
+        - { type: object, required: [op, path, content], properties: { op: { const: write }, path: { type: string }, content: { type: string }, allowShrink: { type: boolean } } }
         - { type: object, required: [op, path, find, replace], properties: { op: { const: replace }, path: { type: string }, find: { type: string, minLength: 1 }, replace: { type: string }, all: { type: boolean } } }
+        - { type: object, required: [op, path], properties: { op: { const: fetch }, path: { type: string }, url: { type: string, maxLength: 2048 }, sharepoint: { type: object, required: [drive_id, item_id], properties: { drive_id: { type: string }, item_id: { type: string } } }, sha256: { type: string, pattern: '^[0-9a-fA-F]{64}$' } } }
         - { type: object, required: [op, path], properties: { op: { const: delete }, path: { type: string } } }
-      description: path is relative, normalised, without .., <= 200 chars; total content <= 64 KiB. delete removes one existing file and is accepted only in the spoke site_preview_push body (POST /api/tenants/{slug}/runners, pullRequest false on site-preview/<slug>, path under site/), authorized by the tenant policy's write op; every other brief refuses it
+      description: >-
+        Deterministic edit op (1-20 ops; path is relative, normalised, without .., <= 200 chars; total text content
+        <= 64 KiB, MAX_TASK_CONTENT). fetch is opt-in per policy (site/media/<file>, <= 10 MiB/file, <= 30 MiB/brief;
+        url or opt-in sharepoint {drive_id, item_id}). delete removes one existing file and is accepted only in the
+        spoke site_preview_push body (POST /api/tenants/{slug}/runners, pullRequest false on site-preview/<slug>, path
+        under site/), authorized by the tenant policy's write op; every other brief refuses it.
     Digest:
       type: object
       properties:
@@ -768,44 +774,163 @@ components:
       additionalProperties: false
       minProperties: 1
       description: >-
-        Card-only runner dispatch body accepted by POST /api/runners, POST /api/hub/runners, and
-        POST /api/tenants/{slug}/runners. Carries a Planka card URL or decimal card id and nothing
-        else (any other key is 400). The card description supplies BRIEF, SCOPE, optional VERIFY,
-        and BUDGET (including runner: coding or runner: subagent).
+        Card-only runner dispatch body enforced by assertCardOnlyDispatch on POST /api/runners and
+        POST /api/tenants/{slug}/runners (for Axle MCP on POST /api/hub/runners, see HubRunnersCall).
+        Carries a Planka card URL (`card`) and/or decimal card id string (`cardId`, 1-32 ASCII digits
+        after trimming surrounding whitespace) and nothing else; JSON numbers for `cardId` and any
+        other key are refused with HTTP 400.
+        The card description supplies four sections enforced before Job creation:
+        BRIEF (>= 20 chars, <= 7,500 UTF-8 bytes RUNNER_BRIEF_MAX_BYTES — refused with 400, never
+        truncated, leaving headroom for `\n\nCard: <url>` up to 182 bytes inside the 8 KiB MAX_BODY
+        runner PR body; first non-empty line is title 3-120 chars),
+        SCOPE (`repo` owner/repo for coding, `agent` ^[a-z0-9][a-z0-9-]{0,40}$ for subagent, `base`
+        default main 1-100 chars, optional `owns` 1-20 normalized globs <= 200 chars without `<`/`>`,
+        optional `branch` 1-100 chars / `pr` existing head, optional `promote`/`pullRequest` booleans,
+        optional `ticket` <= 120 chars),
+        VERIFY (optional, <= 20 lines, <= 500 chars each; commands limited to optional `cd <dir> &&`
+        plus `npm ci`, `npm test`, `python[3] <script.py>`, `python[3] -m unittest [target]`, or
+        `[python[3] -m] pytest [target]`; prose lines not run), and
+        BUDGET (`budget_usd` > 0 <= RUNNER_MAX_BUDGET_USD default 500, >= 8 for `model_tier: max`;
+        optional `timeout_seconds` 60..RUNNER_TIMEOUT_SECONDS, default min(3600, ceiling) for coding;
+        optional `tier` budget|premium, `model_tier` plan|review|coding|max, `runner` coding|subagent,
+        `resume` boolean default true).
       properties:
         card:
           type: string
           description: >-
-            https Planka card URL (https://<host>/cards/<id>, optional path prefix, trailing slash,
-            or query) or a decimal card id string.
+            https Planka card URL (`https://<host>/cards/<id>`, optional path prefix, trailing slash,
+            or query; normalized to `https://<host>/cards/<id>`) or a bare 1-32 decimal-digit string
+            (surrounding whitespace is trimmed by assertCardOnlyDispatch before matching).
         cardId:
           type: string
           pattern: '^[0-9]{1,32}$'
-          description: decimal Planka card id string (must match `card` when both are provided)
+          description: >-
+            decimal Planka card id string (1-32 ASCII digits; surrounding whitespace is trimmed by
+            assertCardOnlyDispatch before matching; JSON numbers are 400 so snowflake ids are not
+            rounded; must match `card` when both are provided)
     SitePreviewPush:
       type: object
       required: [pullRequest, branch, title, reason, task]
       description: >-
-        The sole cardless dispatch accepted on POST /api/tenants/{slug}/runners (spoke
-        site_preview_push): pullRequest must be false, branch must be site-preview/<slug>,
-        task.kind must be edit, and every op path must stay under site/. Opens no pull request
-        and requests no review.
+        The sole cardless dispatch accepted only on POST /api/tenants/{slug}/runners (spoke
+        site_preview_push; refused on POST /api/runners and POST /api/hub/runners): must carry no
+        card/cardId/pull and task.draft must not be true; pullRequest must be false, branch must be
+        site-preview/<slug> matching :slug, base omitted or main, repo omitted or the tenant primary
+        content repo, task.kind must be edit with 1-20 ops (<= 64 KiB total text content) strictly
+        under site/. Runs static site-builder pre-checks (site-push-check.js) before creating a
+        runner, does not read Planka or publish.yml, opens no pull request, and requests no review.
       properties:
         repo: { type: string, description: optional tenant content repository (defaults to the tenant primary content repo) }
         title: { type: string, minLength: 3, maxLength: 120 }
-        body: { type: string, description: optional commit note (<= 8 KiB) }
+        body: { type: string, description: optional commit note (<= 8 KiB, MAX_BODY) }
         base: { type: string, const: main }
-        branch: { type: string, pattern: '^site-preview/[a-z0-9][a-z0-9-]{0,62}$' }
+        branch: { type: string, pattern: '^site-preview/[a-z][a-z0-9-]{1,30}[a-z0-9]$' }
         reason: { type: string, minLength: 3, maxLength: 500 }
         pullRequest: { const: false }
         review: { const: false }
-        owns: { type: array, maxItems: 20, items: { type: string }, description: optional globs strictly under site/ }
+        owns: { type: array, maxItems: 20, items: { type: string }, description: optional normalized globs (<= 200 chars) strictly under site/ }
         task:
           type: object
           required: [kind, ops]
           properties:
             kind: { const: edit }
             ops: { type: array, minItems: 1, maxItems: 20, items: { $ref: '#/components/schemas/RunnerTaskOp' } }
+    HubRunnersCreateArguments:
+      type: object
+      additionalProperties: false
+      required: [card]
+      description: >-
+        Arguments for the `runners_create` tool on `POST /api/hub/runners` (`HUB_RUNNERS_TOOLS` in
+        `services/control-api/src/hub-runners-contract.js`). Requires a canonical HTTPS Planka card
+        URL (`card`, max 300 chars, 1-32 decimal digits); bare `cardId` and inline brief fields are
+        refused with HTTP 400. `branch` is accepted only when `pullRequest` is `false` (and is
+        required in that case; at runtime the Control API requires `site-preview/<slug>` on that
+        tenant's primary content repository).
+      properties:
+        card:
+          type: string
+          maxLength: 300
+          pattern: '^https://[a-z0-9][a-z0-9.-]{0,120}(:[0-9]{2,5})?/cards/[0-9]{1,32}$'
+          description: 'https://<boards host>/cards/<id>. The brief, scope, verify steps and budget live on this card.'
+        pullRequest:
+          type: boolean
+          description: >-
+            false pushes site-preview/<slug> on that tenant's content repository and does not open a
+            pull request. Omit or true to open a draft pull request. The Control API refuses main,
+            tags, and any other branch.
+        branch:
+          type: string
+          maxLength: 100
+          pattern: '^[A-Za-z0-9._/-]{1,100}$'
+          description: >-
+            Required when pullRequest is false. Must be exactly site-preview/<slug>. Not accepted
+            otherwise.
+      oneOf:
+        - title: Draft pull request dispatch
+          not: { required: [branch] }
+          properties:
+            pullRequest: { const: true }
+        - title: Direct preview push dispatch
+          required: [pullRequest, branch]
+          properties:
+            pullRequest: { const: false }
+    HubRunnersGetArguments:
+      type: object
+      additionalProperties: false
+      required: [id]
+      description: Arguments for the `runners_get` tool on `POST /api/hub/runners`.
+      properties:
+        id:
+          type: string
+          maxLength: 36
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          description: lowercase UUID of a runner created by a hub admin on this edge
+    HubRunnersListArguments:
+      type: object
+      additionalProperties: false
+      description: Arguments for the `runners_list` tool on `POST /api/hub/runners`.
+      properties:
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          description: maximum number of runners to return (default 20, max 50)
+        status:
+          type: string
+          maxLength: 20
+          enum: [queued, running, succeeded, failed, timed-out, cancelled]
+          description: optional runner state filter
+    HubRunnersCreateCall:
+      type: object
+      additionalProperties: false
+      required: [name, arguments]
+      properties:
+        name: { const: runners_create }
+        arguments: { $ref: '#/components/schemas/HubRunnersCreateArguments' }
+    HubRunnersGetCall:
+      type: object
+      additionalProperties: false
+      required: [name, arguments]
+      properties:
+        name: { const: runners_get }
+        arguments: { $ref: '#/components/schemas/HubRunnersGetArguments' }
+    HubRunnersListCall:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { const: runners_list }
+        arguments: { $ref: '#/components/schemas/HubRunnersListArguments' }
+    HubRunnersCall:
+      description: >-
+        Tool-call envelope enforced by `HubRunners.call` (`services/control-api/src/hub-runners.js`)
+        on `POST /api/hub/runners`. Only `name` and `arguments` are permitted at the top level; any
+        other top-level key (including a bare `card` or `cardId`) is refused with HTTP 400
+        (`unexpected field <key>`).
+      oneOf:
+        - $ref: '#/components/schemas/HubRunnersCreateCall'
+        - $ref: '#/components/schemas/HubRunnersGetCall'
+        - $ref: '#/components/schemas/HubRunnersListCall'
     Runner:
       type: object
       description: recorded coding runner or sub-agent execution row built from a Planka card (or spoke site_preview_push)
@@ -815,14 +940,14 @@ components:
         requester: { type: string, description: 'hub | hub-agent:<persona> | tenant:<slug>/<persona>' }
         repo: { type: string, description: owner/repo resolved from card SCOPE or tenant policy }
         title: { type: string, minLength: 3, maxLength: 120, description: PR title and commit message }
-        body: { type: string, description: PR body built from BRIEF plus Card line }
+        body: { type: string, description: PR body built from BRIEF (<= 7,500 UTF-8 bytes) plus Card line (<= 8 KiB MAX_BODY) }
         base: { type: string, default: main }
-        branch: { type: string, description: card/<cardId>-<slug> or SCOPE head branch }
+        branch: { type: string, description: card/<cardId>-<slug>, SCOPE existing head branch, or site-preview/<slug> }
         reason: { type: string }
         ticket: { type: [string, 'null'] }
-        review: { type: boolean, description: true for card dispatches; false only for site_preview_push }
+        review: { type: boolean, description: true for pull-request card dispatches; false for preview pushes (site_preview_push or card-backed preview delivery) }
         card: { type: [string, 'null'], description: canonical https://<host>/cards/<id> URL }
-        cardId: { type: [string, 'null'], description: the numeric id inside `card` }
+        cardId: { type: [string, 'null'], description: decimal Planka card id string (1-32 digits) }
     RunnerTerminalSubscriptionInput:
       type: object
       additionalProperties: false
@@ -4440,15 +4565,21 @@ paths:
     post:
       summary: dispatch a coding runner or sub-agent card (hub or hub-agent with runners:create)
       description: >-
-        Card-only dispatch (`{card}` or `{cardId}`) for the hub token or an eligible hub-agent principal holding
-        `runners:create`. For a `runner: subagent` card (`SCOPE` `agent: <seat>`), queues a `run-subagent` directive
-        on the hub tenant with audit actor `hub-agent:<persona>` and creates no Kubernetes Job (works even when coding
-        runner Jobs are disabled). For a `runner: coding` card (default), creates the record and a batch/v1 Job in
-        RUNNER_NAMESPACE from the JSON template at RUNNER_JOB_TEMPLATE_PATH
-        (metadata.name runner-<id8>, labels axle.dev/component=runner, axle.dev/runner-id, axle.dev/requester; env
-        AXLE_CONTROL_API_URL, RUNNER_JOB_ID, RUNNER_BOOTSTRAP_TOKEN, RUNNER_REPO appended to every container). The
-        bootstrap token is single-purpose (claim/result of this runner), expires after RUNNER_BOOTSTRAP_TTL_SECONDS
-        unless claimed, and is invalidated on completion. Audit runner.created; chat post.
+        Card-only dispatch (`{"cardId": "123456"}` or `{"card": "https://boards.example.com/cards/123456"}`)
+        for the hub token or an eligible hub-agent principal holding `runners:create`. Enforced by
+        `assertCardOnlyDispatch`: `cardId` is a 1-32 decimal-digit string (JSON numbers are 400), `card` is an
+        https Planka card URL or decimal id string, and any extra key (including inline briefs or `pull`
+        repairs) is refused with HTTP 400 before a Job exists. The card's BRIEF is capped at 7,500 UTF-8 bytes
+        (`RUNNER_BRIEF_MAX_BYTES`, refused with 400, never truncated) so BRIEF plus `\n\nCard: <url>` fits the
+        8 KiB (`MAX_BODY`) runner PR body. For a `runner: subagent` card (`SCOPE` `agent: <seat>`), queues a
+        `run-subagent` directive on the hub tenant with audit actor `hub-agent:<persona>` and creates no
+        Kubernetes Job (works even when coding runner Jobs are disabled). For a `runner: coding` card
+        (default), creates the record and a batch/v1 Job in RUNNER_NAMESPACE from the JSON template at
+        RUNNER_JOB_TEMPLATE_PATH (metadata.name runner-<id8>, labels axle.dev/component=runner,
+        axle.dev/runner-id, axle.dev/requester; env AXLE_CONTROL_API_URL, RUNNER_JOB_ID,
+        RUNNER_BOOTSTRAP_TOKEN, RUNNER_REPO appended to every container). The bootstrap token is single-purpose
+        (claim/result of this runner), expires after RUNNER_BOOTSTRAP_TTL_SECONDS unless claimed, and is
+        invalidated on completion. Audit runner.created; chat post.
         Atomic admission (work-topology unit 1, F3/F4): the active execution lease is (tenant, card, branch)
         over queued|running|partial. dispatch_generation is recorded on the row and is not part of the
         lease key. The partial unique index runners_active_lease_idx (schema.sql) holds that key
@@ -4459,7 +4590,18 @@ paths:
         need the generation transitioned (cancel or redirect), not joined; every admitted execution
         records dispatch_generation, dispatch_owner and supersedes_runner_id. Invalid work is refused
         synchronously with no runner or specialist spend (F13).
-      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CardDispatch' } } } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CardDispatch' }
+            examples:
+              byCardId:
+                summary: Dispatch by decimal cardId string (1-32 digits)
+                value: { cardId: '123456' }
+              byCardUrl:
+                summary: Dispatch by canonical Planka card URL
+                value: { card: 'https://boards.example.com/cards/123456' }
       responses: { '201': { description: queued (or the existing active runner of this lease generation, for a concurrent identical dispatch), content: { application/json: { schema: { $ref: '#/components/schemas/Runner' } } } }, '400': { description: 'dispatch requires a card or received a disallowed field' }, '403': { description: no scope, repo outside RUNNER_ALLOWED_REPOS, or an op outside the repo's RUNNER_REPO_POLICIES (paths / ops) }, '409': { description: a changed brief raced the active generation of this lease, or the branch is bound to another card }, '502': { description: Job creation failed (runner marked failed) }, '503': { description: runners not configured } }
     get:
       summary: list runners (hub or runners:read; hub-agents see all)
@@ -4567,16 +4709,25 @@ paths:
       description: >-
         The tenant's own token (through its sidecar proxy, which adds `x-axle-persona`) briefs a runner against the
         tenant's own content repository only (RUNNER_TENANT_REPOS; `repo` may be omitted, any other repo is 403), with
-        ops limited to that entry's ops and paths (403 before a Job exists). A dispatch is `{card}` or `{cardId}` and
-        nothing else. `card` is an https Planka URL (`https://<host>/cards/<id>`, a longer path that still contains
-        `/cards/<id>`, or that URL with a trailing slash or query) or the decimal id. `cardId` is that id as a string.
-        A JSON number is 400 so a snowflake is not rounded. The two must name the same id when both are set. The
-        calling session is not a card source. The Control API builds the run from the card. An ordinary site edit on
-        a content repo whose publish.yml has publish-preview pushes `site-preview/<slug>` and opens no pull request;
-        a promotion stays a pull request. The one cardless body is the site_preview_push shape: `pullRequest` false,
-        branch exactly `site-preview/<slug>`, `task.kind` edit, every op under `site/`, and no card. That push opens
-        no pull request and no review. A body that names a card is never that push, even when its branch is the
-        preview branch. Any other body without a card is 400.
+        ops limited to that entry's ops and paths (403 before a Job exists). A card dispatch is
+        `{"cardId": "123456"}` or `{"card": "https://boards.example.com/cards/123456"}` and nothing else
+        (`assertCardOnlyDispatch`). `card` is an https Planka URL (`https://<host>/cards/<id>`, a longer path that
+        still contains `/cards/<id>`, or that URL with a trailing slash or query) or a 1-32 decimal-digit string.
+        `cardId` is that 1-32 decimal-digit id as a string (`^[0-9]{1,32}$`). A JSON number is 400 so a snowflake is
+        not rounded. The two must name the same id when both are set. The calling session is not a card source. The
+        Control API builds the run from the card (BRIEF <= 7,500 UTF-8 bytes `RUNNER_BRIEF_MAX_BYTES`, refused with
+        400, never cut; see `CardDispatch` for per-section limits).
+        Preview delivery: when a coding card has no `SCOPE` `pr:`, targets the tenant's primary content repository,
+        and `.github/workflows/publish.yml` at `SCOPE.base` defines a `publish-preview:` job, ordinary `site/` edits
+        push `site-preview/<slug>` with `pullRequest: false` and `review: false`; promotions (`promote: true`,
+        `pullRequest: true`, or promotion prose) and wiki/docs or mixed-owns cards stay pull requests (`review: true`),
+        and an explicit `SCOPE` `pullRequest: false` that fails preview preconditions is refused with 400.
+        The sole cardless body is the narrow `site_preview_push` exception (`SitePreviewPush`): `pullRequest` false,
+        branch exactly `site-preview/<slug>`, `base` omitted or `main`, `title` (3-120 chars), `reason` (3-500 chars),
+        `task.kind` edit with 1-20 ops (<= 64 KiB total text content) strictly under `site/` (validated by
+        `site-push-check.js`; `delete` op accepted only here), and no card, cardId, pull, or task.draft true. That
+        push does not read Planka or publish.yml, opens no pull request, and requests no review. A body that names a
+        card is never that push, even when its branch is the preview branch. Any other body without a card is 400.
         Recorded on the tenant slug with requester `tenant:<slug>/<persona>`. Hub personas never (403; hub-agent
         principals dispatch cards via `POST /api/runners`).
         Atomic admission (work-topology unit 1, F3/F4): the active execution lease is (tenant, card, branch)
@@ -4593,6 +4744,26 @@ paths:
               oneOf:
                 - $ref: '#/components/schemas/CardDispatch'
                 - $ref: '#/components/schemas/SitePreviewPush'
+            examples:
+              byCardId:
+                summary: Card-only dispatch by decimal cardId string (1-32 digits)
+                value: { cardId: '123456' }
+              byCardUrl:
+                summary: Card-only dispatch by canonical Planka card URL
+                value: { card: 'https://boards.example.com/cards/123456' }
+              sitePreviewPush:
+                summary: Narrow cardless site_preview_push exception (tenant route only)
+                value:
+                  pullRequest: false
+                  branch: site-preview/example
+                  title: 'site: update home hero copy'
+                  reason: 'preview site copy edit on dev branch'
+                  task:
+                    kind: edit
+                    ops:
+                      - op: write
+                        path: site/pages/index.mdx
+                        content: "---\ntitle: Home\n---\n\nWelcome to Example.\n"
       responses: { '201': { description: queued (or the existing active runner of this lease generation, for a concurrent identical dispatch), content: { application/json: { schema: { $ref: '#/components/schemas/Runner' } } } }, '400': { description: 'dispatch requires a card (or valid site_preview_push body) or invalid card field' }, '403': { description: not this tenant's token, no RUNNER_TENANT_REPOS entry for the tenant, a repo outside its entries, or an op outside the entry's paths/ops or the brief's owns }, '409': { description: the branch is bound to another card (plan C60), or a changed brief raced the active generation of this lease }, '503': { description: runners not configured } }
     get:
       summary: the tenant's runners (tenant token, hub, or runners:read)
@@ -4907,7 +5078,8 @@ paths:
       summary: lint a draft card body with the fix named in each error (inert; work-topology unit 3)
       description: >-
         Work-topology unit 1 inert seam for unit 3 (card-lint.js, F27/F28): escaped newlines, missing
-        SCOPE fields, non-checkable VERIFY, bodies over the 7,500-byte dispatch cut, and briefs carrying
+        SCOPE fields, non-checkable VERIFY, BRIEF sections over the 7,500 UTF-8-byte dispatch limit
+        (`RUNNER_BRIEF_MAX_BYTES`, refused with 400, not truncated), and briefs carrying
         the finished artifact (routed to the model-free file-write task). 503 until that unit ships.
       requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
       responses: { '200': { description: lint findings, each naming the fix }, '403': { description: no scope }, '503': { description: card lint is not configured (work-topology unit 3) } }
@@ -7100,17 +7272,74 @@ paths:
   /api/hub/runners:
     post:
       security: [ { bearer: [] } ]
-      summary: dispatch a coding runner or sub-agent card for Axle MCP hub-admin (HUB_RUNNERS_ENABLED)
+      summary: hub-admin runner tool call for Axle MCP (HUB_RUNNERS_ENABLED)
       description: >-
-        Card-only dispatch (`{card}` or `{cardId}`) for a human hub-admin via Axle MCP
-        (`runners_create`). Requires `HUB_RUNNERS_ENABLED=true`, `HUB_RUNNERS_ALLOW_WRITES=true`,
-        and a repo policy admitting `human` principals.
-      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/CardDispatch' } } } }
+        Card-only hub-admin runner edge via Axle MCP (`HUB_RUNNERS_ENABLED=true`,
+        `HUB_RUNNERS_ALLOW_WRITES=true` for writes, and a `RUNNER_REPO_POLICIES` entry naming principal
+        `human`). On the wire, Axle MCP invokes this endpoint with the tool-call envelope
+        (`HubRunnersCall`: `name` is `"runners_create"`, `"runners_get"`, or `"runners_list"`, plus
+        tool-specific `arguments`; any other top-level key such as bare `card` or `cardId` is refused
+        with HTTP 400 `unexpected field <key>`). For `runners_create`, `arguments` requires a strict
+        HTTPS `card` URL (`https://<host>/cards/<id>`, 1-32 decimal digits, max 300 chars; no bare
+        `cardId` and no inline brief fields) and optionally accepts `pullRequest: false` with
+        `branch: "site-preview/<slug>"` for a card-backed direct preview push onto that tenant's
+        primary content repository (never cardless; `main`, tags, and other branches refused). The
+        underlying card dispatch enforces the 7,500 UTF-8-byte BRIEF limit (`RUNNER_BRIEF_MAX_BYTES`,
+        refused with 400, never cut) and source citation requirement on draft PRs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HubRunnersCall' }
+            examples:
+              createDraftPr:
+                summary: Dispatch a Planka card for a draft pull request (runners_create)
+                value:
+                  name: runners_create
+                  arguments:
+                    card: 'https://boards.example.com/cards/123456'
+              createPreviewPush:
+                summary: Dispatch a Planka card for a direct site-preview push (runners_create)
+                value:
+                  name: runners_create
+                  arguments:
+                    card: 'https://boards.example.com/cards/123456'
+                    pullRequest: false
+                    branch: site-preview/example
+              getRunner:
+                summary: Fetch one hub-admin runner by UUID (runners_get)
+                value:
+                  name: runners_get
+                  arguments:
+                    id: '00000000-0000-4000-8000-000000000001'
+              listRunners:
+                summary: List recent hub-admin runners (runners_list)
+                value:
+                  name: runners_list
+                  arguments:
+                    limit: 20
+                    status: running
       responses:
-        '201': { description: queued runner or sub-agent directive, content: { application/json: { schema: { $ref: '#/components/schemas/Runner' } } } }
-        '400': { description: dispatch requires a card or received a disallowed field }
+        '200':
+          description: >-
+            tool result (`runners_create` returns the queued runner view or sub-agent directive;
+            `runners_get` returns one runner view; `runners_list` returns `{ runners: [...] }`)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Runner'
+                  - type: object
+                    required: [runners]
+                    properties:
+                      runners:
+                        type: array
+                        items: { $ref: '#/components/schemas/Runner' }
+        '400': { description: unexpected top-level field, invalid tool arguments, or card validation failure }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { description: hub runners not configured }
+        '404': { description: unknown runners tool or unknown runner on this edge }
+        '502': { description: runner dispatch or upstream failure }
+        '503': { description: hub runners or runners service not configured }
   /api/tenants/{slug}/email-turn:
     parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
     post:
@@ -7729,7 +7958,8 @@ paths:
       summary: issue a short-lived card-read admission grant for a spoke session (tenant token + X-Axle-Agent)
       description: >-
         Called by the spoke proxy with the gateway plugin `X-Axle-Agent` header to admit one card
-        read before `POST /api/tenants/{slug}/runners`. Body carries `{cardId}` only.
+        read before `POST /api/tenants/{slug}/runners`. Body carries `{"cardId": "123456"}`
+        (1-32 decimal digits string) only.
       requestBody:
         required: true
         content:

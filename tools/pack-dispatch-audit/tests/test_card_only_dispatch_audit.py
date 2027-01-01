@@ -1631,7 +1631,15 @@ class ContinuationEdgeCaseTest(TempDirCase):
         )
         openapi_path = REPO_ROOT / "services" / "control-api" / "openapi.yaml"
         mentions = audit.audit_paths([openapi_path], report_mentions=True)
-        for line_no in (5265, 5267):
+        openapi_lines = openapi_path.read_text(encoding="utf-8").splitlines()
+        expected_lines = [
+            line_no
+            for line_no, text in enumerate(openapi_lines, start=1)
+            if "Does not push file contents. Push stays on POST /api/runners." in text
+            or "push: POST /api/runners" in text
+        ]
+        self.assertEqual(len(expected_lines), 2)
+        for line_no in expected_lines:
             line_mentions = [item for item in mentions if item.line == line_no]
             self.assertTrue(line_mentions)
             self.assertEqual({item.verdict for item in line_mentions}, {"no-body"})
