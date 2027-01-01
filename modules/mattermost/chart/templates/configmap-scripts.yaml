@@ -20,6 +20,8 @@ data:
     {{- .Files.Get "files/identity-token.sh" | nindent 4 }}
   restore.sh: |
     {{- .Files.Get "files/restore.sh" | nindent 4 }}
+  restore-once.sh: |
+    {{- .Files.Get "files/restore-once.sh" | nindent 4 }}
   verify.sh: |
     {{- .Files.Get "files/verify.sh" | nindent 4 }}
   authlink.sh: |

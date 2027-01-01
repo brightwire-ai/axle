@@ -281,8 +281,10 @@ verify:
   forceFail: false
 restore:
   # gs://<bucket>/<object> or az://<account>/<container>/<object> of a backup or sanitized legacy dump to replay before
-  # the rollout. Set for one sync, then unset.
+  # the rollout. Set for one sync, then unset. A second sync of the same object is a no-op unless force is true.
   fromObject: ""
+  # Restore the same fromObject again after a successful restore. Default false.
+  force: false
 hooks:
   activeDeadlineSeconds: 900
   backoffLimit: 0

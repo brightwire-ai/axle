@@ -370,7 +370,14 @@ class RestoreHookSha256(unittest.TestCase):
                 '  axle_objects() { if [ "$1" = stat ]; then echo "objects: stat $2 -> HTTP 503" >&2; return 1; fi; orig_axle_objects "$@"; }; fi\n'
             )
         self.dump = self.tmp / "clean.sql.gz"
-        self.dump.write_bytes(gzip.compress(b'CREATE TABLE public."User" (id int);\n'))
+        # Completeness checks require a pg_dump header and completion footer.
+        self.dump.write_bytes(
+            gzip.compress(
+                b"--\n-- PostgreSQL database dump\n--\n"
+                b'CREATE TABLE public."User" (id int);\n'
+                b"--\n-- PostgreSQL database dump complete\n--\n"
+            )
+        )
 
     def put(self, url, data):
         f = self.tmp / "upload"

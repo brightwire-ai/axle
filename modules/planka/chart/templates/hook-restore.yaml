@@ -21,7 +21,8 @@ spec:
     {{- $pk := .Values.planka }}
     {{- $env := concat (include "module.dbEnv" . | fromYamlArray) (list
           (dict "name" "RESTORE_OBJECT" "value" .Values.restore.fromObject)
+          (dict "name" "RESTORE_FORCE" "value" (.Values.restore.force | default false | toString))
           (dict "name" "PLANKA_ADMIN_EMAIL" "value" ($pk.admin.email | default (printf "%s@%s" $pk.admin.username (include "module.hostname" .))))
           (dict "name" "PLANKA_ADMIN_USERNAME" "value" $pk.admin.username)) }}
-    {{- include "module.hookPod" (dict "root" . "script" "restore.sh" "env" $env) | nindent 4 }}
+    {{- include "module.hookPod" (dict "root" . "script" "restore-once.sh" "env" $env) | nindent 4 }}
 {{- end }}

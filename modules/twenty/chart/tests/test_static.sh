@@ -12,7 +12,7 @@ done < <(find "${CHART_DIR}/templates" -type f -name '*.yaml' -o -type f -name '
 ! grep -rnE ':latest|REPLACE_TAG' "${CHART_DIR}/values.yaml" "${CHART_DIR}/templates" || fail ":latest or placeholder image"
 grep -E '^\s*image: ' "${CHART_DIR}/values.yaml" | grep -vqE '@sha256:[0-9a-f]{64}$' && fail "image default without digest" || true
 # chart/files holds identical copies of the package scripts (Helm cannot read outside the chart).
-for f in backup.sh restore.sh migrate.sh identity-token.sh; do cmp -s "${MODULE_DIR}/migrations/$f" "${CHART_DIR}/files/$f" || fail "chart/files/$f differs from migrations/$f"; done
+for f in backup.sh restore.sh restore-once.sh migrate.sh identity-token.sh; do cmp -s "${MODULE_DIR}/migrations/$f" "${CHART_DIR}/files/$f" || fail "chart/files/$f differs from migrations/$f"; done
 for f in verify.sh verify-schema.sh; do cmp -s "${MODULE_DIR}/verify/$f" "${CHART_DIR}/files/$f" || fail "chart/files/$f differs from verify/$f"; done
 for f in "${MODULE_DIR}"/migrations/*.sh "${MODULE_DIR}"/verify/*.sh; do bash -n "$f" || fail "$f does not parse"; done
 # Scripts run by the Twenty image (no bash there) must be POSIX sh and say so.

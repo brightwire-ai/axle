@@ -442,6 +442,10 @@
         "fromObject": {
           "type": "string",
           "pattern": "^$|^gs://[a-z0-9._-]+/.+|^az://[a-z0-9]{3,24}/[a-z0-9-]{3,63}/.+"
+        },
+        "force": {
+          "type": "boolean",
+          "description": "Restore the same fromObject again after a successful restore. Default false: a second sync of the same object is a no-op."
         }
       }
     },

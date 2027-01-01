@@ -108,9 +108,8 @@ sed "s|/tmp/dump\.sql\.gz|$tmp/work/dump.sql.gz|g" \
   "${MODULE_DIR}/migrations/backup.sh" > "$tmp/scripts/backup.sh"
 grep -Fq "$tmp/work/dump.sql.gz" "$tmp/scripts/backup.sh" || fail "could not substitute dump path in backup.sh"
 
-sed "s|/tmp/restore\.sql\.gz|$tmp/work/restore.sql.gz|g" \
-  "${MODULE_DIR}/migrations/restore.sh" > "$tmp/scripts/restore.sh"
-grep -Fq "$tmp/work/restore.sql.gz" "$tmp/scripts/restore.sh" || fail "could not substitute restore path in restore.sh"
+cp "${MODULE_DIR}/migrations/restore.sh" "$tmp/scripts/restore.sh"
+grep -Fq 'mktemp -d' "$tmp/scripts/restore.sh" || fail "restore.sh must download into a private temp directory"
 
 # Local-directory stub of axle-objects.sh used by backup.sh and restore.sh.
 cat > "$tmp/scripts/axle-objects.sh" <<'STUB'
