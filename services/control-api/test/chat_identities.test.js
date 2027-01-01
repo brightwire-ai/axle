@@ -10,7 +10,12 @@ import test from 'node:test';
 
 import { buildRouter, createHandler } from '../src/app.js';
 import { createAuthenticator } from '../src/auth.js';
-import { ChatIdentities, MemoryChatIdentitiesStore } from '../src/chat-identities.js';
+import {
+  ChatIdentities,
+  MemoryChatIdentitiesStore,
+  recordPendingSharedBoardGrant,
+  verifiedPendingGrantSubject,
+} from '../src/chat-identities.js';
 import { HubAdminDirectory, hasGroupOverage } from '../src/hub-admins.js';
 import { HumanPlankaBindings } from '../src/human-planka-bindings.js';
 import { OidcVerifier } from '../src/oidc.js';
@@ -567,4 +572,158 @@ test('AX0 OIDC refuses group-overage human tokens and Control API /api/hub/ident
   } finally {
     server.close();
   }
+});
+
+test('pending Planka board membership reconciles only the enrolled subject after first sign-in', async () => {
+  const kc = makeKeycloakMock({
+    users: {
+      'kc-sub-requester': {
+        id: 'kc-sub-requester',
+        username: 'requester',
+        email: 'requester@example.test',
+        enabled: true,
+      },
+      'kc-sub-other': {
+        id: 'kc-sub-other',
+        username: 'other-admin',
+        email: 'other@example.test',
+        enabled: true,
+      },
+    },
+    groupsByUser: {
+      'kc-sub-requester': [{ id: 'grp-1', name: 'hub-admins', path: '/hub-admins' }],
+      'kc-sub-other': [{ id: 'grp-1', name: 'hub-admins', path: '/hub-admins' }],
+    },
+  });
+  const directory = makeDirectory(kc);
+  const calls = [];
+  const identities = new ChatIdentities({
+    store: new MemoryChatIdentitiesStore(),
+    directory,
+    realm: 'hub',
+    pendingBoardMembershipEnabled: true,
+    pendingBoardMembershipReconciler: async (grant) => {
+      calls.push(grant);
+      return { ok: true, granted: 1 };
+    },
+  });
+
+  const enrolled = await identities.enrollFromPlankaBinding({
+    subject: 'kc-sub-requester',
+    plankaUserId: 'planka-requester',
+  });
+  assert.equal(enrolled.ok, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].subject, 'kc-sub-requester');
+  assert.equal(calls[0].plankaUserId, 'planka-requester');
+  assert.equal(calls[0].enrolledSubject, 'kc-sub-requester');
+
+  const mismatch = await identities.reconcilePendingPlankaBoardMembership({
+    subject: 'kc-sub-other',
+    plankaUserId: 'planka-requester',
+  });
+  assert.equal(mismatch.ok, false);
+  assert.equal(mismatch.reason, 'identity_mismatch');
+  assert.equal(calls.length, 1);
+
+  const retry = await identities.reconcilePendingPlankaBoardMembership({
+    subject: 'kc-sub-requester',
+    plankaUserId: 'planka-requester',
+  });
+  assert.equal(retry.ok, true);
+  assert.equal(calls.length, 2);
+});
+
+test('pending Planka board membership stays off by default and fails closed when disabled', async () => {
+  const kc = makeKeycloakMock({
+    users: {
+      'kc-sub-requester': {
+        id: 'kc-sub-requester',
+        username: 'requester',
+        email: 'requester@example.test',
+        enabled: true,
+      },
+    },
+    groupsByUser: {
+      'kc-sub-requester': [{ id: 'grp-1', name: 'hub-admins', path: '/hub-admins' }],
+    },
+  });
+  const calls = [];
+  const identities = new ChatIdentities({
+    store: new MemoryChatIdentitiesStore(),
+    directory: makeDirectory(kc),
+    realm: 'hub',
+    pendingBoardMembershipReconciler: async (grant) => {
+      calls.push(grant);
+      return { ok: true, granted: 1 };
+    },
+  });
+  const enrolled = await identities.enrollFromPlankaBinding({
+    subject: 'kc-sub-requester',
+    plankaUserId: 'planka-requester',
+  });
+  assert.equal(enrolled.ok, true);
+  assert.equal(calls.length, 0);
+  const skipped = await identities.reconcilePendingPlankaBoardMembership({
+    subject: 'kc-sub-requester',
+    plankaUserId: 'planka-requester',
+  });
+  assert.equal(skipped.ok, false);
+  assert.equal(skipped.reason, 'disabled');
+  assert.equal(calls.length, 0);
+});
+
+test('pending grant subject comes from the verified Control API principal, not a raw header', () => {
+  const principal = {
+    kind: 'human',
+    role: 'hub-admin',
+    subject: 'kc-sub-requester',
+    email: 'requester@example.test',
+  };
+  assert.equal(verifiedPendingGrantSubject(principal), 'kc-sub-requester');
+  assert.equal(verifiedPendingGrantSubject({ kind: 'agent', subject: 'kc-sub-requester' }), '');
+  const rows = [];
+  const store = {
+    record(grant) {
+      rows.push(grant);
+      return true;
+    },
+  };
+  assert.equal(
+    recordPendingSharedBoardGrant({
+      enabled: true,
+      store,
+      principal,
+      tenant: 'hub',
+      boardId: 'b1',
+      projectId: 'p1',
+      headerSubject: 'kc-sub-header',
+    }),
+    false,
+  );
+  assert.equal(rows.length, 0);
+  assert.equal(
+    recordPendingSharedBoardGrant({
+      enabled: true,
+      store,
+      principal,
+      tenant: 'hub',
+      boardId: 'b1',
+      projectId: 'p1',
+      headerSubject: 'kc-sub-requester',
+    }),
+    true,
+  );
+  assert.equal(rows[0].subject, 'kc-sub-requester');
+  assert.equal(
+    recordPendingSharedBoardGrant({
+      enabled: false,
+      store,
+      principal,
+      tenant: 'hub',
+      boardId: 'b2',
+      projectId: 'p1',
+    }),
+    false,
+  );
 });

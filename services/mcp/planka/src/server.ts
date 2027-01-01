@@ -32,6 +32,12 @@ import {
   type OwnershipCallerContext,
 } from './issue-ownership.js';
 import {
+  MemoryPendingMembershipStore,
+  type PendingMembershipRuntime,
+  pendingMembershipEnabled,
+  recordRequesterPendingGrant,
+} from './pending-membership.js';
+import {
   addBoardMember,
   addCardLabel,
   addCardMember,
@@ -667,6 +673,7 @@ export function buildMcpServer(
     requestId?: string | null;
   },
   ownershipGuard: IssueOwnershipGuard | null = null,
+  pendingMembership: PendingMembershipRuntime | null = null,
 ): McpServer {
   const mcp = new McpServer({ name: 'mcp-planka', version: VERSION });
   // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
@@ -2137,6 +2144,15 @@ export function buildMcpServer(
         // One membership at a time; an already-present member (409, e.g. the API user that created the
         // board) is reported, not fatal, so the remaining editors are still added.
         const membersAlreadyPresent = await grantBoardEditors(creds, boardId, members);
+        const membersPending = recordRequesterPendingGrant({
+          enabled: pendingMembership?.enabled === true,
+          store: pendingMembership?.store,
+          tenant: slug,
+          subject: pendingMembership?.verifiedSubject ?? '',
+          boardId,
+          projectId,
+          project,
+        });
         audit(
           slug,
           'planka_create_board_from_template',
@@ -2157,6 +2173,7 @@ export function buildMcpServer(
             members: members.map((u) => u.username ?? u.name),
             membersAlreadyPresent,
             membersSkipped,
+            ...(membersPending ? { membersPending: true } : {}),
           }),
         );
       } catch (e) {
@@ -2344,6 +2361,15 @@ export function buildMcpServer(
         );
         const boardId = String(board.id);
         const membersAlreadyPresent = await grantBoardEditors(creds, boardId, picked.members);
+        const membersPending = recordRequesterPendingGrant({
+          enabled: pendingMembership?.enabled === true,
+          store: pendingMembership?.store,
+          tenant: slug,
+          subject: pendingMembership?.verifiedSubject ?? '',
+          boardId,
+          projectId: resolved.projectId,
+          project,
+        });
         audit(
           slug,
           'planka_create_board',
@@ -2360,6 +2386,7 @@ export function buildMcpServer(
             members: picked.members.map((u) => u.username ?? u.name),
             membersAlreadyPresent,
             membersSkipped: picked.skipped,
+            ...(membersPending ? { membersPending: true } : {}),
           }),
         );
       } catch (e) {
@@ -3159,6 +3186,10 @@ export function createApp(env: NodeJS.ProcessEnv = process.env) {
   const tenantHeader = new TenantHeader({ publicKeyPem: pubKey || null });
   const defaultEditors = defaultBoardEditors(env);
   const ownershipGuard = createIssueOwnershipGuard(env);
+  const pendingMembership: PendingMembershipRuntime = {
+    enabled: pendingMembershipEnabled(env),
+    store: new MemoryPendingMembershipStore(),
+  };
 
   const app = express();
   app.disable('x-powered-by');
@@ -3204,6 +3235,7 @@ export function createApp(env: NodeJS.ProcessEnv = process.env) {
           requestId: identity.requestId,
         },
         ownershipGuard,
+        pendingMembership,
       );
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       res.on('close', () => {

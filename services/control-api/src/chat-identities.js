@@ -23,6 +23,38 @@ const SUBJECT_RE = /^[A-Za-z0-9._:@+/=-]{1,200}$/;
 const EMAIL_RE = /^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$/;
 const MAX_TURN_GROUPS = 64;
 
+/**
+ * Subject for a pending shared-board grant. Uses the identity Control API already
+ * resolved on the authenticated principal. A raw request header is ignored.
+ */
+export function verifiedPendingGrantSubject(principal) {
+  if (principal?.kind !== 'human') return '';
+  const subject = String(principal.subject || '').trim();
+  return SUBJECT_RE.test(subject) ? subject : '';
+}
+
+export function recordPendingSharedBoardGrant({
+  enabled = false,
+  store,
+  principal,
+  tenant,
+  boardId,
+  projectId,
+  headerSubject = '',
+} = {}) {
+  if (enabled !== true || !store || typeof store.record !== 'function') return false;
+  const subject = verifiedPendingGrantSubject(principal);
+  if (!subject) return false;
+  if (headerSubject && String(headerSubject).trim() !== subject) return false;
+  return store.record({
+    tenant: String(tenant || '').trim(),
+    subject,
+    boardId: String(boardId || '').trim(),
+    projectId: String(projectId || '').trim(),
+    role: 'editor',
+  });
+}
+
 function normalizeProvider(provider) {
   const clean = String(provider || '')
     .trim()
@@ -304,6 +336,8 @@ export class ChatIdentities {
     audit = null,
     slug = 'hub',
     now = Date.now,
+    pendingBoardMembershipEnabled = false,
+    pendingBoardMembershipReconciler = null,
   } = {}) {
     if (!store) throw new Error('ChatIdentities requires a store');
     this.store = store;
@@ -322,6 +356,11 @@ export class ChatIdentities {
     this.audit = audit;
     this.slug = slug || 'hub';
     this.now = now;
+    this.pendingBoardMembershipEnabled = pendingBoardMembershipEnabled === true;
+    this.pendingBoardMembershipReconciler =
+      typeof pendingBoardMembershipReconciler === 'function'
+        ? pendingBoardMembershipReconciler
+        : null;
   }
 
   async #audit(event, subject, data = {}) {
@@ -479,7 +518,77 @@ export class ChatIdentities {
       providerUserId: plankaUserId,
       verifiedBy: 'planka_human_binding',
     });
+    await this.#reconcilePendingPlankaBoardMembership({
+      subject,
+      plankaUserId,
+      enrolledSubject: saved.identity?.keycloakSubject,
+    });
     return saved;
+  }
+
+  /**
+   * Apply pending shared-board grants for a verified Planka identity.
+   * Default off. Fails closed on identity mismatch, missing enrollment, duplicate
+   * mapping, directory failure, or a disabled flag. Never matches display name.
+   */
+  async reconcilePendingPlankaBoardMembership({ subject, plankaUserId } = {}) {
+    if (!this.pendingBoardMembershipEnabled) return { ok: false, reason: 'disabled' };
+    return this.#reconcilePendingPlankaBoardMembership({
+      subject,
+      plankaUserId,
+      enrolledSubject: subject,
+    });
+  }
+
+  async #reconcilePendingPlankaBoardMembership({ subject, plankaUserId, enrolledSubject }) {
+    if (!this.pendingBoardMembershipEnabled) return { ok: false, reason: 'disabled' };
+    const cleanSubject = String(subject || '').trim();
+    const cleanUser = normalizeProviderUserId('planka', plankaUserId);
+    const cleanEnrolled = String(enrolledSubject || '').trim();
+    if (!SUBJECT_RE.test(cleanSubject) || !cleanUser) {
+      return { ok: false, reason: 'invalid_identity' };
+    }
+    if (!cleanEnrolled || cleanEnrolled !== cleanSubject) {
+      return { ok: false, reason: 'identity_mismatch' };
+    }
+    const row = await this.store.findByProviderUser({
+      provider: 'planka',
+      tenantId: '',
+      providerUserId: cleanUser,
+    });
+    if (!row) return { ok: false, reason: 'not_enrolled' };
+    if (row.keycloakSubject !== cleanSubject) {
+      return { ok: false, reason: 'identity_mismatch' };
+    }
+    const siblings = await this.store.findBySubject({
+      provider: 'planka',
+      tenantId: '',
+      keycloakRealm: row.keycloakRealm,
+      keycloakSubject: row.keycloakSubject,
+    });
+    if (siblings.length !== 1 || siblings[0].providerUserId !== cleanUser) {
+      return { ok: false, reason: 'duplicate_mapping' };
+    }
+    if (!this.directory) return { ok: false, reason: 'directory_unavailable' };
+    const authz = await this.directory.isHubAdminSubject(cleanSubject);
+    if (!authz.ok) return { ok: false, reason: authz.reason };
+    if (!this.pendingBoardMembershipReconciler) {
+      return { ok: false, reason: 'reconciler_unavailable' };
+    }
+    try {
+      const result = await this.pendingBoardMembershipReconciler({
+        subject: cleanSubject,
+        plankaUserId: cleanUser,
+        enrolledSubject: row.keycloakSubject,
+        tenant: this.slug,
+      });
+      if (result?.ok !== true) {
+        return { ok: false, reason: result?.reason || 'reconcile_failed' };
+      }
+      return { ok: true, granted: Number(result.granted) || 0 };
+    } catch {
+      return { ok: false, reason: 'reconcile_failed' };
+    }
   }
 
   /**

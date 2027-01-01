@@ -23,6 +23,7 @@ governed gateway. Package contract: `tools.yaml` (tools with risk tiers; PRD 14)
   unknown persona is an `isError` result with no upstream request. `planka_status` reports
   `persona` and `personaConfigured`. Key minting and the ExternalSecrets are card C15.
 - Writes are also gated by `MCP_PLANKA_ALLOW_WRITES=true` (coarse kill switch).
+- Pending requester membership is gated by `MCP_PLANKA_PENDING_BOARD_MEMBERSHIP=true` and defaults off. Design: [`docs/design/planka-shared-board-membership.md`](../../../docs/design/planka-shared-board-membership.md).
 - `planka_status` (read) answers without an upstream call; the canary uses it
   while the Planka module does not exist yet.
 
