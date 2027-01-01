@@ -16,8 +16,10 @@ cleanup() { drill_cleanup; rm -rf "$tmp"; }
 trap cleanup EXIT
 
 # --- curl must not take an API key on argv ---
+# shellcheck disable=SC2016  # dollar is literal here, or it expands in another program
 grep -n -- '-H "x-api-key: $KEY"' "$HERE/module-upgrade-rollback.sh" "$HERE/module-disable-retain.sh" "$HERE/lib.sh" \
   && fail "drill scripts still pass an API key to curl on argv" || true
+# shellcheck disable=SC2016  # dollar is literal here, or it expands in another program
 grep -n -- '-H "${CHECK_HEADER' "$HERE/module-disable-retain.sh" \
   && fail "disable drill still passes CHECK_HEADER to curl on argv" || true
 grep -n '/tmp/drill-pr-' "$HERE/module-upgrade-rollback.sh" "$HERE/module-disable-retain.sh" "$HERE/lib.sh" \
