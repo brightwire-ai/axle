@@ -1,5 +1,7 @@
 # Hub admin assistant commissioning checklist
 
+Setup and delegation across the supported CLI harnesses are indexed in [hub assistant setup and delegation](hub-assistant-setup-and-delegation.md).
+
 Run this checklist:
 
 - when commissioning a hub admin assistant (a new VM or workstation for a deployment, a new harness, or a new admin);

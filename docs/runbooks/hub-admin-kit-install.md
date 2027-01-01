@@ -4,6 +4,8 @@ The one section a hub install links to for the hub admin assistant: a workspace 
 
 Nothing here changes a cluster. Fleet values are pull requests to the hub's fleet repository; the workstation steps are local.
 
+Setup and delegation across the supported CLI harnesses are indexed in [hub assistant setup and delegation](hub-assistant-setup-and-delegation.md).
+
 ## Per-deployment macOS user
 
 One macOS user per deployment (`tenant-a-admin`, then `tenant-d-admin`), not the hub admin's own desktop account. Claude Code
