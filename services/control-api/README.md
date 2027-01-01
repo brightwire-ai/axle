@@ -73,7 +73,8 @@ A hub-realm `hub-admin` may also triage hub repos: post issue and pull-request c
 (`POST /api/repos/:repo/issues/:number/comments`, `.../pulls/:number/comments`; MCP `repos_comment`), open issues
 (`POST /api/repos/:repo/issues`; `repos_issue_create` — on by default for every hub agent and hub admin
 assistant, on every edge. `REPOS_ISSUE_ALLOWLIST` defaults to `brightwire-ai/axle`, `REPOS_ISSUE_FROM` is the
-`from:<caller>` label (`hub` files directly; any other id, for example `acme`, also opens a hub support request), labels come
+caller deployment id (`hub` applies `from:hub` and files directly; any other id, for example `acme`, applies the
+neutral public label `src:hub`, records the caller privately in `issue_caller_links`, and also opens a hub support request), labels come
 from `REPOS_ISSUE_LABELS`, title and body are secret-redacted, and the caller is capped at
 `REPOS_ISSUE_DAILY_CAP` (default 50) per UTC day. MCP callers pass the bare repo name `axle`; the edge rejects `owner/name` because a slash is not a path parameter. There is no route to close an issue; `repos_pull_state` closes pull requests, and a person with access to the platform repository closes a test issue), set labels
 (`.../issues/:number/labels`; `repos_labels`) and set draft/ready (`.../pulls/:number/draft|ready`;
@@ -87,19 +88,25 @@ A customer edge (`REPOS_ISSUE_FROM` other than `hub`) does not call GitHub for a
 below, are signed with that edge's existing fleet GitHub App key and posted to the platform hub
 (`PLATFORM_REPOS_URL`, an https origin from fleet values, path `/platform-repos`). Unset, those calls
 are refused. Documentation reads use `/platform-repos/doc` and `/platform-repos/doc-list`. The hub allows the App id only when `PLATFORM_REPOS_CALLERS` maps it to the edge
-id (`src/platform-repos.js`), then uses its own fleet App. Redaction, the `from:` label, the daily cap,
+id (`src/platform-repos.js`), then uses its own fleet App. Redaction, the neutral `src:hub` label (stripping any legacy non-hub `from:`/`affects:` labels sent by older edges and recording private links in `issue_caller_links`, falling back to legacy labels only if link storage fails), the daily cap,
 and a `repo.write` audit row happen on the edge and again on the hub. The platform hub's own routes are
 unchanged. No PAT and no new secret.
 
 `repos_issue_comment` (`POST /api/repos/:repo/issues/:number/coordination`, forwarded as
-`POST /api/platform-repos/issues/:number/comments`) is the status comment on an issue labeled
-`from:<this caller>` or `affects:<this caller>`. It is on by default (opt-out) for `hub` and every
+`POST /api/platform-repos/issues/:number/comments`) is the status comment on an issue linked to this
+caller (`src:hub` with an `issue_caller_links` entry, or legacy `from:<this caller>` / `affects:<this caller>`
+on an unmigrated issue). On any `issue_caller_links` read failure or lazy-seeding write failure,
+authorization fails closed for both `src:hub` and non-hub legacy labels (only generic `from:hub` /
+`affects:hub` continue unchanged), and filtered `repos_issues` queries return HTTP `503` rather
+than falling back to legacy label listing. With no store wired (production `server.js` always wires
+`PgIssueCallerLinkStore`), legacy non-hub labels are honored only on issues without `src:hub`. It is on by default (opt-out) for `hub` and every
 verified caller in `PLATFORM_REPOS_CALLERS`, unless `REPOS_ISSUE_COMMENT_ENABLED` is off, the caller is
 listed in `REPOS_ISSUE_COMMENT_OPT_OUT`, or a non-empty `REPOS_ISSUE_COMMENT_CALLERS` allowlist excludes
 it. The body is redacted, at most 2000 characters, and capped by `REPOS_ISSUE_COMMENT_DAILY_CAP`
 (default 15) per caller per UTC day. Both edges audit `repo.write` op `issue-comment`. Close, reopen,
 relabel, assign, and edit are refused. The general-allowlist comment route is unchanged. Optional
-`affects` on create, and `from` / `affects` on the issue list, are deployment ids. See
+`affects` on create, and `from` / `affects` on the issue list (with opaque `cursor` / `nextCursor`
+continuation and `truncated` flag at GitHub's 100-page cap), are deployment ids. See
 `docs/runbooks/cross-deployment-issue-coordination.md`.
 
 Spoke repository access (`src/spoke-issue.js`, `GET /api/tenants/:slug/hub-repo/*`, `POST/GET /api/tenants/:slug/hub-issue`,
@@ -110,18 +117,18 @@ assistants use `/api/repos/:repo/*` (URL-encoded `owner%2Fname` or bare name in 
 the platform repo (`brightwire-ai/axle`) plus each spoke's own content repositories (hard-isolated `403` from every other
 spoke); `SPOKE_REPO_READ_ALLOWLIST` is a deprecated optional override whose code default is `brightwire-ai/axle` only.
 `POST /api/tenants/:slug/hub-issue` defaults to `SPOKE_ISSUE_REPO` (optional `repo` checked against `file-issue`),
-applies `from:<slug>` server-side, redacts title and body, appends a `— spoke <slug> (persona <id>), via Axle MCP`
+applies the neutral `src:hub` label server-side (recording the spoke slug privately in `issue_caller_links`, with legacy fallback only if link storage fails), redacts title and body, appends a `— spoke <slug> (persona <id>), via Axle MCP`
 footer, and opens a linked `support` request; `GET` reads this spoke's filings back. Filing is on for every spoke unless
 `SPOKE_ISSUE_ENABLED` is off or the slug is in `SPOKE_ISSUE_OPT_OUT`, capped per UTC day (`SPOKE_ISSUE_DAILY_CAP`,
 default 10, overridable per spoke via `SPOKE_REPO_POLICIES.<slug>.dailyCap`), audited as `repo.write` op `spoke-issue`.
 `GET /api/tenants/:slug/hub-repo/{repos,tree,file,search,issues,pulls}` and item/comment reads enforce the spoke's
 effective policy and never fall back to the platform object when an explicit `repo` is denied (`403`). The platform issue
 list stays open-only with pull requests omitted; other authorized repos support `state=open|closed|all`. A closed platform
-issue is readable only when this spoke filed it (`from:<slug>`) or is affected (`affects:<slug>`). Coordination writes
+issue is readable only when this spoke filed it or is affected by it (`src:hub` with a private `issue_caller_links` row, or legacy `from:<slug>` / `affects:<slug>` while unmigrated). Coordination writes
 (`POST .../issues/:number/comments`, `PATCH`/`DELETE .../comments/:id` for own comments only, `POST .../issues/:number/labels`)
 and policy-gated elevated writes (`POST .../pulls/:number/{draft,ready,reviews,state}`, `POST .../issues/:number/state`,
 default-denied `403` unless explicitly granted in `SPOKE_REPO_POLICIES`) share the spoke daily write cap, redact secrets,
-and are audited as `repo.write`. Pushes, branch/ref writes, pull merges, and repository settings stay refused for spokes.
+and are audited as `repo.write`. Callers and spokes cannot add or remove `from:*`, `affects:*`, or `src:hub`. Pushes, branch/ref writes, pull merges, and repository settings stay refused for spokes.
 Legacy raw spoke `control_api_request` calls (`principal.kind === 'tenant'`) to `/api/tenants/:slug/hub-issue` and
 `/api/tenants/:slug/hub-repo/*` emit a metadata-only deprecation log (`controlapi.deprecated_spoke_github_route`); adding
 a migrated spoke's slug to `SPOKE_LEGACY_GITHUB_ROUTE_OPT_OUT` (comma-separated lowercase slugs, default empty) returns
@@ -131,8 +138,10 @@ Automatic issue watching (`src/issue-watch.js`, `issue_watches` table, `GET /api
 `POST /api/issues/watches/:id/mute`, `POST /api/issues/watches/:id/unmute`): opt-out by default
 (`ISSUE_WATCH_ENABLED=true`). Issues filed through `repos_issue_create` or `hub_issue_file` are
 registered automatically with their creator identity (`hub-agent` persona, `human`/`assistant`, or
-`spoke`), and periodic discovery (`ISSUE_WATCH_DISCOVERY_ENABLED=true`) baselines existing open
-`from:<caller>` and `affects:<caller>` issues without waking on historical comments. Every
+`spoke`), and periodic discovery (`ISSUE_WATCH_DISCOVERY_ENABLED=true`) baselines existing
+open issues linked to this caller (neutral `src:hub` issues via `issue_caller_links` and legacy
+`from:<caller>` / `affects:<caller>` issues), following `nextCursor` across pages up to
+`discoveryMaxPages` (default 20), without waking on historical comments. Every
 `ISSUE_WATCH_INTERVAL_SECONDS` (default 600), Control API polls through `repos` (directly on the
 platform hub, or delegated via `PLATFORM_REPOS_URL` on customer edges), ignores this deployment's
 own comments, and wakes the creator with a metadata-only prompt (bounded `run-turn` on `hub` for

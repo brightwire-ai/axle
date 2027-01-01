@@ -40,6 +40,7 @@
 // edge forwards that one comment. Close, reopen, relabel, assign, and edit are refused
 // for every edge caller.
 
+import { createHash } from 'node:crypto';
 import { buildCheckFailureDiagnostic } from './check-annotation-diagnostic.js';
 import {
   AUDITOR_KIND,
@@ -120,7 +121,174 @@ export const ISSUE_COMMENT_DEFAULT_DAILY_CAP = 15;
 export const DEFAULT_ISSUE_LABELS = Object.freeze(['bug', 'docs', 'enhancement', 'question']);
 export const SPOKE_LABEL_RE = /^from:[a-z][a-z0-9-]{1,30}$/;
 export const AFFECTS_LABEL_RE = /^affects:[a-z][a-z0-9-]{1,30}$/;
+/** Neutral public label applied instead of deployment-identifying `from:`/`affects:` labels. */
+export const NEUTRAL_CALLER_LABEL = 'src:hub';
+const NEUTRAL_LIST_MAX_PAGES = 5;
+const NEUTRAL_FETCH_PER_PAGE = 100;
+const GITHUB_ISSUES_MAX_PAGE = 100;
+const NEUTRAL_CURSOR_MAX_CHARS = 512;
+const NEUTRAL_CURSOR_RE = /^[A-Za-z0-9_-]{1,512}$/;
+const NEUTRAL_CURSOR_KEYS = Object.freeze([
+  'v',
+  'f',
+  'lp',
+  'lo',
+  'ld',
+  'lc',
+  'np',
+  'no',
+  'nd',
+  'nc',
+]);
 const CALLER_ID_RE = /^[a-z][a-z0-9-]{1,30}$/;
+
+function neutralListFilterHash({ repo, state, restricted, from, affects, label }) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        repo: String(repo || '').toLowerCase(),
+        state: String(state || ''),
+        restricted: Boolean(restricted),
+        from: String(from || ''),
+        affects: String(affects || ''),
+        label: String(label || '').toLowerCase(),
+      }),
+    )
+    .digest('hex')
+    .slice(0, 24);
+}
+
+function encodeNeutralListCursor(payload) {
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
+function isValidCursorStream(page, offset, done, capped) {
+  if ((done !== 0 && done !== 1) || (capped !== 0 && capped !== 1)) return false;
+  if (done === 1 && capped === 1) return false;
+  if (done === 1 || capped === 1) return page === 0 && offset === 0;
+  return (
+    Number.isInteger(page) &&
+    page >= 1 &&
+    page <= GITHUB_ISSUES_MAX_PAGE &&
+    Number.isInteger(offset) &&
+    offset >= 0 &&
+    offset < NEUTRAL_FETCH_PER_PAGE
+  );
+}
+
+function decodeNeutralListCursor(rawCursor) {
+  if (
+    typeof rawCursor !== 'string' ||
+    rawCursor.length === 0 ||
+    rawCursor.length > NEUTRAL_CURSOR_MAX_CHARS ||
+    !NEUTRAL_CURSOR_RE.test(rawCursor)
+  ) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  const buf = Buffer.from(rawCursor, 'base64url');
+  if (buf.toString('base64url') !== rawCursor) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(buf.toString('utf8'));
+  } catch {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  const keys = Object.keys(parsed);
+  if (
+    keys.length !== NEUTRAL_CURSOR_KEYS.length ||
+    !NEUTRAL_CURSOR_KEYS.every((k) => Object.hasOwn(parsed, k))
+  ) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (parsed.v !== 1 || typeof parsed.f !== 'string' || !/^[0-9a-f]{24}$/.test(parsed.f)) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (!isValidCursorStream(parsed.lp, parsed.lo, parsed.ld, parsed.lc)) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  if (!isValidCursorStream(parsed.np, parsed.no, parsed.nd, parsed.nc)) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  const legacyTerminal = parsed.ld === 1 || parsed.lc === 1;
+  const neutralTerminal = parsed.nd === 1 || parsed.nc === 1;
+  if (legacyTerminal && neutralTerminal) {
+    throw new HttpError(400, 'invalid cursor');
+  }
+  return parsed;
+}
+
+function parseNeutralListCursor(rawCursor, expectedFilterHash) {
+  const parsed = decodeNeutralListCursor(rawCursor);
+  if (parsed.f !== expectedFilterHash) {
+    throw new HttpError(400, 'cursor does not match query filters');
+  }
+  return parsed;
+}
+
+function compareIssuesDesc(a, b) {
+  const aTime = a?.updatedAt ? Date.parse(a.updatedAt) : Number.NaN;
+  const bTime = b?.updatedAt ? Date.parse(b.updatedAt) : Number.NaN;
+  if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+    return bTime - aTime;
+  }
+  return Number(b?.number || 0) - Number(a?.number || 0);
+}
+
+function dedupeLabels(labels) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of Array.isArray(labels) ? labels : []) {
+    const label = String(raw || '').trim();
+    if (!label) continue;
+    const folded = label.toLowerCase();
+    if (seen.has(folded)) continue;
+    seen.add(folded);
+    out.push(label);
+  }
+  return out;
+}
+
+function isReservedAttributionLabel(label) {
+  const folded = String(label || '')
+    .trim()
+    .toLowerCase();
+  return (
+    folded === NEUTRAL_CALLER_LABEL || folded.startsWith('from:') || folded.startsWith('affects:')
+  );
+}
+
+function extractLegacyCallerLinks(labels) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of labels || []) {
+    const folded = String(raw || '')
+      .trim()
+      .toLowerCase();
+    if (!folded) continue;
+    let relation = '';
+    let caller = '';
+    if (SPOKE_LABEL_RE.test(folded)) {
+      relation = 'from';
+      caller = folded.slice('from:'.length);
+    } else if (AFFECTS_LABEL_RE.test(folded)) {
+      relation = 'affects';
+      caller = folded.slice('affects:'.length);
+    } else {
+      continue;
+    }
+    if (caller === 'hub') continue;
+    const key = `${relation}:${caller}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ caller, relation });
+  }
+  return out;
+}
 const EMAIL_SHAPE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
 /**
@@ -923,6 +1091,7 @@ export class Repos {
     fetchImpl = fetch,
     recordedApprovals = null,
     runnerDispatchers = null,
+    issueCallerLinks = null,
   }) {
     this.github = github;
     this.reviewerGithub = reviewerGithub;
@@ -931,6 +1100,7 @@ export class Repos {
     this.runnerDispatchers = runnerDispatchers;
     this.platformHub = platformHub;
     this.fetchImpl = fetchImpl;
+    this.issueCallerLinks = issueCallerLinks;
     this.cfg = {
       org: '',
       allowlist: [],
@@ -1131,6 +1301,15 @@ export class Repos {
     } catch {
       return false;
     }
+  }
+
+  isIssueRepo(fullName) {
+    const s = String(fullName || '').trim();
+    const slash = s.indexOf('/');
+    if (slash < 1) return false;
+    const owner = s.slice(0, slash);
+    const name = s.slice(slash + 1);
+    return this.issueRules.some((r) => r.owner === owner && r.re.test(name));
   }
 
   /** True when `fullName` is a tenant content repo owned strictly by another spoke. */
@@ -2590,6 +2769,7 @@ export class Repos {
     state,
     page,
     perPage,
+    cursor = null,
     actor,
     forcePlatform = false,
     from = null,
@@ -2619,15 +2799,36 @@ export class Repos {
         );
       }
     }
+    let rawCursor = '';
+    if (cursor != null && cursor !== '') {
+      if (typeof cursor !== 'string') {
+        throw new HttpError(400, 'invalid cursor');
+      }
+      rawCursor = cursor;
+    }
+    const fromId = from != null && from !== '' ? this.callerId(from) : '';
+    const affectsId = affects != null && affects !== '' ? this.callerId(affects) : '';
     const wanted = this.coordinationLabels(from, affects);
     const listLabels =
       singleLabel && !wanted.includes(singleLabel) ? [...wanted, singleLabel] : wanted;
+    const pg = validatePage(page);
+    const per = validatePerPage(perPage, 30);
+    if (rawCursor && page != null && page !== '' && pg !== 1) {
+      throw new HttpError(400, 'cannot combine cursor with page > 1');
+    }
     if (this.shouldDelegate(r)) {
-      const pg = validatePage(page);
-      const per = validatePerPage(perPage, 30);
-      const query = { repo: r, state: 'open', page: pg, per_page: per, owner: this.cfg.issueFrom };
-      if (from != null && from !== '') query.from = this.callerId(from);
-      if (affects != null && affects !== '') query.affects = this.callerId(affects);
+      const query = { repo: r, state: 'open', per_page: per, owner: this.cfg.issueFrom };
+      if (rawCursor) {
+        if (!fromId && !affectsId) {
+          throw new HttpError(400, 'cursor requires a from or affects filter');
+        }
+        decodeNeutralListCursor(rawCursor);
+        query.cursor = rawCursor;
+      } else {
+        query.page = pg;
+      }
+      if (fromId) query.from = fromId;
+      if (affectsId) query.affects = affectsId;
       if (singleLabel) query.label = singleLabel;
       const out = await this.requireDelegate().issues(query);
       await this.record(actor, r, {
@@ -2641,8 +2842,280 @@ export class Repos {
       return out;
     }
     const st = restricted ? 'open' : validatePullState(state);
-    const pg = validatePage(page);
-    const per = validatePerPage(perPage, 30);
+    if ((fromId || affectsId) && this.issueCallerLinks) {
+      const filterHash = neutralListFilterHash({
+        repo: r,
+        state: st,
+        restricted,
+        from: fromId,
+        affects: affectsId,
+        label: singleLabel,
+      });
+      const parsedCursor = rawCursor ? parseNeutralListCursor(rawCursor, filterHash) : null;
+      let fromLinkedNums = fromId ? new Set() : null;
+      let affectsLinkedNums = affectsId ? new Set() : null;
+      try {
+        if (fromId) {
+          fromLinkedNums = new Set(
+            await this.issueCallerLinks.issuesForCaller(r, fromId, { relation: 'from' }),
+          );
+        }
+        if (affectsId) {
+          affectsLinkedNums = new Set(
+            await this.issueCallerLinks.issuesForCaller(r, affectsId, { relation: 'affects' }),
+          );
+        }
+      } catch (err) {
+        log.warn('issue caller link list lookup failed; failing closed', {
+          repo: r,
+          from: fromId || null,
+          affects: affectsId || null,
+          error: err.message,
+        });
+        throw new HttpError(
+          503,
+          'issue caller link store unavailable; cannot evaluate filtered issue list',
+        );
+      }
+      const needNeutralFetch = Boolean(
+        (fromLinkedNums && fromLinkedNums.size > 0) ||
+          (affectsLinkedNums && affectsLinkedNums.size > 0),
+      );
+      const legacyLabelsLower = listLabels.map((lbl) => String(lbl).trim().toLowerCase());
+      const singleLabelLower = singleLabel ? singleLabel.toLowerCase() : '';
+      const streamL = {
+        kind: 'legacy',
+        labels: listLabels,
+        page: parsedCursor ? parsedCursor.lp : 1,
+        offset: parsedCursor ? parsedCursor.lo : 0,
+        done: parsedCursor ? parsedCursor.ld === 1 : false,
+        capped: parsedCursor ? parsedCursor.lc === 1 : false,
+        buf: null,
+        hasMorePages: true,
+        pagesFetched: 0,
+        budgetExhausted: false,
+        peeked: null,
+      };
+      const streamN = {
+        kind: 'neutral',
+        labels: dedupeLabels([NEUTRAL_CALLER_LABEL, ...(singleLabel ? [singleLabel] : [])]),
+        page: parsedCursor ? parsedCursor.np : 1,
+        offset: parsedCursor ? parsedCursor.no : 0,
+        done: parsedCursor
+          ? parsedCursor.nd === 1 || (!needNeutralFetch && parsedCursor.nc === 0)
+          : !needNeutralFetch,
+        capped: parsedCursor ? parsedCursor.nc === 1 : false,
+        buf: null,
+        hasMorePages: true,
+        pagesFetched: 0,
+        budgetExhausted: false,
+        peeked: null,
+      };
+      // Page-number requests skip a fixed number of earlier matches. Every such page,
+      // including the first, must fill up with matches (or reach the end) so that the next
+      // page starts where the previous one stopped. Cursor continuations keep the smaller
+      // per-request budget because they resume from their saved position.
+      const streamPageBudget = !parsedCursor ? GITHUB_ISSUES_MAX_PAGE : NEUTRAL_LIST_MAX_PAGES;
+      const peekNext = async (stream, { allowFetch = true } = {}) => {
+        if (stream.peeked || stream.done || stream.capped) return;
+        while (!stream.done && !stream.capped) {
+          if (!stream.buf) {
+            if (!allowFetch) return;
+            if (stream.page > GITHUB_ISSUES_MAX_PAGE) {
+              stream.capped = true;
+              return;
+            }
+            if (stream.pagesFetched >= streamPageBudget) {
+              stream.budgetExhausted = true;
+              return;
+            }
+            const batch = await this.gh(
+              this.github.listIssues(r, {
+                state: st,
+                perPage: NEUTRAL_FETCH_PER_PAGE,
+                page: stream.page,
+                labels: stream.labels,
+              }),
+            );
+            stream.pagesFetched += 1;
+            const rows = Array.isArray(batch) ? batch : [];
+            stream.buf = rows;
+            stream.hasMorePages = rows.length === NEUTRAL_FETCH_PER_PAGE;
+            if (rows.length === 0) {
+              stream.done = true;
+              stream.buf = null;
+              return;
+            }
+            if (stream.offset >= rows.length) {
+              if (!stream.hasMorePages) {
+                stream.done = true;
+                stream.buf = null;
+                return;
+              }
+              if (stream.page >= GITHUB_ISSUES_MAX_PAGE) {
+                stream.capped = true;
+                stream.buf = null;
+                return;
+              }
+              stream.page += 1;
+              stream.offset = 0;
+              stream.buf = null;
+              continue;
+            }
+          }
+          const candidatePage = stream.page;
+          const candidateOffset = stream.offset;
+          const candidate = stream.buf[candidateOffset];
+          stream.offset += 1;
+          if (stream.offset >= stream.buf.length) {
+            if (!stream.hasMorePages) {
+              stream.done = true;
+              stream.buf = null;
+            } else if (stream.page >= GITHUB_ISSUES_MAX_PAGE) {
+              stream.capped = true;
+              stream.buf = null;
+            } else {
+              stream.page += 1;
+              stream.offset = 0;
+              stream.buf = null;
+            }
+          }
+          if (!candidate || candidate.number == null) continue;
+          if (restricted && candidate.pullRequest) continue;
+          const labelSet = new Set(
+            (candidate.labels || []).map((lbl) =>
+              String(lbl || '')
+                .trim()
+                .toLowerCase(),
+            ),
+          );
+          if (singleLabelLower && !labelSet.has(singleLabelLower)) continue;
+          if (
+            stream.kind === 'neutral' &&
+            legacyLabelsLower.length > 0 &&
+            legacyLabelsLower.every((lbl) => labelSet.has(lbl))
+          ) {
+            continue;
+          }
+          if (fromId && !fromLinkedNums.has(candidate.number) && !labelSet.has(`from:${fromId}`)) {
+            continue;
+          }
+          if (
+            affectsId &&
+            !affectsLinkedNums.has(candidate.number) &&
+            !labelSet.has(`affects:${affectsId}`)
+          ) {
+            continue;
+          }
+          const rel = await this.callerRelations(r, candidate.number, candidate.labels);
+          if (rel.storeFailed) {
+            throw new HttpError(
+              503,
+              'issue caller link store unavailable; cannot evaluate filtered issue list',
+            );
+          }
+          if (fromId && !rel.from.has(fromId)) continue;
+          if (affectsId && !rel.affects.has(affectsId)) continue;
+          stream.peeked = {
+            issue: candidate,
+            resumePage: candidatePage,
+            resumeOffset: candidateOffset,
+          };
+          return;
+        }
+      };
+      const seenNums = new Set();
+      let skipCount = parsedCursor ? 0 : (pg - 1) * per;
+      const pageItems = [];
+      while (pageItems.length < per) {
+        await peekNext(streamL, { allowFetch: true });
+        await peekNext(streamN, { allowFetch: true });
+        let chosen = null;
+        if (streamL.peeked && streamN.peeked) {
+          chosen =
+            compareIssuesDesc(streamL.peeked.issue, streamN.peeked.issue) <= 0 ? streamL : streamN;
+        } else if (streamL.peeked) {
+          chosen = streamL;
+        } else if (streamN.peeked) {
+          chosen = streamN;
+        } else {
+          break;
+        }
+        const { issue } = chosen.peeked;
+        chosen.peeked = null;
+        if (seenNums.has(issue.number)) continue;
+        seenNums.add(issue.number);
+        if (skipCount > 0) {
+          skipCount -= 1;
+          continue;
+        }
+        pageItems.push(issue);
+      }
+      // In-memory-only lookahead so exact end-of-stream is reported without extra GitHub fetches.
+      await peekNext(streamL, { allowFetch: false });
+      await peekNext(streamN, { allowFetch: false });
+      const resumeOf = (s) => {
+        if (s.peeked) {
+          return { page: s.peeked.resumePage, offset: s.peeked.resumeOffset, done: 0, capped: 0 };
+        }
+        if (s.done) return { page: 0, offset: 0, done: 1, capped: 0 };
+        if (s.capped) return { page: 0, offset: 0, done: 0, capped: 1 };
+        return { page: s.page, offset: s.offset, done: 0, capped: 0 };
+      };
+      const lState = resumeOf(streamL);
+      const nState = resumeOf(streamN);
+      const hasNext =
+        (lState.done === 0 && lState.capped === 0) || (nState.done === 0 && nState.capped === 0);
+      const truncated = lState.capped === 1 || nState.capped === 1;
+      const nextCursor = hasNext
+        ? encodeNeutralListCursor({
+            v: 1,
+            f: filterHash,
+            lp: lState.page,
+            lo: lState.offset,
+            ld: lState.done,
+            lc: lState.capped,
+            np: nState.page,
+            no: nState.offset,
+            nd: nState.done,
+            nc: nState.capped,
+          })
+        : null;
+      let redactions = 0;
+      const issues = pageItems.map((issue) => {
+        const red = this.redactBody(issue.body);
+        redactions += red.total;
+        return { ...issue, body: red.text };
+      });
+      await this.record(actor, r, {
+        op: 'issues',
+        state: st,
+        page: pg,
+        count: issues.length,
+        redactions,
+        ...(listLabels.length ? { labels: listLabels } : {}),
+      });
+      return {
+        repo: r,
+        state: st,
+        page: pg,
+        perPage: per,
+        count: issues.length,
+        hasNext,
+        nextCursor,
+        truncated,
+        redactions,
+        issues,
+      };
+    }
+    if (rawCursor) {
+      throw new HttpError(
+        400,
+        fromId || affectsId
+          ? 'cursor is not supported without issue caller link storage'
+          : 'cursor requires a from or affects filter',
+      );
+    }
     const list = await this.gh(
       this.github.listIssues(r, { state: st, perPage: per, page: pg, labels: listLabels }),
     );
@@ -2657,6 +3130,27 @@ export class Repos {
       issues = issues.filter((issue) =>
         listLabels.every((lbl) => (issue.labels || []).includes(lbl)),
       );
+    const nonHubFilter = Boolean(
+      (fromId && fromId !== 'hub') || (affectsId && affectsId !== 'hub'),
+    );
+    if (nonHubFilter) {
+      issues = issues.filter(
+        (issue) =>
+          !(issue.labels || []).some(
+            (lbl) =>
+              String(lbl || '')
+                .trim()
+                .toLowerCase() === NEUTRAL_CALLER_LABEL,
+          ),
+      );
+    }
+    if (this.issueCallerLinks && (restricted || this.isIssueRepo(r))) {
+      for (const issue of issues) {
+        if (!issue.pullRequest) {
+          await this.observeIssueAttribution(r, issue.number, issue.labels);
+        }
+      }
+    }
     await this.record(actor, r, {
       op: 'issues',
       state: st,
@@ -2665,13 +3159,18 @@ export class Repos {
       redactions,
       ...(listLabels.length ? { labels: listLabels } : {}),
     });
+    const atPageCap = pg >= GITHUB_ISSUES_MAX_PAGE && list.length === per;
     return {
       repo: r,
       state: st,
       page: pg,
       perPage: per,
       count: issues.length,
-      hasNext: list.length === per,
+      hasNext: nonHubFilter
+        ? pg < GITHUB_ISSUES_MAX_PAGE && list.length === per
+        : list.length === per,
+      nextCursor: null,
+      ...(nonHubFilter ? { truncated: atPageCap } : {}),
       redactions,
       issues,
     };
@@ -2705,18 +3204,18 @@ export class Repos {
       const caller = String(owner || this.cfg.issueFrom || '')
         .trim()
         .toLowerCase();
-      const fromLabel = caller ? this.callerLabel(caller) : '';
-      const affectsLabel = caller ? this.affectsLabel(caller) : '';
-      const labels = issue.labels || [];
-      if (
-        (!fromLabel || !labels.includes(fromLabel)) &&
-        (!affectsLabel || !labels.includes(affectsLabel))
-      ) {
+      if (caller) {
+        this.callerLabel(caller);
+        this.affectsLabel(caller);
+      }
+      if (!caller || !(await this.callerLinked(r, n, caller, issue.labels || []))) {
         throw new HttpError(
           403,
           'a closed platform issue is readable only when this caller filed it or is affected by it',
         );
       }
+    } else if (!issue.pullRequest && (restricted || this.isIssueRepo(r))) {
+      await this.observeIssueAttribution(r, n, issue.labels || []);
     }
     const red = this.redactBody(issue.body);
     await this.record(actor, r, {
@@ -2801,18 +3300,18 @@ export class Repos {
         const caller = String(owner || this.cfg.issueFrom || '')
           .trim()
           .toLowerCase();
-        const fromLabel = caller ? this.callerLabel(caller) : '';
-        const affectsLabel = caller ? this.affectsLabel(caller) : '';
-        const labels = issue.labels || [];
-        if (
-          (!fromLabel || !labels.includes(fromLabel)) &&
-          (!affectsLabel || !labels.includes(affectsLabel))
-        ) {
+        if (caller) {
+          this.callerLabel(caller);
+          this.affectsLabel(caller);
+        }
+        if (!caller || !(await this.callerLinked(r, n, caller, issue.labels || []))) {
           throw new HttpError(
             403,
             'a closed platform issue is readable only when this caller filed it or is affected by it',
           );
         }
+      } else if (!issue.pullRequest) {
+        await this.observeIssueAttribution(r, n, issue.labels || []);
       }
     }
     const rows = await this.gh(this.github.listIssueComments(r, n, { perPage: per, page: pg }));
@@ -2873,18 +3372,18 @@ export class Repos {
         const caller = String(owner || this.cfg.issueFrom || '')
           .trim()
           .toLowerCase();
-        const fromLabel = caller ? this.callerLabel(caller) : '';
-        const affectsLabel = caller ? this.affectsLabel(caller) : '';
-        const labels = issue.labels || [];
-        if (
-          (!fromLabel || !labels.includes(fromLabel)) &&
-          (!affectsLabel || !labels.includes(affectsLabel))
-        ) {
+        if (caller) {
+          this.callerLabel(caller);
+          this.affectsLabel(caller);
+        }
+        if (!caller || !(await this.callerLinked(r, n, caller, issue.labels || []))) {
           throw new HttpError(
             403,
             'a closed platform issue is readable only when this caller filed it or is affected by it',
           );
         }
+      } else if (!issue.pullRequest) {
+        await this.observeIssueAttribution(r, n, issue.labels || []);
       }
     }
     const events = await this.gh(this.github.listIssueEvents(r, n, { perPage: per, page: pg }));
@@ -2932,40 +3431,62 @@ export class Repos {
    */
   async spokeVisibleIssue(repo, number, owner) {
     const issue = await this.gh(this.github.getIssue(repo, number));
-    if (this.isSpokePlatform(repo) && !issue.pullRequest && issue.state !== 'open') {
-      const caller = String(owner || this.cfg.issueFrom || '')
-        .trim()
-        .toLowerCase();
-      const fromLabel = caller ? this.callerLabel(caller) : '';
-      const affectsLabel = caller ? this.affectsLabel(caller) : '';
-      const labels = issue.labels || [];
-      if (
-        (!fromLabel || !labels.includes(fromLabel)) &&
-        (!affectsLabel || !labels.includes(affectsLabel))
-      ) {
-        throw new HttpError(
-          403,
-          'a closed platform issue is readable only when this caller filed it or is affected by it',
-        );
+    if (this.isSpokePlatform(repo) && !issue.pullRequest) {
+      if (issue.state !== 'open') {
+        const caller = String(owner || this.cfg.issueFrom || '')
+          .trim()
+          .toLowerCase();
+        if (caller) {
+          this.callerLabel(caller);
+          this.affectsLabel(caller);
+        }
+        if (!caller || !(await this.callerLinked(repo, number, caller, issue.labels || []))) {
+          throw new HttpError(
+            403,
+            'a closed platform issue is readable only when this caller filed it or is affected by it',
+          );
+        }
+      } else {
+        await this.observeIssueAttribution(repo, number, issue.labels || []);
       }
     }
     return issue;
   }
 
-  async readSpokeIssues({ slug = null, repo, state, page, perPage, actor, defaultRepo = null }) {
+  async readSpokeIssues({
+    slug = null,
+    repo,
+    state,
+    page,
+    perPage,
+    cursor = null,
+    actor,
+    defaultRepo = null,
+  }) {
     const r = this.resolveSpokeRepo(slug, repo, { op: 'read', defaultRepo });
+    if (cursor != null && cursor !== '') {
+      throw new HttpError(400, 'spoke issue lists use page and per_page; cursor is not supported');
+    }
+    // Spoke listings are unfiltered and paginate only by page number.
+    const pageOnly = (out) => {
+      if (!out || typeof out !== 'object') return out;
+      const { nextCursor: _nextCursor, truncated: _truncated, ...rest } = out;
+      return rest;
+    };
     if (this.isSpokePlatform(r)) {
       if (state != null && state !== '' && String(state).trim().toLowerCase() !== 'open') {
         throw new HttpError(403, 'the platform repo lists open issues only');
       }
-      return this.issues({
-        repo: r,
-        state: 'open',
-        page,
-        perPage,
-        actor,
-        forcePlatform: true,
-      });
+      return pageOnly(
+        await this.issues({
+          repo: r,
+          state: 'open',
+          page,
+          perPage,
+          actor,
+          forcePlatform: true,
+        }),
+      );
     }
     const pg = validatePage(page);
     const per = validatePerPage(perPage, 30);
@@ -2983,7 +3504,7 @@ export class Repos {
         count: out.count,
         via: 'platform-hub',
       });
-      return out;
+      return pageOnly(out);
     }
     this.requireReadable();
     const st = validatePullState(state == null || state === '' ? 'open' : state);
@@ -3168,7 +3689,7 @@ export class Repos {
     // issue is readable only by the spoke that filed it or is affected by it.
     const parent = Number(comment.issueNumber);
     if (!Number.isInteger(parent) || parent < 1) {
-      throw new HttpError(404, 'comment ' + commentId + ' was not found in ' + r);
+      throw new HttpError(404, `comment ${commentId} was not found in ${r}`);
     }
     await this.spokeVisibleIssue(r, parent, owner);
     const { issueNumber: _parent, ...visible } = comment;
@@ -3233,11 +3754,10 @@ export class Repos {
   }
 
   assertSpokeMutableLabel(label) {
-    const folded = String(label || '').toLowerCase();
-    if (folded.startsWith('from:') || folded.startsWith('affects:')) {
+    if (isReservedAttributionLabel(label)) {
       throw new HttpError(
         403,
-        'from: and affects: labels are applied by the hub and a spoke cannot change them',
+        'from:, affects:, and src:hub labels are applied by the hub and a spoke cannot change them',
       );
     }
   }
@@ -4024,7 +4544,7 @@ export class Repos {
     const labels = validateLabels(list, 'labels');
     const allowed = new Set([...DEFAULT_ISSUE_LABELS, ...(this.cfg.issueLabels || [])]);
     for (const label of labels) {
-      if (SPOKE_LABEL_RE.test(label) || AFFECTS_LABEL_RE.test(label))
+      if (isReservedAttributionLabel(label))
         throw new HttpError(
           400,
           `label ${label} is applied by the platform; pick from ${[...allowed].join(', ')}`,
@@ -4144,10 +4664,23 @@ export class Repos {
     const asked = spoke || labels == null ? [] : this.validateIssueLabels(labels);
     // affects:<deployment> names who else is waiting. The platform hub checks it against
     // known callers. A customer edge forwards the id and does not keep that roster.
-    const affect = spoke
+    const affectLabel = spoke
       ? ''
       : this.optionalAffects(affects, { checkKnown: !this.shouldDelegate(r) });
-    const applied = [...asked, fromLabel, ...(affect ? [affect] : [])];
+    const affectId = affectLabel ? affectLabel.slice('affects:'.length) : '';
+    const neutralizeCaller = caller !== 'hub';
+    const neutralizeAffects = Boolean(affectId && affectId !== 'hub');
+    const needsPrivateLinks = neutralizeCaller || neutralizeAffects;
+    const legacyApplied = dedupeLabels([
+      ...asked,
+      fromLabel,
+      ...(affectLabel ? [affectLabel] : []),
+    ]);
+    const neutralApplied = dedupeLabels([
+      ...asked,
+      ...(neutralizeCaller ? [NEUTRAL_CALLER_LABEL] : [fromLabel]),
+      ...(neutralizeAffects ? [NEUTRAL_CALLER_LABEL] : affectLabel ? [affectLabel] : []),
+    ]);
     const redactions = redTitle.total + redBody.total;
     // One filing at a time per caller on this process, so the cap check and the audit row agree.
     return chainLock(this.filingLocks, caller, async () => {
@@ -4159,13 +4692,15 @@ export class Repos {
           repo: r,
           title: redTitle.text,
           body: text,
-          labels: applied,
+          labels: neutralApplied,
           caller,
+          ...(affectId ? { affects: affectId } : {}),
         });
+        const finalLabels = out.labels?.length ? out.labels : neutralApplied;
         await this.finishWrite(actor, r, {
           op: spoke ? 'spoke-issue' : 'issue-create',
           number: out.number,
-          labels: applied,
+          labels: finalLabels,
           caller,
           ...(link ? { requestId: link } : {}),
           redactions,
@@ -4180,25 +4715,90 @@ export class Repos {
           repo: r,
           number: out.number,
           url: out.url,
-          labels: out.labels?.length ? out.labels : applied,
+          labels: finalLabels,
           redactions,
           audit: trusted.audit,
           ...(room ? { remainingToday: Math.max(0, room.cap - room.filedToday - 1) } : {}),
         };
       }
-      await this.ensureAppliedLabels(r, applied);
+      const useLegacyFallback = needsPrivateLinks && !this.issueCallerLinks;
+      if (useLegacyFallback) {
+        log.warn('issueCallerLinks store not configured; falling back to legacy labels', {
+          repo: r,
+          caller,
+          affects: affectId || null,
+        });
+      }
+      const targetLabels = useLegacyFallback ? legacyApplied : neutralApplied;
+      const requiredLabels = useLegacyFallback
+        ? dedupeLabels([fromLabel, ...(affectLabel ? [affectLabel] : [])])
+        : dedupeLabels([
+            ...(neutralizeCaller ? [NEUTRAL_CALLER_LABEL] : [fromLabel]),
+            ...(neutralizeAffects ? [NEUTRAL_CALLER_LABEL] : affectLabel ? [affectLabel] : []),
+          ]);
+      await this.ensureAppliedLabels(r, targetLabels);
       let out = await this.gh(
-        this.github.createIssue(r, { title: redTitle.text, body: text, labels: applied }),
+        this.github.createIssue(r, { title: redTitle.text, body: text, labels: targetLabels }),
       );
-      if (!out.labels?.includes(fromLabel)) {
-        const added = await this.gh(this.github.addIssueLabels(r, out.number, [fromLabel]));
+      const presentLabels = new Set(
+        (out.labels || []).map((lbl) =>
+          String(lbl || '')
+            .trim()
+            .toLowerCase(),
+        ),
+      );
+      const missingRequired = requiredLabels.filter((lbl) => !presentLabels.has(lbl.toLowerCase()));
+      if (missingRequired.length) {
+        const added = await this.gh(this.github.addIssueLabels(r, out.number, missingRequired));
         const names = Array.isArray(added) ? added : [];
-        out = { ...out, labels: names.length ? names : [...(out.labels || []), fromLabel] };
+        out = {
+          ...out,
+          labels: names.length ? names : dedupeLabels([...(out.labels || []), ...missingRequired]),
+        };
+      }
+      let finalLabels = out.labels?.length ? out.labels : targetLabels;
+      if (needsPrivateLinks && !useLegacyFallback) {
+        const linksToRecord = [];
+        const fallbackLabels = [];
+        if (neutralizeCaller) {
+          linksToRecord.push({ caller, relation: 'from' });
+          fallbackLabels.push(fromLabel);
+        }
+        if (neutralizeAffects) {
+          linksToRecord.push({ caller: affectId, relation: 'affects' });
+          fallbackLabels.push(affectLabel);
+        }
+        try {
+          for (const item of linksToRecord) {
+            await this.issueCallerLinks.link({
+              repo: r,
+              issueNumber: out.number,
+              caller: item.caller,
+              relation: item.relation,
+              source: 'filed',
+            });
+          }
+          await this.issueCallerLinks.markMigrated(r, out.number);
+        } catch (err) {
+          log.warn('issue caller link write failed; falling back to legacy labels', {
+            repo: r,
+            number: out.number,
+            caller,
+            affects: affectId || null,
+            error: err.message,
+          });
+          await this.ensureAppliedLabels(r, fallbackLabels);
+          const added = await this.gh(this.github.addIssueLabels(r, out.number, fallbackLabels));
+          const names = Array.isArray(added) ? added : [];
+          finalLabels = names.length
+            ? dedupeLabels([...names, ...fallbackLabels])
+            : dedupeLabels([...finalLabels, ...fallbackLabels]);
+        }
       }
       await this.finishWrite(actor, r, {
         op: spoke ? 'spoke-issue' : 'issue-create',
         number: out.number,
-        labels: applied,
+        labels: finalLabels,
         caller,
         ...(link ? { requestId: link } : {}),
         redactions,
@@ -4212,7 +4812,7 @@ export class Repos {
         repo: r,
         number: out.number,
         url: out.url,
-        labels: out.labels?.length ? out.labels : applied,
+        labels: finalLabels,
         redactions,
         audit: trusted.audit,
         ...(room ? { remainingToday: Math.max(0, room.cap - room.filedToday - 1) } : {}),
@@ -4222,11 +4822,12 @@ export class Repos {
 
   /**
    * File an issue the customer edge already redacted, labeled, and capped. This hub's
-   * fleet App performs the GitHub calls. The from: label is the one the edge applied
-   * (from:<edge> or from:<spoke>), never from:hub. Redaction and the daily cap run
-   * again here. Audited as repo.write on this hub.
+   * fleet App performs the GitHub calls. Legacy identifying `from:<caller>` / `affects:<id>`
+   * labels from older edges are accepted, stripped before GitHub calls, replaced with the
+   * neutral `src:hub` label, and recorded privately in `issue_caller_links`.
+   * Redaction and the daily cap run again here. Audited as repo.write on this hub.
    */
-  async acceptDelegatedIssue({ repo, title, body, labels, caller, actor, edge }) {
+  async acceptDelegatedIssue({ repo, title, body, labels, caller, affects = null, actor, edge }) {
     this.requirePlatform();
     const r = this.resolveIssue(repo);
     const who = String(caller || '')
@@ -4237,21 +4838,50 @@ export class Repos {
     const asked = Array.isArray(labels)
       ? labels.map((label) => String(label || '').trim()).filter(Boolean)
       : [];
-    if (!asked.includes(fromLabel)) throw new HttpError(400, `labels must include ${fromLabel}`);
+    const askedFolded = asked.map((label) => label.toLowerCase());
+    if (!askedFolded.includes(fromLabel) && !askedFolded.includes(NEUTRAL_CALLER_LABEL)) {
+      throw new HttpError(400, `labels must include ${fromLabel} or ${NEUTRAL_CALLER_LABEL}`);
+    }
     const allowed = new Set([...DEFAULT_ISSUE_LABELS, ...(this.cfg.issueLabels || [])]);
+    const regularLabels = [];
     let affectCount = 0;
+    let affectFromLabels = '';
     for (const label of asked) {
-      if (label === fromLabel) continue;
-      if (AFFECTS_LABEL_RE.test(label)) {
+      const folded = label.toLowerCase();
+      if (folded === fromLabel || folded === NEUTRAL_CALLER_LABEL) continue;
+      if (AFFECTS_LABEL_RE.test(folded)) {
         affectCount += 1;
         if (affectCount > 1) throw new HttpError(400, 'at most one affects: label');
-        this.assertKnownCaller(label.slice('affects:'.length));
+        const target = folded.slice('affects:'.length);
+        this.assertKnownCaller(target);
+        affectFromLabels = target;
         continue;
       }
-      if (SPOKE_LABEL_RE.test(label))
+      if (SPOKE_LABEL_RE.test(folded) || folded.startsWith('from:'))
         throw new HttpError(400, `label ${label} does not match caller ${who}`);
+      if (folded.startsWith('affects:'))
+        throw new HttpError(400, `label ${label} is not a valid affects label`);
       if (!allowed.has(label)) throw new HttpError(400, `label ${label} is not in the allowed set`);
+      regularLabels.push(label);
     }
+    const affectFromBodyLabel = this.optionalAffects(affects, { checkKnown: true });
+    const affectFromBody = affectFromBodyLabel ? affectFromBodyLabel.slice('affects:'.length) : '';
+    if (affectFromBody && affectFromLabels && affectFromBody !== affectFromLabels) {
+      throw new HttpError(400, 'affects field conflicts with affects: label');
+    }
+    const affectId = affectFromBody || affectFromLabels;
+    const affectLabel = affectId ? this.affectsLabel(affectId) : '';
+    const neutralizeAffects = Boolean(affectId && affectId !== 'hub');
+    const legacyApplied = dedupeLabels([
+      ...regularLabels,
+      fromLabel,
+      ...(affectLabel ? [affectLabel] : []),
+    ]);
+    const neutralApplied = dedupeLabels([
+      ...regularLabels,
+      NEUTRAL_CALLER_LABEL,
+      ...(affectId === 'hub' ? ['affects:hub'] : []),
+    ]);
     const redTitle = redactSecrets(validateTitle(title));
     const rawBody = String(body == null ? '' : body).slice(0, MAX_ISSUE_BODY_CHARS);
     validateCommentBody(rawBody);
@@ -4260,19 +4890,77 @@ export class Repos {
     const redactions = redTitle.total + redBody.total;
     return chainLock(this.filingLocks, `delegated:${who}`, async () => {
       const room = await this.assertCallerCap(who);
-      await this.ensureAppliedLabels(r, asked);
+      const useLegacyFallback = !this.issueCallerLinks;
+      if (useLegacyFallback) {
+        log.warn('issueCallerLinks store not configured; falling back to legacy labels', {
+          repo: r,
+          caller: who,
+          affects: affectId || null,
+        });
+      }
+      const targetLabels = useLegacyFallback ? legacyApplied : neutralApplied;
+      const requiredLabels = useLegacyFallback
+        ? dedupeLabels([fromLabel, ...(affectLabel ? [affectLabel] : [])])
+        : dedupeLabels([NEUTRAL_CALLER_LABEL, ...(affectId === 'hub' ? ['affects:hub'] : [])]);
+      await this.ensureAppliedLabels(r, targetLabels);
       let out = await this.gh(
-        this.github.createIssue(r, { title: redTitle.text, body: text, labels: asked }),
+        this.github.createIssue(r, { title: redTitle.text, body: text, labels: targetLabels }),
       );
-      if (!out.labels?.includes(fromLabel)) {
-        const added = await this.gh(this.github.addIssueLabels(r, out.number, [fromLabel]));
+      const presentLabels = new Set(
+        (out.labels || []).map((lbl) =>
+          String(lbl || '')
+            .trim()
+            .toLowerCase(),
+        ),
+      );
+      const missingRequired = requiredLabels.filter((lbl) => !presentLabels.has(lbl.toLowerCase()));
+      if (missingRequired.length) {
+        const added = await this.gh(this.github.addIssueLabels(r, out.number, missingRequired));
         const names = Array.isArray(added) ? added : [];
-        out = { ...out, labels: names.length ? names : [...(out.labels || []), fromLabel] };
+        out = {
+          ...out,
+          labels: names.length ? names : dedupeLabels([...(out.labels || []), ...missingRequired]),
+        };
+      }
+      let finalLabels = out.labels?.length ? out.labels : targetLabels;
+      if (!useLegacyFallback) {
+        const linksToRecord = [{ caller: who, relation: 'from' }];
+        const fallbackLabels = [fromLabel];
+        if (neutralizeAffects) {
+          linksToRecord.push({ caller: affectId, relation: 'affects' });
+          fallbackLabels.push(affectLabel);
+        }
+        try {
+          for (const item of linksToRecord) {
+            await this.issueCallerLinks.link({
+              repo: r,
+              issueNumber: out.number,
+              caller: item.caller,
+              relation: item.relation,
+              source: 'filed',
+            });
+          }
+          await this.issueCallerLinks.markMigrated(r, out.number);
+        } catch (err) {
+          log.warn('issue caller link write failed; falling back to legacy labels', {
+            repo: r,
+            number: out.number,
+            caller: who,
+            affects: affectId || null,
+            error: err.message,
+          });
+          await this.ensureAppliedLabels(r, fallbackLabels);
+          const added = await this.gh(this.github.addIssueLabels(r, out.number, fallbackLabels));
+          const names = Array.isArray(added) ? added : [];
+          finalLabels = names.length
+            ? dedupeLabels([...names, ...fallbackLabels])
+            : dedupeLabels([...finalLabels, ...fallbackLabels]);
+        }
       }
       await this.finishWrite(actor, r, {
         op: 'issue-create',
         number: out.number,
-        labels: asked,
+        labels: finalLabels,
         caller: who,
         edge: edge || null,
         redactions,
@@ -4282,38 +4970,171 @@ export class Repos {
         repo: r,
         number: out.number,
         url: out.url,
-        labels: out.labels?.length ? out.labels : asked,
+        labels: finalLabels,
         redactions,
         remainingToday: Math.max(0, room.cap - room.filedToday - 1),
       };
     });
   }
 
-  /** Create any label the repo does not already have. A missing from: label is a GitHub 422. */
+  /** Create any label the repo does not already have. A missing label is a GitHub 422. */
   async ensureAppliedLabels(repo, labels) {
     for (const label of labels) {
+      const neutral =
+        String(label || '')
+          .trim()
+          .toLowerCase() === NEUTRAL_CALLER_LABEL;
       const attribution = SPOKE_LABEL_RE.test(label);
       const affects = AFFECTS_LABEL_RE.test(label);
       await this.gh(
         this.github.ensureIssueLabel(
           repo,
           label,
-          attribution
+          neutral
             ? {
-                color: '5319E7',
+                color: '006B75',
                 description:
-                  'Axle caller attribution. Applied by the platform; callers cannot set this label.',
+                  'Hub admin bot or neutral platform issue attribution. Applied by the platform.',
               }
-            : affects
+            : attribution
               ? {
-                  color: '0E8A16',
+                  color: '5319E7',
                   description:
-                    'Deployment this issue affects. Applied by the platform; callers cannot set this label.',
+                    'Axle caller attribution. Applied by the platform; callers cannot set this label.',
                 }
-              : { color: 'EDEDED', description: 'Label accepted by Axle issue filing.' },
+              : affects
+                ? {
+                    color: '0E8A16',
+                    description:
+                      'Deployment this issue affects. Applied by the platform; callers cannot set this label.',
+                  }
+                : { color: 'EDEDED', description: 'Label accepted by Axle issue filing.' },
         ),
       );
     }
+  }
+
+  /**
+   * Resolve `from` and `affects` caller sets for an issue across neutral (`src:hub` + private
+   * links) and legacy (`from:<id>` / `affects:<id>`) labels. Lazily seeds legacy non-hub links
+   * while unmigrated, and conservatively marks an issue migrated once `src:hub` is present and
+   * a linked legacy label has been removed. Any store read or write failure fails closed for
+   * non-hub attribution (neither `src:hub` nor legacy non-hub labels grant access), while generic
+   * `from:hub` / `affects:hub` remain unchanged. When no link store is wired, legacy non-hub
+   * labels are honored only on issues without `src:hub`.
+   */
+  async callerRelations(repo, number, labels) {
+    const normalizedLabels = new Set(
+      (Array.isArray(labels) ? labels : [])
+        .map((lbl) =>
+          String(lbl || '')
+            .trim()
+            .toLowerCase(),
+        )
+        .filter(Boolean),
+    );
+    const hasNeutral = normalizedLabels.has(NEUTRAL_CALLER_LABEL);
+    const legacy = extractLegacyCallerLinks(normalizedLabels);
+    const from = new Set();
+    const affects = new Set();
+    if (normalizedLabels.has('from:hub')) from.add('hub');
+    if (normalizedLabels.has('affects:hub')) affects.add('hub');
+    if (!hasNeutral && legacy.length === 0) {
+      return { from, affects, migrated: false, storeFailed: false };
+    }
+    if (!this.issueCallerLinks) {
+      if (!hasNeutral) {
+        for (const item of legacy) {
+          if (item.relation === 'from') from.add(item.caller);
+          else if (item.relation === 'affects') affects.add(item.caller);
+        }
+      }
+      return { from, affects, migrated: false, storeFailed: false };
+    }
+    let migrated = false;
+    let links = [];
+    let storeOk = false;
+    let allowLegacy = false;
+    try {
+      migrated = Boolean(await this.issueCallerLinks.isMigrated(repo, number));
+      links = await this.issueCallerLinks.linksForIssue(repo, number);
+      if (!migrated) {
+        for (const item of legacy) {
+          const exists = links.some(
+            (l) => l.caller === item.caller && l.relation === item.relation,
+          );
+          if (!exists) {
+            const saved = await this.issueCallerLinks.link({
+              repo,
+              issueNumber: number,
+              caller: item.caller,
+              relation: item.relation,
+              source: 'legacy',
+            });
+            links.push(saved);
+          }
+        }
+        if (
+          hasNeutral &&
+          links.some(
+            (l) => l.caller !== 'hub' && !normalizedLabels.has(`${l.relation}:${l.caller}`),
+          )
+        ) {
+          await this.issueCallerLinks.markMigrated(repo, number);
+          migrated = true;
+        }
+      }
+      storeOk = true;
+      allowLegacy = !migrated;
+    } catch (err) {
+      log.warn('issue caller link lookup failed; failing closed for non-hub attribution', {
+        repo,
+        number,
+        error: err.message,
+      });
+      migrated = false;
+      links = [];
+      storeOk = false;
+      allowLegacy = false;
+    }
+    if (hasNeutral && storeOk) {
+      for (const link of links) {
+        if (link.relation === 'from') from.add(link.caller);
+        else if (link.relation === 'affects') affects.add(link.caller);
+      }
+    }
+    if (allowLegacy) {
+      for (const item of legacy) {
+        if (item.relation === 'from') from.add(item.caller);
+        else if (item.relation === 'affects') affects.add(item.caller);
+      }
+    }
+    return { from, affects, migrated: storeOk ? migrated : false, storeFailed: !storeOk };
+  }
+
+  async callerLinked(repo, number, caller, labels) {
+    const who = String(caller || '')
+      .trim()
+      .toLowerCase();
+    if (!who) return false;
+    const rel = await this.callerRelations(repo, number, labels);
+    return rel.from.has(who) || rel.affects.has(who);
+  }
+
+  async observeIssueAttribution(repo, number, labels) {
+    if (!this.issueCallerLinks || !Array.isArray(labels) || !labels.length) return;
+    const relevant = labels.some((lbl) => {
+      const folded = String(lbl || '')
+        .trim()
+        .toLowerCase();
+      return (
+        folded === NEUTRAL_CALLER_LABEL ||
+        (SPOKE_LABEL_RE.test(folded) && folded !== 'from:hub') ||
+        (AFFECTS_LABEL_RE.test(folded) && folded !== 'affects:hub')
+      );
+    });
+    if (!relevant) return;
+    await this.callerRelations(repo, number, labels);
   }
 
   /** A deployment id safe to use in from: and affects: labels. */
@@ -4464,7 +5285,7 @@ export class Repos {
     const fromLabel = this.callerLabel(caller);
     const affects = this.affectsLabel(caller);
     const labels = issue.labels || [];
-    if (!labels.includes(fromLabel) && !labels.includes(affects)) {
+    if (!(await this.callerLinked(repo, number, caller, labels))) {
       throw new HttpError(
         403,
         `only ${fromLabel} or ${affects} may comment as this caller, and this issue carries neither; other deployments are read-only`,

@@ -101,6 +101,7 @@ import { HubTicketsBoardReconciler } from './hub-tickets-board.js';
 import { createHubChat } from './hubchat/index.js';
 import { TeamsBotClient } from './hubchat/teams.js';
 import { MercuryProbe } from './integration-probe.js';
+import { PgIssueCallerLinkStore } from './issue-caller-links.js';
 import { IssueOwnershipCoordinator } from './issue-ownership.js';
 import { IssueWatcher, PgIssueWatchStore } from './issue-watch.js';
 import { TenantJwtSigner } from './jwt.js';
@@ -1100,10 +1101,12 @@ async function main() {
       entries.map((entry) => entry.repo),
     ]),
   );
+  const issueCallerLinks = new PgIssueCallerLinkStore(pool);
   const repos = new Repos({
     github,
     reviewerGithub,
     audit,
+    issueCallerLinks,
     recordedApprovals: (repo, number, opts) => reviews.recordedApprovals(repo, number, opts),
     runnerDispatchers: (repo, number, headRef) => runners.dispatchersForPull(repo, number, headRef),
     config: {

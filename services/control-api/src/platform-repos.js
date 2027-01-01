@@ -238,12 +238,14 @@ export class PlatformHubClient {
       const detail =
         typeof json.error === 'string' ? json.error.slice(0, 300) : `platform hub ${res.status}`;
       throw new HttpError(
-        res.status === 401 ||
+        res.status === 400 ||
+          res.status === 401 ||
           res.status === 403 ||
           res.status === 404 ||
           res.status === 413 ||
           res.status === 415 ||
-          res.status === 429
+          res.status === 429 ||
+          res.status === 503
           ? res.status
           : 502,
         detail,

@@ -2743,7 +2743,7 @@ paths:
       security: [ { bearer: [] } ]
       summary: list issues on an authorized spoke repo
       description: 'MCP hub_issues / github_list_issues. The platform repo is open-only with pull requests omitted; other authorized repos support state=open|closed|all.'
-      responses: { '200': { description: '{repo, state, count, issues}' }, '403': { description: not this tenant token, repo not authorized, or non-open state on platform repo } }
+      responses: { '200': { description: '{repo, state, page, perPage, count, hasNext, redactions, issues}. Page-based pagination: increment page while hasNext is true.' }, '400': { description: cursor is not supported on this route }, '403': { description: not this tenant token, repo not authorized, or non-open state on platform repo } }
   /api/tenants/{slug}/hub-repo/issues/{number}:
     parameters: [ { name: slug, in: path, required: true, schema: { type: string } }, { name: number, in: path, required: true, schema: { type: integer } }, { name: repo, in: query, schema: { type: string }, description: 'owner/name authorized by this spoke policy. Omitted is the platform repo. Any unauthorized name is 403 and never falls back to the platform object.' } ]
     get:
@@ -5086,9 +5086,17 @@ paths:
     get:
       security: [ { bearer: [] } ]
       summary: open issues on the platform repo for a customer edge
-      description: Same credential as the POST. Open issues only. Pull requests are omitted.
-      parameters: [ { name: repo, in: query, required: true, schema: { type: string } }, { name: state, in: query, schema: { type: string } }, { name: page, in: query, schema: { type: integer } }, { name: per_page, in: query, schema: { type: integer } }, { name: from, in: query, schema: { type: string }, description: 'deployment id; keeps issues labeled from:<id>' }, { name: affects, in: query, schema: { type: string }, description: 'deployment id; keeps issues labeled affects:<id>' }, { name: label, in: query, schema: { type: string }, description: 'single label filter (platform-restricted calls allow verify:testbed only)' } ]
-      responses: { '200': { description: '{issues}' }, '403': { description: not a platform edge, disallowed label, or a non-open state } }
+      description: >-
+        Same credential as the POST. Open issues only. Pull requests are omitted. Optional from
+        and affects match neutral src:hub issues via private issue_caller_links as well as
+        unmigrated legacy from:<id> and affects:<id> labels. Filtered cursor continuations scan at
+        most 5 GitHub pages per stream per request and return nextCursor (or null) plus truncated when
+        GitHub's 100-page limit is reached. Pass cursor back with identical filters (and without
+        page > 1) to continue scanning past 500 candidates without duplicates. Filtered requests
+        using page numbers, including the first page, scan up to GitHub's 100-page limit per
+        stream to fill each page with matches or reach the end.
+      parameters: [ { name: repo, in: query, required: true, schema: { type: string } }, { name: state, in: query, schema: { type: string } }, { name: page, in: query, schema: { type: integer } }, { name: per_page, in: query, schema: { type: integer } }, { name: cursor, in: query, schema: { type: string }, description: 'opaque continuation cursor returned as nextCursor by a previous filtered response; bound to query filters' }, { name: from, in: query, schema: { type: string }, description: 'deployment id; matches neutral linked src:hub issues and unmigrated legacy from:<id> labels' }, { name: affects, in: query, schema: { type: string }, description: 'deployment id; matches neutral linked src:hub issues and unmigrated legacy affects:<id> labels' }, { name: label, in: query, schema: { type: string }, description: 'single label filter (platform-restricted calls allow verify:testbed only)' } ]
+      responses: { '200': { description: '{repo, state, page, perPage, count, hasNext, nextCursor, truncated?, redactions, issues}' }, '400': { description: invalid cursor, filter mismatch, or cursor combined with page > 1 }, '403': { description: not a platform edge, disallowed label, or a non-open state }, '503': { description: issue caller link store unavailable for filtered query } }
   /api/platform-repos/testbed-verify/issues/{number}/report:
     parameters: [ { name: number, in: path, required: true, schema: { type: integer } } ]
     post:
@@ -5371,11 +5379,17 @@ paths:
       security: [ { bearer: [] }, { operator: [] } ]
       summary: issues in an allowlisted repository, paged (hub, repos:read, or tenants:read)
       description: >-
-        Optional from and affects are deployment ids. They keep issues labeled from:<id> and
-        affects:<id>. Omitting them leaves the list unchanged. On the platform repo, when it
-        is not also on REPOS_ALLOWLIST, the list is open issues only and pull requests are omitted.
-      parameters: [ { name: state, in: query, schema: { type: string, enum: [open, closed, all] } }, { name: page, in: query, schema: { type: integer } }, { name: per_page, in: query, schema: { type: integer } }, { name: from, in: query, schema: { type: string }, description: 'deployment id; keeps issues labeled from:<id>' }, { name: affects, in: query, schema: { type: string }, description: 'deployment id; keeps issues labeled affects:<id>' } ]
-      responses: { '200': { description: '{issues}' }, '403': { description: no scope } }
+        Optional from and affects are deployment ids. They match neutral src:hub issues via private
+        issue_caller_links and unmigrated legacy from:<id> / affects:<id> labels. Omitting them
+        leaves the list unchanged. Filtered cursor continuations scan at most 5 GitHub pages per
+        stream per request and return an opaque nextCursor (or null) plus truncated when GitHub's 100-page
+        limit is reached. Pass cursor back with the same filters (and without page > 1) to continue
+        scanning past 500 candidates without duplicates. Filtered requests using page numbers,
+        including the first page, scan up to GitHub's 100-page limit per stream to fill each page
+        with matches or reach the end. On the platform repo, when it is not also
+        on REPOS_ALLOWLIST, the list is open issues only and pull requests are omitted.
+      parameters: [ { name: state, in: query, schema: { type: string, enum: [open, closed, all] } }, { name: page, in: query, schema: { type: integer } }, { name: per_page, in: query, schema: { type: integer } }, { name: cursor, in: query, schema: { type: string }, description: 'opaque continuation cursor returned as nextCursor by a previous filtered response; bound to query filters' }, { name: from, in: query, schema: { type: string }, description: 'deployment id; matches neutral linked src:hub issues and unmigrated legacy from:<id> labels' }, { name: affects, in: query, schema: { type: string }, description: 'deployment id; matches neutral linked src:hub issues and unmigrated legacy affects:<id> labels' } ]
+      responses: { '200': { description: '{repo, state, page, perPage, count, hasNext, nextCursor, truncated?, redactions, issues}' }, '400': { description: invalid cursor, filter mismatch, or cursor combined with page > 1 }, '403': { description: no scope }, '503': { description: issue caller link store unavailable for filtered query } }
     post:
       security: [ { bearer: [] } ]
       summary: create an issue in the issue allowlist (hub-agent, repos:write; MCP repos_issue_create)
@@ -7773,7 +7787,8 @@ paths:
         - { name: page, in: query, schema: { type: integer } }
         - { name: per_page, in: query, schema: { type: integer } }
       responses:
-        '200': { description: '{issues}' }
+        '200': { description: '{repo, state, page, perPage, count, hasNext, redactions, issues}' }
+        '400': { description: cursor is not supported on this route }
         '403': { description: not a platform edge or repo outside spoke read allowlist }
   /api/platform-repos/spoke-reads/issues/{number}:
     parameters: [ { name: number, in: path, required: true, schema: { type: integer } } ]

@@ -440,7 +440,7 @@
       "binding": "hub",
       "scope": "repos:read",
       "confirmation": "none",
-      "summary": "Issues in an allowlisted repo, including pull requests (pullRequest true). The platform repo (default brightwire-ai/axle) is readable on every deployment even when it is not on REPOS_ALLOWLIST: that path lists open issues only and omits pull requests. query.state, query.page, query.per_page. Optional query.from and query.affects are deployment ids and keep issues labeled from:<id> and affects:<id>; omit them and the list is unchanged. Pass query values as strings."
+      "summary": "Issues in an allowlisted repo, including pull requests (pullRequest true). The platform repo (default brightwire-ai/axle) is readable on every deployment even when it is not on REPOS_ALLOWLIST: that path lists open issues only and omits pull requests. query.state, query.page, query.per_page. Optional query.from and query.affects are deployment ids and match neutral src:hub issues via private issue_caller_links as well as unmigrated legacy from:<id> and affects:<id> labels; omit them and the list is unchanged. Filtered from/affects queries return an opaque nextCursor (or null) and truncated flag when GitHub's 100-page limit is reached; pass query.cursor back (with the same filters and without page > 1) to continue scanning past 500 candidates without duplicates. Pass query values as strings."
     },
     {
       "id": "repos.issue",

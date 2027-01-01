@@ -524,7 +524,8 @@ test('hub callers: from:<caller>, rate cap, redaction, customer-edge support lin
     0,
     'a customer edge does not call its own GitHub App for the platform repo',
   );
-  assert.deepEqual(customer.platformHub.calls.at(-1).labels, ['from:acme']);
+  assert.deepEqual(customer.platformHub.calls.at(-1).labels, ['src:hub']);
+  assert.equal(customer.platformHub.calls.at(-1).caller, 'acme');
   assert.equal(customer.platformHub.calls.at(-1).title.includes('ghp_'), false);
 
   // Rate cap is per caller and refuses before GitHub is asked.
@@ -555,7 +556,8 @@ test('hub callers: from:<caller>, rate cap, redaction, customer-edge support lin
   other.audit.events.push(...capped.audit.events);
   const second = await other.repos.createIssue(input);
   assert.equal(other.github.calls.length, 0);
-  assert.deepEqual(other.platformHub.calls.at(-1).labels, ['from:canary']);
+  assert.deepEqual(other.platformHub.calls.at(-1).labels, ['src:hub']);
+  assert.equal(other.platformHub.calls.at(-1).caller, 'canary');
   assert.equal(second.remainingToday, 1);
 
   // Redaction still strips a token from title and body on a customer edge.
@@ -675,7 +677,7 @@ test('hub callers: from:<caller>, rate cap, redaction, customer-edge support lin
     assert.equal(res.status, 201);
     const created = await res.json();
     assert.equal(created.repo, 'brightwire-ai/axle');
-    assert.deepEqual(created.labels, ['from:acme']);
+    assert.deepEqual(created.labels, ['src:hub']);
     assert.ok(created.requestId, 'a customer edge links a hub support request');
     assert.equal(requests.rows.length, 1);
     assert.equal(requests.rows[0].kind, 'support');

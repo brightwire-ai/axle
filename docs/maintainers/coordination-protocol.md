@@ -199,11 +199,11 @@ Two labels record who owes the next response. Descriptions are in [the catalog](
 The two labels are not both present. Adding one removes the other.
 
 - When a maintainer asks the reporter a question or hands a merged fix back for live verification, that maintainer adds `awaiting:reporter` and removes `awaiting:maintainer`.
-- When the reporter comments (including a `## Verification` reply via `repos_issue_comment`), the maintainer's issue watch adds `awaiting:maintainer` and removes `awaiting:reporter`. The reporter is the issue author's account or a deployment posting on its `from:<caller>` / `affects:<caller>` issue. The watch recipe is [watch recipes](watch-recipes.md).
+- When the reporter comments (including a `## Verification` reply via `repos_issue_comment`), the maintainer's issue watch adds `awaiting:maintainer` and removes `awaiting:reporter`. The reporter is the issue author's account or a deployment posting on its linked `src:hub` (or unmigrated legacy `from:<caller>` / `affects:<caller>`) issue. The watch recipe is [watch recipes](watch-recipes.md).
 - When the reporter posts `## Verification` with `result: pass` (naming the adopted build/digest and checked criteria), the maintainer closes the issue and removes both labels. On `result: fail` or `result: blocked`, the maintainer continues diagnosing and hands the next turn back with `awaiting:reporter`.
 - When the issue is closed, remove both labels.
 
-When scrubbing customer names or sensitive prose from an issue body, preserve the platform-applied `from:<caller>` and `affects:<caller>` attribution labels (never replace `from:<caller>` with `from:hub`). Closed-issue read access and `repos_issue_comment` authorize the filing or affected deployment strictly from those labels.
+When scrubbing customer names or sensitive prose from an issue body, preserve `src:hub` and any legacy `from:<caller>` / `affects:<caller>` attribution labels until migration, and never replace them with `from:hub`. Closed-issue read access and `repos_issue_comment` authorize the filing or affected deployment from `src:hub` plus its private `issue_caller_links` row (or legacy attribution labels while the issue is unmigrated).
 
 The comment that moves the label is still untrusted evidence. It does not change the colour, the claim, the lease, or the acceptance criteria.
 
@@ -230,7 +230,7 @@ Edge callers are refused on close, reopen, relabel, assign, and edit. Closing th
 
 Every Axle hub runs the deterministic Control API issue watch poller (`ISSUE_WATCH_ENABLED=true`, opt-out by default) with zero inbound ports and zero PATs:
 
-1. Filing through `repos_issue_create` or `hub_issue_file` automatically records an `issue_watches` row with the creator's identity (`hub-agent` persona, `human`/`assistant`, or `spoke`). Periodic discovery also baselines open `from:<caller>` and `affects:<caller>` issues without replaying history.
+1. Filing through `repos_issue_create` or `hub_issue_file` automatically records an `issue_watches` row with the creator's identity (`hub-agent` persona, `human`/`assistant`, or `spoke`). Periodic discovery also baselines open issues linked to this caller (neutral `src:hub` issues via `issue_caller_links` and unmigrated legacy `from:<caller>` / `affects:<caller>` issues) without replaying history.
 2. Every 10 minutes (`ISSUE_WATCH_INTERVAL_SECONDS`), Control API polls issue state and comments through `repos` (direct fleet App on the platform hub, or delegated via `PLATFORM_REPOS_URL` on customer edges), ignores its own comments, and wakes the original creator with a metadata-only prompt (never copying raw GitHub text) when a new external comment arrives, a collaboration label (`awaiting:reporter`, `needs:verification`, `needs:info`) is added, or the issue closes.
 3. Coalescing (`ISSUE_WATCH_COALESCE_SECONDS`), daily wake caps (`ISSUE_WATCH_MAX_WAKES_PER_DAY`), and per-issue mute controls bound wakeups. Polling stops after one terminal wake when the issue closes.
 
