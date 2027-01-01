@@ -127,7 +127,7 @@
 {{- if not $ucModel }}{{ $ucModel = "litellm/default" }}{{ end }}
 {{- $pluginPaths = append $pluginPaths "/axle/plugins-builtin/user-cron" }}
 {{- $pluginAllow = append $pluginAllow "user-cron" }}
-{{- $ucCfg := dict "enabled" true "maxJobsPerUser" (int ($uc.maxJobsPerUser | default 20)) "minIntervalSeconds" (int ($uc.minIntervalSeconds | default 900)) "timeoutSeconds" (int ($uc.timeoutSeconds | default 300)) "model" $ucModel "agentId" ($uc.agentId | default "main") "toolsAllow" ($uc.toolsAllow | default (list "read" "memory_search" "memory_get")) }}
+{{- $ucCfg := dict "enabled" true "maxJobsPerUser" (int ($uc.maxJobsPerUser | default 20)) "maxJobsGateway" (int ($uc.maxJobsGateway | default 2000)) "minIntervalSeconds" (int ($uc.minIntervalSeconds | default 900)) "timeoutSeconds" (int ($uc.timeoutSeconds | default 300)) "model" $ucModel "agentId" ($uc.agentId | default "main") "toolsAllow" ($uc.toolsAllow | default (list "read" "memory_search" "memory_get")) }}
 {{- $_ := set $pluginEntries "user-cron" (dict "enabled" true "config" $ucCfg "hooks" (dict "allowConversationAccess" true)) }}
 {{- end }}
 {{- /* ---- specialist-router (gateway.specialistRouter, SC04): typed delegate_to_specialist tool

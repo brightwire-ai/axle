@@ -20,6 +20,7 @@ const SESSION_ROUTE_RE = /:(msteams|mattermost):(channel|direct|dm|user):(.+)$/i
 const DEFAULTS = Object.freeze({
   enabled: false,
   maxJobsPerUser: 20,
+  maxJobsGateway: 2000,
   minIntervalSeconds: 900,
   timeoutSeconds: 300,
   model: "litellm/default",
@@ -31,6 +32,7 @@ function defaultConfig() {
   return {
     enabled: DEFAULTS.enabled,
     maxJobsPerUser: DEFAULTS.maxJobsPerUser,
+    maxJobsGateway: DEFAULTS.maxJobsGateway,
     minIntervalSeconds: DEFAULTS.minIntervalSeconds,
     timeoutSeconds: DEFAULTS.timeoutSeconds,
     model: DEFAULTS.model,
@@ -51,6 +53,7 @@ function normalizeConfig(raw) {
   const cfg = defaultConfig();
   cfg.enabled = src.enabled === true;
   cfg.maxJobsPerUser = clampInt(src.maxJobsPerUser, 1, 200, DEFAULTS.maxJobsPerUser);
+  cfg.maxJobsGateway = clampInt(src.maxJobsGateway, 1, 100000, DEFAULTS.maxJobsGateway);
   cfg.minIntervalSeconds = clampInt(src.minIntervalSeconds, 60, 86400, DEFAULTS.minIntervalSeconds);
   cfg.timeoutSeconds = clampInt(src.timeoutSeconds, 60, 900, DEFAULTS.timeoutSeconds);
   if (typeof src.model === "string" && /^[A-Za-z0-9._/:-]{1,100}$/.test(src.model)) cfg.model = src.model;
@@ -93,6 +96,14 @@ function normalizeUserId(value) {
 
 function ownerTag(userId) {
   return `[[user:${userId}]]`;
+}
+
+/** Channel identity tag used by the identity plugin (`msteams:<id>` / `mm:<id>`). */
+function ownerIdentityTag(caller) {
+  if (!caller || !caller.userId) return null;
+  if (caller.channel === "msteams") return `msteams:${caller.userId}`;
+  if (caller.channel === "mattermost") return `mm:${caller.userId}`;
+  return null;
 }
 
 function expandField(field, min, max) {
@@ -193,6 +204,20 @@ function isUserJob(job, userId) {
   if (!job || typeof job !== "object") return false;
   if (job.declarationKey) return false;
   return String(job.description || "").includes(ownerTag(userId));
+}
+
+function isAnyUserJob(job) {
+  if (!job || typeof job !== "object") return false;
+  if (job.declarationKey) return false;
+  return /\[\[user:[^\]]+\]\]/.test(String(job.description || ""));
+}
+
+function perUserCapMessage(maxJobsPerUser) {
+  return `refused: you already have ${maxJobsPerUser} reminders; pause or delete one first`;
+}
+
+function gatewayCapMessage(maxJobsGateway) {
+  return `refused: this gateway already holds ${maxJobsGateway} reminders; pause or delete one first`;
 }
 
 function parseCronList(text) {
@@ -361,11 +386,15 @@ module.exports = {
   normalizeToolName,
   normalizeUserId,
   ownerTag,
+  ownerIdentityTag,
   expandField,
   cronMinIntervalSeconds,
   deliveryFromSessionKey,
   resolveCaller,
   isUserJob,
+  isAnyUserJob,
+  perUserCapMessage,
+  gatewayCapMessage,
   parseCronList,
   publicJob,
   planAdd,

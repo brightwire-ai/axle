@@ -19,6 +19,17 @@
         "maximum": 200,
         "default": 20
       },
+      "maxJobsGateway": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100000,
+        "default": 2000,
+        "description": "Gateway-wide maximum of person-scoped reminder jobs. Defaults to a generous cap."
+      },
+      "identityStateDir": {
+        "type": "string",
+        "description": "Directory shared with the identity plugin. User-job owner records are stored under user-cron-owners/."
+      },
       "minIntervalSeconds": {
         "type": "integer",
         "minimum": 60,

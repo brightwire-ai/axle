@@ -31,6 +31,7 @@ assert entry["hooks"]["allowConversationAccess"] is True
 cfg = entry["config"]
 assert cfg["enabled"] is True
 assert cfg["maxJobsPerUser"] == 20
+assert cfg["maxJobsGateway"] == 2000
 assert cfg["minIntervalSeconds"] == 900
 assert cfg["timeoutSeconds"] == 300
 assert cfg["model"] == "litellm/default"
@@ -40,13 +41,14 @@ assert "cron" not in c["tools"]["deny"]
 print("user cron enabled")
 PY
 
-render --set gateway.userCron.enabled=true --set gateway.userCron.model=litellm/kimi-k3-high --set gateway.userCron.maxJobsPerUser=5 --set gateway.userCron.minIntervalSeconds=3600 > "$out"
+render --set gateway.userCron.enabled=true --set gateway.userCron.model=litellm/kimi-k3-high --set gateway.userCron.maxJobsPerUser=5 --set gateway.userCron.maxJobsGateway=50 --set gateway.userCron.minIntervalSeconds=3600 > "$out"
 extract_base_config "$out" "$cfg"
 python3 - "$cfg" <<'PY'
 import json, sys
 cfg = json.load(open(sys.argv[1]))["plugins"]["entries"]["user-cron"]["config"]
 assert cfg["model"] == "litellm/kimi-k3-high"
 assert cfg["maxJobsPerUser"] == 5
+assert cfg["maxJobsGateway"] == 50
 assert cfg["minIntervalSeconds"] == 3600
 print("user cron overrides")
 PY
