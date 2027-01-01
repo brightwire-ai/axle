@@ -459,13 +459,24 @@ if (
 migrate_home = os.path.realpath(
     os.environ.get("MIGRATE_HOME", os.path.expanduser("~/axle-migrate"))
 )
-out = a.out or os.path.join(migrate_home, slug, f"sql-prepare-{slug}.yaml")
-out_real = os.path.realpath(out)
-if out_real != migrate_home and not out_real.startswith(migrate_home + os.sep):
-    sys.exit("output path must stay inside the migration folder")
+if a.out:
+    abs_out = os.path.abspath(a.out)
+    if os.path.lexists(abs_out) and os.path.islink(abs_out):
+        sys.exit("output path must not be a symlink")
+    parent = os.path.dirname(abs_out) or os.curdir
+    if not os.path.isdir(parent):
+        sys.exit("output parent directory does not exist")
+    out_real = os.path.join(os.path.realpath(parent), os.path.basename(abs_out))
+    if os.path.lexists(out_real) and os.path.islink(out_real):
+        sys.exit("output path must not be a symlink")
+else:
+    out_real = os.path.join(migrate_home, slug, f"sql-prepare-{slug}.yaml")
+    out_real = os.path.realpath(out_real)
+    if out_real != migrate_home and not out_real.startswith(migrate_home + os.sep):
+        sys.exit("output path must stay inside the migration folder")
+    os.makedirs(os.path.dirname(out_real), exist_ok=True)
 if os.path.isdir(out_real):
-    sys.exit("output path must be a file inside the migration folder")
-os.makedirs(os.path.dirname(out_real), exist_ok=True)
+    sys.exit("output path must be a file")
 with open(out_real, "w") as f:
     f.write(yaml)
 out = out_real

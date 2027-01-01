@@ -180,7 +180,27 @@ class GenSqlPrepare(unittest.TestCase):
                 self.assertNotEqual(proc.returncode, 0, slug)
                 self.assertFalse(out.exists(), slug)
 
-    def test_output_path_stays_inside_the_migration_folder(self):
+    def test_default_output_stays_inside_the_migration_folder(self):
+        home = self.tmp / "migrate-home"
+        home.mkdir()
+        self.env["MIGRATE_HOME"] = str(home)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(GEN),
+                "alpha-one",
+                "planka",
+                "--host",
+                "10.0.0.5",
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((home / "alpha-one" / "sql-prepare-alpha-one.yaml").is_file())
+
+    def test_explicit_out_path_is_honored_outside_the_migration_folder(self):
         home = self.tmp / "migrate-home"
         home.mkdir()
         self.env["MIGRATE_HOME"] = str(home)
@@ -200,9 +220,17 @@ class GenSqlPrepare(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertFalse(outside.exists())
-        traversal = home / "alpha-one" / ".." / ".." / "escape.yaml"
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(outside.is_file())
+
+    def test_explicit_out_refuses_a_symlink_or_missing_parent(self):
+        home = self.tmp / "migrate-home"
+        home.mkdir()
+        self.env["MIGRATE_HOME"] = str(home)
+        target = self.tmp / "real.yaml"
+        target.write_text("keep\n")
+        link = self.tmp / "link.yaml"
+        link.symlink_to(target)
         proc = subprocess.run(
             [
                 sys.executable,
@@ -212,14 +240,32 @@ class GenSqlPrepare(unittest.TestCase):
                 "--host",
                 "10.0.0.5",
                 "--out",
-                str(traversal),
+                str(link),
             ],
             env=self.env,
             capture_output=True,
             text=True,
         )
         self.assertNotEqual(proc.returncode, 0)
-        self.assertFalse((self.tmp / "escape.yaml").exists())
+        self.assertEqual(target.read_text(), "keep\n")
+        missing_parent = self.tmp / "no-such-dir" / "out.yaml"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(GEN),
+                "alpha-one",
+                "planka",
+                "--host",
+                "10.0.0.5",
+                "--out",
+                str(missing_parent),
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse(missing_parent.exists())
 
 
 class GenSqlPreparePlatform(unittest.TestCase):
