@@ -74,7 +74,7 @@ On `repos_issues`, pass query values as strings:
 - `affects` `tenant-d` lists open issues waiting on that deployment (neutral `src:hub` issues linked
   in `issue_caller_links` and unmigrated legacy `affects:tenant-d` issues).
 - Both together keep issues matching both relations.
-- Filtered queries scan at most 5 GitHub pages (100 items each) per stream per request and return
+- Filtered cursor continuations scan at most 5 GitHub pages (100 items each) per stream per request and return
   an opaque `nextCursor` (or `null`) alongside `hasNext` and `truncated`. Pass `cursor` back with
   the same filters (and without `page > 1`) to resume where the previous scan stopped without
   rescanning earlier pages or duplicating/losing matches. Invalid cursors, filter mismatches, and
@@ -85,9 +85,9 @@ On `repos_issues`, pass query values as strings:
   pages up to `discoveryMaxPages` (default 20) and stops if a hub returns no cursor or repeats a
   cursor.
 
-- Filtered requests that use a numeric page greater than 1 rescan from the beginning and may
-  read up to GitHub's 100-page limit per stream, so existing page-number clients can reach later
-  pages. Prefer a cursor, which does not rescan. Cursors use positions in a live list; an issue
+- Filtered requests that use page numbers, including the first page, rescan from the beginning
+  and may read up to GitHub's 100-page limit per stream. Each numeric page returns a full page of
+  matches unless the results end, including when matches are sparse. Prefer a cursor, which does not rescan. Cursors use positions in a live list; an issue
   updated between requests can shift those positions.
 
 Set `affects` at create time. It is a deployment id, not a label string. `from:*`, `affects:*`, and

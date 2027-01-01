@@ -1182,34 +1182,79 @@ test('cursor pagination retrieves >500 matching and sparse issues exactly once w
     actor: 'hub-agent:main',
     forcePlatform: true,
   });
-  assert.deepEqual(first.issues, []);
-  assert.equal(first.hasNext, true);
-  assert.ok(first.nextCursor);
+  // The initial page-number request fills its page, so a later numeric page cannot skip matches.
+  assert.deepEqual(
+    first.issues.map((i) => i.number),
+    [10],
+  );
+  assert.equal(first.hasNext, false);
+  assert.equal(first.nextCursor, null);
   const firstNeutralPages = sparseGh.calls
     .filter((c) => c.name === 'listIssues' && c.labels?.includes(NEUTRAL_CALLER_LABEL))
     .map((c) => c.page);
-  assert.deepEqual(firstNeutralPages, [1, 2, 3, 4, 5]);
+  assert.deepEqual(firstNeutralPages, [1, 2, 3, 4, 5, 6, 7]);
 
   sparseGh.calls.length = 0;
-  const second = await sparseRepos.issues({
+  // Cursor continuations remain bounded: start after an early match and cross a long
+  // stretch of non-matching issues.
+  sparse[650] = { state: 'open', labels: [NEUTRAL_CALLER_LABEL] };
+  await sparseLinks.link({
+    repo: REPO,
+    issueNumber: 650,
+    caller: 'acme',
+    relation: 'from',
+    source: 'filed',
+  });
+  const freshGh = makeGitHub(sparse);
+  const fresh = makeRepos({ github: freshGh, links: sparseLinks }).repos;
+  const head = await fresh.issues({
     repo: 'axle',
     from: 'acme',
-    perPage: 10,
-    cursor: first.nextCursor,
+    perPage: 1,
     actor: 'hub-agent:main',
     forcePlatform: true,
   });
   assert.deepEqual(
-    second.issues.map((i) => i.number),
-    [10],
+    head.issues.map((i) => i.number),
+    [650],
   );
-  assert.equal(second.hasNext, false);
-  assert.equal(second.nextCursor, null);
-  assert.equal(second.truncated, false);
-  const secondNeutralPages = sparseGh.calls
+  assert.ok(head.nextCursor);
+  freshGh.calls.length = 0;
+  const second = await fresh.issues({
+    repo: 'axle',
+    from: 'acme',
+    perPage: 10,
+    cursor: head.nextCursor,
+    actor: 'hub-agent:main',
+    forcePlatform: true,
+  });
+  assert.deepEqual(second.issues, []);
+  assert.equal(second.hasNext, true);
+  assert.ok(second.nextCursor);
+  const secondNeutralPages = freshGh.calls
     .filter((c) => c.name === 'listIssues' && c.labels?.includes(NEUTRAL_CALLER_LABEL))
     .map((c) => c.page);
-  assert.deepEqual(secondNeutralPages, [6, 7]);
+  assert.deepEqual(secondNeutralPages, [2, 3, 4, 5, 6]);
+  freshGh.calls.length = 0;
+  const third = await fresh.issues({
+    repo: 'axle',
+    from: 'acme',
+    perPage: 10,
+    cursor: second.nextCursor,
+    actor: 'hub-agent:main',
+    forcePlatform: true,
+  });
+  assert.deepEqual(
+    third.issues.map((i) => i.number),
+    [10],
+  );
+  assert.equal(third.hasNext, false);
+  assert.equal(third.nextCursor, null);
+  assert.equal(third.truncated, false);
+  const thirdNeutralPages = freshGh.calls
+    .filter((c) => c.name === 'listIssues' && c.labels?.includes(NEUTRAL_CALLER_LABEL))
+    .map((c) => c.page);
+  assert.deepEqual(thirdNeutralPages, [7]);
 });
 
 test('cursor stops explicitly at GitHub 100-page cap without repeating page 100', async () => {

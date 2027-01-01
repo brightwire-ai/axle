@@ -644,3 +644,34 @@ test('a cursor from one filter is refused for another filter, and store failure 
     (err) => err.status === 503,
   );
 });
+
+test('page-number traversal returns every sparse match exactly once', async () => {
+  const specs = [];
+  const expected = [];
+  for (let n = 1200; n >= 1; n--) {
+    const match = n % 100 === 0;
+    specs.push({
+      n,
+      labels: [NEUTRAL_CALLER_LABEL],
+      from: [match ? 'acme' : 'beta'],
+      migrated: true,
+    });
+    if (match) expected.push(n);
+  }
+  const { repos } = await build(specs);
+  const first = await repos.issues({
+    repo: 'axle',
+    from: 'acme',
+    perPage: 10,
+    page: 1,
+    actor: ACTOR,
+    forcePlatform: true,
+  });
+  assert.deepEqual(
+    first.issues.map((i) => i.number),
+    expected.slice(0, 10),
+  );
+  assert.equal(first.hasNext, true);
+  const got = await traversePages(repos, { from: 'acme' }, 10, { maxSteps: 10 });
+  assertExactlyOnce(got, expected, 'sparse numeric traversal');
+});

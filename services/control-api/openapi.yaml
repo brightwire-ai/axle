@@ -5089,10 +5089,12 @@ paths:
       description: >-
         Same credential as the POST. Open issues only. Pull requests are omitted. Optional from
         and affects match neutral src:hub issues via private issue_caller_links as well as
-        unmigrated legacy from:<id> and affects:<id> labels. Filtered queries scan at most 5
-        GitHub pages per stream per request and return nextCursor (or null) plus truncated when
+        unmigrated legacy from:<id> and affects:<id> labels. Filtered cursor continuations scan at
+        most 5 GitHub pages per stream per request and return nextCursor (or null) plus truncated when
         GitHub's 100-page limit is reached. Pass cursor back with identical filters (and without
-        page > 1) to continue scanning past 500 candidates without duplicates.
+        page > 1) to continue scanning past 500 candidates without duplicates. Filtered requests
+        using page numbers, including the first page, scan up to GitHub's 100-page limit per
+        stream to fill each page with matches or reach the end.
       parameters: [ { name: repo, in: query, required: true, schema: { type: string } }, { name: state, in: query, schema: { type: string } }, { name: page, in: query, schema: { type: integer } }, { name: per_page, in: query, schema: { type: integer } }, { name: cursor, in: query, schema: { type: string }, description: 'opaque continuation cursor returned as nextCursor by a previous filtered response; bound to query filters' }, { name: from, in: query, schema: { type: string }, description: 'deployment id; matches neutral linked src:hub issues and unmigrated legacy from:<id> labels' }, { name: affects, in: query, schema: { type: string }, description: 'deployment id; matches neutral linked src:hub issues and unmigrated legacy affects:<id> labels' }, { name: label, in: query, schema: { type: string }, description: 'single label filter (platform-restricted calls allow verify:testbed only)' } ]
       responses: { '200': { description: '{repo, state, page, perPage, count, hasNext, nextCursor, truncated?, redactions, issues}' }, '400': { description: invalid cursor, filter mismatch, or cursor combined with page > 1 }, '403': { description: not a platform edge, disallowed label, or a non-open state }, '503': { description: issue caller link store unavailable for filtered query } }
   /api/platform-repos/testbed-verify/issues/{number}/report:
@@ -5379,10 +5381,12 @@ paths:
       description: >-
         Optional from and affects are deployment ids. They match neutral src:hub issues via private
         issue_caller_links and unmigrated legacy from:<id> / affects:<id> labels. Omitting them
-        leaves the list unchanged. Filtered queries scan at most 5 GitHub pages per stream per
-        request and return an opaque nextCursor (or null) plus truncated when GitHub's 100-page
+        leaves the list unchanged. Filtered cursor continuations scan at most 5 GitHub pages per
+        stream per request and return an opaque nextCursor (or null) plus truncated when GitHub's 100-page
         limit is reached. Pass cursor back with the same filters (and without page > 1) to continue
-        scanning past 500 candidates without duplicates. On the platform repo, when it is not also
+        scanning past 500 candidates without duplicates. Filtered requests using page numbers,
+        including the first page, scan up to GitHub's 100-page limit per stream to fill each page
+        with matches or reach the end. On the platform repo, when it is not also
         on REPOS_ALLOWLIST, the list is open issues only and pull requests are omitted.
       parameters: [ { name: state, in: query, schema: { type: string, enum: [open, closed, all] } }, { name: page, in: query, schema: { type: integer } }, { name: per_page, in: query, schema: { type: integer } }, { name: cursor, in: query, schema: { type: string }, description: 'opaque continuation cursor returned as nextCursor by a previous filtered response; bound to query filters' }, { name: from, in: query, schema: { type: string }, description: 'deployment id; matches neutral linked src:hub issues and unmigrated legacy from:<id> labels' }, { name: affects, in: query, schema: { type: string }, description: 'deployment id; matches neutral linked src:hub issues and unmigrated legacy affects:<id> labels' } ]
       responses: { '200': { description: '{repo, state, page, perPage, count, hasNext, nextCursor, truncated?, redactions, issues}' }, '400': { description: invalid cursor, filter mismatch, or cursor combined with page > 1 }, '403': { description: no scope }, '503': { description: issue caller link store unavailable for filtered query } }
