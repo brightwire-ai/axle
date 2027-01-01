@@ -29,7 +29,12 @@ make push-dev REGISTRY=oci://<region>-docker.pkg.dev/<project>/<charts-repo> FLE
 make push-dev CHARTS="axle-hub axle-spoke" FLEET_DIR=../<org>-fleet        # registry from versions.yaml
 make push-dev CHARTS=axle-hub DRY_RUN=1                                     # plan only, nothing pushed
 ALLOW_UNMERGED=1 make push-dev CHARTS=axle-spoke ...                        # branch build for a soak (unique version, so safe)
+ALLOW_RELEASED_PIN=1 make push-dev CHARTS=axle-hub FLEET_DIR=../<org>-fleet  # rewrite a released pin
 ```
+
+The fleet checkout must be clean, including untracked files. `ci/push-dev.sh` refuses to continue when that checkout has changes it did not make, stages only the pin files it writes, and signs the pin commit off.
+
+A pin moves only when it already holds a `0.0.0-dev` version. A released pin stays unchanged unless `ALLOW_RELEASED_PIN=1`.
 
 Prerequisites: `helm` logged in to the registry (`gcloud auth print-access-token |
 helm registry login -u oauth2accesstoken --password-stdin <region>-docker.pkg.dev`), a

@@ -25,7 +25,7 @@ The `lint` job in `.github/workflows/ci.yml` runs `make lint` and fails when it 
 
 Real customer names are never checked in. The layering pattern, `ci/pack_public_guard.py`, `packs/tools/lint-skill.sh` and the fleet layering test hold placeholders only. When the `SCRUB_DENYLIST` environment variable is set (the repository secret of that name, in the format `tools/oss/scan.sh` reads), each of them also checks the real names and reports a hit by path and line only. Pull request CI never receives the secret (no `pull_request` workflow references secrets), so there each guard prints a note that the real-name check did not run. `.github/workflows/real-names.yml` runs the guards with the secret on the merge queue, on `main` and daily, and fails when the secret is missing.
 
-Versions are pinned in `ci/lint-versions.env`.
+Versions are pinned in `ci/lint-versions.env`. Download checksums for those versions and the platforms `ci/lint-tools.sh` supports are pinned in `ci/lint-tool-checksums.env`. The installer verifies each download before use and fails closed on a mismatch.
 
 | Check | What | Autofix |
 |---|---|---|
