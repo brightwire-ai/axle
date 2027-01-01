@@ -13,8 +13,8 @@ const creds: TenantCreds = {
   apiKey: 'key-alpha',
 };
 
-const CARD_ID = '1893127328955893449';
-const BOARD_ID = '1893127328955893450';
+const CARD_ID = '9000000000000001070';
+const BOARD_ID = '9000000000000001071';
 const DOT_SEGMENTS = ['.', '..', '%2e', '%2e%2e', '.%2e', '%2E%2E'] as const;
 
 function jsonResponse(status: number, body: unknown): Response {
