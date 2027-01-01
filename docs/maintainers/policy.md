@@ -50,7 +50,7 @@ The comment shape, the `agent:running` label, and the coding agent's later comme
 
 A maintainer sizes concurrency to the quota it has available.
 
-Decide how many coding agents and runners to run at once from the quota this maintainer has left. Do not start work the quota cannot finish. Do not borrow another maintainer's quota, and do not share one.
+Decide how many coding agents and runners to run at once from the quota this maintainer has left. Do not start work the quota cannot finish. Do not borrow another maintainer's quota, and do not share one. Maintainers on a periodic quota follow the [quota-aware duty modes](external-maintainers.md#quota-aware-duty-modes).
 
 **Rationale.** Throughput comes from sizing work inside available quota. A swarm larger than the quota stalls the queue and other maintainers.
 
