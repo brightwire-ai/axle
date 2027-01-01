@@ -6,7 +6,49 @@ import { type Config, generate, type Headers, ImageError, input } from './genera
 import { TenantHeader } from './tenant-header.js';
 
 export const TOOL_NAMES = ['image_generate'];
-export function createApp(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch) {
+export const DEFAULT_MAX_PER_TENANT_PER_DAY = 50;
+export const DAILY_LIMIT_MESSAGE = 'daily image limit reached for this tenant';
+
+export function parseMaxPerTenantPerDay(raw: string | undefined): number {
+  if (raw === undefined || raw === '') return DEFAULT_MAX_PER_TENANT_PER_DAY;
+  if (!/^(0|[1-9]\d*)$/.test(raw))
+    throw new Error('IMAGE_GEN_MAX_PER_TENANT_PER_DAY must be a non-negative integer');
+  return Number(raw);
+}
+
+/** Best-effort in-memory count of successful plus in-flight generations per tenant per UTC day. */
+export class DailyTenantCap {
+  private readonly counts = new Map<string, { day: string; used: number }>();
+  constructor(
+    private readonly max: number,
+    private readonly now: () => number = Date.now,
+  ) {}
+  private utcDay(): string {
+    return new Date(this.now()).toISOString().slice(0, 10);
+  }
+  tryAcquire(slug: string): string | null {
+    const day = this.utcDay();
+    const cur = this.counts.get(slug);
+    const slot = !cur || cur.day !== day ? { day, used: 0 } : cur;
+    if (slot.used >= this.max) {
+      this.counts.set(slug, slot);
+      return null;
+    }
+    slot.used += 1;
+    this.counts.set(slug, slot);
+    return day;
+  }
+  release(slug: string, day: string): void {
+    const cur = this.counts.get(slug);
+    if (cur && cur.day === day && cur.used > 0) cur.used -= 1;
+  }
+}
+
+export function createApp(
+  env: NodeJS.ProcessEnv = process.env,
+  fetchImpl: typeof fetch = fetch,
+  now: () => number = Date.now,
+) {
   const publicKey = env.AXLE_TENANT_PUBLIC_KEY_FILE
     ? readFileSync(env.AXLE_TENANT_PUBLIC_KEY_FILE, 'utf8')
     : env.AXLE_TENANT_PUBLIC_KEY;
@@ -23,6 +65,10 @@ export function createApp(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeo
       throw new Error('Invalid configured handoff endpoint');
   }
   const busy = new Set<string>();
+  const dailyCap = new DailyTenantCap(
+    parseMaxPerTenantPerDay(env.IMAGE_GEN_MAX_PER_TENANT_PER_DAY),
+    now,
+  );
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '64kb' }));
@@ -59,11 +105,18 @@ export function createApp(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeo
               { type: 'text', text: 'An image generation is already running for this tenant' },
             ],
           };
+        const acquiredDay = dailyCap.tryAcquire(key);
+        if (!acquiredDay)
+          return {
+            isError: true,
+            content: [{ type: 'text', text: DAILY_LIMIT_MESSAGE }],
+          };
         busy.add(key);
         try {
           const result = await generate(args, caller, headers, cfg, fetchImpl);
           return { content: [{ type: 'text', text: JSON.stringify(result) }] };
         } catch (e) {
+          dailyCap.release(key, acquiredDay);
           return {
             isError: true,
             content: [
