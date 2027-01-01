@@ -78,9 +78,10 @@ The identity that applies this module needs, besides Owner on the subscription:
 |---|---|
 | Application Administrator | create app registrations, service principals, secrets, federated credentials |
 | Groups Administrator | create the groups and manage members |
-| Privileged Role Administrator | grant admin consent: `azuread_app_role_assignment` on Microsoft Graph application permissions and `azuread_service_principal_delegated_permission_grant` |
+| Privileged Role Administrator | only for the legacy Terraform consent path (`admin_consent_enabled = true`): grant admin consent with `azuread_app_role_assignment` on Microsoft Graph application permissions and `azuread_service_principal_delegated_permission_grant` |
 
-These sit inside human step 1 (subscription + Owner). `admin_consent_enabled` defaults to false: Terraform
+These sit inside human step 1 (subscription + Owner). The default identity needs the first two roles.
+`admin_consent_enabled` defaults to false: Terraform
 creates the registrations and does not consent them. A person reviews the Entra permissions checklist and
 the printed `az` commands (`tools/azure/entra_consent.py commands`). Those commands are not run by Terraform.
 Delegated sign-in still has the `admin_consent_urls` output. Set `admin_consent_enabled = true` to keep the

@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # bootstrap.sh: the customer admin's one paste in Azure Cloud Shell. It does, as the signed-in admin, what
 # docs/runbooks/customer-admin-bootstrap.md otherwise asks them to click: the <slug>-axle subscription, the
-# <slug>-axle-terraform app with the operator's public certificate, its service principal, three Entra directory
-# roles, Owner on the subscription with the recommended condition, a budget, and the resource providers Terraform
-# uses. Every step reads first and changes only what is missing, so the same paste can run again. --check reads
-# and changes nothing. The output ends with a JSON summary the admin sends back; it holds ids, never a secret.
+# <slug>-axle-terraform app with the operator's public certificate, its service principal, two Entra directory
+# roles by default (Application Administrator and Groups Administrator), Owner on the subscription with the
+# recommended condition, a budget, and the resource providers Terraform uses. --legacy-terraform-consent also
+# grants Privileged Role Administrator, which is only for entra_admin_consent_enabled = true. Every step reads
+# first and changes only what is missing, so the same paste can run again. --check reads and changes nothing.
+# The output ends with a JSON summary the admin sends back; it holds ids, never a secret.
 #
 # Usually run through the line tools/customer/make-paste.sh renders (this file is embedded in it), e.g.
 #   bash bootstrap.sh --slug acme --cert-b64 <base64 DER or PEM> --thumbprint <sha1> --region eastus2 \
 #     --budget-amount 1000 --budget-email it@acme.example [--billing-scope <invoice section id>] [--check]
+#     [--legacy-terraform-consent]
 # Exit codes: 0 done (or, with --check, nothing to change); 3 something is still to do (--check: would change;
 # apply: the subscription is missing and needs the portal step); 1 error; 2 usage.
 set -euo pipefail
@@ -35,7 +38,7 @@ GRAPH=https://graph.microsoft.com/v1.0
 ARM=https://management.azure.com
 
 usage() {
-  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
   cat <<'EOF'
 
 Flags (each also reads the environment variable in brackets):
@@ -50,6 +53,9 @@ Flags (each also reads the environment variable in brackets):
   --budget-amount N        monthly budget in the billing currency; omit to skip the budget [AXLE_BUDGET_AMOUNT]
   --budget-email LIST      comma-separated alert recipients, required with --budget-amount [AXLE_BUDGET_EMAIL]
   --github-org ORG         customer's GitHub organization, recorded in the summary [AXLE_GITHUB_ORG]
+  --legacy-terraform-consent
+                           also grant Privileged Role Administrator; only for
+                           entra_admin_consent_enabled = true [AXLE_LEGACY_TERRAFORM_CONSENT]
   --check                  read only: report what would change, change nothing
   --yes                    do not ask before changing anything
 EOF
@@ -59,7 +65,10 @@ SLUG=${AXLE_SLUG:-}; CERT_B64=${AXLE_CERT_B64:-}; CERT_URL=${AXLE_CERT_URL:-}; C
 THUMB_EXPECTED=${AXLE_THUMBPRINT:-}; REGION=${AXLE_REGION:-eastus2}; BILLING_SCOPE=${AXLE_BILLING_SCOPE:-}
 BILLING_ACCOUNT=""; BILLING_PROFILE=""; INVOICE_SECTION=""
 BUDGET_AMOUNT=${AXLE_BUDGET_AMOUNT:-}; BUDGET_EMAIL=${AXLE_BUDGET_EMAIL:-}; GITHUB_ORG=${AXLE_GITHUB_ORG:-}
-CHECK=0; YES=0
+CHECK=0; YES=0; LEGACY_CONSENT=0
+case "${AXLE_LEGACY_TERRAFORM_CONSENT:-}" in
+  1|true|TRUE|yes|YES) LEGACY_CONSENT=1 ;;
+esac
 PROP_TIMEOUT=${AXLE_PROPAGATION_TIMEOUT:-600}; PROP_SLEEP=${AXLE_PROPAGATION_SLEEP:-10}
 
 while [ $# -gt 0 ]; do
@@ -77,6 +86,7 @@ while [ $# -gt 0 ]; do
     --budget-amount) BUDGET_AMOUNT=$2; shift 2 ;;
     --budget-email) BUDGET_EMAIL=$2; shift 2 ;;
     --github-org) GITHUB_ORG=$2; shift 2 ;;
+    --legacy-terraform-consent) LEGACY_CONSENT=1; shift ;;
     --check) CHECK=1; shift ;;
     --yes|-y) YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -203,7 +213,7 @@ Axle customer bootstrap ($VERSION)  mode: $([ "$CHECK" = 1 ] && echo "check, rea
   subscription    $SUB_NAME$([ -n "$BILLING_SCOPE" ] && echo "  (created under $BILLING_SCOPE if missing)")
   app             $APP_NAME  (single tenant, no client secret)
   certificate     $THUMB  $CERT_SUBJECT  valid until $CERT_END
-  directory roles Application Administrator, Groups Administrator, Privileged Role Administrator
+  directory roles Application Administrator, Groups Administrator$([ "$LEGACY_CONSENT" = 1 ] && echo ", Privileged Role Administrator (legacy Terraform consent; only for entra_admin_consent_enabled = true)")
   Azure role      Owner on $SUB_NAME, except assigning Owner, User Access Administrator, RBAC Administrator
   budget          $([ -n "$BUDGET_AMOUNT" ] && echo "$BUDGET_NAME $BUDGET_AMOUNT per month, alerts to $BUDGET_EMAIL" || echo "none requested")
   region          $REGION$([ -n "$GITHUB_ORG" ] && printf '\n  GitHub org      %s' "$GITHUB_ORG")
@@ -359,13 +369,22 @@ print(json.dumps({"@odata.type": "#microsoft.graph.unifiedRoleAssignment", "prin
                   "roleDefinitionId": os.environ["ROLE"], "directoryScopeId": "/"}))')
   api post "$GRAPH/roleManagement/directory/roleAssignments" "$b" >/dev/null
 }
+want_roles="$ROLE_APP_ADMIN $ROLE_GROUPS_ADMIN"
+if [ "$LEGACY_CONSENT" = 1 ]; then
+  want_roles="$want_roles $ROLE_PRIV_ROLE_ADMIN"
+  echo "  note              Privileged Role Administrator is granted only for entra_admin_consent_enabled = true (legacy Terraform consent)."
+fi
 if [ -z "$SP_ID" ]; then
-  pending directory-roles "assign all three to the new service principal"
+  if [ "$LEGACY_CONSENT" = 1 ]; then
+    pending directory-roles "assign Application Administrator, Groups Administrator and Privileged Role Administrator to the new service principal"
+  else
+    pending directory-roles "assign Application Administrator and Groups Administrator to the new service principal"
+  fi
 else
   out=$(api get "$GRAPH/roleManagement/directory/roleAssignments?\$filter=principalId%20eq%20'$SP_ID'") \
     || die "could not read directory role assignments"
   have=$(printf '%s' "$out" | pj 'print(" ".join(a.get("roleDefinitionId", "") for a in d.get("value", []) if a.get("directoryScopeId") == "/"))')
-  for role in $ROLE_APP_ADMIN $ROLE_GROUPS_ADMIN $ROLE_PRIV_ROLE_ADMIN; do
+  for role in $want_roles; do
     name=$(role_name "$role")
     case " $have " in
       *" $role "*) ok directory-role "$name" ;;
@@ -378,6 +397,13 @@ else
         fi ;;
     esac
   done
+  if [ "$LEGACY_CONSENT" != 1 ]; then
+    case " $have " in
+      *" $ROLE_PRIV_ROLE_ADMIN "*)
+        warn directory-role "Privileged Role Administrator is already assigned. It can be removed after confirming this fleet does not use the legacy Terraform consent path (entra_admin_consent_enabled = true)."
+        ;;
+    esac
+  fi
 fi
 
 # --- 5. resource providers, Owner, budget (need the subscription) ----------------------------------------------

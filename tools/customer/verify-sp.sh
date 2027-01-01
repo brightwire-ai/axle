@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # verify-sp.sh: the operator's side after the customer admin's paste. Signs in as <slug>-axle-terraform with the
 # certificate from make-paste.sh, into its own az config directory, and waits until that identity can read the
-# subscription (Azure RBAC replication) and holds its three directory roles (Entra replication).
+# subscription (Azure RBAC replication) and holds its directory roles (Entra replication): Application
+# Administrator and Groups Administrator by default, plus Privileged Role Administrator when
+# AXLE_LEGACY_TERRAFORM_CONSENT is set (legacy Terraform consent).
 #
 #   verify-sp.sh <slug> <summary.json | ->     the JSON line bootstrap.sh printed ('-' reads it from stdin)
 #
@@ -49,12 +51,14 @@ wait_for "read subscription $SUB" az rest --method get --url "https://management
 roles_ok() {
   az rest --method get -o json \
     --url "https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignments?\$filter=principalId%20eq%20'$SP'" \
-    | python3 -c 'import json, sys
+    | python3 -c 'import json, os, sys
 have = {a.get("roleDefinitionId") for a in json.load(sys.stdin).get("value", [])}
-want = {"9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3", "fdd7a751-b60b-444a-984c-02652fe8fa1c", "e8611ab8-c189-46e8-94e1-60213ab1f814"}
+want = {"9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3", "fdd7a751-b60b-444a-984c-02652fe8fa1c"}
+if os.environ.get("AXLE_LEGACY_TERRAFORM_CONSENT", "").lower() in ("1", "true", "yes"):
+    want.add("e8611ab8-c189-46e8-94e1-60213ab1f814")
 missing = want - have
 if missing: sys.exit("missing directory roles: " + ", ".join(sorted(missing)))'
 }
-wait_for "three directory roles on $SP" roles_ok
+wait_for "directory roles on $SP" roles_ok
 az account set --subscription "$SUB"
 echo "ready: AZURE_CONFIG_DIR=$AZURE_CONFIG_DIR is $SLUG-axle-terraform on subscription $SUB"
