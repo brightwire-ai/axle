@@ -47,11 +47,11 @@ Anything else is rejected and never executed. `rotate-tokens` is on the list and
 
 ## Packs
 
-An agent pack is a signed image from `your-org/packs-repo`. The spoke chart copies it in. `verify-pack` checks `pack.sig` over `pack.yaml`, then every file hash the manifest lists. A missing signature or a hash mismatch stops the pod before the gateway starts. Skills and plugins mount read-only.
+An agent pack is a signed OCI image. The spoke chart copies it in. `verify-pack` checks `pack.sig` over `pack.yaml`, then every file hash the manifest lists. A missing signature or a hash mismatch stops the pod before the gateway starts. Skills and plugins mount read-only.
 
 `compose-config` seeds overlay files and persona markdown from the pack on first boot. A persona file that already exists is kept, so an agent's own edits survive. `pack.refreshPersonaFiles` names files the pack owns, such as `AGENTS.md`. Those are rewritten when the rendered text changes. With `pack.refreshPersonaPolicy`, every boot recopies `skills`, `tools`, `subagents`, and `model` onto pack seats. The pack names no tenant. Placeholders such as `HUB_OPERATOR` come from fleet `pack.placeholders`. Source: `charts/axle-spoke/templates/deployment-gateway.yaml`, `charts/axle-spoke/README.md`.
 
-Packs in the agent-packs repo are `spoke-base`, `hub`, `departments/<name>`, and `tenants/<slug>`. A customer spoke runs a tenant pack composed from spoke-base. The canary soaks that composed pack, not a raw spoke-base pin ([ADR-007](../adr/ADR-007-demo-spoke-is-the-canary.md)).
+Public generic pack source lives in this repository under [`packs/`](../../packs/README.md): `spoke-base`, `hub`, `hub-customer`, and `departments/<name>`. Signed generic pack OCI package publication from the release workflow is still pending (#433; `tools/release/public-allowlist.txt` allowlists `packs/hub` and `packs/spoke-base`). Private tenant packs (`tenants/<slug>`) stay outside this public repository in the installation's own private pack repository and are composed from `spoke-base` at a chosen Axle revision (see [Azure hub install](../runbooks/azure-hub-install.md#64-tenant-packs)). A customer spoke runs a tenant pack composed from spoke-base. The canary soaks that composed pack, not a raw spoke-base pin ([ADR-007](../adr/ADR-007-demo-spoke-is-the-canary.md)).
 
 ## Personas
 
