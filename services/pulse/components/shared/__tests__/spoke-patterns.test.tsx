@@ -862,6 +862,21 @@ describe('Spoke conformance across remaining spoke surfaces', () => {
     expect(emptyHtml).toContain('role="status"');
     expect(emptyHtml).toContain('No LiteLLM spend in this window.');
 
+    const spendChartsHtml = renderToStaticMarkup(
+      createElement(MeteredSpendSection, {
+        spend: {
+          since: null,
+          until: null,
+          windowSpendUsd: 12.5,
+          byAgent: [{ name: 'main', spendUsd: 12.5, requests: 10 }],
+          byModel: [{ name: 'default', spendUsd: 12.5, requests: 10 }],
+          truncated: false,
+        },
+        notice: null,
+      }),
+    );
+    expect(spendChartsHtml).toContain('<summary class="touch-target">Table view</summary>');
+
     const subsHtml = renderToStaticMarkup(
       createElement(SubscriptionSection, {
         accounts: [
@@ -1095,5 +1110,8 @@ describe('Spoke conformance across remaining spoke surfaces', () => {
     expect(titleSpan?.className).toContain('block');
     expect(titleSpan?.className).toContain('min-w-0');
     expect(titleSpan?.className).toContain('truncate');
+    const assetCard = titleLink?.closest('div.flex.flex-wrap');
+    expect(assetCard?.className).toContain('min-w-0');
+    expect(assetCard?.className).toContain('max-w-full');
   });
 });

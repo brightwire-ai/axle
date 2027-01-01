@@ -107,6 +107,7 @@ export function MeteredSpendSection({
                       labels: 'ends',
                     }}
                     theme={THEME}
+                    spoke
                   />
                 </ChartFrame>
               ) : null}
@@ -126,6 +127,7 @@ export function MeteredSpendSection({
                       labels: 'ends',
                     }}
                     theme={THEME}
+                    spoke
                   />
                 </ChartFrame>
               ) : null}

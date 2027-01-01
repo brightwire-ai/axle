@@ -347,14 +347,22 @@ export function PageForgeFolderBrowser({
               </div>
             )
           ) : (
-            <div className="grid gap-3">
+            <div className={spoke ? 'grid min-w-0 gap-3' : 'grid gap-3'}>
               {assets.map((asset) => (
                 <div
                   key={`${asset.kind}-${asset.id}`}
-                  className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-card)] border border-brand-border bg-white p-4 shadow-[var(--shadow-brand-sm)]"
+                  className={
+                    spoke
+                      ? 'flex min-w-0 max-w-full flex-wrap items-center justify-between gap-4 rounded-[var(--radius-card)] border border-brand-border bg-white p-4 shadow-[var(--shadow-brand-sm)]'
+                      : 'flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-card)] border border-brand-border bg-white p-4 shadow-[var(--shadow-brand-sm)]'
+                  }
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div
+                      className={
+                        spoke ? 'flex min-w-0 items-center gap-2' : 'flex items-center gap-2'
+                      }
+                    >
                       {asset.kind === 'diagrams' ? (
                         <LayoutGrid className="h-4 w-4 shrink-0 text-brand-purple" />
                       ) : (
@@ -430,7 +438,13 @@ export function PageForgeFolderBrowser({
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className={
+                      spoke
+                        ? 'flex min-w-0 max-w-full flex-wrap items-center gap-2'
+                        : 'flex flex-wrap items-center gap-2'
+                    }
+                  >
                     {canWrite && renamingKey !== `${asset.kind}-${asset.id}` && (
                       <button
                         type="button"

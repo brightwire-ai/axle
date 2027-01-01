@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
  * Spoke mobile layout check (#2299): renders spoke Pulse screens (Admin tabs, Dashboards, Website,
- * Specialists) with the compiled app/globals.css, opens them in real Chromium at 375x812 and 768x1024,
+ * Specialists) with the compiled app/globals.css and the Material Symbols icon font CSS the app
+ * loads, opens them in real Chromium at 375x812 and 768x1024,
  * and asserts zero horizontal overflow, stacked cards with visible data-label headings below md,
  * and >= 44x44 px touch targets on interactive controls below md.
  *
@@ -13,7 +14,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import tailwind from '@tailwindcss/postcss';
 import postcss from 'postcss';
 import { act, createElement } from 'react';
@@ -840,6 +841,16 @@ const SIZES = [
   { w: 768, h: 1024 },
 ];
 
+/** Same package CSS `app/layout.tsx` imports; rewrite font urls so file:// pages can load them. */
+function materialSymbolsCss() {
+  const cssPath = createRequire(import.meta.url).resolve('material-symbols/outlined.css');
+  const dir = dirname(cssPath);
+  return readFileSync(cssPath, 'utf8').replace(
+    /url\((['"]?)(\.\/[^'")]+)\1\)/g,
+    (_m, quote: string, rel: string) => `url(${quote}file://${join(dir, rel)}${quote})`,
+  );
+}
+
 function documentHtml(css: string, body: string) {
   return `<!doctype html><html lang="en" class="h-full antialiased"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 ${renderToStaticMarkup(<BrandStyle brand={DEFAULT_BRAND} />)}<style>${css}</style></head>
@@ -937,13 +948,14 @@ describe.skipIf(!PW)('spoke mobile layout (#2299)', () => {
     const from = join(process.cwd(), 'app/globals.css');
     const websiteCss = readFileSync(join(process.cwd(), 'app/website/website.css'), 'utf8');
     const wikiCss = readFileSync(join(process.cwd(), 'app/wiki/wiki.css'), 'utf8');
+    const iconCss = materialSymbolsCss();
     const css = `${
       (
         await postcss([tailwind({ base: process.cwd() })]).process(readFileSync(from, 'utf8'), {
           from,
         })
       ).css
-    }\n${websiteCss}\n${wikiCss}`;
+    }\n${iconCss}\n${websiteCss}\n${wikiCss}`;
     for (const [name, html] of Object.entries(await views())) {
       files[name] = join(OUT, `${name}.html`);
       writeFileSync(files[name], documentHtml(css, html));
