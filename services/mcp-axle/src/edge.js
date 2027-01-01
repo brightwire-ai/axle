@@ -180,6 +180,7 @@ import {
   principalScopes,
   selectAllowed,
 } from './allowed-tools.js';
+import { reconcileEffectiveCapabilityCategories } from './effective-capability-categories.js';
 
 export function toolName(op) {
   return op.id.replaceAll('.', '_');
@@ -2488,10 +2489,17 @@ export function capabilities(env = process.env, principal = null) {
           .filter(foundryRead)
           .map((op) => ({ name: toolName(op), gap: foundryReadsUnavailable(env) }))),
   ];
-  return {
-    policyVersion: operatorContract.policyVersion,
+  const effective = reconcileEffectiveCapabilityCategories({
+    allowedTools: allowedToolNames(env, principal),
     reads: advertisedReads(env).map((op) => toolName(op)),
     repoWrites: hubReposCatalog(principal).map((tool) => tool.name),
+  });
+  return {
+    policyVersion: operatorContract.policyVersion,
+    reads: effective.reads,
+    repoWrites: effective.repoWrites,
+    catalog: effective.catalog,
+    note: effective.note,
     spokeIssue: spokeIssuePrincipal(principal) ? [...SPOKE_ISSUE_TOOLS] : [],
     firecrawl,
     decisions: hubAdmin
@@ -2508,7 +2516,7 @@ export function capabilities(env = process.env, principal = null) {
     runners,
     workflows,
     githubExtensions,
-    allowedTools: allowedToolNames(env, principal),
+    allowedTools: effective.allowedTools,
   };
 }
 
