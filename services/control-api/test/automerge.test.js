@@ -381,7 +381,7 @@ test('C61 through Reviews: red CI, a narrower merge policy, or the policy off ne
   );
 });
 
-// The auto-merge review race (card 1902761267353879621): the tenant reviewer approves, a human
+// The auto-merge review race (card 9000000000000001126): the tenant reviewer approves, a human
 // then requests changes on the same head, the checks are green — the merge must refuse and record
 // exactly why. Without an effective change request on the head the same approval still merges.
 const CONTENT_HEAD = 'c'.repeat(40);

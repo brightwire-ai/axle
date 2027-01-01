@@ -355,7 +355,7 @@ class RoutineWorkTest(unittest.TestCase):
                     "rule": "hub-admin-assistant",
                     "mention": "hub-admin-assistant",
                     "kind": "event",
-                    "cardId": "1899653610757686588",
+                    "cardId": "9000000000000001095",
                     "reason": "REPORT",
                 }
             ]
@@ -369,7 +369,7 @@ class RoutineWorkTest(unittest.TestCase):
         )
         env = seen["env"]
         self.assertEqual(env["AXLE_WORK_KIND"], "event")
-        self.assertEqual(env["AXLE_CARD_ID"], "1899653610757686588")
+        self.assertEqual(env["AXLE_CARD_ID"], "9000000000000001095")
         self.assertEqual(env["AXLE_WORK_REASON"], "REPORT")
         self.assertEqual(env["AXLE_MENTION_ROOT_ID"], thread)
         self.assertEqual(env["AXLE_CHANNEL_NAME"], "ghost-website")

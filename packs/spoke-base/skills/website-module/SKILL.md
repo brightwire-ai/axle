@@ -393,7 +393,7 @@ identity-dependent media fetch still routes through `main` (section 2), even wit
 grant: Control API `/runners` gets no delegated actor. Keep only path and requester in memory,
 never file content in memory or a vector index; read again for another person on an eligible
 turn. Refuse person-scoped MCP reads on cron, autonomous, nonbound or spawned-worker turns.
-Main gives the runtime-specialists notice once, with no extra approval asks per turn. Proposal card 1899041294265615441 remains fallback only; do not build it.
+Main gives the runtime-specialists notice once, with no extra approval asks per turn. Proposal card 9000000000000001088 remains fallback only; do not build it.
 
 ### Preflight
 

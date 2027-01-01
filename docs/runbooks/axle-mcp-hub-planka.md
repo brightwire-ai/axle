@@ -10,7 +10,7 @@ This route is the hub-admin rung of the human role ladder ([human role ladder](.
 
 The assistant is that hub admin for the whole session. It shares the human's Keycloak identity with Planka: the OIDC subject and verified email must match a binding, and a write uses that person's Planka key. The shared hub tenant key is the sweep's credential. It is not a human author.
 
-Spoke user and spoke admin are the planned tenant rungs. Their Axle MCP sign-in is the Planka card [Spoke sign-in — Pulse edits the Keycloak group](https://boards.axle.example.com/cards/1877043990558148052) (planned). That card puts spoke-user and spoke-admin membership in the tenant realm, and Pulse edits the Keycloak group. This pull request does not build that sign-in.
+Spoke user and spoke admin are the planned tenant rungs. Their Axle MCP sign-in is the Planka card [Spoke sign-in — Pulse edits the Keycloak group](https://boards.axle.example.com/cards/9000000000000001041) (planned). That card puts spoke-user and spoke-admin membership in the tenant realm, and Pulse edits the Keycloak group. This pull request does not build that sign-in.
 
 A spoke principal must not use hub Planka writes on this edge. `POST /api/hub/planka` admits a human `hub-admin` whose binding is `hub`. A tenant-realm token, a `tenant:<slug>` binding, a spoke user, and a spoke admin receive 403 (`spoke principals cannot use hub Planka on this edge`) and no write is sent. Spoke board work stays on that spoke's governed gateway.
 
@@ -167,7 +167,7 @@ Existing hub admins are the humans already listed on the hub Planka module (`hum
 2. Each admin signs in to Hub Planka once so SSO creates their user (matched by email). `humanAdmins.createMissing` can create the user sooner; the random password is not printed.
 3. Set `humanAdmins.apiKeys: true` and sync. The hook mints a key into the container the first time the container has no version. A later sync keeps it. `HUMAN_KEYS_ROTATE=true` mints again and replaces the key (Planka 2.1 holds one key per user).
 4. The Planka user that owns `int--planka--hub--API_KEY` is not minted. Replacing that key would break the sweep. That admin's Axle MCP writes stay fail-closed until they have a separate Planka user. Do not point their binding at the tenant key.
-5. Set `hubPlanka.admins` to `{email, subject, plankaUserId}` for each admin. `subject` is the Keycloak `sub` from a token or the admin console. `plankaUserId` is the admin's Planka user id as a quoted string. Casey's is `"1869929279530206645"` (Planka username `casey`); his entry is in the fleet repo's `hub/values.yaml`. The chart writes `HUB_PLANKA_HUMAN_BINDINGS` and, when `hub` is in `mcp.servers.planka.tenants`, mounts the key as an optional ExternalSecret. A missing secret does not block the pod; the write fails closed.
+5. Set `hubPlanka.admins` to `{email, subject, plankaUserId}` for each admin. `subject` is the Keycloak `sub` from a token or the admin console. `plankaUserId` is the admin's Planka user id as a quoted string. Read each admin's Planka user id from the installation's private configuration; the entry for this installation is in the fleet repo's `hub/values.yaml`. The chart writes `HUB_PLANKA_HUMAN_BINDINGS` and, when `hub` is in `mcp.servers.planka.tenants`, mounts the key as an optional ExternalSecret. A missing secret does not block the pod; the write fails closed.
 6. After this release is running, set `hubPlanka.humanWrites: true` together with `enabled` and `allowWrites`.
 
 Unbound, or bound to a different subject than the token, `POST /api/hub/planka` returns 403. The body says the hub admin is not bound (or is bound to a different Keycloak subject), names the expected secret, and says nothing was modified. The audit row is `hub.planka.denied` with `email` and `oidcSubject`. No write is sent to the gateway.
@@ -266,7 +266,7 @@ A refused write should say the edge flag or `MCP_PLANKA_ALLOW_WRITES` is off, an
 ## AuthZ negatives
 
 - A hub-agent or a tenant token receives 403. Spoke writes stay on that spoke's gateway.
-- A spoke user, a spoke admin, or any `tenant:<slug>` binding receives 403 and cannot use this edge for hub Planka writes. That sign-in is the planned card [Spoke sign-in — Pulse edits the Keycloak group](https://boards.axle.example.com/cards/1877043990558148052).
+- A spoke user, a spoke admin, or any `tenant:<slug>` binding receives 403 and cannot use this edge for hub Planka writes. That sign-in is the planned card [Spoke sign-in — Pulse edits the Keycloak group](https://boards.axle.example.com/cards/9000000000000001041).
 - A hub admin with no binding, or with a binding for a different Keycloak subject, receives 403 and Planka is unchanged. The shared hub key is not used for that write.
 - `arguments` may not include `slug`, `tenant`, `url`, or `persona`.
 - A board, list, or card outside Axle platform and Hub operations is refused before the write.

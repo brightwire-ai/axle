@@ -1227,7 +1227,7 @@ test('a rule work webhook receives card.stall and unblock-pass; mentions stay on
     kind: 'event',
     caps: {
       event: 'card.stall',
-      cardId: '1911926773046577047',
+      cardId: '9000000000000001147',
       rule: 'CODER_FAILED',
       origin: { rootId: 'nbjfnpqbrprsjgwuy61httsifh' },
     },
@@ -1279,7 +1279,7 @@ test('a rule work webhook receives card.stall and unblock-pass; mentions stay on
   assert.ok(work.every((call) => call.url === WORK_URL));
   const stall = work.find((call) => call.body.event === 'card.stall');
   assert.equal(stall.body.kind, 'event');
-  assert.equal(stall.body.cardId, '1911926773046577047');
+  assert.equal(stall.body.cardId, '9000000000000001147');
   assert.equal(stall.body.origin.rootId, 'nbjfnpqbrprsjgwuy61httsifh');
   assert.equal(work.find((call) => call.body.kind === 'routine').body.routine, 'unblock-pass');
 

@@ -12,7 +12,7 @@ No secret values, hostnames, addresses, bucket or project names, digests, or ten
 | Author | Cursor cloud agent, for Casey (v0.1, 2026-12-03). v0.2 revision by a Claude Code hub-admin session, for Casey. v0.3 revision by a second Claude Code hub-admin session, for Casey |
 | Reviewer(s) | reviewer persona on `docs/**`. Casey answers section 10 of the PRD and merges |
 | PRD | `docs/prd/haa-chat-front-door-prd.md` (v0.3) |
-| Card | Hub Planka `1922119727618983177` (HAA-CHAT-PRD). Phase cards are opened after Casey accepts the PRD. This plan does not dispatch them |
+| Card | Hub Planka `9000000000000001164` (HAA-CHAT-PRD). Phase cards are opened after Casey accepts the PRD. This plan does not dispatch them |
 | Date | 2026-12-03 |
 | Cost estimate | dev: about USD 395, cap USD 590 · run: one small Chat pod per hub that installs the door, and an install by a person on each (section 7) |
 
@@ -878,7 +878,7 @@ Open questions for a human: the items in the PRD section 10. This plan assumes t
 - `brightwire-ai/axle:docs/skills/hub-admin/delegating-coding-work/SKILL.md` — card shape.
 - `brightwire-ai/axle:docs/plan/pstack-practices-plan.md` — Playbook values.
 - `brightwire-ai/axle:fleet-template/policies/merge-classes.yaml` — the default class.
-- Hub Planka card `1922119727618983177`.
+- Hub Planka card `9000000000000001164`.
 
 ## Implementation status
 

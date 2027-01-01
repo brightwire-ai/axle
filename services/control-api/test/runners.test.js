@@ -1002,7 +1002,7 @@ import {
 
 const CONTENT = 'your-org/content-repo';
 const SITE = 'your-org/site-repo';
-const CARD = 'https://boards.example.test/cards/1869359967958467778';
+const CARD = 'https://boards.example.test/cards/9000000000000001011';
 const TBRIEF = {
   title: 'datasets: projects manifest',
   body: 'From card C50.',
@@ -1158,8 +1158,8 @@ test('C60 validateTenantRunnerInput: repo from the list (first by default), per-
   // card: a Planka card URL; the id is extracted; the body gains the card line
   const carded = validateTenantRunnerInput({ ...TBRIEF, card: CARD }, o);
   assert.equal(carded.card, CARD);
-  assert.equal(carded.cardId, '1869359967958467778');
-  assert.match(carded.body, /Card: https:\/\/boards\.example\.test\/cards\/1869359967958467778/);
+  assert.equal(carded.cardId, '9000000000000001011');
+  assert.match(carded.body, /Card: https:\/\/boards\.example\.test\/cards\/9000000000000001011/);
   assert.equal(
     validateTenantRunnerInput({ ...TBRIEF, card: CARD, body: `see ${CARD}` }, o).body,
     `see ${CARD}`,
@@ -1225,7 +1225,7 @@ test('C60 validateTenantRunnerInput: repo from the list (first by default), per-
     { ...INPUT, card: CARD, budget_usd: 5, timeout_seconds: 900, tier: 'budget' },
     { allowedRepos: ['your-org/fleet-repo'], maxTimeoutSeconds: 1800 },
   );
-  assert.equal(hub.cardId, '1869359967958467778');
+  assert.equal(hub.cardId, '9000000000000001011');
   assert.equal(hub.budgetUsd, 5);
   assert.equal(hub.timeoutSeconds, 900);
   assert.equal(hub.tier, 'budget');
@@ -1233,8 +1233,8 @@ test('C60 validateTenantRunnerInput: repo from the list (first by default), per-
 
 test('C60 cardBranch: card/<cardId>-<slug> from the title, git-safe and bounded', () => {
   assert.equal(
-    cardBranch('1869359967958467778', 'datasets: projects manifest'),
-    'card/1869359967958467778-datasets-projects-manifest',
+    cardBranch('9000000000000001011', 'datasets: projects manifest'),
+    'card/9000000000000001011-datasets-projects-manifest',
   );
   assert.equal(
     cardBranch(
@@ -1267,16 +1267,16 @@ test('C60 create: a card brief lands on card/<cardId>-<slug>, reuses the branch 
     tenant,
     { slug: 'canary' },
   );
-  assert.equal(first.branch, 'card/1869359967958467778-datasets-projects-manifest');
+  assert.equal(first.branch, 'card/9000000000000001011-datasets-projects-manifest');
   assert.equal(first.card, CARD);
-  assert.equal(first.cardId, '1869359967958467778');
+  assert.equal(first.cardId, '9000000000000001011');
   assert.equal(first.budgetUsd, 8);
   assert.equal(first.timeoutSeconds, 600);
   assert.equal(first.tier, 'premium');
   assert.deepEqual(first.owns, ['datasets/**']);
   const created = audit.events.find((e) => e.event === 'runner.created');
   assert.equal(created.data.card, CARD);
-  assert.equal(created.data.cardId, '1869359967958467778');
+  assert.equal(created.data.cardId, '9000000000000001011');
   assert.equal(created.data.budgetUsd, 8);
   assert.equal(created.data.timeoutSeconds, 600);
   assert.equal(created.data.tier, 'premium');
@@ -1358,7 +1358,7 @@ const HUB_POLICIES = {
   hub: [{ repo: FLEET, paths: ['**'], ops: ['write', 'replace'] }],
   canary: [{ repo: FLEET, paths: ['**'], ops: ['write'] }],
 };
-const HUB_CARD_ID = '1869359967958467778';
+const HUB_CARD_ID = '9000000000000001011';
 const topologyBrief = (owns, path, extra = {}) => ({
   title: 'roster: consolidate the canaries',
   body: 'From the human directive.',
@@ -3258,7 +3258,7 @@ test('cancel is hub-only: deletes the Job, leaves the branch and pull request, i
   const { pool, audit, kube, github, runners } = built;
   runners.reporter = new RunnerReporter({ client, audit });
   const input = validateRunnerInput(
-    { ...INPUT, card: 'https://boards.example.test/cards/1869359967958467778' },
+    { ...INPUT, card: 'https://boards.example.test/cards/9000000000000001011' },
     { allowedRepos: CFG.allowedRepos },
   );
   const rec = await runners.create(input, agent);
@@ -3377,14 +3377,14 @@ test('a silent runner is noted once; timeout and path-policy failure are posted 
   const built = build({ chat });
   const { pool, audit, kube, runners } = built;
   runners.reporter = new RunnerReporter({ client, audit });
-  const card = 'https://boards.example.test/cards/1869359967958467778';
+  const card = 'https://boards.example.test/cards/9000000000000001011';
   const input = validateRunnerInput({ ...INPUT, card }, { allowedRepos: CFG.allowedRepos });
   const running = await runners.create(input, agent);
   const createdAt = pool.tables.runners[0].created_at.getTime();
   await runners.claim(running.id, { kind: 'runner', runnerId: running.id, slug: 'hub' });
   const withPr = await runners.create(
     validateRunnerInput(
-      { ...INPUT, card: 'https://boards.example.test/cards/1869359967958467779' },
+      { ...INPUT, card: 'https://boards.example.test/cards/9000000000000001012' },
       { allowedRepos: CFG.allowedRepos },
     ),
     agent,
@@ -3442,7 +3442,7 @@ test('a silent runner is noted once; timeout and path-policy failure are posted 
   pool.now = null;
   const stale = await runners.create(
     validateRunnerInput(
-      { ...INPUT, card: 'https://boards.example.test/cards/1869359967958467780' },
+      { ...INPUT, card: 'https://boards.example.test/cards/9000000000000001013' },
       { allowedRepos: CFG.allowedRepos },
     ),
     agent,
@@ -3460,7 +3460,7 @@ test('a silent runner is noted once; timeout and path-policy failure are posted 
 
   const fresh = await runners.create(
     validateRunnerInput(
-      { ...INPUT, card: 'https://boards.example.test/cards/1869359967958467781' },
+      { ...INPUT, card: 'https://boards.example.test/cards/9000000000000001014' },
       { allowedRepos: CFG.allowedRepos },
     ),
     agent,

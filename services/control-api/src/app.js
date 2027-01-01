@@ -2926,7 +2926,7 @@ export function buildRouter(svc) {
       await requests.create(params.slug, validateRequestInput(body, { cloudProvider }), principal),
     );
   });
-  // Spoke platform-repo access (card 1906931252812842192): the spoke's own token files one issue
+  // Spoke platform-repo access (card 9000000000000001141): the spoke's own token files one issue
   // and reads through the fleet GitHub App. Filing is fixed to the platform repo. from:<spoke>,
   // the kill switch, opt-out, daily cap, redaction and the linked support request are enforced in
   // spoke-issue.js. Reads are tree, file, code search, issues, one issue, comments, and

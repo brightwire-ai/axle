@@ -231,8 +231,8 @@ class Adapters(unittest.TestCase):
             argv = baseline_argv("claude", card)
             self.assertEqual(argv[0], "claude")
             self.assertIn(card, argv)
-            body = hub_body("1905379037497263233")
-            self.assertEqual(body, {"card": "1905379037497263233"})
+            body = hub_body("9000000000000001136")
+            self.assertEqual(body, {"card": "9000000000000001136"})
             token = "sk-" + "this-is-a-secret-value"
             os.environ["RUNNER_EVAL_TOKEN"] = token
             try:

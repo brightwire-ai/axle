@@ -2,7 +2,7 @@
 // envelopes and grant validation for hub<->spoke agent messages.
 // Pure module: no I/O, no imports, no globals. Secret-free by construction —
 // envelopes carry identifiers and metadata only, never credential material.
-// Card 1878559416165336147 (Hub Operations); slice 1 of N — contract only.
+// Card 9000000000000001048 (Hub Operations); slice 1 of N — contract only.
 
 export const MESSAGE_TYPES = Object.freeze({
   BRIEF: 'conversation.brief',

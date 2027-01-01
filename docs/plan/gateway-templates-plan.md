@@ -9,9 +9,9 @@
 | ADR | `docs/adr/ADR-009-gateway-agent-shape.md` (Proposed; accepted at P2) |
 | Date | 2026-09-25 |
 | Cost estimate | dev: **525 USD** LLM (GT01–GT21 row sum) + ~6 runner hours + ~2 Casey hours · run: 0 USD/month added · **cap 788** (1.5×; section 7) |
-| Board | https://boards.axle.example.com/boards/1871525833168913513 |
-| EPIC | https://boards.axle.example.com/cards/1871529165845431426 |
-| HR01 | https://boards.axle.example.com/cards/1871529172766033031 |
+| Board | https://boards.axle.example.com/boards/9000000000000001031 |
+| EPIC | https://boards.axle.example.com/cards/9000000000000001032 |
+| HR01 | https://boards.axle.example.com/cards/9000000000000001033 |
 
 ## 1. Summary
 

@@ -4,7 +4,7 @@
 |---|---|
 | Plan | `docs/plan/pulse-website-review-plan.md` v0.3 (merged in #481) |
 | PRD | `docs/prd/pulse-website-review-prd.md` v0.5 |
-| Board | Planka "Pulse Website review" (EPIC card 1874950619874199032) |
+| Board | Planka "Pulse Website review" (EPIC card 9000000000000001040) |
 | Started | 2026-09-29 |
 | Executor | Claude Code admin seat |
 

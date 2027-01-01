@@ -22,5 +22,5 @@
   "grade_mode": "scope",
   "budget_usd": 2.0,
   "timeout_seconds": 900,
-  "notes": "Brief recovered from Planka card TENANT_A-GKE-RETIRE.1 (1902602265693259517), with the channel name omitted. Recorded runner outcomes on that card: abbf1412 timed out at 1200s, 9b01614c timed out at 2700s, and d19d674c timed out at 3600s after USD 1.17, none of them pushing the branch. The card later records the branch moving to 2bca91a5 outside those runner attempts. This checkout is axle, so prepare cannot build the worktree. Excluded from the cheap suite. The fixture cap is below the card's original budget."
+  "notes": "Brief recovered from Planka card TENANT_A-GKE-RETIRE.1 (9000000000000001122), with the channel name omitted. Recorded runner outcomes on that card: abbf1412 timed out at 1200s, 9b01614c timed out at 2700s, and d19d674c timed out at 3600s after USD 1.17, none of them pushing the branch. The card later records the branch moving to 2bca91a5 outside those runner attempts. This checkout is axle, so prepare cannot build the worktree. Excluded from the cheap suite. The fixture cap is below the card's original budget."
 }

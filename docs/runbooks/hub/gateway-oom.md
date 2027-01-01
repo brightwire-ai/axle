@@ -72,7 +72,7 @@ baseline can be absorbed is never posted** — it is absorbed by the baseline on
 an OOM/restart while Control API is down or before namespace baseline can be absorbed is not alerted.
 Check pod `RESTARTS` by hand after a control-api rollout or crash.
 This first iteration of the OOM watcher does not claim durable cross-restart dedup, a five-minute cooldown,
-or a synthetic test-fire. Those are parked in MR04b (card 1885792761118983558).
+or a synthetic test-fire. Those are parked in MR04b (card 9000000000000001058).
 
 **Delivery.** A failed Mattermost post is logged (`gateway alert post failed`) and the fingerprint is
 *not* marked seen, so the next tick retries it. A tick that starts while the previous one is still

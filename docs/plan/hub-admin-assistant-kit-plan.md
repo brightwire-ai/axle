@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Status | v0.4 draft, 2026-11-04. Matches PRD v0.4. Decided: AK-D4 (10:30 CT) and AK-D1, D2, D5, D6, D7 with the recommended options (Casey, "proceed with recs", 12:38 CT). Docs only. Spike S2a needs no decision; it runs first, once Casey gives admin consent in the Tenant A test team. S1 and S3 no longer wait on a decision, only on Casey's go. S2 waits on S2a and the AK-D3 pick. AK-D8 (Grok Bot legacy lane) is decided (a) (Casey, 2026-11-04 3:55 PM CT, post `g8ps4ix69pr5mc3pxmyd9oui4a`: keep the Grok Bot webhook until cutover). The build estimate is re-made from the spike results |
-| Author | Claude Code (Opus 5.5) on the Mac Studio, for Casey, card [ADMIN-KIT-PRD](https://boards.axle.example.com/cards/1900993444092839143) |
+| Author | Claude Code (Opus 5.5) on the Mac Studio, for Casey, card [ADMIN-KIT-PRD](https://boards.axle.example.com/cards/9000000000000001115) |
 | PRD | [Hub Admin Assistant kit](../prd/hub-admin-assistant-kit-prd.md) v0.4 |
 | Parents | [hub-admin-kit-plan.md](hub-admin-kit-plan.md) (P7 identity is a dependency here; P9 Teams intake is replaced for the assistant by AX5), [azure-enterprise-deployment-plan.md](azure-enterprise-deployment-plan.md) |
 | Cost | Spikes about USD 280 and 6 hours. Indicative build about USD 2,300 (cap 2,800) and 30 hours in total (PRD section 16) |

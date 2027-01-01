@@ -5,7 +5,7 @@
 | Status | **Superseded in part on 2026-12-07 by [ADR-017](../adr/ADR-017-tenant-a-is-the-feature-testbed.md).** The roster canary is `brightwire`, and Tenant A is the feature testbed. The customer-canary rules below still apply to any customer spoke that receives a candidate first. A rewrite for a canary that is not a customer is pending. Earlier status: proposed 2026-11-04. Takes effect when your-org-fleet `roster.yaml` `canary: tenant-c` merges (the PR named "roster: tenant-c is the fleet canary"). |
 | Decision | Casey, 2026-11-04 3:18 PM CT, #fleet-health (post nq3pt4h3ojdm7r6djajzoh9qcy): "make tenant-c the canary spoke". Recorded as [ADR-016](../adr/ADR-016-tenant-c-is-the-canary.md). |
 | Owner | Casey (decision and customer relationship). Hub agents and the hub admin assistant run the rollout ([rollout-pins](../skills/hub-admin/rollout-pins/SKILL.md)). |
-| Card | Hub Planka 1901140134816909141 (parent 1901091324375860964) |
+| Card | Hub Planka 9000000000000001117 (parent 9000000000000001116) |
 
 ## 1. Summary
 
@@ -132,7 +132,7 @@ runs ahead of it.
 | Artifact | Proposal | Who |
 |---|---|---|
 | ADR-012 decision 1 (`fleet-canary`), generic-canary plan units 2 to 12 | Superseded by ADR-016; plan marked so (this PR) | this PR |
-| Planka board "Generic canary spoke" (1890823549376005913): CN02 to CN12 | Move to Done with the comment "superseded by ADR-016 (Tenant C is the canary)"; CN13 = the GKE Tenant A retirement  | hub admin assistant, after Casey's merge of an earlier fleet change |
+| Planka board "Generic canary spoke" (board ID from the installation's private configuration; stop if missing): CN02 to CN12 | Move to Done with the comment "superseded by ADR-016 (Tenant C is the canary)"; CN13 = the GKE Tenant A retirement  | hub admin assistant, after Casey's merge of an earlier fleet change |
 | `your-org/fleet-repo-canary-content` (CN02, seeded) | Archive (read-only) | Casey (org admin) |
 | draft `tenant-fleet-canary` pack (draft since 2026-10-23) | Close as superseded | Casey or hub admin |
 | `fleet-canary` in the tenant-leak regex | Keep. It is harmless and still blocks the slug in shared packs | none |

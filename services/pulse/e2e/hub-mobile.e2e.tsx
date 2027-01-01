@@ -89,7 +89,7 @@ const LONG_REQUEST = {
   payload: {
     sha: '0123456789abcdef0123456789abcdef01234567',
     devUrl: `https://dev.${LONG_SLUG}.example/`,
-    cardUrl: 'https://planka.example/cards/1874950394673628655',
+    cardUrl: 'https://planka.example/cards/9000000000000001039',
   },
   application: { pr: { url: 'https://github.com/your-org/fleet-repo/pull/1234', number: 1234 } },
 };
@@ -100,7 +100,7 @@ const BREAKGLASS_LONG = [
     slug: LONG_SLUG,
     status: 'active',
     requester: 'operator.with.a.long.name@tenant-d.example',
-    ticket: 'T-1874950394673628655',
+    ticket: 'T-9000000000000001039',
     grantedAt: '2026-10-06T10:00:00.000Z',
     expiresAt: '2026-10-06T13:00:00.000Z',
   },

@@ -8,7 +8,7 @@
 | PRD | `docs/prd/documentation-strategy-prd.md` **v0.3** (an earlier change merged 2026-09-24) |
 | Date | 2026-09-25 |
 | Cost estimate | dev: ~USD 200-450 (20-26 cards) + 5-7 human h · run: no new service (PRD §9 v0.3) |
-| Board | https://boards.axle.example.com/boards/1871309410370848287 |
+| Board | https://boards.axle.example.com/boards/9000000000000001027 |
 
 ## 1. Summary
 
@@ -149,7 +149,7 @@ Rollback: revert fleet image pin; previous builder rebuilds (F3).
 - brightwire-ai/axle#318 — IT operator / OP08
 - brightwire-ai/axle#315 — gateway templates (hub cron)
 - modules/docs/image/**, services/site-builder/**
-- Board https://boards.axle.example.com/boards/1871309410370848287
+- Board https://boards.axle.example.com/boards/9000000000000001027
 
 ## Implementation status
 

@@ -1,7 +1,7 @@
 # memory-archive
 
 The MemPalace archive image (plan unit MP19.1, card
-`1904587622278235277-build-services-memory-archive-with-a-hub-chat-ex`; PRD
+`9000000000000001128-build-services-memory-archive-with-a-hub-chat-ex`; PRD
 `docs/prd/mempalace-memory-prd.md`). This service is the shared skeleton plus
 the **hub-chat** source: it reads the hub's Mattermost **Postgres database
 read-only** and writes redacted **Pi-format convo JSONL** plus a manifest to a

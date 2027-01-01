@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Status | draft v0.5 (revised after Astra); planning only |
-| Author | Codex, Mac Studio session, ACCT-SPECIALIST `1899496869650760766` |
+| Author | Codex, Mac Studio session, ACCT-SPECIALIST `9000000000000001092` |
 | Reviewer(s) | repository reviewer; Casey for core policy decisions and attended carry |
 | PRD | Accounting PRD v0.5, branch docs/accounting-specialist-prd, v0.5 head recorded |
 | Date | 2026-11-03 |

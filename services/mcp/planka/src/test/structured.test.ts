@@ -14,7 +14,7 @@ import { TenantResolver } from '../tenants.js';
 import { FakePlanka, FIXTURE } from './fake-planka.js';
 
 const TS = '2026-09-24T16:45:46.294Z';
-let seq = 1829346762419078848n;
+let seq = 9000000000000001001n;
 const id = () => String(seq++);
 
 /** A `GET /projects` answer shaped like Planka 2.1.1's for a tenant user with `n` projects. */

@@ -13,7 +13,7 @@ tenant business content.
 | Author | Cursor cloud agent, for Casey |
 | Critic | Claude Code hub-admin seat, a different session and model family from the author (v0.1 reviewed 2026-12-01) |
 | Plan | `docs/plan/secure-software-factory-plan.md` (not written; after this PRD is accepted) |
-| Card | Hub Planka `1920139157749893002` (SSF-PRD) |
+| Card | Hub Planka `9000000000000001154` (SSF-PRD) |
 | Date | 2026-12-01 |
 | Cost estimate | this document: one docs pull request. Each later control is its own pull request and is not estimated here |
 

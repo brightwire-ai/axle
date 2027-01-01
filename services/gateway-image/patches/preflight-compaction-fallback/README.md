@@ -8,7 +8,7 @@ restarted:
 
 > Preflight compaction required but failed: Auth profile "xai:casey@brightwire.ai" is temporarily unavailable for xai/grok-4.7.
 
-Card RL02, id 1878439133156738819.
+Card RL02, id 9000000000000001046.
 
 ## Why the chain stopped
 

@@ -1,5 +1,5 @@
 /**
- * teams_read_attachment (card 1901176023404250255, plan DR04): a document attached
+ * teams_read_attachment (card 9000000000000001118, plan DR04): a document attached
  * to a Teams channel message — a Word file in a thread — read as text.
  *
  * teams_get_message shows only name, contentType and contentUrl; the bytes live in

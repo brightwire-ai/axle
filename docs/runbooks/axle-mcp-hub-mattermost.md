@@ -4,7 +4,7 @@ Hub-admin assistants (Cursor, Claude, Codex, Grok via Cursor) read and write Hub
 
 The assistant recipe is the skill [mattermost-desk](../skills/hub-admin/mattermost-desk/SKILL.md) ([hub-admin skills](../skills/hub-admin/README.md)). This runbook is the operator depth: flags, credentials, enable order, and AuthZ. Skills do not replace it.
 
-Board track: [EPIC — Hub Mattermost tools via Axle MCP](https://boards.axle.example.com/cards/1877099405459326757).
+Board track: [EPIC — Hub Mattermost tools via Axle MCP](https://boards.axle.example.com/cards/9000000000000001043).
 
 ## Role ladder
 
@@ -12,7 +12,7 @@ This route is the hub-admin rung of the human role ladder ([human role ladder](.
 
 The assistant is that hub admin for the Keycloak session. Mattermost writes from this edge (`mattermost_post`, `mattermost_reply`, and the hub thread `hub_conversation` opens) authenticate as the Hub Admin Assistant account via `HUB_MATTERMOST_ASSISTANT_TOKEN`. They do not fall back to the caller's personal access token. Reads use that same account when the token is set, and otherwise the caller's PAT from `hub_chat_credentials`. The Control API Mattermost bot (`MATTERMOST_BOT_TOKEN`) stays for sweep / system notices. It is not an author on this edge.
 
-Spoke user and spoke admin are the planned tenant rungs. Their Axle MCP sign-in is the Planka card [Spoke sign-in — Pulse edits the Keycloak group](https://boards.axle.example.com/cards/1877043990558148052) (planned). This design does not build that sign-in.
+Spoke user and spoke admin are the planned tenant rungs. Their Axle MCP sign-in is the Planka card [Spoke sign-in — Pulse edits the Keycloak group](https://boards.axle.example.com/cards/9000000000000001041) (planned). This design does not build that sign-in.
 
 Channel administration additionally admits the hub agent described below. A spoke principal must not use hub Mattermost writes on this edge. `POST /api/hub/mattermost` admits a human `hub-admin` whose binding is `hub`. A tenant-realm token, a `tenant:<slug>` binding, a spoke user, and a spoke admin receive 403 and no write is sent. Spoke channel work stays on that spoke's governed gateway (or stays out of scope for writes).
 

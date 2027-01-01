@@ -144,9 +144,9 @@ Open questions for a human:
 - `brightwire-ai/axle:docs/runbooks/channels.md` — channel plugins, reply/bindings context
 - `brightwire-ai/axle:docs/templates/plan-template.md` — plan shape
 - Live hub Mattermost receipts 2026-09-26 — same-channel inherit vs cross-channel true root
-- Planka CH01 https://boards.axle.example.com/cards/1872720186742671126
+- Planka CH01 https://boards.axle.example.com/cards/9000000000000001036
 
 ## Implementation status
 
 - 2026-09-26 — plan drafted (P0 research from live hub incident + mm-rootid read); card CH01 opened
-- 2026-10-03 — rebased onto current main; date and status refreshed. OpenClaw 2026.9.5 remains the pinned gateway. Product scope unchanged vs CH01 (https://boards.axle.example.com/cards/1872720186742671126): explicit same-channel new root, receipt proof, subagent `message` for channel-post tasks, MS Teams parity, pack skill update after code. Out of scope stays global `replyToMode=off` and human paste-a-root as the primary path.
+- 2026-10-03 — rebased onto current main; date and status refreshed. OpenClaw 2026.9.5 remains the pinned gateway. Product scope unchanged vs CH01 (https://boards.axle.example.com/cards/9000000000000001036): explicit same-channel new root, receipt proof, subagent `message` for channel-post tasks, MS Teams parity, pack skill update after code. Out of scope stays global `replyToMode=off` and human paste-a-root as the primary path.

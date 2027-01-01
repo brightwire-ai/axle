@@ -369,7 +369,7 @@ test('packKeys (sidecar-internal writers only) and merge-patch null removal', ()
   });
 });
 
-// SEV2 Oct 18 (card 1888857902521779668): OpenClaw expects agents.entries.*.identity as an object.
+// SEV2 Oct 18 (card 9000000000000001059): OpenClaw expects agents.entries.*.identity as an object.
 // Request 68ece343 wrote identity as a plain string and the gateway crash-looped on restart (exit 78).
 test('SEV2 fixture: identity as string is refused by validatePatch', () => {
   assert.throws(

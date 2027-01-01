@@ -5,7 +5,7 @@
 | Status | draft v0.1, for the product owner's review. Docs only: this page builds nothing |
 | Author | Claude Code, as the hub admin's assistant |
 | Date | 2026-12-04 |
-| Card | hub card `1922834276160636125` (HUB-ADMIN-JOURNEY) |
+| Card | hub card `9000000000000001168` (HUB-ADMIN-JOURNEY) |
 | Use | A PRD that changes how a hub admin works names the stage it changes (section 3) and updates this page in the same pull request |
 
 ## 1. What this page is

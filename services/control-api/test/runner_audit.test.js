@@ -41,7 +41,7 @@ const BRIEF = {
   title: 'datasets: projects manifest',
   body: 'From card C50.',
   reason: 'card C50',
-  card: 'https://boards.example.test/cards/1869359967958467778',
+  card: 'https://boards.example.test/cards/9000000000000001011',
   budget_usd: 6,
   timeout_seconds: 900,
   owns: ['datasets/projects/**'],

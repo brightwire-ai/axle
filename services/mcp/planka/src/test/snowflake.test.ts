@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { quoteSnowflakeIds } from '../planka.js';
 
 test('snowflake ids stay strings and short integers stay numbers', () => {
-  const id = '1893127328955893449';
+  const id = '9000000000000001070';
   const parsed = JSON.parse(
     quoteSnowflakeIds(`{"item":{"id":${id},"boardId":${id},"position":65536}}`),
   );

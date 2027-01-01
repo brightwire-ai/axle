@@ -377,11 +377,11 @@ test('runner and reviewer configuration: defaults, lists, auto review only with 
   const follow = loadConfig({
     ...base,
     ISSUE_FOLLOW_ENABLED: 'true',
-    ISSUE_FOLLOW_BOARD_ID: '1912613691568686817',
+    ISSUE_FOLLOW_BOARD_ID: '9000000000000001152',
     ISSUE_FOLLOW_MODE: 'act',
   });
   assert.equal(follow.sweep.issueFollow.enabled, true);
-  assert.equal(follow.sweep.issueFollow.boardId, '1912613691568686817');
+  assert.equal(follow.sweep.issueFollow.boardId, '9000000000000001152');
   assert.equal(follow.sweep.issueFollow.mode, 'act');
   assert.throws(() => loadConfig({ ...base, ISSUE_FOLLOW_MODE: 'comment' }), /ISSUE_FOLLOW_MODE/);
   assert.throws(

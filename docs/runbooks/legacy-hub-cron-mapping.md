@@ -1,6 +1,6 @@
 # Legacy hub cron mapping (LM05)
 
-Parent card: 1877247156729939237. Source inventory is the card description, reviewed 2026-10-04. This table does not disable anything.
+Parent card: 9000000000000001044. Source inventory is the card description, reviewed 2026-10-04. This table does not disable anything.
 
 Scope change 2026-10-05 21:01 CT: only the TENANT_B public dashboard and the Tenant C website migrate. Everything else in example-project-a is scale-to-zero after Casey approves the list. Nothing is deleted.
 

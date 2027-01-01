@@ -5,7 +5,7 @@
 | Status | Draft v0.2, 2026-11-09; docs only; Casey decisions D1–D5 recorded in section 10; implementation gated on plan review and acceptance |
 | Owner | Platform; spoke main is accountable for its sales seat |
 | Origin | Casey, Hub Mattermost #twenty-crm, thread `szk46u6i1byrzgdwctnqcizf1e`, post `j5r4w8kx3prffyr9uxu4uwz8ro`, Nov 5 09:58 CT |
-| Hub card | [SALES-SPECIALIST](https://boards.axle.example.com/cards/1901720573390620343) |
+| Hub card | [SALES-SPECIALIST](https://boards.axle.example.com/cards/9000000000000001120) |
 | Precedents | [Accounting PRD](accounting-specialist-prd.md) (#1265), accounting plan #1300, [website PRD](website-module-and-website-specialist-prd.md) (#1251) |
 | Plan | Implementation plan draft #1356, `docs/plan/sales-specialist-plan.md` |
 | Canary | Tenant C, as Casey directed; rollout unstarted |
@@ -198,7 +198,7 @@ Primary code paths above refer to the recorded snapshots. Links pin the evidence
 - [CRM contract/server/client](https://github.com/brightwire-ai/axle/tree/df14096d/services/mcp/crm), [Control API specialist lifecycle](https://github.com/brightwire-ai/axle/blob/df14096d/services/control-api/src/specialists.js), [sidecar projector](https://github.com/brightwire-ai/axle/blob/df14096d/services/sidecar/src/specialists.js), [template binding](https://github.com/brightwire-ai/axle/blob/df14096d/services/control-api/src/specialist-templates.js).
 - [Sales pack](https://github.com/your-org/packs-repo/tree/b991f8d/departments/sales), [runtime templates](https://github.com/your-org/packs-repo/tree/b991f8d/spoke-base/skills/runtime-specialists), [Tenant C pack](https://github.com/your-org/packs-repo/tree/b991f8d/tenants/tenant-c).
 - [Tenant C policy](https://github.com/your-org/fleet-repo/blob/f576ea40/policies/tool-policies/tenant-c.yaml), [module opt-ins](https://github.com/your-org/fleet-repo/blob/f576ea40/spokes/tenant-c/modules.yaml), [gateway policy](https://github.com/brightwire-ai/axle/blob/df14096d/services/governed-gateway/src/policy.ts).
-- Accounting U1 #355, [website R1 card](https://boards.axle.example.com/cards/1899513237376861382), sales an earlier pull request, #87, #92, alarm #80.
+- Accounting U1 #355, [website R1 card](https://boards.axle.example.com/cards/9000000000000001093), sales an earlier pull request, #87, #92, alarm #80.
 - Local review evidence: job `acct-specialist-merge-canary-ec-20261105/STATUS.md`, 2026-11-05 09:52 CT, under hub-admin-assistant/jobs. No customer facts copied into this PRD.
 
 ## 14. Changelog

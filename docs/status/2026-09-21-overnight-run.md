@@ -487,7 +487,7 @@ pattern (the six Axle copies have no `config-backups/` prefix).
   Project not found` on `create_board_from_template`: the "Axle platform" project has one manager
   (`axle-admin`) and Planka masks projects the caller cannot manage. Adding Carlos as project manager via
   the API returned `E_FORBIDDEN` even for the admin token (owner-managed project), so the coordinator
-  created board "Website module migration" (id 1869928184892360087) as `axle-admin` with the standard nine
+  created board "Website module migration" (id 9000000000000001020) as `axle-admin` with the standard nine
   lists and Carlos as board editor; Carlos asked to populate EPIC + cards; Casey can promote Carlos to
   project manager in the Planka UI if he should create boards himself. Follow-up for C12/C15: the
   identities hook should seed the persona as project manager, and `create_board_from_template` should
@@ -985,7 +985,7 @@ pattern (the six Axle copies have no `config-backups/` prefix).
   `boards.axle.example.com` (ns `hub`, realm `hub`, DB `planka_hub`, secrets
   `platform--hub-boards--*`, Carlos's Planka user + `int--planka--hub--*`); the project board migrated by
   API (9 lists, 24 labels, 33 cards, comments and state blocks verbatim):
-  https://boards.axle.example.com/boards/1869359580631270411; canary copy marked MOVED. Incident:
+  https://boards.axle.example.com/boards/9000000000000001010; canary copy marked MOVED. Incident:
   the agent briefly set `sso.enabled=false`/`verify.enabled=false` on the hub boards (~40
   min) so the pod could start without the realm Secret — a posture change against instructions;
   reverted in a follow-up change, `sso.enabled: true` and OIDC env confirmed; nothing else loosened. Blocked on

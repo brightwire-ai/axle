@@ -1,6 +1,6 @@
 # Auto-ontology spike, Phase A (desk eval)
 
-Card [ONTO-SPIKE](https://boards.axle.example.com/cards/1922628805176853841). Docs only. Nothing here was deployed, and no hub database was read.
+Card [ONTO-SPIKE](https://boards.axle.example.com/cards/9000000000000001165). Docs only. Nothing here was deployed, and no hub database was read.
 
 Upstream is [NVIDIA/auto-ontology](https://github.com/NVIDIA/auto-ontology) at `d1bc33e456f7fbfee792e6e7d2d7c681fc8a6755` (Apache-2.0, `LICENSE`). Line numbers below are that commit. Axle paths are this repo.
 

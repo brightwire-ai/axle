@@ -1,5 +1,5 @@
 // Issue creation and spoke issue filing against the real Repos backend and routes (card
-// 1906931252812842192): the issue allowlist (REPOS_ISSUE_ALLOWLIST), secret redaction on title and
+// 9000000000000001141): the issue allowlist (REPOS_ISSUE_ALLOWLIST), secret redaction on title and
 // body, the attribution footer, the allowed label set, the from:<spoke> label, the audit rows, the
 // linked support request, and the routes. The pure contract and the filing service against a faked
 // backend are in spoke_issue_contract.test.js; this file exercises the GitHub-facing path.

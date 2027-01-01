@@ -1,6 +1,6 @@
 # Durable asynchronous session replies
 
-EC-ASYNC-REPLY, Planka 1900852907939464548. Pinned to OpenClaw 2026.9.5.
+EC-ASYNC-REPLY, Planka 9000000000000001112. Pinned to OpenClaw 2026.9.5.
 
 ## Source audit
 

@@ -16,7 +16,7 @@ policy (`policy.channels`); this file does not hard-code them.
 | Author | Cursor cloud agent, for Casey |
 | Critic | reviewer persona on `docs/**`, a different session from the author |
 | Origin | Casey, 2026-11-10: improve the OpenClaw runners used by the hub and every spoke, at or above Claude Code, Codex and Cursor quality. The same day: runners use the API proxy, one `coding` alias aimed at the most capable open-source coding model the proxy can serve, one fallback for outages, and an opt-in `max` that is never auto-selected. Subscriptions, self-hosted GPUs, and the parity benchmark wait |
-| Card | [HUB-RUNNER-PRD](https://boards.axle.example.com/cards/1905383968312657034) |
+| Card | [HUB-RUNNER-PRD](https://boards.axle.example.com/cards/9000000000000001137) |
 | Plan | `docs/plan/openclaw-runner-quality-plan.md` (not written; after this PRD is accepted. The parity gap list is deferred with the benchmark) |
 | Date | 2026-11-10 |
 | Cost estimate | this document: one docs pull request. The build is not estimated until the parity readout (section 9) |
@@ -31,9 +31,9 @@ Three cards already cover pieces of this. This PRD frames them and does not redo
 
 | Card | Owns | State on 2026-11-10 | How this PRD uses it |
 |---|---|---|---|
-| [HUB-FIRST-POLICY](https://boards.axle.example.com/cards/1905376803023750249) | Where work runs: hub gateway runners for coding, review and planning; the private worker only for infra that needs hub-admin access | Draft `your-org/fleet-repo#1304`. Live `policies/hub-admin.yaml` on `main` still routes `routine_coding` and `hard_coding` to `cursor_private_worker` | Assumed once that pull request merges. This PRD does not edit the policy file |
-| [HUB-RUNNER-CAPABILITY](https://boards.axle.example.com/cards/1905376853388952683) | Reliability: checkpoint pushes, resume from the branch, card budgets, keep in-scope files, progress on the card | Open `brightwire-ai/axle#1411` on `cursor/hub-runner-capability-ba8d` (cloud agent `bc-28517b51`). Not on `main` | Prerequisite. Harness-quality work starts from the tree that pull request leaves, and does not restate its diff |
-| [HUB-RUNNER-PARITY](https://boards.axle.example.com/cards/1905379037497263233) | A fixed benchmark of real hub tasks, plus a gap list against Claude Code, Codex and Cursor | Open `brightwire-ai/axle#1412` on `cursor/runner-harness-parity-4c57` (cloud agent `bc-bffd0701`). Not on `main`. Adds `tools/runner-eval` and `docs/plan/runner-harness-parity-plan.md`, and allows declared `lint` scripts on the Claude hook. It leaves checkpoint, resume, and draft `#1398` alone | Still owns the task set and the gap list. Deferred on 2026-11-10: the coding pin does not wait for it. This PRD keeps the four numbers and the OR-Q1 bars for when it runs. It does not add a second benchmark |
+| [HUB-FIRST-POLICY](https://boards.axle.example.com/cards/9000000000000001134) | Where work runs: hub gateway runners for coding, review and planning; the private worker only for infra that needs hub-admin access | Draft `your-org/fleet-repo#1304`. Live `policies/hub-admin.yaml` on `main` still routes `routine_coding` and `hard_coding` to `cursor_private_worker` | Assumed once that pull request merges. This PRD does not edit the policy file |
+| [HUB-RUNNER-CAPABILITY](https://boards.axle.example.com/cards/9000000000000001135) | Reliability: checkpoint pushes, resume from the branch, card budgets, keep in-scope files, progress on the card | Open `brightwire-ai/axle#1411` on `cursor/hub-runner-capability-ba8d` (cloud agent `bc-28517b51`). Not on `main` | Prerequisite. Harness-quality work starts from the tree that pull request leaves, and does not restate its diff |
+| [HUB-RUNNER-PARITY](https://boards.axle.example.com/cards/9000000000000001136) | A fixed benchmark of real hub tasks, plus a gap list against Claude Code, Codex and Cursor | Open `brightwire-ai/axle#1412` on `cursor/runner-harness-parity-4c57` (cloud agent `bc-bffd0701`). Not on `main`. Adds `tools/runner-eval` and `docs/plan/runner-harness-parity-plan.md`, and allows declared `lint` scripts on the Claude hook. It leaves checkpoint, resume, and draft `#1398` alone | Still owns the task set and the gap list. Deferred on 2026-11-10: the coding pin does not wait for it. This PRD keeps the four numbers and the OR-Q1 bars for when it runs. It does not add a second benchmark |
 
 Adjacent, and out of scope here: the work-topology draft `brightwire-ai/axle#1383` (who dispatches, and one active runner per card). The [model matrix](model-matrix-prd.md) (one alias table; subscription OAuth and self-hosted weights stay its non-goals, and this PRD does not reopen them). The [auto-router](auto-router-prd.md) (per-message chat routing). The [hub admin kit](hub-admin-kit.md) (the assistant on the operator's machine).
 
@@ -181,7 +181,7 @@ What was not chosen, and the thin spot. No axle, fleet, or gcp-admin-docs file r
 
 This subsection is the amendment. The items it amends keep their v0.2 text and point here. It covers the live hub only.
 
-On the live hub, runner calls go through the Control API to the hub gateway's subscription sign-ins (`xai/grok-4.7`, then `openai/gpt-5.6-sol` as the one fallback), not to the API proxy. Casey decided that route on 2026-11-20 (hub card `1912132540232107281`) and confirmed it on 2026-12-04 (hub-admin Claude Code session, "yes to all. proceed"; recorded as decision 23 of the [Software factory module PRD](software-factory-module-prd.md) and under question 3 of the [Spoke build lane PRD](spoke-build-lane-prd.md)). `brightwire-ai/axle#1538` added the route and `your-org/fleet-repo#1370` turned it on. Both merged on 2026-11-20. The fleet runner model is still the alias `coding`, one value for hub and spoke dispatches. The runner does not send that name to the proxy, and the Job is given no subscription credential (`services/runner/src/coding-turn.mjs`; `services/control-api/src/coding-turn.js`; `services/control-api/src/runners.js`; `your-org/fleet-repo:hub/values.yaml` `runners.llm.model`; hub audit stream, event `runner.coding-turn`, read 2026-12-04).
+On the live hub, runner calls go through the Control API to the hub gateway's subscription sign-ins (`xai/grok-4.7`, then `openai/gpt-5.6-sol` as the one fallback), not to the API proxy. Casey decided that route on 2026-11-20 (hub card `9000000000000001151`) and confirmed it on 2026-12-04 (hub-admin Claude Code session, "yes to all. proceed"; recorded as decision 23 of the [Software factory module PRD](software-factory-module-prd.md) and under question 3 of the [Spoke build lane PRD](spoke-build-lane-prd.md)). `brightwire-ai/axle#1538` added the route and `your-org/fleet-repo#1370` turned it on. Both merged on 2026-11-20. The fleet runner model is still the alias `coding`, one value for hub and spoke dispatches. The runner does not send that name to the proxy, and the Job is given no subscription credential (`services/runner/src/coding-turn.mjs`; `services/control-api/src/coding-turn.js`; `services/control-api/src/runners.js`; `your-org/fleet-repo:hub/values.yaml` `runners.llm.model`; hub audit stream, event `runner.coding-turn`, read 2026-12-04).
 
 Casey's 2026-12-04 answer also sets two things, both planned. The usage record on that path is requests and tokens, with cost recorded as unknown. The path is repaired and measured first, as phase R of the [Software factory module PRD](software-factory-module-prd.md). Until phase R adds a token read-back, a run's tokens cannot be read: the runner answers the coder with zero usage, and the Control API route returns none (`toAnthropic` and `publicCodingTurn` in the two `coding-turn` files above). A run's completed turns can be counted from its `runner.coding-turn` audit events (`codingTurn` in `services/control-api/src/runners.js`).
 
@@ -294,10 +294,10 @@ One fleet pull request, class `core`. Do not edit these values in axle.
 - `brightwire-ai/axle#1398` — draft; runner-owned VERIFY, fail closed with no pull request, not merged
 - `your-org/fleet-repo#1304` — HUB-FIRST-POLICY, draft
 - `brightwire-ai/axle#1383` — work topology, adjacent, draft
-- Card `1905383968312657034` — this PRD
-- Card `1905376853388952683` — capability
-- Card `1905379037497263233` — parity
-- Card `1905376803023750249` — hub-first policy
+- Card `9000000000000001137` — this PRD
+- Card `9000000000000001135` — capability
+- Card `9000000000000001136` — parity
+- Card `9000000000000001134` — hub-first policy
 
 ## 12. Changelog
 
@@ -305,4 +305,4 @@ One fleet pull request, class `core`. Do not edit these values in axle.
 - 2026-11-10 — v0.1.1. Same-job retry rebuilds the branch from base when the tip carries that job's trailer (`services/runner/src/runner.mjs` `cloneAndBranch`). It does not resume the previous commits.
 - 2026-11-10 — v0.2. Casey: API proxy only, one `coding` alias, one fallback, opt-in `max`, parity benchmark deferred. OR-Q2, OR-Q3 and OR-D4 resolved. OR-Q1 bars kept. Pin: `glm-5.3`, fallback `gemini-3-flash`. Fleet edit listed in section 10.3 and not made here. No open pull request was editing this file.
 - 2026-11-20 — approved v0.2. Casey, `#hub-ops` post `nejadzaf9tgwb8cs59bqqda6mh` ("proceed with your recommendations across all active projects"): recommended defaults accepted as written. OR-Q1 bars decided. OR-Q4 has no recommended default and stays open. The parity benchmark stays deferred.
-- 2026-12-04 — amended (section 6.2). Casey, hub-admin Claude Code session ("yes to all. proceed"): on the live hub, runner calls stay on the hub gateway's subscription sign-ins (the 2026-11-20 decision, hub card `1912132540232107281`). Amended items point to section 6.2. OR-Q4 stays open. Docs only.
+- 2026-12-04 — amended (section 6.2). Casey, hub-admin Claude Code session ("yes to all. proceed"): on the live hub, runner calls stay on the hub gateway's subscription sign-ins (the 2026-11-20 decision, hub card `9000000000000001151`). Amended items point to section 6.2. OR-Q4 stays open. Docs only.

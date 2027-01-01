@@ -47,7 +47,7 @@ function fakeDirectives({ inflight = [] } = {}) {
 function build({
   requester = 'hub-agent:engineering',
   directives = fakeDirectives(),
-  cardId = '1882036600859264472',
+  cardId = '9000000000000001054',
   answer = KICKBACK,
 } = {}) {
   const pool = new MemPool();
@@ -94,10 +94,10 @@ test('request_changes on a persona-briefed runner PR wakes that persona once, wi
   assert.equal(principal.requester, 'control-api');
   assert.equal(input.type, 'run-turn');
   assert.equal(input.reason, 'review kickback on your-org/fleet-repo#7');
-  assert.equal(input.ticket, '1882036600859264472');
+  assert.equal(input.ticket, '9000000000000001054');
   assert.equal(input.params.agent, 'engineering');
   assert.equal(input.params.rule, REVIEW_KICKBACK_RULE);
-  assert.equal(input.params.cardId, '1882036600859264472');
+  assert.equal(input.params.cardId, '9000000000000001054');
   assert.equal(
     input.params.message,
     `Review ${review.id.slice(0, 8)} on https://github.com/your-org/fleet-repo/pull/7 requested changes: The pin is bumped without a changelog entry. Fix on the same branch (round 1 of 2) and reply on the card.`,
@@ -161,8 +161,8 @@ test('an in-flight run-turn for the same card suppresses the wake', async () => 
       id: 'd0',
       type: 'run-turn',
       status: 'dispatched',
-      ticket: '1882036600859264472',
-      params: { cardId: '1882036600859264472' },
+      ticket: '9000000000000001054',
+      params: { cardId: '9000000000000001054' },
     },
   ];
   const { audit, directives, reviews } = build({ directives: fakeDirectives({ inflight }) });

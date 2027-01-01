@@ -14,7 +14,7 @@ No secret values, hostnames, addresses, bucket or project names, digests, or ten
 | Author | Cursor cloud agent, for Casey (v0.1, 2026-12-03). v0.2 revision by a Claude Code hub-admin session, for Casey. v0.3 revision by a second Claude Code hub-admin session, for Casey |
 | Critic | v0.1 was reviewed on 2026-12-03 by a Claude Code hub-admin session (Fable 5.2), a different session and harness from the author (the author's model is not recorded). Section 13 lists each finding and what v0.2 did with it. v0.2 was reviewed the same day by a second Claude Code session that did not write it. It runs the same model as the v0.2 author, so it is a second read and not an independent one. Section 13.1 lists its findings (R20 to R36) and what v0.3 did with each. v0.3 has not had its own review. The hub reviewer persona commented on governance only |
 | Plan | `docs/plan/haa-chat-front-door-plan.md` |
-| Card | Hub Planka `1922119727618983177` (HAA-CHAT-PRD). Phase cards are created after Casey accepts this PRD |
+| Card | Hub Planka `9000000000000001164` (HAA-CHAT-PRD). Phase cards are created after Casey accepts this PRD |
 | Parent | [ADR-011](../adr/ADR-011-mattermost-mention-router.md), [mention responders](../guides/mention-responder-escalation.md) D1 to D8, and the [Hub admin assistant kit](hub-admin-assistant-kit-prd.md). This PRD builds the kit's provider-neutral queue (its section 9.3, plan unit AX4) and adds the Open WebUI door. Section 6.8 maps the overlap. It does not implement the kit's restricted tier |
 | Date | 2026-12-03 |
 | Cost estimate | this document: one docs pull request. Phases 0 to 8: about USD 395 of runner spend, cap USD 590 (planning figure, not measured; section 9). Run cost: one small Chat pod on each hub that installs the door, and an install by a person on each (section 9) |
@@ -678,7 +678,7 @@ The pilot on Brightwire reads these daily. The bar for moving on:
 - https://docs.slack.dev/apis/events-api/using-socket-mode and https://docs.slack.dev/authentication/verifying-requests-from-slack — Socket Mode payloads are not signed.
 - https://learn.microsoft.com/en-us/microsoftteams/platform/agents-in-teams/agent-connectivity and https://learn.microsoft.com/en-us/microsoftteams/platform/agents-in-teams/registering-agent-teams-platform — the HTTPS endpoint, the preview socket mode, one registration and one app package per bot.
 - https://learn.microsoft.com/en-us/microsoftteams/platform/bots/how-to/conversations/send-proactive-messages — what a later send to Teams needs.
-- Hub Planka card `1922119727618983177` — tracking card for this draft.
+- Hub Planka card `9000000000000001164` — tracking card for this draft.
 
 ## 13. Review disposition (v0.1 to v0.2)
 

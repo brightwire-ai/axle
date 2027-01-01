@@ -152,7 +152,7 @@ const LLM_KEYS = {
   },
 };
 
-const SNOWFLAKE = '1893261600193003322';
+const SNOWFLAKE = '9000000000000001072';
 
 test('a dispatch with no card, or a card only in prose, is 400 and names the rule', () => {
   assert.throws(

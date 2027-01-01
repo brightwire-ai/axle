@@ -8,7 +8,7 @@
 | Cost estimate | Development per the plan section 7: about USD 735 of agent spend over P1-P8, cap USD 1 100 (section 9 keeps the original P1-P2 figures). Run cost about USD 1/month per gateway for the nightly curator; the archive job uses no model. One-time backfill review about USD 30-60 fleet-wide, cap USD 75 (D3, measured in P0; the working-set half is a built-in CLI with no model cost) |
 | Plan | [mempalace-memory-plan.md](../plan/mempalace-memory-plan.md) v0.1 (2026-10-20): cards MP09-MP24 |
 | Parent | [Platform PRD](axle-platform-prd.md) memory plane; [RAG platform PRD](rag-platform-prd.md) (documents); [runbook agent-memory.md](../runbooks/agent-memory.md) (two-layer policy, legacy memory) |
-| Origin | Planka board "MemPalace parity" (1882064390849562250): fleet audit 2026-10-07/19 (MP01-MP07) and strategy card MP08 (1890087212012275203) |
+| Origin | Planka board "MemPalace parity" (9000000000000001056): fleet audit 2026-10-07/19 (MP01-MP07) and strategy card MP08 (9000000000000001062) |
 | Companions | `charts/axle-spoke/templates/configmaps.yaml` (mempalace + mempalace-legacy servers), `deployment-gateway.yaml` (palace dirs, persona policy refresh); `services/gateway-image` (MemPalace 3.10.0 baked); agent-packs `spoke-base` (seat seeds, recall and memory-topology skills, crons[]), `hub`; `tools/migrate/lib/redact.py`; OpenClaw `openclaw sessions export-trajectory` |
 
 Every agent on every spoke and on the hub gets the same two extra memory capabilities that neither OpenClaw's
