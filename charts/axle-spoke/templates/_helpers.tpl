@@ -595,3 +595,51 @@ def _sweep_orphaned_sqlite_readonly_v2(runtime_tmp_dir, label):
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/* Pre-start agent-DB migration initContainer & ConfigMap gate: "true" unless gateway.agentDbMigrate.enabled=false. */}}
+{{- define "axle-spoke.agentDbMigrateEnabled" -}}
+{{- $adm := .Values.gateway.agentDbMigrate | default dict -}}
+{{- $on := true -}}{{- if hasKey $adm "enabled" -}}{{- $on = $adm.enabled -}}{{- end -}}
+{{- if $on -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+Verified OpenClaw release -> required agent-DB schema version (PRAGMA user_version) mapping.
+Every new OpenClaw release must add a verified entry here. Both render-time validation and
+the agent-db-migrate startup check consume this single mapping.
+*/}}
+{{- define "axle-spoke.agentDbMigrateSchemaMap" -}}
+{"2026.10.35": 27}
+{{- end -}}
+
+{{/*
+Required agent-DB schema version (PRAGMA user_version) for the chart's pinned OpenClaw release
+(Chart.yaml appVersion), looked up in axle-spoke.agentDbMigrateSchemaMap. Rendering fails if
+Chart.yaml appVersion has no entry.
+*/}}
+{{- define "axle-spoke.agentDbMigrateRequiredSchema" -}}
+{{- $pinSchemas := include "axle-spoke.agentDbMigrateSchemaMap" . | fromJson -}}
+{{- $appVer := .Chart.AppVersion | toString -}}
+{{- if not (hasKey $pinSchemas $appVer) -}}
+{{- fail (printf "Chart.yaml appVersion %q has no entry in axle-spoke.agentDbMigrateSchemaMap; add the verified agent DB PRAGMA user_version for this OpenClaw release" $appVer) -}}
+{{- end -}}
+{{- $schema := int (index $pinSchemas $appVer) -}}
+{{- if or (lt $schema 1) (gt $schema 2147483647) -}}
+{{- fail (printf "axle-spoke.agentDbMigrateSchemaMap entry for %q must be between 1 and 2147483647, got %v" $appVer (index $pinSchemas $appVer)) -}}
+{{- end -}}
+{{- $schema -}}
+{{- end -}}
+
+{{/*
+Exact source text of files/agent-db-migrate/stamp_verify.py, shared by
+ConfigMap/agent-db-migrate (serialized via toJson to preserve exact bytes) and
+Deployment/gateway (sha256sum for checksum/agent-db-verify and
+AXLE_AGENT_DB_MIGRATE_VERIFIER_SHA256).
+*/}}
+{{- define "axle-spoke.agentDbMigrateVerifierSource" -}}
+{{- $src := .Files.Get "files/agent-db-migrate/stamp_verify.py" -}}
+{{- if not $src -}}
+{{- fail "files/agent-db-migrate/stamp_verify.py is missing or empty" -}}
+{{- end -}}
+{{- $src -}}
+{{- end -}}

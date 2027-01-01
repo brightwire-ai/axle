@@ -1672,9 +1672,15 @@
         "agentDbMigrate": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Pre-start OpenClaw agent-DB schema migration initContainer (issue #2156). Runs openclaw doctor --fix --non-interactive once per OpenClaw version after a free-space check.",
+          "description": "Pre-start OpenClaw agent-DB schema migration initContainer. Verifies every agent SQLite DB against targetSchemaVersion before trusting or writing a versioned migration stamp.",
           "properties": {
             "enabled": { "type": "boolean" },
+            "targetSchemaVersion": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "Release-specific target PRAGMA user_version required for every agent SQLite database (signed 32-bit SQLite integer). Enforced against the verified release-to-schema mapping in axle-spoke.agentDbMigrateSchemaMap at render time (for Chart.yaml appVersion, for any image) and at startup (exact match on detected openclaw --version, or highest known schema for unknown, suffixed, or unparseable versions). Equal or higher targets pass."
+            },
             "maxMinutes": { "type": "integer", "minimum": 1, "maximum": 180 },
             "minFreeHeadroomMiB": { "type": "integer", "minimum": 0, "maximum": 1048576 },
             "resources": { "$ref": "#/$defs/resources" }
