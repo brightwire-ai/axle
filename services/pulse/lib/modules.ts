@@ -171,6 +171,7 @@ export const HUB_ROUTE_PREFIXES = [
   '/support',
   '/projects/fleet',
   '/admin/hub-admin-assistant',
+  '/admin/channels',
   '/admin/secrets',
   '/admin/merge-permissions',
   '/admin/github',

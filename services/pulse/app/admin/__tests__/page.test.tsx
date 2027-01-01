@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
     roles: [] as string[],
     operatorGroup: null as string | null,
   },
+  features: {} as Record<string, boolean>,
   loads: [] as { filters: Record<string, string>; humanToken?: string }[],
 }));
 
@@ -45,7 +46,7 @@ vi.mock('@/lib/config', () => ({
   getConfig: () => ({
     tenant: { slug: 'tenant-a-energy', displayName: 'Tenant A Energy', profile: 'standard' },
     modules: ['planka'],
-    features: {},
+    features: state.features,
     controlApi: { tokenPresent: true },
   }),
   issuerUrl: () => 'https://auth.example.test/realms/tenant-a-energy',
@@ -97,6 +98,7 @@ afterEach(() => {
     roles: [],
     operatorGroup: null,
   };
+  state.features = {};
   state.loads = [];
 });
 
@@ -233,5 +235,22 @@ describe('/admin on the hub', () => {
     const withConsole = await render();
     expect(withConsole).toContain('href="https://auth.example.test/admin/hub/console/"');
     expect(withConsole).toContain('Keycloak console access verified: view-realm, view-users');
+  });
+
+  it('links to /admin/channels and omits Microsoft Teams tiles from the Admin overview', async () => {
+    process.env.PULSE_MODE = 'hub';
+    state.user = { id: 'c', roles: ['pulse-admin'] };
+    state.humanToken = 'eyJh.human.sig';
+    state.humanState = 'active';
+    state.features = { integrations: true };
+    const html = await render();
+    expect(html).toContain('href="/admin/channels"');
+    expect(html).toContain('>Channels<');
+    expect(html).not.toContain('data-integration="teams"');
+    expect(html).not.toContain('Microsoft Teams');
+    expect(html).not.toContain('Could not list spoke Teams packages');
+    expect(html).toContain('Hub audit stream');
+    expect(html).toContain('Microsoft permissions');
+    expect(html).toContain('Hub Admin Assistant access');
   });
 });

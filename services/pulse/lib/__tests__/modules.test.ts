@@ -54,6 +54,8 @@ describe('feature flags (shared image)', () => {
       '/support',
       '/support/extra',
       '/projects/fleet',
+      '/admin/channels',
+      '/admin/channels/extra',
       '/api/hub/spend',
       '/api/hub/queue',
       '/api/hub/projects',

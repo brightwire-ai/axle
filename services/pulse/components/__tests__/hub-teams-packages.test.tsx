@@ -3,7 +3,8 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IntegrationsPanel, TeamsTile } from '@/components/integrations-panel';
+import { HubChannelsView } from '@/components/hub/channels-view';
+import { TeamsTile } from '@/components/integrations-panel';
 import {
   buildHubTeamsTargets,
   HUB_TEAMS_PACKAGE_URL,
@@ -110,7 +111,7 @@ describe('TeamsTile version_bump_required presentation', () => {
   });
 });
 
-describe('Hub IntegrationsPanel multi-package Teams tiles', () => {
+describe('HubChannelsView multi-package Teams tiles and channel sections', () => {
   let container: HTMLDivElement;
   let root: Root;
   let createObjectURLMock: ReturnType<typeof vi.fn>;
@@ -197,11 +198,10 @@ describe('Hub IntegrationsPanel multi-package Teams tiles', () => {
 
     await act(async () => {
       root.render(
-        createElement(IntegrationsPanel, {
+        createElement(HubChannelsView, {
           isAdmin: true,
+          integrationsEnabled: true,
           controlApiConfigured: true,
-          packageUrl: HUB_TEAMS_PACKAGE_URL,
-          permissionsUrl: '/api/hub/integrations/microsoft-permissions',
           teamsTargets: targets,
         }),
       );
@@ -282,11 +282,10 @@ describe('Hub IntegrationsPanel multi-package Teams tiles', () => {
 
     await act(async () => {
       root.render(
-        createElement(IntegrationsPanel, {
+        createElement(HubChannelsView, {
           isAdmin: true,
+          integrationsEnabled: true,
           controlApiConfigured: true,
-          packageUrl: HUB_TEAMS_PACKAGE_URL,
-          permissionsUrl: '/api/hub/integrations/microsoft-permissions',
           teamsTargets: targets,
         }),
       );
@@ -339,11 +338,10 @@ describe('Hub IntegrationsPanel multi-package Teams tiles', () => {
 
     await act(async () => {
       root.render(
-        createElement(IntegrationsPanel, {
+        createElement(HubChannelsView, {
           isAdmin: true,
+          integrationsEnabled: true,
           controlApiConfigured: true,
-          packageUrl: HUB_TEAMS_PACKAGE_URL,
-          permissionsUrl: '/api/hub/integrations/microsoft-permissions',
           teamsTargets: [targets[0]],
         }),
       );
@@ -359,5 +357,90 @@ describe('Hub IntegrationsPanel multi-package Teams tiles', () => {
     const alert = hubTile.querySelector('[role="alert"]');
     expect(alert).not.toBeNull();
     expect(alert?.textContent).toContain('Raise the version in fleet (hub/teams-app.yaml)');
+  });
+
+  it('shows the roster error alert while still rendering the hub Teams tile', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === `${HUB_TEAMS_PACKAGE_URL}?meta=1`) return json({ package: HUB_META });
+        return json({ error: 'unexpected' }, 404);
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        createElement(HubChannelsView, {
+          isAdmin: true,
+          integrationsEnabled: true,
+          controlApiConfigured: true,
+          teamsTargets: [targets[0]],
+          rosterError: 'Not available: tenants read failed (503).',
+        }),
+      );
+    });
+    await flush();
+
+    const teamsSection = container.querySelector('[data-channel-section="teams"]') as HTMLElement;
+    const alert = teamsSection.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain(
+      'Could not list spoke Teams packages: Not available: tenants read failed (503).',
+    );
+    expect(teamsSection.querySelector('[data-teams-slug="hub"]')).not.toBeNull();
+  });
+
+  it('renders a not-configured Teams card without fetching when integrations are disabled', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await act(async () => {
+      root.render(
+        createElement(HubChannelsView, {
+          isAdmin: true,
+          integrationsEnabled: false,
+          controlApiConfigured: true,
+          teamsTargets: targets,
+        }),
+      );
+    });
+    await flush();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    const teamsSection = container.querySelector('[data-channel-section="teams"]') as HTMLElement;
+    expect(teamsSection.textContent).toContain('not configured');
+    expect(teamsSection.textContent).toContain('integrations feature is turned off');
+    expect(teamsSection.querySelector('[data-teams-slug="hub"]')).toBeNull();
+  });
+
+  it('renders Mattermost and Slack as not configured by default and configured with safe https links only', () => {
+    const emptyHtml = renderToStaticMarkup(
+      createElement(HubChannelsView, {
+        isAdmin: true,
+        integrationsEnabled: false,
+        controlApiConfigured: true,
+        teamsTargets: [],
+      }),
+    );
+    expect(emptyHtml).toContain('data-channel="mattermost"');
+    expect(emptyHtml).toContain('Mattermost is not configured for this hub yet.');
+    expect(emptyHtml).toContain('data-channel="slack"');
+    expect(emptyHtml).toContain('Slack is not configured for this hub yet.');
+
+    const configuredHtml = renderToStaticMarkup(
+      createElement(HubChannelsView, {
+        isAdmin: true,
+        integrationsEnabled: false,
+        controlApiConfigured: true,
+        teamsTargets: [],
+        mattermostUrl: 'https://mattermost.example.test',
+        slackUrl: 'javascript:alert(1)',
+      }),
+    );
+    expect(configuredHtml).toContain('href="https://mattermost.example.test/"');
+    expect(configuredHtml).toContain('Open Mattermost');
+    expect(configuredHtml).toContain('Mattermost is configured for this hub.');
+    expect(configuredHtml).not.toContain('javascript:');
+    expect(configuredHtml).toContain('Slack is not configured for this hub yet.');
   });
 });

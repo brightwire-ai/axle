@@ -15,16 +15,16 @@ import {
   type CredentialGate,
 } from '@/lib/integrations/credential-catalog';
 import { MICROSOFT_PERMISSIONS_URL } from '@/lib/integrations/microsoft-permissions';
-import { type TeamsPackageTarget, teamsMetaUrl } from '@/lib/integrations/teams-targets';
+import { teamsMetaUrl } from '@/lib/integrations/teams-targets';
 
 /**
  * Admin "Integrations" tab (docs/plan/pulse-teams-package-plan.md 2.3, TP04).
  * Microsoft Teams downloads this workspace's Teams app package from
  * /api/admin/integrations/teams/package (built by the hub from git). In hub
- * mode (#2505), `teamsTargets` lists one Teams tile for the hub and one per
- * active spoke on the hub's roster. "Use your own credentials"
- * (components/integration-credentials.tsx, Casey 2026-10-09) lets a spoke
- * admin enter integration credentials, write-only, as themself.
+ * mode, multi-package Teams tiles live on /admin/channels via TeamsPackageCard.
+ * "Use your own credentials" (components/integration-credentials.tsx, Casey
+ * 2026-10-09) lets a spoke admin enter integration credentials, write-only, as
+ * themself.
  */
 
 export const TEAMS_PACKAGE_URL = '/api/admin/integrations/teams/package';
@@ -43,7 +43,7 @@ export function shortSha(sha: string): string {
   return sha.slice(0, 7);
 }
 
-function TeamsPackageCard({
+export function TeamsPackageCard({
   isAdmin,
   controlApiConfigured,
   packageUrl,
@@ -176,8 +176,7 @@ export function IntegrationsPanel({
   packageUrl = TEAMS_PACKAGE_URL,
   permissionsUrl = MICROSOFT_PERMISSIONS_URL,
   haaAccessUrl,
-  teamsTargets,
-  rosterError,
+  showTeams = true,
   showMercury = false,
   showRemoteMcp = showMercury,
   showOutlookAgentMailbox = showMercury,
@@ -190,10 +189,8 @@ export function IntegrationsPanel({
   permissionsUrl?: string;
   /** Hub Admin only. Spoke Integrations leaves this unset. */
   haaAccessUrl?: string;
-  /** Hub Admin (#2505): one Teams tile for the hub and one per active spoke on the hub's roster. */
-  teamsTargets?: TeamsPackageTarget[];
-  /** Non-blocking notice when the hub roster could not be loaded (spoke tiles omitted). */
-  rosterError?: string | null;
+  /** Show the single Teams package tile. Hub Admin turns this off because Teams tiles live on /admin/channels. */
+  showTeams?: boolean;
   /** Spoke Integrations. Hub Admin leaves this off; Mercury is a spoke credential. */
   showMercury?: boolean;
   /** Spoke Integrations Remote MCP tile (PRD remote-mcp-integrations, U5). */
@@ -204,34 +201,13 @@ export function IntegrationsPanel({
   spoke?: boolean;
 }) {
   const gate = credentialGate ?? { enabled: false, reason: CREDENTIALS_VIEWER_NOTICE };
-  const hasTargets = Array.isArray(teamsTargets) && teamsTargets.length > 0;
   return (
     <div className="space-y-4">
-      {rosterError ? (
-        <p
-          role="alert"
-          className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
-        >
-          Could not list spoke Teams packages: {rosterError}
-        </p>
-      ) : null}
       <div className="grid gap-4 lg:grid-cols-2">
         {showMercury ? (
           <MercuryTile isAdmin={isAdmin} gate={gate} controlApiConfigured={controlApiConfigured} />
         ) : null}
-        {hasTargets ? (
-          teamsTargets.map((target) => (
-            <TeamsPackageCard
-              key={`${target.slug}:${target.packageUrl}`}
-              isAdmin={isAdmin}
-              controlApiConfigured={controlApiConfigured}
-              packageUrl={target.packageUrl}
-              targetLabel={target.label}
-              targetSlug={target.slug}
-              targetKind={target.kind}
-            />
-          ))
-        ) : (
+        {showTeams ? (
           <TeamsPackageCard
             key={packageUrl}
             isAdmin={isAdmin}
@@ -239,7 +215,7 @@ export function IntegrationsPanel({
             packageUrl={packageUrl}
             spoke={spoke}
           />
-        )}
+        ) : null}
         <IntegrationCredentials gate={gate} spoke={spoke} />
         <MicrosoftPermissionsTile
           isAdmin={isAdmin}
