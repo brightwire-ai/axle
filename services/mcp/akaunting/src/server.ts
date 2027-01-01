@@ -11,7 +11,9 @@
  *
  * Tools and tiers: tools.yaml (package contract, PRD 14). Coarse kill switches on top
  * of the gateway policy: MCP_AKAUNTING_ALLOW_WRITES (documents, contacts, accounts,
- * categories), MCP_AKAUNTING_ALLOW_LEDGER_WRITES (transactions, payments),
+ * categories), MCP_AKAUNTING_ALLOW_LEDGER_WRITES (transactions, payments, account
+ * opening balances, status, line-item, or currency changes on a paid document,
+ * marking a paid invoice sent, and deleting a document that still has linked payments),
  * MCP_AKAUNTING_ALLOW_SETTINGS (company/invoice settings). All default off.
  *
  * Endpoints:
@@ -169,6 +171,46 @@ export function amountAudit(doc: any): string {
       ? ' DOUBLE_TOTAL_SUSPECTED (amount≈2×sum_items) — the fixed module sends amount 0 so Akaunting stores the line sum and does not double a new invoice. An existing doubled row needs a re-save through the fixed module path (update or mark-sent), which is a separate human-approved data step. This code does not rewrite existing rows.'
       : ' AMOUNT_MISMATCH — verify in UI; do not blindly update_invoice to correct totals';
   return ` amount=${amount} sum_items=${sum} delta=${delta}${hint}`;
+}
+
+const LEDGER_WRITES_DISABLED =
+  'Akaunting ledger writes (transactions/payments) are disabled on this server (MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set). These post money-adjacent ledger entries and require explicit human enablement.';
+
+const invoiceUpdateStatus = z.enum(['draft', 'sent', 'cancelled']);
+const billUpdateStatus = z.enum(['draft', 'received', 'cancelled']);
+
+function collectionRows(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === 'object' && Array.isArray((value as { data?: unknown }).data)) {
+    return (value as { data: unknown[] }).data;
+  }
+  return [];
+}
+
+/** True when the stored document is paid/partial or still has linked payments. */
+// biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+function documentHasLinkedPayments(doc: any): boolean {
+  const status = String(doc?.status ?? '').toLowerCase();
+  if (status === 'paid' || status === 'partial') return true;
+  return collectionRows(doc?.transactions).length > 0 || collectionRows(doc?.payments).length > 0;
+}
+
+/** Paid/partial or payment-linked documents keep money fields behind the ledger gate. */
+// biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+function refusePaidDocumentMoneyChange(doc: any, changes: Record<string, unknown>): string | null {
+  if (!documentHasLinkedPayments(doc)) return null;
+  if (changes.status != null && String(changes.status) !== String(doc.status ?? '')) {
+    return LEDGER_WRITES_DISABLED;
+  }
+  if (changes.items != null) return LEDGER_WRITES_DISABLED;
+  if (
+    changes.currency_code != null &&
+    String(changes.currency_code) !== String(doc.currency_code ?? '')
+  ) {
+    return LEDGER_WRITES_DISABLED;
+  }
+  if (changes.currency_rate != null) return LEDGER_WRITES_DISABLED;
+  return null;
 }
 
 const lineItemSchema = z.object({
@@ -637,7 +679,7 @@ export function buildMcpServer(
     'akaunting_mark_invoice_sent',
     {
       description:
-        "Marks a draft invoice as sent in THIS spoke's Akaunting books (status change only; does not email the customer). Disabled unless the server is started with writes enabled. Write action.",
+        "Marks a draft invoice as sent in THIS spoke's Akaunting books (status change only; does not email the customer). A paid or partial invoice, or one that still has linked payments, also needs MCP_AKAUNTING_ALLOW_LEDGER_WRITES. Disabled unless the server is started with writes enabled. Write action.",
       inputSchema: {
         id: z.number().int().min(1).describe('The numeric invoice document id'),
       },
@@ -650,6 +692,11 @@ export function buildMcpServer(
         );
       try {
         const creds = resolver.credsFor(slug);
+        const doc = await getDocument(creds, a.id, 'invoice');
+        // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+        if (!doc || !doc.id) return err(`Invoice ${a.id} not found`);
+        if (documentHasLinkedPayments(doc) && !ALLOW_LEDGER_WRITES)
+          return err(LEDGER_WRITES_DISABLED);
         const updated = await markDocumentSent(creds, a.id);
         return ok(
           `Invoice ${updated?.document_number ?? '?'} (id: ${updated?.id ?? a.id}) marked sent in ${slug} books.`,
@@ -834,7 +881,7 @@ export function buildMcpServer(
     'akaunting_create_account',
     {
       description:
-        "Create a bank/cash account in THIS spoke's Akaunting books. Akaunting requires type (bank|cash). Disabled unless the server is started with writes enabled. Write action.",
+        "Create a bank/cash account in THIS spoke's Akaunting books. Akaunting requires type (bank|cash). A zero opening_balance needs MCP_AKAUNTING_ALLOW_WRITES; a non-zero opening_balance also needs MCP_AKAUNTING_ALLOW_LEDGER_WRITES. Write action.",
       inputSchema: {
         name: z.string().min(1).describe('Account name'),
         number: z.string().min(1).describe('Bank account number (arbitrary string ok)'),
@@ -844,7 +891,10 @@ export function buildMcpServer(
           .default('bank')
           .describe('Account type: bank or cash (required by Akaunting)'),
         currency_code: z.string().default('USD').describe('Currency code, e.g. USD'),
-        opening_balance: z.number().default(0).describe('Opening balance'),
+        opening_balance: z
+          .number()
+          .default(0)
+          .describe('Opening balance. Non-zero values require ledger writes.'),
         bank_name: z.string().optional().describe('Optional bank name'),
       },
     },
@@ -854,6 +904,8 @@ export function buildMcpServer(
         return err(
           'Akaunting writes are disabled on this server (MCP_AKAUNTING_ALLOW_WRITES not set).',
         );
+      if (Number(a.opening_balance ?? 0) !== 0 && !ALLOW_LEDGER_WRITES)
+        return err(LEDGER_WRITES_DISABLED);
       try {
         const creds = resolver.credsFor(slug);
         const payload: Record<string, unknown> = {
@@ -955,10 +1007,7 @@ export function buildMcpServer(
     },
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
     async (a: any) => {
-      if (!ALLOW_LEDGER_WRITES)
-        return err(
-          'Akaunting ledger writes (transactions/payments) are disabled on this server (MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set). These post money-adjacent ledger entries and require explicit human enablement.',
-        );
+      if (!ALLOW_LEDGER_WRITES) return err(LEDGER_WRITES_DISABLED);
       try {
         const creds = resolver.credsFor(slug);
         const payload: Record<string, unknown> = {
@@ -1012,10 +1061,7 @@ export function buildMcpServer(
     },
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
     async (a: any) => {
-      if (!ALLOW_LEDGER_WRITES)
-        return err(
-          'Akaunting ledger writes (transactions/payments) are disabled on this server (MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set). These post money-adjacent ledger entries and require explicit human enablement.',
-        );
+      if (!ALLOW_LEDGER_WRITES) return err(LEDGER_WRITES_DISABLED);
       try {
         const creds = resolver.credsFor(slug);
         // Try invoice first, then bill
@@ -1063,11 +1109,13 @@ export function buildMcpServer(
     'akaunting_update_invoice',
     {
       description:
-        "Update an existing sales invoice (full document PUT) in THIS spoke's Akaunting books. Reconstructs the full document (see mark_sent) and sends amount 0 so Akaunting stores the line sum. Pass items[].description to preserve line text. Optional color/template for PDF branding. The fixed payload does not double a new or re-saved invoice. Correcting an existing doubled row is a re-save through this path and is a separate human-approved data step, not a database patch. This tool does not rewrite rows unless it is called. Disabled unless writes enabled. Write action.",
+        "Update an existing sales invoice (full document PUT) in THIS spoke's Akaunting books. Reconstructs the full document (see mark_sent) and sends amount 0 so Akaunting stores the line sum. Pass items[].description to preserve line text. Optional color/template for PDF branding. The fixed payload does not double a new or re-saved invoice. Correcting an existing doubled row is a re-save through this path and is a separate human-approved data step, not a database patch. This tool does not rewrite rows unless it is called. status, when set, must be draft, sent, or cancelled; omitted status keeps the stored one. Paid and partial are not accepted here. Changing status, items, or currency on a paid or partial invoice, or one that still has linked payments, needs MCP_AKAUNTING_ALLOW_LEDGER_WRITES. Notes, dates, contact and branding stay on the writes gate and keep the stored status. Disabled unless writes enabled. Write action.",
       inputSchema: {
         id: z.number().int().min(1).describe('Invoice id'),
         document_number: z.string().optional(),
-        status: z.string().optional(),
+        status: invoiceUpdateStatus
+          .optional()
+          .describe('draft, sent, or cancelled. Omit to keep the stored status.'),
         issued_at: z.string().optional().describe('YYYY-MM-DD'),
         due_at: z.string().optional().describe('YYYY-MM-DD'),
         currency_code: z.string().optional(),
@@ -1088,6 +1136,13 @@ export function buildMcpServer(
         );
       try {
         const creds = resolver.credsFor(slug);
+        const stored = await getDocument(creds, a.id, 'invoice');
+        // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+        if (!stored || !stored.id) return err(`Invoice ${a.id} not found`);
+        if (!ALLOW_LEDGER_WRITES) {
+          const blocked = refusePaidDocumentMoneyChange(stored, a);
+          if (blocked) return err(blocked);
+        }
         const updated = await updateDocument(creds, a.id, a, 'invoice');
         let auditDoc = updated;
         try {
@@ -1110,7 +1165,7 @@ export function buildMcpServer(
     'akaunting_delete_invoice',
     {
       description:
-        "PERMANENTLY delete a sales invoice from THIS spoke's Akaunting books. Disabled unless writes enabled. Write action (destructive).",
+        "PERMANENTLY delete a sales invoice from THIS spoke's Akaunting books. Fetches the document first. If it is paid or partial, or still has linked payments, MCP_AKAUNTING_ALLOW_LEDGER_WRITES is required because deleting the document also removes its linked payments. Disabled unless writes enabled. Write action (destructive).",
       inputSchema: {
         id: z.number().int().min(1).describe('Invoice id to delete'),
       },
@@ -1123,6 +1178,13 @@ export function buildMcpServer(
         );
       try {
         const creds = resolver.credsFor(slug);
+        const doc = await getDocument(creds, a.id, 'invoice');
+        // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+        if (!doc || !doc.id) return err(`Invoice ${a.id} not found`);
+        if (documentHasLinkedPayments(doc) && !ALLOW_LEDGER_WRITES)
+          return err(
+            `${LEDGER_WRITES_DISABLED} Deleting a document also removes its linked payments.`,
+          );
         await deleteDocument(creds, a.id, 'invoice');
         return ok(`Deleted invoice id ${a.id} from ${slug} books.`);
         // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
@@ -1136,11 +1198,13 @@ export function buildMcpServer(
     'akaunting_update_bill',
     {
       description:
-        "Update an existing purchase bill (full document PUT) in THIS spoke's Akaunting books. Reconstructs full document. Disabled unless writes enabled. Write action.",
+        "Update an existing purchase bill (full document PUT) in THIS spoke's Akaunting books. Reconstructs full document. status, when set, must be draft, received, or cancelled; omitted status keeps the stored one. Paid and partial are not accepted here. Changing status, items, or currency on a paid or partial bill, or one that still has linked payments, needs MCP_AKAUNTING_ALLOW_LEDGER_WRITES. Notes, dates, contact and branding stay on the writes gate and keep the stored status. Disabled unless writes enabled. Write action.",
       inputSchema: {
         id: z.number().int().min(1).describe('Bill id'),
         document_number: z.string().optional(),
-        status: z.string().optional(),
+        status: billUpdateStatus
+          .optional()
+          .describe('draft, received, or cancelled. Omit to keep the stored status.'),
         issued_at: z.string().optional().describe('YYYY-MM-DD'),
         due_at: z.string().optional().describe('YYYY-MM-DD'),
         currency_code: z.string().optional(),
@@ -1159,6 +1223,13 @@ export function buildMcpServer(
         );
       try {
         const creds = resolver.credsFor(slug);
+        const stored = await getDocument(creds, a.id, 'bill');
+        // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+        if (!stored || !stored.id) return err(`Bill ${a.id} not found`);
+        if (!ALLOW_LEDGER_WRITES) {
+          const blocked = refusePaidDocumentMoneyChange(stored, a);
+          if (blocked) return err(blocked);
+        }
         const updated = await updateDocument(creds, a.id, a, 'bill');
         return ok(
           `Updated bill (id: ${updated?.id ?? a.id}, number: ${updated?.document_number ?? '?'}) in ${slug} books.`,
@@ -1174,7 +1245,7 @@ export function buildMcpServer(
     'akaunting_delete_bill',
     {
       description:
-        "PERMANENTLY delete a purchase bill from THIS spoke's Akaunting books. Disabled unless writes enabled. Write action (destructive).",
+        "PERMANENTLY delete a purchase bill from THIS spoke's Akaunting books. Fetches the document first. If it is paid or partial, or still has linked payments, MCP_AKAUNTING_ALLOW_LEDGER_WRITES is required because deleting the document also removes its linked payments. Disabled unless writes enabled. Write action (destructive).",
       inputSchema: {
         id: z.number().int().min(1).describe('Bill id to delete'),
       },
@@ -1187,6 +1258,13 @@ export function buildMcpServer(
         );
       try {
         const creds = resolver.credsFor(slug);
+        const doc = await getDocument(creds, a.id, 'bill');
+        // biome-ignore lint/complexity/useOptionalChain: rewrite can change short-circuit behavior
+        if (!doc || !doc.id) return err(`Bill ${a.id} not found`);
+        if (documentHasLinkedPayments(doc) && !ALLOW_LEDGER_WRITES)
+          return err(
+            `${LEDGER_WRITES_DISABLED} Deleting a document also removes its linked payments.`,
+          );
         await deleteDocument(creds, a.id, 'bill');
         return ok(`Deleted bill id ${a.id} from ${slug} books.`);
         // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
@@ -1264,13 +1342,16 @@ export function buildMcpServer(
     'akaunting_update_account',
     {
       description:
-        "Update a bank/cash account in THIS spoke's Akaunting books. Disabled unless writes enabled. Write action.",
+        "Update a bank/cash account in THIS spoke's Akaunting books. Supplying opening_balance requires MCP_AKAUNTING_ALLOW_LEDGER_WRITES. Other fields need MCP_AKAUNTING_ALLOW_WRITES. Write action.",
       inputSchema: {
         id: z.number().int().min(1).describe('Account id'),
         name: z.string().optional(),
         number: z.string().optional(),
         currency_code: z.string().optional(),
-        opening_balance: z.number().optional(),
+        opening_balance: z
+          .number()
+          .optional()
+          .describe('Opening balance. Supplying this field requires ledger writes.'),
         bank_name: z.string().optional(),
       },
     },
@@ -1280,6 +1361,7 @@ export function buildMcpServer(
         return err(
           'Akaunting writes are disabled on this server (MCP_AKAUNTING_ALLOW_WRITES not set).',
         );
+      if (a.opening_balance != null && !ALLOW_LEDGER_WRITES) return err(LEDGER_WRITES_DISABLED);
       try {
         const creds = resolver.credsFor(slug);
         const payload: Record<string, unknown> = {};
@@ -1438,10 +1520,7 @@ export function buildMcpServer(
     },
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
     async (a: any) => {
-      if (!ALLOW_LEDGER_WRITES)
-        return err(
-          'Akaunting ledger writes (transactions/payments) are disabled on this server (MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set). These post money-adjacent ledger entries and require explicit human enablement.',
-        );
+      if (!ALLOW_LEDGER_WRITES) return err(LEDGER_WRITES_DISABLED);
       try {
         const creds = resolver.credsFor(slug);
         const payload: Record<string, unknown> = {};
@@ -1477,10 +1556,7 @@ export function buildMcpServer(
     },
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
     async (a: any) => {
-      if (!ALLOW_LEDGER_WRITES)
-        return err(
-          'Akaunting ledger writes (transactions/payments) are disabled on this server (MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set). These post money-adjacent ledger entries and require explicit human enablement.',
-        );
+      if (!ALLOW_LEDGER_WRITES) return err(LEDGER_WRITES_DISABLED);
       try {
         const creds = resolver.credsFor(slug);
         await deleteTransaction(creds, a.id);
@@ -1503,10 +1579,7 @@ export function buildMcpServer(
     },
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
     async (a: any) => {
-      if (!ALLOW_LEDGER_WRITES)
-        return err(
-          'Akaunting ledger writes (transactions/payments) are disabled on this server (MCP_AKAUNTING_ALLOW_LEDGER_WRITES not set). These post money-adjacent ledger entries and require explicit human enablement.',
-        );
+      if (!ALLOW_LEDGER_WRITES) return err(LEDGER_WRITES_DISABLED);
       try {
         const creds = resolver.credsFor(slug);
         await deletePayment(creds, a.id);
