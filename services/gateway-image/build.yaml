@@ -33,6 +33,7 @@ test:
       rm -rf "services/gateway-image/plugins-builtin/${id}/test"
       test -f "services/gateway-image/plugins-builtin/${id}/dist/index.js"
     done
+    node --test services/gateway-image/patches/doctor-capture-projected-include/projected-include.test.mjs
 smoke:
   - name: xai usage failover marker
     entrypoint: sh
@@ -53,4 +54,8 @@ smoke:
         grep -F 'axle durable async peer drain' /opt/openclaw/lib/node_modules/openclaw/dist/server-restart-sentinel-*.mjs
         test -f /opt/openclaw/lib/node_modules/openclaw/dist/axle-async-session-reply.mjs
         grep -F 'axle async reply receipt retention' /opt/openclaw/lib/node_modules/openclaw/dist/server-instance-runtime-*.mjs
+        test -f /opt/openclaw/lib/node_modules/openclaw/dist/axle-doctor-capture-projected-include.mjs
+        grep -F '/* axle doctor-capture-projected-include */' /opt/openclaw/lib/node_modules/openclaw/dist/backup-config-capture-*.mjs
+        grep -F '/* axle doctor-capture-projected-include */' /opt/openclaw/lib/node_modules/openclaw/dist/update-recovery-baseline-capture-*.mjs
+        grep -F '/* axle doctor-capture-projected-include */' /opt/openclaw/lib/node_modules/openclaw/dist/doctor-original-capture-*.mjs
         openclaw --version | grep -F 2026.10.35

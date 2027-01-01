@@ -34,8 +34,14 @@ mounts = {m["mountPath"]: m for m in mig["volumeMounts"]}
 # Must mount subPath: runtime (never PVC root at /home/node/.openclaw, which breaks OpenClaw 2026.10.35 #2135).
 assert "/home/node/.openclaw" not in mounts, mounts
 assert mounts["/home/node/.openclaw/runtime"]["subPath"] == "runtime", mounts["/home/node/.openclaw/runtime"]
+assert mounts["/home/node/.openclaw/runtime.update-captures"]["subPath"] == "runtime.update-captures", mounts["/home/node/.openclaw/runtime.update-captures"]
+assert mounts["/home/node/.openclaw/runtime.update-captures"].get("readOnly") is not True, mounts["/home/node/.openclaw/runtime.update-captures"]
+assert mounts["/axle/policy"].get("readOnly") is True, mounts["/axle/policy"]
+assert "subPath" not in mounts["/axle/policy"], "policy must remain a projected mount without subPath"
 assert mounts["/home/node/.openclaw/overlay"].get("readOnly") is True, mounts["/home/node/.openclaw/overlay"]
 assert "/var/run/secrets/kubernetes.io/serviceaccount" not in mounts, mounts
+gw_mounts = {m["mountPath"]: m for m in gw["volumeMounts"]}
+assert "/home/node/.openclaw/runtime.update-captures" not in gw_mounts, "gateway container must not mount runtime.update-captures"
 
 env_map = {e["name"]: e for e in mig.get("env", [])}
 assert env_map["AXLE_AGENT_DB_MIGRATE_MAX_MINUTES"]["value"] == "45", env_map.get("AXLE_AGENT_DB_MIGRATE_MAX_MINUTES")
@@ -169,6 +175,38 @@ try:
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
+# 2b. Free space that covers one DB copy + headroom is no longer enough: capture
+#     snapshots every agent DB onto the same PVC, so the precheck requires
+#     2 * db_bytes + headroom.
+tmp = tempfile.mkdtemp()
+try:
+    rt = os.path.join(tmp, "runtime")
+    db_main = os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite")
+    make_db(db_main, 21, payload_bytes=200000)
+    db_bytes = os.path.getsize(db_main)
+    for suffix in ("-wal", "-shm"):
+        cand = db_main + suffix
+        if os.path.isfile(cand) and not os.path.islink(cand):
+            db_bytes += os.path.getsize(cand)
+    headroom = 1 * 1024 * 1024
+    # Enough for the old formula (db_bytes + headroom), not enough for 2 * db_bytes + headroom.
+    free_bytes = db_bytes + headroom + 4096
+    assert free_bytes < (2 * db_bytes) + headroom
+    call_log = os.path.join(tmp, "calls.log")
+    fake = os.path.join(tmp, "openclaw")
+    write_fake_openclaw(fake, "OpenClaw 2026.10.35 (eff307f)", "sys.exit(0)")
+
+    res = run_migrate(rt, fake, {"FAKE_CALL_LOG": call_log, "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": str(free_bytes)})
+    assert res.returncode != 0, "single-copy free space must fail the capture-aware precheck"
+    combined = res.stdout + res.stderr
+    assert "insufficient free space" in combined.lower() or "free space" in combined.lower(), combined
+    assert "2 x agent DBs" in combined, combined
+    assert not os.path.exists(call_log), "doctor must not run when capture space is missing"
+    assert read_ver(db_main) == 21, "DB must be untouched"
+    print("capture-aware free-space precheck ok")
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
 # 3. Mixed PRAGMA user_version after doctor fails closed and writes no stamp.
 tmp = tempfile.mkdtemp()
 try:
@@ -274,6 +312,100 @@ try:
     assert res.returncode == 0, (res.stdout, res.stderr)
     assert os.path.isfile(victim), "symlink target must not be deleted"
     print("symlink sweep safety ok")
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+# 9. Projected policy mount (..data symlink) + rotated mount + AXLE_REQUIRE_PRE_MIGRATION_CAPTURE
+#    default (1) and explicit break-glass override (0).
+tmp = tempfile.mkdtemp()
+try:
+    rt = os.path.join(tmp, "runtime")
+    cap_root = rt + ".update-captures"
+    os.makedirs(cap_root, mode=0o700, exist_ok=True)
+    db_main = os.path.join(rt, "agents", "main", "agent", "openclaw-agent.sqlite")
+    make_db(db_main, 21)
+
+    # Projected ConfigMap layout for /axle/policy/policy.json -> ..data/policy.json -> ..2026_.../policy.json
+    policy_dir = os.path.join(tmp, "axle-policy")
+    v1_dir = os.path.join(policy_dir, "..2026_12_30_00_00_01.1")
+    os.makedirs(v1_dir, exist_ok=True)
+    policy_sentinel = "SECRET_POLICY_RULE_SENTINEL_CHART_TEST"
+    open(os.path.join(v1_dir, "policy.json"), "w", encoding="utf-8").write(json.dumps({"rule": policy_sentinel}))
+    os.symlink("..2026_12_30_00_00_01.1", os.path.join(policy_dir, "..data"))
+    os.symlink("..data/policy.json", os.path.join(policy_dir, "policy.json"))
+
+    env_log = os.path.join(tmp, "env.log")
+    fake = os.path.join(tmp, "openclaw")
+    write_fake_openclaw(
+        fake,
+        "OpenClaw 2026.10.35 (eff307f)",
+        """
+import glob, json, os, uuid
+req = os.environ.get("AXLE_REQUIRE_PRE_MIGRATION_CAPTURE", "")
+with open(os.environ["FAKE_ENV_LOG"], "a", encoding="utf-8") as fh:
+    fh.write(req + "\\n")
+policy_path = os.path.join(os.environ["FAKE_POLICY_DIR"], "policy.json")
+real_before = os.path.realpath(policy_path)
+if os.environ.get("FAKE_SIMULATE_ROTATION") == "1":
+    v2_dir = os.path.join(os.environ["FAKE_POLICY_DIR"], "..2026_12_30_00_00_02.2")
+    os.makedirs(v2_dir, exist_ok=True)
+    open(os.path.join(v2_dir, "policy.json"), "w", encoding="utf-8").write(open(policy_path, encoding="utf-8").read())
+    tmp_link = os.path.join(os.environ["FAKE_POLICY_DIR"], "..data_tmp")
+    os.symlink("..2026_12_30_00_00_02.2", tmp_link)
+    os.replace(tmp_link, os.path.join(os.environ["FAKE_POLICY_DIR"], "..data"))
+real_after = os.path.realpath(policy_path)
+if req == "1" and real_after != real_before:
+    print(f"Pre-migration original state capture failed: Cannot capture required config file {policy_path}: include alias changed during capture. State repair has not started.", file=sys.stderr)
+    sys.exit(1)
+cap_dir = os.environ["OPENCLAW_STATE_DIR"] + ".update-captures"
+run_dir = os.path.join(cap_dir, f"doctor-{uuid.uuid4()}")
+os.makedirs(run_dir, mode=0o700, exist_ok=True)
+with open(os.path.join(run_dir, "manifest.json"), "w", encoding="utf-8") as fh:
+    json.dump({"policyCanonicalPath": real_after}, fh)
+for p in glob.glob(os.path.join(os.environ["OPENCLAW_STATE_DIR"], "agents", "*", "agent", "openclaw-agent.sqlite")):
+    con = sqlite3.connect(p)
+    con.execute("PRAGMA user_version = 27")
+    con.commit()
+    con.close()
+sys.exit(0)
+""",
+    )
+
+    base_env = {
+        "FAKE_ENV_LOG": env_log,
+        "FAKE_POLICY_DIR": policy_dir,
+        "AXLE_AGENT_DB_MIGRATE_FREE_BYTES": str(100 * 1024 * 1024),
+    }
+
+    # 9a. Mid-capture ..data rotation fails closed with default AXLE_REQUIRE_PRE_MIGRATION_CAPTURE=1.
+    res_rot = run_migrate(rt, fake, {**base_env, "FAKE_SIMULATE_ROTATION": "1"})
+    assert res_rot.returncode != 0, "mid-capture rotation must fail closed"
+    assert "include alias changed during capture" in (res_rot.stdout + res_rot.stderr)
+    assert policy_sentinel not in (res_rot.stdout + res_rot.stderr), "policy contents must not leak"
+    assert read_ver(db_main) == 21, "DB must stay at v21 when capture fails"
+    assert not os.path.exists(os.path.join(rt, "state", ".agent-db-migrated-2026.10.35"))
+
+    # 9b. Retry after mount settles succeeds and records canonical rotated policy path.
+    res_ok = run_migrate(rt, fake, base_env)
+    assert res_ok.returncode == 0, (res_ok.stdout, res_ok.stderr)
+    assert read_ver(db_main) == 27
+    assert os.path.isfile(os.path.join(rt, "state", ".agent-db-migrated-2026.10.35"))
+    manifests = [
+        os.path.join(cap_root, d, "manifest.json")
+        for d in os.listdir(cap_root)
+        if os.path.isfile(os.path.join(cap_root, d, "manifest.json"))
+    ]
+    assert len(manifests) == 1, manifests
+    manifest = json.load(open(manifests[0], encoding="utf-8"))
+    assert "..2026_12_30_00_00_02.2" in manifest["policyCanonicalPath"], manifest
+
+    # 9c. Default env passed to doctor is "1", and explicit "0" break-glass override is preserved.
+    assert open(env_log, encoding="utf-8").read().splitlines() == ["1", "1"]
+    os.remove(os.path.join(rt, "state", ".agent-db-migrated-2026.10.35"))
+    res_bg = run_migrate(rt, fake, {**base_env, "AXLE_REQUIRE_PRE_MIGRATION_CAPTURE": "0"})
+    assert res_bg.returncode == 0, (res_bg.stdout, res_bg.stderr)
+    assert open(env_log, encoding="utf-8").read().splitlines() == ["1", "1", "0"]
+    print("projected policy mount + rotation + require-capture env ok")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 PY
