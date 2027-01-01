@@ -101,6 +101,8 @@ the Control API, coding runners (PRs) and read-only Kubernetes tools (PRD 9.2). 
    ```
 5. Bump every pack the branch changes, including a pack that `extends` a changed pack.
    `packs/tools/regen-changed-packs.sh <base-ref>` does that bump and regenerates `files[]`.
+   Run it from the repository root or from `packs/`. Regeneration keeps existing `files[]`
+   entries for gitignored plugin `dist/` files that are absent from a fresh checkout.
    Concurrent branches from the same base can pick the same next version. `make lint` fails
    when a changed pack's version is not strictly greater than the version on the base branch.
    The fix is mechanical: rebase onto the current base branch, rerun
