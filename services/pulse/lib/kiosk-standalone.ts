@@ -27,6 +27,7 @@ import { BUNDLE_ID_RE, readKioskFile } from './kiosk';
 import { isDashboardsEnabled } from './modules';
 import { takeToken } from './public-rate-limit';
 import { enforceResultByteCap, publicError, publicJson, withTimeout } from './public-response';
+import { BODY_LIMITS, isRequestBodyTooLarge, readJsonLimited } from './request-body-limit';
 
 const BRIDGE_TIMEOUT_MS = 45_000;
 const BRIDGE_MAX_BATCH = 8;
@@ -142,8 +143,11 @@ export async function handleKioskBridgePost(
 
   let body: Record<string, unknown>;
   try {
-    body = (await req.json()) as Record<string, unknown>;
-  } catch {
+    body = (await readJsonLimited(req, BODY_LIMITS.kioskBridge)) as Record<string, unknown>;
+  } catch (e) {
+    if (isRequestBodyTooLarge(e)) {
+      return publicError(413, 'Invalid request');
+    }
     return publicError(400, 'Invalid request');
   }
 

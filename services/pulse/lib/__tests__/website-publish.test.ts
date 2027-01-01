@@ -759,7 +759,7 @@ describe('BFF publish routes', () => {
       ),
     ).toBe(true);
   });
-  it('prepare surfaces the Control API reason (stale build) as a 409', async () => {
+  it('prepare keeps a Control API 409 status and returns a generic error', async () => {
     capi.answers['POST /api/tenants/sample/requests/req-1/publisher-confirmation'] = {
       status: 409,
       body: { error: 'dev build abc1234d is not the requested commit' },
@@ -772,9 +772,7 @@ describe('BFF publish routes', () => {
       }),
     );
     expect(res.status).toBe(409);
-    expect((await res.json()).error).toBe(
-      'Control API: dev build abc1234d is not the requested commit',
-    );
+    expect((await res.json()).error).toBe('Control API request failed');
   });
 
   it('approve forwards the fresh ID token once and clears the cookie; the token never reaches the browser', async () => {

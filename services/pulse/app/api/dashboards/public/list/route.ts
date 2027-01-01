@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { auth } from '@/lib/auth';
 import { isAdmin, type PulseUser } from '@/lib/auth-types';
 import { listPublicDashboards } from '@/lib/dashboards/store';
+import { signedInRouteFailure } from '@/lib/route-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,9 +32,10 @@ export async function GET() {
     const items = await listPublicDashboards();
     return NextResponse.json({ items });
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'List failed' },
-      { status: 500 },
-    );
+    return signedInRouteFailure(e, {
+      status: 500,
+      error: 'List failed',
+      logLabel: 'public dashboard list failed',
+    });
   }
 }

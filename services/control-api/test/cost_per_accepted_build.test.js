@@ -97,7 +97,9 @@ function makeRig({
     prAuthor: 'axle-fleet[bot]',
   });
   const store = new MemoryBuildAcceptanceStore();
-  const buildAcceptance = withAcceptance ? new BuildAcceptance({ store, audit, now }) : null;
+  const buildAcceptance = withAcceptance
+    ? new BuildAcceptance({ store, audit, now, lookupRequester: async () => REQUESTER })
+    : null;
   const runners = new Runners({
     pool,
     kube,
@@ -128,6 +130,7 @@ test('BuildAcceptance and stores support single-query listByBuildIds / listForBu
     store: memStore,
     audit: new FakeAudit(),
     now: () => Date.parse('2026-10-10T12:00:00Z'),
+    lookupRequester: async () => REQUESTER,
   });
 
   await svc.accept(

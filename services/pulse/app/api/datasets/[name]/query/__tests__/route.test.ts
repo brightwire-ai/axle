@@ -176,4 +176,25 @@ describe('POST /api/datasets/[name]/query', () => {
     expect(res.status).toBe(401);
     expect(runMock).not.toHaveBeenCalled();
   });
+
+  it('413 when the JSON body exceeds the dataset query cap', async () => {
+    const oversized = new Request('http://t/api/datasets/x/query', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: `{"select":[{"col":"temp"}],"pad":"${'x'.repeat(70_000)}"}`,
+    }) as unknown as import('next/server').NextRequest;
+    const res = await POST(oversized, ctx('sa-weather'));
+    expect(res.status).toBe(413);
+    expect(runMock).not.toHaveBeenCalled();
+  });
+
+  it('returns a generic error and keeps the status when the query throws', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    runMock.mockRejectedValueOnce(new Error('duckdb failed at gs://internal-bucket/path'));
+    const res = await POST(req({ select: [{ col: 'temp' }] }), ctx('sa-weather'));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'Query failed' });
+    expect(spy.mock.calls.map((c) => c.join(' ')).join('\n')).toContain('internal-bucket');
+    spy.mockRestore();
+  });
 });

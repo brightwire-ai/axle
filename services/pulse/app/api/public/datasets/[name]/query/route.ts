@@ -7,6 +7,7 @@ import { getDatasetManifest } from '@/lib/datasets/resolve';
 import { runNamedDatasetQuery } from '@/lib/datasets/run-structured-query';
 import { takeToken } from '@/lib/public-rate-limit';
 import { enforceResultByteCap, publicError, publicJson, withTimeout } from '@/lib/public-response';
+import { BODY_LIMITS, isRequestBodyTooLarge, readJsonLimited } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,8 +42,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ nam
 
   let body: Record<string, unknown>;
   try {
-    body = (await req.json()) as Record<string, unknown>;
-  } catch {
+    body = (await readJsonLimited(req, BODY_LIMITS.datasetQuery)) as Record<string, unknown>;
+  } catch (e) {
+    if (isRequestBodyTooLarge(e)) {
+      return publicError(413, 'Invalid request');
+    }
     return publicError(400, 'Invalid request');
   }
 

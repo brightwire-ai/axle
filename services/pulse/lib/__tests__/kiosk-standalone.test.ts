@@ -209,4 +209,15 @@ describe('handleKioskBridgePost', () => {
     expect(line).not.toContain('token=abc123');
     spy.mockRestore();
   });
+
+  it('413s when the bridge body exceeds the cap', async () => {
+    const req = new NextRequest('http://pulse.test/kiosk-api/exhibit', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: `{"queries":[{"dataset":"energy-snapshot","query":{"select":[{"col":"as_of"}]}}],"pad":"${'x'.repeat(140_000)}"}`,
+    });
+    const res = await handleKioskBridgePost(req, 'exhibit');
+    expect(res.status).toBe(413);
+    expect(duckMock.runStructuredQuery).not.toHaveBeenCalled();
+  });
 });

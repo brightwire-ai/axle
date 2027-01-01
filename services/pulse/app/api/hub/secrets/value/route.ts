@@ -10,6 +10,7 @@ import {
   type SecretEntryResult,
 } from '@/lib/hub/secret-entry';
 import { pulseMode } from '@/lib/modules';
+import { isRequestBodyTooLarge, readRequestTextLimited } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,7 +61,17 @@ export async function POST(req: Request) {
       { error: 'The value is larger than 16 KiB.' },
       { status: 413, headers: NO_STORE },
     );
-  const text = await req.text().catch(() => '');
+  let text = '';
+  try {
+    text = await readRequestTextLimited(req, BODY_MAX_BYTES);
+  } catch (e) {
+    if (isRequestBodyTooLarge(e))
+      return NextResponse.json(
+        { error: 'Request body too large' },
+        { status: 413, headers: NO_STORE },
+      );
+    text = '';
+  }
   if (text.length > BODY_MAX_BYTES)
     return NextResponse.json(
       { error: 'The value is larger than 16 KiB.' },

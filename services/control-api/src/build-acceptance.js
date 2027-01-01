@@ -115,6 +115,15 @@ function normalizeIdentity(value, field = 'identity') {
   return trimmed.toLowerCase();
 }
 
+/** Map a runner/build requester (`human:email via client`) onto the acceptance identity. */
+export function identityFromBuildRequester(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const human = /^human:(\S+?)(?:\s+via\s+\S+)?$/i.exec(trimmed);
+  return human ? human[1] : trimmed;
+}
+
 function sanitizeAuditValue(value, maxLen = 160) {
   const s = String(value ?? '').trim();
   if (!s || hasControlChars(s) || looksLikeSecret(s)) return '[redacted]';
@@ -550,14 +559,47 @@ export class BuildAcceptance {
     audit = null,
     pulseTokens = null,
     approversByTenant = {},
+    lookupRequester = null,
     now = Date.now,
   } = {}) {
+    this.pool = pool;
     this.store =
       store || (pool ? new PgBuildAcceptanceStore(pool) : new MemoryBuildAcceptanceStore());
     this.audit = audit;
     this.pulseTokens = pulseTokens;
     this.approversByTenant = approversByTenant || {};
+    this.lookupRequester = typeof lookupRequester === 'function' ? lookupRequester : null;
     this.now = now;
+  }
+
+  /**
+   * Stored acceptance requester wins. Otherwise use the runner/build record.
+   * Request-body requester is never consulted.
+   */
+  async #serverRequester(slug, buildId, existing) {
+    const stored = existing?.requester
+      ? normalizeIdentity(String(existing.requester), 'requester')
+      : '';
+    if (stored) return stored;
+    let raw = '';
+    try {
+      if (this.lookupRequester) {
+        raw = (await this.lookupRequester(slug, buildId)) || '';
+      } else if (this.pool) {
+        const { rows } = await this.pool.query(
+          `SELECT requester FROM runners
+            WHERE slug = $1 AND (build_id = $2 OR id = $2)
+            ORDER BY created_at ASC
+            LIMIT 1`,
+          [slug, buildId],
+        );
+        raw = rows[0]?.requester || '';
+      }
+    } catch {
+      raw = '';
+    }
+    const identity = identityFromBuildRequester(raw);
+    return identity ? normalizeIdentity(identity, 'requester') : '';
   }
 
   approversFor(slug) {
@@ -740,14 +782,8 @@ export class BuildAcceptance {
       field: 'commitSha',
     });
     const existing = await this.store.get(slug, cleanBuildId);
-    const rawRequester =
-      typeof body.requester === 'string' && body.requester.trim()
-        ? body.requester.trim()
-        : existing?.requester || '';
-    const requester = normalizeIdentity(rawRequester, 'requester');
-    if (!requester) {
-      throw new HttpError(400, 'requester is required');
-    }
+    // Ignore body.requester. A stored requester is never overwritten.
+    const requester = await this.#serverRequester(slug, cleanBuildId, existing);
     const target = normalizeTarget(body.target);
     const acceptanceLines = normalizeAcceptanceLines(body.acceptanceLines);
 
@@ -762,6 +798,30 @@ export class BuildAcceptance {
         actor: caller.attemptedBy,
       });
       throw new HttpError(403, caller.message);
+    }
+
+    if (!requester) {
+      const approverOnly = decideBuildAcceptanceAuthority({
+        email: caller.email,
+        sub: caller.sub,
+        roles: caller.roles,
+        requester: '',
+        approvers: this.approversFor(slug),
+        serviceAccount: caller.serviceAccount,
+        operator: caller.operator,
+      });
+      if (!approverOnly.ok) {
+        const attemptedBy = caller.email || caller.sub || 'unknown';
+        await this.#auditRefusal(slug, {
+          buildId: cleanBuildId,
+          commitSha,
+          attemptedBy,
+          verifiedVia: caller.verifiedVia,
+          reason: 'requester_unknown',
+          actor: attemptedBy,
+        });
+        throw new HttpError(403, 'build requester is unknown');
+      }
     }
 
     const decision = decideBuildAcceptanceAuthority({
@@ -832,12 +892,17 @@ export class BuildAcceptance {
       ? normalizeCommitSha(currentCommitSha, { required: false, field: 'currentCommitSha' })
       : null;
     const record = await this.store.get(slug, cleanBuildId);
-    return evaluateAcceptance(record, {
+    const evaluated = evaluateAcceptance(record, {
       slug,
       buildId: cleanBuildId,
       currentCommitSha: head,
       contentChanged,
     });
+    if (!evaluated.requester) {
+      const requester = await this.#serverRequester(slug, cleanBuildId, record);
+      if (requester) evaluated.requester = requester;
+    }
+    return evaluated;
   }
 
   /**

@@ -11,6 +11,7 @@ import {
 } from '@/lib/hub/merge-permissions';
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { pulseMode } from '@/lib/modules';
+import { readHubMutationJson } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,7 +34,10 @@ export async function POST(req: Request) {
   const gate = await requireRole('admin');
   if ('response' in gate) return gate.response;
 
-  const body = (await req.json().catch(() => null)) as {
+  const parsedBody = await readHubMutationJson(req);
+  if (!parsedBody.ok && parsedBody.status === 413)
+    return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+  const body = (parsedBody.ok ? parsedBody.value : null) as {
     class_a?: unknown;
     class_b?: unknown;
     reason?: unknown;

@@ -7,6 +7,11 @@ import { resolveConfiguredHubOrigin } from '@/lib/hub/publish-runner-manifest';
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { pulseMode } from '@/lib/modules';
 import { GITHUB_ORG_RE } from '@/lib/publish-runner-app';
+import {
+  BODY_LIMITS,
+  isRequestBodyTooLarge,
+  readRequestTextLimited,
+} from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,7 +53,13 @@ export async function POST(req: Request) {
     return bad(access.state === 'retry' ? 503 : 401, 'Human hub-admin sign-in is required.');
   }
 
-  const text = await req.text().catch(() => '');
+  let text = '';
+  try {
+    text = await readRequestTextLimited(req, BODY_LIMITS.hubMutation);
+  } catch (e) {
+    if (isRequestBodyTooLarge(e)) return bad(413, 'Request body is too large.');
+    text = '';
+  }
   let body: Record<string, unknown> = {};
   if (text.trim()) {
     let parsed: unknown;

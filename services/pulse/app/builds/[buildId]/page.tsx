@@ -39,7 +39,6 @@ export default async function BuildAcceptancePage({
     typeof sp.sha === 'string' ? sp.sha : typeof sp.commit === 'string' ? sp.commit : '';
   const currentCommitSha = isValidCommitSha(rawSha) ? rawSha.trim().toLowerCase() : '';
   const targetParam = typeof sp.target === 'string' ? sp.target.trim().slice(0, 64) : '';
-  const requesterParam = typeof sp.requester === 'string' ? sp.requester.trim().slice(0, 254) : '';
 
   const cfg = getConfig();
   let acceptance = normalizeBuildAcceptanceRecord(null, {
@@ -56,7 +55,7 @@ export default async function BuildAcceptancePage({
     }
   }
 
-  const effectiveRequester = acceptance.requester ?? requesterParam;
+  const effectiveRequester = acceptance.requester ?? '';
   const effectiveTarget = targetParam || acceptance.target || 'build';
   const effectiveSha = currentCommitSha || acceptance.voidedByCommit || acceptance.commitSha || '';
   const viewer = decideBuildAcceptanceViewer(user, effectiveRequester);

@@ -5,6 +5,7 @@ import { loadAssistantSettings, updateAssistantSettings } from '@/lib/hub/assist
 import { getHumanAccess } from '@/lib/hub/human-token';
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { pulseMode } from '@/lib/modules';
+import { readHubMutationJson } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,7 +44,10 @@ export async function PUT(req: Request) {
   const gate = await requireRole('admin');
   if ('response' in gate) return gate.response;
 
-  const body = (await req.json().catch(() => null)) as {
+  const parsedBody = await readHubMutationJson(req);
+  if (!parsedBody.ok && parsedBody.status === 413)
+    return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+  const body = (parsedBody.ok ? parsedBody.value : null) as {
     needsAdminAutoMode?: unknown;
     surface?: unknown;
   } | null;

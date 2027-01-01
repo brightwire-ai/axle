@@ -5,6 +5,7 @@ import { hubWrite, SLUG_RE } from '@/lib/hub/control-api';
 import { getHumanAccess } from '@/lib/hub/human-token';
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { pulseMode } from '@/lib/modules';
+import { readHubMutationJson } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,7 +26,10 @@ export async function POST(
   if (!SLUG_RE.test(slug) || !/^[a-z][a-z0-9-]{0,30}$/.test(id)) {
     return NextResponse.json({ error: 'Unknown specialist.' }, { status: 404, headers: NO_STORE });
   }
-  const body = (await req.json().catch(() => null)) as { decision?: unknown } | null;
+  const parsedBody = await readHubMutationJson(req);
+  if (!parsedBody.ok && parsedBody.status === 413)
+    return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+  const body = (parsedBody.ok ? parsedBody.value : null) as { decision?: unknown } | null;
   if (body?.decision !== 'approve' && body?.decision !== 'reject') {
     return NextResponse.json(
       { error: 'decision must be approve or reject' },

@@ -16,6 +16,7 @@ import {
   subscriptionModelPicker,
 } from '@/lib/model-auth';
 import { pulseMode } from '@/lib/modules';
+import { readHubMutationJson } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -115,7 +116,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: `Forbidden: ${csrf}` }, { status: 403, headers: NO_STORE });
   const gate = await requireRole('admin');
   if ('response' in gate) return gate.response;
-  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const parsedBody = await readHubMutationJson(req);
+  if (!parsedBody.ok && parsedBody.status === 413)
+    return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+  const body = (parsedBody.ok ? parsedBody.value : null) as Record<string, unknown> | null;
   const slug = typeof body?.slug === 'string' ? body.slug : '';
   const family = familyFor(slug, body?.family ?? body?.provider);
   const model = typeof body?.model === 'string' ? body.model.trim() : '';

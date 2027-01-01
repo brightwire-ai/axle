@@ -5,6 +5,7 @@ import { getHumanAccess } from '@/lib/hub/human-token';
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { forceReleaseTestbedLease } from '@/lib/hub/testbed-leases';
 import { pulseMode } from '@/lib/modules';
+import { readHubMutationJson } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +30,14 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   if (!access.token && access.state === 'retry') {
     return NextResponse.json({ error: RETRY_NOTICE }, { status: 503, headers: NO_STORE });
   }
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const parsedBody = await readHubMutationJson(req);
+  if (!parsedBody.ok && parsedBody.status === 413)
+    return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+  const body = (
+    parsedBody.ok && parsedBody.value && typeof parsedBody.value === 'object'
+      ? parsedBody.value
+      : {}
+  ) as Record<string, unknown> | null;
   const reason = typeof body?.reason === 'string' ? body.reason : '';
   const r = await forceReleaseTestbedLease(
     { humanToken: access.token },

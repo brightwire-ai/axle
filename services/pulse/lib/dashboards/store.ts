@@ -378,8 +378,26 @@ export async function putDashboard(spec: AnyDashboard, ownerSub: string): Promis
 
   const bucket = getBucket();
   const key = keyFor(withMeta as never, ownerSub);
+  const file = bucket.file(key);
+  let stored: AnyDashboard | null = null;
+  try {
+    const [exists] = await withObjectRetry(() => file.exists());
+    if (exists) {
+      const [buf] = await withObjectRetry(() => file.download());
+      stored = parseDocument(buf, key);
+    }
+  } catch (e) {
+    if (!isNotFoundError(e)) throw e;
+  }
+  const incomingUpdatedAt =
+    typeof (normalized as { updatedAt?: string }).updatedAt === 'string'
+      ? (normalized as { updatedAt?: string }).updatedAt
+      : '';
+  if (stored?.updatedAt && incomingUpdatedAt && stored.updatedAt !== incomingUpdatedAt) {
+    throw Object.assign(new Error('dashboard was updated concurrently'), { conflict: true });
+  }
   await withObjectRetry(() =>
-    bucket.file(key).save(JSON.stringify(withMeta, null, 2), {
+    file.save(JSON.stringify(withMeta, null, 2), {
       contentType: 'application/json',
       resumable: false,
     }),

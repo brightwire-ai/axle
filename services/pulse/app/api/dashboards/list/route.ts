@@ -3,6 +3,7 @@ import { auth } from '@/lib/auth';
 import type { PulseUser } from '@/lib/auth-types';
 import { listDashboards } from '@/lib/dashboards/store';
 import { TenantIdentityError } from '@/lib/objects';
+import { signedInRouteFailure } from '@/lib/route-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,9 +21,13 @@ export async function GET() {
     const { items, sections } = await listDashboards(user.id);
     return NextResponse.json({ items, sections });
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'List failed', items: [], sections: [] },
-      { status: e instanceof TenantIdentityError ? 503 : 500 },
-    );
+    const status = e instanceof TenantIdentityError ? 503 : 500;
+    const res = signedInRouteFailure(e, {
+      status,
+      error: 'List failed',
+      logLabel: 'dashboard list failed',
+    });
+    const body = await res.json();
+    return NextResponse.json({ ...body, items: [], sections: [] }, { status });
   }
 }

@@ -91,6 +91,16 @@ describe('/api/hub/observer-tokens routes', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('returns 413 when a hub mutation body exceeds the cap', async () => {
+    const oversized = new Request(`${ORIGIN}/api/hub/observer-tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: `{"label":"${'x'.repeat(70_000)}"}`,
+    });
+    expect((await mint(oversized)).status).toBe(413);
+    expect(calls).toHaveLength(0);
+  });
+
   it('uses only the hub admin human token (never service token) and reports disabled cleanly on 404', async () => {
     state.humanToken = null;
     expect((await list()).status).toBe(401);

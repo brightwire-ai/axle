@@ -237,7 +237,6 @@ describe('ControlApiClient build acceptance methods', () => {
 
     const accepted = await client.acceptBuild('build-42', {
       commitSha: SHA_V1,
-      requester: REQUESTER,
       target: 'dashboard',
       actor: { email: REQUESTER, sub: 'kc-1', roles: ['spoke-user'], verifiedVia: 'pulse_session' },
     });
@@ -248,10 +247,10 @@ describe('ControlApiClient build acceptance methods', () => {
     expect(seen[1].method).toBe('POST');
     expect(seen[1].body).toMatchObject({
       commitSha: SHA_V1,
-      requester: REQUESTER,
       target: 'dashboard',
       actor: { email: REQUESTER, sub: 'kc-1', verifiedVia: 'pulse_session' },
     });
+    expect(seen[1].body).not.toHaveProperty('requester');
   });
 });
 
@@ -298,6 +297,20 @@ describe('Pulse API proxy /api/builds/[buildId]/acceptance', () => {
     expect(otherJson.viewer.role).toBeNull();
   });
 
+  it('GET ignores ?requester= and uses the server-side acceptance requester', async () => {
+    routeState.user = { id: 'kc-other', email: 'other@example.com', roles: ['spoke-user'] };
+    const res = await GET(
+      new NextRequest(
+        `http://pulse.local/api/builds/build-42/acceptance?requester=${encodeURIComponent('other@example.com')}`,
+      ),
+      routeCtx('build-42'),
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.viewer.canAccept).toBe(false);
+    expect(json.acceptance.requester).toBe(REQUESTER);
+  });
+
   it('POST refuses another signed-in user and operator session with 403 without calling Control API', async () => {
     routeState.user = { id: 'kc-other', email: 'other@example.com', roles: ['spoke-user'] };
     const refused = await POST(
@@ -305,7 +318,7 @@ describe('Pulse API proxy /api/builds/[buildId]/acceptance', () => {
         method: 'POST',
         body: JSON.stringify({
           commitSha: SHA_V1,
-          requester: REQUESTER,
+          requester: 'other@example.com',
           // Attempted spoof in request body must be ignored.
           actor: { email: REQUESTER, roles: ['spoke-admin'] },
         }),
@@ -334,7 +347,7 @@ describe('Pulse API proxy /api/builds/[buildId]/acceptance', () => {
         method: 'POST',
         body: JSON.stringify({
           commitSha: SHA_V1.toUpperCase(),
-          requester: REQUESTER,
+          requester: 'other@example.com',
           target: 'dashboard',
         }),
       }),
@@ -347,7 +360,6 @@ describe('Pulse API proxy /api/builds/[buildId]/acceptance', () => {
     expect(routeState.acceptCalls).toHaveLength(1);
     expect(routeState.acceptCalls[0].input).toMatchObject({
       commitSha: SHA_V1,
-      requester: REQUESTER,
       target: 'dashboard',
       actor: {
         email: REQUESTER,
@@ -356,6 +368,24 @@ describe('Pulse API proxy /api/builds/[buildId]/acceptance', () => {
         verifiedVia: 'pulse_session',
       },
     });
+    expect(routeState.acceptCalls[0].input).not.toHaveProperty('requester');
+  });
+
+  it('POST lets an approver accept from the stored requester and does not forward a body requester', async () => {
+    routeState.user = { id: 'kc-admin', email: 'admin@example.com', roles: ['spoke-admin'] };
+    const res = await POST(
+      new NextRequest('http://pulse.local/api/builds/build-42/acceptance', {
+        method: 'POST',
+        body: JSON.stringify({
+          commitSha: SHA_V1,
+          requester: 'admin@example.com',
+        }),
+      }),
+      routeCtx('build-42'),
+    );
+    expect(res.status).toBe(200);
+    expect(routeState.acceptCalls).toHaveLength(1);
+    expect(routeState.acceptCalls[0].input).not.toHaveProperty('requester');
   });
 
   it('POST validates commitSha/buildId (400) and forwards Control API 403 cleanly', async () => {
@@ -380,6 +410,7 @@ describe('Pulse API proxy /api/builds/[buildId]/acceptance', () => {
       routeCtx('build-42'),
     );
     expect(upstream403.status).toBe(403);
+    expect(await upstream403.json()).toEqual({ error: 'Request could not be completed' });
     expect(routeState.acceptCalls[0].input.accessToken).toBe('eyJ.fake.access');
   });
 });

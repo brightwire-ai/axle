@@ -83,7 +83,6 @@ export function BuildAcceptanceView({
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({
           commitSha: boundSha,
-          requester: effectiveRequester,
           target: effectiveTarget,
           acceptanceLines: effectiveLines,
         }),
