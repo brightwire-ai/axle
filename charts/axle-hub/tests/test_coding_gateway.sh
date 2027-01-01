@@ -104,9 +104,9 @@ render "${base[@]}" \
   --set controlApi.codingGateway.enabled=true \
   --set cloud.provider=azure \
   --set-string 'controlApi.db.sslCa=-----BEGIN CERTIFICATE-----' \
-  --set cloud.azure.platformVaultUrl=https://kv-ax1-platform.vault.azure.net \
+  --set cloud.azure.platformVaultUrl=https://kv-demo-platform.vault.example.com \
   --set cloud.azure.tenantId=00000000-0000-0000-0000-000000000000 \
-  --set cloud.azure.keyVaultPrefix=ax1 \
+  --set cloud.azure.keyVaultPrefix=demo \
   --set cloud.azure.externalSecretsClientId=22222222-2222-2222-2222-222222222222 \
   --set cloud.azure.controlApiClientId=33333333-3333-3333-3333-333333333333 \
   --set cloud.azure.clientIds.llmProxy=44444444-4444-4444-4444-444444444444 \
