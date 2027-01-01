@@ -1,5 +1,5 @@
 /** GET/POST /api/admin/requests: viewer may list, pulse-admin may create. */
-import type { NextRequest } from 'next/server';
+import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
@@ -24,9 +24,11 @@ vi.mock('@/lib/control-api', async (orig) => {
 import { GET, POST } from '../route';
 
 function postReq(body: unknown) {
-  return {
-    json: async () => body,
-  } as NextRequest;
+  return new NextRequest('http://pulse.example.test/api/admin/requests', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
 }
 
 beforeEach(() => {

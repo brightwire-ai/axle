@@ -1,5 +1,5 @@
 /** POST /api/dashboards/public/revoke: session required, pulse-admin only. */
-import type { NextRequest } from 'next/server';
+import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const TOKEN = 'a'.repeat(24);
@@ -21,9 +21,11 @@ vi.mock('@/lib/dashboards/store', async (orig) => {
 import { POST } from '../route';
 
 function postReq() {
-  return {
-    json: async () => ({ token: TOKEN }),
-  } as NextRequest;
+  return new NextRequest('http://pulse.example.test/api/dashboards/public/revoke', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token: TOKEN }),
+  });
 }
 
 beforeEach(() => {

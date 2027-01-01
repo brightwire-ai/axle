@@ -1,5 +1,5 @@
 /** POST /api/dashboards/public/mint: session required, pulse-admin only. */
-import type { NextRequest } from 'next/server';
+import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
@@ -31,9 +31,11 @@ vi.mock('@/lib/dashboards/share-token', () => ({
 import { POST } from '../route';
 
 function postReq() {
-  return {
-    json: async () => ({ section: 'ops', id: 'fleet' }),
-  } as NextRequest;
+  return new NextRequest('http://pulse.example.test/api/dashboards/public/mint', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ section: 'ops', id: 'fleet' }),
+  });
 }
 
 beforeEach(() => {

@@ -1,4 +1,4 @@
-import type { NextRequest } from 'next/server';
+import { NextRequest } from 'next/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
@@ -43,7 +43,10 @@ describe('DELETE /api/dashboards/doc/[visibility]/[section]/[id]', () => {
     state.deleteOwner = null;
   });
 
-  const req = {} as NextRequest;
+  const req = new NextRequest(
+    'http://pulse.example.test/api/dashboards/doc/shared/ops/fleet-health',
+    { method: 'DELETE' },
+  );
 
   it('returns 405 when attempting to delete a built-in default with no bucket override', async () => {
     process.env.FEATURE_DASHBOARDS = 'true';
@@ -84,7 +87,9 @@ describe('DELETE /api/dashboards/doc/[visibility]/[section]/[id]', () => {
 
 describe('PUT and DELETE /api/dashboards/doc authorization', () => {
   const saved = { ...process.env };
-  const req = {} as NextRequest;
+  const req = new NextRequest('http://pulse.example.test/api/dashboards/doc/private/ops/mine', {
+    method: 'DELETE',
+  });
 
   afterEach(() => {
     process.env = { ...saved };
@@ -96,9 +101,11 @@ describe('PUT and DELETE /api/dashboards/doc authorization', () => {
   });
 
   function putReq(body: unknown) {
-    return {
-      json: async () => body,
-    } as NextRequest;
+    return new NextRequest('http://pulse.example.test/api/dashboards/doc/private/ops/mine', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
   }
 
   const privateDoc = {
