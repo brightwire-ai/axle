@@ -36,7 +36,8 @@ terraform/
 
 `gcp/` currently ships only `modules/`; no GCP environment root ships in this
 repository. Operators supply their own GCP environment root outside this tree
-(a GCP environment root template is tracked separately in #407).
+(a GCP environment root template is tracked in
+[#407](https://github.com/brightwire-ai/axle/issues/407)).
 
 ## Rules that CI enforces on this tree
 
@@ -70,13 +71,14 @@ make docs MODULES=azure/envs/_template/bootstrap/  # regenerate Azure bootstrap 
 For a working root composition and bootstrap order shipped in this repository,
 see [azure/envs/_template/README.md](azure/envs/_template/README.md) and
 [azure/envs/_template/bootstrap/README.md](azure/envs/_template/bootstrap/README.md).
-GCP operators supply their own environment root outside this tree (a GCP root
-template is tracked in #407).
 Plan and apply from GitHub Actions is [docs/runbooks/terraform-ci.md](../docs/runbooks/terraform-ci.md) (off until `terraform_runner_workflows` is set).
 
 ## Provider pins
 
 Terraform `>= 1.6, < 2.0`. GCP modules pin `hashicorp/google` and
-`hashicorp/google-beta` `>= 8.0, < 9.0`. Azure modules pin `hashicorp/azurerm ~> 4.0`
-and `hashicorp/azuread ~> 3.0` (see [azure/README.md](azure/README.md)).
-Environment roots commit `.terraform.lock.hcl`; modules do not carry lock files.
+`hashicorp/google-beta` `>= 8.0, < 9.0`. Azure modules declare
+`hashicorp/azurerm` `>= 4.0, < 5.0` (`foundry`: `>= 4.55, < 5.0`) and
+`hashicorp/azuread` `>= 3.0, < 4.0`, while the Azure template root
+(`azure/envs/_template/`, and `bootstrap/` for `azurerm`) pins `~> 4.0` and
+`~> 3.0` (see [azure/README.md](azure/README.md)). Environment roots commit
+`.terraform.lock.hcl`; modules do not carry lock files.
