@@ -11,14 +11,24 @@ ARG RUNNER_IMAGE=ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af61
 
 FROM ${RUNNER_IMAGE} AS az-builder
 USER root
+# Fingerprint of the Microsoft Release signing key published at
+# packages.microsoft.com/keys/microsoft.asc. azure-cli stays on the version
+# apt currently resolves for this Ubuntu 24.04 runner image.
+ARG MICROSOFT_APT_KEY_FINGERPRINT=BC528686B50D79E339D3721CEB3E94ADBE1229CF
+ARG AZURE_CLI_VERSION=2.94.1-1~noble
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
  && mkdir -p /etc/apt/keyrings \
- && curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor -o /etc/apt/keyrings/microsoft.gpg \
+ && curl -fsSL https://packages.microsoft.com/keys/microsoft.asc -o /tmp/microsoft.asc \
+ && fingerprint="$(gpg --batch --show-keys --with-colons /tmp/microsoft.asc | awk -F: '/^fpr:/ { print $10; exit }')" \
+ && test -n "$fingerprint" \
+ && test "$fingerprint" = "$MICROSOFT_APT_KEY_FINGERPRINT" \
+ && gpg --dearmor -o /etc/apt/keyrings/microsoft.gpg /tmp/microsoft.asc \
+ && rm -f /tmp/microsoft.asc \
  && chmod go+r /etc/apt/keyrings/microsoft.gpg \
  && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/azure-cli/ $(. /etc/os-release && echo "$VERSION_CODENAME") main" > /etc/apt/sources.list.d/azure-cli.list \
  && apt-get update \
- && apt-get install -y --no-install-recommends azure-cli \
+ && apt-get install -y --no-install-recommends "azure-cli=${AZURE_CLI_VERSION}" \
  && rm -rf /var/lib/apt/lists/* \
  && printf '%s\n' \
       'import csv, glob, os, shutil' \

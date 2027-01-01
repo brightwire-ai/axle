@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publish charts as a unique dev prerelease and pin the fleet to it by PR.
 #
-#   VERSION=0.0.0-dev.<UTC ts> REGISTRY=oci://... FLEET_DIR=... [DRY_RUN=1] ci/push-dev.sh <chart>...
+#   VERSION=0.0.0-dev.<UTC ts> REGISTRY=oci://... FLEET_DIR=... [DRY_RUN=1] [ALLOW_RELEASED_PIN=1] ci/push-dev.sh <chart>...
 #
 # Why: several agents pushing `0.0.0-dev` concurrently overwrote each other and
 # Argo's repo-server caches a tag for its lifetime (status doc findings 14, 17,
@@ -15,15 +15,23 @@
 #   bootstrap/axle-platform.yaml               targetRevision (axle-platform)
 #   bootstrap/axle-argocd-bootstrap.yaml       targetRevision (axle-argocd-bootstrap)
 #   bootstrap/hub-agents.yaml                  targetRevision (axle-spoke, hub agents Application)
+#   bootstrap/hub-boards.yaml                  targetRevision (module-planka)
+#   spokes/<slug>/values.yaml                  chartVersion (axle-spoke)
 #   versions.yaml modules.<name> and bootstrap/values/axle-argocd-bootstrap.yaml
 #   moduleApplicationSet.versions.<name>       for module charts (module-<name>, modules/<name>/chart)
 # Charts a fleet does not consume are pushed but leave no pin.
+#
+# Fleet pin rewrite: a pin moves only when it already holds a 0.0.0-dev
+# version. A released pin stays unchanged unless ALLOW_RELEASED_PIN=1.
+# The fleet checkout must be clean, including untracked files. The pin
+# commit stages only the files this script writes and is signed off.
 set -euo pipefail
 
 VERSION="${VERSION:?VERSION is required (0.0.0-dev.<UTC timestamp>)}"
 REGISTRY="${REGISTRY:-}"
 FLEET_DIR="${FLEET_DIR:-}"
 DRY_RUN="${DRY_RUN:-0}"
+ALLOW_RELEASED_PIN="${ALLOW_RELEASED_PIN:-0}"
 CHARTS=("$@")
 [ ${#CHARTS[@]} -gt 0 ] || { echo "usage: ci/push-dev.sh <chart>..." >&2; exit 2; }
 [[ "$VERSION" =~ ^0\.0\.0-dev\.[0-9]{14}$ ]] || { echo "VERSION must look like 0.0.0-dev.YYYYMMDDhhmmss, got $VERSION" >&2; exit 2; }
@@ -57,6 +65,22 @@ fi
 [[ "$REGISTRY" == oci://* ]] || { echo "REGISTRY must start with oci://" >&2; exit 2; }
 [ "$REGISTRY" != oci:// ] || { echo "versions.yaml contains no registry value" >&2; exit 2; }
 
+fleet_checkout_dirty() {
+  local dir=$1
+  git -C "$dir" diff --quiet || return 0
+  git -C "$dir" diff --cached --quiet || return 0
+  [ -z "$(git -C "$dir" ls-files --others --exclude-standard)" ] || return 0
+  return 1
+}
+
+if [ -n "$FLEET_DIR" ]; then
+  [ -d "$FLEET_DIR/.git" ] || [ -f "$FLEET_DIR/.git" ] || { echo "FLEET_DIR is not a git checkout: $FLEET_DIR" >&2; exit 2; }
+  if fleet_checkout_dirty "$FLEET_DIR"; then
+    echo "refusing to continue: fleet checkout has uncommitted or untracked changes this script did not make" >&2
+    exit 2
+  fi
+fi
+
 run() { if [ "$DRY_RUN" = 1 ]; then echo "+ (dry-run) $*"; else echo "+ $*"; "$@"; fi; }
 
 work=$(mktemp -d)
@@ -83,17 +107,77 @@ for c in "${CHARTS[@]}"; do
 done
 
 [ -n "$FLEET_DIR" ] || { echo "no FLEET_DIR: charts pushed as $VERSION, no fleet pin changed"; exit 0; }
-[ -d "$FLEET_DIR/.git" ] || [ -f "$FLEET_DIR/.git" ] || { echo "FLEET_DIR is not a git checkout: $FLEET_DIR" >&2; exit 2; }
 
 pin_file() { # file, sed expression; only when the file exists
-  local f="$FLEET_DIR/$1"; shift
+  local rel=$1
+  local f="$FLEET_DIR/$rel"
+  shift
   [ -f "$f" ] || return 0
   local rendered
-  rendered="$work/pin-$(basename "$f")" || true
+  rendered="$work/pin-$(printf '%s' "$rel" | tr '/' '_')" || true
   sed -E "$@" "$f" > "$rendered"
   cat "$rendered" > "$f"
 }
 has() { local x; for x in "${CHARTS[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
+
+# Pin files this script writes. Staging is limited to this list.
+FLEET_PIN_FILES=(
+  versions.yaml
+  bootstrap/values/axle-argocd-bootstrap.yaml
+  bootstrap/hub-agents.yaml
+  bootstrap/hub-boards.yaml
+  bootstrap/axle-platform.yaml
+  bootstrap/axle-argocd-bootstrap.yaml
+)
+
+pin_versions_key() { # key
+  local key=$1
+  if [ "$ALLOW_RELEASED_PIN" = 1 ]; then
+    pin_file versions.yaml 's|^([[:space:]]*'"$key"':[[:space:]]*)"?[^"]+"?|\1"'"$VERSION"'"|'
+  else
+    pin_file versions.yaml 's|^([[:space:]]*'"$key"':[[:space:]]*)"?0\.0\.0-dev[^"[:space:]]*"?|\1"'"$VERSION"'"|'
+  fi
+}
+
+pin_bootstrap_version() { # file, range start
+  local file=$1 range=$2
+  if [ "$ALLOW_RELEASED_PIN" = 1 ]; then
+    pin_file "$file" "$range"' s|(version:[[:space:]]*).*|\1'"$VERSION"'|'
+  else
+    pin_file "$file" "$range"' s|(version:[[:space:]]*)"?0\.0\.0-dev[^"[:space:]]*"?|\1'"$VERSION"'|'
+  fi
+}
+
+pin_target_revision() { # file, chart name
+  local file=$1 chart=$2
+  if [ "$ALLOW_RELEASED_PIN" = 1 ]; then
+    pin_file "$file" '/chart: '"$chart"'/,/targetRevision:/ s|(targetRevision:[[:space:]]*).*|\1'"$VERSION"'|'
+  else
+    pin_file "$file" '/chart: '"$chart"'/,/targetRevision:/ s|(targetRevision:[[:space:]]*)"?0\.0\.0-dev[^"[:space:]]*"?|\1'"$VERSION"'|'
+  fi
+}
+
+pin_spoke_chart_versions() {
+  local f rel
+  for f in "$FLEET_DIR"/spokes/*/values.yaml; do
+    [ -f "$f" ] || continue
+    rel=${f#"$FLEET_DIR"/}
+    if [ "$ALLOW_RELEASED_PIN" = 1 ]; then
+      pin_file "$rel" 's|^([[:space:]]*chartVersion:[[:space:]]*).*|\1"'"$VERSION"'"|'
+    else
+      pin_file "$rel" 's|^([[:space:]]*chartVersion:[[:space:]]*)"?0\.0\.0-dev[^"[:space:]]*"?|\1"'"$VERSION"'"|'
+    fi
+  done
+}
+
+pin_module_bootstrap_version() { # module name
+  local m=$1
+  if [ "$ALLOW_RELEASED_PIN" = 1 ]; then
+    pin_file bootstrap/values/axle-argocd-bootstrap.yaml '/^moduleApplicationSet:/,/^[a-z]/ { /^[[:space:]]*versions:/,/^[[:space:]]*[a-zA-Z]*:[[:space:]]*$/ s|^([[:space:]]*'"$m"':[[:space:]]*).*|\1'"$VERSION"'| }'
+  else
+    pin_file bootstrap/values/axle-argocd-bootstrap.yaml '/^moduleApplicationSet:/,/^[a-z]/ { /^[[:space:]]*versions:/,/^[[:space:]]*[a-zA-Z]*:[[:space:]]*$/ s|^([[:space:]]*'"$m"':[[:space:]]*)"?0\.0\.0-dev[^"[:space:]]*"?|\1'"$VERSION"'| }'
+  fi
+}
 
 fleet_branch="chart-dev/$VERSION"
 (
@@ -104,23 +188,37 @@ fleet_branch="chart-dev/$VERSION"
 if [ "$DRY_RUN" != 1 ]; then
   # versions.yaml axle.chart is the spoke chart pin: move it only when axle-spoke is published
   # (live finding: a module publish rewrote it to a module chart version).
-  has axle-spoke && pin_file versions.yaml "s|^(\s*chart:\s*)\"?0\.0\.0-dev[^\"]*\"?|\1\"$VERSION\"|"
-  for c in "${CHARTS[@]}"; do pin_file versions.yaml "s|^(\s*$c:\s*)\"?0\.0\.0-dev[^\"]*\"?|\1\"$VERSION\"|"; done
-  has axle-hub   && pin_file bootstrap/values/axle-argocd-bootstrap.yaml "/^\s*hub:/,/version:/ s|(version:\s*).*|\1$VERSION|"
-  has axle-spoke && pin_file bootstrap/values/axle-argocd-bootstrap.yaml "/^\s*spoke:/,/version:/ s|(version:\s*).*|\1$VERSION|"
+  has axle-spoke && pin_versions_key chart
+  for c in "${CHARTS[@]}"; do pin_versions_key "$c"; done
+  has axle-hub   && pin_bootstrap_version bootstrap/values/axle-argocd-bootstrap.yaml '/^[[:space:]]*hub:/,/version:/'
+  has axle-spoke && pin_bootstrap_version bootstrap/values/axle-argocd-bootstrap.yaml '/^[[:space:]]*spoke:/,/version:/'
   # The hub agents Application (Phase 6) sources axle-spoke directly.
-  has axle-spoke && [ -f "$FLEET_DIR/bootstrap/hub-agents.yaml" ] && pin_file bootstrap/hub-agents.yaml "/chart: axle-spoke/,/targetRevision:/ s|(targetRevision:\s*).*|\1$VERSION|"
-  has axle-platform && pin_file bootstrap/axle-platform.yaml "/chart: axle-platform/,/targetRevision:/ s|(targetRevision:\s*).*|\1$VERSION|"
-  has axle-argocd-bootstrap && pin_file bootstrap/axle-argocd-bootstrap.yaml "/chart: axle-argocd-bootstrap/,/targetRevision:/ s|(targetRevision:\s*).*|\1$VERSION|"
+  has axle-spoke && [ -f "$FLEET_DIR/bootstrap/hub-agents.yaml" ] && pin_target_revision bootstrap/hub-agents.yaml axle-spoke
+  has axle-spoke && pin_spoke_chart_versions
+  has axle-platform && pin_target_revision bootstrap/axle-platform.yaml axle-platform
+  has axle-argocd-bootstrap && pin_target_revision bootstrap/axle-argocd-bootstrap.yaml axle-argocd-bootstrap
   # Module charts: versions.yaml modules.<name> and the bootstrap moduleApplicationSet.versions.<name>.
   for c in "${CHARTS[@]}"; do
     [[ "$c" == module-* ]] || continue; m=${c#module-}
-    pin_file versions.yaml "/^modules:/,/^[a-z]/ s|^(\s*$m:\s*)\"?0\.0\.0-dev[^\"]*\"?|\1\"$VERSION\"|"
-    pin_file bootstrap/values/axle-argocd-bootstrap.yaml "/^moduleApplicationSet:/,/^[a-z]/ { /^\s*versions:/,/^\s*[a-zA-Z]*:\s*$/ s|^(\s*$m:\s*).*|\1$VERSION| }"
+    if [ "$ALLOW_RELEASED_PIN" = 1 ]; then
+      pin_file versions.yaml '/^modules:/,/^[a-z]/ s|^([[:space:]]*'"$m"':[[:space:]]*)"?[^"]+"?|\1"'"$VERSION"'"|'
+    else
+      pin_file versions.yaml '/^modules:/,/^[a-z]/ s|^([[:space:]]*'"$m"':[[:space:]]*)"?0\.0\.0-dev[^"[:space:]]*"?|\1"'"$VERSION"'"|'
+    fi
+    pin_module_bootstrap_version "$m"
+    if [ "$c" = module-planka ] && [ -f "$FLEET_DIR/bootstrap/hub-boards.yaml" ]; then
+      pin_target_revision bootstrap/hub-boards.yaml module-planka
+    fi
   done
   (
     cd "$FLEET_DIR"
-    if git diff --quiet; then echo "fleet has no pin for ${CHARTS[*]}; nothing to PR"; exit 0; fi
+    if git diff --quiet; then
+      echo "fleet has no writable pin for ${CHARTS[*]}; nothing to PR"
+      if [ "$ALLOW_RELEASED_PIN" != 1 ]; then
+        echo "released pins stay unchanged unless ALLOW_RELEASED_PIN=1"
+      fi
+      exit 0
+    fi
     body="Dev chart publish from axle \`$rev\` (branch \`$branch\`).
 
 | Chart | Version | Digest |
@@ -128,8 +226,19 @@ if [ "$DRY_RUN" != 1 ]; then
 $(for c in "${CHARTS[@]}"; do echo "| $c | $VERSION | $(get_digest "$c") |"; done)
 
 Argo follows exact versions only; merging moves the pinned Applications to this build. Runbook: axle docs/runbooks/chart-publishing.md."
-    git add -A
-    git -c user.name="${GIT_AUTHOR_NAME:-axle-publisher}" -c user.email="${GIT_AUTHOR_EMAIL:-axle-publisher@axle.invalid}" commit -q -m "chore(charts): pin ${CHARTS[*]} to $VERSION (axle $rev)" -m "$body"
+    staged=()
+    pin_files=("${FLEET_PIN_FILES[@]}")
+    for f in spokes/*/values.yaml; do
+      [ -f "$f" ] && pin_files+=("$f")
+    done
+    for f in "${pin_files[@]}"; do
+      if [ -f "$f" ] && ! git diff --quiet -- "$f"; then
+        staged+=("$f")
+      fi
+    done
+    [ ${#staged[@]} -gt 0 ] || { echo "fleet pin files were unchanged after rewrite; nothing to PR"; exit 0; }
+    git add -- "${staged[@]}"
+    git -c user.name="${GIT_AUTHOR_NAME:-axle-publisher}" -c user.email="${GIT_AUTHOR_EMAIL:-axle-publisher@axle.invalid}" commit -s -q -m "chore(charts): pin ${CHARTS[*]} to $VERSION (axle $rev)" -m "$body"
     git push -q -u origin "$fleet_branch"
     gh pr create --fill --title "chore(charts): pin ${CHARTS[*]} to $VERSION" --body "$body"
   )

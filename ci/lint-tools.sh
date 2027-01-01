@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Install the pinned lint tools into .tools/. Safe to re-run: a matching
 # install is left in place. Versions live in ci/lint-versions.env.
+# Each downloaded asset is checked against ci/lint-tool-checksums.env
+# before it is unpacked or installed. A missing or mismatched checksum
+# fails closed.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck disable=SC1091
 source "$ROOT/ci/lint-versions.env"
+# shellcheck disable=SC1091
+source "$ROOT/ci/lint-tool-checksums.env"
 
 BIN="$ROOT/.tools/bin"
 PY="$ROOT/.tools/py"
@@ -77,6 +82,31 @@ init_tflint() {
   fi
 }
 
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{ print $1 }'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  else
+    echo "lint-tools: sha256sum or shasum is required" >&2
+    exit 1
+  fi
+}
+
+verify_sha256() {
+  local file=$1 expected=$2
+  local actual
+  if [[ -z $expected ]]; then
+    echo "lint-tools: missing checksum for $(basename "$file")" >&2
+    return 1
+  fi
+  actual=$(sha256_file "$file")
+  if [[ $actual != "$expected" ]]; then
+    echo "lint-tools: checksum mismatch for $(basename "$file"): got ${actual}, expected ${expected}" >&2
+    return 1
+  fi
+}
+
 # Unit tests source this file and call init_tflint. A direct run installs.
 if [[ ${LINT_TOOLS_SOURCE_ONLY:-} == 1 ]]; then
   if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
@@ -98,6 +128,11 @@ case "$os:$machine" in
     action_asset="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
     tflint_asset="tflint_linux_amd64.zip"
     biome_asset="biome-linux-x64"
+    ruff_sha256=$RUFF_SHA256_LINUX_X86_64
+    biome_sha256=$BIOME_SHA256_LINUX_X86_64
+    shell_sha256=$SHELLCHECK_SHA256_LINUX_X86_64
+    action_sha256=$ACTIONLINT_SHA256_LINUX_X86_64
+    tflint_sha256=$TFLINT_SHA256_LINUX_X86_64
     ;;
   Linux:aarch64)
     ruff_asset="ruff-aarch64-unknown-linux-gnu.tar.gz"
@@ -105,6 +140,11 @@ case "$os:$machine" in
     action_asset="actionlint_${ACTIONLINT_VERSION}_linux_arm64.tar.gz"
     tflint_asset="tflint_linux_arm64.zip"
     biome_asset="biome-linux-arm64"
+    ruff_sha256=$RUFF_SHA256_LINUX_AARCH64
+    biome_sha256=$BIOME_SHA256_LINUX_AARCH64
+    shell_sha256=$SHELLCHECK_SHA256_LINUX_AARCH64
+    action_sha256=$ACTIONLINT_SHA256_LINUX_AARCH64
+    tflint_sha256=$TFLINT_SHA256_LINUX_AARCH64
     ;;
   Darwin:arm64)
     ruff_asset="ruff-aarch64-apple-darwin.tar.gz"
@@ -112,6 +152,11 @@ case "$os:$machine" in
     action_asset="actionlint_${ACTIONLINT_VERSION}_darwin_arm64.tar.gz"
     tflint_asset="tflint_darwin_arm64.zip"
     biome_asset="biome-darwin-arm64"
+    ruff_sha256=$RUFF_SHA256_DARWIN_ARM64
+    biome_sha256=$BIOME_SHA256_DARWIN_ARM64
+    shell_sha256=$SHELLCHECK_SHA256_DARWIN_ARM64
+    action_sha256=$ACTIONLINT_SHA256_DARWIN_ARM64
+    tflint_sha256=$TFLINT_SHA256_DARWIN_ARM64
     ;;
   Darwin:x86_64)
     ruff_asset="ruff-x86_64-apple-darwin.tar.gz"
@@ -119,6 +164,11 @@ case "$os:$machine" in
     action_asset="actionlint_${ACTIONLINT_VERSION}_darwin_amd64.tar.gz"
     tflint_asset="tflint_darwin_amd64.zip"
     biome_asset="biome-darwin-x64"
+    ruff_sha256=$RUFF_SHA256_DARWIN_X86_64
+    biome_sha256=$BIOME_SHA256_DARWIN_X86_64
+    shell_sha256=$SHELLCHECK_SHA256_DARWIN_X86_64
+    action_sha256=$ACTIONLINT_SHA256_DARWIN_X86_64
+    tflint_sha256=$TFLINT_SHA256_DARWIN_X86_64
     ;;
   *)
     echo "lint-tools: unsupported platform $os $machine" >&2
@@ -131,8 +181,9 @@ cleanup() { rm -rf "$tmp"; }
 trap cleanup EXIT
 
 fetch() {
-  local url=$1 dest=$2
+  local url=$1 dest=$2 expected=$3
   curl -fsSL --retry 3 --retry-delay 2 -o "$dest" "$url"
+  verify_sha256 "$dest" "$expected"
 }
 
 install_from_archive() {
@@ -158,23 +209,23 @@ install_from_archive() {
 }
 
 echo "lint-tools: installing ruff ${RUFF_VERSION}"
-fetch "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/${ruff_asset}" "$tmp/ruff.tar.gz"
+fetch "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/${ruff_asset}" "$tmp/ruff.tar.gz" "$ruff_sha256"
 install_from_archive "$tmp/ruff.tar.gz" ruff
 
 echo "lint-tools: installing biome ${BIOME_VERSION}"
-fetch "https://github.com/biomejs/biome/releases/download/@biomejs/biome@${BIOME_VERSION}/${biome_asset}" "$tmp/biome"
+fetch "https://github.com/biomejs/biome/releases/download/@biomejs/biome@${BIOME_VERSION}/${biome_asset}" "$tmp/biome" "$biome_sha256"
 install -m 0755 "$tmp/biome" "$BIN/biome"
 
 echo "lint-tools: installing shellcheck ${SHELLCHECK_VERSION}"
-fetch "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/${shell_asset}" "$tmp/$shell_asset"
+fetch "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/${shell_asset}" "$tmp/$shell_asset" "$shell_sha256"
 install_from_archive "$tmp/$shell_asset" shellcheck
 
 echo "lint-tools: installing actionlint ${ACTIONLINT_VERSION}"
-fetch "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${action_asset}" "$tmp/actionlint.tar.gz"
+fetch "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${action_asset}" "$tmp/actionlint.tar.gz" "$action_sha256"
 install_from_archive "$tmp/actionlint.tar.gz" actionlint
 
 echo "lint-tools: installing tflint ${TFLINT_VERSION}"
-fetch "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/${tflint_asset}" "$tmp/tflint.zip"
+fetch "https://github.com/terraform-linters/tflint/releases/download/v${TFLINT_VERSION}/${tflint_asset}" "$tmp/tflint.zip" "$tflint_sha256"
 install_from_archive "$tmp/tflint.zip" tflint
 
 echo "lint-tools: installing yamllint ${YAMLLINT_VERSION} and doc-lint libraries"

@@ -1,0 +1,30 @@
+# Docker build context for images built from the repository root:
+# pulse, control-api, memory-archive, and mcp-axle.
+# Keep every COPY source those Dockerfiles read: services/, schemas/,
+# docs/skills, docs/maintainers, docs/templates, kit/, and tools/migrate/lib.
+
+.git
+.gitignore
+.github
+.tools
+.ruff_cache
+**/.ruff_cache
+.pytest_cache
+**/.pytest_cache
+**/__pycache__
+**/node_modules
+**/.next
+**/coverage
+**/.nyc_output
+**/.env
+**/.env.*
+!**/.env.example
+**/*.log
+**/npm-debug.log*
+**/.DS_Store
+dist
+build
+.terraform
+**/.terraform
+**/*.tfstate
+**/*.tfstate.*

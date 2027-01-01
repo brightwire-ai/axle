@@ -29,7 +29,12 @@ make push-dev REGISTRY=oci://<region>-docker.pkg.dev/<project>/<charts-repo> FLE
 make push-dev CHARTS="axle-hub axle-spoke" FLEET_DIR=../<org>-fleet        # registry from versions.yaml
 make push-dev CHARTS=axle-hub DRY_RUN=1                                     # plan only, nothing pushed
 ALLOW_UNMERGED=1 make push-dev CHARTS=axle-spoke ...                        # branch build for a soak (unique version, so safe)
+ALLOW_RELEASED_PIN=1 make push-dev CHARTS=axle-hub FLEET_DIR=../<org>-fleet  # rewrite a released pin
 ```
+
+The fleet checkout must be clean, including untracked files. `ci/push-dev.sh` refuses to continue when that checkout has changes it did not make, stages only the pin files it writes, and signs the pin commit off.
+
+A pin moves only when it already holds a `0.0.0-dev` version. A released pin stays unchanged unless `ALLOW_RELEASED_PIN=1`.
 
 Prerequisites: `helm` logged in to the registry (`gcloud auth print-access-token |
 helm registry login -u oauth2accesstoken --password-stdin <region>-docker.pkg.dev`), a
@@ -117,15 +122,18 @@ Nothing dispatches it on its own yet: agent-packs Cloud Build and the `gcloud bu
 | `bootstrap/values/axle-argocd-bootstrap.yaml` | `charts.hub.version`, `charts.spoke.version` |
 | `bootstrap/axle-platform.yaml` | `targetRevision` of the axle-platform Application |
 | `bootstrap/axle-argocd-bootstrap.yaml` | `targetRevision` of the bootstrap Application |
+| `bootstrap/hub-agents.yaml` | `targetRevision` of the hub-agents Application |
+| `bootstrap/hub-boards.yaml` | `targetRevision` of the hub-boards Application (`module-planka`) |
+| `spokes/<slug>/values.yaml` | `chartVersion` |
 
 | `versions.yaml` | `modules.<name>` (module charts `module-<name>` from `modules/<name>/chart`) |
 | `bootstrap/values/axle-argocd-bootstrap.yaml` | `moduleApplicationSet.versions.<name>` |
 
-Per-spoke overrides (`spokes/<slug>/values.yaml` `chartVersion`, and the `version`
-of an entry in `spokes/<slug>/modules.yaml` for a module) are the canary
-channel and are left alone; set one by hand to soak a branch build on one spoke, normally the roster's
-canary spoke (ADR-017; soak check in the guide section 9). Tenant A is the feature testbed; the roster
-canary on the GCP hub is the spoke ADR-017 names.
+A module `version` on an entry in `spokes/<slug>/modules.yaml` is left alone.
+A spoke `chartVersion` moves with `axle-spoke` so `ci/pins_consistent.py` stays
+clean. To soak a branch build on one spoke, set that spoke's `chartVersion` by
+hand after the pin PR, normally the roster's canary spoke (ADR-017; soak check
+in the guide section 9).
 
 ## Transition
 
