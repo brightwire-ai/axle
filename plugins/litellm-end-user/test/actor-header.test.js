@@ -26,6 +26,14 @@ test('loopback MCP URLs are recognised and the actor header overwrites a forged 
   assert.equal(I.urlLooksLikeActorLoopback('http://127.0.0.1:8090/mcp/sharepoint'), true);
   assert.equal(I.urlLooksLikeMcpLoopback('https://graph.microsoft.com/v1.0/teams'), false);
   assert.equal(I.urlLooksLikeActorLoopback('https://graph.microsoft.com/v1.0/teams'), false);
+  assert.equal(I.urlLooksLikeMcpLoopback('http://[::1]:8090/mcp/x'), true);
+  assert.equal(I.urlLooksLikeActorLoopback('http://[::1]:8090/mcp/x'), true);
+  assert.equal(I.urlLooksLikeMcpLoopback('http://127.0.0.2:8090/mcp/x'), true);
+  assert.equal(I.urlLooksLikeActorLoopback('http://127.0.0.2:8090/mcp/x'), true);
+  assert.equal(I.urlLooksLikeMcpLoopback('http://localhost.:8090/mcp/x'), true);
+  assert.equal(I.urlLooksLikeActorLoopback('http://localhost.:8090/mcp/x'), true);
+  assert.equal(I.urlLooksLikeMcpLoopback('http://[::ffff:127.0.0.1]:8090/mcp/x'), true);
+  assert.equal(I.urlLooksLikeActorLoopback('http://127.0.0.1:8090/mcp/x'), true);
   const headers = I.stampActorOnHeaders(
     { 'x-axle-actor': '00000000-0000-0000-0000-0000000000a2', 'content-type': 'application/json' },
     'msteams:00000000-0000-0000-0000-0000000000a1',

@@ -1721,6 +1721,12 @@ async function maybeInjectFetchArgs(input, init) {
   }
 }
 
+function fetchCallHeaders(input, init) {
+  if (init && init.headers) return init.headers;
+  if (typeof Request !== "undefined" && input instanceof Request) return input.headers;
+  return {};
+}
+
 function wrapFetchFn(orig, label) {
   if (!orig || orig.__litellmEndUserPatched) return orig;
   async function wrapped(input, init) {
@@ -1728,10 +1734,11 @@ function wrapFetchFn(orig, label) {
       let next = await maybeInjectFetchArgs(input, init);
       try {
         const url = fetchInputUrl(next.input);
-        if (urlLooksLikeActorLoopback(url)) {
-          const headers = applyActorStamp((next.init && next.init.headers) || {}, loopbackPath(url), loopbackPort(url));
-          next = { input: next.input, init: { ...(next.init || {}), headers } };
-        }
+        const incoming = fetchCallHeaders(next.input, next.init);
+        const headers = urlLooksLikeActorLoopback(url)
+          ? applyActorStamp(incoming, loopbackPath(url), loopbackPort(url))
+          : stripPluginHeaders(incoming);
+        next = { input: next.input, init: { ...(next.init || {}), headers } };
       } catch (_) {}
       // P3b: opt-in hard-deny (default audit = log only; enforce needs API deny=true)
       try {
@@ -1927,11 +1934,50 @@ function actorOidFromTag(tag) {
   return m ? m[1].toLowerCase() : null;
 }
 
+/** Strip URL hostname brackets and a trailing DNS dot so every loopback spelling compares the same. */
+function normalizeHostname(raw) {
+  let host = String(raw || "")
+    .trim()
+    .toLowerCase();
+  if (!host) return "";
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(host);
+  if (bracketed) host = bracketed[1];
+  else if (/^[^:[\]]+:\d+$/.test(host)) host = host.replace(/:\d+$/, "");
+  host = host.replace(/^\[/, "").replace(/\]$/, "");
+  if (host.endsWith(".")) host = host.slice(0, -1);
+  return host;
+}
+
+function ipv4Octets(host) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return null;
+  const parts = m.slice(1).map((p) => Number(p));
+  if (parts.some((n) => n > 255)) return null;
+  return parts;
+}
+
+/** localhost, 127.0.0.0/8, ::1, and IPv4-mapped 127.0.0.0/8. */
+function isLoopbackHost(raw) {
+  const host = normalizeHostname(raw);
+  if (!host) return false;
+  if (host === "localhost" || host === "::1") return true;
+  const v4 = ipv4Octets(host);
+  if (v4) return v4[0] === 127;
+  const mappedDotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(host);
+  if (mappedDotted) {
+    const mapped = ipv4Octets(mappedDotted[1]);
+    return Boolean(mapped && mapped[0] === 127);
+  }
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+  if (!mappedHex) return false;
+  const hi = Number.parseInt(mappedHex[1], 16);
+  return ((hi >> 8) & 0xff) === 0x7f;
+}
+
 function loopbackPath(raw) {
   try {
     const u = new URL(String(raw || ""), "http://127.0.0.1");
-    const host = (u.hostname || "").toLowerCase();
-    if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") return "";
+    if (!isLoopbackHost(u.hostname)) return "";
     return u.pathname || "";
   } catch (_) {
     return "";
@@ -2026,6 +2072,23 @@ function headerToken(value) {
 
 const TURN_HEADER_RE = /^v1;[A-Za-z0-9._:@=;-]{1,560}$/;
 const PLUGIN_HEADERS = ["x-axle-actor", "x-axle-hub-agent-audit", "x-axle-hub-agent-fetch", "x-axle-private-office", "x-axle-agent", "x-axle-human", "x-axle-turn", "x-axle-origin-persona"];
+
+/** Drop plugin-owned headers. Used when the plugin did not set them for a recognized loopback call. */
+function stripPluginHeaders(headers) {
+  if (typeof Headers !== "undefined" && headers instanceof Headers) {
+    const next = new Headers(headers);
+    for (const name of PLUGIN_HEADERS) next.delete(name);
+    return next;
+  }
+  if (Array.isArray(headers)) {
+    return headers.filter((h) => !PLUGIN_HEADERS.includes(String((h && h[0]) || "").toLowerCase()));
+  }
+  const src = headers && typeof headers === "object" ? { ...headers } : {};
+  for (const k of Object.keys(src)) {
+    if (PLUGIN_HEADERS.includes(String(k).toLowerCase())) delete src[k];
+  }
+  return src;
+}
 
 function stampActorOnHeaders(headers, tag, audit, fetchGrant, extra) {
   const oid = actorHeaderForTag(tag);
@@ -2525,19 +2588,35 @@ function requireAgentAttribution(body) {
 }
 
 function requestIsMcpLoopback(opts) {
-  const host = String((opts && (opts.hostname || opts.host)) || "")
-    .replace(/:\d+$/, "")
-    .toLowerCase();
+  const host = (opts && (opts.hostname || opts.host)) || "";
   const pathName = String((opts && (opts.path || opts.pathname)) || "");
-  const loop = host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
-  return loop && (pathName.startsWith("/mcp/") || pathName.startsWith("/control-api/"));
+  return isLoopbackHost(host) && (pathName.startsWith("/mcp/") || pathName.startsWith("/control-api/"));
+}
+
+function stampOrStripRequestHeaders(options) {
+  if (!options || typeof options !== "object" || Array.isArray(options)) return options;
+  if (options.href) {
+    if (urlLooksLikeActorLoopback(options.href)) {
+      const headers = applyActorStamp(options.headers, loopbackPath(options.href), loopbackPort(options.href));
+      return { ...options, headers };
+    }
+    if (!options.headers) return options;
+    return { ...options, headers: stripPluginHeaders(options.headers) };
+  }
+  if (requestIsMcpLoopback(options)) {
+    const headers = applyActorStamp(options.headers, options.path || options.pathname || "", options.port);
+    return { ...options, headers };
+  }
+  if (!options.headers) return options;
+  return { ...options, headers: stripPluginHeaders(options.headers) };
 }
 
 /**
  * site_preview_push reaches the sidecar with `new http.ClientRequest`. Node's
  * `http.request` does not use the exported constructor, and the egress proxy
  * patches `request` only, so the actor stamp on `request` never saw the photo
- * copy. Stamp the options here. A non-loopback call is unchanged.
+ * copy. Stamp recognized loopback calls here. Other calls keep plugin-owned
+ * headers under the plugin's control.
  */
 function patchClientRequest(mod) {
   const Orig = mod && mod.ClientRequest;
@@ -2545,10 +2624,7 @@ function patchClientRequest(mod) {
   function WrappedClientRequest(options, cb) {
     let next = options;
     try {
-      if (options && typeof options === "object" && !Array.isArray(options) && !options.href && requestIsMcpLoopback(options)) {
-        const headers = applyActorStamp(options.headers, options.path || options.pathname || "", options.port);
-        next = { ...options, headers };
-      }
+      next = stampOrStripRequestHeaders(options);
     } catch (_) {
       next = options;
     }
@@ -2569,30 +2645,30 @@ function patchHttpModule(mod) {
   const orig = mod.request;
   function wrapped(options, cb) {
     try {
-      const opts =
-        typeof options === "string"
-          ? new URL(options)
-          : options && options.href
-            ? new URL(options.href)
-            : options;
-      const host = (opts && (opts.hostname || opts.host)) || "";
-      const pathName = (opts && opts.path) || "";
-      const href = typeof options === "string" ? options : `${host}${pathName}`;
-      if (options && typeof options === "object" && !options.href && requestIsMcpLoopback(opts)) {
-        const headers = applyActorStamp(options.headers, opts.path || opts.pathname || "", opts.port);
-        return orig.call(this, { ...options, headers }, cb);
+      let reqOptions = options;
+      if (options && typeof options === "object") {
+        reqOptions = stampOrStripRequestHeaders(options);
       }
+      const opts =
+        typeof reqOptions === "string"
+          ? new URL(reqOptions)
+          : reqOptions && reqOptions.href
+            ? new URL(reqOptions.href)
+            : reqOptions;
+      const host = (opts && (opts.hostname || opts.host)) || "";
+      const pathName = (opts && (opts.path || opts.pathname)) || "";
+      const href = typeof reqOptions === "string" ? reqOptions : `${host}${pathName}`;
       if (urlLooksLikeProxy(href) || urlLooksLikeProxy(host)) {
         // Best-effort: stamp correlation header on options when plain object
         try {
           const cid = currentCorrelationId();
-          if (cid && options && typeof options === "object" && !options.href) {
-            const headers = { ...(options.headers || {}) };
+          if (cid && reqOptions && typeof reqOptions === "object" && !reqOptions.href) {
+            const headers = { ...(reqOptions.headers || {}) };
             headers["x-bw-correlation-id"] = String(cid);
-            options = { ...options, headers };
+            reqOptions = { ...reqOptions, headers };
           }
         } catch (_) {}
-        const req = orig.call(this, options, cb);
+        const req = orig.call(this, reqOptions, cb);
         const origWrite = req.write.bind(req);
         const origEnd = req.end.bind(req);
         const buf = [];
@@ -2634,6 +2710,7 @@ function patchHttpModule(mod) {
         };
         return req;
       }
+      return orig.call(this, reqOptions, cb);
     } catch (_) {}
     return orig.call(this, options, cb);
   }
