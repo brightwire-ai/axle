@@ -395,7 +395,7 @@ async def read_body_capped(request: Request, max_bytes: int) -> bytes:
         try:
             declared = int(raw_len)
         except ValueError:
-            declared = None
+            pass
         else:
             if declared > max_bytes:
                 raise BodyTooLarge(declared)
