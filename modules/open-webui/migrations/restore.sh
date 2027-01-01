@@ -17,18 +17,15 @@ dump="$restore_tmp/restore.dump"
 # comments may contain the same words as transaction statements.
 scan_restore_sql() {
   cat > "$restore_tmp/scan.awk" <<'AWK'
-# Scan plain restore SQL. Exit 0 when the dump is acceptable, 2 for a
-# top-level transaction statement, 3 for a client command restore does not accept.
+# Scan restore SQL. Exit 0 when acceptable, 2 for a top-level transaction statement.
+# Client commands are neutralized by the restore guard when psql supports it.
 BEGIN {
-  sq = 0; dq = 0; es = 0; dollar = ""; linec = 0; block = 0; copy = 0
-  scs = 1
-  stmt = ""; raw = ""; bol = 1; seen_sql = 0
-  restrict_key = ""; restrict_seen = 0; unrestrict_seen = 0
+  sq = 0; dq = 0; es = 0; dollar = ""; block = 0; copy = 0
+  if (detect_meta == "") detect_meta = 0
+  scs = 1; atomic = 0; failed = 0
+  stmt = ""; raw = ""
 }
-function fail(code) { exit code }
-function is_ident(c) {
-  return c ~ /[A-Za-z0-9_]/
-}
+function fail(code) { failed = code; exit code }
 function norm(s,   t) {
   t = toupper(s)
   gsub(/[[:space:]]+/, " ", t)
@@ -41,14 +38,22 @@ function txn(s) {
   if (s ~ /^PREPARE TRANSACTION( |$)/) return 1
   return 0
 }
+function note_atomic(s) {
+  if (s ~ /(^| )BEGIN ATOMIC$/) atomic++
+}
 function finish_stmt(   s, r) {
   s = norm(stmt)
   r = norm(raw)
-  stmt = ""
-  raw = ""
+  stmt = ""; raw = ""
   if (s == "") return
-  seen_sql = 1
-  if (unrestrict_seen) fail(3)
+  if (atomic > 0) {
+    if (s == "END" || s ~ /^END /) {
+      atomic--
+      return
+    }
+    note_atomic(s)
+    return
+  }
   if (txn(s)) fail(2)
   gsub(/'/, "", r)
   if (r ~ /^SET STANDARD_CONFORMING_STRINGS (=|TO) (ON|TRUE|1|OFF|FALSE|0)$/) {
@@ -56,25 +61,11 @@ function finish_stmt(   s, r) {
     else scs = 1
   }
   if (s ~ /^COPY / && s ~ / FROM STDIN( |$)/) copy = 1
+  note_atomic(s)
 }
-function meta(line,   key) {
-  sub(/^[[:space:]]+/, "", line)
-  if (line ~ /^\\restrict [^[:space:]]+$/) {
-    key = line
-    sub(/^\\restrict /, "", key)
-    if (restrict_seen || unrestrict_seen || seen_sql) fail(3)
-    restrict_seen = 1
-    restrict_key = key
-    return
-  }
-  if (line ~ /^\\unrestrict [^[:space:]]+$/) {
-    key = line
-    sub(/^\\unrestrict /, "", key)
-    if (!restrict_seen || unrestrict_seen || key != restrict_key) fail(3)
-    unrestrict_seen = 1
-    return
-  }
-  fail(3)
+function chunk_append(text) {
+  stmt = stmt text
+  raw = raw text
 }
 {
   line = $0
@@ -85,57 +76,68 @@ function meta(line,   key) {
   }
   n = length(line)
   i = 1
-  bol = 1
   while (i <= n) {
-    c = substr(line, i, 1)
-    nxt = (i < n) ? substr(line, i + 1, 1) : ""
-    if (linec) break
     if (block) {
-      if (c == "*" && nxt == "/") { block--; i += 2; continue }
-      if (c == "/" && nxt == "*") { block++; i += 2; continue }
-      i++
+      # Jump toward the next comment marker.
+      rest = substr(line, i)
+      a = index(rest, "*/")
+      b = index(rest, "/*")
+      if (a == 0 && b == 0) { i = n + 1; continue }
+      if (b > 0 && (a == 0 || b < a)) { block++; i += b + 1; continue }
+      block--; i += a + 1
       continue
     }
     if (dollar != "") {
-      if (substr(line, i, length(dollar)) == dollar) {
-        i += length(dollar)
-        dollar = ""
-        bol = 0
-        continue
-      }
-      i++
+      rest = substr(line, i)
+      a = index(rest, dollar)
+      if (a == 0) { i = n + 1; continue }
+      i += a + length(dollar) - 1
+      dollar = ""
       continue
     }
     if (sq) {
-      if ((es || !scs) && c == "\\") { i += 2; continue }
+      c = substr(line, i, 1)
+      if ((es || !scs) && c == "\\") { raw = raw substr(line, i, 2); i += 2; continue }
       if (c == "'") {
-        if (nxt == "'") { i += 2; continue }
-        sq = 0; es = 0; raw = raw c; i++; bol = 0
+        if (substr(line, i + 1, 1) == "'") { raw = raw "''"; i += 2; continue }
+        sq = 0; es = 0; raw = raw c; i++
         continue
       }
-      raw = raw c
-      i++
+      # Jump to the next quote or escape.
+      rest = substr(line, i)
+      q = index(rest, "'")
+      if ((es || !scs)) {
+        bs = index(rest, "\\")
+        if (bs > 0 && (q == 0 || bs < q)) {
+          raw = raw substr(rest, 1, bs)
+          i += bs
+          continue
+        }
+      }
+      if (q == 0) { raw = raw rest; i = n + 1; continue }
+      raw = raw substr(rest, 1, q - 1)
+      i += q - 1
       continue
     }
     if (dq) {
-      if (c == "\"") {
-        if (nxt == "\"") { raw = raw c nxt; i += 2; continue }
-        dq = 0; raw = raw c; i++; bol = 0
-        continue
-      }
-      raw = raw c
-      i++
+      rest = substr(line, i)
+      q = index(rest, "\"")
+      if (q == 0) { raw = raw rest; i = n + 1; continue }
+      raw = raw substr(rest, 1, q)
+      i += q
+      if (substr(line, i, 1) == "\"") { raw = raw "\""; i++; continue }
+      dq = 0
       continue
     }
-    if (c == "-" && nxt == "-") { linec = 1; break }
+    c = substr(line, i, 1)
+    nxt = (i < n) ? substr(line, i + 1, 1) : ""
+    if (c == "-" && nxt == "-") break
     if (c == "/" && nxt == "*") { block = 1; i += 2; continue }
-    if (bol && c ~ /[[:space:]]/) { i++; continue }
-    if (bol && c == "\\") { meta(line); next }
-    bol = 0
+    if (detect_meta && c == "\\") fail(3)
     if (c == "'") {
       prev = (i > 1) ? substr(line, i - 1, 1) : ""
       prev2 = (i > 2) ? substr(line, i - 2, 1) : ""
-      es = ((prev == "E" || prev == "e") && !is_ident(prev2)) ? 1 : 0
+      es = ((prev == "E" || prev == "e") && prev2 !~ /[A-Za-z0-9_]/) ? 1 : 0
       sq = 1
       stmt = stmt " "
       raw = raw c
@@ -159,21 +161,43 @@ function meta(line,   key) {
         continue
       }
     }
-    if (c == ";") { finish_stmt(); i++; bol = 1; continue }
-    stmt = stmt c
-    raw = raw c
-    i++
+    if (c == ";") { finish_stmt(); i++; continue }
+    # Append a run of ordinary characters in one step.
+    rest = substr(line, i)
+    cut = length(rest) + 1
+    split("'\"$;/-\\", marks, "")
+    for (m = 1; m <= 7; m++) {
+      p = index(rest, marks[m])
+      if (p > 0 && p < cut) cut = p
+    }
+    if (cut == 1) { chunk_append(c); i++; continue }
+    chunk_append(substr(rest, 1, cut - 1))
+    i += cut - 1
+    if (atomic == 0 && norm(stmt) ~ /(^| )BEGIN ATOMIC$/) atomic = 1
   }
-  linec = 0
-  if (sq || dq || dollar != "" || block) stmt = stmt " "
+  if (sq || dq || dollar != "" || block || atomic) { stmt = stmt " "; raw = raw " " }
 }
 END {
+  if (failed) exit failed
   if (copy || sq || dq || dollar != "" || block) fail(3)
   if (norm(stmt) != "" || norm(raw) != "") finish_stmt()
-  if (restrict_seen && !unrestrict_seen) fail(3)
+  if (atomic) fail(3)
 }
 AWK
-  awk -f "$restore_tmp/scan.awk"
+  awk -v detect_meta="${detect_meta:-0}" -f "$restore_tmp/scan.awk"
+}
+strip_dump_guards() {
+  awk '
+    { sub(/\r$/, "") }
+    copy { print; if ($0 == "\\.") copy=0; next }
+    $0 ~ /^COPY .* FROM stdin;/ { copy=1; print; next }
+    $0 ~ /^\\restrict [^[:space:]]+$/ { next }
+    $0 ~ /^\\unrestrict [^[:space:]]+$/ { next }
+    { print }
+  ' "$1"
+}
+psql_has_restrict() {
+  psql --help=commands 2>/dev/null | grep -q '\\restrict'
 }
 refuse_restore_sql() {
   local status=0
@@ -227,12 +251,24 @@ if [ "$format" = custom ]; then
 else
   gunzip -c "$work" > "$sql"
 fi
+strip_dump_guards "$sql" > "$sql.scan"
+mv "$sql.scan" "$sql"
+detect_meta=0
+if psql_has_restrict; then
+  use_restrict=1
+else
+  use_restrict=0
+  detect_meta=1
+fi
 refuse_restore_sql < "$sql"
+restore_key=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 before=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 log "tables before: $before; dropping public schema and replaying in one transaction"
 {
+  if [ "${use_restrict:-0}" = 1 ]; then printf '\\restrict %s\n' "$restore_key"; fi
   printf '%s\n' 'DROP SCHEMA public CASCADE;' 'CREATE SCHEMA public;'
   cat "$sql"
+  if [ "${use_restrict:-0}" = 1 ]; then printf '\\unrestrict %s\n' "$restore_key"; fi
 } | psql --single-transaction -v ON_ERROR_STOP=1 -q
 after=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 log "restore complete; tables after: $after"

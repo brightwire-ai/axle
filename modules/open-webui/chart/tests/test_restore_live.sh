@@ -72,7 +72,7 @@ run_restore() {
 }
 run_once() {
   FAKE_STORE="$tmp/store" PGHOST="$tmp" PGPORT=55436 PGDATABASE="$db" PGUSER="$app" PGPASSWORD=x PGSSLMODE=disable \
-    RESTORE_OBJECT="gs://bucket/$1" PLANKA_ADMIN_EMAIL=admin@example.com PLANKA_ADMIN_USERNAME=admin \
+    RESTORE_OBJECT="gs://bucket/$1" \
     bash "$tmp/hooks/restore-once.sh"
 }
 kept() { psql -h "$tmp" -p 55436 -d "$db" -tAqc "select note from keep_me where id=1" 2>/dev/null || true; }
@@ -181,6 +181,25 @@ reject_live endtxn.sql.gz 'END TRANSACTION;'
 reject_live block.sql.gz '/* c */ COMMIT;'
 reject_live second.sql.gz 'SELECT 1; COMMIT;'
 reject_live meta.sql.gz '\echo hi'
+reject_live midline.sql.gz 'SELECT 1; \! touch /tmp/axle-restore-meta-ran'
+
+# Guarded and sanitized dumps, including SQL-standard routine bodies, must restore.
+psql -h "$tmp" -p 55436 -d "$db" -v ON_ERROR_STOP=1 \
+  -c "CREATE FUNCTION add1(x int) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT x + 1; END; ALTER FUNCTION add1(int) OWNER TO ${app};" >/dev/null
+pg_dump -h "$tmp" -p 55436 -d "$db" --no-owner --no-privileges --format=plain | gzip > "$tmp/atomic.sql.gz"
+put_store atomic.sql.gz "$tmp/atomic.sql.gz"
+run_restore atomic.sql.gz >"$tmp/atomic.out" 2>&1 || { cat "$tmp/atomic.out"; fail "guarded plain dump with a SQL-standard routine must restore"; }
+pg_dump -h "$tmp" -p 55436 -d "$db" --no-owner --no-privileges --inserts --format=plain \
+  | grep -vE '^\\(un)?restrict ' | gzip > "$tmp/atomic-inserts.sql.gz"
+put_store atomic-inserts.sql.gz "$tmp/atomic-inserts.sql.gz"
+run_restore atomic-inserts.sql.gz >"$tmp/atomic-inserts.out" 2>&1 || { cat "$tmp/atomic-inserts.out"; fail "sanitized inserts dump with a SQL-standard routine must restore"; }
+pg_dump -h "$tmp" -p 55436 -d "$db" --no-owner --no-privileges -Fc | gzip > "$tmp/atomic-custom.sql.gz"
+put_store atomic-custom.sql.gz "$tmp/atomic-custom.sql.gz"
+run_restore atomic-custom.sql.gz >"$tmp/atomic-custom.out" 2>&1 || { cat "$tmp/atomic-custom.out"; fail "custom dump with a SQL-standard routine must restore"; }
+got=$(psql -h "$tmp" -p 55436 -d "$db" -tAqc "select add1(1)")
+[ "$got" = 2 ] || fail "SQL-standard routine missing after restore: $got"
+psql -h "$tmp" -p 55436 -d "$db" -v ON_ERROR_STOP=1 -c "DROP FUNCTION IF EXISTS add1(int);" >/dev/null
+[ ! -e /tmp/axle-restore-meta-ran ] || fail "mid-line client command ran"
 
 # Concurrent restore-once runs restore the object once.
 {

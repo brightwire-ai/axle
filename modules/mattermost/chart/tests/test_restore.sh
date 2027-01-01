@@ -114,7 +114,17 @@ reject_dump block.sql.gz $'/* c */ COMMIT;\n' 'transaction control'
 reject_dump second.sql.gz $'SELECT 1; COMMIT;\n' 'transaction control'
 reject_dump crlf.sql.gz $'COPY public.notes (body) FROM stdin;\r\nnote\r\n\\.\r\nCOMMIT;\r\n' 'transaction control'
 reject_dump meta.sql.gz $'\\echo hi\n' 'client command'
-reject_dump meta2.sql.gz $'\\restrict abc\nSELECT 1;\n\\unrestrict abc\n\\unrestrict abc\n' 'client command'
+reject_dump midline.sql.gz $'SELECT 1; \\! true\n' 'client command'
+# Guard lines from pg_dump are stripped; a matching pair must still restore.
+put_dump guarded.sql.gz "${header}"$'\\restrict abc\nCREATE TABLE public.a (id int);\n\\unrestrict abc\n'"${footer}"
+: > "$PSQL_LOG"
+RESTORE_OBJECT="gs://bucket/guarded.sql.gz" bash "$work/hooks/restore.sh" > "$work/out" 2>&1 || { cat "$work/out"; fail "guarded dump must restore"; }
+# A guarded dump with a transaction statement must keep the transaction refusal.
+put_dump guarded-commit.sql.gz "${header}"$'\\restrict abc\nCOMMIT;\n\\unrestrict abc\n'"${footer}"
+: > "$PSQL_LOG"
+! RESTORE_OBJECT="gs://bucket/guarded-commit.sql.gz" bash "$work/hooks/restore.sh" > "$work/out" 2>&1 || fail "guarded COMMIT dump must be refused"
+grep -q 'transaction control' "$work/out" || fail "guarded refusal must name transaction control: $(cat "$work/out")"
+if db_touched; then fail "guarded COMMIT dump touched the database"; fi
 
 # Custom-format dumps are scanned as the SQL pg_restore emits.
 cat > "$work/bin/pg_restore" <<'EOF'
