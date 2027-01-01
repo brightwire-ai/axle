@@ -17,8 +17,78 @@ const UNSAFE_PATTERNS: Array<[RegExp, string]> = [
   [/\son[a-z]+\s*=/i, 'inline event handlers are refused'],
   [/(?:javascript|vbscript)\s*:/i, 'script URIs are refused'],
   [/data\s*:\s*text\/html/i, 'data:text/html URIs are refused'],
-  [/\b(?:src|href)\s*=\s*["']?\s*(?:https?:)?\/\//i, 'external resource URLs are refused'],
+  [/\b(?:src|href|link)\s*=\s*["']?\s*(?:https?:)?\/\//i, 'external resource URLs are refused'],
+  [/\bimage\s*=\s*["']?\s*(?:https?:)?\/\//i, 'external resource URLs are refused'],
 ];
+
+const XML_NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+const ATTR_RE = /([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const URL_ATTRS = /^(?:src|href|link|image)$/i;
+const EXTERNAL_URL_VALUE = /^\s*(?:https?:)?\/\//i;
+const MAX_ENTITY_DECODE_PASSES = 8;
+
+function decodeXmlEntitiesOnce(input: string): string {
+  return input.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/gi, (full, body: string) => {
+    if (body[0] === '#') {
+      const hex = body[1] === 'x' || body[1] === 'X';
+      const code = hex ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
+      if (!Number.isFinite(code) || code < 0 || code > 0x10ffff) return full;
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return full;
+      }
+    }
+    return XML_NAMED_ENTITIES[body.toLowerCase()] ?? full;
+  });
+}
+
+function decodeXmlEntities(input: string): string {
+  let prev = input;
+  for (let i = 0; i < MAX_ENTITY_DECODE_PASSES; i += 1) {
+    const next = decodeXmlEntitiesOnce(prev);
+    if (next === prev) return next;
+    prev = next;
+  }
+  return prev;
+}
+
+function matchUnsafePatterns(text: string): void {
+  for (const [re, message] of UNSAFE_PATTERNS) {
+    if (re.test(text)) throw new Error(message);
+  }
+}
+
+function checkDecodedAttributeValues(xml: string): void {
+  ATTR_RE.lastIndex = 0;
+  for (;;) {
+    const match = ATTR_RE.exec(xml);
+    if (match === null) break;
+    const name = match[1];
+    const rawValue = match[2] ?? match[3] ?? '';
+    const decoded = decodeXmlEntities(rawValue);
+    matchUnsafePatterns(decoded);
+    matchUnsafePatterns(` ${decoded}`);
+    if (URL_ATTRS.test(name) && EXTERNAL_URL_VALUE.test(decoded)) {
+      throw new Error('external resource URLs are refused');
+    }
+  }
+}
+
+function checkUnsafeContent(xml: string): void {
+  const decoded = decodeXmlEntities(xml);
+  matchUnsafePatterns(xml);
+  matchUnsafePatterns(decoded);
+  checkDecodedAttributeValues(xml);
+  checkDecodedAttributeValues(decoded);
+}
 
 export interface ShapeCatalogEntry {
   name: string;
@@ -151,7 +221,10 @@ export function checkXmlDepth(xml: string, maxDepth = MAX_XML_DEPTH): void {
   }
 }
 
-export function checkCompressedDiagrams(xml: string): void {
+export function checkCompressedDiagrams(xml: string, nest = 0): void {
+  if (nest > MAX_XML_DEPTH) {
+    throw new Error(`XML nesting depth exceeds ${MAX_XML_DEPTH}`);
+  }
   let idx = 0;
   while (idx < xml.length) {
     const start = xml.indexOf('<diagram', idx);
@@ -178,6 +251,20 @@ export function checkCompressedDiagrams(xml: string): void {
         if (out.length > raw.length * MAX_COMPRESSION_RATIO && out.length > 64 * 1024) {
           throw new Error('compressed diagram expansion ratio exceeded');
         }
+        const inflated = out.toString('utf8');
+        let unpacked = inflated;
+        if (!inflated.trim().startsWith('<')) {
+          try {
+            unpacked = decodeURIComponent(inflated);
+          } catch {
+            throw new Error('compressed diagram payload failed bounds check');
+          }
+        }
+        if (unpacked.trim()) {
+          checkUnsafeContent(unpacked);
+          checkXmlDepth(unpacked, MAX_XML_DEPTH);
+          checkCompressedDiagrams(unpacked, nest + 1);
+        }
       }
     }
     idx = end + 10;
@@ -191,9 +278,7 @@ export function assertSafeDrawioXml(xml: string): void {
   if (Buffer.byteLength(xml, 'utf8') > MAX_XML_BYTES) {
     throw new Error(`XML exceeds ${MAX_XML_BYTES} byte limit`);
   }
-  for (const [re, message] of UNSAFE_PATTERNS) {
-    if (re.test(xml)) throw new Error(message);
-  }
+  checkUnsafeContent(xml);
   checkXmlDepth(xml, MAX_XML_DEPTH);
   checkCompressedDiagrams(xml);
 }
