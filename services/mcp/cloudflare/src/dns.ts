@@ -4,8 +4,10 @@
  * Safety:
  *   - Always refuse NS / SOA mutations
  *   - Refuse MX unless force=true
+ *   - Safety rules apply to the record being changed, not only the caller-supplied type
  *   - Default allowlist for writes: A / AAAA / CNAME / TXT
  *   - If tenant has zoneId pin, reject other zone ids
+ *   - zone_id, record_id, and the configured zone pin must be 32-character hex ids
  *   - Default proxied=false (DNS-only); do not force orange-cloud
  */
 
@@ -36,14 +38,25 @@ export function normalizeZoneId(id: string): string {
   return (id ?? '').trim();
 }
 
+const CF_ID_RE = /^[0-9a-f]{32}$/;
+
+/** Cloudflare zone and DNS record ids are 32 lowercase hex characters. */
+export function assertCloudflareId(id: string, label: string): string {
+  const v = normalizeZoneId(id);
+  if (!CF_ID_RE.test(v)) {
+    throw new DnsSafetyError(`${label} must be a 32-character lowercase hex id`);
+  }
+  return v;
+}
+
 /**
  * Resolve the zone id for a call.
  * - If caller supplies zone id and pin is set: must match pin.
  * - If caller omits zone id: use pin if present, else throw.
  */
 export function resolveZoneId(creds: TenantCreds, requested?: string | null): string {
-  const pin = creds.zoneId ? normalizeZoneId(creds.zoneId) : undefined;
-  const req = requested ? normalizeZoneId(requested) : '';
+  const pin = creds.zoneId ? assertCloudflareId(creds.zoneId, 'zone pin') : undefined;
+  const req = requested ? assertCloudflareId(requested, 'zone_id') : '';
 
   if (req) {
     if (pin && req !== pin) {
@@ -120,7 +133,8 @@ export async function getRecord(
   const zid = resolveZoneId(creds, opts.zoneId);
 
   if (opts.recordId) {
-    const record = await cfGetDnsRecord(creds, zid, opts.recordId.trim());
+    const recordId = assertCloudflareId(opts.recordId, 'record_id');
+    const record = await cfGetDnsRecord(creds, zid, recordId);
     return { zoneId: zid, record };
   }
 
@@ -174,12 +188,14 @@ export async function upsertRecord(
     ...(input.comment ? { comment: input.comment } : {}),
   };
 
+  const requestedRecordId = input.recordId ? assertCloudflareId(input.recordId, 'record_id') : '';
+
   if (input.execute === false) {
     return {
       zoneId: zid,
       action: 'plan',
       record: {
-        id: input.recordId?.trim() || '(planned)',
+        id: requestedRecordId || '(planned)',
         type,
         name,
         content,
@@ -189,14 +205,14 @@ export async function upsertRecord(
     };
   }
 
-  let recordId = input.recordId?.trim() || '';
+  let recordId = requestedRecordId;
   if (!recordId) {
     const existing = await cfListDnsRecords(creds, zid, { name, type, perPage: 20 });
     const matches = existing.filter(
       (r) => normalizeName(r.name) === name && (r.type ?? '').toUpperCase() === type,
     );
     // biome-ignore lint/style/noNonNullAssertion: existing assertion; removal can change control flow
-    if (matches.length === 1) recordId = matches[0]!.id;
+    if (matches.length === 1) recordId = assertCloudflareId(matches[0]!.id, 'record_id');
     else if (matches.length > 1) {
       throw new DnsSafetyError(
         `Multiple ${type} records for ${name}; pass record_id to update a specific one`,
@@ -205,6 +221,13 @@ export async function upsertRecord(
   }
 
   if (recordId) {
+    let existing: CfDnsRecord;
+    try {
+      existing = await cfGetDnsRecord(creds, zid, recordId);
+    } catch {
+      throw new DnsSafetyError('Could not read the existing DNS record before update');
+    }
+    assertWriteRecordType(existing.type, { force: input.force });
     const record = await cfUpdateDnsRecord(creds, zid, recordId, body);
     return { zoneId: zid, record, action: 'update' };
   }
@@ -228,7 +251,7 @@ export async function deleteRecord(
   input: DeleteInput,
 ): Promise<{ zoneId: string; recordId: string; record?: CfDnsRecord }> {
   const zid = resolveZoneId(creds, input.zoneId);
-  let recordId = input.recordId?.trim() || '';
+  let recordId = input.recordId ? assertCloudflareId(input.recordId, 'record_id') : '';
   let snapshot: CfDnsRecord | undefined;
 
   if (!recordId) {
@@ -254,29 +277,26 @@ export async function deleteRecord(
       );
     }
     // biome-ignore lint/style/noNonNullAssertion: existing assertion; removal can change control flow
-    recordId = matches[0]!.id;
+    recordId = assertCloudflareId(matches[0]!.id, 'record_id');
     snapshot = matches[0];
-  } else {
-    // Still enforce type safety if type provided
-    if (input.type) assertWriteRecordType(input.type, { force: input.force });
   }
 
   if (input.execute === false) {
     return { zoneId: zid, recordId, record: snapshot };
   }
 
-  // If type not checked yet (id-only delete), fetch record and refuse NS/SOA
-  if (!input.type && !snapshot) {
+  // Safety uses the record being changed. Ignore a caller-supplied type when deleting by id.
+  if (!snapshot) {
     try {
       snapshot = await cfGetDnsRecord(creds, zid, recordId);
-      assertWriteRecordType(snapshot.type, { force: input.force });
-    } catch (e) {
-      if (e instanceof DnsSafetyError) throw e;
-      // proceed; CF will 404 if missing
+    } catch {
+      throw new DnsSafetyError('Could not read the existing DNS record before delete');
     }
-  } else if (snapshot) {
-    assertWriteRecordType(snapshot.type, { force: input.force });
   }
+  if (!snapshot) {
+    throw new DnsSafetyError('Could not read the existing DNS record before delete');
+  }
+  assertWriteRecordType(snapshot.type, { force: input.force });
 
   await cfDeleteDnsRecord(creds, zid, recordId);
   return { zoneId: zid, recordId, record: snapshot };

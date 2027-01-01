@@ -18,8 +18,10 @@ gateway, with the tenant's own scoped Cloudflare API token. Package contract:
 - Tiers: reads; `cf_upsert_record` write; `cf_delete_record` destructive (the
   gateway requires an approval). Writes are also gated by `CF_WRITES_ENABLED=true`
   (coarse kill switch, default off).
-- DNS safety (unchanged from the legacy server): NS/SOA are never mutated, MX
-  needs `force=true`, default write types A/AAAA/CNAME/TXT, default DNS-only.
+- DNS safety: NS/SOA are never mutated, MX needs `force=true`, default write
+  types A/AAAA/CNAME/TXT, default DNS-only. These rules apply to the record
+  being changed, including when a caller supplies `record_id`. `zone_id`,
+  `record_id`, and a configured zone pin must be 32-character hex ids.
 - `cf_status` (read) answers without an upstream call; the canary uses it as
   the smoke tool.
 
