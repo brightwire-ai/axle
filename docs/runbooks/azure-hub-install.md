@@ -845,13 +845,16 @@ hubPack:                      # the hub pack's {KEY} placeholders; optional
   docsRepo: example-vendor/axle-docs
 ```
 
-`axleRepo`, `packsRepo` and `docsRepo` above are `example-vendor/...` placeholders. Generic pack source is public under
+`axleRepo`, `packsRepo` and `docsRepo` above are `example-vendor/...` placeholders. `hubPack.packsRepo` only fills the
+`PACKS_REPO` text placeholder in hub seat files (`hub/agents-values.yaml` `pack.placeholders`); it does not configure
+where pack OCI images are pulled or imported from. Generic pack source is public under
 [`packs/`](../../packs/README.md) (`packs/spoke-base`, `packs/hub`, `packs/hub-customer`, `packs/departments`), while
 signed generic pack OCI publication from the release workflow is still pending (#433; `packs/hub` and
-`packs/spoke-base` are allowlisted in `tools/release/public-allowlist.txt`). Keep the `example-vendor/...` placeholders
-until signed public pack publication is wired (#433) or you point `packsRepo` at your own private tenant-packs
-repository. Private tenant packs stay outside this repository and outside `public-releases`; see
-[Tenant packs](#64-tenant-packs).
+`packs/spoke-base` are allowlisted in `tools/release/public-allowlist.txt`). On the public install path, keep the
+`example-vendor/...` placeholders until signed public pack publication is wired (#433); do not fetch generic packs from
+a private repository (a missing generic pack fails the [launch test](../install/launch-test.md)). Private tenant packs
+stay outside this repository and outside `public-releases`; see [Tenant packs](#64-tenant-packs) (following that
+section does not require changing `hubPack.packsRepo`).
 
 `admin.group` is the Keycloak group Entra `axle-hub-admins` maps into (default `hub-admins`). The generator writes
 `controlApi.operator` from it: hub realm, audiences `mcp-axle` and `control-api`, that group as `hub-admin`, MFA claim
@@ -1623,15 +1626,18 @@ To layer a private tenant pack on a chosen version of `spoke-base`, using `examp
 
      Usage is `packs/tools/sign-pack.sh <pack-dir> <key-ref> [public-key.pem]`. `cosign` must be on `PATH` (or set
      `COSIGN=/path/to/cosign`). The third argument `[public-key.pem]` defaults to `packs/keys/cosign.pub` (Brightwire's
-     pack public key); omitting it for a customer-signed pack causes `sign-pack.sh` to fail its own
-     `cosign verify-blob` and `verify-sig.js` checks, so always pass the customer's `<public-key.pem>` file.
-     `<key-ref>` is passed to `cosign sign-blob --key` (accepting a local key file or a KMS URI such as
+     pack public key); omitting it for a customer-signed pack causes `sign-pack.sh` to stop at `cosign verify-blob`
+     (it never reaches `verify-sig.js`) while leaving an unverified `pack.sig` behind in the composed directory, so
+     always pass the customer's `<public-key.pem>` file and remove any unverified `pack.sig` before retrying or
+     building. `<key-ref>` is passed to `cosign sign-blob --key` (accepting a local key file or a KMS URI such as
      `azurekms://...`, `gcpkms://...`, or `awskms://...`), while `<public-key.pem>` must be a local SPKI PEM file.
      Both `packs/tools/verify-sig.js` (run automatically by `sign-pack.sh` when `node` is on `PATH`) and the spoke
-     chart's `verify-pack` init container when using inline spoke `pack.verify.signature.publicKey` require an
-     **ECDSA P-256 key signing with SHA-256** (base64-encoded DER signature over SHA-256, such as `cosign
-     generate-key-pair` default ECDSA P-256 or KMS `EC_SIGN_P256_SHA256`); RSA and Ed25519 keys are rejected
-     (`unexpected key type ...; expected ec (P-256)`). Confirm standalone from the **Axle checkout root** with:
+     chart's `verify-pack` init container when using inline spoke `pack.verify.signature.publicKey` verify an
+     **ECDSA key signing with SHA-256** (base64-encoded DER signature over SHA-256, such as `cosign generate-key-pair`
+     default ECDSA P-256 or KMS `EC_SIGN_P256_SHA256`). Both check only that the key type is EC (not the specific
+     curve), so RSA and Ed25519 keys are rejected (`verify-sig.js` prints
+     `unexpected key type ...; expected ec (P-256)`, and the spoke chart's `verify-pack` init container prints
+     `pack verification failed: signing key is not EC`). Confirm standalone from the **Axle checkout root** with:
 
      ```bash
      node packs/tools/verify-sig.js <public-key.pem> /tmp/composed-example-tenant/pack.sig /tmp/composed-example-tenant/pack.yaml
@@ -1693,12 +1699,13 @@ To layer a private tenant pack on a chosen version of `spoke-base`, using `examp
        `<acr>/axle/packs/tenants/example-tenant` is under `<acr>/axle/` and absent from the imported release pins,
        `apply-pins.py` exits 1 (`spokes/<slug>/values.yaml#install: <acr>/axle/packs/tenants/example-tenant is not in the
        new release`, or `spokes/<slug>/values.yaml: ...` if the block was adopted outside markers) and `adopt.sh` stops.
-     - **Per-deployment manifests (`tools/release/import-release.sh --deployment <id> --tenants`):**
-       `import-release.sh` can merge packs from a private per-deployment manifest
-       (`<from>/deployments/<id>/releases:<version>`), but it verifies both that manifest and every pack artifact with
-       `--key` (default `keys/brightwire-release.pub`). That applies only to release-key-signed manifests in the
-       distribution registry, not customer-signed local builds, and neither `tools/install/import.sh` nor
-       `tools/install/adopt.sh` currently passes `--deployment` or `--key`.
+     - **Per-deployment manifests (`tools/release/import-release.sh [--public] --deployment <id> --tenants`):**
+       With `--public`, `import-release.sh` merges packs from the private per-deployment manifest
+       (`<from>/deployments/<id>/releases:<version>`) onto the public release; without `--public`, that per-deployment
+       manifest is the release itself. In either mode it verifies the manifest(s) and every pack artifact with `--key`
+       (default `keys/brightwire-release.pub`). That applies only to release-key-signed manifests in the distribution
+       registry, not customer-signed local builds, and neither `tools/install/import.sh` nor `tools/install/adopt.sh`
+       currently passes `--deployment` or `--key`.
 
    - **Upgrade later:** Advance the Axle checkout to the new revision, bump `version` in `tenants/<slug>/pack.yaml`,
      re-run steps 3-5 from the **Axle checkout root**, and confirm the new
