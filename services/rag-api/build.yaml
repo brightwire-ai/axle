@@ -15,7 +15,7 @@ test:
     mkdir -p /tmp/pg && chown postgres /tmp/pg &&
     su postgres -c "/usr/lib/postgresql/16/bin/initdb -D /tmp/pg/data -A trust -U postgres >/dev/null &&
     /usr/lib/postgresql/16/bin/pg_ctl -D /tmp/pg/data -o '-c listen_addresses=127.0.0.1 -k /tmp/pg' -w start >/dev/null" &&
-    python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q --disable-pip-version-check -r requirements-dev.txt &&
+    python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q --disable-pip-version-check --require-hashes --only-binary=:all: -r requirements-dev.txt &&
     RAG_TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres /tmp/venv/bin/python -m pytest -q -p no:cacheprovider tests
 smoke:
   - name: non-root read-only immutable app without tests

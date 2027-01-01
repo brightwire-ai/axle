@@ -316,7 +316,7 @@ class LgplNoticeTest(unittest.TestCase):
             "psycopg[binary]",
         )
         psycopg2 = _requirement_pin(
-            "services/rag-api/requirements.txt",
+            "services/rag-api/requirements.in",
             "psycopg2-binary",
         )
         self.assertEqual(psycopg, "3.3.10")
