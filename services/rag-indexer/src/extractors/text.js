@@ -79,7 +79,7 @@ function fileTitle(name) {
   return base.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim() || base;
 }
 
-async function toText(name, buf) {
+async function toText(name, buf, env = process.env) {
   const ext = path.extname(name).toLowerCase();
   if (TEXT_EXT.has(ext)) {
     const s = buf.toString('utf8');
@@ -87,7 +87,7 @@ async function toText(name, buf) {
   }
   if (HTML_EXT.has(ext)) return htmlToText(buf.toString('utf8'));
   if (ext === '.pdf') return extractPdf(buf);
-  if (ext === '.docx') return extractDocx(buf);
+  if (ext === '.docx') return extractDocx(buf, env);
   return null;
 }
 
@@ -165,7 +165,7 @@ async function toDocument(name, buf, { env = process.env, fetchImpl } = {}) {
     return { text, pages, title: fileTitle(name), format: 'pdf' };
   }
   if (ext === '.docx') {
-    const text = await extractDocxMarkdown(buf);
+    const text = await extractDocxMarkdown(buf, env);
     return { text, title: firstHeading(text) || fileTitle(name), format: 'docx' };
   }
   return null;

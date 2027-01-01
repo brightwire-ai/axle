@@ -24,6 +24,9 @@ function fixture(fail) {
       calls.deletes++;
       return fail === 'delete' ? bad : ok({});
     }
+    if (String(url).startsWith('http://rag/documents/') && (opts.method || 'GET') === 'GET') {
+      return { ok: false, status: 404, text: async () => 'missing', json: async () => ({}) };
+    }
     throw new Error(`unexpected ${opts.method || 'GET'} ${url}`);
   };
   return { fetchImpl, calls };

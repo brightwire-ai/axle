@@ -105,6 +105,19 @@ function world({ tools = {}, indexed = [], sse = true, mintExpired = false } = {
       calls.deletes.push(u.split('/').pop());
       return ok({});
     }
+    if (u.startsWith('http://rag/documents/') && (opts.method || 'GET') === 'GET') {
+      return {
+        ok: false,
+        status: 404,
+        headers: { get: () => '' },
+        text: async () => 'missing',
+      };
+    }
+    if (u.endsWith('/acl') && opts.method === 'PATCH') {
+      calls.acl = calls.acl || [];
+      calls.acl.push({ url: u, body: JSON.parse(opts.body) });
+      return ok({});
+    }
     throw new Error(`unexpected ${opts.method || 'GET'} ${u}`);
   };
   return { fetchImpl, calls };
@@ -1076,6 +1089,139 @@ test('connector: the image and credential checks use the full name, not an exten
   assert.strictEqual(r.skip_reasons.image_skipped, 1);
   assert.strictEqual(r.skip_reasons.sensitive_name, 2);
   assert.deepStrictEqual(fetched, []);
+});
+
+test('connector: reconcile still runs when every listed file is excluded by filters', async () => {
+  process.env.RAG_API_TOKEN = 'tok';
+  const { runConnector } = require('../src/sources/connector');
+  const indexed = [
+    {
+      id: 'old-secret',
+      source: 'sharepoint://SECRET',
+      metadata: { collection: 'sharepoint' },
+    },
+  ];
+  const w = world({ tools: {}, indexed });
+  const r = await runConnector({
+    name: 'sharepoint',
+    collection: 'sharepoint',
+    ragUrl: 'http://rag',
+    env: { ...ENV },
+    fetchImpl: w.fetchImpl,
+    listItems: async () => ({
+      items: [{ key: 'SECRET', name: 'Site/Docs/deploy/.env', title: 'env' }],
+    }),
+    fetchDocument: async () => {
+      throw new Error('excluded files must not be fetched');
+    },
+  });
+  assert.strictEqual(r.skip_reasons.sensitive_name, 1);
+  assert.strictEqual(r.reconciled, 1);
+  assert.deepStrictEqual(w.calls.deletes, ['old-secret']);
+
+  const truncated = world({ tools: {}, indexed });
+  const skipped = await runConnector({
+    name: 'sharepoint',
+    collection: 'sharepoint',
+    ragUrl: 'http://rag',
+    env: { ...ENV },
+    fetchImpl: truncated.fetchImpl,
+    listItems: async () => ({
+      items: [{ key: 'SECRET', name: 'Site/Docs/deploy/.env', title: 'env' }],
+      truncated: true,
+    }),
+    fetchDocument: async () => ({ text: '' }),
+  });
+  assert.strictEqual(skipped.reconciled, 0);
+  assert.deepStrictEqual(truncated.calls.deletes, []);
+});
+
+test('connector: unchanged modified time still refreshes a changed ACL without re-embedding', async () => {
+  process.env.RAG_API_TOKEN = 'tok';
+  const { runConnector } = require('../src/sources/connector');
+  const indexed = [
+    {
+      id: 'I1',
+      source: 'sharepoint://I1',
+      embed_profile: 'm/768/default',
+      metadata: {
+        collection: 'sharepoint',
+        chunker: CHUNKER_VERSION,
+        content_hash: 'h',
+        modified_time: '2026-09-20T00:00:00Z',
+        acl: {
+          visibility: 'restricted',
+          source: 'sharepoint',
+          site_id: 'site-a',
+        },
+      },
+    },
+  ];
+  const w = world({ tools: {}, indexed });
+  const fetched = [];
+  const r = await runConnector({
+    name: 'sharepoint',
+    collection: 'sharepoint',
+    ragUrl: 'http://rag',
+    env: { ...ENV, RAG_RECONCILE: 'false' },
+    fetchImpl: w.fetchImpl,
+    listItems: async () => ({
+      items: [
+        {
+          key: 'I1',
+          name: 'Site/file.txt',
+          modifiedAt: '2026-09-20T00:00:00Z',
+          acl: {
+            visibility: 'restricted',
+            source: 'sharepoint',
+            site_id: 'site-b',
+          },
+        },
+      ],
+    }),
+    fetchDocument: async (item) => {
+      fetched.push(item.key);
+      return { text: 'should not download when only the ACL changed. '.repeat(8) };
+    },
+  });
+  assert.deepStrictEqual(fetched, []);
+  assert.deepStrictEqual(w.calls.ingest, []);
+  assert.strictEqual(w.calls.acl.length, 1);
+  assert.strictEqual(w.calls.acl[0].body.acl.site_id, 'site-b');
+  assert.strictEqual(r.indexed, 1);
+
+  const failed = world({ tools: {}, indexed });
+  const fetchImpl = async (url, opts = {}) => {
+    if (String(url).endsWith('/acl') && opts.method === 'PATCH')
+      return { ok: false, status: 503, text: async () => 'unavailable' };
+    return failed.fetchImpl(url, opts);
+  };
+  const err = await runConnector({
+    name: 'sharepoint',
+    collection: 'sharepoint',
+    ragUrl: 'http://rag',
+    env: { ...ENV, RAG_RECONCILE: 'false' },
+    fetchImpl,
+    listItems: async () => ({
+      items: [
+        {
+          key: 'I1',
+          name: 'Site/file.txt',
+          modifiedAt: '2026-09-20T00:00:00Z',
+          acl: {
+            visibility: 'restricted',
+            source: 'sharepoint',
+            site_id: 'site-b',
+          },
+        },
+      ],
+    }),
+    fetchDocument: async () => {
+      throw new Error('ACL-only update must not download');
+    },
+  });
+  assert.strictEqual(err.skip_reasons.acl_update_failed, 1);
+  assert.strictEqual(err.error, 'acl update failed');
 });
 
 test('connector: RAG_EXCLUDE_PATH_REGEX skips (and reconciles away) matching paths; RAG_MAX_DOC_CHUNKS skips giant documents', async () => {

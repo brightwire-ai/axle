@@ -89,6 +89,9 @@ function world({
       calls.deletes.push(url);
       return ok({});
     }
+    if (String(url).startsWith('http://rag/documents/') && (opts.method || 'GET') === 'GET') {
+      return { ok: false, status: 404, json: async () => ({}), text: async () => 'missing' };
+    }
     throw new Error(`unexpected ${url}`);
   };
   return { mcp, fetchImpl, calls };
