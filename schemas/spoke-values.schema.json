@@ -102,6 +102,116 @@
       "$ref": "#/$defs/slug",
       "description": "Read by the ApplicationSet generator; equals tenant.slug."
     },
+    "cloud": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "",
+            "gcp",
+            "azure"
+          ]
+        }
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "database": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$"
+              }
+            },
+            "ports": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            }
+          }
+        },
+        "azureApis": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$"
+              }
+            }
+          }
+        },
+        "apiServer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cidrs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$"
+              }
+            },
+            "kubeApiserverEntity": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "platform": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keycloak": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^https://"
+            }
+          }
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "className": {
+          "type": "string"
+        }
+      }
+    },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lite": {
+          "$ref": "#/$defs/profileOverride"
+        },
+        "standard": {
+          "$ref": "#/$defs/profileOverride"
+        },
+        "regulated": {
+          "$ref": "#/$defs/profileOverride"
+        }
+      }
+    },
     "images": {
       "type": "object",
       "additionalProperties": false,
@@ -1032,116 +1142,6 @@
       "properties": {
         "enabled": {
           "type": "boolean"
-        }
-      }
-    },
-    "cloud": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "provider": {
-          "type": "string",
-          "enum": [
-            "",
-            "gcp",
-            "azure"
-          ]
-        }
-      }
-    },
-    "network": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "database": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "cidrs": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$"
-              }
-            },
-            "ports": {
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 65535
-              }
-            }
-          }
-        },
-        "azureApis": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "cidrs": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$"
-              }
-            }
-          }
-        },
-        "apiServer": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "cidrs": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$"
-              }
-            },
-            "kubeApiserverEntity": {
-              "type": "boolean"
-            }
-          }
-        }
-      }
-    },
-    "platform": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "keycloak": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "url": {
-              "type": "string",
-              "pattern": "^https://"
-            }
-          }
-        }
-      }
-    },
-    "storage": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "className": {
-          "type": "string"
-        }
-      }
-    },
-    "profiles": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "lite": {
-          "$ref": "#/$defs/profileOverride"
-        },
-        "standard": {
-          "$ref": "#/$defs/profileOverride"
-        },
-        "regulated": {
-          "$ref": "#/$defs/profileOverride"
         }
       }
     }
