@@ -117,6 +117,9 @@ lint_packs() {
   python3 -m unittest discover -s ci -p 'test_spoke_base_github_tools.py' || rc=1
   if [[ -d packs ]]; then
     python3 -m unittest discover -s packs/tools -p 'test_public_scrub.py' || rc=1
+    python3 -m unittest discover -s packs/tools -p 'test_check_pack_version_advance.py' || rc=1
+    python3 -m unittest discover -s packs/tools -p 'test_regen_changed_packs.py' || rc=1
+    python3 packs/tools/check-pack-version-advance.py || rc=1
     for m in packs/spoke-base/pack.yaml packs/hub/pack.yaml packs/hub-customer/pack.yaml packs/departments/*/pack.yaml; do
       [[ -f $m ]] || continue
       d=$(dirname "$m")

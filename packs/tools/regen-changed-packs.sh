@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Bump and regenerate every pack a branch touches, plus every pack that bakes one in.
 #
-#   tools/regen-changed-packs.sh <base-ref>
+#   packs/tools/regen-changed-packs.sh <base-ref>
+#
+# Run from the repository root or from packs/. Pack paths are resolved against
+# the git toplevel so both working directories see the same changed files and
+# the same base manifests.
 #
 # A change under spoke-base/ is not self-contained: `extends: spoke-base` means
 # tools/compose-pack.sh bakes the parent's trees into the child at compose time,
@@ -10,11 +14,19 @@
 # paths to pack dirs, closes that set over `extends:`, and for each pack bumps the
 # patch component (only when `version:` still matches <base-ref> — a pack already
 # bumped on this branch, or new on it, is left alone) and then runs
-# tools/build-pack.sh and tools/build-pack.sh --check. A second run on the same
+# build-pack.sh and build-pack.sh --check. A second run on the same
 # branch is a no-op: the versions already differ from the base and the hashes are
 # already current.
 #
-# No commits and no push: the caller commits the result. Run from the repo root.
+# After rebasing onto a newer base, rerun this script with that base. A pack
+# whose version still matches the new base is bumped from that base, so the
+# next free patch is chosen. Lint fails when a changed pack version is not
+# strictly greater than the version on the base branch.
+#
+# Regeneration keeps existing files[] entries for gitignored plugin dist/
+# files that are absent from a fresh checkout.
+#
+# No commits and no push: the caller commits the result.
 #
 # pack.yaml is read line-wise for the top-level `extends:` / `version:` keys
 # rather than with a YAML parser, so this runs without pyyaml installed.
@@ -24,9 +36,31 @@ base_ref="${1:?usage: regen-changed-packs.sh <base-ref>}"
 
 die() { echo "regen-changed-packs: $*" >&2; exit 1; }
 
-[ -f tools/build-pack.sh ] || die "run me from the repo root (no tools/build-pack.sh here)"
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null) \
+  || die "not a git checkout"
+cd "$repo_root" || die "cannot enter $repo_root"
+
+if [ -f packs/tools/build-pack.sh ]; then
+  pack_root=packs
+  tools_dir=packs/tools
+elif [ -f tools/build-pack.sh ]; then
+  pack_root=.
+  tools_dir=tools
+else
+  die "cannot find build-pack.sh from the repository root or packs/"
+fi
+
 git rev-parse --verify --quiet "$base_ref^{commit}" >/dev/null \
   || die "unknown base ref: $base_ref"
+
+# Path of a pack-relative name from the git toplevel.
+pack_path() {
+  if [ "$pack_root" = . ]; then
+    printf '%s\n' "$1"
+  else
+    printf '%s/%s\n' "$pack_root" "$1"
+  fi
+}
 
 # Value of the first top-level `<key>: <value>` line on stdin. The match is
 # anchored at column 0, so a `version:` nested under some other key is never
@@ -53,9 +87,15 @@ top_level_field() { field_from_stdin "$2" < "$1"; }
 # hub-customer, departments/*, tenants/* — the base before its dependants. departments/_template
 # ships only pack.yaml.example and drops out here.
 all_packs=()
-for d in spoke-base hub hub-customer departments/*/ tenants/*/; do
+for d in "$pack_root"/spoke-base "$pack_root"/hub "$pack_root"/hub-customer \
+  "$pack_root"/departments/*/ "$pack_root"/tenants/*/; do
   d="${d%/}"
-  if [ -f "$d/pack.yaml" ]; then
+  if [ "$pack_root" = . ]; then
+    d="${d#./}"
+  else
+    d="${d#"$pack_root"/}"
+  fi
+  if [ -f "$(pack_path "$d")/pack.yaml" ]; then
     all_packs+=("$d")
   fi
 done
@@ -81,6 +121,12 @@ changed=$(git -c core.quotePath=false diff --name-only "$base_ref...HEAD") \
 
 while IFS= read -r f; do
   [ -n "$f" ] || continue
+  if [ "$pack_root" != . ]; then
+    case "$f" in
+      "$pack_root"/*) f="${f#"$pack_root"/}" ;;
+      *) continue ;;
+    esac
+  fi
   case "$f" in
     spoke-base/*|hub/*|hub-customer/*)
       pack="${f%%/*}"
@@ -94,7 +140,7 @@ while IFS= read -r f; do
       ;;
   esac
   # A pack deleted on this branch has nothing left to regenerate.
-  [ -f "$pack/pack.yaml" ] || continue
+  [ -f "$(pack_path "$pack")/pack.yaml" ] || continue
   if ! in_set "$pack"; then selected="$selected $pack"; fi
 done <<<"$changed"
 
@@ -110,7 +156,7 @@ while :; do
   added=0
   for pack in "${all_packs[@]}"; do
     if in_set "$pack"; then continue; fi
-    parent=$(top_level_field "$pack/pack.yaml" extends)
+    parent=$(top_level_field "$(pack_path "$pack")/pack.yaml" extends)
     [ -n "$parent" ] || continue
     # shellcheck disable=SC2086  # deliberate word splitting of the list
     for sel in $selected; do
@@ -129,7 +175,7 @@ done
 # (3) bump + regenerate, in the stable order of all_packs.
 for pack in "${all_packs[@]}"; do
   if ! in_set "$pack"; then continue; fi
-  manifest="$pack/pack.yaml"
+  manifest="$(pack_path "$pack")/pack.yaml"
 
   cur=$(top_level_field "$manifest" version)
   [ -n "$cur" ] || die "no top-level 'version:' line in $manifest"
@@ -177,9 +223,10 @@ for pack in "${all_packs[@]}"; do
     note="$cur unchanged version"
   fi
 
-  tools/build-pack.sh "$pack" >/dev/null || die "tools/build-pack.sh $pack failed"
-  tools/build-pack.sh --check "$pack" >/dev/null \
-    || die "tools/build-pack.sh --check $pack still stale after regeneration"
+  "$tools_dir/build-pack.sh" "$(pack_path "$pack")" >/dev/null \
+    || die "$tools_dir/build-pack.sh $pack failed"
+  "$tools_dir/build-pack.sh" --check "$(pack_path "$pack")" >/dev/null \
+    || die "$tools_dir/build-pack.sh --check $pack still stale after regeneration"
 
   echo "regen $pack $note"
 done

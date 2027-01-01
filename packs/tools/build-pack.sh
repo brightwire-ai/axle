@@ -35,13 +35,47 @@ grep -q '^files:' "$manifest" || head=$(cat "$manifest")
 
 [ -d "$pack_dir/skills" ] || { echo "missing shipped directory $pack_dir/skills" >&2; exit 1; }
 present_dirs=$(cd "$pack_dir" && for d in $SHIPPED_DIRS; do [ -d "$d" ] && printf '%s ' "$d" || true; done)  # `|| true`: a missing optional tree (templates/) must not end the subshell under set -e
+# Collect path<TAB>sha256 so gitignored plugin dist/ entries that are absent
+# from a fresh checkout can be kept from the current manifest.
+entries=$(mktemp)
+trap 'rm -f "$entries"' EXIT
 # shellcheck disable=SC2086  # fixed list of directory names
-body=$(cd "$pack_dir" && find $present_dirs -type f -print0 \
+(cd "$pack_dir" && find $present_dirs -type f -print0 \
   | LC_ALL=C sort -z \
   | while IFS= read -r -d '' f; do
-      rel="$f"
-      printf '  - path: %s\n    sha256: %s\n' "$rel" "$(sha256sum "$f" | cut -c1-64)"
-    done)
+      printf '%s\t%s\n' "$f" "$(sha256sum "$f" | cut -c1-64)"
+    done) >"$entries"
+
+# Keep listed plugins/<id>/dist/ files that this checkout does not contain.
+# Those build outputs are gitignored under packs/, and dropping them breaks
+# consumers that require the recorded hashes.
+if grep -q '^files:' "$manifest"; then
+  current_path=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "  - path: "*)
+        current_path="${line#  - path: }"
+        ;;
+      "    sha256: "*)
+        current_sha="${line#    sha256: }"
+        case "$current_path" in
+          plugins/*/dist/*)
+            if [ ! -f "$pack_dir/$current_path" ] \
+              && ! grep -F -q "$current_path"$'\t' "$entries"; then
+              printf '%s\t%s\n' "$current_path" "$current_sha" >>"$entries"
+            fi
+            ;;
+        esac
+        current_path=""
+        ;;
+    esac
+  done < <(awk 'BEGIN{p=0} /^files:/{p=1; next} p{print}' "$manifest")
+fi
+
+body=$(LC_ALL=C sort "$entries" | while IFS=$'\t' read -r rel digest; do
+  [ -n "$rel" ] || continue
+  printf '  - path: %s\n    sha256: %s\n' "$rel" "$digest"
+done)
 
 new="$(printf '%s\n' "$head" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
 files:

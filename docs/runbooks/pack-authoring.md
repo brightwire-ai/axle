@@ -34,7 +34,9 @@ packs/departments/<name>/        department teams; extend spoke-base
                                  (packs/departments/_template to start one)
 packs/schemas/pack.schema.json   the manifest contract (format v1)
 packs/tools/                     build-pack.sh, validate-pack.py, lint-skill.sh, eval-skill.sh,
-                                 compose-pack.sh, Dockerfile.pack, sign-pack.sh, verify-sig.js
+                                 compose-pack.sh, regen-changed-packs.sh,
+                                 check-pack-version-advance.py, Dockerfile.pack,
+                                 sign-pack.sh, verify-sig.js
 packs/keys/cosign.pub            pack signing public key
 ```
 
@@ -97,7 +99,16 @@ the Control API, coding runners (PRs) and read-only Kubernetes tools (PRD 9.2). 
    packs/tools/eval-skill.sh --pack packs/<pack>
    packs/tools/compose-pack.sh packs/<pack> .build/<pack>   # what the image will carry
    ```
-5. Open the PR (a coding runner does this for hub agents). CI runs the same steps for every
+5. Bump every pack the branch changes, including a pack that `extends` a changed pack.
+   `packs/tools/regen-changed-packs.sh <base-ref>` does that bump and regenerates `files[]`.
+   Run it from the repository root or from `packs/`. Regeneration keeps existing `files[]`
+   entries for gitignored plugin `dist/` files that are absent from a fresh checkout.
+   Concurrent branches from the same base can pick the same next version. `make lint` fails
+   when a changed pack's version is not strictly greater than the version on the base branch.
+   The fix is mechanical: rebase onto the current base branch, rerun
+   `packs/tools/regen-changed-packs.sh <base-ref>`, and commit the result. A second run on
+   the same base is a no-op.
+6. Open the PR (a coding runner does this for hub agents). CI runs the same steps for every
    pack plus an unsigned image build with the verify-pack layout check. A different model or a
    human reviews; a human merges.
 
