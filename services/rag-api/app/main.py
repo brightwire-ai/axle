@@ -19,8 +19,9 @@ Endpoints:
                                    modified_at?, acl?, sync_run_id?, chunks: [str | {text, section_path?, page?, token_count?}]}
   POST   /search                  {query, top_k=5, min_score=0, mode?, filters?, rerank?, per_document?, candidates?}
   GET    /documents               ?collection= &include_unembedded=false &limit= &offset=
-                                  limit defaults to RAG_DOCUMENTS_DEFAULT_LIMIT (100) and is
-                                  capped at RAG_DOCUMENTS_MAX_LIMIT (1000)
+                                  omitted limit stays unpaged unless
+                                  RAG_DOCUMENTS_PAGE_WHEN_UNLIMITED is on; a sent
+                                  limit is capped at RAG_DOCUMENTS_MAX_LIMIT (1000)
   GET    /documents/{id}          ?chunks=a-b   full text by chunk
   DELETE /documents/{id}
   GET    /status                  collections, sources (sync_state), last eval runs, search config
@@ -36,6 +37,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import time
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
@@ -542,13 +544,19 @@ class EvalRunRequest(BaseModel):
 # --- Helpers ---
 
 
+_WEEK_DATE = re.compile(r"^\d{4}-W\d{2}(-\d)?$", re.IGNORECASE)
+
+
 def parse_timestamptz(value: str | None, field: str) -> str | None:
-    """Return a timestamptz string, or raise 400 when the value is not ISO-8601."""
+    """Return a timestamptz string, or raise 400 when the value is not usable."""
     if value is None:
         return None
     if not isinstance(value, str) or not value.strip():
         raise HTTPException(status_code=400, detail=f"{field} invalid")
     text = value.strip()
+    # datetime.fromisoformat accepts ISO week dates; Postgres timestamptz does not.
+    if _WEEK_DATE.match(text.split("T", 1)[0].split(" ", 1)[0]):
+        raise HTTPException(status_code=400, detail=f"{field} invalid")
     candidate = text[:-1] + "+00:00" if text.endswith("Z") else text
     try:
         datetime.fromisoformat(candidate)
@@ -834,8 +842,8 @@ def list_documents(
     request: Request,
     collection: str | None = None,
     include_unembedded: bool = False,
-    limit: int = Query(
-        default=config.DOCUMENTS_DEFAULT_LIMIT,
+    limit: int | None = Query(
+        default=None,
         ge=1,
         le=config.DOCUMENTS_MAX_LIMIT,
     ),
@@ -860,8 +868,18 @@ def list_documents(
         where.append(acl_sql)
         args += acl_args
     having = "" if include_unembedded else "HAVING COUNT(c.embedding) > 0"
-    page = "LIMIT %s OFFSET %s"
-    args += [limit, offset]
+    keep = item_acl.keep_for(request.headers)
+    page_limit = limit
+    if page_limit is None and config.DOCUMENTS_PAGE_WHEN_UNLIMITED:
+        page_limit = config.DOCUMENTS_DEFAULT_LIMIT
+    # Item ACL filtering happens after the query. Apply LIMIT only when that
+    # filter is off, otherwise a page can come back short and a caller that
+    # stops on a short page misses later rows.
+    page = ""
+    sql_args = list(args)
+    if keep is None and page_limit is not None:
+        page = "LIMIT %s OFFSET %s"
+        sql_args += [page_limit, offset]
     cur = conn.cursor(cursor_factory=RealDictCursor)
     cur.execute(
         f"""
@@ -871,10 +889,14 @@ def list_documents(
         {"WHERE " + " AND ".join(where) if where else ""}
         GROUP BY d.id {having} ORDER BY d.created_at DESC, d.id {page};
         """,
-        args,
+        sql_args,
     )
-    docs = item_acl.filter_listed(cur.fetchall(), item_acl.keep_for(request.headers))
+    docs = item_acl.filter_listed(cur.fetchall(), keep)
     cur.close()
+    if keep is not None and page_limit is not None:
+        docs = docs[offset : offset + page_limit]
+    elif keep is not None and offset:
+        docs = docs[offset:]
     return docs
 
 

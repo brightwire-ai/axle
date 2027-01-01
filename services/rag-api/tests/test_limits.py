@@ -25,7 +25,19 @@ def test_parse_timestamptz_accepts_iso_and_none():
     assert parse_timestamptz("2026-09-27", "modified_after") == "2026-09-27"
 
 
-@pytest.mark.parametrize("value", ["", "   ", "yesterday", "2026-13-01", "not-a-time"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "   ",
+        "yesterday",
+        "2026-13-01",
+        "not-a-time",
+        "2026-W39-1",
+        "2026-W39",
+        "2026-W39-1T00:00:00Z",
+    ],
+)
 def test_parse_timestamptz_rejects_invalid(value):
     with pytest.raises(HTTPException) as exc:
         parse_timestamptz(value, "modified_at")
@@ -98,6 +110,7 @@ def test_public_document_omits_acl():
 def test_documents_limit_defaults_are_generous():
     assert config.DOCUMENTS_DEFAULT_LIMIT == 100
     assert config.DOCUMENTS_MAX_LIMIT == 1000
+    assert config.DOCUMENTS_PAGE_WHEN_UNLIMITED is False
     assert config.INGEST_MAX_CHUNKS >= 1000
     assert config.INGEST_MAX_CHUNK_CHARS >= 10000
     assert config.QUERY_MAX_CHARS >= 1024

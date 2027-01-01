@@ -693,6 +693,23 @@ def test_invalid_modified_fields_return_400(client):
         json={"query": "planning", "filters": {"modified_after": "not-a-timestamp"}},
     )
     assert bad_search.status_code == 400
+    week_ingest = client.post(
+        "/ingest",
+        headers=AUTH,
+        json={
+            "document_name": "n.md",
+            "source": "gs://b/n.md",
+            "chunks": ["hello world about planning"],
+            "modified_at": "2026-W39-1",
+        },
+    )
+    assert week_ingest.status_code == 400
+    week_search = client.post(
+        "/search",
+        headers=AUTH,
+        json={"query": "planning", "filters": {"modified_after": "2026-W39-1"}},
+    )
+    assert week_search.status_code == 400
 
 
 def test_get_document_omits_acl_like_the_list_route(client):
@@ -717,3 +734,61 @@ def test_documents_default_page_and_maximum_limit(client):
     assert len(client.get("/documents?limit=2", headers=AUTH).json()) == 2
     over = client.get("/documents?limit=1001", headers=AUTH)
     assert over.status_code == 422
+
+
+def test_omitted_limit_returns_the_full_list(client):
+    for i in range(120):
+        _ingest(
+            client,
+            f"doc-{i}.md",
+            f"gs://b/documents/doc-{i}.md",
+            [f"Document number {i} about quarterly planning and budgets."],
+        )
+    listed = client.get("/documents", headers=AUTH)
+    assert listed.status_code == 200
+    assert len(listed.json()) == 120
+    paged = client.get("/documents?limit=100", headers=AUTH)
+    assert len(paged.json()) == 100
+
+
+def test_item_acl_filter_runs_before_the_page_limit(client, monkeypatch):
+    from app import config
+
+    monkeypatch.setattr(config, "ITEM_ACL_ENFORCE", True)
+    restricted = {
+        "visibility": "restricted",
+        "source": "sharepoint",
+        "site_id": "host,LIT,1",
+        "drive_id": "D1",
+    }
+    for i in range(125):
+        _ingest(
+            client,
+            f"visible-{i}.md",
+            f"gs://b/documents/visible-{i}.md",
+            [f"Visible document {i} about quarterly planning and budgets."],
+            acl={"visibility": "tenant"},
+        )
+    for i in range(125):
+        _ingest(
+            client,
+            f"hidden-{i}.md",
+            f"sharepoint://D1/H{i}",
+            [f"Hidden document {i} about quarterly planning and budgets."],
+            acl={**restricted, "item_id": f"H{i}"},
+            metadata={"collection": "docs", "item_id": f"H{i}"},
+        )
+    listed = client.get(
+        "/documents?limit=250&access_all=true",
+        headers={**AUTH, "X-Axle-Actor": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+    )
+    assert listed.status_code == 200
+    names = [row["name"] for row in listed.json()]
+    assert len(names) == 125
+    assert all(name.startswith("visible-") for name in names)
+    page = client.get(
+        "/documents?limit=100&access_all=true",
+        headers={**AUTH, "X-Axle-Actor": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},
+    )
+    assert len(page.json()) == 100
+    assert all(row["name"].startswith("visible-") for row in page.json())
