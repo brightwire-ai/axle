@@ -79,6 +79,46 @@ function send(res, status, body, headers = {}) {
   res.end(raw);
 }
 
+/** Default POST /mcp and /mentions/* body cap: 1 MiB. Override with MCP_AXLE_MAX_BODY_BYTES. */
+export const DEFAULT_MCP_MAX_BODY_BYTES = 1024 * 1024;
+
+export function mcpMaxBodyBytes(env = process.env) {
+  const raw = env?.MCP_AXLE_MAX_BODY_BYTES;
+  if (raw == null || raw === '') return DEFAULT_MCP_MAX_BODY_BYTES;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) return DEFAULT_MCP_MAX_BODY_BYTES;
+  return n;
+}
+
+function drainUnread(req) {
+  if (!req.readableEnded && !req.destroyed) req.resume();
+}
+
+/**
+ * Read a request body up to maxBytes. Stops buffering once the cap is crossed,
+ * drains the rest of the stream, and throws status 413. A client abort is
+ * rethrown so the caller can close without taking the process down.
+ */
+async function readCappedBody(req, maxBytes) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buf.length;
+    if (size > maxBytes) {
+      drainUnread(req);
+      throw Object.assign(new Error('body too large'), { status: 413 });
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks, size);
+}
+
+function sendBodyTooLarge(res, req) {
+  drainUnread(req);
+  send(res, 413, { error: 'body too large' }, { connection: 'close' });
+}
+
 // MCP authorization (2025-06-18) and RFC 9728: a missing or rejected token is an
 // HTTP 401 whose challenge names the protected-resource metadata. Clients start
 // OAuth from this challenge; a 200 with a JSON-RPC error never triggers sign-in.
@@ -320,10 +360,18 @@ async function proxyMention(req, res, deps, targetPath) {
     headers: { authorization: `Bearer ${auth.controlToken}`, accept: 'application/json' },
   };
   if (req.method === 'POST') {
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
+    try {
+      init.body = await readCappedBody(req, mcpMaxBodyBytes(deps.env || process.env));
+    } catch (err) {
+      if (err.status === 413) {
+        sendBodyTooLarge(res, req);
+        return;
+      }
+      drainUnread(req);
+      if (!res.headersSent) send(res, 400, { error: 'invalid request body' });
+      return;
+    }
     init.headers['content-type'] = 'application/json';
-    init.body = Buffer.concat(chunks);
   }
   try {
     const upstream = await deps.fetchImpl(`${deps.controlApiBase}${targetPath}${url.search}`, init);
@@ -440,164 +488,49 @@ async function proxyMentionRenew(req, res, deps) {
 export function createEdgeServer(deps) {
   const metadata = protectedResourceMetadata(deps);
   return createServer(async (req, res) => {
-    const path = (req.url || '').split('?', 1)[0];
-    if (req.method === 'GET' && (path === '/healthz' || path === '/')) {
-      res.writeHead(200, { 'content-type': 'text/plain' });
-      res.end('ok');
-      return;
-    }
-    if (
-      req.method === 'GET' &&
-      (path === '/.well-known/oauth-protected-resource' ||
-        path === '/.well-known/oauth-protected-resource/mcp')
-    ) {
-      send(res, 200, metadata);
-      return;
-    }
-    // RFC 8414 metadata stays on the Keycloak issuer. A copy served here would
-    // disagree with that issuer. Clients that probe this host get a redirect
-    // to the issuer's discovery document. Protected-resource metadata above is
-    // still the path MCP clients are supposed to follow.
-    if (
-      req.method === 'GET' &&
-      (path === '/.well-known/oauth-authorization-server' ||
-        path === '/.well-known/oauth-authorization-server/mcp')
-    ) {
-      const target = `${String(deps.issuer).replace(/\/$/, '')}/.well-known/openid-configuration`;
-      res.writeHead(302, { location: target, 'cache-control': 'no-store' });
-      res.end();
-      return;
-    }
-    // Whoami for a pull harness. Names only: the role, its control-api scopes,
-    // and the tool names that role may pass to a harness. The bearer is exchanged
-    // and not echoed. Merge class is not applied here.
-    if (req.method === 'GET' && path === '/me') {
-      const header = req.headers.authorization || '';
-      const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-      let auth;
-      try {
-        auth = await authorize(token, deps);
-      } catch (err) {
-        if (err.code === 'unauthenticated') {
-          const metadataUrl = `${new URL(deps.resource).origin}/.well-known/oauth-protected-resource`;
-          send(
-            res,
-            401,
-            { error: err.message },
-            {
-              'www-authenticate': `Bearer resource_metadata="${metadataUrl}"${token ? ', error="invalid_token"' : ''}`,
-            },
-          );
-          return;
-        }
-        send(res, 502, { error: err.message });
-        return;
-      }
-      send(res, 200, sessionView(deps.env, auth.principal), { 'cache-control': 'no-store' });
-      return;
-    }
-    // Customer control-apis call this path with their fleet GitHub App JWT. The
-    // bearer is not exchanged: the control-api checks it (platform-repos.js).
-    if (path === '/platform-repos' || path.startsWith('/platform-repos/')) {
-      if (req.method !== 'GET' && req.method !== 'POST') {
-        send(res, 405, { error: 'method not allowed' }, { allow: 'GET, POST' });
-        return;
-      }
-      const rest = path.slice('/platform-repos'.length) || '/';
-      await proxyPlatform(req, res, deps, `/api/platform-repos${rest}`);
-      return;
-    }
-    // GitHub Actions OIDC release intake and importer intake (plan unit A7; #2129).
-    // The bearer is forwarded unchanged so control-api verifies the GitHub Actions
-    // OIDC token or releases:write token directly without Keycloak token exchange.
-    if (path === '/releases/intake') {
-      if (req.method !== 'POST') {
-        send(res, 405, { error: 'method not allowed' }, { allow: 'POST' });
-        return;
-      }
-      await proxyPlatform(req, res, deps, '/api/releases/intake', 'axle-mcp-releases-intake');
-      return;
-    }
-    if (
-      (req.method === 'GET' && path === '/mentions/wait') ||
-      (req.method === 'POST' && path === '/mentions/heartbeat') ||
-      (req.method === 'POST' && path === '/mentions/release')
-    ) {
-      const target =
-        path === '/mentions/wait'
-          ? '/api/hub/mentions/wait'
-          : path === '/mentions/release'
-            ? '/api/hub/mentions/release'
-            : '/api/hub/mentions/heartbeat';
-      await proxyMention(req, res, deps, target);
-      return;
-    }
-    if (req.method === 'POST' && path === '/mentions/renew') {
-      await proxyMentionRenew(req, res, deps);
-      return;
-    }
-    const workSessionMatch = /^\/work\/([^/]+)\/session$/.exec(path);
-    if (workSessionMatch) {
-      if (req.method !== 'POST') {
-        send(res, 405, { error: 'method not allowed' }, { allow: 'POST' });
-        return;
-      }
-      let rowId;
-      try {
-        rowId = decodeURIComponent(workSessionMatch[1]);
-      } catch {
-        send(res, 404, { error: 'not found' });
-        return;
-      }
-      if (
-        !ASSISTANT_ROW_ID_RE.test(rowId) ||
-        rowId === '.' ||
-        rowId === '..' ||
-        rowId.includes('..')
-      ) {
-        send(res, 404, { error: 'not found' });
-        return;
-      }
-      await proxyMention(req, res, deps, `/api/hub/work/${encodeURIComponent(rowId)}/session`);
-      return;
-    }
-    if (path === '/model-auth' || path.startsWith('/model-auth/')) {
-      const resolved = resolveModelAuthTarget(req.method, path);
-      if (!resolved) {
-        send(res, 404, { error: 'not found' });
-        return;
-      }
-      if (resolved.allow) {
-        send(res, 405, { error: 'method not allowed' }, { allow: resolved.allow });
-        return;
-      }
-      await proxyModelAuth(req, res, deps, resolved.target);
-      return;
-    }
-    if (path === '/mcp' && req.method !== 'POST') {
-      send(res, 405, { error: 'method not allowed' }, { allow: 'POST' });
-      return;
-    }
-    if (req.method !== 'POST' || path !== '/mcp') {
-      send(res, 404, { error: 'not found' });
-      return;
-    }
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    let message;
     try {
-      message = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      await handleEdgeRequest(req, res, deps, metadata);
     } catch {
-      send(res, 400, { jsonrpc: '2.0', error: { code: -32700, message: 'parse error' } });
-      return;
+      drainUnread(req);
+      if (!res.headersSent) send(res, 400, { error: 'bad request' });
+      else if (!res.writableEnded) res.end();
     }
-    const reply = (result) => send(res, 200, { jsonrpc: '2.0', id: message.id ?? null, result });
-    const fail = (code, messageText) =>
-      send(res, 200, {
-        jsonrpc: '2.0',
-        id: message.id ?? null,
-        error: { code, message: messageText },
-      });
+  });
+}
+
+async function handleEdgeRequest(req, res, deps, metadata) {
+  const path = (req.url || '').split('?', 1)[0];
+  if (req.method === 'GET' && (path === '/healthz' || path === '/')) {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('ok');
+    return;
+  }
+  if (
+    req.method === 'GET' &&
+    (path === '/.well-known/oauth-protected-resource' ||
+      path === '/.well-known/oauth-protected-resource/mcp')
+  ) {
+    send(res, 200, metadata);
+    return;
+  }
+  // RFC 8414 metadata stays on the Keycloak issuer. A copy served here would
+  // disagree with that issuer. Clients that probe this host get a redirect
+  // to the issuer's discovery document. Protected-resource metadata above is
+  // still the path MCP clients are supposed to follow.
+  if (
+    req.method === 'GET' &&
+    (path === '/.well-known/oauth-authorization-server' ||
+      path === '/.well-known/oauth-authorization-server/mcp')
+  ) {
+    const target = `${String(deps.issuer).replace(/\/$/, '')}/.well-known/openid-configuration`;
+    res.writeHead(302, { location: target, 'cache-control': 'no-store' });
+    res.end();
+    return;
+  }
+  // Whoami for a pull harness. Names only: the role, its control-api scopes,
+  // and the tool names that role may pass to a harness. The bearer is exchanged
+  // and not echoed. Merge class is not applied here.
+  if (req.method === 'GET' && path === '/me') {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';
     let auth;
@@ -605,41 +538,183 @@ export function createEdgeServer(deps) {
       auth = await authorize(token, deps);
     } catch (err) {
       if (err.code === 'unauthenticated') {
-        challenge(res, deps, message.id ?? null, err.message, Boolean(token));
+        const metadataUrl = `${new URL(deps.resource).origin}/.well-known/oauth-protected-resource`;
+        send(
+          res,
+          401,
+          { error: err.message },
+          {
+            'www-authenticate': `Bearer resource_metadata="${metadataUrl}"${token ? ', error="invalid_token"' : ''}`,
+          },
+        );
         return;
       }
-      fail(-32003, err.message);
+      send(res, 502, { error: err.message });
       return;
     }
-    try {
-      if (message.method === 'initialize') {
-        reply({
-          protocolVersion: '2025-06-18',
-          capabilities: { tools: {} },
-          serverInfo: { name: 'mcp-axle', version: '0.1.0' },
-          instructions: INITIALIZE_INSTRUCTIONS,
-        });
-        return;
-      }
-      if (message.id === undefined && String(message.method || '').startsWith('notifications/')) {
-        res.writeHead(202);
-        res.end();
-        return;
-      }
-      if (message.method === 'tools/list') {
-        reply({ tools: toolCatalog(deps.env, auth.principal) });
-        return;
-      }
-      if (message.method === 'tools/call') {
-        const result = await callTool(message.params?.name, message.params?.arguments, auth, deps);
-        reply({ content: toolContent(result), isError: false });
-        return;
-      }
-      fail(-32601, 'method not found');
-    } catch (err) {
-      const code =
-        err.code === 'unauthenticated' ? -32001 : err.code === 'invalid_params' ? -32602 : -32003;
-      fail(code, err.message);
+    send(res, 200, sessionView(deps.env, auth.principal), { 'cache-control': 'no-store' });
+    return;
+  }
+  // Customer control-apis call this path with their fleet GitHub App JWT. The
+  // bearer is not exchanged: the control-api checks it (platform-repos.js).
+  if (path === '/platform-repos' || path.startsWith('/platform-repos/')) {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      send(res, 405, { error: 'method not allowed' }, { allow: 'GET, POST' });
+      return;
     }
-  });
+    const rest = path.slice('/platform-repos'.length) || '/';
+    await proxyPlatform(req, res, deps, `/api/platform-repos${rest}`);
+    return;
+  }
+  // GitHub Actions OIDC release intake and importer intake (plan unit A7; #2129).
+  // The bearer is forwarded unchanged so control-api verifies the GitHub Actions
+  // OIDC token or releases:write token directly without Keycloak token exchange.
+  if (path === '/releases/intake') {
+    if (req.method !== 'POST') {
+      send(res, 405, { error: 'method not allowed' }, { allow: 'POST' });
+      return;
+    }
+    await proxyPlatform(req, res, deps, '/api/releases/intake', 'axle-mcp-releases-intake');
+    return;
+  }
+  if (
+    (req.method === 'GET' && path === '/mentions/wait') ||
+    (req.method === 'POST' && path === '/mentions/heartbeat') ||
+    (req.method === 'POST' && path === '/mentions/release')
+  ) {
+    const target =
+      path === '/mentions/wait'
+        ? '/api/hub/mentions/wait'
+        : path === '/mentions/release'
+          ? '/api/hub/mentions/release'
+          : '/api/hub/mentions/heartbeat';
+    await proxyMention(req, res, deps, target);
+    return;
+  }
+  if (req.method === 'POST' && path === '/mentions/renew') {
+    await proxyMentionRenew(req, res, deps);
+    return;
+  }
+  const workSessionMatch = /^\/work\/([^/]+)\/session$/.exec(path);
+  if (workSessionMatch) {
+    if (req.method !== 'POST') {
+      send(res, 405, { error: 'method not allowed' }, { allow: 'POST' });
+      return;
+    }
+    let rowId;
+    try {
+      rowId = decodeURIComponent(workSessionMatch[1]);
+    } catch {
+      send(res, 404, { error: 'not found' });
+      return;
+    }
+    if (
+      !ASSISTANT_ROW_ID_RE.test(rowId) ||
+      rowId === '.' ||
+      rowId === '..' ||
+      rowId.includes('..')
+    ) {
+      send(res, 404, { error: 'not found' });
+      return;
+    }
+    await proxyMention(req, res, deps, `/api/hub/work/${encodeURIComponent(rowId)}/session`);
+    return;
+  }
+  if (path === '/model-auth' || path.startsWith('/model-auth/')) {
+    const resolved = resolveModelAuthTarget(req.method, path);
+    if (!resolved) {
+      send(res, 404, { error: 'not found' });
+      return;
+    }
+    if (resolved.allow) {
+      send(res, 405, { error: 'method not allowed' }, { allow: resolved.allow });
+      return;
+    }
+    await proxyModelAuth(req, res, deps, resolved.target);
+    return;
+  }
+  if (path === '/mcp' && req.method !== 'POST') {
+    send(res, 405, { error: 'method not allowed' }, { allow: 'POST' });
+    return;
+  }
+  if (req.method !== 'POST' || path !== '/mcp') {
+    send(res, 404, { error: 'not found' });
+    return;
+  }
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+  let auth;
+  try {
+    auth = await authorize(token, deps);
+  } catch (err) {
+    drainUnread(req);
+    if (err.code === 'unauthenticated') {
+      challenge(res, deps, null, err.message, Boolean(token));
+      return;
+    }
+    send(res, 200, {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32003, message: err.message },
+    });
+    return;
+  }
+  let raw;
+  try {
+    raw = await readCappedBody(req, mcpMaxBodyBytes(deps.env || process.env));
+  } catch (err) {
+    if (err.status === 413) {
+      sendBodyTooLarge(res, req);
+      return;
+    }
+    drainUnread(req);
+    if (!res.headersSent) {
+      send(res, 400, { jsonrpc: '2.0', error: { code: -32700, message: 'parse error' } });
+    }
+    return;
+  }
+  let message;
+  try {
+    message = JSON.parse(raw.toString('utf8') || '{}');
+  } catch {
+    send(res, 400, { jsonrpc: '2.0', error: { code: -32700, message: 'parse error' } });
+    return;
+  }
+  const reply = (result) => send(res, 200, { jsonrpc: '2.0', id: message.id ?? null, result });
+  const fail = (code, messageText) =>
+    send(res, 200, {
+      jsonrpc: '2.0',
+      id: message.id ?? null,
+      error: { code, message: messageText },
+    });
+  try {
+    if (message.method === 'initialize') {
+      reply({
+        protocolVersion: '2025-06-18',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'mcp-axle', version: '0.1.0' },
+        instructions: INITIALIZE_INSTRUCTIONS,
+      });
+      return;
+    }
+    if (message.id === undefined && String(message.method || '').startsWith('notifications/')) {
+      res.writeHead(202);
+      res.end();
+      return;
+    }
+    if (message.method === 'tools/list') {
+      reply({ tools: toolCatalog(deps.env, auth.principal) });
+      return;
+    }
+    if (message.method === 'tools/call') {
+      const result = await callTool(message.params?.name, message.params?.arguments, auth, deps);
+      reply({ content: toolContent(result), isError: false });
+      return;
+    }
+    fail(-32601, 'method not found');
+  } catch (err) {
+    const code =
+      err.code === 'unauthenticated' ? -32001 : err.code === 'invalid_params' ? -32602 : -32003;
+    fail(code, err.message);
+  }
 }

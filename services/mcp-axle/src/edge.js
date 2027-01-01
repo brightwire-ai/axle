@@ -1238,6 +1238,7 @@ async function callPlanTool(name, args, auth, deps) {
     );
   }
   if (name === 'plan_list') {
+    rejectOutOfRange(a.limit, 'limit', 1, 100);
     const qs = new URLSearchParams();
     for (const k of ['threadRef', 'cardId', 'state', 'limit']) {
       if (a[k] !== undefined && a[k] !== null && a[k] !== '') qs.set(k, String(a[k]));
@@ -1455,9 +1456,11 @@ async function callMaintainerHandoff(name, args, auth, deps) {
     );
   }
   if (name === 'maintainer_handoff_list') {
+    rejectOutOfRange(a.limit, 'limit', 1, 200);
     const qs = new URLSearchParams();
     if (typeof a.status === 'string' && a.status.trim()) qs.set('status', a.status.trim());
-    if (Number.isInteger(a.limit) && a.limit > 0) qs.set('limit', String(a.limit));
+    if (a.limit !== undefined && a.limit !== null && a.limit !== '')
+      qs.set('limit', String(a.limit));
     const q = qs.toString();
     return controlJson(
       `${deps.controlApiBase}/api/maintainer-handoffs${q ? `?${q}` : ''}`,
@@ -2663,6 +2666,46 @@ async function callConversation(args, auth, deps) {
 
 function edgeEnv(deps) {
   return deps?.env || process.env;
+}
+
+/**
+ * Reject pagination outside the advertised schema bounds. The edge does not
+ * clamp: an out-of-range page, perPage, or limit is an invalid_params tool error.
+ */
+function rejectOutOfRange(value, name, min, max) {
+  if (value === undefined || value === null || value === '') return;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw Object.assign(new Error(`${name} must be an integer from ${min} to ${max}`), {
+      code: 'invalid_params',
+    });
+  }
+}
+
+function assertSpokePagination(args) {
+  rejectOutOfRange(args.page, 'page', 1, 100);
+  rejectOutOfRange(args.perPage, 'perPage', 1, 100);
+}
+
+function assertGithubExtensionPagination(name, args) {
+  if (name === 'repos_projects') {
+    rejectOutOfRange(args.limit, 'limit', 1, 50);
+    return;
+  }
+  if (name === 'repos_sub_issues') {
+    if (args.action === 'link') return;
+    rejectOutOfRange(args.page, 'page', 1, 100);
+    rejectOutOfRange(args.perPage, 'perPage', 1, 50);
+    return;
+  }
+  if (name === 'repos_deployments') {
+    rejectOutOfRange(args.page, 'page', 1, 100);
+    rejectOutOfRange(args.perPage, 'perPage', 1, 20);
+    return;
+  }
+  if (name === 'repos_discussions') {
+    rejectOutOfRange(args.limit, 'limit', 1, 30);
+  }
 }
 
 async function callPlanka(name, args, auth, deps) {
@@ -4017,6 +4060,7 @@ async function callSpokeIssue(name, args, auth, deps) {
   let forwarded;
   try {
     forwarded = assertSpokeIssueArguments(name, args || {});
+    assertSpokePagination(forwarded);
   } catch (err) {
     throw Object.assign(new Error(err.message), { code: err.code || 'invalid_params' });
   }
@@ -4334,6 +4378,7 @@ async function callGithubExtension(name, args, auth, deps) {
   let validated;
   try {
     validated = assertGithubExtensionArguments(name, args || {}, auth?.principal);
+    assertGithubExtensionPagination(name, validated);
   } catch (err) {
     throw Object.assign(new Error(err.message), { code: err.code || 'invalid_params' });
   }

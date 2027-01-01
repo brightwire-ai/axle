@@ -49,6 +49,8 @@ Tool names are the contract id with dots turned into underscores (`requests.prev
 
 The edge does not proxy an arbitrary Control API path. Secret values are not a tool: `secrets_list` is metadata, and `POST /api/secrets/:name/value` is Pulse only. Destructive Planka tools (`planka_delete_card`, `planka_delete_board`, and the other delete and archive tools in `services/control-api/src/hub-planka-contract.js`) are never advertised.
 
+`POST /mcp` checks the bearer and authorizes the caller before it reads the body. The body is capped at 1 MiB by default (`MCP_AXLE_MAX_BODY_BYTES`). A body over the cap is HTTP 413. The same cap applies to `POST /mentions/*` proxy bodies. Spoke list tools, GitHub extension list tools, `plan_list`, and `maintainer_handoff_list` reject `page`, `perPage`, and `limit` outside the advertised schema bounds with an `invalid_params` tool error. The edge does not clamp those values.
+
 ## Planka and Mattermost gates
 
 Two layers of flags. The edge decides what to advertise. The Control API decides what to run. Both default off in the chart tests (`charts/axle-hub`).
