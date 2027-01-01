@@ -11,7 +11,7 @@ hostname whose links must keep working).
 | Piece | Where | Who |
 |---|---|---|
 | WI binding `spoke-<slug>/module-documenso` (hooks) | Terraform `tenant_module_names` += `documenso` | needs-apply PR, human apply |
-| Bucket `<project>-<slug>-documenso` (CMEK, versioning, soft delete, CORS for `https://<host>`) and `documenso-<slug>@` with `objectAdmin` on it | Terraform `tenant_documenso = { "<slug>" = { cors_origins = ["https://<host>"] } }` (`envs/example-cloud/documenso.tf`) | needs-apply PR, human apply |
+| Bucket `<project>-<slug>-documenso` (CMEK, versioning, soft delete, CORS for `https://<host>`) and `documenso-<slug>@` with `objectAdmin` on it | Terraform `tenant_documenso = { "<slug>" = { cors_origins = ["https://<host>"] } }` (in the operator-supplied GCP environment root) | needs-apply PR, human apply |
 | Certificate for `<legacy-host>` | Terraform `edge_external_hostnames` + the `_acme-challenge` CNAME in the zone that serves it | needs-apply PR, human apply, DNS owner |
 | Database and role `documenso_<slug>`, `tenant--<slug>--DOCUMENSO_DB_PASSWORD` | gcloud (section 2) + `sql-hardening.md` Job | operator |
 | `tenant--<slug>--DOCUMENSO_{NEXTAUTH_SECRET,ENCRYPTION_KEY,ENCRYPTION_SECONDARY_KEY,SIGNING_P12,SIGNING_PASSPHRASE}` | Secret Manager: generated for a new tenant, copied from legacy for a migrated one | operator |

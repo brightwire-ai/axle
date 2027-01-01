@@ -102,22 +102,86 @@ fleet values change plus the matching Keycloak redirect URI.
    change: it is live for every hostname today and a replacement drops TLS
    until the new certificate provisions.
 
+<!-- BEGIN_TF_DOCS -->
+## Requirements
+
+| Name | Version |
+| ---- | ------- |
+| terraform | >= 1.6.0, < 2.0.0 |
+| google | >= 8.0.0, < 9.0.0 |
+| google-beta | >= 8.0.0, < 9.0.0 |
+
+## Providers
+
+| Name | Version |
+| ---- | ------- |
+| google | >= 8.0.0, < 9.0.0 |
+
+## Resources
+
+| Name | Type |
+| ---- | ---- |
+| [google_certificate_manager_certificate.edge](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_certificate) | resource |
+| [google_certificate_manager_certificate.external](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_certificate) | resource |
+| [google_certificate_manager_certificate.site](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_certificate) | resource |
+| [google_certificate_manager_certificate.tenant](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_certificate) | resource |
+| [google_certificate_manager_certificate_map.edge](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_certificate_map) | resource |
+| [google_certificate_manager_certificate_map_entry.apex](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_certificate_map_entry) | resource |
+| [google_certificate_manager_certificate_map_entry.external](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_certificate_map_entry) | resource |
+| [google_certificate_manager_certificate_map_entry.site_host](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_certificate_map_entry) | resource |
+| [google_certificate_manager_certificate_map_entry.tenant_host](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_certificate_map_entry) | resource |
+| [google_certificate_manager_certificate_map_entry.tenant_wildcard](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_certificate_map_entry) | resource |
+| [google_certificate_manager_certificate_map_entry.wildcard](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_certificate_map_entry) | resource |
+| [google_certificate_manager_dns_authorization.apex](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_dns_authorization) | resource |
+| [google_certificate_manager_dns_authorization.external](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_dns_authorization) | resource |
+| [google_certificate_manager_dns_authorization.site](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_dns_authorization) | resource |
+| [google_certificate_manager_dns_authorization.tenant](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/certificate_manager_dns_authorization) | resource |
+| [google_compute_global_address.edge](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/compute_global_address) | resource |
+| [google_dns_record_set.apex_a](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/dns_record_set) | resource |
+| [google_dns_record_set.dns_authorization](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/dns_record_set) | resource |
+| [google_dns_record_set.tenant_a](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/dns_record_set) | resource |
+| [google_dns_record_set.tenant_dns_authorization](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/dns_record_set) | resource |
+| [google_dns_record_set.tenant_mail_dkim](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/dns_record_set) | resource |
+| [google_dns_record_set.tenant_mail_mx](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/dns_record_set) | resource |
+| [google_dns_record_set.tenant_mail_spf](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/dns_record_set) | resource |
+| [google_dns_record_set.tenant_wildcard_a](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/dns_record_set) | resource |
+| [google_dns_record_set.wildcard_a](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/dns_record_set) | resource |
+
 ## Inputs
 
-| Variable | Default | Notes |
-|---|---|---|
-| `project_id` | | Project hosting address, certificates, zone |
-| `name_prefix` | `axle-edge` | Prefix for every resource name |
-| `dns_zone_name` | | `modules/dns` zone name |
-| `site_custom_domains` | `{}` | Website custom domains per slug: `{ domains, authorization = lb|dns }` (`custom_domains.tf`) |
-| `dns_zone_domain` | | Delegated subdomain, trailing dot optional |
-| `dns_ttl` | `300` | TTL for records created here |
-| `tenant_slugs` | `[]` | Slugs that get a tenant certificate |
-| `labels` | `{}` | Applied to every labelable resource |
+| Name | Description | Type | Default | Required |
+| ---- | ----------- | ---- | ------- | :------: |
+| dns\_zone\_domain | Delegated subdomain served by the zone, e.g. axle.example.com (trailing dot optional). The certificate covers it and *.<domain>. | `string` | n/a | yes |
+| dns\_zone\_name | Cloud DNS managed zone (modules/dns zone\_name) that serves dns\_zone\_domain. | `string` | n/a | yes |
+| project\_id | Project that hosts the edge (address, certificates, DNS zone). | `string` | n/a | yes |
+| dns\_ttl | TTL for records created in the zone. | `number` | `300` | no |
+| external\_hostnames | Hostnames outside dns\_zone\_domain that the shared edge must serve with a valid certificate (a tenant's pre-Axle hostnames at cutover; external.tf). One DNS authorization, certificate and map entry each; the \_acme-challenge CNAME (output external\_dns\_authorization\_records) is published by the operator in the zone that serves the hostname. No DNS record is created here. | `list(string)` | `[]` | no |
+| labels | Labels applied to every labelable resource. | `map(string)` | `{}` | no |
+| name\_prefix | Prefix for every resource name created here. | `string` | `"axle-edge"` | no |
+| site\_custom\_domains | Customer domains of the site module per tenant slug (custom\_domains.tf; plan 3.8.1): the exact hostnames the tenant website answers on (apex and www, no wildcards), and the certificate authorization: lb (default; provisions once the hostname resolves to the edge) or dns (one \_acme-challenge CNAME on the apex; the certificate is issued for <apex> and *.<apex>, so it is ACTIVE before traffic moves and www needs no second record). Mirrors the fleet's spokes/<slug>/modules.yaml site.prod.domains. Names under dns\_zone\_domain are refused (the tenant certificates cover them). | ```map(object({ domains = list(string) authorization = optional(string, "lb") }))``` | `{}` | no |
+| tenant\_mail\_dkim | DKIM record per tenant slug as issued by the mail provider for <slug>.<dns\_zone\_domain>: selector (the label before .\_domainkey) and the TXT value (v=DKIM1; k=rsa; p=...). Slugs without an entry get MX and SPF only. | ```map(object({ selector = string value = string }))``` | `{}` | no |
+| tenant\_mail\_mx\_rrdatas | MX rrdatas for the tenant receiving domains (provider inbound hosts with priority). | `list(string)` | ```[ "10 mxa.mailgun.org.", "10 mxb.mailgun.org." ]``` | no |
+| tenant\_mail\_receiving | Publish MX and SPF (and DKIM when given) for <slug>.<dns\_zone\_domain> of every tenant slug (mail.tf): the standard spoke email channel agents@<slug>.<dns\_zone\_domain>. | `bool` | `false` | no |
+| tenant\_mail\_spf | SPF TXT value for the tenant receiving/sending domains. | `string` | `"v=spf1 include:mailgun.org ~all"` | no |
+| tenant\_slugs | Tenant slugs that get their own certificate for <slug>.<dns\_zone\_domain> and *.<slug>.<dns\_zone\_domain> (tenants.tf). Mirrors the root tenant\_slugs; the shared apex/wildcard certificate is untouched. | `list(string)` | `[]` | no |
 
 ## Outputs
 
-`address`, `address_name`, `certificate_map_name`, `certificate_map_id`,
-`certificate_id`, `certificate_name`, `dns_authorization_record`, `domains`,
-`tenant_certificates` (slug => name, id, domains, state) and
-`tenant_dns_authorization_records`.
+| Name | Description |
+| ---- | ----------- |
+| address | Static external IPv4 address of the shared edge. |
+| address\_name | Name of the global address (Gateway spec.addresses NamedAddress). |
+| certificate\_id | Full resource id of the managed certificate. |
+| certificate\_map\_id | Full resource id of the certificate map. |
+| certificate\_map\_name | Certificate map name for the networking.gke.io/certmap Gateway annotation. |
+| certificate\_name | Managed certificate name (poll with gcloud certificate-manager certificates describe). |
+| dns\_authorization\_record | CNAME published for the DNS authorization. |
+| domains | Domains covered by the certificate. |
+| external\_certificates | Per external hostname: certificate name, id and Certificate Manager state (PROVISIONING until the \_acme-challenge CNAME is visible in the foreign zone, then ACTIVE). |
+| external\_dns\_authorization\_records | Per external hostname: the CNAME (name, type, data) the operator must create in the zone that serves the hostname. |
+| site\_certificate\_map\_entries | Hostname -> map entry name for the website custom domains. |
+| site\_certificates | Per-tenant website custom-domain certificate (custom\_domains.tf): name, id, domains on the certificate (dns: apex + wildcard; lb: the declared hosts), authorization and Certificate Manager state (PROVISIONING until authorized: DNS CNAME visible for dns, hostname resolving to the edge for lb; then ACTIVE). |
+| site\_dns\_authorization\_records | Per-tenant CNAME the customer publishes in their zone for a dns-authorized website certificate: one record, \_acme-challenge.<apex>, covers the apex and the wildcard (keep permanently: renewals). |
+| tenant\_certificates | Per-tenant certificate: name, id, domains and Certificate Manager state (PROVISIONING until the DNS authorization is validated, then ACTIVE). |
+| tenant\_dns\_authorization\_records | Per-tenant CNAME published for the DNS authorization. |
+<!-- END_TF_DOCS -->
