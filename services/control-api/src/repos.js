@@ -2911,6 +2911,11 @@ export class Repos {
         budgetExhausted: false,
         peeked: null,
       };
+      // A page-number request restarts from the beginning and discards earlier matches.
+      // Let it scan further so later numeric pages are reachable. The first page and
+      // cursor requests keep the smaller per-request budget.
+      const streamPageBudget =
+        !parsedCursor && pg > 1 ? GITHUB_ISSUES_MAX_PAGE : NEUTRAL_LIST_MAX_PAGES;
       const peekNext = async (stream, { allowFetch = true } = {}) => {
         if (stream.peeked || stream.done || stream.capped) return;
         while (!stream.done && !stream.capped) {
@@ -2920,7 +2925,7 @@ export class Repos {
               stream.capped = true;
               return;
             }
-            if (stream.pagesFetched >= NEUTRAL_LIST_MAX_PAGES) {
+            if (stream.pagesFetched >= streamPageBudget) {
               stream.budgetExhausted = true;
               return;
             }
