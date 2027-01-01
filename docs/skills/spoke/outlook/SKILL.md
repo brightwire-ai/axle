@@ -14,7 +14,7 @@ The governed gateway and MCP servers enforce all permissions and tenant boundari
 1. Call `outlook_list_attachments` with `user` and `message_id` to inspect attachment metadata (`id`, `name`, `contentType`, `size`, `kind`).
 2. Choose the tool by purpose and size:
    - **Small inline reads (`outlook_get_attachment`):** Returns UTF-8 text up to `OUTLOOK_MAX_ATTACHMENT_BYTES` (default 256 KiB, body capped at `OUTLOOK_MAX_BODY_CHARS`) or base64 for binary/non-UTF-8 files up to `OUTLOOK_MAX_ATTACHMENT_BASE64_BYTES` (default 32 KiB). Larger files return metadata only.
-   - **Saving attachments to SharePoint (`outlook_save_attachment_to_sharepoint`):** Transfers any provider-supported file attachment directly from Outlook to SharePoint server-side with bounded memory and no connector-defined size ceiling below provider limits. Never pull attachment bytes into model context to upload them manually.
+   - **Saving attachments to SharePoint (`outlook_save_attachment_to_sharepoint`):** Transfers a provider-supported file attachment directly from Outlook to SharePoint server-side, up to `OUTLOOK_MAX_STREAM_ATTACHMENT_BYTES` (default 150 MiB). Never pull attachment bytes into model context to upload them manually.
 
 ## Selecting the SharePoint destination
 

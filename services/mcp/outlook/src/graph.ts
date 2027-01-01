@@ -1253,8 +1253,9 @@ export async function getAttachmentMeta(
 }
 
 /**
- * Open a streaming download of a file attachment (GET .../attachments/{id}/$value)
- * with no connector-defined size cap. Message folder and file attachment kind are checked first.
+ * Open a streaming download of a file attachment (GET .../attachments/{id}/$value).
+ * Message folder and file attachment kind are checked first. The stream route
+ * buffers the body and applies OUTLOOK_MAX_STREAM_ATTACHMENT_BYTES.
  */
 export async function openAttachmentStream(
   creds: TenantCreds,

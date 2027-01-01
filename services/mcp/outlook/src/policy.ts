@@ -57,6 +57,13 @@ export type OutlookPolicy = {
    * smaller cap than maxAttachmentBytes; larger ones are metadata only.
    */
   maxAttachmentBase64Bytes: number;
+  /**
+   * Largest file the internal attachment stream route will buffer for a
+   * SharePoint transfer. Distinct from the inline read caps: those keep bytes
+   * out of model context, while this bounds memory for the buffered scan.
+   * Default matches the documented Graph/Exchange attachment limit (~150 MiB).
+   */
+  maxStreamAttachmentBytes: number;
 };
 
 export function loadOutlookPolicy(env: NodeJS.ProcessEnv = process.env): OutlookPolicy {
@@ -81,6 +88,10 @@ export function loadOutlookPolicy(env: NodeJS.ProcessEnv = process.env): Outlook
     maxMessagesPage: parsePositiveInt(env.OUTLOOK_MAX_MESSAGES_PAGE, 25),
     maxAttachmentBytes: parsePositiveInt(env.OUTLOOK_MAX_ATTACHMENT_BYTES, 262144),
     maxAttachmentBase64Bytes: parsePositiveInt(env.OUTLOOK_MAX_ATTACHMENT_BASE64_BYTES, 32768),
+    maxStreamAttachmentBytes: parsePositiveInt(
+      env.OUTLOOK_MAX_STREAM_ATTACHMENT_BYTES,
+      150 * 1024 * 1024,
+    ),
   };
 }
 

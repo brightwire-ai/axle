@@ -1498,6 +1498,42 @@ export function createApp(env: NodeJS.ProcessEnv = process.env) {
         messageId: auth.messageId,
         attachmentId: auth.attachmentId,
       });
+      const maxBytes = policy.maxStreamAttachmentBytes;
+      const declaredSize = [opened.contentLength, opened.metaSize].find(
+        (n): n is number => n !== null && n > maxBytes,
+      );
+      if (declaredSize !== undefined) {
+        await opened.body.cancel().catch(() => undefined);
+        res.status(413).json({
+          error: `attachment size ${declaredSize} exceeds OUTLOOK_MAX_STREAM_ATTACHMENT_BYTES (${maxBytes})`,
+          code: 'attachment_too_large',
+        });
+        return;
+      }
+      nodeStream = Readable.fromWeb(opened.body as WebReadableStream<Uint8Array>);
+      const chunks: Buffer[] = [];
+      let total = 0;
+      for await (const chunk of nodeStream) {
+        const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        total += piece.byteLength;
+        if (total > maxBytes) {
+          if (!nodeStream.destroyed) nodeStream.destroy();
+          res.status(413).json({
+            error: `attachment size exceeds OUTLOOK_MAX_STREAM_ATTACHMENT_BYTES (${maxBytes})`,
+            code: 'attachment_too_large',
+          });
+          return;
+        }
+        chunks.push(piece);
+      }
+      const content = Buffer.concat(chunks, total);
+      if (bytesCarrySecret(content, auth.creds.clientSecret, true)) {
+        res.status(422).json({
+          error: "attachment withheld: content contains this tenant's Graph credential",
+          code: 'attachment_withheld',
+        });
+        return;
+      }
       const safeMeta = scrubSecretDeep(opened.meta, auth.creds.clientSecret);
       const ct =
         (safeMeta.contentType ?? 'application/octet-stream').replace(/[\r\n]/g, '').trim() ||
@@ -1506,26 +1542,14 @@ export function createApp(env: NodeJS.ProcessEnv = process.env) {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Axle-Attachment-Name', encodeURIComponent(safeMeta.name ?? ''));
       res.setHeader('X-Axle-Attachment-Content-Type', ct);
+      res.setHeader('Content-Length', String(content.byteLength));
       if (opened.contentLength !== null) {
-        res.setHeader('Content-Length', String(opened.contentLength));
         res.setHeader('X-Axle-Attachment-Exact-Size', String(opened.contentLength));
       }
       if (opened.metaSize !== null) {
         res.setHeader('X-Axle-Attachment-Meta-Size', String(opened.metaSize));
       }
-      res.status(200);
-      nodeStream = Readable.fromWeb(opened.body as WebReadableStream<Uint8Array>);
-      const cleanup = () => {
-        if (nodeStream && !nodeStream.destroyed) nodeStream.destroy();
-      };
-      res.once('close', cleanup);
-      await new Promise<void>((resolve, reject) => {
-        if (!nodeStream) return resolve();
-        nodeStream.once('error', reject);
-        res.once('error', reject);
-        res.once('finish', resolve);
-        nodeStream.pipe(res);
-      });
+      res.status(200).end(content);
     } catch (e: unknown) {
       if (nodeStream && !nodeStream.destroyed) nodeStream.destroy();
       if (!res.headersSent) {
