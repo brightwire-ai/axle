@@ -138,6 +138,50 @@ put_store commit-stmt.sql.gz "$tmp/commit-stmt.sql.gz"
 grep -q 'transaction control' "$tmp/commit-stmt.out" || fail "rejection must name transaction control: $(cat "$tmp/commit-stmt.out")"
 [ "$(kept)" = original ] || fail "rejected COMMIT dump touched the database: $(cat "$tmp/commit-stmt.out")"
 
+
+# Quoted identifiers, multi-line comments, COPY data, and function bodies must restore.
+psql -h "$tmp" -p 55435 -d "$db" -v ON_ERROR_STOP=1 >/dev/null <<SQL
+CREATE TABLE "it's"(id int primary key, body text);
+INSERT INTO "it's" VALUES (1, 'COMMIT completed');
+COMMENT ON TABLE "it's" IS 'line1
+COMMIT;
+line3';
+CREATE FUNCTION precheck_fn() RETURNS text LANGUAGE plpgsql AS \$\$
+BEGIN
+  RETURN 'COMMIT';
+END;
+\$\$;
+ALTER TABLE "it's" OWNER TO ${app};
+ALTER FUNCTION precheck_fn() OWNER TO ${app};
+SQL
+pg_dump -h "$tmp" -p 55435 -d "$db" --no-owner --no-privileges --format=plain | gzip > "$tmp/quoted.sql.gz"
+put_store quoted.sql.gz "$tmp/quoted.sql.gz"
+run_restore quoted.sql.gz >"$tmp/quoted.out" 2>&1 || { cat "$tmp/quoted.out"; fail "quoted identifier dump must restore"; }
+got=$(psql -h "$tmp" -p 55435 -d "$db" -tAqc "select body from \"it's\" where id=1")
+[ "$got" = "COMMIT completed" ] || fail "quoted identifier row missing: $got"
+pg_dump -h "$tmp" -p 55435 -d "$db" --no-owner --no-privileges -Fc | gzip > "$tmp/quoted-custom.sql.gz"
+put_store quoted-custom.sql.gz "$tmp/quoted-custom.sql.gz"
+run_restore quoted-custom.sql.gz >"$tmp/quoted-custom.out" 2>&1 || { cat "$tmp/quoted-custom.out"; fail "custom quoted identifier dump must restore"; }
+psql -h "$tmp" -p 55435 -d "$db" -v ON_ERROR_STOP=1 -c "DROP FUNCTION IF EXISTS precheck_fn(); DROP TABLE IF EXISTS \"it's\";" >/dev/null
+
+reject_live() {
+  local name=$1 sql=$2
+  {
+    printf '%s\n' '--' '-- PostgreSQL database dump' '--'
+    printf '%s\n' "$sql"
+    printf '%s\n' '--' '-- PostgreSQL database dump complete' '--'
+  } | gzip > "$tmp/$name"
+  put_store "$name" "$tmp/$name"
+  ! run_restore "$name" >"$tmp/$name.out" 2>&1 || fail "$name must be refused"
+  [ "$(kept)" = original ] || fail "$name touched the database: $(cat "$tmp/$name.out")"
+}
+reject_live lower.sql.gz 'commit;'
+reject_live end.sql.gz 'END;'
+reject_live endtxn.sql.gz 'END TRANSACTION;'
+reject_live block.sql.gz '/* c */ COMMIT;'
+reject_live second.sql.gz 'SELECT 1; COMMIT;'
+reject_live meta.sql.gz '\echo hi'
+
 # Concurrent restore-once runs restore the object once.
 {
   printf '%s\n' '--' '-- PostgreSQL database dump' '--'

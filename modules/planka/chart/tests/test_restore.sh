@@ -115,4 +115,54 @@ assert env.get("RESTORE_FORCE") in ("false", "False", False, None) or env.get("R
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-hooks"))
 assert "restore-once.sh" in cm["data"] and "restore.sh" in cm["data"]
 PY
+
+# Precheck parsing: quoted text and COPY data may contain transaction words.
+header=$'--\n-- PostgreSQL database dump\n--\n'
+footer=$'--\n-- PostgreSQL database dump complete\n--\n'
+quoted_body="${header}"$'CREATE TABLE public."it\'s" (id int);\nCOMMENT ON TABLE public."it\'s" IS \'hello\nCOMMIT;\';\nCOPY public.notes (body) FROM stdin;\nCOMMIT completed\n\\.\nCREATE FUNCTION public.f() RETURNS text LANGUAGE plpgsql AS $$\nBEGIN\n  RETURN \'COMMIT\';\nEND;\n$$;\n'"${footer}"
+put_dump quoted.sql.gz "$quoted_body"
+: > "$PSQL_LOG"
+RESTORE_OBJECT="gs://bucket/quoted.sql.gz" bash "$work/hooks/restore.sh" > "$work/out" 2>&1 || { cat "$work/out"; fail "quoted identifiers, comments, COPY data, and function bodies must restore"; }
+
+reject_dump() {
+  local name=$1 sql=$2 needle=$3
+  put_dump "$name" "${header}${sql}${footer}"
+  : > "$PSQL_LOG"
+  ! RESTORE_OBJECT="gs://bucket/$name" bash "$work/hooks/restore.sh" > "$work/out" 2>&1 || fail "$name must be refused"
+  grep -q "$needle" "$work/out" || fail "$name refusal must name the precheck: $(cat "$work/out")"
+  if db_touched; then fail "$name touched the database: $(cat "$PSQL_LOG") $(cat "$work/out")"; fi
+}
+reject_dump lower.sql.gz $'commit;\n' 'transaction control'
+reject_dump end.sql.gz $'END;\n' 'transaction control'
+reject_dump endtxn.sql.gz $'END TRANSACTION;\n' 'transaction control'
+reject_dump block.sql.gz $'/* c */ COMMIT;\n' 'transaction control'
+reject_dump second.sql.gz $'SELECT 1; COMMIT;\n' 'transaction control'
+reject_dump crlf.sql.gz $'COPY public.notes (body) FROM stdin;\r\nnote\r\n\\.\r\nCOMMIT;\r\n' 'transaction control'
+reject_dump meta.sql.gz $'\\echo hi\n' 'client command'
+reject_dump meta2.sql.gz $'\\restrict abc\nSELECT 1;\n\\unrestrict abc\n\\unrestrict abc\n' 'client command'
+
+# Custom-format dumps are scanned as the SQL pg_restore emits.
+cat > "$work/bin/pg_restore" <<'EOF'
+#!/usr/bin/env bash
+if printf '%s\n' "$*" | grep -q -- '--list'; then echo '1; 0 TABLE public a'; exit 0; fi
+out=""; prev=""
+for a in "$@"; do
+  if [ "$prev" = "-f" ]; then out=$a; fi
+  prev=$a
+done
+[ -n "$out" ] && [ "$out" != "-" ] || exit 1
+cat "$CUSTOM_SQL" > "$out"
+EOF
+chmod +x "$work/bin/pg_restore"
+printf 'PGDMPcustom' | gzip > "$work/store/custom.sql.gz"
+printf '%s  %s\n' "$(sha256sum "$work/store/custom.sql.gz" | cut -d' ' -f1)" custom.sql.gz > "$work/store/custom.sql.gz.sha256"
+printf '%s\n' 'CREATE TABLE public.a (id int);' 'COMMIT;' > "$work/custom-bad.sql"
+: > "$PSQL_LOG"
+! CUSTOM_SQL="$work/custom-bad.sql" RESTORE_OBJECT="gs://bucket/custom.sql.gz" bash "$work/hooks/restore.sh" > "$work/out" 2>&1 || fail "custom dump SQL with COMMIT must be refused"
+grep -q 'transaction control' "$work/out" || fail "custom refusal must name the precheck: $(cat "$work/out")"
+if db_touched; then fail "custom COMMIT dump touched the database: $(cat "$PSQL_LOG")"; fi
+printf '%s\n' 'CREATE TABLE public.a (id int);' "COPY public.a (id) FROM stdin;" 'COMMIT completed' '\.' > "$work/custom-ok.sql"
+: > "$PSQL_LOG"
+CUSTOM_SQL="$work/custom-ok.sql" RESTORE_OBJECT="gs://bucket/custom.sql.gz" bash "$work/hooks/restore.sh" > "$work/out" 2>&1 || { cat "$work/out"; fail "custom dump SQL with transaction words in COPY data must restore"; }
+
 pass

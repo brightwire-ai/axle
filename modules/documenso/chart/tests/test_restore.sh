@@ -59,7 +59,7 @@ replay=$(grep -n 'STDIN CREATE TABLE public."User"' "$PSQL_LOG" | head -1 | cut 
 [ -n "$drop" ] && [ -n "$replay" ] && [ "$drop" -lt "$replay" ] || fail "schema must be dropped before the replay ($(cat "$PSQL_LOG"))"
 grep -q -- '--single-transaction' "$PSQL_LOG" || fail "replay must run in one transaction"
 grep -q 'ON_ERROR_STOP=1' "$PSQL_LOG" || fail "replay must run with ON_ERROR_STOP"
-[ ! -e "$work/tmp/restore.sql.gz" ] || fail "working copy must be removed"
+[ -z "$(find "$work/tmp" -name 'axle-restore.*' -print -quit)" ] || fail "working copy must be removed"
 # An unsanitized gcloud sql export is refused before anything is dropped.
 : > "$PSQL_LOG"
 printf '%s\n' '-- PostgreSQL database dump' '\restrict abc' 'GRANT ALL ON SCHEMA public TO cloudsqlsuperuser;' '-- PostgreSQL database dump complete' | gzip > "$work/raw.sql.gz"
@@ -128,4 +128,23 @@ assert cmd[-1].endswith("restore-once.sh"), cmd
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-hooks"))
 assert "restore-once.sh" in cm["data"] and "restore.sh" in cm["data"]
 PY
+
+# Precheck parsing robustness.
+header=$'--\n-- PostgreSQL database dump\n--\n'
+footer=$'--\n-- PostgreSQL database dump complete\n--\n'
+quoted="${header}"$'CREATE TABLE public."it\'s" (id int);\nCOMMENT ON TABLE public."it\'s" IS \'hello\nCOMMIT;\';\n'"${footer}"
+printf '%s' "$quoted" | gzip > "$work/quoted.sql.gz"
+RESTORE_OBJECT="file://$work/quoted.sql.gz" bash "$work/hooks/restore.sh" > "$work/out" 2>&1 || { cat "$work/out"; fail "quoted identifier dump must restore"; }
+for sql in 'commit;' 'END;' 'END TRANSACTION;' '/* c */ COMMIT;' 'SELECT 1; COMMIT;'; do
+  printf '%s' "${header}${sql}"$'\n'"${footer}" | gzip > "$work/bad.sql.gz"
+  : > "$PSQL_LOG"
+  ! RESTORE_OBJECT="file://$work/bad.sql.gz" bash "$work/hooks/restore.sh" > "$work/out" 2>&1 || fail "dump must be refused: $sql"
+  grep -q 'transaction control' "$work/out" || fail "refusal must name the precheck: $(cat "$work/out")"
+  if db_touched; then fail "refused dump touched the database: $sql"; fi
+done
+printf '%s' "${header}"$'\\echo hi\n'"${footer}" | gzip > "$work/meta.sql.gz"
+: > "$PSQL_LOG"
+! RESTORE_OBJECT="file://$work/meta.sql.gz" bash "$work/hooks/restore.sh" > "$work/out" 2>&1 || fail "client command must be refused"
+if db_touched; then fail "client command touched the database"; fi
+
 pass

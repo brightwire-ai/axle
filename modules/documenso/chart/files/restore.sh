@@ -13,7 +13,187 @@ set -euo pipefail
 : "${PGHOST:?}" "${PGPORT:?}" "${PGDATABASE:?}" "${PGUSER:?}" "${PGPASSWORD:?}" "${RESTORE_OBJECT:?}"
 export PGSSLMODE="${PGSSLMODE:-require}" PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-15}"
 log() { printf '[module-restore] %s\n' "$*"; }
-work="${TMPDIR:-/tmp}/restore.sql.gz"
+restore_tmp=$(mktemp -d "${TMPDIR:-/tmp}/axle-restore.XXXXXX")
+trap 'rm -rf "$restore_tmp"' EXIT
+work="$restore_tmp/restore.sql.gz"
+dump="$restore_tmp/restore.dump"
+
+# Scan restore SQL before the database is changed. Quoted text, COPY data, and
+# comments may contain the same words as transaction statements.
+scan_restore_sql() {
+  cat > "$restore_tmp/scan.awk" <<'AWK'
+# Scan plain restore SQL. Exit 0 when the dump is acceptable, 2 for a
+# top-level transaction statement, 3 for a client command restore does not accept.
+BEGIN {
+  sq = 0; dq = 0; es = 0; dollar = ""; linec = 0; block = 0; copy = 0
+  scs = 1
+  stmt = ""; raw = ""; bol = 1; seen_sql = 0
+  restrict_key = ""; restrict_seen = 0; unrestrict_seen = 0
+}
+function fail(code) { exit code }
+function is_ident(c) {
+  return c ~ /[A-Za-z0-9_]/
+}
+function norm(s,   t) {
+  t = toupper(s)
+  gsub(/[[:space:]]+/, " ", t)
+  sub(/^ /, "", t)
+  sub(/ $/, "", t)
+  return t
+}
+function txn(s) {
+  if (s ~ /^(BEGIN|START TRANSACTION|COMMIT|END|ROLLBACK|ABORT|SAVEPOINT|RELEASE)( |$)/) return 1
+  if (s ~ /^PREPARE TRANSACTION( |$)/) return 1
+  return 0
+}
+function finish_stmt(   s, r) {
+  s = norm(stmt)
+  r = norm(raw)
+  stmt = ""
+  raw = ""
+  if (s == "") return
+  seen_sql = 1
+  if (unrestrict_seen) fail(3)
+  if (txn(s)) fail(2)
+  gsub(/'/, "", r)
+  if (r ~ /^SET STANDARD_CONFORMING_STRINGS (=|TO) (ON|TRUE|1|OFF|FALSE|0)$/) {
+    if (r ~ /(OFF|FALSE|0)$/) scs = 0
+    else scs = 1
+  }
+  if (s ~ /^COPY / && s ~ / FROM STDIN( |$)/) copy = 1
+}
+function meta(line,   key) {
+  sub(/^[[:space:]]+/, "", line)
+  if (line ~ /^\\restrict [^[:space:]]+$/) {
+    key = line
+    sub(/^\\restrict /, "", key)
+    if (restrict_seen || unrestrict_seen || seen_sql) fail(3)
+    restrict_seen = 1
+    restrict_key = key
+    return
+  }
+  if (line ~ /^\\unrestrict [^[:space:]]+$/) {
+    key = line
+    sub(/^\\unrestrict /, "", key)
+    if (!restrict_seen || unrestrict_seen || key != restrict_key) fail(3)
+    unrestrict_seen = 1
+    return
+  }
+  fail(3)
+}
+{
+  line = $0
+  sub(/\r$/, "", line)
+  if (copy) {
+    if (line == "\\.") copy = 0
+    next
+  }
+  n = length(line)
+  i = 1
+  bol = 1
+  while (i <= n) {
+    c = substr(line, i, 1)
+    nxt = (i < n) ? substr(line, i + 1, 1) : ""
+    if (linec) break
+    if (block) {
+      if (c == "*" && nxt == "/") { block--; i += 2; continue }
+      if (c == "/" && nxt == "*") { block++; i += 2; continue }
+      i++
+      continue
+    }
+    if (dollar != "") {
+      if (substr(line, i, length(dollar)) == dollar) {
+        i += length(dollar)
+        dollar = ""
+        bol = 0
+        continue
+      }
+      i++
+      continue
+    }
+    if (sq) {
+      if ((es || !scs) && c == "\\") { i += 2; continue }
+      if (c == "'") {
+        if (nxt == "'") { i += 2; continue }
+        sq = 0; es = 0; raw = raw c; i++; bol = 0
+        continue
+      }
+      raw = raw c
+      i++
+      continue
+    }
+    if (dq) {
+      if (c == "\"") {
+        if (nxt == "\"") { raw = raw c nxt; i += 2; continue }
+        dq = 0; raw = raw c; i++; bol = 0
+        continue
+      }
+      raw = raw c
+      i++
+      continue
+    }
+    if (c == "-" && nxt == "-") { linec = 1; break }
+    if (c == "/" && nxt == "*") { block = 1; i += 2; continue }
+    if (bol && c ~ /[[:space:]]/) { i++; continue }
+    if (bol && c == "\\") { meta(line); next }
+    bol = 0
+    if (c == "'") {
+      prev = (i > 1) ? substr(line, i - 1, 1) : ""
+      prev2 = (i > 2) ? substr(line, i - 2, 1) : ""
+      es = ((prev == "E" || prev == "e") && !is_ident(prev2)) ? 1 : 0
+      sq = 1
+      stmt = stmt " "
+      raw = raw c
+      i++
+      continue
+    }
+    if (c == "\"") { dq = 1; stmt = stmt " "; raw = raw c; i++; continue }
+    if (c == "$") {
+      tag = "$"
+      j = i + 1
+      if (j <= n && substr(line, j, 1) ~ /[A-Za-z_]/) {
+        while (j <= n && substr(line, j, 1) ~ /[A-Za-z0-9_]/) {
+          tag = tag substr(line, j, 1)
+          j++
+        }
+      }
+      if (j <= n && substr(line, j, 1) == "$") {
+        dollar = tag "$"
+        stmt = stmt " "
+        i = j + 1
+        continue
+      }
+    }
+    if (c == ";") { finish_stmt(); i++; bol = 1; continue }
+    stmt = stmt c
+    raw = raw c
+    i++
+  }
+  linec = 0
+  if (sq || dq || dollar != "" || block) stmt = stmt " "
+}
+END {
+  if (copy || sq || dq || dollar != "" || block) fail(3)
+  if (norm(stmt) != "" || norm(raw) != "") finish_stmt()
+  if (restrict_seen && !unrestrict_seen) fail(3)
+}
+AWK
+  awk -f "$restore_tmp/scan.awk"
+}
+refuse_restore_sql() {
+  local status=0
+  scan_restore_sql || status=$?
+  if [ "$status" -eq 0 ]; then
+    return 0
+  fi
+  if [ "$status" -eq 2 ]; then
+    log "ERROR: $RESTORE_OBJECT contains transaction control statements"; exit 1
+  fi
+  if [ "$status" -eq 3 ]; then
+    log "ERROR: $RESTORE_OBJECT contains a client command restore does not accept"; exit 1
+  fi
+  log "ERROR: cannot scan $RESTORE_OBJECT"; exit 1
+}
 case "$RESTORE_OBJECT" in
   gs://*/*|az://*/*/*)
     axle_objects get "$RESTORE_OBJECT" "$work" || { log "ERROR: cannot read $RESTORE_OBJECT"; exit 1; }
@@ -47,8 +227,8 @@ gzip -t "$work" || { log "ERROR: $RESTORE_OBJECT is not a gzip file"; exit 1; }
 # must fail without touching the database.
 if [ "$(set +o pipefail; gunzip -c "$work" | head -c 5)" = PGDMP ]; then
   format=custom
-  gunzip -c "$work" > "${work%.sql.gz}.dump"
-  pg_restore --list "${work%.sql.gz}.dump" >/dev/null || { log "ERROR: pg_restore --list failed on $RESTORE_OBJECT"; exit 1; }
+  gunzip -c "$work" > "$dump"
+  pg_restore --list "$dump" >/dev/null || { log "ERROR: pg_restore --list failed on $RESTORE_OBJECT"; exit 1; }
 else
   format=plain
   head_lines=$(set +o pipefail; gunzip -c "$work" | head -n 40)
@@ -63,64 +243,22 @@ if gunzip -c "$work" | grep -qE '^(\\restrict|GRANT .* TO (cloudsqlsuperuser|azu
   log "ERROR: dump is not sanitized (run tools/migrate/lib/sanitize-dump.py first)"; exit 1
 fi
 log "fetched $RESTORE_OBJECT ($(stat -c %s "$work") bytes)"
+# Scan the SQL that will be replayed, before the database is changed.
+sql="$restore_tmp/restore.sql"
+if [ "$format" = custom ]; then
+  pg_restore --no-owner --no-privileges --exit-on-error -f "$sql" "$dump"
+else
+  gunzip -c "$work" > "$sql"
+fi
+refuse_restore_sql < "$sql"
 before=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 log "tables before: $before; dropping public schema and replaying in one transaction"
-# Reject real top-level transaction statements. COPY data and quoted bodies can
-# contain the same words, so the scan skips COPY ... FROM stdin blocks,
-# quoted strings, and dollar-quoted bodies, and only inspects statement-start lines.
-if gunzip -c "$work" | awk '
-  BEGIN { copy=0; dollar=""; quote=0 }
-  copy { if ($0 == "\\.") copy=0; next }
-  dollar != "" { if (index($0, dollar)) dollar=""; next }
-  {
-    line=$0
-    if (quote) {
-      i=1
-      while (i <= length(line)) {
-        if (substr(line, i, 1) == "\047") {
-          if (substr(line, i+1, 1) == "\047") i+=2
-          else { quote=0; break }
-        } else i++
-      }
-      next
-    }
-    sub(/^[[:space:]]+/, "", line)
-    if (line ~ /^--/ || line == "") next
-    if (line ~ /^COPY[[:space:]].*FROM[[:space:]]+stdin;/) { copy=1; next }
-    if (match(line, /\$[A-Za-z0-9_]*\$/)) {
-      tag=substr(line, RSTART, RLENGTH)
-      rest=substr(line, RSTART+RLENGTH)
-      if (index(rest, tag) == 0) dollar=tag
-    }
-    n=split(line, chars, "")
-    for (i=1; i<=n; i++) {
-      if (chars[i] == "\047") {
-        if (i<n && chars[i+1] == "\047") i++
-        else quote=!quote
-      }
-    }
-    if (line ~ /^(BEGIN|START[[:space:]]+TRANSACTION|COMMIT|ROLLBACK|ABORT|SAVEPOINT|RELEASE([[:space:]]+SAVEPOINT)?|PREPARE[[:space:]]+TRANSACTION|COMMIT[[:space:]]+PREPARED|ROLLBACK[[:space:]]+PREPARED)([[:space:];]|$)/) exit 2
-  }
-'; then
-  :
-else
-  status=$?
-  if [ "$status" -eq 2 ]; then
-    log "ERROR: $RESTORE_OBJECT contains transaction control statements"; exit 1
-  fi
-  log "ERROR: cannot scan $RESTORE_OBJECT for transaction control statements"; exit 1
-fi
 {
   printf '%s\n' 'DROP SCHEMA public CASCADE;' 'CREATE SCHEMA public;'
-  if [ "$format" = custom ]; then
-    pg_restore --no-owner --no-privileges --exit-on-error -f - "${work%.sql.gz}.dump"
-  else
-    gunzip -c "$work"
-  fi
+  cat "$sql"
 } | psql --single-transaction -v ON_ERROR_STOP=1 -q >/dev/null
-rm -f "${work%.sql.gz}.dump"
+rm -f "$dump"
 after=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 latest=$(psql -tAqc "select coalesce(max(migration_name), '(none)') from _prisma_migrations where finished_at is not null" 2>/dev/null || echo '(no _prisma_migrations)')
 counts=$(psql -tAqc 'select json_build_object('"'"'users'"'"', (select count(*) from "User"), '"'"'envelopes'"'"', (select count(*) from "Envelope"), '"'"'recipients'"'"', (select count(*) from "Recipient"), '"'"'documentData'"'"', (select count(*) from "DocumentData"))' 2>/dev/null || echo '{}')
-rm -f "$work" "$work.sha256"
 log "restore complete; tables after: $after; latest Prisma migration: $latest; counts: $counts"
