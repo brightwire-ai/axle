@@ -643,6 +643,7 @@
           "properties": {
             "enabled": { "type": "boolean" },
             "maxJobsPerUser": { "type": "integer", "minimum": 1, "maximum": 200 },
+            "maxJobsGateway": { "type": "integer", "minimum": 1, "maximum": 100000 },
             "minIntervalSeconds": { "type": "integer", "minimum": 60, "maximum": 86400 },
             "timeoutSeconds": { "type": "integer", "minimum": 60, "maximum": 900 },
             "model": { "type": "string", "pattern": "^([A-Za-z0-9._/:-]{1,100})?$" },

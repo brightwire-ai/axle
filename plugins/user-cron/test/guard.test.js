@@ -355,7 +355,11 @@ test('enabled plugin blocks raw cron and binds user_cron to the signed-in person
 });
 
 test('add runs the planned argv and does not echo the prompt into the audit line', async () => {
-  plugin._setStateForTests({ enabled: true });
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'user-cron-add-'));
+  plugin._setStateForTests({ enabled: true, identityStateDir: stateDir });
   plugin._callersForTests.clear();
   const handler = plugin.createBeforeToolCallHandler();
   const lines = [];
@@ -400,10 +404,95 @@ test('add runs the planned argv and does not echo the prompt into the audit line
     const audit = JSON.parse(lines.find((l) => String(l).includes('"scheduleKind":"cron"')));
     assert.equal(audit.ok, true);
     assert.equal(JSON.stringify(audit).includes('Bring the brief'), false);
+    const ownersDir = path.join(stateDir, 'user-cron-owners');
+    const records = fs.readdirSync(ownersDir).filter((name) => name.endsWith('.json'));
+    assert.equal(records.length, 1);
+    const record = JSON.parse(fs.readFileSync(path.join(ownersDir, records[0]), 'utf8'));
+    assert.equal(record.ownerTag, 'msteams:' + USER);
+    assert.equal(record.name.startsWith('user-'), true);
+    assert.equal(JSON.stringify(record).includes('Bring the brief'), false);
   } finally {
     console.log = original;
     plugin._setRunnerForTests(null);
     plugin._setStateForTests({ enabled: false });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('10 concurrent adds with cap 1 leave exactly 1 job', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'user-cron-cap-'));
+  plugin._setStateForTests({
+    enabled: true,
+    maxJobsPerUser: 1,
+    minIntervalSeconds: 900,
+    identityStateDir: stateDir,
+  });
+  plugin._callersForTests.clear();
+  const handler = plugin.createBeforeToolCallHandler();
+  const jobs = [];
+  let seq = 0;
+  plugin._setRunnerForTests(async (argv) => {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (argv[1] === 'list') return JSON.stringify({ jobs: jobs.slice() });
+    if (argv[1] === 'add') {
+      const name = argv[argv.indexOf('--name') + 1];
+      const description = argv[argv.indexOf('--description') + 1];
+      const id = 'job' + String(++seq);
+      jobs.push({ id, name, description, payload: { message: 'x' } });
+      return JSON.stringify({ id, name });
+    }
+    if (argv[1] === 'remove') {
+      const id = argv[2];
+      const idx = jobs.findIndex((job) => job.id === id);
+      if (idx >= 0) jobs.splice(idx, 1);
+      return '{}';
+    }
+    return '{}';
+  });
+  try {
+    const pending = [];
+    for (let i = 0; i < 10; i++) {
+      const toolCallId = 'cap-' + String(i);
+      handler(
+        {
+          toolName: 'user_cron',
+          toolCallId,
+          params: {
+            action: 'add',
+            kind: 'at',
+            at: '20m',
+            prompt: 'concurrent reminder',
+            label: 'slot-' + String(i),
+          },
+        },
+        {
+          sessionKey: 'agent:main:msteams:direct:' + USER,
+          requester: { senderId: USER, channel: 'msteams', accountId: 'efficient' },
+        },
+      );
+      pending.push(
+        plugin.executeUserCron(toolCallId, {
+          action: 'add',
+          kind: 'at',
+          at: '20m',
+          prompt: 'concurrent reminder',
+          label: 'slot-' + String(i),
+        }),
+      );
+    }
+    const results = await Promise.all(pending);
+    const owned = jobs.filter((job) => guard.isUserJob(job, USER));
+    assert.equal(owned.length, 1);
+    const texts = results.map((result) => result.content[0].text);
+    assert.equal(texts.filter((text) => text.includes('"ok":true')).length, 1);
+    assert.equal(texts.filter((text) => /already have 1/.test(text)).length, 9);
+  } finally {
+    plugin._setRunnerForTests(null);
+    plugin._setStateForTests({ enabled: false });
+    fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });
 

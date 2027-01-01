@@ -15,16 +15,130 @@
  */
 
 const { execFile } = require("child_process");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 const guard = require("./guard");
 
 const LOG_PREFIX = "[user-cron]";
 const CALLER_CAP = 50;
+const USER_JOB_NAME_RE = /^user-[A-Za-z0-9._-]{1,80}$/;
+const OWNER_TAG_RE = /^(?:msteams|mm|kc):[A-Za-z0-9._:-]{1,160}$/;
 
 let STATE = guard.defaultConfig();
 /** @type {Map<string, object>} */
 const callers = new Map();
 /** @type {(argv: string[]) => Promise<string>} */
 let runner = defaultRunner;
+/** @type {Map<string, Promise<void>>} */
+const userAddTails = new Map();
+let gatewayAddTail = Promise.resolve();
+let IDENTITY_STATE_DIR = defaultIdentityStateDir();
+
+function defaultIdentityStateDir() {
+  const override = process.env.AXLE_IDENTITY_STATE_DIR;
+  if (typeof override === "string" && override.trim()) return override.trim();
+  return path.join(os.homedir(), ".openclaw", "state", "litellm-end-user");
+}
+
+function enqueueChain(getTail, setTail, work) {
+  const prev = getTail() || Promise.resolve();
+  const run = prev.then(work, work);
+  setTail(run.then(() => undefined, () => undefined));
+  return run;
+}
+
+function enqueueUserAdd(userId, work) {
+  return enqueueChain(
+    () => userAddTails.get(userId),
+    (tail) => {
+      userAddTails.set(userId, tail);
+      tail.finally(() => {
+        if (userAddTails.get(userId) === tail) userAddTails.delete(userId);
+      });
+    },
+    work,
+  );
+}
+
+function enqueueGatewayAdd(work) {
+  return enqueueChain(
+    () => gatewayAddTail,
+    (tail) => {
+      gatewayAddTail = tail;
+    },
+    work,
+  );
+}
+
+/** Match the identity plugin's cron job ref: sanitized, then sliced to 48. */
+function cronJobRef(name) {
+  let ref = String(name || "")
+    .replace(/[^a-zA-Z0-9._-]/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "");
+  ref = ref.slice(0, 48);
+  return ref || null;
+}
+
+function ownerRecordPath(name) {
+  const ref = cronJobRef(name);
+  if (!ref || !ref.startsWith("user-") || !USER_JOB_NAME_RE.test(ref)) return null;
+  return path.join(IDENTITY_STATE_DIR, "user-cron-owners", `${ref}.json`);
+}
+
+function persistOwnerRecord(name, caller) {
+  const ownerTag = guard.ownerIdentityTag(caller);
+  const file = ownerRecordPath(name);
+  if (!file || !ownerTag || !OWNER_TAG_RE.test(ownerTag)) return;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ name, ownerTag, channel: caller.channel }),
+      "utf8",
+    );
+  } catch (_) {}
+}
+
+function forgetOwnerRecord(name) {
+  const file = ownerRecordPath(name);
+  if (!file) return;
+  try {
+    fs.unlinkSync(file);
+  } catch (_) {}
+}
+
+function parseAddedJobId(text) {
+  try {
+    const raw = String(text || "");
+    const startObj = raw.indexOf("{");
+    if (startObj < 0) return null;
+    const parsed = JSON.parse(raw.slice(startObj));
+    if (parsed && typeof parsed.id === "string" && parsed.id) return parsed.id;
+    if (parsed && parsed.job && typeof parsed.job.id === "string" && parsed.job.id) return parsed.job.id;
+  } catch (_) {}
+  return null;
+}
+
+function findCreatedJob(jobs, plan, addedId) {
+  const list = Array.isArray(jobs) ? jobs : [];
+  if (addedId) {
+    const byId = list.find((job) => job && job.id === addedId);
+    if (byId) return byId;
+  }
+  return list.find((job) => job && job.name === plan.name) || null;
+}
+
+async function removeCreatedJob(jobs, plan, addedId) {
+  const created = findCreatedJob(jobs, plan, addedId);
+  if (created && created.id) {
+    try {
+      await runner(["cron", "remove", created.id]);
+    } catch (_) {}
+  }
+  forgetOwnerRecord(plan.name);
+}
 
 function defaultRunner(argv) {
   return new Promise((resolve, reject) => {
@@ -101,24 +215,7 @@ async function executeUserCron(toolCallId, params) {
       return guard.jsonResult({ jobs, truncated: listed.hasMore });
     }
     if (action === "add") {
-      const listed = guard.parseCronList(await runner(["cron", "list", "--all", "--json"]));
-      if (listed.hasMore) {
-        audit({ op: "add", ok: false, userId: caller.userId, reason: "list paginated" });
-        return guard.textResult("refused: the scheduler list is paginated, so the per-person cap cannot be checked");
-      }
-      const owned = listed.jobs.filter((job) => guard.isUserJob(job, caller.userId));
-      if (owned.length >= STATE.maxJobsPerUser) {
-        audit({ op: "add", ok: false, userId: caller.userId, reason: "cap" });
-        return guard.textResult(`refused: you already have ${STATE.maxJobsPerUser} reminders; pause or delete one first`);
-      }
-      const plan = guard.planAdd({ ...p, caller }, STATE, Date.now());
-      if (plan.error) {
-        audit({ op: "add", ok: false, userId: caller.userId, scheduleKind: p.kind, reason: plan.error });
-        return guard.textResult(`refused: ${plan.error}`);
-      }
-      await runner(plan.argv);
-      audit({ op: "add", ok: true, userId: caller.userId, scheduleKind: plan.scheduleKind });
-      return guard.jsonResult({ ok: true, name: plan.name, scheduleKind: plan.scheduleKind });
+      return enqueueGatewayAdd(() => enqueueUserAdd(caller.userId, () => addUserJob(caller, p)));
     }
     if (action === "pause" || action === "resume" || action === "remove") {
       const listed = guard.parseCronList(await runner(["cron", "list", "--all", "--json"]));
@@ -128,6 +225,7 @@ async function executeUserCron(toolCallId, params) {
         return guard.textResult(`refused: ${plan.error}`);
       }
       await runner(plan.argv);
+      if (action === "remove" && plan.job && plan.job.name) forgetOwnerRecord(plan.job.name);
       audit({ op: action, ok: true, userId: caller.userId, jobId: p.jobId });
       return guard.jsonResult({ ok: true, action, jobId: p.jobId });
     }
@@ -138,6 +236,51 @@ async function executeUserCron(toolCallId, params) {
     audit({ op: action || "unknown", ok: false, userId: caller.userId, reason: "scheduler command failed" });
     return guard.textResult(`refused: ${reason}`);
   }
+}
+
+async function addUserJob(caller, params) {
+  const listed = guard.parseCronList(await runner(["cron", "list", "--all", "--json"]));
+  if (listed.hasMore) {
+    audit({ op: "add", ok: false, userId: caller.userId, reason: "list paginated" });
+    return guard.textResult("refused: the scheduler list is paginated, so the per-person cap cannot be checked");
+  }
+  const owned = listed.jobs.filter((job) => guard.isUserJob(job, caller.userId));
+  if (owned.length >= STATE.maxJobsPerUser) {
+    audit({ op: "add", ok: false, userId: caller.userId, reason: "cap" });
+    return guard.textResult(guard.perUserCapMessage(STATE.maxJobsPerUser));
+  }
+  const gatewayOwned = listed.jobs.filter((job) => guard.isAnyUserJob(job));
+  if (gatewayOwned.length >= STATE.maxJobsGateway) {
+    audit({ op: "add", ok: false, userId: caller.userId, reason: "gateway cap" });
+    return guard.textResult(guard.gatewayCapMessage(STATE.maxJobsGateway));
+  }
+  const plan = guard.planAdd({ ...params, caller }, STATE, Date.now());
+  if (plan.error) {
+    audit({ op: "add", ok: false, userId: caller.userId, scheduleKind: params.kind, reason: plan.error });
+    return guard.textResult(`refused: ${plan.error}`);
+  }
+  const addedId = parseAddedJobId(await runner(plan.argv));
+  persistOwnerRecord(plan.name, caller);
+  const after = guard.parseCronList(await runner(["cron", "list", "--all", "--json"]));
+  if (after.hasMore) {
+    await removeCreatedJob(after.jobs, plan, addedId);
+    audit({ op: "add", ok: false, userId: caller.userId, reason: "list paginated" });
+    return guard.textResult("refused: the scheduler list is paginated, so the per-person cap cannot be checked");
+  }
+  const ownedAfter = after.jobs.filter((job) => guard.isUserJob(job, caller.userId));
+  if (ownedAfter.length > STATE.maxJobsPerUser) {
+    await removeCreatedJob(after.jobs, plan, addedId);
+    audit({ op: "add", ok: false, userId: caller.userId, reason: "cap" });
+    return guard.textResult(guard.perUserCapMessage(STATE.maxJobsPerUser));
+  }
+  const gatewayAfter = after.jobs.filter((job) => guard.isAnyUserJob(job));
+  if (gatewayAfter.length > STATE.maxJobsGateway) {
+    await removeCreatedJob(after.jobs, plan, addedId);
+    audit({ op: "add", ok: false, userId: caller.userId, reason: "gateway cap" });
+    return guard.textResult(guard.gatewayCapMessage(STATE.maxJobsGateway));
+  }
+  audit({ op: "add", ok: true, userId: caller.userId, scheduleKind: plan.scheduleKind });
+  return guard.jsonResult({ ok: true, name: plan.name, scheduleKind: plan.scheduleKind });
 }
 
 const TOOL = {
@@ -174,7 +317,12 @@ const TOOL = {
 function register(pluginApi) {
   const cfg = pluginApi && pluginApi.pluginConfig;
   STATE = guard.normalizeConfig(cfg);
-  console.log(`${LOG_PREFIX} enabled=${STATE.enabled} maxJobsPerUser=${STATE.maxJobsPerUser} minIntervalSeconds=${STATE.minIntervalSeconds}`);
+  if (cfg && typeof cfg.identityStateDir === "string" && cfg.identityStateDir.trim()) {
+    IDENTITY_STATE_DIR = cfg.identityStateDir.trim();
+  } else {
+    IDENTITY_STATE_DIR = defaultIdentityStateDir();
+  }
+  console.log(`${LOG_PREFIX} enabled=${STATE.enabled} maxJobsPerUser=${STATE.maxJobsPerUser} maxJobsGateway=${STATE.maxJobsGateway} minIntervalSeconds=${STATE.minIntervalSeconds}`);
   if (!STATE.enabled) return;
   try {
     if (pluginApi && typeof pluginApi.registerTool === "function") pluginApi.registerTool(TOOL);
@@ -199,7 +347,13 @@ module.exports.executeUserCron = executeUserCron;
 module.exports.audit = audit;
 module.exports._setStateForTests = (cfg) => {
   STATE = guard.normalizeConfig({ ...guard.defaultConfig(), ...cfg, enabled: cfg && cfg.enabled === true });
+  if (cfg && typeof cfg.identityStateDir === "string" && cfg.identityStateDir) {
+    IDENTITY_STATE_DIR = cfg.identityStateDir;
+  } else {
+    IDENTITY_STATE_DIR = defaultIdentityStateDir();
+  }
 };
+module.exports._identityStateDirForTests = () => IDENTITY_STATE_DIR;
 module.exports._setRunnerForTests = (fn) => {
   runner = typeof fn === "function" ? fn : defaultRunner;
 };

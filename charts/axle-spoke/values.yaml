@@ -873,11 +873,14 @@ gateway:
   # On: the gateway registers `user_cron` and blocks the raw `cron` tool. A pack still has to allow
   # `user_cron` on the fronted seat. Jobs are ordinary `openclaw cron` agent turns (isolated, light
   # context, budget model, announce back to the person's chat). Pack-declared jobs are untouched.
-  # toolsAllow is what the woken turn may call; it cannot include cron, user_cron, exec, process,
-  # gateway, or openclaw. One-shot reminders are exempt from minIntervalSeconds.
+  # Adds for one person are serialized and re-checked against maxJobsPerUser. maxJobsGateway is a
+  # gateway-wide maximum of person-scoped jobs (default 2000). A reminder run is attributed to the
+  # person who set it. toolsAllow is what the woken turn may call; it cannot include cron, user_cron,
+  # exec, process, gateway, or openclaw. One-shot reminders are exempt from minIntervalSeconds.
   userCron:
     enabled: false
     maxJobsPerUser: 20
+    maxJobsGateway: 2000
     minIntervalSeconds: 900
     timeoutSeconds: 300
     model: ""

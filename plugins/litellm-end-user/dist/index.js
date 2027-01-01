@@ -625,6 +625,27 @@ function extractHumanTag(event, ctx, sessionKey) {
   return fallback;
 }
 
+const USER_CRON_JOB_RE = /^user-[A-Za-z0-9._-]{1,80}$/;
+const USER_CRON_OWNER_TAG_RE = /^(?:msteams|mm|kc):[A-Za-z0-9._:-]{1,160}$/;
+
+/** Owner tag for a user-cron job, from the secret-free record written at add time. */
+function loadUserCronOwnerTag(sessionKey) {
+  try {
+    const sk = String(sessionKey || "");
+    if (!sk.includes(":cron:") && !sk.includes("cron:")) return null;
+    const ref = extractCronJobRef(sk);
+    if (!ref || !USER_CRON_JOB_RE.test(ref)) return null;
+    const file = path.join(STATE_DIR, "user-cron-owners", `${ref}.json`);
+    if (!fs.existsSync(file)) return null;
+    const rec = JSON.parse(fs.readFileSync(file, "utf8"));
+    const tag = rec && typeof rec.ownerTag === "string" ? rec.ownerTag.trim() : "";
+    if (!USER_CRON_OWNER_TAG_RE.test(tag) || !isHumanTag(tag)) return null;
+    return tag;
+  } catch (_) {
+    return null;
+  }
+}
+
 function resolveIdentity(event, ctx) {
   try {
     const sessionKey =
@@ -673,6 +694,13 @@ function resolveIdentity(event, ctx) {
     if (directOid) return { tag: `msteams:${directOid}`, sessionKey, surface: "msteams" };
 
     if (human) return { tag: human, sessionKey, surface };
+
+    // User reminder runs keep surface cron and the job tag, and attribute spend to the owner.
+    const reminderOwner = loadUserCronOwnerTag(sessionKey);
+    if (reminderOwner) {
+      const job = jobTagFromSession(sessionKey, surface);
+      return { tag: reminderOwner, sessionKey, surface: "cron", job };
+    }
 
     // 2) Seat from the session key or agentId, including main. Scheduled work keeps a job tag.
     //    agent:unknown only when nothing names a seat (hub consolidation plan 4.4).
@@ -3141,6 +3169,7 @@ module.exports._internal = {
   injectCorrelationIntoBody,
   injectCorrelationIntoObject,
   resolveIdentity,
+  loadUserCronOwnerTag,
   resolveFromSessionKey,
   resolveAutonomousFromSessionKey,
   extractHumanTag,
