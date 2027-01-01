@@ -125,6 +125,7 @@ lint_packs() {
       bash packs/tools/build-pack.sh --check "$d" >/dev/null || { echo "pack manifest check failed: $d" >&2; rc=1; }
       EVAL_MODE=static bash packs/tools/eval-skill.sh --pack "$d" >/dev/null || { echo "pack evaluation failed: $d" >&2; rc=1; }
     done
+    python3 -m unittest discover -s packs/tools -p 'test_validate_pack.py' || rc=1
   fi
   return "$rc"
 }

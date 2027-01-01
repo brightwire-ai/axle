@@ -239,6 +239,40 @@ test('the hook prints allow for a same-repo fetch and deny for another repositor
   assert.equal(edit.status, 0);
 });
 
+test('the hook denies when the policy file is missing or unreadable, and still classifies a valid file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'axle-hook-policy-'));
+  const missing = path.join(dir, 'missing-policy.json');
+  const unreadable = path.join(dir, 'unreadable-policy.json');
+  fs.mkdirSync(unreadable);
+  const valid = path.join(dir, 'policy.json');
+  fs.writeFileSync(valid, JSON.stringify(policy));
+  const input = JSON.stringify({
+    tool_name: 'Bash',
+    tool_input: { command: `git fetch origin ${BRANCH}` },
+  });
+  const run = (policyFile) =>
+    spawnSync(process.execPath, [hook, policyFile], {
+      input,
+      encoding: 'utf8',
+    });
+
+  const missingRun = run(missing);
+  assert.equal(missingRun.status, 0);
+  const missingDecision = JSON.parse(missingRun.stdout).hookSpecificOutput;
+  assert.equal(missingDecision.permissionDecision, 'deny');
+  assert.match(missingDecision.permissionDecisionReason, /policy file is missing/);
+
+  const unreadableRun = run(unreadable);
+  assert.equal(unreadableRun.status, 0);
+  const unreadableDecision = JSON.parse(unreadableRun.stdout).hookSpecificOutput;
+  assert.equal(unreadableDecision.permissionDecision, 'deny');
+  assert.match(unreadableDecision.permissionDecisionReason, /policy file is unreadable/);
+
+  const validRun = run(valid);
+  assert.equal(validRun.status, 0);
+  assert.equal(JSON.parse(validRun.stdout).hookSpecificOutput.permissionDecision, 'allow');
+});
+
 test('the git proxy fetches another branch of origin and refuses other remotes, pushes, and leaking the token', async () => {
   const token = `ghs_testtoken${'S'.repeat(12)}`;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'axle-git-proxy-'));

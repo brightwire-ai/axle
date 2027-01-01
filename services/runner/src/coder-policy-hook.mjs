@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Claude Code PreToolUse hook. Reads the frozen policy file (argv[2]) and the
-// tool call on stdin. Exit 0 with no JSON leaves the previous permission path
-// unchanged. A JSON permissionDecision of allow or deny is the coder policy.
+// tool call on stdin. A missing or unreadable policy file denies the call.
+// Exit 0 with no JSON leaves the previous permission path unchanged. A JSON
+// permissionDecision of allow or deny is the coder policy.
 import fs from 'node:fs';
 import { classifyCoderBash, verifyTestChecks } from './coder-policy.mjs';
 
@@ -17,10 +18,17 @@ function emit(decision, reason) {
   );
 }
 
-let policy = {};
+const policyPath = process.argv[2];
+if (!policyPath) {
+  emit('deny', 'coder policy file is missing');
+  process.exit(0);
+}
+let policy;
 try {
-  policy = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-} catch {
+  policy = JSON.parse(fs.readFileSync(policyPath, 'utf8'));
+} catch (err) {
+  const missing = err && (err.code === 'ENOENT' || err.code === 'ENOTDIR');
+  emit('deny', missing ? 'coder policy file is missing' : 'coder policy file is unreadable');
   process.exit(0);
 }
 let input = '';

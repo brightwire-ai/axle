@@ -114,7 +114,10 @@ also deny `message`) and `tools.byTier` decisions per PRD 14.1; hub personas add
 **Per-seat OpenClaw policy lives in `defaults/agents.local.json5`, not in `pack.yaml`.** `personas[].tools` is the
 doctrine summary the validator reads; the seed is what OpenClaw runs: each entry's `skills` (the final set),
 `tools.allow/deny` in OpenClaw syntax (`<server>__<tool>`, `<server>__*`), `tools.fs.workspaceOnly: true`, and
-`subagents.allowAgents`. On `sessions_spawn` a child gets the overlap of its requester's tools and its own, so
+`subagents.allowAgents`. `validate-pack.py` reports a seed entry that has no `tools` block or that omits
+`tools.fs.workspaceOnly: true`. Those reports are warnings by default, so current packs still pass CI.
+`--strict-persona-tools`, or `AXLE_VALIDATE_PACK_STRICT_PERSONA_TOOLS=1`, makes the same reports fail the check.
+On `sessions_spawn` a child gets the overlap of its requester's tools and its own, so
 `main` carries the tools its children need and never calls them itself. With the chart value
 `pack.refreshPersonaPolicy` compose-config copies `skills`, `tools`, `subagents`, and `model` of every
 seed entry onto the live overlay at each boot and adds missing entries; it never removes entries the pack does not

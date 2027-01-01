@@ -96,7 +96,8 @@ points both `OPENAI_BASE_URL`/`OPENAI_API_KEY` and, on the Claude Code engine,
 `claim.llm` and strips every runner, GitHub and vendor credential. The coder gets the
 run's timeout minus a margin. Before the CLI starts, the runner writes a Claude Code
 `PreToolUse` hook into a private `CLAUDE_CONFIG_DIR` (not the checkout) and puts a `git`
-client on `PATH`. The hook allows `git fetch origin [branch]` for this repository,
+client on `PATH`. If that hook cannot read its policy file, it denies the call.
+The hook allows `git fetch origin [branch]` for this repository,
 `node --test`, test commands already declared in the checkout (`npm`/`pnpm`/`yarn`
 `test` or `test:*` / `test-*` scripts, and `make test` where a Makefile has a `test`
 target), and lint scripts already declared the same way (`lint`, `lint:*`, `lint-*`).
