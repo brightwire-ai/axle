@@ -3,8 +3,9 @@
 //
 // When any hub agent, hub admin assistant, human hub-admin, or spoke (via hub_issue_file)
 // opens an issue on an allowlisted platform repo, Control API automatically registers a
-// watch row in `issue_watches`. Periodic discovery also picks up existing open
-// `from:<caller>` / `affects:<caller>` issues and baselines them silently so enabling
+// watch row in `issue_watches`. Periodic discovery also picks up existing open issues
+// linked to this caller (both neutral `src:hub` issues in `issue_caller_links` and legacy
+// `from:<caller>` / `affects:<caller>` issues) and baselines them silently so enabling
 // the watcher never triggers a historical wake storm.
 //
 // On each poll (or webhook-triggered checkIssue), the watcher reads issue state and
@@ -966,7 +967,7 @@ export class IssueWatcher {
       .filter((entry) => !this.isRepoOptedOut(entry));
   }
 
-  /** Discover open `from:<caller>` and `affects:<caller>` issues without overwriting explicit watches. */
+  /** Discover open issues for this caller (neutral `src:hub` linked and legacy `from:`/`affects:`) without overwriting explicit watches. */
   async discover() {
     if (!this.cfg.discoveryEnabled || !this.repos || typeof this.repos.issues !== 'function') {
       return 0;

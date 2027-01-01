@@ -6643,6 +6643,7 @@ export function buildRouter(svc) {
       body: body?.body,
       labels: body?.labels,
       caller: body?.caller,
+      affects: body?.affects,
       actor: actorOf(principal),
       edge: principal.caller,
     });

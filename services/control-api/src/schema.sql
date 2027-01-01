@@ -1673,6 +1673,33 @@ CREATE UNIQUE INDEX IF NOT EXISTS outlook_agent_mailboxes_sp_id_uidx
   ON outlook_agent_mailboxes (LOWER(service_principal_object_id))
   WHERE service_principal_object_id <> '';
 
+-- Private deployment-to-issue attribution links for neutral public issue labels (`src:hub`).
+-- Maps (repo, issue_number) to non-hub deployment caller ids (`from` / `affects`) so public
+-- platform issues carry `src:hub` without exposing deployment names, while preserving closed-issue
+-- read authorization, coordination comment authorization, list filters, and issue-watch discovery.
+CREATE TABLE IF NOT EXISTS issue_caller_links (
+  repo          text NOT NULL,
+  issue_number  integer NOT NULL CHECK (issue_number > 0),
+  caller        text NOT NULL,
+  relation      text NOT NULL CHECK (relation IN ('from', 'affects')),
+  source        text NOT NULL DEFAULT 'filed' CHECK (source IN ('filed', 'legacy')),
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (repo, issue_number, caller, relation)
+);
+CREATE INDEX IF NOT EXISTS issue_caller_links_caller_idx
+  ON issue_caller_links (lower(repo), caller, relation, issue_number DESC);
+CREATE INDEX IF NOT EXISTS issue_caller_links_issue_idx
+  ON issue_caller_links (lower(repo), issue_number);
+
+-- Tracks platform issues that have been migrated off legacy `from:<caller>`/`affects:<caller>`
+-- labels onto `src:hub`. Once migrated, legacy deployment labels no longer grant access.
+CREATE TABLE IF NOT EXISTS issue_caller_migrations (
+  repo          text NOT NULL,
+  issue_number  integer NOT NULL CHECK (issue_number > 0),
+  migrated_at   timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (repo, issue_number)
+);
+
 
 
 
