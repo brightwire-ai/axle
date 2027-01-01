@@ -714,10 +714,7 @@ export function buildMcpServer(identity: ResolvedIdentity, deps: BuildServerDeps
       inputSchema: {
         repo: REPO_ARG,
         number: NUMBER_ARG,
-        sha: z
-          .string()
-          .optional()
-          .describe('Optional expected 40-char head commit SHA to guard against races'),
+        sha: z.string().optional().describe('sha: required for customer repositories'),
       },
     },
     async (args) => {

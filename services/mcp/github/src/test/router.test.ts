@@ -94,6 +94,17 @@ function makeHarness(opts: {
     if (url.includes('/pulls/') && url.endsWith('/merge')) {
       return jsonRes({ merged: true, sha: 'a'.repeat(40), message: 'Merged' });
     }
+    if ((init?.method ?? 'GET') === 'GET' && /\/pulls\/\d+$/.test(url)) {
+      return jsonRes({
+        number: 1,
+        title: 'Customer PR',
+        state: 'open',
+        draft: false,
+        mergeable_state: 'clean',
+        head: { sha: 'a'.repeat(40), ref: 'feat' },
+        base: { ref: 'main' },
+      });
+    }
     if (url.match(/\/repos\/[^/]+\/[^/]+$/) && (init?.method ?? 'GET') === 'GET') {
       const parts = url.split('/repos/')[1] ?? 'customer-org/app';
       return jsonRes({
@@ -367,9 +378,15 @@ test('tenantPolicy gates: pull_merge default-refused on customer org, allowed on
       JSON.stringify({ allowPullMerge: true, repos: ['customer-org/app'] }),
       'utf8',
     );
-    const merged = await noPol.router.pullMerge(ALPHA_CTX, { repo: 'customer-org/app', number: 1 });
+    const merged = await noPol.router.pullMerge(ALPHA_CTX, {
+      repo: 'customer-org/app',
+      number: 1,
+      sha: 'a'.repeat(40),
+    });
     assert.equal(merged.backend, 'customer-github');
-    assert.equal(noPol.customerCalls.length, 1);
+    assert.equal(noPol.customerCalls.length, 2);
+    assert.equal(noPol.customerCalls[0]?.method, 'GET');
+    assert.equal(noPol.customerCalls[1]?.method, 'PUT');
 
     // Narrowed scope: customer-org/other is NOT in policy.repos so it does NOT route to customer-github
     const narrowed = await noPol.router.getIssue(ALPHA_CTX, {

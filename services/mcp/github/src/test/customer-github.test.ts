@@ -164,6 +164,7 @@ test('all 20 repo-scoped operations + listRepos hit exact GitHub REST/GraphQL en
         body: 'PR body',
         state: 'open',
         draft: false,
+        mergeable_state: 'clean',
         user: { login: 'alice' },
         head: { ref: 'feat/x', sha: 'a'.repeat(40), repo: { full_name: REPO } },
         base: { ref: 'main' },
@@ -782,6 +783,117 @@ test('getPullDiff pages multibyte and non-BMP text on UTF-8 character boundaries
   assert.equal(capped.returnedBytes, MAX_CONTENT_BYTES - 2);
   assert.ok(intact(capped.diff));
   assert.ok(capped.diff.startsWith(`${'b'.repeat(MAX_CONTENT_BYTES - 2)}\n... [diff truncated`));
+});
+
+const MERGE_SHA = 'a'.repeat(40);
+const OTHER_SHA = 'b'.repeat(40);
+
+function mergePullBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    number: 42,
+    title: 'Test PR',
+    state: 'open',
+    draft: false,
+    mergeable_state: 'clean',
+    head: { ref: 'feat/x', sha: MERGE_SHA, repo: { full_name: REPO } },
+    base: { ref: 'main' },
+    ...overrides,
+  };
+}
+
+test('customer pullMerge refuses a missing sha with no PUT', async () => {
+  const { client, calls } = makeClient((req) => {
+    if (req.method === 'PUT' && req.url.endsWith('/pulls/42/merge')) {
+      return jsonRes({ merged: true, sha: MERGE_SHA, message: 'merged' });
+    }
+    if (req.method === 'GET' && req.url.endsWith('/pulls/42')) {
+      return jsonRes(mergePullBody());
+    }
+    return jsonRes({ message: 'unexpected' }, 500);
+  });
+
+  await assert.rejects(
+    () => client.pullMerge(PAT_CREDS, { repo: REPO, number: 42 }),
+    (e: unknown) => e instanceof ControlApiValidationError && /sha/i.test(e.message),
+  );
+  assert.equal(calls.filter((c) => c.method === 'PUT').length, 0, 'missing sha must not PUT merge');
+});
+
+test('customer pullMerge refuses a head SHA mismatch with no PUT', async () => {
+  const { client, calls } = makeClient((req) => {
+    if (req.method === 'PUT' && req.url.endsWith('/pulls/42/merge')) {
+      return jsonRes({ merged: true, sha: OTHER_SHA, message: 'merged' });
+    }
+    if (req.method === 'GET' && req.url.endsWith('/pulls/42')) {
+      return jsonRes(mergePullBody({ head: { ref: 'feat/x', sha: OTHER_SHA } }));
+    }
+    return jsonRes({ message: 'unexpected' }, 500);
+  });
+
+  await assert.rejects(
+    () => client.pullMerge(PAT_CREDS, { repo: REPO, number: 42, sha: MERGE_SHA }),
+    (e: unknown) => e instanceof ControlApiHttpError && /head/i.test(e.message),
+  );
+  assert.equal(calls.filter((c) => c.method === 'PUT').length, 0);
+  assert.equal(calls.filter((c) => c.method === 'GET' && c.url.endsWith('/pulls/42')).length, 1);
+});
+
+test('customer pullMerge refuses a draft pull request with no PUT', async () => {
+  const { client, calls } = makeClient((req) => {
+    if (req.method === 'PUT' && req.url.endsWith('/pulls/42/merge')) {
+      return jsonRes({ merged: true, sha: MERGE_SHA, message: 'merged' });
+    }
+    if (req.method === 'GET' && req.url.endsWith('/pulls/42')) {
+      return jsonRes(mergePullBody({ draft: true }));
+    }
+    return jsonRes({ message: 'unexpected' }, 500);
+  });
+
+  await assert.rejects(
+    () => client.pullMerge(PAT_CREDS, { repo: REPO, number: 42, sha: MERGE_SHA }),
+    (e: unknown) => e instanceof ControlApiHttpError && /draft/i.test(e.message),
+  );
+  assert.equal(calls.filter((c) => c.method === 'PUT').length, 0);
+});
+
+test('customer pullMerge refuses a pull request whose mergeable_state is not clean', async () => {
+  const { client, calls } = makeClient((req) => {
+    if (req.method === 'PUT' && req.url.endsWith('/pulls/42/merge')) {
+      return jsonRes({ merged: true, sha: MERGE_SHA, message: 'merged' });
+    }
+    if (req.method === 'GET' && req.url.endsWith('/pulls/42')) {
+      return jsonRes(mergePullBody({ mergeable_state: 'blocked' }));
+    }
+    return jsonRes({ message: 'unexpected' }, 500);
+  });
+
+  await assert.rejects(
+    () => client.pullMerge(PAT_CREDS, { repo: REPO, number: 42, sha: MERGE_SHA }),
+    (e: unknown) => e instanceof ControlApiHttpError && /clean|mergeable/i.test(e.message),
+  );
+  assert.equal(calls.filter((c) => c.method === 'PUT').length, 0);
+});
+
+test('customer pullMerge merges a clean pull request when the expected head SHA matches', async () => {
+  const { client, calls } = makeClient((req) => {
+    if (req.method === 'PUT' && req.url.endsWith('/pulls/42/merge')) {
+      return jsonRes({ merged: true, sha: MERGE_SHA, message: 'Pull Request successfully merged' });
+    }
+    if (req.method === 'GET' && req.url.endsWith('/pulls/42')) {
+      return jsonRes(mergePullBody());
+    }
+    return jsonRes({ message: 'unexpected' }, 500);
+  });
+
+  const merged = (await client.pullMerge(PAT_CREDS, {
+    repo: REPO,
+    number: 42,
+    sha: MERGE_SHA,
+  })) as { merged: boolean };
+  assert.equal(merged.merged, true);
+  assert.equal(calls.filter((c) => c.method === 'GET' && c.url.endsWith('/pulls/42')).length, 1);
+  assert.equal(calls.at(-1)?.method, 'PUT');
+  assert.deepEqual(calls.at(-1)?.body, { merge_method: 'squash', sha: MERGE_SHA });
 });
 
 test('utf8OffsetSlice always moves forward, also when the limit is smaller than a character', () => {

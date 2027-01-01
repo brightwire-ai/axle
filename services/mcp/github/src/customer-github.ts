@@ -25,6 +25,7 @@ import {
   validateOptionalSha,
   validatePositiveInt,
   validateRepo,
+  validateRequiredSha,
 } from './control-api.js';
 import type { CustomerGithubCreds } from './tenants.js';
 
@@ -1254,9 +1255,30 @@ export class CustomerGithubClient {
     const repo = validateRepo(args.repo);
     const [owner, name] = repo.split('/') as [string, string];
     const num = validatePositiveInt(args.number, 'number');
-    const sha = validateOptionalSha(args.sha);
-    const payload: Record<string, unknown> = { merge_method: 'squash' };
-    if (sha) payload.sha = sha;
+    const sha = validateRequiredSha(args.sha);
+    const { data: prData } = await this.requestJson(
+      creds,
+      'GET',
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/pulls/${num}`,
+    );
+    const pr = mapPull((prData as Record<string, unknown>) ?? {});
+    const liveSha = typeof pr.headSha === 'string' ? pr.headSha.toLowerCase() : '';
+    if (!liveSha || liveSha !== sha) {
+      throw new ControlApiHttpError(
+        409,
+        `pull request ${repo}#${num} head SHA does not match the expected commit`,
+      );
+    }
+    if (pr.draft) {
+      throw new ControlApiHttpError(409, `pull request ${repo}#${num} is a draft`);
+    }
+    if (pr.mergeableState !== 'clean') {
+      throw new ControlApiHttpError(
+        409,
+        `pull request ${repo}#${num} mergeable_state is not clean`,
+      );
+    }
+    const payload: Record<string, unknown> = { merge_method: 'squash', sha };
     const { data, secrets } = await this.requestJson(
       creds,
       'PUT',
