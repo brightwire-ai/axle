@@ -11,9 +11,10 @@ python3 -c 'import yaml' 2>/dev/null || fail "python yaml is required"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 crd_tag="v3.6.7"
+crd_dir="${REPO_DIR}/charts/test-fixtures/argocd/${crd_tag}"
 for f in applicationset-crd.yaml appproject-crd.yaml application-crd.yaml; do
-  curl -fsSL "https://raw.githubusercontent.com/argoproj/argo-cd/${crd_tag}/manifests/crds/${f}" -o "$tmp/$f" \
-    || fail "could not download Argo CD ${crd_tag} ${f}"
+  [ -s "${crd_dir}/${f}" ] || fail "missing vendored Argo CD ${crd_tag} ${f}"
+  cp "${crd_dir}/${f}" "$tmp/$f"
 done
 
 vals=$(mktemp)
@@ -219,7 +220,7 @@ PY
 
 for name in default tenants azure; do
   [ -s "$tmp/argo-${name}.yaml" ] || fail "no Argo documents in ${name}"
-  kubeconform -strict -summary -kubernetes-version 1.31.0 \
+  kubeconform_validate -strict -summary -kubernetes-version 1.31.0 \
     -schema-location "$tmp/schemas/{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json" \
     "$tmp/argo-${name}.yaml" || fail "kubeconform Argo CD ${crd_tag} (${name})"
 done

@@ -172,6 +172,6 @@ assert_grep 'not both' "$err" "both-sources message"
 
 if [ -n "${KUBECONFORM}" ]; then
   render "${base[@]}" --set-string "render.jwtPublicKey=${PEM}" --set render.autoscaling.enabled=true > "$out"
-  "${KUBECONFORM}" -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$out" || fail "kubeconform"
+  kubeconform_validate -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$out" || fail "kubeconform"
 fi
 pass

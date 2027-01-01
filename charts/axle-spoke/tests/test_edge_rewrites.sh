@@ -107,8 +107,8 @@ edge:
       replacePrefix: /kiosk/exhibit
 YAML
 if [ -n "${KUBECONFORM}" ]; then
-  render "${common[@]}" -f "$vals" | "${KUBECONFORM}" -strict -ignore-missing-schemas -schema-location default \
-    -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+  render "${common[@]}" -f "$vals" | kubeconform_validate -strict -ignore-missing-schemas -schema-location default \
+    -schema-location crd-catalog \
     -kubernetes-version 1.31.0 >/dev/null || fail "kubeconform rejected the render"
 fi
 pass

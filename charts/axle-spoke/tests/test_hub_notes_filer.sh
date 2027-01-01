@@ -92,7 +92,7 @@ render -f "$tmp/v.yaml" "${HUB[@]}" "${HTTP[@]}" > "$tmp/off.yaml"
 assert_not_grep "hub-notes-filer" "$tmp/off.yaml" "filer off renders no container"
 
 if [ -n "${KUBECONFORM}" ]; then
-  "${KUBECONFORM}" -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$tmp/on.yaml" || fail "kubeconform"
+  kubeconform_validate -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$tmp/on.yaml" || fail "kubeconform"
 fi
 
 pass

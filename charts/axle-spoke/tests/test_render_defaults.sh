@@ -35,8 +35,8 @@ assert_grep 'axle.dev/managed-by: argo' "$out" "managed-by label on Namespace"
 
 if [ -n "${KUBECONFORM}" ] && [ -x "${KUBECONFORM}" ]; then
   render > "$out"
-  "${KUBECONFORM}" -strict -kubernetes-version 1.31.0 -schema-location default \
-    -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+  kubeconform_validate -strict -kubernetes-version 1.31.0 -schema-location default \
+    -schema-location crd-catalog \
     "$out" || fail "kubeconform"
 else
   echo "note: kubeconform not found; schema validation skipped"

@@ -128,8 +128,8 @@ grep -q 'databaseReadonlyJobs.podLabels must name at least one label' "$nil.err"
   || fail "template error must name the selector: $(cat "$nil.err")"
 
 if [ -n "${KUBECONFORM}" ]; then
-  "${KUBECONFORM}" -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$on" || fail "kubeconform"
-  "${KUBECONFORM}" -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$custom" || fail "kubeconform custom labels"
+  kubeconform_validate -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$on" || fail "kubeconform"
+  kubeconform_validate -strict -ignore-missing-schemas -kubernetes-version 1.31.0 "$custom" || fail "kubeconform custom labels"
 fi
 
 pass
