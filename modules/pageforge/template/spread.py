@@ -156,13 +156,37 @@ def _escape(text: str) -> str:
     return "".join("\\" + c if c in "\\#$*_`<>@[]" else c for c in text)
 
 
+def _typst_string(text: str) -> str:
+    """Typst string literal. Only \\ and \" need escaping in strings."""
+    out = ['"']
+    for ch in text:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ord(ch) < 32:
+            out.append(f"\\u{{{ord(ch):x}}}")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
 def _region_typst(region: dict, assets: dict) -> list[str]:
     box = region["box"]
+    copy = region.get("text", "")
     meta = (
         f'#metadata((region: "{region["id"]}", kind: "{region["kind"]}", '
         f"box: (x: {box['x']}, y: {box['y']}, w: {box['w']}, h: {box['h']}, "
         f"page: {box['page']}), "
-        f"placeholder: {str(bool(region.get('placeholder', False))).lower()})) "
+        f"placeholder: {str(bool(region.get('placeholder', False))).lower()}, "
+        f"text: {_typst_string(copy)})) "
         f"<region-{region['id']}>"
     )
     lines = [meta]
@@ -180,7 +204,7 @@ def _region_typst(region: dict, assets: dict) -> list[str]:
         )
         return lines
     size, weight, color = _style_for(region)
-    body = _escape(region.get("text", ""))
+    body = _typst_string(copy)
     if size >= SCALE["display"]:
         leading = "0.42em"
     elif size >= SCALE["h1"]:
@@ -189,7 +213,7 @@ def _region_typst(region: dict, assets: dict) -> list[str]:
         leading = "0.65em"
     content = (
         f"par(leading: {leading}, text(size: {size}pt, weight: {weight}, "
-        f"fill: {_hex_to_typst(color)})[{body}])"
+        f"fill: {_hex_to_typst(color)})[#{body}])"
     )
     # First-line ascender allowance: Typst's default top-edge is the cap
     # height, so ascenders (h, d, l — ~0.03em in Manrope, plus antialias)

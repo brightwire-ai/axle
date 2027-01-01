@@ -11,8 +11,9 @@ card C04's deliverable (three reference-informed wireframes, Casey
 pick). Nothing in this file decides composition.
 
 Markdown subset: the spec validator already rejects HTML/JSX/colors.
-This generator renders text conservatively — escaped plain text with
-*emphasis* and **strong** only; everything else stays literal.
+This generator renders text conservatively — string-literal plain text
+with *emphasis* and **strong** only; everything else stays literal.
+Copy is never parsed as Typst markup.
 """
 
 from __future__ import annotations
@@ -21,18 +22,35 @@ import re
 
 from modules.pageforge.spec.collateral_spec import validate
 
-_TYPST_ESCAPES = {c: "\\" + c for c in "\\#$*_`<>@[]"}
 _STRONG = re.compile(r"\*\*(.+?)\*\*")
 _EMPH = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
 
 
-def _escape(text):
-    return "".join(_TYPST_ESCAPES.get(c, c) for c in text)
+def _typst_string(text):
+    """Typst string literal. Only \\\\ and \" need escaping in strings."""
+    out = ['"']
+    for ch in text:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ord(ch) < 32:
+            out.append(f"\\u{{{ord(ch):x}}}")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
 
 
 def _markdown(text):
-    """Escaped text with **strong** -> #strong[], *emph* -> #emph[]."""
-    out = []
+    """Code-mode content: string pieces plus strong("...") / emph("...")."""
+    parts = []
     pos = 0
     tokens = sorted(
         [(m.start(), m.end(), "strong", m.group(1)) for m in _STRONG.finditer(text)]
@@ -42,12 +60,14 @@ def _markdown(text):
     for start, end, kind, inner in tokens:
         if start < last_end:
             continue  # overlapping match already consumed
-        out.append(_escape(text[pos:start]))
-        out.append(f"#{kind}[{_escape(inner)}]")
+        if start > pos:
+            parts.append(_typst_string(text[pos:start]))
+        parts.append(f"{kind}({_typst_string(inner)})")
         pos = end
         last_end = end
-    out.append(_escape(text[pos:]))
-    return "".join(out)
+    if pos < len(text) or not parts:
+        parts.append(_typst_string(text[pos:]))
+    return " + ".join(parts)
 
 
 _SIZES = {"entry": "24pt", "ask": "14pt", "stat": "18pt"}
@@ -65,18 +85,20 @@ def generate(spec):
     pages = {1: [], 2: []}
     for region in spec["regions"]:
         box = region["box"]
+        copy = region.get("text", "")
         meta = (
             f'#metadata((region: "{region["id"]}", kind: "{region["kind"]}", '
             f"box: (x: {box['x']}, y: {box['y']}, w: {box['w']}, h: {box['h']}), "
-            f"placeholder: {str(bool(region.get('placeholder', False))).lower()})) "
+            f"placeholder: {str(bool(region.get('placeholder', False))).lower()}, "
+            f"text: {_typst_string(copy)})) "
             f"<region-{region['id']}>"
         )
         size = _SIZES.get(region["kind"], "11pt")
-        body = _markdown(region.get("text", ""))
+        body = _markdown(copy)
         place = (
             f"#place(dx: {box['x']}mm, dy: {box['y']}mm, "
             f"block(width: {box['w']}mm, height: {box['h']}mm, clip: false, "
-            f"text(size: {size})[{body}]))"
+            f"text(size: {size})[#{body}]))"
         )
         pages[box["page"]].append(meta)
         pages[box["page"]].append(place)
