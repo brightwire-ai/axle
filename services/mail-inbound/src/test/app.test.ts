@@ -409,6 +409,33 @@ describe('mail-inbound app', () => {
     assert.equal(storageCalls.length, 0);
   });
 
+  it('returns 401 when a file part arrives before an invalid signature', async () => {
+    const fields = baseFields({ signature: '00', 'attachment-count': '1' });
+    const boundary = '----axlefilefirst';
+    const chunks: Buffer[] = [
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="attachment-1"; filename="a.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+      ),
+      Buffer.alloc(4096, 1),
+      Buffer.from('\r\n'),
+    ];
+    for (const [k, v] of Object.entries(fields)) {
+      chunks.push(
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`),
+      );
+    }
+    chunks.push(Buffer.from(`--${boundary}--\r\n`));
+    const r = await postRaw(
+      'alpha',
+      { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      Buffer.concat(chunks),
+    );
+    assert.equal(r.status, 401);
+    assert.deepEqual(r.json, { error: 'signature' });
+    assert.equal(gwCalls.length, 0);
+    assert.equal(storageCalls.length, 0);
+  });
+
   it('404 for malformed slugs before any parsing', async () => {
     for (const s of ['Alpha', 'a', '..', 'x_y', 'a'.repeat(30)]) {
       const r = await post(s, multipart(baseFields()));

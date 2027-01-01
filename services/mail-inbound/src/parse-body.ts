@@ -1,12 +1,12 @@
 /**
  * Bounded request-body parsing for the inbound webhook. The overall byte cap
- * is enforced from Content-Length and while streaming. Multipart signature
- * fields are verified as soon as they are complete; attachment bytes are
- * written to a per-request temp directory only after that check succeeds, or
- * spilled there under the same cap when a file part arrives first.
+ * is enforced from Content-Length and while streaming. File parts that arrive
+ * before the signature fields are held in a bounded memory buffer. The
+ * signature is verified as soon as those fields are complete. Attachment bytes
+ * are written to a per-request temp directory only after that check succeeds.
  */
 
-import { createWriteStream, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -133,11 +133,11 @@ function fieldsFromUrlencoded(buf: Buffer): FormFields {
   return fields;
 }
 
-interface SpooledFile {
+interface HeldFile {
   fieldname: string;
   filename: string;
   contentType: string;
-  path: string;
+  chunks: Buffer[];
 }
 
 export async function parseInboundBody(
@@ -195,7 +195,7 @@ function parseMultipart(
 ): Promise<ParseResult> {
   return new Promise((resolve) => {
     const fields: FormFields = {};
-    const spooled: SpooledFile[] = [];
+    const held: HeldFile[] = [];
     let fileBytesStored = 0;
     let workDir: string | null = null;
     let settled = false;
@@ -204,7 +204,6 @@ function parseMultipart(
     let parseError: string | null = null;
     let pendingFiles = 0;
     let parserClosed = false;
-    let fileSeq = 0;
 
     const cleanupDir = () => {
       if (workDir) {
@@ -242,23 +241,37 @@ function parseMultipart(
         signature = verifySignature(fields as SignatureFields, verify);
       }
       if (!signature.ok) {
+        held.length = 0;
         fileBytesStored = 0;
         fail(401, 'signature', signature.reason);
         return;
       }
       try {
-        const files: IncomingFile[] = spooled
-          .filter((f) => /^attachment-\d+$/.test(f.fieldname))
-          .map((f) => ({
-            filename: f.filename || f.fieldname,
-            contentType: f.contentType,
-            buffer: readFileSync(f.path),
-          }));
+        const files = spillHeld();
         cleanupDir();
         finish({ ok: true, fields, files, fileBytesStored });
       } catch {
         fail(400, 'bad multipart');
       }
+    };
+
+    const spillHeld = (): IncomingFile[] => {
+      if (held.length === 0) return [];
+      if (!workDir) workDir = mkdtempSync(join(limits.tmpDir ?? tmpdir(), 'mail-inbound-'));
+      const files: IncomingFile[] = [];
+      for (const [i, file] of held.entries()) {
+        const path = join(workDir, `part-${i}`);
+        const buf = Buffer.concat(file.chunks);
+        writeFileSync(path, buf);
+        fileBytesStored += buf.length;
+        files.push({
+          filename: file.filename || file.fieldname,
+          contentType: file.contentType,
+          buffer: readFileSync(path),
+        });
+      }
+      held.length = 0;
+      return files;
     };
 
     const tryVerify = () => {
@@ -271,8 +284,7 @@ function parseMultipart(
         return;
       signature = verifySignature(fields as SignatureFields, verify);
       if (!signature.ok) {
-        cleanupDir();
-        spooled.length = 0;
+        held.length = 0;
         fileBytesStored = 0;
       }
     };
@@ -330,32 +342,30 @@ function parseMultipart(
         return;
       }
 
-      if (!workDir) workDir = mkdtempSync(join(limits.tmpDir ?? tmpdir(), 'mail-inbound-'));
-      const path = join(workDir, `part-${fileSeq++}`);
-      const out = createWriteStream(path);
+      const chunks: Buffer[] = [];
+      let size = 0;
+      const slot: HeldFile = {
+        fieldname,
+        filename: info.filename || fieldname,
+        contentType: info.mimeType || 'application/octet-stream',
+        chunks,
+      };
+      held.push(slot);
       file.on('data', (chunk: Buffer) => {
-        fileBytesStored += chunk.length;
+        if (signature && !signature.ok) return;
+        size += chunk.length;
+        if (size > limits.maxFileBytes) limitHit = 413;
+        chunks.push(chunk);
       });
-      file.pipe(out);
       file.on('limit', () => {
         limitHit = 413;
       });
-      out.on('error', () => {
-        parseError = 'bad multipart';
-      });
-      out.on('close', () => {
+      file.on('end', () => {
         pendingFiles--;
         if (file.truncated) limitHit = 413;
         if (signature && !signature.ok) {
-          maybeFinish();
-          return;
+          slot.chunks = [];
         }
-        spooled.push({
-          fieldname,
-          filename: info.filename || fieldname,
-          contentType: info.mimeType || 'application/octet-stream',
-          path,
-        });
         maybeFinish();
       });
     });

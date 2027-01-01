@@ -23,10 +23,12 @@ route for `agents@<slug>.<MAIL_DOMAIN_SUFFIX>` forwards each message as a
    and `X-Axle-Tenant: <slug>`.
 
 Single replica; stateless except for the in-memory replay cache and rate
-counters. The webhook signature is checked as soon as `timestamp`, `token`,
-and `signature` are parsed. Attachment parts are written under `/tmp` only
-within the request size caps, then removed before the response. The container
-root filesystem stays read-only.
+counters. File parts that arrive before `timestamp`, `token`, and `signature`
+are held in a bounded memory buffer. The webhook signature is checked as soon
+as those fields are parsed, and an invalid signature returns 401 regardless of
+part order. Attachment parts are written under `/tmp` only after that check
+succeeds and only within the request size caps, then removed before the
+response. The container root filesystem stays read-only.
 
 ## Mailgun response contract
 
