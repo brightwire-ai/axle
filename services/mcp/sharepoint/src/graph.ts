@@ -215,6 +215,15 @@ export async function graphFetch(
   }
 }
 
+/** Drain an upstream error body without copying it into the thrown message. */
+async function drainBody(res: Response): Promise<void> {
+  await res.text().catch(() => '');
+}
+
+function graphHttpError(label: string, status: number): Error {
+  return new Error(`${label} → HTTP ${status}`);
+}
+
 export async function graphJson<T>(
   creds: TenantCreds,
   path: string,
@@ -222,10 +231,8 @@ export async function graphJson<T>(
 ): Promise<T> {
   const res = await graphFetch(creds, path, init);
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(
-      `Graph ${init?.method ?? 'GET'} ${path} → HTTP ${res.status}: ${text.slice(0, 300)}`,
-    );
+    await drainBody(res);
+    throw graphHttpError(`Graph ${init?.method ?? 'GET'} ${path}`, res.status);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -693,8 +700,8 @@ export async function downloadItem(
     { redirect: 'follow' },
   );
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Graph download → HTTP ${res.status}: ${text.slice(0, 300)}`);
+    await drainBody(res);
+    throw graphHttpError('Graph download', res.status);
   }
 
   const contentType = res.headers.get('content-type') ?? 'application/octet-stream';
@@ -767,8 +774,8 @@ export async function openRangedItem(
       whole = buf;
       return buf.subarray(start, end);
     }
-    const text = await res.text().catch(() => '');
-    throw new Error(`Graph download → HTTP ${res.status}: ${text.slice(0, 300)}`);
+    await drainBody(res);
+    throw graphHttpError('Graph download', res.status);
   };
   return { name: meta.name ?? '', size, parentId: meta.parentReference?.id ?? null, read };
 }
@@ -1311,8 +1318,8 @@ export async function deleteItem(
   const path = `/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}`;
   const res = await graphFetch(creds, path, { method: 'DELETE' });
   if (!res.ok && res.status !== 204) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Graph DELETE ${path} → HTTP ${res.status}: ${text.slice(0, 300)}`);
+    await drainBody(res);
+    throw graphHttpError(`Graph DELETE ${path}`, res.status);
   }
   return { deleted: true, id: itemId, name: meta.name };
 }
@@ -1626,8 +1633,8 @@ export async function copyItem(
   });
 
   if (res.status !== 202 && res.status !== 200) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Graph POST ${path} → HTTP ${res.status}: ${text.slice(0, 300)}`);
+    await drainBody(res);
+    throw graphHttpError(`Graph POST ${path}`, res.status);
   }
 
   const monitorUrl = res.headers.get('Location') || res.headers.get('location') || undefined;
@@ -2394,8 +2401,8 @@ async function readCreatedSite(
       `Timed out after ${timeoutMs}ms waiting for Graph site create (last HTTP ${lastStatus}); no site was deleted`,
     );
   }
-  const text = res.bodyUsed ? '' : await res.text().catch(() => '');
-  throw new Error(`Graph POST /beta/sites → HTTP ${res.status}: ${text.slice(0, 300)}`);
+  if (!res.bodyUsed) await drainBody(res);
+  throw graphHttpError('Graph POST /beta/sites', res.status);
 }
 
 /** Add group members after the site exists. Failures are notes; the group is not deleted. */
@@ -2587,8 +2594,8 @@ export async function deleteSite(
 
   const groupRes = await graphFetch(creds, groupPath);
   if (!groupRes.ok) {
-    const text = await groupRes.text().catch(() => '');
-    throw new Error(`Graph GET ${groupPath} → HTTP ${groupRes.status}: ${text.slice(0, 300)}`);
+    await drainBody(groupRes);
+    throw graphHttpError(`Graph GET ${groupPath}`, groupRes.status);
   }
   const group = (await groupRes.json()) as GraphGroupIdentity;
   assertGroupMatchesDeleteConfirmation(group, validated);
@@ -2596,8 +2603,8 @@ export async function deleteSite(
   const rootPath = `/groups/${encodeURIComponent(validated.groupId)}/sites/root`;
   const rootRes = await graphFetch(creds, rootPath);
   if (!rootRes.ok) {
-    const text = await rootRes.text().catch(() => '');
-    throw new Error(`Graph GET ${rootPath} → HTTP ${rootRes.status}: ${text.slice(0, 300)}`);
+    await drainBody(rootRes);
+    throw graphHttpError(`Graph GET ${rootPath}`, rootRes.status);
   }
   const rootSite = (await rootRes.json()) as GraphSite;
   const siteUrl = assertRootSiteUrlMatches(rootSite, validated.confirmSiteUrl);
@@ -2606,8 +2613,8 @@ export async function deleteSite(
   const deletePath = `/groups/${encodeURIComponent(validated.groupId)}`;
   const delRes = await graphFetch(creds, deletePath, { method: 'DELETE' });
   if (!delRes.ok && delRes.status !== 204) {
-    const text = await delRes.text().catch(() => '');
-    throw new Error(`Graph DELETE ${deletePath} → HTTP ${delRes.status}: ${text.slice(0, 300)}`);
+    await drainBody(delRes);
+    throw graphHttpError(`Graph DELETE ${deletePath}`, delRes.status);
   }
   // Drain body if any (204 typically empty)
   await delRes.text().catch(() => '');

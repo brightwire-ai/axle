@@ -74,4 +74,18 @@ describe('GET /kiosk/[...path]', () => {
     const res = await GET(req(), ctx(['demo', 'index.html']));
     expect(res.status).toBe(404);
   });
+
+  it('returns a fixed 502 message and logs the read failure', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    kioskMock.readKioskFile.mockRejectedValue(
+      new Error('bucket gs://internal-bucket/kiosk/demo failed'),
+    );
+    const res = await GET(req(), ctx(['demo', 'index.html']));
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'kiosk read failed' });
+    const logged = spy.mock.calls.map((c) => c.join(' ')).join('\n');
+    expect(logged).toContain('kiosk read failed');
+    expect(logged).toContain('internal-bucket');
+    spy.mockRestore();
+  });
 });

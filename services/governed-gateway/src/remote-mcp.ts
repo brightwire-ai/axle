@@ -4,7 +4,7 @@
  * enforces tenant binding, allowedPersonas, read-only mode, and allowedTools, and filters tools/list.
  */
 
-import net from 'node:net';
+import { BlockList, isIP } from 'node:net';
 
 export interface RemoteConnectorConfig {
   id: string;
@@ -45,19 +45,116 @@ const BLOCKED_HOSTS = new Set([
   'metadata.goog',
 ]);
 
-function isPrivateIpv4(ip: string): boolean {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255))
-    return true;
-  const a = parts[0] ?? 0;
-  const b = parts[1] ?? 0;
-  if (a === 0 || a === 10 || a === 127) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a >= 224) return true;
-  return false;
+const PRIVATE = new BlockList();
+for (const [net, bits] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
+  ['224.0.0.0', 4],
+  ['240.0.0.0', 4],
+] as const) {
+  PRIVATE.addSubnet(net, bits, 'ipv4');
+}
+for (const [net, bits] of [
+  ['::', 128],
+  ['::1', 128],
+  ['fc00::', 7],
+  ['fe80::', 10],
+  ['fec0::', 10],
+  ['ff00::', 8],
+  ['2001:db8::', 32],
+] as const) {
+  PRIVATE.addSubnet(net, bits, 'ipv6');
+}
+
+function stripIpHost(host: string): string {
+  const h = host.trim().toLowerCase().replace(/\.$/, '');
+  if (h.startsWith('[') && h.endsWith(']') && h.length > 2) return h.slice(1, -1);
+  return h;
+}
+
+function expandIpv6(ip: string): number[] | null {
+  const bare = (ip.split('%')[0] ?? ip).toLowerCase();
+  if (isIP(bare) !== 6) return null;
+  const [leftRaw, rightRaw] = bare.split('::');
+  const left = leftRaw ? leftRaw.split(':') : [];
+  const right = rightRaw ? rightRaw.split(':') : [];
+  const mappedTail = (parts: string[]): string[] => {
+    if (parts.length === 0) return parts;
+    const last = parts[parts.length - 1] ?? '';
+    if (!last.includes('.')) return parts;
+    const v4 = last.split('.').map(Number);
+    if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return parts;
+    const hi = ((v4[0] ?? 0) << 8) | (v4[1] ?? 0);
+    const lo = ((v4[2] ?? 0) << 8) | (v4[3] ?? 0);
+    return [...parts.slice(0, -1), hi.toString(16), lo.toString(16)];
+  };
+  const l = mappedTail(left);
+  const r = mappedTail(right);
+  let parts: string[];
+  if (bare.includes('::')) {
+    const missing = 8 - (l.length + r.length);
+    if (missing < 1) return null;
+    parts = [...l, ...Array(missing).fill('0'), ...r];
+  } else {
+    parts = l;
+  }
+  if (parts.length !== 8 || parts.some((p) => !/^[0-9a-f]{1,4}$/i.test(p))) return null;
+  return parts.map((p) => Number.parseInt(p, 16));
+}
+
+function hextetsToIpv4(hi: number, lo: number): string {
+  return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+}
+
+function embeddedIpv4(ip: string): string | null {
+  const h = expandIpv6(ip);
+  if (!h) return null;
+  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0xffff) {
+    return hextetsToIpv4(h[6] ?? 0, h[7] ?? 0);
+  }
+  // Deprecated IPv4-compatible form ::a.b.c.d (::/96), excluding :: and ::1.
+  if (
+    h[0] === 0 &&
+    h[1] === 0 &&
+    h[2] === 0 &&
+    h[3] === 0 &&
+    h[4] === 0 &&
+    h[5] === 0 &&
+    !((h[6] ?? 0) === 0 && ((h[7] ?? 0) === 0 || (h[7] ?? 0) === 1))
+  ) {
+    return hextetsToIpv4(h[6] ?? 0, h[7] ?? 0);
+  }
+  // IPv4-translated form ::ffff:0:a.b.c.d.
+  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0xffff && h[5] === 0) {
+    return hextetsToIpv4(h[6] ?? 0, h[7] ?? 0);
+  }
+  if (h[0] === 0x64 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) {
+    return hextetsToIpv4(h[6] ?? 0, h[7] ?? 0);
+  }
+  if (h[0] === 0x2002) {
+    return hextetsToIpv4(h[1] ?? 0, h[2] ?? 0);
+  }
+  return null;
+}
+
+function isBlockedAddress(raw: string): boolean {
+  const ip = stripIpHost(raw);
+  const mapped = embeddedIpv4(ip);
+  if (mapped) return isBlockedAddress(mapped);
+  const kind = isIP(ip);
+  if (kind === 4) return PRIVATE.check(ip, 'ipv4');
+  if (kind === 6) return PRIVATE.check(ip, 'ipv6');
+  return true;
 }
 
 /** Defense-in-depth URL guard inside governed-gateway before forwarding upstream. */
@@ -70,26 +167,12 @@ export function isSafeRemoteUpstreamUrl(raw: string): boolean {
   }
   if (u.protocol !== 'https:') return false;
   if (u.username || u.password) return false;
-  const host = u.hostname.toLowerCase().replace(/\.$/, '');
+  const host = stripIpHost(u.hostname);
   if (!host || BLOCKED_HOSTS.has(host) || BLOCKED_HOST_SUFFIXES.some((s) => host.endsWith(s))) {
     return false;
   }
-  const kind = net.isIP(host);
-  if (kind === 4) return !isPrivateIpv4(host);
-  if (kind === 6) {
-    const l = host.toLowerCase();
-    if (
-      l === '::1' ||
-      l === '::' ||
-      l.startsWith('fc') ||
-      l.startsWith('fd') ||
-      /^fe[89ab]/.test(l)
-    ) {
-      return false;
-    }
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(l);
-    if (mapped?.[1]) return !isPrivateIpv4(mapped[1]);
-  }
+  const kind = isIP(host);
+  if (kind === 4 || kind === 6) return !isBlockedAddress(host);
   return true;
 }
 

@@ -5,6 +5,7 @@ import { isDatasetPubliclyReadable } from '@/lib/datasets/audience';
 import type { StructuredQuery } from '@/lib/datasets/duck';
 import { getDatasetManifest } from '@/lib/datasets/resolve';
 import { runNamedDatasetQuery } from '@/lib/datasets/run-structured-query';
+import { publicClientAddress } from '@/lib/public-client-address';
 import { takeToken } from '@/lib/public-rate-limit';
 import { enforceResultByteCap, publicError, publicJson, withTimeout } from '@/lib/public-response';
 
@@ -16,12 +17,6 @@ export { extractDatasetRefs, isDatasetAllowed };
 export const DATASET_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 const QUERY_TIMEOUT_MS = 25_000;
-
-function clientIp(req: NextRequest): string {
-  const xff = req.headers.get('x-forwarded-for');
-  if (xff) return xff.split(',')[0]?.trim() || 'unknown';
-  return req.headers.get('x-real-ip') || 'unknown';
-}
 
 /**
  * Public dataset query — no session.
@@ -58,7 +53,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ nam
   }
 
   // Soft rate limit per token (+ IP) — best-effort in-process bucket.
-  const rl = takeToken(`pubq:${token}:${clientIp(req)}`, {
+  const rl = takeToken(`pubq:${token}:${publicClientAddress(req.headers)}`, {
     capacity: 30,
     refillPerMs: 30 / 60_000,
   });

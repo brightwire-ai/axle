@@ -9,6 +9,7 @@
  * tenant's creds (passed in by the resolver) — there is no ambient/default
  * endpoint.
  */
+import { twentyHttpError } from './errors.js';
 import type { TenantCreds } from './tenants.js';
 
 const TIMEOUT_MS = 15000;
@@ -163,7 +164,7 @@ async function twentyFetch(
       }
       const body = await res.text();
       if (!res.ok) {
-        throw new Error(`Twenty HTTP ${res.status} (${creds.slug}): ${body.slice(0, 300)}`);
+        throw twentyHttpError(res.status, creds.slug, body);
       }
       return body ? JSON.parse(body) : {};
     }
@@ -401,8 +402,7 @@ export async function listObjectMetadata(creds: TenantCreds): Promise<any[]> {
       signal: ctrl.signal,
     });
     const body = await res.text();
-    if (!res.ok)
-      throw new Error(`Twenty open-api HTTP ${res.status} (${creds.slug}): ${body.slice(0, 300)}`);
+    if (!res.ok) throw twentyHttpError(res.status, creds.slug, body, 'Twenty open-api');
     const spec = body ? JSON.parse(body) : {};
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
     const schemas: Record<string, any> = spec?.components?.schemas ?? {};

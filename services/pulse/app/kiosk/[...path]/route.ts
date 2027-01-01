@@ -38,9 +38,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ pat
       },
     });
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'kiosk read failed' },
-      { status: 502 },
-    );
+    const detail = e instanceof Error ? e.message : String(e);
+    console.error(`kiosk read failed: ${detail}`);
+    return NextResponse.json({ error: 'kiosk read failed' }, { status: 502 });
   }
 }
