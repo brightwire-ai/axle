@@ -40,6 +40,8 @@ import {
   listObjectsPage,
   normalizeDepth,
   updateObject,
+  validateObjectName,
+  validateRecordId,
 } from './twenty.js';
 import { WriteModePolicy } from './writemode.js';
 
@@ -301,6 +303,7 @@ export function buildMcpServer(
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
     async (a: any) => {
       try {
+        const object = validateObjectName(a.object);
         if (a.cursor && a.startingAfter && a.cursor !== a.startingAfter) {
           return err(
             'Invalid pagination: cursor and startingAfter must not have different values.',
@@ -315,7 +318,7 @@ export function buildMcpServer(
         const compact = Boolean(a.compact);
         const depth = normalizeDepth(a.depth ?? (compact ? 0 : 1));
         const limit: number = a.limit ?? 20;
-        const page = await listObjectsPage(resolver.credsFor(slug), a.object, {
+        const page = await listObjectsPage(resolver.credsFor(slug), object, {
           search: a.search,
           filter: a.filter,
           orderBy: a.orderBy,
@@ -324,7 +327,7 @@ export function buildMcpServer(
           startingAfter,
           endingBefore: a.endingBefore,
         });
-        const projected = projectRecords(page.records, a.object, {
+        const projected = projectRecords(page.records, object, {
           fields: a.fields,
           compact,
         });
@@ -363,8 +366,10 @@ export function buildMcpServer(
     // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
     async (a: any) => {
       try {
+        const object = validateObjectName(a.object);
+        const id = validateRecordId(a.id);
         return ok(
-          clip(await getObject(resolver.credsFor(slug), a.object, a.id, { depth: a.depth ?? 1 })) ||
+          clip(await getObject(resolver.credsFor(slug), object, id, { depth: a.depth ?? 1 })) ||
             '(not found)',
         );
       } catch (e) {
@@ -387,18 +392,17 @@ export function buildMcpServer(
     async (a: any) => {
       if (!writePolicy.can(slug, 'create')) return deny('create');
       try {
-        const created = await createObject(resolver.credsFor(slug), a.object, a.data ?? {});
+        const object = validateObjectName(a.object);
+        const created = await createObject(resolver.credsFor(slug), object, a.data ?? {});
         audit(
           slug,
           'crm_create_record',
-          a.object,
+          object,
           created?.id ?? null,
           Object.keys(a.data ?? {}),
           auditMeta,
         );
-        return ok(
-          `Created ${a.object} record (id: ${created?.id ?? '?'}).\n${clip(created, 4000)}`,
-        );
+        return ok(`Created ${object} record (id: ${created?.id ?? '?'}).\n${clip(created, 4000)}`);
       } catch (e) {
         return await writeErr(e, resolver, slug, a.object);
       }
@@ -420,9 +424,11 @@ export function buildMcpServer(
     async (a: any) => {
       if (!writePolicy.can(slug, 'update')) return deny('update');
       try {
-        const updated = await updateObject(resolver.credsFor(slug), a.object, a.id, a.data ?? {});
-        audit(slug, 'crm_update_record', a.object, a.id, Object.keys(a.data ?? {}), auditMeta);
-        return ok(`Updated ${a.object} ${a.id}.\n${clip(updated, 4000)}`);
+        const object = validateObjectName(a.object);
+        const id = validateRecordId(a.id);
+        const updated = await updateObject(resolver.credsFor(slug), object, id, a.data ?? {});
+        audit(slug, 'crm_update_record', object, id, Object.keys(a.data ?? {}), auditMeta);
+        return ok(`Updated ${object} ${id}.\n${clip(updated, 4000)}`);
       } catch (e) {
         return await writeErr(e, resolver, slug, a.object);
       }
@@ -443,9 +449,11 @@ export function buildMcpServer(
     async (a: any) => {
       if (!writePolicy.can(slug, 'delete')) return deny('delete');
       try {
-        await deleteObject(resolver.credsFor(slug), a.object, a.id);
-        audit(slug, 'crm_delete_record', a.object, a.id, [], auditMeta);
-        return ok(`Deleted ${a.object} ${a.id}.`);
+        const object = validateObjectName(a.object);
+        const id = validateRecordId(a.id);
+        await deleteObject(resolver.credsFor(slug), object, id);
+        audit(slug, 'crm_delete_record', object, id, [], auditMeta);
+        return ok(`Deleted ${object} ${id}.`);
       } catch (e) {
         return err(safeErr(e));
       }
