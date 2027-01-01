@@ -3,16 +3,35 @@ import { auth } from '@/lib/auth';
 import type { PulseUser } from '@/lib/auth-types';
 import {
   type BuildAcceptanceLine,
+  type BuildAcceptanceRecord,
   decideBuildAcceptanceViewer,
   isValidBuildId,
   isValidCommitSha,
 } from '@/lib/build-acceptance';
 import { ControlApiError, controlApi } from '@/lib/control-api';
 import { humanAccessFor } from '@/lib/human/token';
+import { BODY_LIMITS, isRequestBodyTooLarge, readJsonLimited } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
 type RouteContext = { params: Promise<{ buildId: string }> };
+
+const SAFE_ACCEPTANCE_REASONS = new Set([
+  'only the build requester or an authorized tenant approver may accept this build',
+  'build requester is unknown',
+  'a service account cannot accept a build',
+  'read-only operator sessions cannot accept a build',
+  'verified user identity is required to accept a build',
+  'build acceptance already recorded for this commit',
+]);
+
+function safeAcceptanceReason(message: string): string | null {
+  const reason = message.trim();
+  if (!reason || reason.length > 200) return null;
+  if (SAFE_ACCEPTANCE_REASONS.has(reason)) return reason;
+  if (/already accepted/i.test(reason) && !/[\\/]/.test(reason)) return reason;
+  return null;
+}
 
 function acceptanceFailure(e: unknown): NextResponse {
   if (e instanceof ControlApiError) {
@@ -22,22 +41,27 @@ function acceptanceFailure(e: unknown): NextResponse {
         { status: 503 },
       );
     }
+    console.error(`build acceptance Control API failure status=${e.status}: ${e.message}`);
     if (e.status === 400 || e.status === 403 || e.status === 404 || e.status === 409) {
-      return NextResponse.json({ error: e.message }, { status: e.status });
+      const safe = safeAcceptanceReason(e.message);
+      return NextResponse.json(
+        { error: safe ?? 'Request could not be completed' },
+        { status: e.status },
+      );
     }
     const status = e.status === 401 ? 502 : e.status >= 500 ? 502 : e.status;
-    return NextResponse.json({ error: `Control API: ${e.message}` }, { status });
+    return NextResponse.json({ error: 'Control API request failed' }, { status });
   }
-  return NextResponse.json(
-    { error: e instanceof Error ? e.message : 'Control API call failed' },
-    { status: 502 },
-  );
+  const detail = e instanceof Error ? e.message : 'Control API call failed';
+  console.error(`build acceptance failure: ${detail}`);
+  return NextResponse.json({ error: 'Control API request failed' }, { status: 502 });
 }
 
 /**
  * GET /api/builds/:buildId/acceptance (L309 / PL Q5(c)):
  * Reads the current commit-bound acceptance status from Control API and computes whether the
- * signed-in Pulse user may accept this build.
+ * signed-in Pulse user may accept this build. The requester comes from the stored acceptance
+ * record or the server-side build/runner record, never from the query string.
  */
 export async function GET(req: NextRequest, context: RouteContext) {
   const session = await auth();
@@ -56,12 +80,10 @@ export async function GET(req: NextRequest, context: RouteContext) {
   if (currentCommitSha && !isValidCommitSha(currentCommitSha)) {
     return NextResponse.json({ error: 'Invalid currentCommitSha' }, { status: 400 });
   }
-  const requesterParam = req.nextUrl.searchParams.get('requester');
 
   try {
     const acceptance = await controlApi().getBuildAcceptance(buildId, { currentCommitSha });
-    const effectiveRequester = acceptance.requester ?? requesterParam ?? null;
-    const viewer = decideBuildAcceptanceViewer(user, effectiveRequester);
+    const viewer = decideBuildAcceptanceViewer(user, acceptance.requester);
     return NextResponse.json({ acceptance, viewer });
   } catch (e) {
     return acceptanceFailure(e);
@@ -72,6 +94,8 @@ export async function GET(req: NextRequest, context: RouteContext) {
  * POST /api/builds/:buildId/acceptance (L309 / PL Q5(c)):
  * Submits a verified user acceptance bound to the exact commit SHA to Control API's L303 endpoint.
  * User identity always comes from the server-side Auth.js session (never from client body fields).
+ * canAccept is decided from the stored acceptance requester or the server-side build/runner
+ * record. A body requester is ignored and is not forwarded.
  */
 export async function POST(req: NextRequest, context: RouteContext) {
   const session = await auth();
@@ -92,12 +116,15 @@ export async function POST(req: NextRequest, context: RouteContext) {
 
   let body: Record<string, unknown>;
   try {
-    const parsed = await req.json();
+    const parsed = await readJsonLimited(req, BODY_LIMITS.hubMutation);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 });
     }
     body = parsed as Record<string, unknown>;
-  } catch {
+  } catch (e) {
+    if (isRequestBodyTooLarge(e)) {
+      return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+    }
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
   }
 
@@ -109,12 +136,16 @@ export async function POST(req: NextRequest, context: RouteContext) {
     );
   }
 
-  const requester = typeof body.requester === 'string' ? body.requester.trim() : '';
-  if (!requester) {
-    return NextResponse.json({ error: 'requester is required' }, { status: 400 });
+  let acceptance: BuildAcceptanceRecord;
+  try {
+    acceptance = await controlApi().getBuildAcceptance(buildId, {
+      currentCommitSha: commitSha.toLowerCase(),
+    });
+  } catch (e) {
+    return acceptanceFailure(e);
   }
 
-  const viewer = decideBuildAcceptanceViewer(user, requester);
+  const viewer = decideBuildAcceptanceViewer(user, acceptance.requester);
   if (!viewer.canAccept) {
     return NextResponse.json(
       { error: 'Only the build requester or an authorized tenant approver may accept this build' },
@@ -135,9 +166,8 @@ export async function POST(req: NextRequest, context: RouteContext) {
   }));
 
   try {
-    const acceptance = await controlApi().acceptBuild(buildId, {
+    const saved = await controlApi().acceptBuild(buildId, {
       commitSha: commitSha.toLowerCase(),
-      requester,
       ...(target ? { target } : {}),
       ...(acceptanceLines ? { acceptanceLines } : {}),
       actor: {
@@ -148,7 +178,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
       },
       ...(humanAccess.token ? { accessToken: humanAccess.token } : {}),
     });
-    return NextResponse.json({ acceptance, viewer });
+    return NextResponse.json({ acceptance: saved, viewer });
   } catch (e) {
     return acceptanceFailure(e);
   }

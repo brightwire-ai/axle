@@ -9,6 +9,7 @@ import {
 } from '@/lib/hub/model-auth-http';
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { pulseMode } from '@/lib/modules';
+import { readHubMutationJson } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,7 +26,10 @@ export async function PUT(req: Request) {
     return NextResponse.json({ error: `Forbidden: ${csrf}` }, { status: 403, headers: NO_STORE });
   const gate = await requireRole('admin');
   if ('response' in gate) return gate.response;
-  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const parsedBody = await readHubMutationJson(req);
+  if (!parsedBody.ok && parsedBody.status === 413)
+    return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+  const body = (parsedBody.ok ? parsedBody.value : null) as Record<string, unknown> | null;
   const access = await getHumanAccess();
   if (!access.token && access.state === 'retry')
     return NextResponse.json(

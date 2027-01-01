@@ -115,6 +115,56 @@ function normalizeIdentity(value, field = 'identity') {
   return trimmed.toLowerCase();
 }
 
+/** Server-side requester strings that fail identity validation are unknown, not a 400. */
+function tryNormalizeIdentity(value) {
+  try {
+    return normalizeIdentity(value, 'requester');
+  } catch {
+    return '';
+  }
+}
+
+/** Map a runner/build requester (`human:email via client`) onto the acceptance identity. */
+export function identityFromBuildRequester(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const human = /^human:(\S+?)(?:\s+via\s+\S+)?$/i.exec(trimmed);
+  if (human) return human[1];
+  const plankaHuman = /^mcp-planka:human:(\S+)$/i.exec(trimmed);
+  return plankaHuman ? plankaHuman[1] : trimmed;
+}
+
+const NON_HUMAN_REQUESTER_PREFIXES = Object.freeze([
+  'tenant:',
+  'hub-agent:',
+  'service-account:',
+  'assistant:',
+  'mcp-github:',
+  'mcp-pageforge:',
+  'mcp-planka:',
+  'module:',
+  'runner:',
+  'observer:',
+  'partner-telemetry:',
+  'platform-edge:',
+]);
+
+function isNonHumanRequester(identity) {
+  const value = String(identity || '')
+    .trim()
+    .toLowerCase();
+  if (!value || value === 'hub') return Boolean(value);
+  return NON_HUMAN_REQUESTER_PREFIXES.some((prefix) => value.startsWith(prefix));
+}
+
+function humanAcceptanceIdentity(raw) {
+  const mapped = identityFromBuildRequester(raw);
+  const identity = mapped ? tryNormalizeIdentity(mapped) : '';
+  if (!identity || isNonHumanRequester(identity)) return '';
+  return identity;
+}
+
 function sanitizeAuditValue(value, maxLen = 160) {
   const s = String(value ?? '').trim();
   if (!s || hasControlChars(s) || looksLikeSecret(s)) return '[redacted]';
@@ -550,14 +600,107 @@ export class BuildAcceptance {
     audit = null,
     pulseTokens = null,
     approversByTenant = {},
+    lookupRequester = null,
     now = Date.now,
   } = {}) {
+    this.pool = pool;
     this.store =
       store || (pool ? new PgBuildAcceptanceStore(pool) : new MemoryBuildAcceptanceStore());
     this.audit = audit;
     this.pulseTokens = pulseTokens;
     this.approversByTenant = approversByTenant || {};
+    this.lookupRequester = typeof lookupRequester === 'function' ? lookupRequester : null;
     this.now = now;
+  }
+
+  /**
+   * Stored acceptance requester wins. Otherwise use the runner/build record.
+   * Request-body requester is never consulted.
+   */
+  async #serverRequester(slug, buildId, existing) {
+    const stored = existing?.requester ? tryNormalizeIdentity(String(existing.requester)) : '';
+    if (stored) return stored;
+    const record = await this.#lookupBuildRecord(slug, buildId);
+    const fromRunner = humanAcceptanceIdentity(record.requester);
+    if (fromRunner) return fromRunner;
+    const fromInitiator = humanAcceptanceIdentity(record.humanInitiator);
+    if (fromInitiator) return fromInitiator;
+    const fromParent = humanAcceptanceIdentity(record.parentRequester);
+    if (fromParent) return fromParent;
+    return '';
+  }
+
+  async #lookupBuildRecord(slug, buildId) {
+    const empty = { requester: '', humanInitiator: '', parentRequester: '' };
+    try {
+      if (this.lookupRequester) {
+        const found = await this.lookupRequester(slug, buildId);
+        if (!found) return empty;
+        if (typeof found === 'string') return { ...empty, requester: found };
+        if (typeof found === 'object') {
+          return {
+            requester: typeof found.requester === 'string' ? found.requester : '',
+            humanInitiator:
+              typeof found.humanInitiator === 'string'
+                ? found.humanInitiator
+                : typeof found.originPrincipalEmail === 'string'
+                  ? found.originPrincipalEmail
+                  : '',
+            parentRequester: typeof found.parentRequester === 'string' ? found.parentRequester : '',
+          };
+        }
+        return empty;
+      }
+      if (!this.pool) return empty;
+      const { rows } = await this.pool.query(
+        `SELECT r.id, r.requester, r.parent_run_id AS "parentRunId",
+                s.origin_principal_email AS "originPrincipalEmail"
+           FROM runners r
+           LEFT JOIN runner_terminal_subscriptions s
+             ON s.runner_id = r.id AND s.slug = r.slug
+          WHERE r.slug = $1 AND (r.build_id = $2 OR r.id = $2)
+          ORDER BY r.created_at ASC
+          LIMIT 1`,
+        [slug, buildId],
+      );
+      const row = rows[0];
+      if (!row) return empty;
+      let humanInitiator = row.originPrincipalEmail || '';
+      if (!humanInitiator && row.id) {
+        try {
+          const links = await this.pool.query(
+            `SELECT principal_email AS "principalEmail"
+               FROM delegated_work_links
+              WHERE runner_id = $1 AND principal_email <> ''
+              ORDER BY created_at ASC
+              LIMIT 1`,
+            [row.id],
+          );
+          humanInitiator = links.rows[0]?.principalEmail || '';
+        } catch {
+          humanInitiator = '';
+        }
+      }
+      let parentRequester = '';
+      if (row.parentRunId) {
+        try {
+          const parent = await this.pool.query(
+            `SELECT requester FROM runners WHERE id = $1 AND slug = $2 LIMIT 1`,
+            [row.parentRunId, slug],
+          );
+          parentRequester = parent.rows[0]?.requester || '';
+        } catch {
+          parentRequester = '';
+        }
+      }
+      return {
+        requester: row.requester || '',
+        humanInitiator,
+        parentRequester,
+      };
+    } catch {
+      return empty;
+    }
   }
 
   approversFor(slug) {
@@ -740,14 +883,8 @@ export class BuildAcceptance {
       field: 'commitSha',
     });
     const existing = await this.store.get(slug, cleanBuildId);
-    const rawRequester =
-      typeof body.requester === 'string' && body.requester.trim()
-        ? body.requester.trim()
-        : existing?.requester || '';
-    const requester = normalizeIdentity(rawRequester, 'requester');
-    if (!requester) {
-      throw new HttpError(400, 'requester is required');
-    }
+    // Ignore body.requester. A stored requester is never overwritten.
+    const requester = await this.#serverRequester(slug, cleanBuildId, existing);
     const target = normalizeTarget(body.target);
     const acceptanceLines = normalizeAcceptanceLines(body.acceptanceLines);
 
@@ -762,6 +899,30 @@ export class BuildAcceptance {
         actor: caller.attemptedBy,
       });
       throw new HttpError(403, caller.message);
+    }
+
+    if (!requester) {
+      const approverOnly = decideBuildAcceptanceAuthority({
+        email: caller.email,
+        sub: caller.sub,
+        roles: caller.roles,
+        requester: '',
+        approvers: this.approversFor(slug),
+        serviceAccount: caller.serviceAccount,
+        operator: caller.operator,
+      });
+      if (!approverOnly.ok) {
+        const attemptedBy = caller.email || caller.sub || 'unknown';
+        await this.#auditRefusal(slug, {
+          buildId: cleanBuildId,
+          commitSha,
+          attemptedBy,
+          verifiedVia: caller.verifiedVia,
+          reason: 'requester_unknown',
+          actor: attemptedBy,
+        });
+        throw new HttpError(403, 'build requester is unknown');
+      }
     }
 
     const decision = decideBuildAcceptanceAuthority({
@@ -832,12 +993,17 @@ export class BuildAcceptance {
       ? normalizeCommitSha(currentCommitSha, { required: false, field: 'currentCommitSha' })
       : null;
     const record = await this.store.get(slug, cleanBuildId);
-    return evaluateAcceptance(record, {
+    const evaluated = evaluateAcceptance(record, {
       slug,
       buildId: cleanBuildId,
       currentCommitSha: head,
       contentChanged,
     });
+    if (!evaluated.requester) {
+      const requester = await this.#serverRequester(slug, cleanBuildId, record);
+      if (requester) evaluated.requester = requester;
+    }
+    return evaluated;
   }
 
   /**

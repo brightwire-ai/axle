@@ -5,6 +5,7 @@ import { reconcileBudgets } from '@/lib/hub/budgets-control';
 import { getHumanAccess } from '@/lib/hub/human-token';
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { pulseMode } from '@/lib/modules';
+import { readHubMutationJson } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,7 +26,14 @@ export async function POST(req: Request) {
   const gate = await requireRole('admin');
   if ('response' in gate) return gate.response;
 
-  const raw = (await req.json().catch(() => ({}))) as {
+  const parsedBody = await readHubMutationJson(req);
+  if (!parsedBody.ok && parsedBody.status === 413)
+    return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+  const raw = (
+    parsedBody.ok && parsedBody.value && typeof parsedBody.value === 'object'
+      ? parsedBody.value
+      : {}
+  ) as {
     dryRun?: unknown;
     slugs?: unknown;
   } | null;

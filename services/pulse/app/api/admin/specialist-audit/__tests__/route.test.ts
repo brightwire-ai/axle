@@ -97,5 +97,5 @@ it('returns an honest error when Control API refuses the fetch', async () => {
   state.status = 403;
   const res = await GET();
   expect(res.status).toBe(502);
-  expect(await res.json()).toEqual({ error: 'Control API: unavailable' });
+  expect(await res.json()).toEqual({ error: 'Control API request failed' });
 });

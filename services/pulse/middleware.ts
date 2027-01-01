@@ -87,6 +87,14 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
+  // Server-to-server consent exchange has no session. The route checks the
+  // hub service token or a signed-in pulse-admin browser session. This stays
+  // outside the unauthenticated branch so session-timeout changes can land
+  // independently.
+  if (pathname === '/api/hub/observer-consent/exchange') {
+    return NextResponse.next();
+  }
+
   // Behind the edge the pod sees plain HTTP; Auth.js names its cookie by the
   // https public URL. Try the secure name first, then the plain one.
   const secret = process.env.PULSE_AUTH_SECRET || process.env.AUTH_SECRET;

@@ -14,6 +14,7 @@ import { getHumanAccess } from '@/lib/hub/human-token';
 import { resolveConfiguredHubOrigin } from '@/lib/hub/publish-runner-manifest';
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { pulseMode } from '@/lib/modules';
+import { isRequestBodyTooLarge, readRequestTextLimited } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,7 +57,17 @@ export async function POST(req: Request) {
     return bad(503, 'Session signing secret is not configured.');
   }
 
-  const text = await req.text().catch(() => '');
+  let text = '';
+  try {
+    text = await readRequestTextLimited(req, MAX_BODY_BYTES);
+  } catch (e) {
+    if (isRequestBodyTooLarge(e))
+      return NextResponse.json(
+        { error: 'Request body too large' },
+        { status: 413, headers: NO_STORE },
+      );
+    text = '';
+  }
   if (text.length > MAX_BODY_BYTES) return bad(413, 'Request body is too large.');
 
   let rawBody: unknown = null;

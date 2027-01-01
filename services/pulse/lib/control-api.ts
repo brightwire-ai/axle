@@ -776,7 +776,6 @@ export class ControlApiClient {
     const path = this.tenantPath(`/builds/${encodeURIComponent(buildId)}/accept`);
     const raw = await this.call<unknown>('POST', path, {
       commitSha: input.commitSha,
-      requester: input.requester,
       ...(input.target ? { target: input.target } : {}),
       ...(input.acceptanceLines?.length ? { acceptanceLines: input.acceptanceLines } : {}),
       ...(input.actor ? { actor: input.actor } : {}),

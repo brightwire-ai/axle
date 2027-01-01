@@ -8,6 +8,8 @@ import type { DashboardSpec } from '@/lib/dashboards/types';
 import { normalizeDashboardInput, validateDashboard } from '@/lib/dashboards/validate';
 import { isDatasetPubliclyReadable } from '@/lib/datasets/audience';
 import { getDatasetManifest } from '@/lib/datasets/resolve';
+import { BODY_LIMITS, isRequestBodyTooLarge, readJsonLimited } from '@/lib/request-body-limit';
+import { signedInRouteFailure } from '@/lib/route-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -51,8 +53,11 @@ export async function POST(req: NextRequest) {
 
   let body: Record<string, unknown>;
   try {
-    body = (await req.json()) as Record<string, unknown>;
-  } catch {
+    body = (await readJsonLimited(req, BODY_LIMITS.dashboardPut)) as Record<string, unknown>;
+  } catch (e) {
+    if (isRequestBodyTooLarge(e)) {
+      return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+    }
     return NextResponse.json({ error: 'invalid JSON' }, { status: 400 });
   }
 
@@ -132,13 +137,14 @@ export async function POST(req: NextRequest) {
     await putPublicDashboard(publicSpec);
   } catch (e) {
     const validation = (e as { validation?: string[] }).validation;
-    return NextResponse.json(
-      {
-        error: e instanceof Error ? e.message : 'Mint failed',
-        ...(validation ? { validation } : {}),
-      },
-      { status: validation ? 422 : 500 },
-    );
+    if (validation) {
+      return NextResponse.json({ error: 'Invalid dashboard', validation }, { status: 422 });
+    }
+    return signedInRouteFailure(e, {
+      status: 500,
+      error: 'Mint failed',
+      logLabel: 'dashboard mint failed',
+    });
   }
 
   console.log(

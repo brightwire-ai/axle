@@ -11,6 +11,7 @@ import {
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { isHubAssistantSlug } from '@/lib/model-auth';
 import { pulseMode } from '@/lib/modules';
+import { readHubMutationJson } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +30,10 @@ export async function PUT(req: Request, { params }: { params: Promise<{ slug: st
   const gate = await requireRole('admin');
   if ('response' in gate) return gate.response;
   const { slug } = await params;
-  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  const parsedBody = await readHubMutationJson(req);
+  if (!parsedBody.ok && parsedBody.status === 413)
+    return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+  const body = (parsedBody.ok ? parsedBody.value : null) as Record<string, unknown> | null;
   const access = await getHumanAccess();
   if (!access.token && access.state === 'retry')
     return NextResponse.json(

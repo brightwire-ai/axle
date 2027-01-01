@@ -127,4 +127,32 @@ describe('public routes refuse restricted-audience datasets (PL Q8 defense in de
     expect(body.offending).toEqual(['exec-kpi']);
     expect(state.putPublicDashboard).not.toHaveBeenCalled();
   });
+
+  it('POST /api/public/datasets/[name]/query returns 413 when the body exceeds the cap', async () => {
+    const req = new NextRequest('http://pulse.test/api/public/datasets/exec-kpi/query', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-pulse-share-token': SHARE_TOKEN,
+      },
+      body: `{"select":[{"col":"v"}],"pad":"${'x'.repeat(70_000)}"}`,
+    });
+    const res = await publicSinglePost(req, { params: Promise.resolve({ name: 'exec-kpi' }) });
+    expect(res.status).toBe(413);
+    expect(state.runStructuredQuery).not.toHaveBeenCalled();
+  });
+
+  it('POST /api/public/datasets/batch returns 413 when the body exceeds the cap', async () => {
+    const req = new NextRequest('http://pulse.test/api/public/datasets/batch', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-pulse-share-token': SHARE_TOKEN,
+      },
+      body: `{"queries":[{"dataset":"exec-kpi","query":{"select":[{"col":"v"}]}}],"pad":"${'x'.repeat(140_000)}"}`,
+    });
+    const res = await publicBatchPost(req);
+    expect(res.status).toBe(413);
+    expect(state.runStructuredQuery).not.toHaveBeenCalled();
+  });
 });

@@ -3,6 +3,8 @@ import { auth } from '@/lib/auth';
 import type { PulseUser } from '@/lib/auth-types';
 import type { StructuredQuery } from '@/lib/datasets/duck';
 import { runNamedDatasetQuery } from '@/lib/datasets/run-structured-query';
+import { BODY_LIMITS, isRequestBodyTooLarge, readJsonLimited } from '@/lib/request-body-limit';
+import { signedInRouteFailure } from '@/lib/route-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,8 +27,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ nam
 
   let query: StructuredQuery;
   try {
-    query = (await req.json()) as StructuredQuery;
-  } catch {
+    query = (await readJsonLimited(req, BODY_LIMITS.datasetQuery)) as StructuredQuery;
+  } catch (e) {
+    if (isRequestBodyTooLarge(e)) {
+      return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+    }
     return NextResponse.json({ error: 'invalid JSON' }, { status: 400 });
   }
   if (!query || !Array.isArray(query.select) || query.select.length === 0) {
@@ -56,6 +61,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ nam
     const msg = e instanceof Error ? e.message : 'Query failed';
     // bad identifiers / invalid query shape -> 400; everything else 500
     const is400 = /invalid identifier|invalid agg|invalid op|select must/.test(msg);
-    return NextResponse.json({ error: msg }, { status: is400 ? 400 : 500 });
+    return signedInRouteFailure(e, {
+      status: is400 ? 400 : 500,
+      error: is400 ? 'Invalid query' : 'Query failed',
+      logLabel: 'dataset query failed',
+    });
   }
 }

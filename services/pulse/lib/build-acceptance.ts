@@ -48,7 +48,7 @@ export interface BuildAcceptanceViewer {
 
 export interface AcceptBuildInput {
   commitSha: string;
-  requester: string;
+  requester?: string;
   target?: string;
   acceptanceLines?: BuildAcceptanceLine[];
   actor?: {

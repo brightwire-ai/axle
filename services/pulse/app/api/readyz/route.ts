@@ -19,19 +19,17 @@ export function GET() {
     if (!hasTenantIdentity())
       problems.push('tenant identity not configured (bucket-backed features unavailable)');
   } catch (e) {
-    return NextResponse.json(
-      { ready: false, error: e instanceof Error ? e.message : 'config invalid' },
-      { status: 503 },
-    );
+    const detail = e instanceof Error ? e.message : 'config invalid';
+    console.error(`readyz config invalid: ${detail}`);
+    return NextResponse.json({ ready: false }, { status: 503 });
   }
   if (!(process.env.PULSE_AUTH_SECRET || process.env.AUTH_SECRET)) {
-    return NextResponse.json({ ready: false, error: 'PULSE_AUTH_SECRET absent' }, { status: 503 });
+    console.error('readyz: PULSE_AUTH_SECRET absent');
+    return NextResponse.json({ ready: false }, { status: 503 });
   }
   if (!process.env.PULSE_OIDC_CLIENT_SECRET) {
-    return NextResponse.json(
-      { ready: false, error: 'PULSE_OIDC_CLIENT_SECRET absent' },
-      { status: 503 },
-    );
+    console.error('readyz: PULSE_OIDC_CLIENT_SECRET absent');
+    return NextResponse.json({ ready: false }, { status: 503 });
   }
   return NextResponse.json({ ready: true, identity: identityMode(), warnings: problems });
 }

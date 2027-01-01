@@ -38,10 +38,10 @@ export function controlApiFailure(e: unknown): NextResponse {
         { status: 503 },
       );
     const status = e.status === 401 || e.status === 403 ? 502 : e.status >= 500 ? 502 : e.status;
-    return NextResponse.json({ error: `Control API: ${e.message}` }, { status });
+    console.error(`Control API failure status=${e.status}: ${e.message}`);
+    return NextResponse.json({ error: 'Control API request failed' }, { status });
   }
-  return NextResponse.json(
-    { error: e instanceof Error ? e.message : 'Control API call failed' },
-    { status: 502 },
-  );
+  const detail = e instanceof Error ? e.message : 'Control API call failed';
+  console.error(`Control API call failed: ${detail}`);
+  return NextResponse.json({ error: 'Control API request failed' }, { status: 502 });
 }

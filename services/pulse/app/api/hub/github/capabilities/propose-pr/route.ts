@@ -15,6 +15,7 @@ import {
   type CapabilitiesProposalPatch,
   type ProposePlatformCapabilitiesInput,
 } from '@/lib/platform-capabilities';
+import { readHubMutationJson } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -85,7 +86,10 @@ export async function POST(req: Request) {
   const gate = await requireRole('admin');
   if ('response' in gate) return gate.response;
 
-  const body = (await req.json().catch(() => null)) as unknown;
+  const parsedBody = await readHubMutationJson(req);
+  if (!parsedBody.ok && parsedBody.status === 413)
+    return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+  const body = (parsedBody.ok ? parsedBody.value : null) as unknown;
   if (!isPlainObject(body)) return bad('request body must be an object');
   const topErr = checkAllowedKeys(body, new Set(['capabilities', 'reason']), 'body');
   if (topErr) return bad(topErr);

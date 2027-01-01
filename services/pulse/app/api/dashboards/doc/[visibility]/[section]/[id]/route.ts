@@ -4,6 +4,8 @@ import { isAdmin, type PulseUser } from '@/lib/auth-types';
 import { getDefaultHubDashboard } from '@/lib/dashboards/defaults';
 import { deleteDashboard, getDashboard, putDashboard } from '@/lib/dashboards/store';
 import type { DashboardSpec } from '@/lib/dashboards/types';
+import { BODY_LIMITS, isRequestBodyTooLarge, readJsonLimited } from '@/lib/request-body-limit';
+import { signedInRouteFailure } from '@/lib/route-errors';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,10 +38,11 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<Param
     }
     return NextResponse.json({ dashboard: spec });
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'Read failed' },
-      { status: 500 },
-    );
+    return signedInRouteFailure(e, {
+      status: 500,
+      error: 'Read failed',
+      logLabel: 'dashboard read failed',
+    });
   }
 }
 
@@ -56,8 +59,11 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<Params
   const { visibility, section, id } = await params;
   let body: DashboardSpec;
   try {
-    body = (await req.json()) as DashboardSpec;
-  } catch {
+    body = (await readJsonLimited(req, BODY_LIMITS.dashboardPut)) as DashboardSpec;
+  } catch (e) {
+    if (isRequestBodyTooLarge(e)) {
+      return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+    }
     return NextResponse.json({ error: 'invalid JSON' }, { status: 400 });
   }
 
@@ -98,14 +104,22 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<Params
     const saved = await putDashboard(body, user.id);
     return NextResponse.json({ dashboard: saved });
   } catch (e) {
+    const conflict = (e as { conflict?: boolean }).conflict === true;
+    if (conflict) {
+      console.error(
+        `dashboard write conflict: ${e instanceof Error ? e.message : 'version conflict'}`,
+      );
+      return NextResponse.json({ error: 'Dashboard was updated concurrently' }, { status: 409 });
+    }
     const validation = (e as { validation?: string[] }).validation;
-    return NextResponse.json(
-      {
-        error: e instanceof Error ? e.message : 'Write failed',
-        ...(validation ? { validation } : {}),
-      },
-      { status: validation ? 422 : 500 },
-    );
+    if (validation) {
+      return NextResponse.json({ error: 'Invalid dashboard', validation }, { status: 422 });
+    }
+    return signedInRouteFailure(e, {
+      status: 500,
+      error: 'Write failed',
+      logLabel: 'dashboard write failed',
+    });
   }
 }
 
@@ -141,9 +155,10 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<Pa
     }
     return NextResponse.json({ ok: true });
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'Delete failed' },
-      { status: 500 },
-    );
+    return signedInRouteFailure(e, {
+      status: 500,
+      error: 'Delete failed',
+      logLabel: 'dashboard delete failed',
+    });
   }
 }

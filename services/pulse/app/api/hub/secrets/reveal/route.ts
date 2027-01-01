@@ -5,6 +5,7 @@ import { getHumanAccess } from '@/lib/hub/human-token';
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { revealHubSecret, type SecretEntryResult } from '@/lib/hub/secret-entry';
 import { pulseMode } from '@/lib/modules';
+import { readHubMutationJson } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,10 +44,11 @@ export async function POST(req: Request) {
   const gate = await requireRole('admin');
   if ('response' in gate) return gate.response;
   let body: { name?: unknown; mode?: unknown } | null = null;
-  try {
-    body = (await req.json()) as { name?: unknown; mode?: unknown };
-  } catch {
-    body = null;
+  {
+    const parsedBody = await readHubMutationJson(req);
+    if (!parsedBody.ok && parsedBody.status === 413)
+      return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+    body = parsedBody.ok ? (parsedBody.value as { name?: unknown; mode?: unknown }) : null;
   }
   if (!body || typeof body !== 'object' || Array.isArray(body))
     return NextResponse.json(

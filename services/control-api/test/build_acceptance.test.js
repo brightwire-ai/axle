@@ -31,6 +31,13 @@ const PULSE_RELAY_PRINCIPAL = {
   scopes: [],
 };
 
+function acceptanceSvc(opts = {}) {
+  return new BuildAcceptance({
+    lookupRequester: async () => REQUESTER,
+    ...opts,
+  });
+}
+
 function makeHarness({
   buildAcceptance = null,
   tenantsList = [TENANT_SLUG, 'other-tenant'],
@@ -111,7 +118,7 @@ function makeHarness({
 test('requester accepts build bound to exact commit SHA and writes build.accepted audit event', async () => {
   const audit = new FakeAudit();
   let clock = Date.parse('2026-12-10T18:00:00Z');
-  const svc = new BuildAcceptance({
+  const svc = acceptanceSvc({
     store: new MemoryBuildAcceptanceStore(),
     audit,
     now: () => clock,
@@ -170,7 +177,7 @@ test('requester accepts build bound to exact commit SHA and writes build.accepte
 
 test('authorized tenant_approver (spoke-admin, hub-admin, or listed approver) may accept', async () => {
   const audit = new FakeAudit();
-  const svc = new BuildAcceptance({
+  const svc = acceptanceSvc({
     store: new MemoryBuildAcceptanceStore(),
     audit,
     approversByTenant: {
@@ -226,7 +233,7 @@ test('authorized tenant_approver (spoke-admin, hub-admin, or listed approver) ma
 
 test('another signed-in user is refused with HTTP 403 and audited as build.acceptance-refused', async () => {
   const audit = new FakeAudit();
-  const svc = new BuildAcceptance({ store: new MemoryBuildAcceptanceStore(), audit });
+  const svc = acceptanceSvc({ store: new MemoryBuildAcceptanceStore(), audit });
 
   for (const roles of [['spoke-user'], ['pulse-viewer'], ['pulse-admin'], []]) {
     await assert.rejects(
@@ -257,7 +264,7 @@ test('another signed-in user is refused with HTTP 403 and audited as build.accep
 
 test('agent persona, hub-agent, service account, and read-only operator session are refused with 403', async () => {
   const audit = new FakeAudit();
-  const svc = new BuildAcceptance({ store: new MemoryBuildAcceptanceStore(), audit });
+  const svc = acceptanceSvc({ store: new MemoryBuildAcceptanceStore(), audit });
 
   // Spoke agent calling through sidecar loopback proxy (x-axle-persona set)
   await assert.rejects(
@@ -325,7 +332,7 @@ test('agent persona, hub-agent, service account, and read-only operator session 
 
 test('a later commit that changes content voids the acceptance until re-accepted (PL F9)', async () => {
   const audit = new FakeAudit();
-  const svc = new BuildAcceptance({ store: new MemoryBuildAcceptanceStore(), audit });
+  const svc = acceptanceSvc({ store: new MemoryBuildAcceptanceStore(), audit });
 
   await svc.accept(
     TENANT_SLUG,
@@ -405,7 +412,7 @@ test('Pulse token verifier path verifies ID/access token claims and never leaks 
       };
     },
   };
-  const svc = new BuildAcceptance({
+  const svc = acceptanceSvc({
     store: new MemoryBuildAcceptanceStore(),
     audit,
     pulseTokens,
@@ -430,7 +437,7 @@ test('Pulse token verifier path verifies ID/access token claims and never leaks 
 });
 
 test('validates inputs and refuses malformed SHAs or secret-like content', async () => {
-  const svc = new BuildAcceptance({
+  const svc = acceptanceSvc({
     store: new MemoryBuildAcceptanceStore(),
     audit: new FakeAudit(),
   });
@@ -453,9 +460,19 @@ test('validates inputs and refuses malformed SHAs or secret-like content', async
     ),
     (e) => e.status === 400,
   );
+  const unknown = acceptanceSvc({
+    store: new MemoryBuildAcceptanceStore(),
+    audit: new FakeAudit(),
+    lookupRequester: async () => null,
+  });
   await assert.rejects(
-    svc.accept(TENANT_SLUG, 'b1', { commitSha: SHA_V1 }, PULSE_RELAY_PRINCIPAL),
-    (e) => e.status === 400 && /requester/.test(e.message),
+    unknown.accept(
+      TENANT_SLUG,
+      'b1',
+      { commitSha: SHA_V1, actor: { email: OTHER_USER, roles: ['spoke-user'] } },
+      PULSE_RELAY_PRINCIPAL,
+    ),
+    (e) => e.status === 403 && /requester is unknown/.test(e.message),
   );
   await assert.rejects(
     svc.accept(
@@ -483,7 +500,7 @@ test('validates inputs and refuses malformed SHAs or secret-like content', async
 
 test('HTTP routes enforce tenant scope, human binding, PL F9 403 refusal, and commit voiding', async () => {
   const audit = new FakeAudit();
-  const svc = new BuildAcceptance({ store: new MemoryBuildAcceptanceStore(), audit });
+  const svc = acceptanceSvc({ store: new MemoryBuildAcceptanceStore(), audit });
   const app = makeHarness({ buildAcceptance: svc });
 
   // Pending before accept
@@ -640,4 +657,182 @@ test('PgBuildAcceptanceStore issues parameterized queries and maps rows cleanly'
   const listed = await store.list(TENANT_SLUG, { acceptedOnly: true, limit: 10 });
   assert.equal(listed.length, 1);
   assert.equal(queries.length, 4);
+});
+
+test('body requester is ignored when a stored or server-side requester exists', async () => {
+  const store = new MemoryBuildAcceptanceStore();
+  const svc = new BuildAcceptance({
+    store,
+    audit: new FakeAudit(),
+    lookupRequester: async () => REQUESTER,
+  });
+
+  const spoofed = await svc
+    .accept(
+      TENANT_SLUG,
+      'build-spoof',
+      {
+        commitSha: SHA_V1,
+        requester: OTHER_USER,
+        actor: { email: OTHER_USER, roles: ['spoke-user'], verifiedVia: 'pulse_session' },
+      },
+      PULSE_RELAY_PRINCIPAL,
+    )
+    .catch((err) => err);
+  assert.equal(spoofed.status, 403);
+
+  const accepted = await svc.accept(
+    TENANT_SLUG,
+    'build-spoof',
+    {
+      commitSha: SHA_V1,
+      requester: OTHER_USER,
+      actor: { email: REQUESTER, roles: ['spoke-user'], verifiedVia: 'pulse_session' },
+    },
+    PULSE_RELAY_PRINCIPAL,
+  );
+  assert.equal(accepted.accepted, true);
+  assert.equal(accepted.requester, REQUESTER);
+
+  const again = await svc.accept(
+    TENANT_SLUG,
+    'build-spoof',
+    {
+      commitSha: SHA_V1,
+      requester: OTHER_USER,
+      actor: { email: APPROVER, roles: ['spoke-admin'], verifiedVia: 'pulse_session' },
+    },
+    PULSE_RELAY_PRINCIPAL,
+  );
+  assert.equal(again.requester, REQUESTER);
+  const stored = await store.get(TENANT_SLUG, 'build-spoof');
+  assert.equal(stored.requester, REQUESTER);
+});
+
+test('GET fills requester from the runner record when no acceptance is stored', async () => {
+  const svc = new BuildAcceptance({
+    store: new MemoryBuildAcceptanceStore(),
+    lookupRequester: async () => `human:${REQUESTER} via pulse`,
+  });
+  const pending = await svc.get(TENANT_SLUG, 'build-lookup');
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.requester, REQUESTER);
+});
+
+test('an approver may accept when the requester is unknown', async () => {
+  const svc = new BuildAcceptance({
+    store: new MemoryBuildAcceptanceStore(),
+    audit: new FakeAudit(),
+    lookupRequester: async () => null,
+  });
+  const rec = await svc.accept(
+    TENANT_SLUG,
+    'build-unknown',
+    {
+      commitSha: SHA_V1,
+      requester: OTHER_USER,
+      actor: { email: APPROVER, roles: ['spoke-admin'], verifiedVia: 'pulse_session' },
+    },
+    PULSE_RELAY_PRINCIPAL,
+  );
+  assert.equal(rec.accepted, true);
+  assert.equal(rec.role, 'tenant_approver');
+});
+
+test('an invalid runner requester is treated as unknown, not a 400', async () => {
+  const svc = new BuildAcceptance({
+    store: new MemoryBuildAcceptanceStore(),
+    audit: new FakeAudit(),
+    lookupRequester: async () => 'observer:tok-1 (nightly)',
+  });
+  const pending = await svc.get(TENANT_SLUG, 'build-observer');
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.requester, null);
+
+  await assert.rejects(
+    svc.accept(
+      TENANT_SLUG,
+      'build-observer',
+      {
+        commitSha: SHA_V1,
+        actor: { email: OTHER_USER, roles: ['spoke-user'], verifiedVia: 'pulse_session' },
+      },
+      PULSE_RELAY_PRINCIPAL,
+    ),
+    (e) => e.status === 403 && /requester is unknown/.test(e.message),
+  );
+
+  const rec = await svc.accept(
+    TENANT_SLUG,
+    'build-observer',
+    {
+      commitSha: SHA_V1,
+      actor: { email: APPROVER, roles: ['spoke-admin'], verifiedVia: 'pulse_session' },
+    },
+    PULSE_RELAY_PRINCIPAL,
+  );
+  assert.equal(rec.accepted, true);
+  assert.equal(rec.role, 'tenant_approver');
+});
+
+test('an agent-dispatched build uses a recorded human initiator as requester', async () => {
+  const svc = new BuildAcceptance({
+    store: new MemoryBuildAcceptanceStore(),
+    audit: new FakeAudit(),
+    lookupRequester: async () => ({
+      requester: 'tenant:acme/engineering',
+      humanInitiator: REQUESTER,
+    }),
+  });
+  const pending = await svc.get(TENANT_SLUG, 'build-agent-human');
+  assert.equal(pending.requester, REQUESTER);
+
+  const rec = await svc.accept(
+    TENANT_SLUG,
+    'build-agent-human',
+    {
+      commitSha: SHA_V1,
+      actor: { email: REQUESTER, roles: ['spoke-user'], verifiedVia: 'pulse_session' },
+    },
+    PULSE_RELAY_PRINCIPAL,
+  );
+  assert.equal(rec.accepted, true);
+  assert.equal(rec.role, 'requester');
+  assert.equal(rec.requester, REQUESTER);
+});
+
+test('an agent-dispatched build with no human initiator stays approver-only', async () => {
+  const svc = new BuildAcceptance({
+    store: new MemoryBuildAcceptanceStore(),
+    audit: new FakeAudit(),
+    lookupRequester: async () => 'hub-agent:engineering',
+  });
+  const pending = await svc.get(TENANT_SLUG, 'build-agent-only');
+  assert.equal(pending.requester, null);
+
+  await assert.rejects(
+    svc.accept(
+      TENANT_SLUG,
+      'build-agent-only',
+      {
+        commitSha: SHA_V1,
+        requester: REQUESTER,
+        actor: { email: REQUESTER, roles: ['spoke-user'], verifiedVia: 'pulse_session' },
+      },
+      PULSE_RELAY_PRINCIPAL,
+    ),
+    (e) => e.status === 403 && /requester is unknown/.test(e.message),
+  );
+
+  const rec = await svc.accept(
+    TENANT_SLUG,
+    'build-agent-only',
+    {
+      commitSha: SHA_V1,
+      actor: { email: APPROVER, roles: ['spoke-admin'], verifiedVia: 'pulse_session' },
+    },
+    PULSE_RELAY_PRINCIPAL,
+  );
+  assert.equal(rec.accepted, true);
+  assert.equal(rec.role, 'tenant_approver');
 });

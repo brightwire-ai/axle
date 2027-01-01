@@ -5,6 +5,7 @@ import { hubClient, hubWrite, SLUG_RE } from '@/lib/hub/control-api';
 import { getHumanAccess } from '@/lib/hub/human-token';
 import { sameOriginJson } from '@/lib/hub/same-origin';
 import { pulseMode } from '@/lib/modules';
+import { readHubMutationJson } from '@/lib/request-body-limit';
 
 export const dynamic = 'force-dynamic';
 const NO_STORE = { 'Cache-Control': 'no-store' };
@@ -43,7 +44,10 @@ export async function PATCH(req: Request, context: { params: Promise<{ slug: str
   const { slug } = await context.params;
   if (!SLUG_RE.test(slug))
     return NextResponse.json({ error: 'Invalid tenant slug.' }, { status: 400, headers: NO_STORE });
-  const body = (await req.json().catch(() => null)) as {
+  const parsedBody = await readHubMutationJson(req);
+  if (!parsedBody.ok && parsedBody.status === 413)
+    return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
+  const body = (parsedBody.ok ? parsedBody.value : null) as {
     level?: unknown;
     telemetryOptIn?: unknown;
   } | null;
