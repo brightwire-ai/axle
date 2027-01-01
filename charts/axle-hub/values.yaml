@@ -375,6 +375,24 @@ controlApi:
   mcpPlanka:
     enabled: false
     tokenSecret: ""
+  # Hub coding subscription path. Off by default: the Control API has no hub
+  # gateway token and no extra network rules, so a hub coding job stays on the
+  # existing LiteLLM coder alias. On: ExternalSecret copies the hub gateway
+  # auth token into the platform namespace, the Control API mounts it as
+  # HUB_GATEWAY_TOKEN, and NetworkPolicies allow Control API <-> hub gateway
+  # on the gateway port. The token value is never inlined. The hub gateway
+  # must already hold GATEWAY_AUTH_TOKEN (axle-spoke hub mode).
+  codingGateway:
+    enabled: false
+    secretName: control-api-hub-gateway
+    # Same Secret Manager / Key Vault name the hub gateway syncs into
+    # gateway-tokens as GATEWAY_AUTH_TOKEN.
+    remoteName: platform--hub-agents--GATEWAY_AUTH_TOKEN
+    port: 3737
+    # Empty derives http://gateway.<chat.namespace>.svc.cluster.local:<port>
+    url: ""
+    gatewayPodLabels:
+      axle.dev/component: gateway
   # Roster slug the hub's own agent gateway registers under (its namespace is
   # chat.namespace; controlApi.tenants[] entries may carry `namespace` for it).
   hubTenantSlug: hub

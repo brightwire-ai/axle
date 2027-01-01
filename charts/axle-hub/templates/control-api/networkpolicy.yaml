@@ -186,6 +186,72 @@ spec:
         - port: {{ .Values.controlApi.port }}
           protocol: TCP
 {{- end }}
+{{- $cg := .Values.controlApi.codingGateway | default dict }}
+{{- if and .Values.controlApi.enabled $cg.enabled }}
+{{- $cgPort := $cg.port | default 3737 }}
+{{- $gwLabels := $cg.gatewayPodLabels | default (dict "axle.dev/component" "gateway") }}
+---
+# Control API -> hub gateway coding turns. The hub gateway lives in
+# chat.namespace, which is not labelled axle.dev/tenant, so the sidecar
+# egress rule on 9090 does not open this port. Rendered only when
+# controlApi.codingGateway.enabled so default renders stay unchanged.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-egress-control-api-hub-gateway
+  namespace: {{ .Values.platform.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: control-api
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.chat.namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $gwLabels | nindent 14 }}
+      ports:
+        - port: {{ $cgPort }}
+          protocol: TCP
+---
+# Hub gateway <- Control API coding turns. The spoke chart admits the
+# Control API to the sidecar port only; this allow is the matching ingress
+# half for the gateway port. Lives in chat.namespace with the hub gateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "axle-hub.name" . }}-ingress-hub-gateway-control-api
+  namespace: {{ .Values.chat.namespace }}
+  labels:
+    {{- include "axle-hub.labels" . | nindent 4 }}
+    axle.dev/component: control-api
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $gwLabels | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.platform.namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: control-api
+      ports:
+        - port: {{ $cgPort }}
+          protocol: TCP
+{{- end }}
 {{- if and .Values.controlApi.enabled .Values.controlApi.network.apiServerCidrs }}
 {{- $c := .Values.controlApi }}
 ---

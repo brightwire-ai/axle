@@ -137,6 +137,18 @@ spec:
                 secretKeyRef:
                   name: {{ $c.hubTokenSecretName }}
                   key: HUB_TOKEN
+            {{- $cg := $c.codingGateway | default dict }}
+            {{- if $cg.enabled }}
+            # Hub coding subscription path. Token is the hub gateway auth token,
+            # synced into the platform namespace; never inlined.
+            - name: HUB_GATEWAY_URL
+              value: {{ ($cg.url | default (printf "http://gateway.%s.svc.cluster.local:%v" .Values.chat.namespace ($cg.port | default 3737))) | trimSuffix "/" | quote }}
+            - name: HUB_GATEWAY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $cg.secretName | default "control-api-hub-gateway" }}
+                  key: HUB_GATEWAY_TOKEN
+            {{- end }}
             - name: AXLE_CLOUD_PROVIDER
               value: {{ $provider | quote }}
             {{- if eq $provider "azure" }}
