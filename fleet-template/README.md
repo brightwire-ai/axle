@@ -76,10 +76,14 @@ Every other output is known and ignored (operator outputs such as `get_credentia
 
 GitHub org and fleet repository (and the optional packs repository and CODEOWNERS), the release, the profile (must
 equal Terraform's), hostnames per role (defaults `<role>.<dns_zone_name>`; `auth` and `hub` must equal Terraform's),
-the hub admin group and e-mails, the ACME e-mail, the chat provider (`teams` with the Teams channel ids, or `none`),
-the Foundry deployments behind `default` and the embedding alias, the canary, the tenants (slug, display name,
-hostname, profile, modules, Teams, budget), and `runners.controller` (whether the runner controller is on;
-omitted means off, and the generated `hub/values.yaml` records that).
+the hub admin group and e-mails, the optional hub second factor (`admin.hubSecondFactor`: `mfa` or `otp` asks
+Keycloak for that factor after the identity provider returns; omitted or `none` writes nothing), the ACME e-mail,
+the chat provider (`teams` with the Teams channel ids, or `none`), the Foundry deployments behind `default` and
+the embedding alias, the canary, the tenants (slug, display name, hostname, profile, modules, Teams, budget), and
+`runners.controller` (whether the runner controller is on; omitted means off, and the generated `hub/values.yaml`
+records that). Existing sessions stay signed in until the next sign-in. At that next sign-in, a user with no
+enrolled factor sets up an authenticator and, with `mfa`, saves recovery codes. Confirm a second hub admin or
+another recovery path before enabling. Rollback is to remove the answer (or set `none`) and regenerate.
 
 ### Release pins
 

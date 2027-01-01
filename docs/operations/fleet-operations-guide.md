@@ -746,7 +746,7 @@ the staged plugin has to be pinned before the flag is turned on.
 | `docs/runbooks/chat-module.md` | Open WebUI with persona connections (`openclaw/<agentId>`), Chat vs Threads, client-tools finding |
 | `docs/runbooks/platform-mail.md` | the SMTP relay, secrets, from addresses, the four relay addresses in every egress rule, rotation |
 | `docs/runbooks/keycloak-sso-session.md` | hub realm SSO idle/max (MCP login lasting a work day) and how to read them back from the Keycloak admin API |
-| `docs/runbooks/hub-admin-mfa.md` | hub admin second factor: `postBrokerLogin: mfa` (passkey, authenticator app, recovery codes), adding a hub admin, changing your own factors, two-person reset after losing every factor |
+| `docs/runbooks/hub-admin-mfa.md` | hub admin second factor: `postBrokerLogin: mfa` (passkey, authenticator app, recovery codes), generated-fleet opt-in `admin.hubSecondFactor`, adding a hub admin, changing your own factors, two-person reset after losing every factor |
 | `docs/runbooks/axle-mcp-oauth.md` | MCP OAuth for `https://mcp.axle.example.com/mcp`: pre-registered clients, anonymous dynamic registration, redirect allowlist, stale-client cleanup, deploy |
 | `docs/runbooks/pack-authoring.md` | how a skill, persona or plugin ships (lint, fixture, signed build, canary pin) |
 | `docs/runbooks/mcp-server-porting.md` | governed-gateway MCP servers and per-tenant credentials |

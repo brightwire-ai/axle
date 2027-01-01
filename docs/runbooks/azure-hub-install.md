@@ -859,6 +859,10 @@ section does not require changing `hubPack.packsRepo`).
 `admin.group` is the Keycloak group Entra `axle-hub-admins` maps into (default `hub-admins`). The generator writes
 `controlApi.operator` from it: hub realm, audiences `mcp-axle` and `control-api`, that group as `hub-admin`, MFA claim
 check off. It also writes read-only Axle MCP hub chat (when the provider is Teams) and runners (`allowWrites: false`).
+Optional `admin.hubSecondFactor` (`mfa` or `otp`) asks the hub for that second factor after Entra returns; omitted or
+`none` writes nothing. Existing sessions stay signed in until the next sign-in. Confirm a second hub admin or another
+recovery path before enabling. Rollback is to remove the answer and regenerate. See
+[Hub admin second factor](hub-admin-mfa.md).
 `runners.controller` is the choice the install has to make: false leaves `runners.enabled` false, and `runners_list`
 returns 503 until you set it true and re-render. Create stays off until `hubRunners.allowWrites` is set. The mention
 queue stays off; it is Mattermost-only and the chart refuses to render it on a Teams hub.

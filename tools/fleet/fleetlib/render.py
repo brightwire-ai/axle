@@ -1684,6 +1684,22 @@ def runner_controller(c: Ctx) -> dict:
     }
 
 
+def hub_second_factor(c: Ctx) -> str:
+    """Second factor the hub asks for after the identity provider returns (chart postBrokerLogin).
+
+    Install answer admin.hubSecondFactor, opt-in: omitted or none writes nothing (the chart default, as
+    before); mfa asks for a passkey, an authenticator code or a recovery code after every brokered
+    sign-in and enrolls an authenticator plus recovery codes for a user with none; otp asks only for an
+    authenticator code.
+    """
+    value = (c.a.get("admin") or {}).get("hubSecondFactor", "none")
+    if value not in ("none", "otp", "mfa"):
+        raise InputError(
+            f"answers admin.hubSecondFactor is {value!r}; use none, otp or mfa"
+        )
+    return value
+
+
 def hub_values(c: Ctx) -> dict:
     o = c.o
     teams = c.chat == "teams"
@@ -1773,6 +1789,11 @@ def hub_values(c: Ctx) -> dict:
                                 "value": o["entra_hub_admins_group_object_id"],
                                 "group": c.admin_group,
                             },
+                            **(
+                                {"postBrokerLogin": hub_second_factor(c)}
+                                if hub_second_factor(c) != "none"
+                                else {}
+                            ),
                         }
                     ],
                     # Confidential clients write <secretName> into platform (or `namespace`): Argo CD's copy step in
