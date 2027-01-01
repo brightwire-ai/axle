@@ -2545,7 +2545,7 @@ test('F2 flag off: a child budget above the caller remainder is admitted and cre
   assert.equal(rig.pool.tables.runners.length, 1, 'the seeded parent is the only runner row');
 });
 
-test('F2: a budget above the parent remainder, a child of a child, and a runner dispatch from a child turn are 403 before a job or a directive', async () => {
+test('F2: a budget above the parent remainder and a child of a child are 403; a coding job from that child is not', async () => {
   const over = childRig({
     text: description({ runner: 'subagent', agent: 'reviewer', brief: CHILD_BRIEF, budget: 8 }),
     keys: childKeys(),
@@ -2579,7 +2579,7 @@ test('F2: a budget above the parent remainder, a child of a child, and a runner 
   assert.equal(child.llmKeyAlias, `runner-${String(keys.mints[0].runnerId).slice(0, 8)}`);
   assert.equal(await keys.spend(child.llmKeyAlias), 0.25);
   assert.equal(await keys.spend('runner-parent0'), null);
-  assert.equal(admitted.directivePool.directives[0].params.omitRunnerDispatch, true);
+  assert.equal(admitted.directivePool.directives[0].params.omitRunnerDispatch, undefined);
   assert.equal(admitted.directivePool.directives[0].params.llmKeyAlias, child.llmKeyAlias);
   assert.equal(admitted.directivePool.directives[0].params.parent.cardId, '10');
   assert.equal(
@@ -2603,14 +2603,12 @@ test('F2: a budget above the parent remainder, a child of a child, and a runner 
     if (tool === 'planka_create_comment') return { item: { id: 'c1' } };
     return { item: { id: args.cardId, description: coding } };
   };
-  await assert.rejects(
-    admitted.runners.dispatchCard({ cardId: '17' }, REVIEWER),
-    (e) => e.status === 403 && /runner dispatch from a child turn/.test(e.message),
-  );
-  assert.equal(admitted.pool.tables.runners.length, 1, 'no coding row');
-  assert.equal(admitted.kube.jobs.length, 0, 'no job');
-  assert.equal(admitted.directivePool.directives.length, 1, 'no second directive');
-  assert.equal((await admitted.runners.metrics()).childScopeRefused, 2);
+  const codingRun = await admitted.runners.dispatchCard({ cardId: '17' }, REVIEWER);
+  assert.equal(codingRun.task.kind, 'llm');
+  assert.equal(admitted.pool.tables.runners.length, 2, 'parent plus the child coding job');
+  assert.equal(admitted.kube.jobs.length, 1, 'the coding job starts');
+  assert.equal(admitted.directivePool.directives.length, 1, 'no second subagent directive');
+  assert.equal((await admitted.runners.metrics()).childScopeRefused, 1);
   assert.equal((await admitted.runners.metrics({ slug: 'other' })).childScopeRefused, 0);
 });
 

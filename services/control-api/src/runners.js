@@ -50,7 +50,8 @@ import {
   runnerBodyFromCard,
   subagentTaskFromCard,
 } from './card-dispatch.js';
-import { budgetExceeds, parentSpend, remainingUsd } from './child-scope.js';
+import { childBudgetLockStore, childBudgetQueryTarget } from './child-budget-lock.js';
+import { budgetExceeds, parentSpend, remainingUsd, trustedChildPersona } from './child-scope.js';
 import {
   codingBillingRoute,
   codingJobTopology,
@@ -2598,6 +2599,7 @@ export class Runners {
     this.delegatedFollowup = delegatedFollowup;
     this.runnerNotifications = runnerNotifications;
     this.kube = kube;
+    this.childBudgetLocks = new Map();
     this.audit = audit;
     this.github = github;
     this.reviewerGithub = reviewerGithub;
@@ -2843,7 +2845,7 @@ export class Runners {
 
   /** Authenticator hook: bootstrap token hash -> { runnerId, slug } while live. */
   async lookupBootstrap(hash) {
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT id, slug FROM runners WHERE bootstrap_hash = $1 AND status IN ('queued', 'running') AND bootstrap_expires_at > now()`,
       [hash],
     );
@@ -2942,8 +2944,18 @@ export class Runners {
     if (route === 'tenant' && isSitePreviewPushBody(body)) {
       this.requireEnabled();
       if (!slug) throw new HttpError(400, 'principal has no tenant');
-      await this.refuseIfChildTurn({ principal, slug, runner: 'coding' });
-      return this.acceptSitePreviewPush(body, principal, { slug, actor, hubAgentAudit });
+      await this.refuseIfChildTurn({
+        principal,
+        slug,
+        runner: 'preview',
+        admittedPersona,
+      });
+      return this.acceptSitePreviewPush(body, principal, {
+        slug,
+        actor,
+        hubAgentAudit,
+        admittedPersona,
+      });
     }
     const ref = assertCardOnlyDispatch(body);
     if (!slug) throw new HttpError(400, 'principal has no tenant');
@@ -2979,7 +2991,12 @@ export class Runners {
       runSpec = { ...spec, budgetUsd };
       await this.markRecoveryAttempt(slug, ref.cardId, spec.hash, previous);
     }
-    await this.refuseIfChildTurn({ principal, slug, runner: runSpec.runner });
+    await this.refuseIfChildTurn({
+      principal,
+      slug,
+      runner: runSpec.runner,
+      admittedPersona,
+    });
     if (runSpec.runner === 'subagent') {
       if (pullRequest === false)
         throw new HttpError(400, 'pullRequest false is only a coding runner preview push');
@@ -3011,11 +3028,24 @@ export class Runners {
           ignoreReservationGeneration: ownershipGeneration,
         });
       }
-      const child =
+      const replay = await this.authorizedSameCardReplay({
+        slug,
+        ref,
+        principal,
+        admittedPersona,
+      });
+      if (replay) return replay;
+      const parent =
         this.cfg.childScope === true
-          ? await this.childBudget({ spec: runSpec, principal, slug })
+          ? await this.callerParent({ principal, slug, admittedPersona })
           : null;
-      return this.startSubagent({ spec: runSpec, ref, slug, principal, previous, child });
+      return this.withChildBudgetLock(parent?.id, async () => {
+        const child =
+          this.cfg.childScope === true
+            ? await this.childBudget({ spec: runSpec, principal, slug, admittedPersona })
+            : null;
+        return this.startSubagent({ spec: runSpec, ref, slug, principal, previous, child });
+      });
     }
     this.requireEnabled();
     await this.assertBoardSeatsCodingAgent({
@@ -3270,6 +3300,8 @@ export class Runners {
       acceptedAt,
       expectedOwner: retryExpectedOwner,
       notificationOrigin,
+      admittedPersona,
+      cardAdmitted: true,
     });
     if (this.runnerNotifications && created?.id && ref.cardId) {
       await this.runnerNotifications
@@ -3321,7 +3353,11 @@ export class Runners {
    * does not open a pull request. A failed publish.yml read must not turn it into
    * one, so this path does not consult the workflow. The card path still does.
    */
-  async acceptSitePreviewPush(body, principal, { slug, actor = '', hubAgentAudit = '' }) {
+  async acceptSitePreviewPush(
+    body,
+    principal,
+    { slug, actor = '', hubAgentAudit = '', admittedPersona = '' } = {},
+  ) {
     const contentRepo = this.cfg.tenantRepos?.[slug] || null;
     assertSitePreviewPushBody(body, { slug, contentRepo });
     // The builder's copy rules, before a runner exists: an import of a file the builder skips fails the dev
@@ -3355,7 +3391,7 @@ export class Runners {
       task,
     };
     assertDirectPreviewBrief({ slug, repo: input.repo, branch, contentRepo, pullRequest: false });
-    return this.create(input, principal, { slug });
+    return this.create(input, principal, { slug, admittedPersona });
   }
 
   /**
@@ -3407,7 +3443,7 @@ export class Runners {
   }
 
   async recoveryRow(slug, cardId, hash) {
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT attempts, handed_off AS "handedOff" FROM runner_recovery WHERE slug = $1 AND card_id = $2 AND card_hash = $3`,
       [slug, cardId, hash],
     );
@@ -3420,13 +3456,13 @@ export class Runners {
     const errorClass = previous?.errorClass || null;
     const runnerId = previous?.id || null;
     if (existing) {
-      await this.pool.query(
+      await this.db().query(
         `UPDATE runner_recovery SET attempts = $4, error_class = $5, runner_id = $6, updated_at = now() WHERE slug = $1 AND card_id = $2 AND card_hash = $3`,
         [slug, cardId, hash, 1, errorClass, runnerId],
       );
       return;
     }
-    await this.pool.query(
+    await this.db().query(
       `INSERT INTO runner_recovery (slug, card_id, card_hash, attempts, error_class, runner_id, handed_off, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,now())`,
       [slug, cardId, hash, 1, errorClass, runnerId, false],
     );
@@ -3457,7 +3493,7 @@ export class Runners {
       if (!isInternalActor(fromPrev)) return fromPrev;
       if (previous?.id && typeof this.pool?.query === 'function') {
         try {
-          const { rows } = await this.pool.query(
+          const { rows } = await this.db().query(
             `SELECT requester FROM runners WHERE id = $1 AND slug = $2 LIMIT 1`,
             [previous.id, slug],
           );
@@ -3784,38 +3820,112 @@ export class Runners {
   }
 
   /**
-   * F2. A caller that is itself a child turn cannot dispatch a runner.
-   * The child is the open `run-subagent` whose seat is this caller's persona.
-   * A subagent dispatch is a child of a child. Any other dispatch is a runner
-   * dispatch from a child turn. Both are 403 before a row or a directive.
-   * The flag off skips this. Card text is not read.
+   * Trusted seat for child-scope checks. Tenant identity is the gateway stamp
+   * or the token, never a caller `X-Axle-Persona` header.
    */
-  async refuseIfChildTurn({ principal, slug, runner }) {
+  childCallerPersona(principal, admittedPersona = '') {
+    const trusted = trustedChildPersona(principal, admittedPersona);
+    if (trusted.mismatch)
+      throw new HttpError(
+        403,
+        'tenant X-Axle-Persona must match the authenticated session; failing closed',
+      );
+    if (this.cfg.childScope === true && trusted.missing)
+      throw new HttpError(
+        403,
+        'tenant runner dispatch requires a trusted session stamp; failing closed',
+      );
+    return trusted.persona;
+  }
+
+  /** The open child turn for this caller, or null. */
+  async activeChildTurn({ principal, slug, admittedPersona = '' }) {
+    const persona = this.childCallerPersona(principal, admittedPersona);
+    if (!persona || typeof this.directives?.activeSubagent !== 'function') return null;
+    return this.directives.activeSubagent({ slug, agent: persona });
+  }
+
+  /**
+   * F2. Child-scope checks apply to every child principal. A child cannot
+   * dispatch another subagent or a cardless preview push. A card-backed
+   * coding job is not this refusal: policy, owner, scope, and budget still
+   * decide it. The flag off skips this. Card text is not read.
+   */
+  async refuseIfChildTurn({ principal, slug, runner, admittedPersona = '' }) {
     if (this.cfg.childScope !== true) return;
-    const persona = String(principal?.persona || '');
-    if (!persona || typeof this.directives?.activeSubagent !== 'function') return;
-    const child = await this.directives.activeSubagent({ slug, agent: persona });
+    const child = await this.activeChildTurn({ principal, slug, admittedPersona });
     if (!child) return;
-    const subagent = runner === 'subagent';
+    if (runner === 'coding') return;
     await this.noteChildScopeRefusal({
       slug,
       principal,
-      reason: subagent ? 'child' : 'child-turn',
+      reason: runner === 'subagent' ? 'child' : 'child-turn',
       parentCardId: child.params?.parent?.cardId || null,
     });
-    if (subagent) throw new HttpError(403, 'a child of a child is refused');
-    throw new HttpError(403, 'a runner dispatch from a child turn is refused');
+    if (runner === 'subagent') throw new HttpError(403, 'a child of a child is refused');
+    throw new HttpError(403, 'a cardless runner dispatch from a child turn is refused');
+  }
+
+  /**
+   * F2. A coding job from a child turn cannot exceed that child's budget or
+   * the parent's remaining budget. The flag off skips this.
+   */
+  async enforceChildCodingBudget({ spec, principal, slug, admittedPersona = '' }) {
+    if (this.cfg.childScope !== true) return;
+    const child = await this.activeChildTurn({ principal, slug, admittedPersona });
+    if (!child) return;
+    const caps = [];
+    const childBudget = Number(child.params?.budgetUsd);
+    const parent = await this.parentRunnerForChild(child, slug);
+    if (child.params?.parent?.runnerId && !parent) {
+      throw new HttpError(
+        403,
+        'child parent runner is missing or no longer active; refused before a job or a directive',
+      );
+    }
+    const reserved = await this.reservedChildCodingUsd({
+      slug,
+      requester: this.trustedRequester(principal, slug, admittedPersona),
+    });
+    if (Number.isFinite(childBudget)) caps.push(remainingUsd(childBudget, reserved));
+    if (parent) {
+      caps.push(remainingUsd(remainingUsd(parent.budgetUsd, parentSpend(parent.result)), reserved));
+    }
+    if (!caps.length) return;
+    const cap = Math.min(...caps);
+    if (!budgetExceeds(spec.budgetUsd, cap)) return;
+    await this.noteChildScopeRefusal({
+      slug,
+      principal,
+      reason: 'budget',
+      parentCardId: child.params?.parent?.cardId || child.params?.cardId || null,
+      budgetUsd: spec.budgetUsd,
+      remainingUsd: cap,
+    });
+    throw new HttpError(
+      403,
+      `child budget_usd ${spec.budgetUsd} is above the child's remaining ${cap}; refused before a job or a directive`,
+    );
   }
 
   /**
    * F2. The parent is the caller's active runner, never a line on the card.
-   * No active card: the child still omits runner dispatch, and there is no
-   * budget to cap. A budget above the remainder is 403 before a directive.
+   * No active card: there is no budget to cap. A budget above the remainder
+   * is 403 before a directive. The child keeps runner dispatch so an admitted
+   * seat can launch a governed coding job; recursive subagent dispatch is
+   * refused separately.
    */
-  async childBudget({ spec, principal, slug }) {
-    const parent = await this.callerParent({ principal, slug });
-    if (!parent) return { omitRunnerDispatch: true, parent: null };
-    const remaining = remainingUsd(parent.budgetUsd, parentSpend(parent.result));
+  async childBudget({ spec, principal, slug, admittedPersona = '' }) {
+    const parent = await this.callerParent({ principal, slug, admittedPersona });
+    if (!parent) return { parent: null };
+    const reserved = await this.reservedActiveSubagentUsd({
+      slug,
+      parentRunnerId: parent.id,
+    });
+    const remaining = remainingUsd(
+      remainingUsd(parent.budgetUsd, parentSpend(parent.result)),
+      reserved,
+    );
     if (budgetExceeds(spec.budgetUsd, remaining)) {
       await this.noteChildScopeRefusal({
         slug,
@@ -3831,7 +3941,6 @@ export class Runners {
       );
     }
     return {
-      omitRunnerDispatch: true,
       parent: {
         cardId: parent.cardId,
         runnerId: parent.id,
@@ -3842,15 +3951,121 @@ export class Runners {
   }
 
   /** The card this caller is working: their newest queued or running runner. */
-  async callerParent({ principal, slug }) {
-    const requester = actorOf(principal);
-    const { rows } = await this.pool.query(
+  async callerParent({ principal, slug, admittedPersona = '' }) {
+    const requester = this.trustedRequester(principal, slug, admittedPersona);
+    const { rows } = await this.db().query(
       `SELECT id, card_id AS "cardId", budget_usd AS "budgetUsd", result FROM runners WHERE requester = $1 AND slug = $2 AND status IN ('queued', 'running') ORDER BY created_at DESC LIMIT 1`,
       [requester, slug],
     );
     const row = rows[0];
     if (!row?.cardId) return null;
     return row;
+  }
+
+  /** Requester string from the token or gateway stamp, never from a caller persona header. */
+  trustedRequester(principal, slug, admittedPersona = '') {
+    if (principal?.kind !== 'tenant') return actorOf(principal);
+    const persona = this.childCallerPersona(principal, admittedPersona);
+    return persona ? `tenant:${principal.slug || slug}/${persona}` : actorOf(principal);
+  }
+
+  /** Budget already reserved by active child sub-agent directives for this parent. */
+  async reservedActiveSubagentUsd({ slug, parentRunnerId }) {
+    if (!parentRunnerId || typeof this.directives?.activeSubagentsForParent !== 'function')
+      return 0;
+    const rows = await this.directives.activeSubagentsForParent({ slug, parentRunnerId });
+    return rows.reduce((sum, row) => sum + (Number(row.params?.budgetUsd) || 0), 0);
+  }
+
+  /** Budget already reserved by this child's queued or running coding jobs. */
+  async reservedChildCodingUsd({ slug, requester }) {
+    if (!requester) return 0;
+    const { rows } = await this.db().query(
+      `SELECT budget_usd AS "budgetUsd", task FROM runners WHERE slug = $1 AND requester = $2 AND status IN ('queued', 'running')`,
+      [slug, requester],
+    );
+    return rows.reduce((sum, row) => {
+      if (row.task?.kind !== 'llm') return sum;
+      return sum + (Number(row.budgetUsd) || 0);
+    }, 0);
+  }
+
+  /**
+   * Serialize child coding admission for one parent runner. Postgres uses a
+   * session advisory lock; the in-memory pool uses a process mutex.
+   */
+  db() {
+    return childBudgetQueryTarget(this.pool);
+  }
+
+  async acquireChildBudgetLock(key) {
+    const lockKey = String(key || '');
+    if (!lockKey) return { client: null, release: async () => {} };
+    if (typeof this.pool.connect === 'function') {
+      const client = await this.pool.connect();
+      try {
+        await client.query('SELECT pg_advisory_lock(hashtext($1))', [`child-budget:${lockKey}`]);
+      } catch (err) {
+        if (typeof client.release === 'function') client.release();
+        throw err;
+      }
+      return {
+        client,
+        release: async () => {
+          try {
+            await client.query('SELECT pg_advisory_unlock(hashtext($1))', [
+              `child-budget:${lockKey}`,
+            ]);
+          } finally {
+            if (typeof client.release === 'function') client.release();
+          }
+        },
+      };
+    }
+    const previous = this.childBudgetLocks.get(lockKey) || Promise.resolve();
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => held);
+    this.childBudgetLocks.set(lockKey, tail);
+    await previous;
+    return {
+      client: null,
+      release: async () => {
+        release();
+        if (this.childBudgetLocks.get(lockKey) === tail) this.childBudgetLocks.delete(lockKey);
+      },
+    };
+  }
+
+  /**
+   * Parent spend and status changes take the same lock as child coding
+   * admission, so a parent cannot end or spend between the remainder check
+   * and the child job insert.
+   */
+  async withChildBudgetLock(runnerId, work) {
+    if (this.cfg.childScope !== true || !runnerId) return work();
+    const held = await this.acquireChildBudgetLock(runnerId);
+    try {
+      if (held.client) {
+        return await childBudgetLockStore.run({ client: held.client, pool: this.pool }, work);
+      }
+      return await work();
+    } finally {
+      await held.release();
+    }
+  }
+
+  /** Live parent runner recorded on the child directive. Terminal parents do not authorize a child job. */
+  async parentRunnerForChild(child, slug) {
+    const runnerId = String(child?.params?.parent?.runnerId || '');
+    if (!runnerId) return null;
+    const { rows } = await this.db().query(
+      `SELECT id, card_id AS "cardId", budget_usd AS "budgetUsd", result, status FROM runners WHERE id = $1 AND slug = $2 AND status IN ('queued', 'running')`,
+      [runnerId, slug],
+    );
+    return rows[0] || null;
   }
 
   async noteChildScopeRefusal({
@@ -3879,15 +4094,80 @@ export class Runners {
     }
   }
 
+  /** The dispatch result for an in-flight sub-agent directive. */
+  subagentDispatchView(row, slug) {
+    const params = row?.params && typeof row.params === 'object' ? row.params : {};
+    const runId = params.runId;
+    return {
+      kind: 'subagent',
+      id: `subagent:${runId}`,
+      runId,
+      directiveId: row.id,
+      status: row.status === 'queued' ? 'queued' : row.status,
+      agent: params.agent,
+      cardId: params.cardId,
+      card: params.card,
+      title: params.title,
+      budgetUsd: params.budgetUsd,
+      timeoutSeconds: params.timeoutSeconds,
+      task: params.task,
+      slug,
+      ...(params.modelTier ? { modelTier: params.modelTier, model: params.model } : {}),
+      ...(params.parent ? { parent: params.parent } : {}),
+      ...(params.llmKeyAlias ? { llmKeyAlias: params.llmKeyAlias } : {}),
+    };
+  }
+
+  /**
+   * Same-card replay of an already-admitted run. Identity is the trusted
+   * session, never a caller persona header. A different card is not this
+   * path: budget and seat admission still decide it.
+   */
+  async authorizedSameCardReplay({ slug, ref, principal, admittedPersona = '' }) {
+    if (this.cfg.childScope === true) this.childCallerPersona(principal, admittedPersona);
+    if (typeof this.directives?.activeSubagentForCard !== 'function') return null;
+    const cardId = String(ref?.cardId || '');
+    if (!cardId) return null;
+    const sameCard = await this.directives.activeSubagentForCard({ slug, cardId });
+    if (!sameCard) return null;
+    if (String(sameCard.params?.cardId || '') !== cardId) return null;
+    return this.subagentDispatchView(sameCard, slug);
+  }
+
+  /**
+   * Same card, still active: return that run. Same seat on another card:
+   * 409 with the existing directive id. Null when the seat and card are free.
+   */
+  async replayActiveSubagent({ slug, spec, ref }) {
+    if (typeof this.directives?.activeSubagentForCard === 'function') {
+      const sameCard = await this.directives.activeSubagentForCard({
+        slug,
+        cardId: ref.cardId,
+      });
+      if (sameCard) return this.subagentDispatchView(sameCard, slug);
+    }
+    if (typeof this.directives?.activeSubagent !== 'function') return null;
+    const sameSeat = await this.directives.activeSubagent({ slug, agent: spec.agent });
+    if (!sameSeat) return null;
+    throw new HttpError(
+      409,
+      `seat ${spec.agent} already has an active sub-agent run ${sameSeat.id}`,
+    );
+  }
+
   /**
    * Gateway task sub-agent. No runner row and no Job. The child task is the card sections.
    * `previous` is the failed run state a recovery retry appends; a first dispatch omits it.
-   * `child` is the F2 scope (parent from the caller, and the dispatch tools to omit).
+   * `child` is the F2 scope (parent from the caller).
+   * A replay of an active card returns that run. A second active admission of
+   * the same seat is 409 before another directive exists.
    */
   async startSubagent({ spec, ref, slug, principal, previous = null, child = null }) {
     if (!this.directives || typeof this.directives.create !== 'function') {
       throw new HttpError(503, 'sub-agent dispatch needs directives');
     }
+    const replay = await this.replayActiveSubagent({ slug, spec, ref });
+    if (replay) return replay;
     const task = subagentTaskFromCard(spec, { previous });
     const runId = randomUUID();
     const reason = `dispatched from card ${ref.cardId}`;
@@ -3932,7 +4212,6 @@ export class Runners {
       ...(spec.modelTier && spec.sessionModel
         ? { model: spec.sessionModel, modelTier: spec.modelTier }
         : {}),
-      ...(child?.omitRunnerDispatch ? { omitRunnerDispatch: true } : {}),
       ...(child?.parent ? { parent: child.parent } : {}),
       ...(llm ? { llmKeyAlias: llm.alias } : {}),
       ...(spec.provenance
@@ -3968,6 +4247,11 @@ export class Runners {
     } catch (err) {
       if (llm) await this.llmKeys.revoke(llm.alias);
       if (params.reportScope) await this.reportScopes.revoke(runId).catch(() => {});
+      if (err?.code === '23505') {
+        const winner = await this.replayActiveSubagent({ slug, spec, ref });
+        if (winner) return winner;
+        throw new HttpError(409, 'a sub-agent run for this seat is already queued or running');
+      }
       throw err;
     }
     const run = {
@@ -4025,513 +4309,575 @@ export class Runners {
       acceptedAt = null,
       expectedOwner = '',
       notificationOrigin = null,
+      admittedPersona = '',
+      cardAdmitted = false,
+      internalCreate = false,
     } = {},
   ) {
     this.requireEnabled();
-    if (input.pull) {
-      if (principal.kind !== 'hub-agent')
-        throw new HttpError(403, 'repairing a pull request is a hub-agent action');
-      input = await this.prepareRepair(input);
-    }
-    const requester = actorOf(principal);
-    // Tenant-scoped briefs (POST /api/tenants/:slug/runners) are recorded on that tenant even when the hub
-    // token files them on the tenant's behalf; everything else the hub files is the hub's.
-    const slug = slugOverride || (principal.kind === 'hub' ? this.cfg.hubSlug : principal.slug);
-    if (!slug) throw new HttpError(400, 'principal has no tenant');
-    if (codingPolicyUnbound(input, { enabled: this.cfg.policyFailClosed === true })) {
-      const principalKind = principal?.kind || 'unknown';
-      try {
-        await this.audit?.append?.({
-          slug,
-          event: 'runner.policy-refused',
-          actor: requester,
-          subject: String(input.repo || ''),
-          data: { repo: input.repo, principalKind, reason: 'unbound' },
-        });
-      } catch (err) {
-        log.warn('runner policy refusal audit failed', { repo: input.repo, error: err.message });
+    const slugForChild =
+      slugOverride || (principal.kind === 'hub' ? this.cfg.hubSlug : principal.slug);
+    // A caller-supplied cardId is not admission. Only dispatchCard sets cardAdmitted
+    // after it has loaded and authorized the card.
+    const governedCoding =
+      cardAdmitted === true &&
+      Boolean(input.cardId) &&
+      input.task?.kind === 'llm' &&
+      input.pullRequest !== false &&
+      !input.pull;
+    let heldChildBudget = null;
+    try {
+      if (this.cfg.childScope === true && internalCreate !== true) {
+        this.childCallerPersona(principal, admittedPersona);
+        if (!governedCoding) {
+          await this.refuseIfChildTurn({
+            principal,
+            slug: slugForChild,
+            runner: 'preview',
+            admittedPersona,
+          });
+        }
+        if (governedCoding || input.task?.kind === 'llm') {
+          const child = await this.activeChildTurn({
+            principal,
+            slug: slugForChild,
+            admittedPersona,
+          });
+          if (child) {
+            heldChildBudget = await this.acquireChildBudgetLock(
+              child.params?.parent?.runnerId || child.id,
+            );
+            if (heldChildBudget.client) {
+              childBudgetLockStore.enterWith({ client: heldChildBudget.client, pool: this.pool });
+            }
+          }
+          await this.enforceChildCodingBudget({
+            spec: { budgetUsd: input.budgetUsd },
+            principal,
+            slug: slugForChild,
+            admittedPersona,
+          });
+        }
       }
-      throw new HttpError(
-        403,
-        `repo ${input.repo} has no runner policy binding principal ${principalKind}; ` +
-          'coding dispatch refused before a job was started',
-      );
-    }
-    // S012: at most runners.maxActiveCoding queued or running coding runs on this hub. Every coding
-    // Job runs in the one runners namespace, so llm rows of every slug count.
-    const codingCap = this.cfg.maxActiveCoding;
-    if (typeof codingCap === 'number' && input.task?.kind === 'llm') {
-      const active = await this.pool.query(
-        `SELECT id, task FROM runners WHERE status IN ('queued', 'running')`,
-      );
-      const running = active.rows.filter((r) => r.task?.kind === 'llm').length;
-      if (running >= codingCap) {
+      if (input.pull) {
+        if (principal.kind !== 'hub-agent')
+          throw new HttpError(403, 'repairing a pull request is a hub-agent action');
+        input = await this.prepareRepair(input);
+      }
+      const requester =
+        this.cfg.childScope === true && internalCreate !== true
+          ? this.trustedRequester(principal, slugForChild, admittedPersona)
+          : actorOf(principal);
+      // Tenant-scoped briefs (POST /api/tenants/:slug/runners) are recorded on that tenant even when the hub
+      // token files them on the tenant's behalf; everything else the hub files is the hub's.
+      const slug = slugOverride || (principal.kind === 'hub' ? this.cfg.hubSlug : principal.slug);
+      if (!slug) throw new HttpError(400, 'principal has no tenant');
+      if (codingPolicyUnbound(input, { enabled: this.cfg.policyFailClosed === true })) {
+        const principalKind = principal?.kind || 'unknown';
         try {
           await this.audit?.append?.({
             slug,
-            event: 'runner.cap-refused',
+            event: 'runner.policy-refused',
             actor: requester,
             subject: String(input.repo || ''),
-            data: { repo: input.repo, running, cap: codingCap },
+            data: { repo: input.repo, principalKind, reason: 'unbound' },
           });
         } catch (err) {
-          log.warn('runner cap refusal audit failed', { repo: input.repo, error: err.message });
+          log.warn('runner policy refusal audit failed', { repo: input.repo, error: err.message });
         }
         throw new HttpError(
-          429,
-          `coding run cap reached: ${running} coding runs are queued or running ` +
-            `(runners.maxActiveCoding ${codingCap}); dispatch again when one finishes`,
+          403,
+          `repo ${input.repo} has no runner policy binding principal ${principalKind}; ` +
+            'coding dispatch refused before a job was started',
         );
       }
-    }
-    const cardId = input.cardId || null;
-    const owns = Array.isArray(input.owns) ? input.owns : [];
-    // Before any fetch, row or Job: topology owns for the hub tenant need a Human Review card (C72).
-    await this.refuseHubTopologyOwns(owns, { slug, cardId });
-    // llm tasks carry the repo policy paths. Card OWNS outside those paths used to fail only after
-    // the coder edited the checkout. Refuse them here so no Job is started.
-    if (Array.isArray(input.task?.paths)) assertOwnsInsidePolicy(owns, input.task.paths);
-    const runnerProfile = this.runnerProfileFor(slug, input.repo);
-    const verifyLines = Array.isArray(input.task?.verify) ? input.task.verify : [];
-    const needsPython = verifyLines.some((line) => {
-      const c = classifyVerifyLine(line);
-      return c.kind === 'command' && c.requiresPython === true;
-    });
-    if (needsPython && runnerProfile !== 'python-chromium') {
-      throw new HttpError(
-        400,
-        `VERIFY command requires runnerProfile "python-chromium" on repository ${input.repo}`,
-      );
-    }
-    const template = this.loadTemplate(runnerProfile);
-    const id = randomUUID();
-    const timeoutSeconds = input.timeoutSeconds || null;
-    const branch =
-      (await this.resolveBranch({
-        slug,
-        repo: input.repo,
-        branch: input.branch,
-        cardId,
-        title: input.title,
-        resume: input.task?.resume !== false,
-        freshId: id,
-      })) || `runner/${id.slice(0, 8)}`;
-    // Atomic admission (work-topology unit 1). The lease is (slug, card, branch)
-    // over the active set. An identical dispatch of an active row returns that
-    // runner and spends nothing. A changed brief is 409. The insert records the
-    // generation only when no active row holds the lease.
-    const dispatchOwner = resolveDispatchOwner(requester);
-    const canonicalIssue =
-      this.issueOwnership && input.canonicalIssue
-        ? canonicalIssueRef(input.canonicalIssue).key
-        : null;
-    let resolvedOwnershipGen =
-      this.issueOwnership && canonicalIssue
-        ? (ownershipGeneration ?? input.ownershipGeneration ?? null)
-        : null;
-    const existingPrNum = input.task?.existingHead?.number ?? input.task?.existingHead?.prNumber;
-    const allowPullNumbers = existingPrNum ? [Number(existingPrNum)] : [];
-    const expectedIssueOwner = expectedOwner || ownerIdentityForPrincipal(principal) || '';
-    const plankaReadPersona =
-      principal?.persona && principal.persona !== 'control-api' && principal.persona !== 'checkfix'
-        ? principal.persona
-        : null;
-    const ownershipCheck =
-      this.issueOwnership && canonicalIssue
-        ? async ({ client }) => {
-            const verified = await this.issueOwnership.verifyIssueOwnership({
+      // S012: at most runners.maxActiveCoding queued or running coding runs on this hub. Every coding
+      // Job runs in the one runners namespace, so llm rows of every slug count.
+      const codingCap = this.cfg.maxActiveCoding;
+      if (typeof codingCap === 'number' && input.task?.kind === 'llm') {
+        const active = await this.db().query(
+          `SELECT id, task FROM runners WHERE status IN ('queued', 'running')`,
+        );
+        const running = active.rows.filter((r) => r.task?.kind === 'llm').length;
+        if (running >= codingCap) {
+          try {
+            await this.audit?.append?.({
               slug,
-              canonicalIssue,
-              expectedOwner: expectedIssueOwner,
-              authority: principal?.authority || 'verified',
-              principal,
-              persona: plankaReadPersona,
-              boardId: input.boardId || null,
-              boardName: input.boardName || null,
-              currentCardId: cardId,
-              allowPullNumbers,
-              acceptedAt,
-              ignoreReservationGeneration: resolvedOwnershipGen,
-              db: client,
+              event: 'runner.cap-refused',
+              actor: requester,
+              subject: String(input.repo || ''),
+              data: { repo: input.repo, running, cap: codingCap },
             });
-            if (resolvedOwnershipGen == null && verified?.reservation?.generation != null) {
-              resolvedOwnershipGen = Number(verified.reservation.generation);
-            }
+          } catch (err) {
+            log.warn('runner cap refusal audit failed', { repo: input.repo, error: err.message });
           }
-        : null;
-    const admitted = await admitExecution(
-      this.pool,
-      {
-        slug,
-        cardId,
-        branch,
-        cardHash: input.cardHash ?? null,
-        canonicalIssue,
-        ownershipGeneration: resolvedOwnershipGen,
-        ownershipCheck,
-      },
-      async ({ generation, supersedesRunnerId, client = this.pool }) => {
-        const fetched = await this.materializeFetches(input.repo, input.task, {
-          slug,
-          hubAgentAudit: input.hubAgentAudit || '',
-        });
-        let task = fetched.task;
-        if (this.cfg.auditRecord === true && task?.kind === 'llm') {
-          task = { ...task, runId: randomUUID() };
+          throw new HttpError(
+            429,
+            `coding run cap reached: ${running} coding runs are queued or running ` +
+              `(runners.maxActiveCoding ${codingCap}); dispatch again when one finishes`,
+          );
         }
-        const direct = input.pullRequest === false;
-        assertDirectPreviewBrief({
+      }
+      const cardId = input.cardId || null;
+      const owns = Array.isArray(input.owns) ? input.owns : [];
+      // Before any fetch, row or Job: topology owns for the hub tenant need a Human Review card (C72).
+      await this.refuseHubTopologyOwns(owns, { slug, cardId });
+      // llm tasks carry the repo policy paths. Card OWNS outside those paths used to fail only after
+      // the coder edited the checkout. Refuse them here so no Job is started.
+      if (Array.isArray(input.task?.paths)) assertOwnsInsidePolicy(owns, input.task.paths);
+      const runnerProfile = this.runnerProfileFor(slug, input.repo);
+      const verifyLines = Array.isArray(input.task?.verify) ? input.task.verify : [];
+      const needsPython = verifyLines.some((line) => {
+        const c = classifyVerifyLine(line);
+        return c.kind === 'command' && c.requiresPython === true;
+      });
+      if (needsPython && runnerProfile !== 'python-chromium') {
+        throw new HttpError(
+          400,
+          `VERIFY command requires runnerProfile "python-chromium" on repository ${input.repo}`,
+        );
+      }
+      const template = this.loadTemplate(runnerProfile);
+      const id = randomUUID();
+      const timeoutSeconds = input.timeoutSeconds || null;
+      const branch =
+        (await this.resolveBranch({
           slug,
           repo: input.repo,
-          branch,
-          contentRepo: this.cfg.tenantRepos?.[slug] || null,
-          // biome-ignore lint/complexity/noUselessTernary: ternary is existing and left unchanged
-          pullRequest: direct ? false : true,
-        });
-        const review = direct ? false : input.review;
-        const jobName = `runner-${id.slice(0, 8)}`;
-        const boot = mintRunnerBootstrapToken(id);
-        const parentRunId =
-          input.parentRunId || task?.parent?.runnerId || supersedesRunnerId || null;
-        let parentMeta = null;
-        if (parentRunId) {
-          try {
-            const parentRes = await this.pool.query(
-              `SELECT build_id AS "buildId", target, track FROM runners WHERE id = $1`,
-              [parentRunId],
-            );
-            parentMeta = parentRes.rows[0] || null;
-          } catch {
-            parentMeta = null;
-          }
-        }
-        const laneTarget =
-          inferLaneTarget({
-            target: input.target ?? parentMeta?.target ?? null,
-            pullRequest: !direct,
-            branch,
-            owns,
-            task,
-          }) || null;
-        const laneTrack = input.track ?? parentMeta?.track ?? null;
-        const buildId = resolveBuildId({
-          buildId: input.buildId ?? null,
-          parentBuildId: parentMeta?.buildId ?? null,
+          branch: input.branch,
           cardId,
-          target: laneTarget,
-          runnerId: id,
-        });
-        const reviewId = input.reviewId ?? null;
-        const coderRuns = input.coderRuns ?? (task?.kind === 'llm' ? 1 : 0);
-        const changeRounds = input.changeRounds ?? 0;
-        const elapsedMs = input.elapsedMs ?? null;
-        const outcome = input.outcome ?? 'queued';
-        // Store the report scope before the runner row (keyed by the new id). A scope failure then
-        // creates nothing; a later INSERT failure leaves only a scope for an id no runner has.
-        const scoped = Boolean(input.reportScope?.boardId && cardId);
-        if (scoped) {
-          await this.reportScopes.put({
-            runId: id,
-            slug,
-            boardId: input.reportScope.boardId,
-            cardId,
-            writer: input.reportScope.writer,
-            requesterSession: input.reportScope.requesterSession,
-          });
-        }
-        const insertSql = `INSERT INTO runners (id, slug, requester, repo, base, branch, title, body, task, reason, ticket, review, pull_request, status, job_name, bootstrap_hash, bootstrap_expires_at, card, card_id, budget_usd, timeout_seconds, tier, owns, llm_key_alias, card_hash, dispatch_generation, dispatch_owner, supersedes_runner_id, build_id, parent_run_id, review_id, target, track, coder_runs, change_rounds, elapsed_ms, outcome, canonical_issue, issue_ownership_generation)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'queued',$14,$15, now() + ($16 || ' seconds')::interval, $17, $18, $19, $20, $21, $22, NULL, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37)`;
-        const insertArgs = [
-          id,
+          title: input.title,
+          resume: input.task?.resume !== false,
+          freshId: id,
+        })) || `runner/${id.slice(0, 8)}`;
+      // Atomic admission (work-topology unit 1). The lease is (slug, card, branch)
+      // over the active set. An identical dispatch of an active row returns that
+      // runner and spends nothing. A changed brief is 409. The insert records the
+      // generation only when no active row holds the lease.
+      const dispatchOwner = resolveDispatchOwner(requester);
+      const canonicalIssue =
+        this.issueOwnership && input.canonicalIssue
+          ? canonicalIssueRef(input.canonicalIssue).key
+          : null;
+      let resolvedOwnershipGen =
+        this.issueOwnership && canonicalIssue
+          ? (ownershipGeneration ?? input.ownershipGeneration ?? null)
+          : null;
+      const existingPrNum = input.task?.existingHead?.number ?? input.task?.existingHead?.prNumber;
+      const allowPullNumbers = existingPrNum ? [Number(existingPrNum)] : [];
+      const expectedIssueOwner = expectedOwner || ownerIdentityForPrincipal(principal) || '';
+      const plankaReadPersona =
+        principal?.persona &&
+        principal.persona !== 'control-api' &&
+        principal.persona !== 'checkfix'
+          ? principal.persona
+          : null;
+      const ownershipCheck =
+        this.issueOwnership && canonicalIssue
+          ? async ({ client }) => {
+              const verified = await this.issueOwnership.verifyIssueOwnership({
+                slug,
+                canonicalIssue,
+                expectedOwner: expectedIssueOwner,
+                authority: principal?.authority || 'verified',
+                principal,
+                persona: plankaReadPersona,
+                boardId: input.boardId || null,
+                boardName: input.boardName || null,
+                currentCardId: cardId,
+                allowPullNumbers,
+                acceptedAt,
+                ignoreReservationGeneration: resolvedOwnershipGen,
+                db: client,
+              });
+              if (resolvedOwnershipGen == null && verified?.reservation?.generation != null) {
+                resolvedOwnershipGen = Number(verified.reservation.generation);
+              }
+            }
+          : null;
+      const admitted = await admitExecution(
+        this.db(),
+        {
           slug,
-          requester,
-          input.repo,
-          input.base,
-          branch,
-          input.title,
-          input.body,
-          JSON.stringify(task),
-          input.reason,
-          input.ticket,
-          review,
-          !direct,
-          jobName,
-          boot.hash,
-          String(this.cfg.bootstrapTtlSeconds),
-          input.card || null,
           cardId,
-          input.budgetUsd ?? null,
-          timeoutSeconds,
-          input.tier || null,
-          JSON.stringify(owns),
-          input.cardHash || null,
-          generation,
-          dispatchOwner,
-          supersedesRunnerId,
-          buildId,
-          parentRunId,
-          reviewId,
-          laneTarget,
-          laneTrack,
-          coderRuns,
-          changeRounds,
-          elapsedMs,
-          outcome,
+          branch,
+          cardHash: input.cardHash ?? null,
           canonicalIssue,
-          resolvedOwnershipGen,
-        ];
-        try {
-          if (
-            this.issueOwnership &&
-            canonicalIssue &&
-            resolvedOwnershipGen != null &&
-            typeof this.pool.connect === 'function'
-          ) {
-            // Short DB-only transaction: zero network I/O and zero nested pool queries.
-            const txClient = await this.pool.connect();
+          ownershipGeneration: resolvedOwnershipGen,
+          ownershipCheck,
+        },
+        async ({ generation, supersedesRunnerId, client = this.db() }) => {
+          const fetched = await this.materializeFetches(input.repo, input.task, {
+            slug,
+            hubAgentAudit: input.hubAgentAudit || '',
+          });
+          let task = fetched.task;
+          if (this.cfg.auditRecord === true && task?.kind === 'llm') {
+            task = { ...task, runId: randomUUID() };
+          }
+          const direct = input.pullRequest === false;
+          assertDirectPreviewBrief({
+            slug,
+            repo: input.repo,
+            branch,
+            contentRepo: this.cfg.tenantRepos?.[slug] || null,
+            // biome-ignore lint/complexity/noUselessTernary: ternary is existing and left unchanged
+            pullRequest: direct ? false : true,
+          });
+          const review = direct ? false : input.review;
+          const jobName = `runner-${id.slice(0, 8)}`;
+          const boot = mintRunnerBootstrapToken(id);
+          const parentRunId =
+            input.parentRunId || task?.parent?.runnerId || supersedesRunnerId || null;
+          let parentMeta = null;
+          if (parentRunId) {
             try {
-              await txClient.query('BEGIN');
-              await txClient.query(insertSql, insertArgs);
-              await this.issueOwnership.bindRunner(
-                txClient,
-                slug,
-                canonicalIssue,
-                resolvedOwnershipGen,
-                id,
-                { leaseMs: (Number(timeoutSeconds) || 0) * 1000 },
+              const parentRes = await this.db().query(
+                `SELECT build_id AS "buildId", target, track FROM runners WHERE id = $1`,
+                [parentRunId],
               );
-              await txClient.query('COMMIT');
-            } catch (txErr) {
-              await txClient.query('ROLLBACK').catch(() => {});
-              throw txErr;
-            } finally {
-              if (typeof txClient.release === 'function') txClient.release();
-            }
-          } else {
-            await client.query(insertSql, insertArgs);
-            if (this.issueOwnership && canonicalIssue && resolvedOwnershipGen != null) {
-              await this.issueOwnership.bindRunner(
-                client,
-                slug,
-                canonicalIssue,
-                resolvedOwnershipGen,
-                id,
-                { leaseMs: (Number(timeoutSeconds) || 0) * 1000 },
-              );
+              parentMeta = parentRes.rows[0] || null;
+            } catch {
+              parentMeta = null;
             }
           }
-        } catch (err) {
-          if (scoped) await this.reportScopes.revoke(id).catch(() => {});
-          if (
-            err?.code !== '23505' ||
-            (err?.constraint !== 'runners_active_lease_idx' &&
-              err?.constraint !== 'runners_active_issue_idx')
-          )
-            throw err;
-          const winnerId = await resolveUniqueViolation(this.pool, err, {
-            slug,
+          const laneTarget =
+            inferLaneTarget({
+              target: input.target ?? parentMeta?.target ?? null,
+              pullRequest: !direct,
+              branch,
+              owns,
+              task,
+            }) || null;
+          const laneTrack = input.track ?? parentMeta?.track ?? null;
+          const buildId = resolveBuildId({
+            buildId: input.buildId ?? null,
+            parentBuildId: parentMeta?.buildId ?? null,
             cardId,
-            branch,
-            cardHash: input.cardHash ?? null,
-            canonicalIssue,
+            target: laneTarget,
+            runnerId: id,
           });
-          return { existingId: winnerId };
-        }
-        return {
-          id,
-          generation,
-          supersedesRunnerId,
-          media: fetched.media,
-          direct,
-          review,
-          jobName,
-          boot,
-          task,
-          lane: { buildId, parentRunId, target: laneTarget, track: laneTrack },
-        };
-      },
-    );
-    if (admitted.runner?.existingId) return await this.get(admitted.runner.existingId);
-    if (admitted.kind === 'existing') return await this.get(admitted.runner);
-    const { generation, supersedesRunnerId, media, direct, review, jobName, boot, task, lane } =
-      admitted.runner;
-    if (this.runnerNotifications && (cardId || notificationOrigin)) {
-      await this.runnerNotifications
-        .subscribe({
-          runnerId: id,
-          slug,
-          cardId: cardId || '',
-          ownerPersona: notificationOrigin?.ownerPersona || dispatchOwner,
-          originChannel: notificationOrigin?.originChannel || '',
-          originThreadId: notificationOrigin?.originThreadId || '',
-          originConversationId: notificationOrigin?.originConversationId || '',
-          originPrincipalSubject: notificationOrigin?.originPrincipalSubject || '',
-          originPrincipalEmail: notificationOrigin?.originPrincipalEmail || '',
-        })
-        .catch((err) =>
-          log.warn('runner notification subscribe failed', {
-            runner: id,
-            cardId: cardId || null,
-            error: err?.message || 'unknown',
-          }),
-        );
-    }
-    input = { ...input, task };
-    const mintBlock = await this.workflowPermissionBlock(input.task, input.repo, requester, owns);
-    if (mintBlock) {
-      await this.failQueuedRunner(id, {
-        slug,
-        requester,
-        repo: input.repo,
-        jobName,
-        error: mintBlock,
-      });
-      throw new HttpError(422, mintBlock);
-    }
-    const manifest = renderJob(template, {
-      id,
-      namespace: this.cfg.namespace,
-      requester,
-      repo: input.repo,
-      controlApiUrl: this.cfg.controlApiUrl,
-      bootstrapToken: boot.token,
-      timeoutSeconds: timeoutSeconds || this.cfg.timeoutSeconds,
-      childScope: this.cfg.childScope === true,
-      playbooks: Boolean(this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks),
-    });
-    if (input.task?.runId) {
-      try {
-        await this.writeOpeningRecord({
-          id,
-          slug,
-          requester,
-          input,
-          manifest,
-          lane,
-        });
-      } catch (err) {
-        log.error('runner audit record write failed', { id, error: err.message });
+          const reviewId = input.reviewId ?? null;
+          const coderRuns = input.coderRuns ?? (task?.kind === 'llm' ? 1 : 0);
+          const changeRounds = input.changeRounds ?? 0;
+          const elapsedMs = input.elapsedMs ?? null;
+          const outcome = input.outcome ?? 'queued';
+          // Store the report scope before the runner row (keyed by the new id). A scope failure then
+          // creates nothing; a later INSERT failure leaves only a scope for an id no runner has.
+          const scoped = Boolean(input.reportScope?.boardId && cardId);
+          if (scoped) {
+            await this.reportScopes.put({
+              runId: id,
+              slug,
+              boardId: input.reportScope.boardId,
+              cardId,
+              writer: input.reportScope.writer,
+              requesterSession: input.reportScope.requesterSession,
+            });
+          }
+          const insertSql = `INSERT INTO runners (id, slug, requester, repo, base, branch, title, body, task, reason, ticket, review, pull_request, status, job_name, bootstrap_hash, bootstrap_expires_at, card, card_id, budget_usd, timeout_seconds, tier, owns, llm_key_alias, card_hash, dispatch_generation, dispatch_owner, supersedes_runner_id, build_id, parent_run_id, review_id, target, track, coder_runs, change_rounds, elapsed_ms, outcome, canonical_issue, issue_ownership_generation)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'queued',$14,$15, now() + ($16 || ' seconds')::interval, $17, $18, $19, $20, $21, $22, NULL, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37)`;
+          const insertArgs = [
+            id,
+            slug,
+            requester,
+            input.repo,
+            input.base,
+            branch,
+            input.title,
+            input.body,
+            JSON.stringify(task),
+            input.reason,
+            input.ticket,
+            review,
+            !direct,
+            jobName,
+            boot.hash,
+            String(this.cfg.bootstrapTtlSeconds),
+            input.card || null,
+            cardId,
+            input.budgetUsd ?? null,
+            timeoutSeconds,
+            input.tier || null,
+            JSON.stringify(owns),
+            input.cardHash || null,
+            generation,
+            dispatchOwner,
+            supersedesRunnerId,
+            buildId,
+            parentRunId,
+            reviewId,
+            laneTarget,
+            laneTrack,
+            coderRuns,
+            changeRounds,
+            elapsedMs,
+            outcome,
+            canonicalIssue,
+            resolvedOwnershipGen,
+          ];
+          try {
+            if (
+              this.issueOwnership &&
+              canonicalIssue &&
+              resolvedOwnershipGen != null &&
+              typeof this.pool.connect === 'function'
+            ) {
+              // Short DB-only transaction: zero network I/O and zero nested pool queries.
+              const heldClient = childBudgetLockStore.getStore()?.client || null;
+              const txClient = heldClient || (await this.pool.connect());
+              try {
+                await txClient.query('BEGIN');
+                await txClient.query(insertSql, insertArgs);
+                await this.issueOwnership.bindRunner(
+                  txClient,
+                  slug,
+                  canonicalIssue,
+                  resolvedOwnershipGen,
+                  id,
+                  { leaseMs: (Number(timeoutSeconds) || 0) * 1000 },
+                );
+                await txClient.query('COMMIT');
+              } catch (txErr) {
+                await txClient.query('ROLLBACK').catch(() => {});
+                throw txErr;
+              } finally {
+                if (!heldClient && typeof txClient.release === 'function') txClient.release();
+              }
+            } else {
+              await client.query(insertSql, insertArgs);
+              if (this.issueOwnership && canonicalIssue && resolvedOwnershipGen != null) {
+                await this.issueOwnership.bindRunner(
+                  client,
+                  slug,
+                  canonicalIssue,
+                  resolvedOwnershipGen,
+                  id,
+                  { leaseMs: (Number(timeoutSeconds) || 0) * 1000 },
+                );
+              }
+            }
+          } catch (err) {
+            if (scoped) await this.reportScopes.revoke(id).catch(() => {});
+            if (
+              err?.code !== '23505' ||
+              (err?.constraint !== 'runners_active_lease_idx' &&
+                err?.constraint !== 'runners_active_issue_idx')
+            )
+              throw err;
+            const winnerId = await resolveUniqueViolation(this.db(), err, {
+              slug,
+              cardId,
+              branch,
+              cardHash: input.cardHash ?? null,
+              canonicalIssue,
+            });
+            return { existingId: winnerId };
+          }
+          return {
+            id,
+            generation,
+            supersedesRunnerId,
+            media: fetched.media,
+            direct,
+            review,
+            jobName,
+            boot,
+            task,
+            lane: { buildId, parentRunId, target: laneTarget, track: laneTrack },
+          };
+        },
+      );
+      if (admitted.runner?.existingId) return await this.get(admitted.runner.existingId);
+      if (admitted.kind === 'existing') return await this.get(admitted.runner);
+      const { generation, supersedesRunnerId, media, direct, review, jobName, boot, task, lane } =
+        admitted.runner;
+      if (this.runnerNotifications && (cardId || notificationOrigin)) {
+        await this.runnerNotifications
+          .subscribe({
+            runnerId: id,
+            slug,
+            cardId: cardId || '',
+            ownerPersona: notificationOrigin?.ownerPersona || dispatchOwner,
+            originChannel: notificationOrigin?.originChannel || '',
+            originThreadId: notificationOrigin?.originThreadId || '',
+            originConversationId: notificationOrigin?.originConversationId || '',
+            originPrincipalSubject: notificationOrigin?.originPrincipalSubject || '',
+            originPrincipalEmail: notificationOrigin?.originPrincipalEmail || '',
+          })
+          .catch((err) =>
+            log.warn('runner notification subscribe failed', {
+              runner: id,
+              cardId: cardId || null,
+              error: err?.message || 'unknown',
+            }),
+          );
+      }
+      input = { ...input, task };
+      const mintBlock = await this.workflowPermissionBlock(input.task, input.repo, requester, owns);
+      if (mintBlock) {
         await this.failQueuedRunner(id, {
           slug,
           requester,
           repo: input.repo,
           jobName,
-          error: 'audit record could not be written',
+          error: mintBlock,
         });
-        throw new HttpError(503, 'audit record could not be written; no job was started');
+        throw new HttpError(422, mintBlock);
       }
-    }
-    try {
-      await this.kube.createJob(this.cfg.namespace, manifest);
-    } catch (err) {
-      log.error('runner job creation failed', { id, error: err.message, status: err.status });
-      const http = runnerK8sError(err);
-      await this.pool.query(
-        `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1`,
-        [id, JSON.stringify({ error: 'job creation failed', detail: http.message })],
-      );
-      await this.releaseIssueOwnership({
+      const manifest = renderJob(template, {
         id,
-        slug,
-        cardId,
-        canonicalIssue,
-        issueOwnershipGeneration: resolvedOwnershipGen,
+        namespace: this.cfg.namespace,
+        requester,
+        repo: input.repo,
+        controlApiUrl: this.cfg.controlApiUrl,
+        bootstrapToken: boot.token,
+        timeoutSeconds: timeoutSeconds || this.cfg.timeoutSeconds,
+        childScope: this.cfg.childScope === true,
+        playbooks: Boolean(
+          this.cfg.softwareFactory?.enabled && this.cfg.softwareFactory?.playbooks,
+        ),
       });
-      await this.audit.append({
-        slug,
-        event: 'runner.failed',
-        actor: 'control-api',
-        subject: id,
-        data: withRunId(input.task, {
-          requester,
-          repo: input.repo,
-          jobName,
-          error: 'job creation failed',
-        }),
-      });
-      await this.notifyTicketOnTerminal(
-        { id, slug, ticket: input.ticket, task: input.task, status: 'failed' },
-        'failed',
-      );
-      await this.notifyRunnerNotificationsOnTerminal(
-        {
+      if (input.task?.runId) {
+        try {
+          await this.writeOpeningRecord({
+            id,
+            slug,
+            requester,
+            input,
+            manifest,
+            lane,
+          });
+        } catch (err) {
+          log.error('runner audit record write failed', { id, error: err.message });
+          await this.failQueuedRunner(id, {
+            slug,
+            requester,
+            repo: input.repo,
+            jobName,
+            error: 'audit record could not be written',
+          });
+          throw new HttpError(503, 'audit record could not be written; no job was started');
+        }
+      }
+      try {
+        await this.kube.createJob(this.cfg.namespace, manifest);
+      } catch (err) {
+        log.error('runner job creation failed', { id, error: err.message, status: err.status });
+        const http = runnerK8sError(err);
+        await this.withChildBudgetLock(id, () =>
+          this.db().query(
+            `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1`,
+            [id, JSON.stringify({ error: 'job creation failed', detail: http.message })],
+          ),
+        );
+        await this.releaseIssueOwnership({
           id,
           slug,
           cardId,
-          dispatchOwner,
-          repo: input.repo,
-          title: input.title,
-          status: 'failed',
-        },
-        'failed',
-        { error: `job creation failed: ${http.message}` },
-      );
-      throw http;
-    }
-    if (input.repair) {
+          canonicalIssue,
+          issueOwnershipGeneration: resolvedOwnershipGen,
+        });
+        await this.audit.append({
+          slug,
+          event: 'runner.failed',
+          actor: 'control-api',
+          subject: id,
+          data: withRunId(input.task, {
+            requester,
+            repo: input.repo,
+            jobName,
+            error: 'job creation failed',
+          }),
+        });
+        await this.notifyTicketOnTerminal(
+          { id, slug, ticket: input.ticket, task: input.task, status: 'failed' },
+          'failed',
+        );
+        await this.notifyRunnerNotificationsOnTerminal(
+          {
+            id,
+            slug,
+            cardId,
+            dispatchOwner,
+            repo: input.repo,
+            title: input.title,
+            status: 'failed',
+          },
+          'failed',
+          { error: `job creation failed: ${http.message}` },
+        );
+        throw http;
+      }
+      if (input.repair) {
+        await this.audit.append({
+          slug,
+          event: 'runner.repair',
+          actor: requester,
+          subject: id,
+          data: {
+            repo: input.repo,
+            pull: input.repair.pull,
+            branch,
+            base: input.base,
+            mergeClass: input.repair.mergeClass,
+            colour: input.repair.colour,
+            files: input.repair.files.slice(0, 50),
+            persona: principal.persona || null,
+          },
+        });
+      }
       await this.audit.append({
         slug,
-        event: 'runner.repair',
+        event: 'runner.created',
         actor: requester,
         subject: id,
-        data: {
+        data: withRunId(input.task, {
           repo: input.repo,
-          pull: input.repair.pull,
-          branch,
           base: input.base,
-          mergeClass: input.repair.mergeClass,
-          colour: input.repair.colour,
-          files: input.repair.files.slice(0, 50),
-          persona: principal.persona || null,
-        },
+          branch,
+          title: input.title,
+          jobName,
+          review,
+          pullRequest: !direct,
+          reason: input.reason,
+          ticket: input.ticket,
+          card: input.card || null,
+          cardId,
+          budgetUsd: input.budgetUsd ?? null,
+          timeoutSeconds,
+          tier: input.tier || null,
+          owns,
+          dispatchGeneration: generation,
+          dispatchOwner,
+          supersedesRunnerId,
+          ...(media.length ? { media } : {}),
+          ...(input.hubAgentAudit ? { hubAgentAudit: input.hubAgentAudit } : {}),
+          ...(input.cardAccess
+            ? { cardAccess: input.cardAccess, persona: input.cardAccessPersona }
+            : {}),
+          ...(input.task?.provenance ? { provenance: input.task.provenance } : {}),
+          ...(input.task?.provenanceSourceId
+            ? { provenanceSourceId: input.task.provenanceSourceId }
+            : {}),
+        }),
       });
+      if (this.chat?.enabled) {
+        this.chat
+          .post(
+            `:robot_face: runner \`${id.slice(0, 8)}\` queued by ${requester}: ${input.title} (${input.repo})`,
+            { runner: id },
+          )
+          .catch(() => {});
+      }
+      const created = await this.get(id);
+      this.reporter?.fire(created, 'queued');
+      return created;
+    } finally {
+      if (heldChildBudget?.client)
+        childBudgetLockStore.enterWith({ client: null, pool: this.pool });
+      if (heldChildBudget) await heldChildBudget.release();
     }
-    await this.audit.append({
-      slug,
-      event: 'runner.created',
-      actor: requester,
-      subject: id,
-      data: withRunId(input.task, {
-        repo: input.repo,
-        base: input.base,
-        branch,
-        title: input.title,
-        jobName,
-        review,
-        pullRequest: !direct,
-        reason: input.reason,
-        ticket: input.ticket,
-        card: input.card || null,
-        cardId,
-        budgetUsd: input.budgetUsd ?? null,
-        timeoutSeconds,
-        tier: input.tier || null,
-        owns,
-        dispatchGeneration: generation,
-        dispatchOwner,
-        supersedesRunnerId,
-        ...(media.length ? { media } : {}),
-        ...(input.hubAgentAudit ? { hubAgentAudit: input.hubAgentAudit } : {}),
-        ...(input.cardAccess
-          ? { cardAccess: input.cardAccess, persona: input.cardAccessPersona }
-          : {}),
-        ...(input.task?.provenance ? { provenance: input.task.provenance } : {}),
-        ...(input.task?.provenanceSourceId
-          ? { provenanceSourceId: input.task.provenanceSourceId }
-          : {}),
-      }),
-    });
-    if (this.chat?.enabled) {
-      this.chat
-        .post(
-          `:robot_face: runner \`${id.slice(0, 8)}\` queued by ${requester}: ${input.title} (${input.repo})`,
-          { runner: id },
-        )
-        .catch(() => {});
-    }
-    const created = await this.get(id);
-    this.reporter?.fire(created, 'queued');
-    return created;
   }
 
   /**
@@ -4624,7 +4970,7 @@ export class Runners {
   }) {
     let out = branch || null;
     if (!out && cardId && resume !== false) {
-      const prior = await this.pool.query(
+      const prior = await this.db().query(
         `SELECT branch FROM runners WHERE slug = $1 AND repo = $2 AND card_id = $3 ORDER BY created_at DESC LIMIT 1`,
         [slug, repo, cardId],
       );
@@ -4640,7 +4986,7 @@ export class Runners {
     if (!out) return null;
     // site-preview/<slug> is the spoke's shared dev branch, not a card-private branch. Follow-ups commit on top.
     if (out === previewBranch(slug)) return out;
-    const bound = await this.pool.query(
+    const bound = await this.db().query(
       `SELECT card_id AS "cardId" FROM runners WHERE slug = $1 AND repo = $2 AND branch = $3 AND card_id IS NOT NULL`,
       [slug, repo, out],
     );
@@ -4650,13 +4996,16 @@ export class Runners {
   }
 
   async get(id) {
-    const { rows } = await this.pool.query(`SELECT ${RUNNER_COLUMNS} FROM runners WHERE id = $1`, [
+    const { rows } = await this.db().query(`SELECT ${RUNNER_COLUMNS} FROM runners WHERE id = $1`, [
       id,
     ]);
     return rows[0] || null;
   }
 
   async mustGet(id) {
+    const raw = String(id || '');
+    if (raw.startsWith('subagent:'))
+      throw new HttpError(404, `${raw} is a subagent run, not a coding runner`);
     const r = await this.get(id);
     if (!r) throw new HttpError(404, 'unknown runner');
     return r;
@@ -4687,7 +5036,7 @@ export class Runners {
       args.push(range.to);
       where.push(`created_at <= $${args.length}`);
     }
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT ${RUNNER_COLUMNS} FROM runners ${
         // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
         where.length ? 'WHERE ' + where.join(' AND ') : ''
@@ -4729,7 +5078,7 @@ export class Runners {
         args.push(slug);
         where = `WHERE slug = $${args.length}`;
       }
-      const { rows } = await this.pool.query(
+      const { rows } = await this.db().query(
         `SELECT id, runner_id AS "runnerId", slug, status, verdict, created_at AS "createdAt", decided_at AS "decidedAt"
          FROM reviews ${where} ORDER BY created_at DESC LIMIT $1`,
         args,
@@ -5173,9 +5522,8 @@ export class Runners {
   }
 
   /**
-   * F2 refusals: budget above the parent's remainder, a child of a child, or
-   * a runner dispatch from a child turn. Recorded before a row or a
-   * directive. Missing audit support counts as zero.
+   * F2 refusals: budget above the parent's remainder, or a child of a child.
+   * Recorded before a row or a directive. Missing audit support counts as zero.
    */
   async countChildScopeRefused({ slug, limit, from, to }) {
     if (typeof this.audit?.countEvents !== 'function') return 0;
@@ -5240,7 +5588,7 @@ export class Runners {
       note || sha || body.pr || touched.length || outside.length || body.spendUsd != null,
     );
     if (body.heartbeat === true && !hasProgress) {
-      const { rowCount, rows } = await this.pool.query(
+      const { rowCount, rows } = await this.db().query(
         `UPDATE runners SET last_heartbeat_at = now() WHERE id = $1 AND status = 'running' RETURNING last_heartbeat_at AS "lastHeartbeatAt"`,
         [id],
       );
@@ -5267,9 +5615,11 @@ export class Runners {
       ...(body.spendUsd != null ? { spendUsd: body.spendUsd } : {}),
     };
     const pr = body.pr || (r.pr && typeof r.pr === 'object' ? r.pr : null);
-    const { rowCount } = await this.pool.query(
-      `UPDATE runners SET pr = $2, result = $3, last_heartbeat_at = now() WHERE id = $1 AND status = 'running'`,
-      [id, pr ? JSON.stringify(pr) : null, JSON.stringify(result)],
+    const { rowCount } = await this.withChildBudgetLock(id, () =>
+      this.db().query(
+        `UPDATE runners SET pr = $2, result = $3, last_heartbeat_at = now() WHERE id = $1 AND status = 'running'`,
+        [id, pr ? JSON.stringify(pr) : null, JSON.stringify(result)],
+      ),
     );
     if (!rowCount) throw new HttpError(409, 'runner is no longer running');
     const fresh = await this.get(id);
@@ -5323,7 +5673,7 @@ export class Runners {
       let generation = runner.issueOwnershipGeneration ?? null;
       let cardId = runner.cardId ?? null;
       if (canonicalIssue == null && generation == null) {
-        const { rows } = await this.pool.query(
+        const { rows } = await this.db().query(
           `SELECT canonical_issue AS "canonicalIssue", issue_ownership_generation AS "issueOwnershipGeneration", card_id AS "cardId" FROM runners WHERE id = $1`,
           [runner.id],
         );
@@ -5433,9 +5783,11 @@ export class Runners {
    * report uses the same path as any other failed run. No secret is stored.
    */
   async failQueuedRunner(id, { slug, requester, repo, jobName, error }) {
-    const { rowCount } = await this.pool.query(
-      `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1 AND status = 'queued'`,
-      [id, JSON.stringify({ error, reportedAt: new Date(this.now()).toISOString() })],
+    const { rowCount } = await this.withChildBudgetLock(id, () =>
+      this.db().query(
+        `UPDATE runners SET status = 'failed', result = $2, completed_at = now(), bootstrap_hash = NULL WHERE id = $1 AND status = 'queued'`,
+        [id, JSON.stringify({ error, reportedAt: new Date(this.now()).toISOString() })],
+      ),
     );
     if (!rowCount) return null;
     await this.releaseIssueOwnership({ id, slug });
@@ -5806,13 +6158,15 @@ export class Runners {
           },
         }
       : null;
-    const { rowCount } = await this.pool.query(
-      claimedTask
-        ? `UPDATE runners SET status = 'running', claimed_at = now(), last_heartbeat_at = now(), bootstrap_expires_at = now() + ($2 || ' seconds')::interval, llm_key_alias = $3, task = $4 WHERE id = $1 AND status = 'queued'`
-        : `UPDATE runners SET status = 'running', claimed_at = now(), last_heartbeat_at = now(), bootstrap_expires_at = now() + ($2 || ' seconds')::interval, llm_key_alias = $3 WHERE id = $1 AND status = 'queued'`,
-      claimedTask
-        ? [id, String(runTimeout), llm ? llm.alias : null, JSON.stringify(claimedTask)]
-        : [id, String(runTimeout), llm ? llm.alias : null],
+    const { rowCount } = await this.withChildBudgetLock(id, () =>
+      this.db().query(
+        claimedTask
+          ? `UPDATE runners SET status = 'running', claimed_at = now(), last_heartbeat_at = now(), bootstrap_expires_at = now() + ($2 || ' seconds')::interval, llm_key_alias = $3, task = $4 WHERE id = $1 AND status = 'queued'`
+          : `UPDATE runners SET status = 'running', claimed_at = now(), last_heartbeat_at = now(), bootstrap_expires_at = now() + ($2 || ' seconds')::interval, llm_key_alias = $3 WHERE id = $1 AND status = 'queued'`,
+        claimedTask
+          ? [id, String(runTimeout), llm ? llm.alias : null, JSON.stringify(claimedTask)]
+          : [id, String(runTimeout), llm ? llm.alias : null],
+      ),
     );
     if (!rowCount) {
       if (llm) await this.llmKeys.revoke(llm.alias);
@@ -5946,10 +6300,12 @@ export class Runners {
       const spendUsd = await this.llmKeys.spend(r.llmKeyAlias);
       const revoked = await this.llmKeys.revoke(r.llmKeyAlias);
       if (spendUsd != null) {
-        await this.pool.query(`UPDATE runners SET result = $2 WHERE id = $1`, [
-          r.id,
-          JSON.stringify({ ...((await this.get(r.id))?.result || {}), keySpendUsd: spendUsd }),
-        ]);
+        await this.withChildBudgetLock(r.id, async () => {
+          await this.db().query(`UPDATE runners SET result = $2 WHERE id = $1`, [
+            r.id,
+            JSON.stringify({ ...((await this.get(r.id))?.result || {}), keySpendUsd: spendUsd }),
+          ]);
+        });
       }
       await this.audit.append({
         slug: r.slug,
@@ -6184,17 +6540,19 @@ export class Runners {
       ...(input.model ? { reportedModel: input.model } : {}),
       ...(input.models ? { reportedModels: input.models } : {}),
     };
-    const { rowCount } = await this.pool.query(
-      `UPDATE runners SET status = $2, result = $3, pr = $4, completed_at = now(), bootstrap_hash = NULL, elapsed_ms = $5, outcome = $6, change_rounds = $7 WHERE id = $1 AND status IN ('queued', 'running')`,
-      [
-        id,
-        input.status,
-        JSON.stringify(result),
-        input.pr ? JSON.stringify(input.pr) : null,
-        elapsedMs,
-        outcome,
-        changeRounds,
-      ],
+    const { rowCount } = await this.withChildBudgetLock(id, () =>
+      this.db().query(
+        `UPDATE runners SET status = $2, result = $3, pr = $4, completed_at = now(), bootstrap_hash = NULL, elapsed_ms = $5, outcome = $6, change_rounds = $7 WHERE id = $1 AND status IN ('queued', 'running')`,
+        [
+          id,
+          input.status,
+          JSON.stringify(result),
+          input.pr ? JSON.stringify(input.pr) : null,
+          elapsedMs,
+          outcome,
+          changeRounds,
+        ],
+      ),
     );
     if (!rowCount) throw new HttpError(409, 'runner completed concurrently');
     await this.releaseIssueOwnership(r);
@@ -6409,7 +6767,9 @@ export class Runners {
   async markReady(id, principal) {
     if (!this.github) throw new HttpError(503, 'runners need the GitHub App (repo-scoped tokens)');
     const r = await this.mustGet(id);
-    if (principal.kind !== 'hub' && r.requester !== actorOf(principal)) {
+    const briefingRequester =
+      this.cfg.childScope === true ? this.trustedRequester(principal, r.slug) : actorOf(principal);
+    if (principal.kind !== 'hub' && r.requester !== briefingRequester) {
       throw new HttpError(
         403,
         'only the persona that briefed this runner (or the hub token) may mark its PR ready',
@@ -6504,12 +6864,14 @@ export class Runners {
     const elapsedMs = Number.isFinite(createdMs)
       ? Math.max(0, Math.round(this.silenceClock() - createdMs))
       : null;
-    const { rows } = await this.pool.query(
-      `UPDATE runners SET status = 'cancelled', outcome = 'cancelled', elapsed_ms = $4, completed_at = now(), bootstrap_hash = NULL,
+    const { rows } = await this.withChildBudgetLock(id, () =>
+      this.db().query(
+        `UPDATE runners SET status = 'cancelled', outcome = 'cancelled', elapsed_ms = $4, completed_at = now(), bootstrap_hash = NULL,
               result = jsonb_build_object('error', 'cancelled by hub', 'cancelledBy', $2, 'reason', $3)
        WHERE id = $1 AND status IN ('queued', 'running')
        RETURNING id, slug, requester, repo, title, branch, task, ticket, pr, job_name AS "jobName", card, card_id AS "cardId", llm_key_alias AS "llmKeyAlias", budget_usd AS "budgetUsd", timeout_seconds AS "timeoutSeconds", dispatch_owner AS "dispatchOwner"`,
-      [id, canceller, why || null, elapsedMs],
+        [id, canceller, why || null, elapsedMs],
+      ),
     );
     const r = rows[0];
     if (!r) {
@@ -6539,7 +6901,7 @@ export class Runners {
       const fresh = await this.get(r.id);
       usage = await this.codingTurnUsage(fresh);
       if (usage) {
-        await this.pool.query(`UPDATE runners SET result = $2 WHERE id = $1`, [
+        await this.db().query(`UPDATE runners SET result = $2 WHERE id = $1`, [
           r.id,
           JSON.stringify({ ...(fresh?.result || {}), usage }),
         ]);
@@ -6656,7 +7018,7 @@ export class Runners {
 
   /** Periodic: queued|running past the timeout (the run's own, else RUNNER_TIMEOUT_SECONDS) -> timed-out; Job deleted best-effort. */
   async sweep() {
-    const live = await this.pool.query(
+    const live = await this.db().query(
       `SELECT id, timeout_seconds AS "timeoutSeconds", created_at AS "createdAt" FROM runners WHERE status IN ('queued', 'running')`,
     );
     const stale = { rows: [] };
@@ -6665,12 +7027,14 @@ export class Runners {
       const elapsedMs = Number.isFinite(createdMs)
         ? Math.max(0, Math.round(this.silenceClock() - createdMs))
         : null;
-      const { rows } = await this.pool.query(
-        `UPDATE runners SET status = 'timed-out', outcome = 'timed-out', elapsed_ms = $3, completed_at = now(), bootstrap_hash = NULL,
+      const { rows } = await this.withChildBudgetLock(cand.id, () =>
+        this.db().query(
+          `UPDATE runners SET status = 'timed-out', outcome = 'timed-out', elapsed_ms = $3, completed_at = now(), bootstrap_hash = NULL,
                 result = jsonb_build_object('error', 'no result within timeout')
          WHERE id = $1 AND status IN ('queued', 'running') AND created_at < now() - ($2 || ' seconds')::interval
          RETURNING id, slug, requester, repo, base, branch, title, body, task, ticket, card, card_id AS "cardId", pr, job_name AS "jobName", timeout_seconds AS "timeoutSeconds", llm_key_alias AS "llmKeyAlias", budget_usd AS "budgetUsd"`,
-        [cand.id, String(cand.timeoutSeconds || this.cfg.timeoutSeconds), elapsedMs],
+          [cand.id, String(cand.timeoutSeconds || this.cfg.timeoutSeconds), elapsedMs],
+        ),
       );
       stale.rows.push(...rows);
     }
@@ -6696,7 +7060,7 @@ export class Runners {
         const fresh = await this.get(r.id);
         usage = await this.codingTurnUsage(fresh);
         if (usage) {
-          await this.pool.query(`UPDATE runners SET result = $2 WHERE id = $1`, [
+          await this.db().query(`UPDATE runners SET result = $2 WHERE id = $1`, [
             r.id,
             JSON.stringify({ ...(fresh?.result || {}), usage }),
           ]);
@@ -6774,18 +7138,33 @@ export class Runners {
     if (!(sf.enabled && sf.readyQueue)) return 0;
     const leaseSeconds =
       Number(this.cfg.heartbeatLeaseSeconds) > 0 ? Number(this.cfg.heartbeatLeaseSeconds) : 300;
-    const { rows } = await this.pool.query(
-      `UPDATE runners SET status = 'timed-out', completed_at = now(), bootstrap_hash = NULL,
-              result = jsonb_build_object('error', 'runner heartbeat expired; lease reclaimed')
-       WHERE status = 'running'
+    const live = await this.db().query(
+      `SELECT id FROM runners WHERE status = 'running'
          AND (
            (last_heartbeat_at IS NOT NULL AND last_heartbeat_at < now() - ($1 || ' seconds')::interval)
            OR (last_heartbeat_at IS NULL AND claimed_at IS NOT NULL AND claimed_at < now() - ($1 || ' seconds')::interval)
            OR (last_heartbeat_at IS NULL AND claimed_at IS NULL AND created_at < now() - ($1 || ' seconds')::interval)
-         )
-       RETURNING id, slug, requester, repo, base, branch, title, body, task, ticket, card, card_id AS "cardId", pr, job_name AS "jobName", timeout_seconds AS "timeoutSeconds", llm_key_alias AS "llmKeyAlias", budget_usd AS "budgetUsd", last_heartbeat_at AS "lastHeartbeatAt"`,
+         )`,
       [String(leaseSeconds)],
     );
+    const rows = [];
+    for (const cand of live.rows) {
+      const updated = await this.withChildBudgetLock(cand.id, () =>
+        this.db().query(
+          `UPDATE runners SET status = 'timed-out', completed_at = now(), bootstrap_hash = NULL,
+              result = jsonb_build_object('error', 'runner heartbeat expired; lease reclaimed')
+       WHERE id = $1 AND status = 'running'
+         AND (
+           (last_heartbeat_at IS NOT NULL AND last_heartbeat_at < now() - ($2 || ' seconds')::interval)
+           OR (last_heartbeat_at IS NULL AND claimed_at IS NOT NULL AND claimed_at < now() - ($2 || ' seconds')::interval)
+           OR (last_heartbeat_at IS NULL AND claimed_at IS NULL AND created_at < now() - ($2 || ' seconds')::interval)
+         )
+       RETURNING id, slug, requester, repo, base, branch, title, body, task, ticket, card, card_id AS "cardId", pr, job_name AS "jobName", timeout_seconds AS "timeoutSeconds", llm_key_alias AS "llmKeyAlias", budget_usd AS "budgetUsd", last_heartbeat_at AS "lastHeartbeatAt"`,
+          [cand.id, String(leaseSeconds)],
+        ),
+      );
+      rows.push(...updated.rows);
+    }
     for (const r of rows) {
       await this.releaseIssueOwnership(r);
       await this.audit.append({
@@ -6848,7 +7227,7 @@ export class Runners {
    * a pull request is left alone. The note is posted once.
    */
   async sweepSilence() {
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT id, slug, requester, repo, title, branch, status, pr, card, card_id AS "cardId", created_at AS "createdAt", silence_noted_at AS "silenceNotedAt" FROM runners WHERE status IN ('queued', 'running')`,
     );
     const now = this.silenceClock();
@@ -6876,7 +7255,7 @@ export class Runners {
       const giveUp =
         outcome.posted || outcome.reason === 'no card' || outcome.reason === 'reporting disabled';
       if (!giveUp) continue;
-      await this.pool.query(
+      await this.db().query(
         `UPDATE runners SET silence_noted_at = now() WHERE id = $1 AND silence_noted_at IS NULL AND status IN ('queued', 'running')`,
         [r.id],
       );
@@ -6889,7 +7268,7 @@ export class Runners {
    * parsing so one malformed `pr` row never breaks merges or reviews in the repo.
    */
   async dispatchersForPull(repo, prNumber, headRef = null) {
-    if (!this.pool || typeof this.pool.query !== 'function' || !repo) return [];
+    if (!this.pool || typeof this.db().query !== 'function' || !repo) return [];
     const out = new Set();
     const collect = (rows) => {
       for (const row of rows) {
@@ -6904,13 +7283,13 @@ export class Runners {
       }
     };
     if (headRef) {
-      const { rows } = await this.pool.query(
+      const { rows } = await this.db().query(
         `SELECT requester, branch, pr FROM runners WHERE repo = $1 AND branch = $2 ORDER BY created_at DESC LIMIT $3`,
         [repo, headRef, RUNNER_BRANCH_LOOKUP_LIMIT],
       );
       collect(rows);
     }
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db().query(
       `SELECT requester, branch, pr FROM runners WHERE repo = $1 ORDER BY created_at DESC LIMIT $2`,
       [repo, RUNNER_REPO_LOOKUP_LIMIT],
     );

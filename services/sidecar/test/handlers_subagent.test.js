@@ -216,3 +216,51 @@ test('a pull URL in the child reply is the report pr, including sha when the rep
     sha: 'abcdef1234567890',
   });
 });
+
+test('run-subagent aborts an active gateway turn when the directive is cancelled', async () => {
+  const gw = new FakeGateway({
+    runMs: 4000,
+    final: () => ({ status: 'ok', result: { payloads: [{ text: 'late' }] } }),
+  });
+  const dir = await fs.mkdtemp(join(tmpdir(), 'subagent-cancel-'));
+  const config = {
+    stateDir: dir,
+    overlayDir: join(dir, 'overlay'),
+    tenantMetaPath: join(dir, 'none.json'),
+    layers: { base: dir, policy: dir, skills: dir, plugins: dir, pack: join(dir, 'pack.yaml') },
+    pod: { name: 'gw-1' },
+    restart: { mode: 'signal', idleWaitSeconds: 1, gracePeriodSeconds: 1 },
+    runTurn: { maxTimeoutSeconds: 600, graceSeconds: 0 },
+  };
+  const rpc = new GatewayRpc({
+    url: 'http://127.0.0.1:3737',
+    token: 'gw-token',
+    WebSocketImpl: gw.socketClass(),
+    timeoutMs: 2000,
+  });
+  let reads = 0;
+  const handlers = createHandlers({
+    config,
+    gateway: { rpc },
+    kube: {},
+    state: { paused: false },
+    backup: null,
+    controlApi: {
+      enabled: true,
+      async getDirective() {
+        reads += 1;
+        if (reads === 1) return { id: 'd-sub-1', status: 'running' };
+        return {
+          id: 'd-sub-1',
+          status: 'failed',
+          result: { cancelled: true },
+          params: { cancelRequested: true },
+        };
+      },
+    },
+  });
+  const result = await handlers['run-subagent'](directive());
+  assert.equal(result.status, 'failed');
+  assert.match(result.error, /cancelled/);
+  assert.ok(gw.aborted.length >= 1, 'the active gateway turn is aborted');
+});

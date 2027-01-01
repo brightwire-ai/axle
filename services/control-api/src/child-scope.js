@@ -1,10 +1,11 @@
 // Secure software factory phase 5 (F2). A gateway child does not widen the
-// caller's budget, depth, or runner dispatch. The parent comes from the
-// caller's own run, never from card text. OWNS on a sub-agent card is not a
-// boundary: the child is a gateway turn, and a repository write goes through
-// its own coding card.
+// caller's budget or spawn depth. The parent comes from the caller's own run,
+// never from card text. OWNS on a sub-agent card is not a boundary: the child
+// is a gateway turn, and a repository write goes through its own coding card.
+// Recursive subagent dispatch stays refused. A governed coding job from that
+// admitted seat is not this refusal.
 
-/** Routes and tool names a child turn must not be given. */
+/** Routes and tool names a child turn omits only when a directive still sets omitRunnerDispatch. */
 export const RUNNER_DISPATCH_TOOLS = Object.freeze([
   'POST /api/runners',
   'POST /api/tenants/:slug/runners',
@@ -61,4 +62,31 @@ export function omitRunnerDispatch(tools) {
 
 export function childTurnOpen(status) {
   return OPEN_CHILD.has(status);
+}
+
+const PERSONA_RE = /^[a-z][a-z0-9-]{0,40}$/;
+
+function personaId(value) {
+  const s = String(value || '')
+    .trim()
+    .toLowerCase();
+  return PERSONA_RE.test(s) ? s : '';
+}
+
+/**
+ * Child-scope identity. Hub-agent persona comes from the token. A tenant
+ * turn uses the gateway-stamped admitted agent, never the caller
+ * `X-Axle-Persona` header. A header that disagrees with the stamp fails closed.
+ */
+export function trustedChildPersona(principal, admittedPersona = '') {
+  const kind = principal?.kind || '';
+  if (kind === 'tenant') {
+    const admitted = personaId(admittedPersona) || personaId(principal?.admittedAgent);
+    const header = personaId(principal?.persona);
+    if (header && admitted && header !== admitted)
+      return { persona: '', mismatch: true, missing: false };
+    if (!admitted) return { persona: '', mismatch: false, missing: true };
+    return { persona: admitted, mismatch: false, missing: false };
+  }
+  return { persona: personaId(principal?.persona), mismatch: false, missing: false };
 }

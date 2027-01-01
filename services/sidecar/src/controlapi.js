@@ -52,6 +52,10 @@ export class ControlApiClient {
     return this.call('POST', `/api/tenants/${this.slug}/telemetry`, body);
   }
 
+  getDirective(id) {
+    return this.call('GET', `/api/tenants/${this.slug}/directives/${encodeURIComponent(id)}`);
+  }
+
   postDirectiveResult(id, status, result) {
     return this.call(
       'POST',

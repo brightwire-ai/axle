@@ -7,6 +7,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { actorOf } from './auth.js';
+import { childBudgetQueryTarget } from './child-budget-lock.js';
 import { splitList } from './config.js';
 import { FASTPATH_RULES } from './fastpath.js';
 import {
@@ -895,7 +896,7 @@ export class Directives {
     const onBehalfOf = principal.onBehalfOf ? { onBehalfOf: principal.onBehalfOf } : {};
     const id = randomUUID();
     const lane = laneOf(input.type);
-    await this.pool.query(
+    await childBudgetQueryTarget(this.pool).query(
       `INSERT INTO directives (id, slug, type, reason, ticket, params, requester, status, lane)
        VALUES ($1,$2,$3,$4,$5,$6,$7,'queued',$8)`,
       [
@@ -947,7 +948,7 @@ export class Directives {
 
   /** One directive (a model-auth one without its device code once terminal or expired). */
   async get(slug, id) {
-    const { rows } = await this.pool.query(
+    const { rows } = await childBudgetQueryTarget(this.pool).query(
       `SELECT ${DIRECTIVE_COLUMNS}
        FROM directives WHERE slug = $1 AND id = $2`,
       [slug, id],
@@ -963,7 +964,41 @@ export class Directives {
   async activeSubagent({ slug, agent }) {
     const persona = String(agent || '');
     if (!persona) return null;
-    const { rows } = await this.pool.query(
+    return this.#openSubagent(slug, (params) => params.agent === persona);
+  }
+
+  /**
+   * An in-flight `run-subagent` for this card. A replay of the same card
+   * returns this row instead of creating another directive.
+   */
+  async activeSubagentForCard({ slug, cardId }) {
+    const id = String(cardId || '');
+    if (!id) return null;
+    return this.#openSubagent(slug, (params) => String(params.cardId || '') === id);
+  }
+
+  /** In-flight sub-agent runs admitted against one parent runner. */
+  async activeSubagentsForParent({ slug, parentRunnerId }) {
+    const id = String(parentRunnerId || '');
+    if (!id) return [];
+    const { rows } = await childBudgetQueryTarget(this.pool).query(
+      `SELECT id, params, requester, status FROM directives WHERE slug = $1 AND type = 'run-subagent'`,
+      [slug],
+    );
+    const open = new Set(['queued', 'dispatched', 'running']);
+    const out = [];
+    for (const row of rows) {
+      if (!open.has(row.status)) continue;
+      const params = typeof row.params === 'string' ? JSON.parse(row.params) : row.params || {};
+      if (String(params.parent?.runnerId || '') === id) {
+        out.push({ id: row.id, status: row.status, params });
+      }
+    }
+    return out;
+  }
+
+  async #openSubagent(slug, match) {
+    const { rows } = await childBudgetQueryTarget(this.pool).query(
       `SELECT id, params, requester, status FROM directives WHERE slug = $1 AND type = 'run-subagent'`,
       [slug],
     );
@@ -971,14 +1006,14 @@ export class Directives {
     for (const row of rows) {
       if (!open.has(row.status)) continue;
       const params = typeof row.params === 'string' ? JSON.parse(row.params) : row.params || {};
-      if (params.agent === persona) return { id: row.id, status: row.status, params };
+      if (match(params)) return { id: row.id, status: row.status, params };
     }
     return null;
   }
 
   /** Run-turns already issued for one ticket, oldest first. The blocker resume cap, its idempotency key, and the ticket-wake coalesce read this. */
   async listByTicket(slug, ticket) {
-    const { rows } = await this.pool.query(
+    const { rows } = await childBudgetQueryTarget(this.pool).query(
       `SELECT id, slug, type, ticket, params, status, result, created_at AS "createdAt" FROM directives WHERE slug = $1 AND ticket = $2 ORDER BY created_at ASC`,
       [slug, ticket],
     );
@@ -996,7 +1031,7 @@ export class Directives {
       args.push(types);
       where += ` AND type = ANY($${args.length})`;
     }
-    const { rows } = await this.pool.query(
+    const { rows } = await childBudgetQueryTarget(this.pool).query(
       `SELECT ${DIRECTIVE_COLUMNS}
        FROM directives WHERE ${where} ORDER BY created_at DESC LIMIT $2`,
       args,
@@ -1010,12 +1045,12 @@ export class Directives {
    */
   async dispatchNext(slug, lane = SERIAL_LANE) {
     if (this.isPull(slug, lane)) return null;
-    const inflight = await this.pool.query(
+    const inflight = await childBudgetQueryTarget(this.pool).query(
       `SELECT id FROM directives WHERE slug = $1 AND lane = $2 AND status = 'dispatched' LIMIT 1`,
       [slug, lane],
     );
     if (inflight.rows.length) return null;
-    const next = await this.pool.query(
+    const next = await childBudgetQueryTarget(this.pool).query(
       `SELECT id, slug, type, lane, reason, ticket, params, requester FROM directives
        WHERE slug = $1 AND lane = $2 AND status = 'queued' ORDER BY created_at ASC LIMIT 1`,
       [slug, lane],
@@ -1038,7 +1073,7 @@ export class Directives {
           error: err.message,
           status: err.status,
         });
-        await this.pool.query(
+        await childBudgetQueryTarget(this.pool).query(
           `UPDATE directives SET status = 'failed', completed_at = now(), result = $3 WHERE slug = $1 AND id = $2`,
           [
             slug,
@@ -1060,7 +1095,7 @@ export class Directives {
         throw k8sErrorToHttp(err);
       }
     }
-    await this.pool.query(
+    await childBudgetQueryTarget(this.pool).query(
       `UPDATE directives SET status = 'dispatched', dispatched_at = $3 WHERE slug = $1 AND id = $2`,
       [slug, d.id, d.dispatchedAt],
     );
@@ -1104,7 +1139,7 @@ export class Directives {
       throw new HttpError(403, 'directive pull is restricted to hub-assistant');
     }
     const nowMs = this.now();
-    const inflight = await this.pool.query(
+    const inflight = await childBudgetQueryTarget(this.pool).query(
       `SELECT ${DIRECTIVE_COLUMNS}
        FROM directives WHERE slug = $1 AND lane = $2 AND status = 'dispatched' ORDER BY created_at ASC LIMIT 1`,
       [slug, MODEL_AUTH_LANE],
@@ -1112,14 +1147,14 @@ export class Directives {
     if (inflight.rows.length) {
       return sanitizeDirective(inflight.rows[0], { terminal: TERMINAL, nowMs });
     }
-    const next = await this.pool.query(
+    const next = await childBudgetQueryTarget(this.pool).query(
       `SELECT id, slug, type, lane, reason, ticket, params, requester FROM directives
        WHERE slug = $1 AND lane = $2 AND status = 'queued' ORDER BY created_at ASC LIMIT 1`,
       [slug, MODEL_AUTH_LANE],
     );
     if (!next.rows.length) return null;
     const d = { ...next.rows[0], dispatchedAt: new Date(nowMs) };
-    await this.pool.query(
+    await childBudgetQueryTarget(this.pool).query(
       `UPDATE directives SET status = 'dispatched', dispatched_at = $3 WHERE slug = $1 AND id = $2 AND status = 'queued'`,
       [slug, d.id, d.dispatchedAt],
     );
@@ -1192,7 +1227,7 @@ export class Directives {
           ? sanitizeModelAuthResult(input.result)
           : input.result;
     // The device code and verification link go with the terminal transition (jsonb - key; NULL stays NULL).
-    const { rowCount } = await this.pool.query(
+    const { rowCount } = await childBudgetQueryTarget(this.pool).query(
       `UPDATE directives SET status = $3, result = $4, completed_at = now(),
               progress = progress - 'userCode' - 'verificationUrl'
        WHERE slug = $1 AND id = $2 AND status IN ('queued', 'dispatched')`,
@@ -1276,7 +1311,7 @@ export class Directives {
         409,
         `directive is ${d.status}; progress is accepted only while dispatched`,
       );
-    const { rowCount } = await this.pool.query(
+    const { rowCount } = await childBudgetQueryTarget(this.pool).query(
       `UPDATE directives SET progress = $3, progress_at = now() WHERE slug = $1 AND id = $2 AND status = 'dispatched'`,
       [slug, id, JSON.stringify(progress)],
     );
@@ -1304,7 +1339,7 @@ export class Directives {
     const actor = principal.requester || actorOf(principal);
     const onBehalfOf = principal.onBehalfOf ? { onBehalfOf: principal.onBehalfOf } : {};
     const result = { error: 'cancelled', cancelled: true };
-    const { rowCount } = await this.pool.query(
+    const { rowCount } = await childBudgetQueryTarget(this.pool).query(
       `UPDATE directives SET status = $3, result = $4, completed_at = now(),
               progress = progress - 'userCode' - 'verificationUrl'
        WHERE slug = $1 AND id = $2 AND status IN ('queued', 'dispatched')`,
@@ -1334,7 +1369,7 @@ export class Directives {
    * 1200 s), drop expired device codes from in-flight logins, and kick queued directives in every lane.
    */
   async sweep() {
-    const stale = await this.pool.query(
+    const stale = await childBudgetQueryTarget(this.pool).query(
       `UPDATE directives SET status = 'timed-out', completed_at = now(),
               result = jsonb_build_object('error', 'no result within timeout'),
               progress = progress - 'userCode' - 'verificationUrl'
@@ -1368,7 +1403,7 @@ export class Directives {
         }
       }
     }
-    await this.pool.query(
+    await childBudgetQueryTarget(this.pool).query(
       `UPDATE directives SET progress = progress - 'userCode' - 'verificationUrl'
        WHERE lane = 'model-auth' AND status = 'dispatched'
          AND (progress->>'userCode' IS NOT NULL OR progress->>'verificationUrl' IS NOT NULL)
@@ -1378,7 +1413,7 @@ export class Directives {
     for (const [codeId, entry] of this.authCodes.entries()) {
       if (entry.expiresAtMs <= nowMs) this.authCodes.delete(codeId);
     }
-    const queued = await this.pool.query(
+    const queued = await childBudgetQueryTarget(this.pool).query(
       `SELECT DISTINCT slug, lane FROM directives WHERE status = 'queued'`,
     );
     for (const { slug, lane } of queued.rows) {

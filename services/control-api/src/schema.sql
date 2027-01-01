@@ -70,6 +70,10 @@ ALTER TABLE directives ADD COLUMN IF NOT EXISTS lane        text NOT NULL DEFAUL
 ALTER TABLE directives ADD COLUMN IF NOT EXISTS progress    jsonb;
 ALTER TABLE directives ADD COLUMN IF NOT EXISTS progress_at timestamptz;
 CREATE INDEX IF NOT EXISTS directives_slug_lane_status_idx ON directives (slug, lane, status, created_at);
+-- One active gateway sub-agent per tenant and seat, and per tenant and card.
+-- A replay or a second admission while the first is queued, dispatched, or
+-- running fails the insert; the dispatch path returns the existing run or 409.
+-- migrate() cancels older duplicate active rows before these indexes are created.
 
 -- Model sign-in status per tenant (MS01), PUT by the sidecar: providers per agent, health, usage. One row per tenant.
 CREATE TABLE IF NOT EXISTS model_auth_status (
