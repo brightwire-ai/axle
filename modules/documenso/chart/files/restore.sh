@@ -34,10 +34,28 @@ case "$RESTORE_OBJECT" in
     ;;
   file:///*)
     cp "${RESTORE_OBJECT#file://}" "$work"
+    if [ -f "${RESTORE_OBJECT#file://}.sha256" ]; then
+      want=$(awk '{print $1; exit}' "${RESTORE_OBJECT#file://}.sha256"); have=$(sha256sum "$work" | cut -d' ' -f1)
+      [ "$want" = "$have" ] || { log "ERROR: sha256 of $RESTORE_OBJECT is $have, its .sha256 says $want"; exit 1; }
+      log "sha256 verified against ${RESTORE_OBJECT}.sha256"
+    fi
     ;;
   *) log "ERROR: RESTORE_OBJECT must be gs://<bucket>/<object>, az://<account>/<container>/<object> or file:///<path>"; exit 1 ;;
 esac
 gzip -t "$work" || { log "ERROR: $RESTORE_OBJECT is not a gzip file"; exit 1; }
+# Completeness checks run before the schema is dropped: a truncated or foreign object
+# must fail without touching the database.
+if [ "$(set +o pipefail; gunzip -c "$work" | head -c 5)" = PGDMP ]; then
+  format=custom
+  gunzip -c "$work" > "${work%.sql.gz}.dump"
+  pg_restore --list "${work%.sql.gz}.dump" >/dev/null || { log "ERROR: pg_restore --list failed on $RESTORE_OBJECT"; exit 1; }
+else
+  format=plain
+  head_lines=$(set +o pipefail; gunzip -c "$work" | head -n 40)
+  grep -q '^-- PostgreSQL database dump' <<<"$head_lines" || { log "ERROR: $RESTORE_OBJECT has no pg_dump header"; exit 1; }
+  gunzip -c "$work" | tail -n 20 | grep -q '^-- PostgreSQL database dump complete' \
+    || { log "ERROR: $RESTORE_OBJECT is truncated (no pg_dump completion footer)"; exit 1; }
+fi
 # A gcloud sql export carries \restrict guards and GRANTs to cloudsqlsuperuser (Cloud SQL), a
 # Flexible Server dump GRANTs to azure_pg_admin; the module role can replay neither, and
 # tools/migrate/lib/sanitize-dump.py removes them before the upload.
@@ -48,7 +66,12 @@ log "fetched $RESTORE_OBJECT ($(stat -c %s "$work") bytes)"
 before=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 log "tables before: $before; dropping public schema"
 psql -v ON_ERROR_STOP=1 -qc "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-gunzip -c "$work" | psql -v ON_ERROR_STOP=1 -q >/dev/null
+if [ "$format" = custom ]; then
+  pg_restore --no-owner --no-privileges --dbname="$PGDATABASE" "${work%.sql.gz}.dump" >/dev/null
+  rm -f "${work%.sql.gz}.dump"
+else
+  gunzip -c "$work" | psql -v ON_ERROR_STOP=1 -q >/dev/null
+fi
 after=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 latest=$(psql -tAqc "select coalesce(max(migration_name), '(none)') from _prisma_migrations where finished_at is not null" 2>/dev/null || echo '(no _prisma_migrations)')
 counts=$(psql -tAqc 'select json_build_object('"'"'users'"'"', (select count(*) from "User"), '"'"'envelopes'"'"', (select count(*) from "Envelope"), '"'"'recipients'"'"', (select count(*) from "Recipient"), '"'"'documentData'"'"', (select count(*) from "DocumentData"))' 2>/dev/null || echo '{}')

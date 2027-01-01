@@ -25,6 +25,20 @@ else
   log "WARNING: no $RESTORE_OBJECT.sha256 beside the dump; restoring without a checksum"
 fi
 log "fetched $RESTORE_OBJECT ($(stat -c %s /tmp/restore.sql.gz) bytes)"
+# Completeness checks run before any schema is dropped: a truncated or foreign object
+# must fail without touching the database.
+gzip -t /tmp/restore.sql.gz 2>/dev/null || { log "ERROR: $RESTORE_OBJECT is not a valid gzip stream"; exit 1; }
+if [ "$(set +o pipefail; gunzip -c /tmp/restore.sql.gz | head -c 5)" = PGDMP ]; then
+  format=custom
+  gunzip -c /tmp/restore.sql.gz > /tmp/restore.dump
+  pg_restore --list /tmp/restore.dump >/dev/null || { log "ERROR: pg_restore --list failed on $RESTORE_OBJECT"; exit 1; }
+else
+  format=plain
+  head_lines=$(set +o pipefail; gunzip -c /tmp/restore.sql.gz | head -n 40)
+  grep -q '^-- PostgreSQL database dump' <<<"$head_lines" || { log "ERROR: $RESTORE_OBJECT has no pg_dump header"; exit 1; }
+  gunzip -c /tmp/restore.sql.gz | tail -n 20 | grep -q '^-- PostgreSQL database dump complete' \
+    || { log "ERROR: $RESTORE_OBJECT is truncated (no pg_dump completion footer)"; exit 1; }
+fi
 # Empty the public schema without touching the extensions in it: `DROP SCHEMA public CASCADE`
 # also drops the extensions the provisioning Job created as postgres (vector, uuid-ossp, ...),
 # and the module role cannot re-create them ("Must be superuser to create this extension";
@@ -64,6 +78,11 @@ log "tables before: $before; dropping the non-system schemas and the public obje
 psql -v ON_ERROR_STOP=1 -q -c "DROP SCHEMA IF EXISTS axle_migrate CASCADE;"
 psql -v ON_ERROR_STOP=1 -tAqc "select format('DROP SCHEMA %I CASCADE;', nspname) from pg_namespace where nspname not in ('pg_catalog','information_schema','pg_toast','public') and nspname not like 'pg_temp%' and nspname not like 'pg_toast_temp%'" | psql -v ON_ERROR_STOP=1 -q
 drop_public_objects
-gunzip -c /tmp/restore.sql.gz | psql -v ON_ERROR_STOP=1 -q
+if [ "$format" = custom ]; then
+  pg_restore --no-owner --no-privileges --dbname="$PGDATABASE" /tmp/restore.dump
+  rm -f /tmp/restore.dump
+else
+  gunzip -c /tmp/restore.sql.gz | psql -v ON_ERROR_STOP=1 -q
+fi
 after=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 log "restore complete; tables after: $after"

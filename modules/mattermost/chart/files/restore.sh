@@ -37,21 +37,23 @@ else
   log "WARNING: no $RESTORE_OBJECT.sha256 beside the dump; restoring without a checksum"
 fi
 log "fetched $RESTORE_OBJECT ($(stat -c %s /tmp/restore.sql.gz) bytes)"
+# Completeness checks run for every restore, not only --verify-only: a truncated or foreign
+# object must fail before the public schema is emptied.
+gzip -t /tmp/restore.sql.gz 2>/dev/null || { log "ERROR: $RESTORE_OBJECT is not a valid gzip stream"; exit 1; }
+if [ "$(set +o pipefail; gunzip -c /tmp/restore.sql.gz | head -c 5)" = PGDMP ]; then
+  format=custom
+  gunzip -c /tmp/restore.sql.gz > /tmp/restore.dump
+  entries=$(pg_restore --list /tmp/restore.dump | grep -cv '^;') || { log "ERROR: pg_restore --list failed on $RESTORE_OBJECT"; exit 1; }
+else
+  format=plain
+  head_lines=$(set +o pipefail; gunzip -c /tmp/restore.sql.gz | head -n 40)
+  grep -q '^-- PostgreSQL database dump' <<<"$head_lines" || { log "ERROR: $RESTORE_OBJECT has no pg_dump header"; exit 1; }
+  gunzip -c /tmp/restore.sql.gz | tail -n 20 | grep -q '^-- PostgreSQL database dump complete' \
+    || { log "ERROR: $RESTORE_OBJECT is truncated (no pg_dump completion footer)"; exit 1; }
+  entries=$(gunzip -c /tmp/restore.sql.gz | grep -cE '^(CREATE|ALTER|COPY|SELECT pg_catalog\.setval) ' || true)
+fi
 if [ "$VERIFY_ONLY" = 1 ]; then
-  gzip -t /tmp/restore.sql.gz 2>/dev/null || { log "ERROR: $RESTORE_OBJECT is not a valid gzip stream"; exit 1; }
-  if [ "$(set +o pipefail; gunzip -c /tmp/restore.sql.gz | head -c 5)" = PGDMP ]; then
-    format=custom
-    gunzip -c /tmp/restore.sql.gz > /tmp/restore.dump
-    entries=$(pg_restore --list /tmp/restore.dump | grep -cv '^;') || { log "ERROR: pg_restore --list failed on $RESTORE_OBJECT"; exit 1; }
-    rm -f /tmp/restore.dump
-  else
-    format=plain
-    head_lines=$(set +o pipefail; gunzip -c /tmp/restore.sql.gz | head -n 40)
-    grep -q '^-- PostgreSQL database dump' <<<"$head_lines" || { log "ERROR: $RESTORE_OBJECT has no pg_dump header"; exit 1; }
-    gunzip -c /tmp/restore.sql.gz | tail -n 20 | grep -q '^-- PostgreSQL database dump complete' \
-      || { log "ERROR: $RESTORE_OBJECT is truncated (no pg_dump completion footer)"; exit 1; }
-    entries=$(gunzip -c /tmp/restore.sql.gz | grep -cE '^(CREATE|ALTER|COPY|SELECT pg_catalog\.setval) ' || true)
-  fi
+  rm -f /tmp/restore.dump
   log "verified $RESTORE_OBJECT: $format dump, $entries entries; nothing restored (--verify-only)"
   printf '{"object":"%s","verified":true,"format":"%s","entries":%s,"bytes":%s,"sha256":"%s"}\n' \
     "$RESTORE_OBJECT" "$format" "$entries" "$(stat -c %s /tmp/restore.sql.gz)" "$have"
@@ -94,7 +96,12 @@ SQL
 before=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 log "tables before: $before; dropping the public objects (extensions kept)"
 drop_public_objects
-gunzip -c /tmp/restore.sql.gz | psql -v ON_ERROR_STOP=1 -q
+if [ "$format" = custom ]; then
+  pg_restore --no-owner --no-privileges --dbname="$PGDATABASE" /tmp/restore.dump
+  rm -f /tmp/restore.dump
+else
+  gunzip -c /tmp/restore.sql.gz | psql -v ON_ERROR_STOP=1 -q
+fi
 after=$(psql -tAqc "select count(*) from information_schema.tables where table_schema='public'")
 log "restore complete; tables after: $after"
 # A module may ship post-restore.sh beside this script (planka: re-key its local admin to this install's email).

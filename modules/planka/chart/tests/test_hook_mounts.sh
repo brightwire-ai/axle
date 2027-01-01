@@ -33,6 +33,8 @@ for d in docs:
             cm = vols[mount["name"]]["configMap"]
             items = {i["path"]: i["key"] for i in cm.get("items", [])} or {k: k for k in cms[cm["name"]]["data"]}
             assert script in items, (d["metadata"]["name"], script, items)
+            if script == "restore-once.sh":
+                assert "restore.sh" in items, (d["metadata"]["name"], "restore.sh missing beside restore-once.sh", items)
             path = next(p for p in (os.path.join(sys.argv[2], d, script) for d in ("scripts", "files")) if os.path.exists(p))
             src = open(path).read()
             for dep in re.findall(r'^\. "\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/([a-z-]+\.sh)"', src, re.M):

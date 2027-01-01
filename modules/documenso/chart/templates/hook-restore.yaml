@@ -21,6 +21,7 @@ spec:
   activeDeadlineSeconds: {{ .Values.hooks.activeDeadlineSeconds }}
   template:
     {{- $env := concat (include "module.dbEnv" . | fromYamlArray) (list
-          (dict "name" "RESTORE_OBJECT" "value" .Values.restore.fromObject)) }}
-    {{- include "module.hookPod" (dict "root" . "script" "restore.sh" "env" $env) | nindent 4 }}
+          (dict "name" "RESTORE_OBJECT" "value" .Values.restore.fromObject)
+          (dict "name" "RESTORE_FORCE" "value" (.Values.restore.force | default false | toString))) }}
+    {{- include "module.hookPod" (dict "root" . "script" "restore-once.sh" "env" $env) | nindent 4 }}
 {{- end }}

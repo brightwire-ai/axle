@@ -274,7 +274,10 @@ verify:
   forceFail: false
 restore:
   # Backup object to replay before the migration: gs://<bucket>/<object> or az://<account>/<container>/<object>.
+  # A second sync of the same object is a no-op unless force is true.
   fromObject: ""
+  # Restore the same fromObject again after a successful restore. Default false.
+  force: false
 # Link restored accounts to their tenant-realm OpenID identities (tenant migration cutover,
 # docs/runbooks/tenant-migration.md "Mattermost OpenID linking"). Sync hook wave -1 (after the
 # restore, before the rollout and verify) runs migrations/authlink.sh as the module identity:
