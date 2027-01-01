@@ -12,7 +12,7 @@ function TokenDailyTable({ caption, data }: { caption: string; data: DailySeries
   const rows = data.days.map((d, i) => ({ d, i })).reverse();
   return (
     <details className="text-sm">
-      <summary className="inline-flex min-h-10 cursor-pointer items-center font-semibold text-brand-purple">
+      <summary className="inline-flex min-h-10 max-md:min-h-11 cursor-pointer items-center font-semibold text-brand-purple">
         Data table: {caption}
       </summary>
       <div className="mt-2">
@@ -43,7 +43,7 @@ function CostDailyTable({ caption, data }: { caption: string; data: DailySeries 
   const rows = data.days.map((d, i) => ({ d, i })).reverse();
   return (
     <details className="text-sm">
-      <summary className="inline-flex min-h-10 cursor-pointer items-center font-semibold text-brand-purple">
+      <summary className="inline-flex min-h-10 max-md:min-h-11 cursor-pointer items-center font-semibold text-brand-purple">
         Data table: {caption}
       </summary>
       <div className="mt-2">
@@ -100,7 +100,7 @@ export function FleetMetricChart({
               onClick={() => setMetric('cost')}
               aria-pressed={metric === 'cost'}
               className={cn(
-                'rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                'touch-target rounded-full px-3 py-1 text-xs font-semibold transition-colors',
                 metric === 'cost'
                   ? 'bg-brand-purple text-white'
                   : 'text-brand-ink-soft hover:text-brand-purple',
@@ -113,7 +113,7 @@ export function FleetMetricChart({
               onClick={() => setMetric('tokens')}
               aria-pressed={metric === 'tokens'}
               className={cn(
-                'rounded-full px-3 py-1 text-xs font-semibold transition-colors',
+                'touch-target rounded-full px-3 py-1 text-xs font-semibold transition-colors',
                 metric === 'tokens'
                   ? 'bg-brand-purple text-white'
                   : 'text-brand-ink-soft hover:text-brand-purple',

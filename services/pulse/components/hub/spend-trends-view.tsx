@@ -48,7 +48,7 @@ function DailyTable({ caption, data }: { caption: string; data: DailySeries }) {
   const rows = data.days.map((d, i) => ({ d, i })).reverse();
   return (
     <details className="text-sm">
-      <summary className="inline-flex min-h-10 cursor-pointer items-center font-semibold text-brand-purple">
+      <summary className="inline-flex min-h-10 max-md:min-h-11 cursor-pointer items-center font-semibold text-brand-purple">
         Data table: {caption}
       </summary>
       <div className="mt-2">

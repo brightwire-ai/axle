@@ -224,11 +224,14 @@ function Spend({ model }: { model: TodayModel }) {
               <p className="text-xs text-brand-ink-soft">
                 Projection: month to date plus the last 7 days&apos; average per day for the rest of
                 the month.{' '}
-                <Link href="/model-usage/trends" className="text-brand-purple underline">
+                <Link
+                  href="/model-usage/trends"
+                  className="touch-target text-brand-purple underline"
+                >
                   Trends
                 </Link>{' '}
                 ·{' '}
-                <Link href="/spend" className="text-brand-purple underline">
+                <Link href="/spend" className="touch-target text-brand-purple underline">
                   Cloud spend
                 </Link>
               </p>
