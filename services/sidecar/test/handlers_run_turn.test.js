@@ -1572,7 +1572,8 @@ test('Refs #54: GITHUB_EVENT rejects unsupported gateway when opt-in is off or n
     const offTurn = await setup({ gw: gwOff, pack: ghPack });
     rOff = await offTurn.handlers['run-turn'](ghDirective('d-gh-optin-off'));
   } finally {
-    if (prevDefaultEnv === undefined) delete process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT;
+    if (prevDefaultEnv === undefined)
+      delete process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT;
     else process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT = prevDefaultEnv;
   }
   assert.equal(rOff.__status, 'rejected');

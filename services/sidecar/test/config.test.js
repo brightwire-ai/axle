@@ -140,7 +140,8 @@ test('config requires slug and control api url; derives layer paths', () => {
       'GITHUB_EVENT pack-policy enforcement opt-in defaults off',
     );
   } finally {
-    if (prevAmbient === undefined) delete process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT;
+    if (prevAmbient === undefined)
+      delete process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT;
     else process.env.AXLE_GITHUB_EVENT_ALLOW_PACK_POLICY_ENFORCEMENT = prevAmbient;
   }
   assert.equal(
