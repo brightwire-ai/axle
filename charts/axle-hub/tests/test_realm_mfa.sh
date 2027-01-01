@@ -329,24 +329,39 @@ STUB_USERS='[]' run_fn ensure_user hub "$NEW_USER" false true hub-admins 2>"$wor
   || fail "ensure_user inviteEmail=false: $(cat "$work/err")"
 ! grep -q "execute-actions-email" "$work/calls" || fail "inviteEmail=false must not send mail"
 # Mail failure warns, exits 0, and records axle.inviteEmailFailed for a later retry.
+# The user PUT writes the full representation so pending required actions survive.
 reset_stub
-STUB_USERS='[]' STUB_INVITE_CODE=500 run_fn ensure_user hub "$NEW_USER" true false hub-admins 2>"$work/err" \
+FAIL_USER='{"username":"newadmin","email":"newadmin@example.test","groups":["hub-admins"],"requiredActions":["UPDATE_PASSWORD","CONFIGURE_TOTP"]}'
+STUB_USERS='[]' STUB_INVITE_CODE=500 run_fn ensure_user hub "$FAIL_USER" true false hub-admins 2>"$work/err" \
   || fail "ensure_user mail failure must not fail bootstrap: $(cat "$work/err")"
 grep -q "WARN:.*onboarding invite email.*HTTP 500" "$work/log" || fail "expected warning on invite mail HTTP 500: $(cat "$work/log")"
 assert_eq "$(body_of "PUT /realms/hub/users/u-new" '.attributes["axle.inviteEmailFailed"] | join(",")')" true \
   "mail failure records axle.inviteEmailFailed"
-assert_eq "$(body_of "PUT /realms/hub/users/u-new" 'keys | join(",")')" attributes \
-  "invite failure PUT touches attributes only"
+assert_eq "$(body_of "PUT /realms/hub/users/u-new" '.requiredActions | join(",")')" "UPDATE_PASSWORD,CONFIGURE_TOTP" \
+  "setting the invite retry marker keeps existing required actions"
+assert_eq "$(body_of "PUT /realms/hub/users/u-new" '[.username, .email, (.enabled|tostring)] | join(",")')" \
+  "newadmin,newadmin@example.test,true" "setting the invite retry marker keeps the rest of the user record"
 # A later run retries the invite when that attribute is set, then clears it.
 reset_stub
-STUB_USERS='[{"id":"u-new","username":"newadmin","email":"newadmin@example.test","attributes":{"axle.inviteEmailFailed":["true"]}}]' \
+STUB_USERS='[{"id":"u-new","username":"newadmin","email":"newadmin@example.test","enabled":true,"requiredActions":["UPDATE_PASSWORD","webauthn-register"],"attributes":{"axle.inviteEmailFailed":["true"]}}]' \
   run_fn ensure_user hub "$NEW_USER" true false hub-admins 2>"$work/err" \
   || fail "ensure_user invite retry: $(cat "$work/err")"
 grep -q "^PUT /realms/hub/users/u-new/execute-actions-email\$" "$work/calls" || fail "failed invite must be retried"
 assert_eq "$(body_of "PUT /realms/hub/users/u-new" '.attributes["axle.inviteEmailFailed"] // empty')" "" \
   "successful retry clears axle.inviteEmailFailed"
-assert_eq "$(body_of "PUT /realms/hub/users/u-new" 'keys | join(",")')" attributes \
-  "invite retry PUT touches attributes only"
+assert_eq "$(body_of "PUT /realms/hub/users/u-new" '.requiredActions | join(",")')" "UPDATE_PASSWORD,webauthn-register" \
+  "clearing the invite retry marker keeps existing required actions"
+assert_eq "$(body_of "PUT /realms/hub/users/u-new" '[.username, .email, (.enabled|tostring)] | join(",")')" \
+  "newadmin,newadmin@example.test,true" "clearing the invite retry marker keeps the rest of the user record"
+# A retry that fails again re-records the marker without dropping required actions.
+reset_stub
+STUB_USERS='[{"id":"u-new","username":"newadmin","email":"newadmin@example.test","enabled":true,"requiredActions":["UPDATE_PASSWORD","webauthn-register"],"attributes":{"axle.inviteEmailFailed":["true"]}}]' \
+  STUB_INVITE_CODE=500 run_fn ensure_user hub "$NEW_USER" true false hub-admins 2>"$work/err" \
+  || fail "ensure_user invite retry failure must not fail bootstrap: $(cat "$work/err")"
+assert_eq "$(body_of "PUT /realms/hub/users/u-new" '.attributes["axle.inviteEmailFailed"] | join(",")')" true \
+  "failed retry keeps axle.inviteEmailFailed"
+assert_eq "$(body_of "PUT /realms/hub/users/u-new" '.requiredActions | join(",")')" "UPDATE_PASSWORD,webauthn-register" \
+  "re-setting the invite retry marker keeps existing required actions"
 
 # ensure_otp_flow (password-mode realms): same verify/enroll shape as broker-mfa, plus legacy upgrade.
 reset_stub

@@ -1161,6 +1161,8 @@ data:
     # created with an email address, sends one execute-actions-email onboarding
     # invite after group convergence. A mail failure warns, never fails bootstrap,
     # and records user attribute axle.inviteEmailFailed so a later run retries.
+    # Recording or clearing that attribute reads the full user representation,
+    # changes only that attribute, and writes the representation back.
     # Existing users without that attribute are never reset or re-emailed.
     ensure_user() {
       local realm=$1 spec=$2 invite_email=${3:-false} passkey_required=${4:-false} admin_group=${5:-hub-admins}
@@ -1207,14 +1209,18 @@ data:
         if [[ "$code" =~ ^(200|204)$ ]]; then
           log "realm $realm: sent onboarding invite email to $username"
           if [ "$created" != true ]; then
+            # Read the full user, drop the retry marker, and write the
+            # representation back so other fields stay as they were.
             code=$(api GET "/realms/$realm/users/$id"); expect "$code" 200 "get user $username"
-            user=$(jq -c '{attributes: ((.attributes // {}) | del(.["axle.inviteEmailFailed"]))}' "$WORK/out")
+            user=$(jq -c 'del(.credentials, .federatedIdentities, .access) | .attributes = ((.attributes // {}) | del(.["axle.inviteEmailFailed"]))' "$WORK/out")
             code=$(api PUT "/realms/$realm/users/$id" "$user"); expect "$code" 204 "clear invite failure for $username"
           fi
         else
           log "WARN: realm $realm: onboarding invite email for $username failed (HTTP $code); recorded for retry"
+          # Read the full user, set the retry marker, and write the
+          # representation back so other fields stay as they were.
           code=$(api GET "/realms/$realm/users/$id"); expect "$code" 200 "get user $username"
-          user=$(jq -c '{attributes: ((.attributes // {}) + {"axle.inviteEmailFailed":["true"]})}' "$WORK/out")
+          user=$(jq -c 'del(.credentials, .federatedIdentities, .access) | .attributes = ((.attributes // {}) + {"axle.inviteEmailFailed":["true"]})' "$WORK/out")
           code=$(api PUT "/realms/$realm/users/$id" "$user"); expect "$code" 204 "record invite failure for $username"
         fi
       fi
