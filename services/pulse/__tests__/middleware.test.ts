@@ -32,7 +32,12 @@ describe('middleware session handling', () => {
   });
 
   it('lets a signed-in session through to /api/wiki', async () => {
-    state.token = { sub: 'user-1' };
+    const now = Date.now();
+    state.token = {
+      sub: 'user-1',
+      sessionMaxExpiresAt: now + 86_400_000,
+      lastActivityAt: now,
+    };
     const res = await middleware(new NextRequest('https://pulse.example.test/api/wiki'));
     expect(res.status).toBe(200);
     expect(res.headers.get('x-middleware-next')).toBe('1');
