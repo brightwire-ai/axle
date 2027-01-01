@@ -21,12 +21,12 @@ class GeneratorTests(unittest.TestCase):
         spec = good_spec()
         spec["regions"][0]["text"] = "Costs $4 #now [really]"
         src = generate(spec)
-        self.assertIn(r"Costs \$4 \#now \[really\]", src)
+        self.assertIn('#"Costs $4 #now [really]"', src)
 
     def test_strong_and_emph_render(self):
         src = generate(good_spec())
-        self.assertIn("#strong[message]", src)
-        self.assertIn("#emph[emphasis]", src)
+        self.assertIn('strong("message")', src)
+        self.assertIn('emph("emphasis")', src)
 
     def test_invalid_spec_refused(self):
         from modules.pageforge.spec.collateral_spec import SpecError
