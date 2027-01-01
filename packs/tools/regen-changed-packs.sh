@@ -87,8 +87,14 @@ top_level_field() { field_from_stdin "$2" < "$1"; }
 # hub-customer, departments/*, tenants/* — the base before its dependants. departments/_template
 # ships only pack.yaml.example and drops out here.
 all_packs=()
-for d in spoke-base hub hub-customer departments/*/ tenants/*/; do
+for d in "$pack_root"/spoke-base "$pack_root"/hub "$pack_root"/hub-customer \
+  "$pack_root"/departments/*/ "$pack_root"/tenants/*/; do
   d="${d%/}"
+  if [ "$pack_root" = . ]; then
+    d="${d#./}"
+  else
+    d="${d#"$pack_root"/}"
+  fi
   if [ -f "$(pack_path "$d")/pack.yaml" ]; then
     all_packs+=("$d")
   fi

@@ -98,6 +98,32 @@ class RegenChangedPacksTest(unittest.TestCase):
                 dist=True,
             ),
         )
+        dept_skill = (
+            self.repo / "packs" / "departments" / "legal" / "skills" / "note.md"
+        )
+        tenant_skill = (
+            self.repo / "packs" / "tenants" / "example" / "skills" / "note.md"
+        )
+        write(dept_skill, "legal\n")
+        write(tenant_skill, "example\n")
+        write(
+            self.repo / "packs" / "departments" / "legal" / "pack.yaml",
+            pack_yaml(
+                "legal",
+                "0.1.57",
+                sha256_file(dept_skill),
+                extends="spoke-base",
+            ),
+        )
+        write(
+            self.repo / "packs" / "tenants" / "example" / "pack.yaml",
+            pack_yaml(
+                "example",
+                "0.2.10",
+                sha256_file(tenant_skill),
+                extends="spoke-base",
+            ),
+        )
         write(self.repo / "README.md", "packs\n")
         run_git(self.repo, "add", ".")
         run_git(self.repo, "commit", "-m", "base packs")
@@ -151,6 +177,23 @@ class RegenChangedPacksTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.version("hub"), "0.3.107")
         self.assertIn("regen hub", result.stdout)
+
+    def _assert_department_and_tenant_bumped(
+        self, result: subprocess.CompletedProcess[str]
+    ) -> None:
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.version("departments/legal"), "0.1.58")
+        self.assertEqual(self.version("tenants/example"), "0.2.11")
+        self.assertIn("regen departments/legal", result.stdout)
+        self.assertIn("regen tenants/example", result.stdout)
+
+    def test_bumps_department_and_tenant_packs_from_repository_root(self) -> None:
+        self.change_spoke_base()
+        self._assert_department_and_tenant_bumped(self.regen(self.repo))
+
+    def test_bumps_department_and_tenant_packs_from_packs_directory(self) -> None:
+        self.change_spoke_base()
+        self._assert_department_and_tenant_bumped(self.regen(self.repo / "packs"))
 
     def test_preserves_gitignored_plugin_dist_entries(self) -> None:
         self.change_spoke_base()
