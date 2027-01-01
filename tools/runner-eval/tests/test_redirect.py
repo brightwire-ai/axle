@@ -10,7 +10,6 @@ import unittest
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -88,7 +87,7 @@ class RunnerEvalRedirectTest(unittest.TestCase):
         }
         with (
             tempfile.TemporaryDirectory() as dest,
-            mock.patch.dict(os.environ, env, clear=False),
+            unittest.mock.patch.dict(os.environ, env, clear=False),
         ):
             rc = cli_main(
                 [
