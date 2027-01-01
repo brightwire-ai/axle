@@ -4,8 +4,10 @@
  * - outlook_save_attachment_to_sharepoint manifest & direct-call fail-closed
  * - POST /internal/attachments/metadata & /stream auth (401 without valid TenantHeader/sig)
  * - mailRead, mailReadMailboxes, MailFolderGuard, and attachmentKind=file enforcement
- * - Streaming >2.19 MB JPEG and >4 MiB upload-session-sized file with NO size cap
- *   even when OUTLOOK_MAX_ATTACHMENT_BYTES / BASE64_BYTES are tiny
+ * - Streaming >2.19 MB JPEG and >4 MiB upload-session-sized file even when
+ *   OUTLOOK_MAX_ATTACHMENT_BYTES / BASE64_BYTES are tiny (inline caps do not apply)
+ * - Stream route withholds bytes that carry the client secret, including a secret
+ *   that spans a stub chunk boundary, and refuses a file over the stream size cap
  * - Preserving outlook_get_attachment 32 KiB binary cap unchanged
  */
 
@@ -55,6 +57,28 @@ function makeSyntheticJpeg(size: number): Buffer {
 
 function sha256(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex');
+}
+
+const STUB_CHUNK_BYTES = 256 * 1024;
+
+function utf16be(text: string): Buffer {
+  return Buffer.from(Buffer.from(text, 'utf16le')).swap16();
+}
+
+/** Place `needle` so it starts a few bytes before the stub's 256 KiB chunk boundary. */
+function bytesWithNeedleAcrossChunk(needle: Buffer): Buffer {
+  const start = STUB_CHUNK_BYTES - Math.min(8, Math.max(1, needle.length - 1));
+  const buf = Buffer.alloc(start + needle.length + 64, 0x5a);
+  needle.copy(buf, start);
+  return buf;
+}
+
+function responseContainsSecret(body: Buffer, secret: string): boolean {
+  return (
+    body.includes(Buffer.from(secret, 'utf8')) ||
+    body.includes(Buffer.from(secret, 'utf16le')) ||
+    body.includes(utf16be(secret))
+  );
 }
 
 describe('outlook attachment transfer endpoints & tool', () => {
@@ -115,7 +139,7 @@ describe('outlook attachment transfer endpoints & tool', () => {
         if (!omitContentLength) headers['content-length'] = String(attachmentBytes.byteLength);
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
-            const chunkSize = 256 * 1024;
+            const chunkSize = STUB_CHUNK_BYTES;
             for (let off = 0; off < attachmentBytes.length; off += chunkSize) {
               controller.enqueue(new Uint8Array(attachmentBytes.subarray(off, off + chunkSize)));
             }
@@ -178,7 +202,7 @@ describe('outlook attachment transfer endpoints & tool', () => {
     }
   });
 
-  it('requires valid TenantHeader signature on /internal/attachments/* and streams large attachments with no cap', async () => {
+  it('requires valid TenantHeader signature on /internal/attachments/* and streams large attachments past the inline caps', async () => {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     const pubPem = publicKey.export({ type: 'spki', format: 'pem' }) as string;
     const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
@@ -314,6 +338,164 @@ describe('outlook attachment transfer endpoints & tool', () => {
       assert.equal(itemAtt.status, 422);
       assert.match(await itemAtt.text(), /item/);
       assert.equal(valueCalls, beforeFailCalls);
+    } finally {
+      srv.close();
+    }
+  });
+
+  it('withholds streamed attachment bytes that carry the client secret across a chunk boundary', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const pubPem = publicKey.export({ type: 'spki', format: 'pem' }) as string;
+    const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
+
+    const { app } = createApp({
+      MCP_TENANT_CREDS_DIR: credsDir,
+      MCP_TENANT_POLICY_DIR: policyDir,
+      AXLE_TENANT_PUBLIC_KEY: pubPem,
+    } as NodeJS.ProcessEnv);
+    const srv = app.listen(0, '127.0.0.1');
+    await new Promise((r) => srv.once('listening', r));
+    const port = (srv.address() as { port: number }).port;
+    const signedHeaders = (slug: string, reqId: string) => ({
+      'content-type': 'application/json',
+      'x-axle-tenant': slug,
+      'x-axle-request-id': reqId,
+      'x-axle-tenant-signature': signTenant(privPem, slug, reqId),
+    });
+
+    const cases: Array<{ name: string; needle: Buffer }> = [
+      { name: 'utf8', needle: Buffer.from(SECRET, 'utf8') },
+      { name: 'utf16le', needle: Buffer.from(SECRET, 'utf16le') },
+      { name: 'utf16be', needle: utf16be(SECRET) },
+    ];
+
+    try {
+      for (const [i, c] of cases.entries()) {
+        attachmentBytes = bytesWithNeedleAcrossChunk(c.needle);
+        attachmentMeta = {
+          '@odata.type': '#microsoft.graph.fileAttachment',
+          id: `att-secret-${c.name}`,
+          name: `secret-${c.name}.bin`,
+          contentType: 'application/octet-stream',
+          size: attachmentBytes.length,
+        };
+        const res = await fetch(`http://127.0.0.1:${port}/internal/attachments/stream`, {
+          method: 'POST',
+          headers: signedHeaders('alpha', `req-secret-${i}`),
+          body: JSON.stringify({
+            user: USER,
+            message_id: MSG,
+            attachment_id: `att-secret-${c.name}`,
+          }),
+        });
+        const body = Buffer.from(await res.arrayBuffer());
+        assert.equal(res.status, 422, c.name);
+        assert.deepEqual(JSON.parse(body.toString('utf8')), {
+          error: "attachment withheld: content contains this tenant's Graph credential",
+          code: 'attachment_withheld',
+        });
+        assert.equal(responseContainsSecret(body, SECRET), false, c.name);
+      }
+    } finally {
+      srv.close();
+    }
+  });
+
+  it('streams an attachment without the client secret byte for byte', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const pubPem = publicKey.export({ type: 'spki', format: 'pem' }) as string;
+    const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
+
+    attachmentBytes = Buffer.alloc(STUB_CHUNK_BYTES + 128, 0x3c);
+    attachmentBytes[0] = 0x00;
+    attachmentBytes[attachmentBytes.length - 1] = 0xff;
+    attachmentMeta = {
+      '@odata.type': '#microsoft.graph.fileAttachment',
+      id: 'att-clean',
+      name: 'clean.bin',
+      contentType: 'application/octet-stream',
+      size: attachmentBytes.length,
+    };
+
+    const { app } = createApp({
+      MCP_TENANT_CREDS_DIR: credsDir,
+      MCP_TENANT_POLICY_DIR: policyDir,
+      AXLE_TENANT_PUBLIC_KEY: pubPem,
+    } as NodeJS.ProcessEnv);
+    const srv = app.listen(0, '127.0.0.1');
+    await new Promise((r) => srv.once('listening', r));
+    const port = (srv.address() as { port: number }).port;
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/internal/attachments/stream`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-axle-tenant': 'alpha',
+          'x-axle-request-id': 'req-clean',
+          'x-axle-tenant-signature': signTenant(privPem, 'alpha', 'req-clean'),
+        },
+        body: JSON.stringify({ user: USER, message_id: MSG, attachment_id: 'att-clean' }),
+      });
+      assert.equal(res.status, 200);
+      const streamed = Buffer.from(await res.arrayBuffer());
+      assert.equal(streamed.byteLength, attachmentBytes.byteLength);
+      assert.equal(sha256(streamed), sha256(attachmentBytes));
+      assert.equal(res.headers.get('content-length'), String(attachmentBytes.byteLength));
+    } finally {
+      srv.close();
+    }
+  });
+
+  it('refuses a streamed attachment over the maximum size without sending bytes', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const pubPem = publicKey.export({ type: 'spki', format: 'pem' }) as string;
+    const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
+
+    attachmentBytes = Buffer.alloc(2048, 0x11);
+    attachmentMeta = {
+      '@odata.type': '#microsoft.graph.fileAttachment',
+      id: 'att-oversize',
+      name: 'oversize.bin',
+      contentType: 'application/octet-stream',
+      size: attachmentBytes.length,
+    };
+
+    const { app } = createApp({
+      MCP_TENANT_CREDS_DIR: credsDir,
+      MCP_TENANT_POLICY_DIR: policyDir,
+      AXLE_TENANT_PUBLIC_KEY: pubPem,
+      OUTLOOK_MAX_STREAM_ATTACHMENT_BYTES: '1024',
+    } as NodeJS.ProcessEnv);
+    const srv = app.listen(0, '127.0.0.1');
+    await new Promise((r) => srv.once('listening', r));
+    const port = (srv.address() as { port: number }).port;
+    try {
+      const post = (reqId: string) =>
+        fetch(`http://127.0.0.1:${port}/internal/attachments/stream`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-axle-tenant': 'alpha',
+            'x-axle-request-id': reqId,
+            'x-axle-tenant-signature': signTenant(privPem, 'alpha', reqId),
+          },
+          body: JSON.stringify({ user: USER, message_id: MSG, attachment_id: 'att-oversize' }),
+        });
+
+      const declared = await post('req-oversize');
+      const declaredBody = Buffer.from(await declared.arrayBuffer());
+      assert.equal(declared.status, 413);
+      assert.match(declaredBody.toString('utf8'), /exceeds/);
+      assert.equal(declaredBody.includes(attachmentBytes), false);
+
+      // Metadata and Content-Length understate the body: the cap still holds while buffering.
+      omitContentLength = true;
+      attachmentMeta = { ...attachmentMeta, size: 16 };
+      const lied = await post('req-oversize-lied');
+      const liedBody = Buffer.from(await lied.arrayBuffer());
+      assert.equal(lied.status, 413);
+      assert.match(liedBody.toString('utf8'), /exceeds/);
+      assert.equal(liedBody.includes(attachmentBytes), false);
     } finally {
       srv.close();
     }

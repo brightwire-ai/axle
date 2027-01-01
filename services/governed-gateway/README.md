@@ -25,7 +25,7 @@ spoke gateway pod ──Bearer <tenant MCP token>──► governed-gateway:8080
 |---|---|
 | `GET /healthz` | liveness |
 | `GET /readyz` | 200 when policy.json and tokens.json are loaded; `guardErrors` counts the policy sets and servers whose guard configuration this image could not read (they fail closed, see "Argument guards") |
-| `POST /mcp/<server>[/...]` | MCP streamable-http. Body is parsed once for JSON-RPC `method` / `params.name`, and for `tools/call` the `params.arguments` the argument guards read in memory; arguments are never logged and the body is forwarded unchanged. `outlook_save_attachment_to_sharepoint` is orchestrated server-side by streaming bytes directly between `mcp-outlook` (`/internal/attachments/*`) and `mcp-sharepoint` (`/internal/uploads/*`) after authorizing both servers, without buffering the file or exposing bytes/upload URLs in responses or audit logs |
+| `POST /mcp/<server>[/...]` | MCP streamable-http. Body is parsed once for JSON-RPC `method` / `params.name`, and for `tools/call` the `params.arguments` the argument guards read in memory; arguments are never logged and the body is forwarded unchanged. `outlook_save_attachment_to_sharepoint` is orchestrated server-side by transferring bytes between `mcp-outlook` (`/internal/attachments/*`) and `mcp-sharepoint` (`/internal/uploads/*`) after authorizing both servers, without exposing bytes/upload URLs in responses or audit logs. The Outlook stream route buffers the attachment for a credential check and a size cap before the gateway forwards a successful body |
 | `GET`/`DELETE /mcp/<server>[/...]` | protocol plumbing (SSE stream, session end), allowed when the tenant may reach the server |
 
 Responses on refusal are JSON-RPC errors carrying `error.data.type`:
