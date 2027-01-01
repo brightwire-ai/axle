@@ -283,7 +283,7 @@ function createTool(ctx) {
       `Specialist writes require persona main. This tool sets x-axle-persona from this session, so call it as main. ` +
       `A pending specialist waits for an admin. Do not POST /specialists/<id>/decision. Returns {status, ok, method, path, body}. ` +
       `An ordinary website preview edit is not this tool. Call site_preview_push. That tool commits to site-preview/${slug} and cannot open a pull request. ` +
-      `Do not POST /runners to change the preview site. Hub routes answer 403; ask the hub through a support request instead. Contract: services/control-api/openapi.yaml.`,
+      `Do not POST /runners to change the preview site. Read-only repository access is GET /api/tenants/<slug>/hub-repo/tree, GET /api/tenants/<slug>/hub-repo/file, GET /api/tenants/<slug>/hub-repo/search, GET /api/tenants/<slug>/hub-repo/issues, GET /api/tenants/<slug>/hub-repo/issues/:number, GET /api/tenants/<slug>/hub-repo/issues/:number/comments, GET /api/tenants/<slug>/hub-repo/comments/:id, GET /api/tenants/<slug>/hub-repo/pulls/:number, and GET /api/tenants/<slug>/hub-repo/pulls/:number/diff. GET /source stays on its allowlist (site/** and .github/CODEOWNERS) and is not widened; a platform repository path uses /hub-repo/file. /hub-issue takes no issue number. GET /api/tenants/<slug>/hub-issue lists issues and POST /api/tenants/<slug>/hub-issue files one. /hub-issue/<number> returns 404. Other hub routes answer 403; ask the hub through a support request instead. Contract: services/control-api/openapi.yaml.`,
     parameters: {
       type: "object",
       properties: {

@@ -1012,7 +1012,7 @@ files:
   - path: groups/office/skills/word-docs/scripts/write_docx.py
     sha256: f9dfc6cbfa691313ef7a6a67975c00e7723b1beb6dbb57ff0979b679992d89ce
   - path: plugins/control-api/dist/index.js
-    sha256: 47841dbf2bb599d9ee52a549a1bb7617464328540998372e14b5115a631c3316
+    sha256: 6365f377103841d8c0c7a634d8410dbccbee3e50efe75c796502c0e8b97d11cf
   - path: plugins/control-api/dist/render.js
     sha256: 580424295e6b7aee752a2de2ed4e0a21769e14c284766c2d3ca3305b51eceae2
   - path: plugins/control-api/openclaw.plugin.json
