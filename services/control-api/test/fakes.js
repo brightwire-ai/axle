@@ -1285,6 +1285,14 @@ export class FakeReqPool {
     }
     if (s.startsWith('UPDATE requests SET status = $2')) {
       const r = this.rows.find((x) => x.id === args[0]);
+      if (!r) return { rows: [], rowCount: 0 };
+      if (s.includes('AND status = $9')) {
+        const want = args[9] instanceof Date ? args[9].getTime() : Date.parse(args[9]);
+        const got = r.updatedAt instanceof Date ? r.updatedAt.getTime() : Date.parse(r.updatedAt);
+        if (r.status !== args[8] || !Number.isFinite(want) || want !== got) {
+          return { rows: [], rowCount: 0 };
+        }
+      }
       r.status = args[1];
       if (args[2] != null) r.decidedBy = args[2];
       r.decisionNote = args[3];
@@ -1296,7 +1304,7 @@ export class FakeReqPool {
         r.trackingRef = args[7] ?? null;
       }
       r.updatedAt = new Date(this.now());
-      return { rows: [], rowCount: 1 };
+      return { rows: s.includes('RETURNING') ? [{ ...r }] : [], rowCount: 1 };
     }
     if (s.startsWith('UPDATE requests SET application = $2')) {
       const r = this.rows.find((x) => x.id === args[0]);

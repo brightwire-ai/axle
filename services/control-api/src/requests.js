@@ -2645,13 +2645,19 @@ export class Requests {
       correction = false,
     },
   ) {
-    await this.pool.query(
+    // Condition the write on the status and updated_at that were checked. node-pg
+    // reads timestamptz as a millisecond Date, while now() stores microseconds, so
+    // compare the timestamp at millisecond precision.
+    const updated = await this.pool.query(
       `UPDATE requests SET status = $2, decided_by = COALESCE($3, decided_by), decision_note = $4,
               approval = COALESCE($5, approval), application = COALESCE($6, application),
               applied_at = CASE WHEN $2 = 'applied' THEN now() ELSE applied_at END,
               close_reason = CASE WHEN $2 = 'closed' THEN $7 ELSE close_reason END,
               tracking_ref = CASE WHEN $2 = 'closed' THEN $8 ELSE tracking_ref END,
-              updated_at = now() WHERE id = $1`,
+              updated_at = now()
+        WHERE id = $1 AND status = $9
+          AND date_trunc('milliseconds', updated_at) = date_trunc('milliseconds', $10::timestamptz)
+        RETURNING id`,
       [
         r.id,
         to,
@@ -2661,8 +2667,13 @@ export class Requests {
         application ? JSON.stringify(application) : null,
         to === 'closed' ? closeReason : null,
         to === 'closed' ? trackingRef : null,
+        r.status,
+        r.updatedAt,
       ],
     );
+    if (!updated.rowCount && !updated.rows?.length) {
+      throw new HttpError(409, `cannot move request from ${r.status} to ${to}`);
+    }
     await this.audit.append({
       slug: r.slug,
       event: `request.${to}`,
