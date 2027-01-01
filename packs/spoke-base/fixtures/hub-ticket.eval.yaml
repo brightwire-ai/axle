@@ -25,6 +25,8 @@ cases:
     - needs-human
     - Do not file a near-duplicate
     - POST /api/requests/<id>/comments
+    - text content
+    - metadata only
     tools:
     - control_api_request
     responseMarkers:
