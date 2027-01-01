@@ -92,6 +92,69 @@ class OutputFormatTest(unittest.TestCase):
         out = inputs.load_outputs(str(self.edited(mutate)))
         self.assertTrue(out["postgres_ca_bundle"].startswith("-----BEGIN"))
 
+    def test_two_certificate_bundle_is_accepted(self):
+        bundle = (
+            "-----BEGIN CERTIFICATE-----\n"
+            "MIIBplaceholderCAbundleForTestsOnlyNotARealCertificate0000000001\n"
+            "-----END CERTIFICATE-----\n"
+            "-----BEGIN CERTIFICATE-----\n"
+            "MIIBplaceholderCAbundleForTestsOnlyNotARealCertificate0000000002\n"
+            "-----END CERTIFICATE-----\n"
+        )
+
+        def mutate(data):
+            data["postgres_ca_bundle"]["value"] = bundle
+            data["mysql_ca_bundle"]["value"] = bundle.replace(
+                "0000000001", "0000000003"
+            ).replace("0000000002", "0000000004")
+
+        out = inputs.load_outputs(str(self.edited(mutate)))
+        self.assertEqual(out["postgres_ca_bundle"].count("BEGIN CERTIFICATE"), 2)
+        self.assertEqual(out["mysql_ca_bundle"].count("BEGIN CERTIFICATE"), 2)
+
+    def test_two_certificate_bundle_with_a_blank_separator_is_accepted(self):
+        def mutate(data):
+            data["postgres_ca_bundle"]["value"] = (
+                "-----BEGIN CERTIFICATE-----\n"
+                "MIIBplaceholderCAbundleForTestsOnlyNotARealCertificate0000000001\n"
+                "-----END CERTIFICATE-----\n"
+                "\n"
+                "-----BEGIN CERTIFICATE-----\n"
+                "MIIBplaceholderCAbundleForTestsOnlyNotARealCertificate0000000002\n"
+                "-----END CERTIFICATE-----\n"
+            )
+
+        out = inputs.load_outputs(str(self.edited(mutate)))
+        self.assertEqual(out["postgres_ca_bundle"].count("BEGIN CERTIFICATE"), 2)
+
+    def test_two_certificate_bundle_with_trailing_text_is_refused(self):
+        def mutate(data):
+            data["postgres_ca_bundle"]["value"] = (
+                "-----BEGIN CERTIFICATE-----\n"
+                "MIIBplaceholderCAbundleForTestsOnlyNotARealCertificate0000000001\n"
+                "-----END CERTIFICATE-----\n"
+                "-----BEGIN CERTIFICATE-----\n"
+                "MIIBplaceholderCAbundleForTestsOnlyNotARealCertificate0000000002\n"
+                "-----END CERTIFICATE-----\n"
+                "extra: true\n"
+            )
+
+        with self.assertRaises(inputs.InputError) as caught:
+            inputs.load_outputs(str(self.edited(mutate)))
+        self.assertIn("postgres_ca_bundle", str(caught.exception))
+
+    def test_private_key_block_in_a_ca_bundle_is_refused(self):
+        def mutate(data):
+            data["postgres_ca_bundle"]["value"] = (
+                "-----BEGIN PRIVATE KEY-----\n"
+                "MIIBplaceholderPrivateKeyForTestsOnlyNotARealKey000000000000\n"
+                "-----END PRIVATE KEY-----\n"
+            )
+
+        with self.assertRaises(inputs.InputError) as caught:
+            inputs.load_outputs(str(self.edited(mutate)))
+        self.assertIn("postgres_ca_bundle", str(caught.exception))
+
     def test_ca_bundle_with_a_non_pem_line_is_refused(self):
         def mutate(data):
             data["postgres_ca_bundle"]["value"] = (

@@ -158,11 +158,12 @@ NULLABLE = {
 PEM_OUTPUTS = {"postgres_ca_bundle", "mysql_ca_bundle"}
 _PRINTABLE = re.compile(r"^[\x20-\x7e]*$")
 _PEM_BODY = re.compile(r"^[A-Za-z0-9+/=]+$")
-_PEM = re.compile(
-    r"^-----BEGIN [A-Z0-9 ]+-----\n"
+_PEM_BLOCK = (
+    r"-----BEGIN CERTIFICATE-----\n"
     r"(?:[A-Za-z0-9+/=]+\n)+"
-    r"-----END [A-Z0-9 ]+-----\n?$"
+    r"-----END CERTIFICATE-----"
 )
+_PEM = re.compile(rf"^{_PEM_BLOCK}(?:\n+{_PEM_BLOCK})*\n?$")
 
 
 class InputError(ValueError):
