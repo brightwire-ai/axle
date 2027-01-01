@@ -15,7 +15,8 @@ name: sales
 # 0.1.62 (2026-12-26): compatibility.openclaw is >=2026.9.5 <2026.11.0, so the range contains the pinned
 #   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
 # 0.1.63 (2026-12-27): persona AGENTS.md routes sub-agent jobs via a Planka card dispatched by main instead of task sessions_spawn. Bakes spoke-base 0.4.118.
-version: 0.1.63
+version: 0.1.64
+
 description: 'Sales department pack: sales engineering and vertical markets personas with CRM, calendar, meeting-analysis,
   Gmail (read-only reads, governed drafts, opt-in scoped send) and web search doctrine (serpapi and shopping search live here, not in
   spoke-base). Composes on spoke-base.'

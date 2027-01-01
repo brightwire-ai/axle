@@ -14,7 +14,8 @@ name: finance
 # 0.2.55 (2026-12-26): compatibility.openclaw is >=2026.9.5 <2026.11.0, so the range contains the pinned
 #   OpenClaw 2026.10.35. validate-pack fails a range that does not contain the pin. Bakes spoke-base 0.4.117.
 # 0.2.56 (2026-12-27): persona AGENTS.md routes sub-agent jobs via a Planka card dispatched by main instead of task sessions_spawn. Bakes spoke-base 0.4.118.
-version: 0.2.56
+version: 0.2.57
+
 description: 'Finance department pack: CFO / finance persona; office group excel-docs; books module tools when opted
   in. Minimal: persona-only.'
 extends: spoke-base

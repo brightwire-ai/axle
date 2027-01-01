@@ -378,7 +378,8 @@ name: spoke-base
 #   PageForge handoff notes to website-module, mermaid, and google-docs.
 # 0.4.121 (2026-12-30): office-documents 1.4.1. Clean-source redline refuses
 #   protected documents, unresolved revision markup, and no-op replacements.
-version: 0.4.121
+version: 0.4.122
+
 description: >-
   Baseline pack every Axle spoke runs: communication doctrine for Mattermost and Teams, Teams meeting
   transcripts read from the calendar event, the
@@ -1122,7 +1123,7 @@ files:
   - path: skills/mermaid/SKILL.md
     sha256: 959b1eccf413ee5fcee5339ec824f85f6cd7d1559ba1401b985356a42639eb7d
   - path: skills/msteams-comms/SKILL.md
-    sha256: 335d183cb3dd43c0710842d432bf8158284e0cdc24fe688508b74cf2f3eec445
+    sha256: 7692a637bac91474603357cac6a809c5ec1943eab950095bad2adb644654d083
   - path: skills/msteams-comms/references/format.md
     sha256: a7aa87c1d1b2e97990b599381e5973fc3ae8c71c1113a5acae5be85210556a84
   - path: skills/office-documents/SKILL.md
@@ -1142,7 +1143,7 @@ files:
   - path: skills/report-skill-bug/SKILL.md
     sha256: ac3bd4584d20a09c6b202c72d736d076b9275f6a20bbf67fa35ed2471a8b8e44
   - path: skills/runtime-specialists/SKILL.md
-    sha256: dc096e7e56da7f8269726e3f31a2c30b0db7dc819a7492142cc0827f6a809d39
+    sha256: 1ce51a0d8e95505d7c7c8f4f9710cedd83b78b84abb226cc5475d9edb22666d0
   - path: skills/runtime-specialists/templates/README.md
     sha256: b112d0d5d7981d0afd2b6e417604e32f62be0675ba4fcf9d4036ec8dbb0b55a1
   - path: skills/runtime-specialists/templates/accounting/AGENTS.md
@@ -1214,7 +1215,7 @@ files:
   - path: skills/twenty-crm/SKILL.md
     sha256: 4515ef4cfc46b96b9f4def56f63da2fec6ccfc6b67d37511c9dedecd7622a8b6
   - path: skills/website-module/SKILL.md
-    sha256: c0cfda2efaabd14561142f2b5fdcfb3a5fae2ba123b7ad634c16cbb01a1f3f91
+    sha256: 9b300b5aad00e408211e610df3917263365d3a14087e44e1a73082a598624016
   - path: skills/website-module/references/components/sections/Callout.astro
     sha256: fcdf9bee362c0a3e96f0b5197d5ca61176de85b4e31c5638615d051925e90bb1
   - path: skills/website-module/references/components/sections/CaseStudy.astro
