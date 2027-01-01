@@ -395,6 +395,22 @@ test('runner and reviewer configuration: defaults, lists, auto review only with 
   );
 });
 
+test('REPOS_RELEASE_ADOPT_IMPLICIT defaults on and fails closed on malformed values', () => {
+  assert.equal(loadConfig(base).repos.releaseAdoptImplicit, true);
+  assert.equal(
+    loadConfig({ ...base, REPOS_RELEASE_ADOPT_IMPLICIT: 'false' }).repos.releaseAdoptImplicit,
+    false,
+  );
+  assert.equal(
+    loadConfig({ ...base, REPOS_RELEASE_ADOPT_IMPLICIT: 'true' }).repos.releaseAdoptImplicit,
+    true,
+  );
+  assert.throws(
+    () => loadConfig({ ...base, REPOS_RELEASE_ADOPT_IMPLICIT: 'maybe' }),
+    /REPOS_RELEASE_ADOPT_IMPLICIT/,
+  );
+});
+
 test('stale-draft sweeper: explicit opt-in and explicit STALE_DRAFT_REPOS (no fallback), mandatory holds preserved', () => {
   const dflt = loadConfig({
     ...base,

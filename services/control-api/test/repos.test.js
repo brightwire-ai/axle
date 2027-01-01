@@ -298,6 +298,8 @@ test('list: installation repositories filtered by the allowlist; audited as repo
       workflow: 'adopt-release.yml',
       ref: 'main',
       allowedInputs: [],
+      source: null,
+      unavailableReason: 'no-fleet',
     },
   });
 });
@@ -338,9 +340,32 @@ test('list: hubContext exposes configured fleetRepo, platformRepo, issueFrom, an
       workflow: 'adopt-release.yml',
       ref: 'main',
       allowedInputs: ['version', 'digest', 'downgrade'],
+      source: 'allowlist',
     },
   });
   assert.equal(JSON.stringify(out).includes('do-not-expose'), false);
+});
+
+test('list: hubContext treats adopt-release as configured from the fleet repo when workflowAllowlist is empty', async () => {
+  const { github } = build();
+  const audit = new FakeAudit();
+  const repos = new Repos({
+    github,
+    audit,
+    config: {
+      org: ORG,
+      allowlist: [...ALLOW, 'example-fleet'],
+      fleet: { repo: 'example-org/example-fleet', base: 'main' },
+      issueAllowlist: ['platform-org/axle'],
+      issueFrom: 'edge-alpha',
+      workflowAllowlist: [],
+    },
+  });
+  const out = await repos.list({ actor: 'human:admin@example.test' });
+  assert.equal(out.hubContext.adoptWorkflow.configured, true);
+  assert.equal(out.hubContext.adoptWorkflow.repo, 'example-org/example-fleet');
+  assert.equal(out.hubContext.adoptWorkflow.ref, 'main');
+  assert.deepEqual(out.hubContext.adoptWorkflow.allowedInputs, ['version', 'digest', 'downgrade']);
 });
 
 test('tree: every file type, directories first; 404 for a missing path; cached', async () => {

@@ -106,6 +106,21 @@ import {
 } from './testbed-verification.js';
 
 export const REPO_NAME_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+
+/** Git check-ref-format rules for a one-level or hierarchical branch name. */
+export function isValidGitBranchName(ref) {
+  const s = String(ref || '');
+  if (!s || s.length > 100 || s === '@') return false;
+  if (!/^[A-Za-z0-9._/-]+$/.test(s)) return false;
+  if (s.includes('..') || s.includes('//') || s.includes('@{') || s.includes('\\')) return false;
+  if (s.startsWith('/') || s.endsWith('/') || s.endsWith('.')) return false;
+  for (let i = 0; i < s.length; i += 1) {
+    const code = s.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  if (/[ ~^:?*[]/.test(s)) return false;
+  return s.split('/').every((part) => part && !part.startsWith('.') && !part.endsWith('.lock'));
+}
 export const OWNER_RE = /^[A-Za-z0-9_.-]{1,39}$/;
 export const DEFAULT_MAX_FILE_BYTES = 256 * 1024;
 export const MAX_QUERY_CHARS = 200;
@@ -1129,6 +1144,7 @@ export class Repos {
       issueCommentCallers: [],
       issueCommentDailyCap: ISSUE_COMMENT_DEFAULT_DAILY_CAP,
       workflowAllowlist: [],
+      releaseAdoptImplicit: true,
       spokeDefaults: null,
       spokePolicies: null,
       tenantContentRepos: null,
@@ -1690,9 +1706,7 @@ export class Repos {
 
   /** Non-secret hub GitHub metadata for Pulse Admin (fleet repo, platform repo, issueFrom, adopt workflow). */
   hubContext() {
-    const rawFleet = String(this.cfg.fleet?.repo || '').trim();
-    const fleetRepo =
-      rawFleet && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(rawFleet) ? rawFleet : null;
+    const fleetRepo = this.validFleetRepo();
     const firstIssueRule = this.issueRules.find(
       (r) => r.owner && r.pattern && !r.pattern.includes('*'),
     );
@@ -1700,35 +1714,104 @@ export class Repos {
       ? `${firstIssueRule.owner}/${firstIssueRule.pattern}`
       : null;
     const issueFrom = deploymentPublicSlug(this.cfg);
-    const adoptEntry =
-      this.workflowRules.find(
-        (w) =>
-          w.workflow.toLowerCase() === 'adopt-release.yml' &&
-          (!fleetRepo || w.repo.toLowerCase() === fleetRepo.toLowerCase()),
-      ) ||
-      this.workflowRules.find((w) => w.workflow.toLowerCase() === 'adopt-release.yml') ||
-      null;
+    const adopt = this.releaseAdoptContext(fleetRepo);
     return {
       fleetRepo,
       fleetUrl: fleetRepo ? `https://github.com/${fleetRepo}` : null,
       platformRepo,
       platformUrl: platformRepo ? `https://github.com/${platformRepo}` : null,
       issueFrom,
-      adoptWorkflow: adoptEntry
-        ? {
-            configured: true,
-            repo: adoptEntry.repo,
-            workflow: adoptEntry.workflow,
-            ref: adoptEntry.ref,
-            allowedInputs: [...adoptEntry.allowedInputs],
-          }
-        : {
-            configured: false,
-            repo: fleetRepo,
-            workflow: 'adopt-release.yml',
-            ref: 'main',
-            allowedInputs: [],
-          },
+      adoptWorkflow: adopt,
+    };
+  }
+
+  validFleetRepo() {
+    const rawFleet = String(this.cfg.fleet?.repo || '').trim();
+    const slash = rawFleet.indexOf('/');
+    if (slash <= 0 || slash !== rawFleet.lastIndexOf('/')) return null;
+    const owner = rawFleet.slice(0, slash);
+    const name = rawFleet.slice(slash + 1);
+    if (!OWNER_RE.test(owner) || !REPO_NAME_RE.test(name) || name.includes('*')) return null;
+    return `${owner}/${name}`;
+  }
+
+  validFleetBaseBranch() {
+    const ref = String(this.cfg.fleet?.base || 'main').trim() || 'main';
+    return isValidGitBranchName(ref) ? ref : null;
+  }
+
+  explicitAdoptWorkflowEntry(fleetRepo) {
+    return (
+      this.workflowRules.find(
+        (w) =>
+          w.workflow.toLowerCase() === 'adopt-release.yml' &&
+          (!fleetRepo || w.repo.toLowerCase() === fleetRepo.toLowerCase()),
+      ) ||
+      this.workflowRules.find((w) => w.workflow.toLowerCase() === 'adopt-release.yml') ||
+      null
+    );
+  }
+
+  implicitReleaseAdoptAvailable(fleetRepo) {
+    if (this.cfg.releaseAdoptImplicit === false) return false;
+    if (!this.github || !this.enabled) return false;
+    if (!fleetRepo || fleetRepo !== this.validFleetRepo() || !this.allowed(fleetRepo)) return false;
+    return Boolean(this.validFleetBaseBranch());
+  }
+
+  releaseAdoptContext(fleetRepo) {
+    if (!this.github || !this.enabled) {
+      return {
+        configured: false,
+        repo: fleetRepo,
+        workflow: 'adopt-release.yml',
+        ref: this.validFleetBaseBranch() || 'main',
+        allowedInputs: [],
+        source: null,
+        unavailableReason: fleetRepo ? 'no-github' : 'no-fleet',
+      };
+    }
+    const adoptEntry = this.explicitAdoptWorkflowEntry(fleetRepo);
+    if (adoptEntry) {
+      try {
+        const repo = this.resolve(adoptEntry.repo);
+        return {
+          configured: true,
+          repo,
+          workflow: adoptEntry.workflow,
+          ref: adoptEntry.ref,
+          allowedInputs: [...adoptEntry.allowedInputs],
+          source: 'allowlist',
+        };
+      } catch {
+        // An explicit entry whose repository is not on REPOS_ALLOWLIST is not dispatchable.
+      }
+    }
+    if (this.implicitReleaseAdoptAvailable(fleetRepo)) {
+      return {
+        configured: true,
+        repo: fleetRepo,
+        workflow: 'adopt-release.yml',
+        ref: this.validFleetBaseBranch(),
+        allowedInputs: ['version', 'digest', 'downgrade'],
+        source: 'implicit',
+      };
+    }
+    let unavailableReason = 'not-configured';
+    if (!fleetRepo) unavailableReason = 'no-fleet';
+    else if (!this.github || !this.enabled) unavailableReason = 'no-github';
+    else if (this.cfg.releaseAdoptImplicit === false) unavailableReason = 'disabled';
+    else if (!this.allowed(fleetRepo) || !this.validFleetBaseBranch()) {
+      unavailableReason = 'not-configured';
+    }
+    return {
+      configured: false,
+      repo: fleetRepo,
+      workflow: 'adopt-release.yml',
+      ref: this.validFleetBaseBranch() || 'main',
+      allowedInputs: [],
+      source: null,
+      unavailableReason,
     };
   }
 
@@ -6246,12 +6329,93 @@ export class Repos {
   }
 
   /**
+   * Resolve adopt-release.yml for Hub Pulse adoption and auto-update sweeps only.
+   * Explicit REPOS_WORKFLOW_ALLOWLIST entries take precedence. Otherwise, when the fleet repo
+   * and GitHub App are configured and the implicit permit is not disabled, permit exactly that
+   * fleet repo, adopt-release.yml, and the fleet base branch. General and MCP dispatch stay
+   * on resolveWorkflow and remain fail-closed.
+   */
+  resolveReleaseAdoptWorkflow(repo, workflow = 'adopt-release.yml') {
+    this.requireEnabled();
+    const wf = String(workflow || 'adopt-release.yml').trim();
+    if (wf.toLowerCase() !== 'adopt-release.yml') {
+      throw new HttpError(403, 'only adopt-release.yml may be dispatched from release adoption');
+    }
+    const fleetRepo = this.validFleetRepo();
+    const requested = String(repo || '').trim();
+    const explicit = requested
+      ? this.workflowRules.find((item) => {
+          try {
+            return (
+              item.repo.toLowerCase() === this.resolve(requested).toLowerCase() &&
+              item.workflow.toLowerCase() === 'adopt-release.yml'
+            );
+          } catch {
+            return false;
+          }
+        })
+      : this.explicitAdoptWorkflowEntry(fleetRepo);
+    if (explicit) {
+      const r = this.resolve(explicit.repo);
+      if (requested && this.resolve(requested).toLowerCase() !== r.toLowerCase()) {
+        throw new HttpError(
+          403,
+          'release adoption is limited to the allowlisted adopt-release repository',
+        );
+      }
+      return { repo: r, entry: explicit };
+    }
+    if (this.cfg.releaseAdoptImplicit === false) {
+      throw new HttpError(403, 'release-adoption dispatch is explicitly disabled');
+    }
+    if (!this.github) {
+      throw new HttpError(
+        503,
+        'repository access is not configured (GitHub App and REPOS_ALLOWLIST required)',
+      );
+    }
+    if (!fleetRepo) {
+      throw new HttpError(
+        409,
+        'adopt-release workflow repository is not configured (FLEET_REPO / REPOS_WORKFLOW_ALLOWLIST)',
+      );
+    }
+    const base = this.validFleetBaseBranch();
+    if (!base) {
+      throw new HttpError(403, 'fleet base branch is malformed');
+    }
+    const r = this.resolve(fleetRepo);
+    if (requested && this.resolve(requested).toLowerCase() !== r.toLowerCase()) {
+      throw new HttpError(403, 'release adoption is limited to the configured fleet repository');
+    }
+    return {
+      repo: r,
+      entry: {
+        repo: r,
+        workflow: 'adopt-release.yml',
+        ref: base,
+        fixedInputs: Object.freeze({}),
+        allowedInputs: Object.freeze(['version', 'digest', 'downgrade']),
+      },
+    };
+  }
+
+  /**
    * Dispatch an allowlisted GitHub Actions workflow on its configured ref.
    * Server-pinned fixedInputs always win and cannot be overridden; caller inputs must appear
    * in entry.allowedInputs and pass strict scalar validation. Audited as repo.write op workflow-dispatch.
    */
   async dispatchWorkflow({ repo, workflow, inputs, actor, audit }) {
     const { repo: r, entry } = this.resolveWorkflow(repo, workflow);
+    return this.dispatchResolvedWorkflow({ repo: r, entry, inputs, actor, audit });
+  }
+
+  async dispatchReleaseAdoptWorkflow({ repo, workflow, inputs, actor, audit }) {
+    const { repo: r, entry } = this.resolveReleaseAdoptWorkflow(repo, workflow);
+    return this.dispatchResolvedWorkflow({ repo: r, entry, inputs, actor, audit });
+  }
+
+  async dispatchResolvedWorkflow({ repo: r, entry, inputs, actor, audit }) {
     if (typeof this.github.dispatchWorkflow !== 'function') {
       throw new HttpError(503, 'GitHub client does not support workflow dispatch');
     }
@@ -6309,6 +6473,15 @@ export class Repos {
   /** List recent runs of an allowlisted workflow on its configured ref. No logs or secrets. */
   async workflowRuns({ repo, workflow, limit, actor }) {
     const { repo: r, entry } = this.resolveWorkflow(repo, workflow);
+    return this.listResolvedWorkflowRuns({ repo: r, entry, limit, actor });
+  }
+
+  async workflowRunsReleaseAdopt({ repo, workflow, limit, actor }) {
+    const { repo: r, entry } = this.resolveReleaseAdoptWorkflow(repo, workflow);
+    return this.listResolvedWorkflowRuns({ repo: r, entry, limit, actor });
+  }
+
+  async listResolvedWorkflowRuns({ repo: r, entry, limit, actor }) {
     if (typeof this.github.listWorkflowRuns !== 'function') {
       throw new HttpError(503, 'GitHub client does not support listing workflow runs');
     }
@@ -6359,7 +6532,7 @@ export class Repos {
     if (wf.toLowerCase() !== 'adopt-release.yml') {
       throw new HttpError(403, 'only adopt-release.yml may be dispatched from release adoption');
     }
-    const { repo: r, entry } = this.resolveWorkflow(targetRepo, wf);
+    const { repo: r, entry } = this.resolveReleaseAdoptWorkflow(targetRepo, wf);
     const ver = String(version || '').trim();
     if (
       !ver ||

@@ -2233,6 +2233,9 @@ paths:
                   lastAdoptPrNumber: { type: integer, nullable: true }
                   lastAdoptPrUrl: { type: string, nullable: true }
                   lastError: { type: string }
+                  dispatchPermitVersion: { type: string }
+                  dispatchPermittedAtSave: { type: boolean }
+                  needsReconfirm: { type: boolean }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { description: release auto-update settings not configured }
@@ -7944,6 +7947,21 @@ paths:
       responses:
         '200': { description: '{repo, workflow, runs}' }
         '403': { description: caller not admitted or repo/workflow not in REPOS_WORKFLOW_ALLOWLIST }
+        '503': { description: repos not configured }
+  /api/hub/releases/adopt-runs:
+    get:
+      security: [ { bearer: [] } ]
+      summary: list recent adopt-release.yml runs for Hub Pulse adoption (hub-realm hub-admin human)
+      description: >-
+        Lists recent runs of the fleet adopt-release workflow used by Hub Pulse one-click adoption
+        and auto-update sweeps. Uses an explicit REPOS_WORKFLOW_ALLOWLIST entry when present;
+        otherwise the implicit fleet permit when REPOS_RELEASE_ADOPT_IMPLICIT is on. Does not
+        widen general or MCP workflow run listing.
+      parameters: [ { name: limit, in: query, schema: { type: integer } } ]
+      responses:
+        '200': { description: '{repo, workflow, ref, runs}' }
+        '403': { description: hub-admin human required or release adoption dispatch refused }
+        '409': { description: release adoption dispatch is not configured }
         '503': { description: repos not configured }
   /api/hub/releases/adopt:
     post:

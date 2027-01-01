@@ -220,6 +220,30 @@ test('Repos.dispatchWorkflow and workflowRuns enforce allowlist, server-pinned f
     (e) => e.status === 403 && /REPOS_ALLOWLIST/.test(e.message),
   );
 
+  // Implicit Hub Pulse adopt-release permit must not widen general dispatch.
+  const implicitRepos = new Repos({
+    github,
+    audit,
+    config: {
+      org: 'example-org',
+      allowlist: ['example-fleet'],
+      fleet: { repo: 'example-org/example-fleet', base: 'main' },
+      workflowAllowlist: [],
+      releaseAdoptImplicit: true,
+    },
+  });
+  await assert.rejects(
+    () =>
+      implicitRepos.dispatchWorkflow({
+        repo: 'example-fleet',
+        workflow: 'adopt-release.yml',
+        inputs: { version: 'v1.4.0' },
+        actor: 'human:operator@example.test',
+        audit: auditLine,
+      }),
+    (e) => e.status === 403 && /REPOS_WORKFLOW_ALLOWLIST/.test(e.message),
+  );
+
   // Attempting to override fixedInputs or pass unknown/malicious inputs is refused (400).
   await assert.rejects(
     () =>

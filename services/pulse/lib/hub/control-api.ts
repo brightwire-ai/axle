@@ -484,6 +484,12 @@ export const HUB_ROUTES: readonly HubRoute[] = Object.freeze([
     scope: 'releases:adopt',
   },
   {
+    method: 'GET',
+    pattern: '/api/hub/releases/adopt-runs',
+    auth: 'human-only',
+    scope: 'releases:adopt',
+  },
+  {
     method: 'POST',
     pattern: '/api/hub/releases/auto-update',
     auth: 'human-only',

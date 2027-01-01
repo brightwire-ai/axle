@@ -192,10 +192,29 @@ export function ReleaseAutoUpdatePanel({
 
       {!workflowConfigured ? (
         <p className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950">
-          Note: <code>adopt-release.yml</code> is not yet allowlisted in{' '}
-          <code>REPOS_WORKFLOW_ALLOWLIST</code> on this Control API; automated sweeps will stay idle
-          until it is configured.
+          Note: release adoption dispatch is unavailable because no fleet repository or GitHub App
+          access is configured, or release-adoption dispatch is explicitly disabled. Automated
+          sweeps stay idle until that is restored.
         </p>
+      ) : null}
+
+      {policy.needsReconfirm ? (
+        <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-950">
+          <p>
+            This auto-update policy was saved before release-adoption dispatch was permitted, or
+            without the current dispatch consent. Automated sweeps stay idle until a hub admin
+            re-confirms the policy. Re-confirming requires the same MFA session, confirmation, and
+            audit as any other auto-update change.
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void requestPreview(policy.mode, policy.autoMerge)}
+            className="rounded-lg bg-brand-purple px-3 py-1.5 text-xs font-semibold text-brand-surface disabled:opacity-50"
+          >
+            Re-confirm Auto-update…
+          </button>
+        </div>
       ) : null}
 
       {error ? (

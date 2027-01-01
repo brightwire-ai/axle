@@ -224,7 +224,7 @@ describe('loadHubReleases', () => {
           ],
         });
       }
-      if (u.pathname.includes('/workflows/')) {
+      if (u.pathname === '/api/hub/releases/adopt-runs') {
         return json({
           runs: [
             {

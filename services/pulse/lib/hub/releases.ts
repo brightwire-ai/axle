@@ -82,6 +82,8 @@ export interface AdoptWorkflowContext {
   workflow: string;
   ref: string;
   allowedInputs: string[];
+  source?: 'allowlist' | 'implicit' | null;
+  unavailableReason?: string | null;
 }
 
 export interface HubGitHubContext {
@@ -539,6 +541,7 @@ export async function loadHubReleases(opts: HubClientOptions = {}): Promise<HubR
               workflow: 'adopt-release.yml',
               ref: 'main',
               allowedInputs: [],
+              unavailableReason: 'no-fleet',
             },
           },
         };
@@ -559,10 +562,9 @@ export async function loadHubReleases(opts: HubClientOptions = {}): Promise<HubR
         )
       : Promise.resolve(null),
     ctx?.adoptWorkflow.configured && ctx.adoptWorkflow.repo && hasHuman
-      ? client.read<{ runs?: WorkflowRunRow[] }>(
-          `/api/repos/${encodeURIComponent(ctx.adoptWorkflow.repo)}/workflows/${encodeURIComponent(ctx.adoptWorkflow.workflow)}/runs?limit=10`,
-          { scope: 'workflows' },
-        )
+      ? client.read<{ runs?: WorkflowRunRow[] }>('/api/hub/releases/adopt-runs?limit=10', {
+          scope: 'releases:adopt',
+        })
       : Promise.resolve(null),
     hasHuman
       ? client.read<unknown>('/api/hub/releases/auto-update', { scope: 'releases:adopt' })

@@ -436,6 +436,8 @@ assert_not_grep 'REPOS_ISSUE_COMMENT_CALLERS' "$out" "an empty comment caller li
 assert_grep 'value: "true"' "$out" "spoke filing stays on when the general allowlist is set"
 assert_not_grep 'SPOKE_ISSUE_FILING' "$out" "the old per-spoke allowlist is not rendered"
 assert_not_grep 'REPOS_WORKFLOW_ALLOWLIST' "$out" "workflow allowlist stays off by default"
+assert_grep 'name: REPOS_RELEASE_ADOPT_IMPLICIT' "$out" "implicit fleet adopt-release permit flag is rendered"
+grep -A1 'name: REPOS_RELEASE_ADOPT_IMPLICIT' "$out" | grep -q 'value: "true"' || fail "REPOS_RELEASE_ADOPT_IMPLICIT defaults on"
 
 # Allowlisted fleet workflows: renders REPOS_WORKFLOW_ALLOWLIST and MCP_AXLE_WORKFLOWS_ENABLED=true,
 # and fails closed if workflowAllowlist is set without repos.allowlist.
@@ -469,6 +471,16 @@ if render \
   >/dev/null 2>&1; then
   fail "controlApi.repos.workflowAllowlist without controlApi.repos.allowlist must fail to render"
 fi
+render \
+  --set controlApi.enabled=true \
+  --set controlApi.image=registry.example.com/axle/control-api@sha256:1111111111111111111111111111111111111111111111111111111111111111 \
+  --set controlApi.db.host=10.0.0.5 --set gcp.projectId=example-project --set gcp.cluster.name=c --set gcp.cluster.location=l --set domain=example.test \
+  --set controlApi.repos.org=example-org \
+  --set 'controlApi.repos.allowlist={example-fleet}' \
+  --set controlApi.repos.releaseAdoptImplicit=false \
+  > "$out"
+grep -A1 'name: REPOS_RELEASE_ADOPT_IMPLICIT' "$out" | grep -q 'value: "false"' || fail "releaseAdoptImplicit=false renders REPOS_RELEASE_ADOPT_IMPLICIT=false"
+assert_not_grep 'REPOS_WORKFLOW_ALLOWLIST' "$out" "disabling the implicit permit does not invent a workflow allowlist"
 
 # Issue creation and spoke filing: the narrower issue allowlist, the label set, the kill switch,
 # and a per-spoke opt-out, with the fixed repo and daily cap. Spokes hold no GitHub credential.

@@ -1838,6 +1838,17 @@ export function loadConfig(env = process.env) {
           throw new ConfigError(err.message);
         }
       })(),
+      // Implicit Hub Pulse / auto-update permit for the configured fleet repo's adopt-release.yml.
+      // Default on. Explicit false disables it. Malformed values fail closed at startup.
+      // Does not widen REPOS_WORKFLOW_ALLOWLIST, general dispatch, or MCP workflow tools.
+      releaseAdoptImplicit: (() => {
+        const raw = env.REPOS_RELEASE_ADOPT_IMPLICIT;
+        if (raw === undefined || raw === '') return true;
+        const s = String(raw).trim().toLowerCase();
+        if (['1', 'true', 'on', 'yes'].includes(s)) return true;
+        if (['0', 'false', 'off', 'no'].includes(s)) return false;
+        throw new ConfigError('REPOS_RELEASE_ADOPT_IMPLICIT must be on or off');
+      })(),
     },
     // Opt-out GitHub issue watch poller (issue-watch.js). Automatically watches issues filed
     // through repos_issue_create / hub_issue_file and discovers open from:<caller>/affects:<caller>

@@ -39,6 +39,18 @@ function makeHarness({
   workflowDispatches = [],
   merged = [],
   setDrafts = [],
+  workflowAllowlist = [
+    {
+      repo: FLEET,
+      workflow: 'adopt-release.yml',
+      ref: 'main',
+      allowedInputs: ['version', 'digest', 'downgrade'],
+    },
+  ],
+  fleet = { repo: FLEET, base: 'main' },
+  releaseAdoptImplicit = true,
+  githubEnabled = true,
+  allowlist = ['example-fleet'],
 } = {}) {
   const audit = new FakeAudit();
   const prState = {
@@ -103,7 +115,7 @@ function makeHarness({
     },
   };
   const repos = new Repos({
-    github,
+    github: githubEnabled ? github : null,
     audit,
     loadPolicy: async () => ({
       defaultClass: 'class_b',
@@ -113,16 +125,10 @@ function makeHarness({
     }),
     config: {
       org: ORG,
-      allowlist: ['example-fleet'],
-      fleet: { repo: FLEET },
-      workflowAllowlist: [
-        {
-          repo: FLEET,
-          workflow: 'adopt-release.yml',
-          ref: 'main',
-          allowedInputs: ['version', 'digest', 'downgrade'],
-        },
-      ],
+      allowlist,
+      fleet,
+      workflowAllowlist,
+      releaseAdoptImplicit,
     },
   });
   const confirmations = new ConfirmationStore();
@@ -156,7 +162,7 @@ function makeHarness({
     await handler(req, res);
     return { status, body: raw ? JSON.parse(raw) : null };
   };
-  return { call, workflowDispatches, merged, setDrafts };
+  return { call, repos, workflowDispatches, merged, setDrafts };
 }
 
 test('POST /api/hub/releases/adopt requires confirmation, refuses mutable aliases and replays, and correlates run URL', async () => {
@@ -287,4 +293,240 @@ test('POST /api/hub/releases/merge restricts to release/* PRs, enforces exact SH
   assert.equal(ok.body.merged, true);
   assert.deepEqual(setDrafts, [{ number: 42, draft: false }]);
   assert.equal(merged.length, 1);
+});
+
+test('Hub Pulse adoption works with workflowAllowlist [] when the fleet repo and GitHub App are configured', async () => {
+  const dispatches = [];
+  const { call, repos } = makeHarness({
+    workflowDispatches: dispatches,
+    workflowAllowlist: [],
+  });
+
+  const ctx = repos.hubContext();
+  assert.equal(ctx.adoptWorkflow.configured, true);
+  assert.equal(ctx.adoptWorkflow.repo, FLEET);
+  assert.equal(ctx.adoptWorkflow.workflow, 'adopt-release.yml');
+  assert.equal(ctx.adoptWorkflow.ref, 'main');
+  assert.deepEqual(ctx.adoptWorkflow.allowedInputs, ['version', 'digest', 'downgrade']);
+
+  const preview = await call(HUB_ADMIN, 'POST', '/api/confirmations', {
+    action: 'release.adopt',
+    version: 'v1.4.0',
+    digest: DIGEST,
+  });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.body.preview.repo, FLEET);
+  assert.equal(preview.body.preview.ref, 'main');
+
+  const accepted = await call(HUB_ADMIN, 'POST', `/api/confirmations/${preview.body.id}/accept`);
+  assert.equal(accepted.status, 200);
+
+  const ok = await call(HUB_ADMIN, 'POST', '/api/hub/releases/adopt', {
+    version: 'v1.4.0',
+    digest: DIGEST,
+    confirmationId: preview.body.id,
+  });
+  assert.equal(ok.status, 202);
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].repo, FLEET);
+  assert.equal(dispatches[0].workflow, 'adopt-release.yml');
+  assert.equal(dispatches[0].ref, 'main');
+
+  await assert.rejects(
+    () =>
+      repos.dispatchWorkflow({
+        repo: FLEET,
+        workflow: 'adopt-release.yml',
+        inputs: { version: 'v1.4.0' },
+        actor: 'human:admin@example.test',
+        audit: { audit: 'test', for: 'test' },
+      }),
+    (e) => e.status === 403 && /REPOS_WORKFLOW_ALLOWLIST/.test(e.message),
+  );
+  await assert.rejects(
+    () =>
+      repos.workflowRuns({
+        repo: FLEET,
+        workflow: 'adopt-release.yml',
+        actor: 'human:admin@example.test',
+      }),
+    (e) => e.status === 403 && /REPOS_WORKFLOW_ALLOWLIST/.test(e.message),
+  );
+});
+
+test('implicit adopt-release permit stays fail-closed for other repos, workflows, aliases, disable, and missing fleet or App', async () => {
+  const implicit = makeHarness({ workflowAllowlist: [] });
+  for (const version of ['main', 'latest', 'edge', 'HEAD']) {
+    const refused = await implicit.call(HUB_ADMIN, 'POST', '/api/confirmations', {
+      action: 'release.adopt',
+      version,
+    });
+    assert.equal(refused.status, 400, version);
+  }
+  const otherRepo = await implicit.call(HUB_ADMIN, 'POST', '/api/confirmations', {
+    action: 'release.adopt',
+    repo: `${ORG}/other-fleet`,
+    version: 'v1.4.0',
+  });
+  assert.equal(otherRepo.status, 403);
+  const otherWf = await implicit.call(HUB_ADMIN, 'POST', '/api/confirmations', {
+    action: 'release.adopt',
+    workflow: 'install.yml',
+    version: 'v1.4.0',
+  });
+  assert.equal(otherWf.status, 403);
+
+  const disabled = makeHarness({ workflowAllowlist: [], releaseAdoptImplicit: false });
+  assert.equal(disabled.repos.hubContext().adoptWorkflow.configured, false);
+  const disabledPreview = await disabled.call(HUB_ADMIN, 'POST', '/api/confirmations', {
+    action: 'release.adopt',
+    version: 'v1.4.0',
+  });
+  assert.equal(disabledPreview.status, 403);
+
+  const noFleet = makeHarness({ workflowAllowlist: [], fleet: { repo: '', base: 'main' } });
+  assert.equal(noFleet.repos.hubContext().adoptWorkflow.configured, false);
+
+  const noApp = makeHarness({ workflowAllowlist: [], githubEnabled: false });
+  assert.equal(noApp.repos.hubContext().adoptWorkflow.configured, false);
+
+  const badBase = makeHarness({
+    workflowAllowlist: [],
+    fleet: { repo: FLEET, base: '../escape' },
+  });
+  assert.equal(badBase.repos.hubContext().adoptWorkflow.configured, false);
+
+  const invalidRefs = [
+    'release.',
+    '.hidden',
+    'foo/.bar',
+    'foo.lock',
+    'foo/bar.lock',
+    'foo.lock/bar',
+    'foo.',
+    'foo/',
+    '/foo',
+    'foo//bar',
+    'foo..bar',
+    'foo@{bar',
+    'foo bar',
+    'foo~bar',
+    'foo^bar',
+    'foo:bar',
+    'foo?bar',
+    'foo*bar',
+    'foo[bar',
+    'foo\\bar',
+    'foo\nbar',
+    '@',
+  ];
+  for (const base of invalidRefs) {
+    const harness = makeHarness({
+      workflowAllowlist: [],
+      fleet: { repo: FLEET, base },
+    });
+    assert.equal(
+      harness.repos.hubContext().adoptWorkflow.configured,
+      false,
+      `invalid fleet base branch ${JSON.stringify(base)}`,
+    );
+    assert.equal(harness.repos.validFleetBaseBranch(), null, JSON.stringify(base));
+  }
+  for (const base of ['main', 'release-base', 'feature/foo', 'release/v1.2']) {
+    const harness = makeHarness({
+      workflowAllowlist: [],
+      fleet: { repo: FLEET, base },
+    });
+    assert.equal(harness.repos.validFleetBaseBranch(), base);
+    assert.equal(harness.repos.hubContext().adoptWorkflow.configured, true);
+  }
+});
+
+test('malformed fleet repo that matches an allowlist glob stays unconfigured', () => {
+  const name = `example-${'a'.repeat(100)}`;
+  const fleet = `${ORG}/${name}`;
+  const { repos } = makeHarness({
+    workflowAllowlist: [],
+    fleet: { repo: fleet, base: 'main' },
+    allowlist: [`${ORG}/*`],
+  });
+  assert.equal(name.length > 100, true);
+  assert.equal(repos.allowed(fleet), true);
+  assert.equal(repos.validFleetRepo(), null);
+  assert.equal(repos.hubContext().fleetRepo, null);
+  assert.equal(repos.hubContext().adoptWorkflow.configured, false);
+});
+
+test('explicit adopt-release entry is not configured when its repo is outside REPOS_ALLOWLIST', () => {
+  const { repos } = makeHarness({
+    allowlist: ['other-repo'],
+    workflowAllowlist: [
+      {
+        repo: FLEET,
+        workflow: 'adopt-release.yml',
+        ref: 'main',
+        allowedInputs: ['version', 'digest', 'downgrade'],
+      },
+    ],
+  });
+  assert.equal(repos.enabled, true);
+  assert.equal(repos.hubContext().adoptWorkflow.configured, false);
+});
+
+test('explicit adopt-release allowlist is not configured when the GitHub App or repos access is missing', () => {
+  const allowlist = [
+    {
+      repo: FLEET,
+      workflow: 'adopt-release.yml',
+      ref: 'main',
+      allowedInputs: ['version', 'digest', 'downgrade'],
+    },
+  ];
+  const noApp = makeHarness({ workflowAllowlist: allowlist, githubEnabled: false });
+  assert.equal(noApp.repos.hubContext().adoptWorkflow.configured, false);
+  assert.equal(noApp.repos.hubContext().adoptWorkflow.unavailableReason, 'no-github');
+});
+
+test('explicit adopt-release.yml allowlist entry takes precedence over the implicit permit', async () => {
+  const { repos } = makeHarness({
+    workflowAllowlist: [
+      {
+        repo: FLEET,
+        workflow: 'adopt-release.yml',
+        ref: 'release-base',
+        allowedInputs: ['version'],
+      },
+    ],
+    fleet: { repo: FLEET, base: 'main' },
+    releaseAdoptImplicit: false,
+  });
+  const ctx = repos.hubContext();
+  assert.equal(ctx.adoptWorkflow.configured, true);
+  assert.equal(ctx.adoptWorkflow.ref, 'release-base');
+  assert.deepEqual(ctx.adoptWorkflow.allowedInputs, ['version']);
+  const preview = repos.previewReleaseAdopt({ version: 'v1.4.0', digest: DIGEST });
+  assert.equal(preview.ref, 'release-base');
+  assert.deepEqual(preview.inputs, { version: 'v1.4.0' });
+});
+
+test('GET /api/hub/releases/adopt-runs lists fleet adopt-release runs without widening general workflow listing', async () => {
+  const { call, repos } = makeHarness({ workflowAllowlist: [] });
+  const listed = await call(HUB_ADMIN, 'GET', '/api/hub/releases/adopt-runs?limit=5');
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.repo, FLEET);
+  assert.equal(listed.body.workflow, 'adopt-release.yml');
+  assert.equal(listed.body.runs[0].id, 9001);
+
+  const spoke = await call(SPOKE_ADMIN, 'GET', '/api/hub/releases/adopt-runs');
+  assert.equal(spoke.status, 403);
+
+  await assert.rejects(
+    () =>
+      repos.workflowRuns({
+        repo: FLEET,
+        workflow: 'adopt-release.yml',
+        actor: 'human:admin@example.test',
+      }),
+    (e) => e.status === 403 && /REPOS_WORKFLOW_ALLOWLIST/.test(e.message),
+  );
 });

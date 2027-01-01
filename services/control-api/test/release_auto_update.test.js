@@ -98,6 +98,18 @@ function makeHarness({
   oidcVerifier = null,
   now = Date.now,
   staleDispatchTimeoutMs = undefined,
+  workflowAllowlist = [
+    {
+      repo: FLEET,
+      workflow: 'adopt-release.yml',
+      ref: 'main',
+      allowedInputs: ['version', 'digest', 'downgrade'],
+    },
+  ],
+  releaseAdoptImplicit = true,
+  githubEnabled = true,
+  reposAllowlist = ['example-fleet'],
+  fleetRepo = FLEET,
 } = {}) {
   const pool = new MemPool();
   const audit = new FakeAudit();
@@ -166,7 +178,7 @@ function makeHarness({
     },
   };
   const repos = new Repos({
-    github,
+    github: githubEnabled ? github : null,
     audit,
     loadPolicy: async () => ({
       version: 1,
@@ -178,16 +190,10 @@ function makeHarness({
     }),
     config: {
       org: ORG,
-      allowlist: ['example-fleet'],
-      fleet: { repo: FLEET },
-      workflowAllowlist: [
-        {
-          repo: FLEET,
-          workflow: 'adopt-release.yml',
-          ref: 'main',
-          allowedInputs: ['version', 'digest', 'downgrade'],
-        },
-      ],
+      allowlist: reposAllowlist,
+      fleet: { repo: fleetRepo, base: 'main' },
+      workflowAllowlist,
+      releaseAdoptImplicit,
     },
   });
   const releaseAutoUpdate = new ReleaseAutoUpdate({
@@ -256,7 +262,7 @@ function makeHarness({
     return { status, body: raw ? JSON.parse(raw) : null };
   };
 
-  return { call, audit, pool, releaseAutoUpdate, workflowDispatches, merged };
+  return { call, audit, pool, repos, releaseAutoUpdate, workflowDispatches, merged };
 }
 
 test('GET /api/hub/releases/auto-update defaults to off for unconfigured deployments and fails closed on unauthorized callers', async () => {
@@ -864,4 +870,291 @@ test('ReleaseAutoUpdate.sweep emits release.auto-update.blocked audit event when
   assert.equal(blockedEvent.data.number, 77);
   assert.equal(blockedEvent.data.headRef, 'release/v1.8.0');
   assert.match(String(blockedEvent.data.reason || ''), /PR #77 checks failed/);
+});
+
+test('auto-update save and sweep work with workflowAllowlist [] when fleet and GitHub App are configured', async () => {
+  const dispatches = [];
+  const h = makeHarness({
+    workflowAllowlist: [],
+    workflowDispatches: dispatches,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.5.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+
+  const initial = await h.call(HUB_ADMIN, 'GET', '/api/hub/releases/auto-update');
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.mode, 'off');
+
+  const idle = await h.releaseAutoUpdate.sweep();
+  assert.equal(idle.skipped, 'off');
+  assert.equal(dispatches.length, 0);
+
+  const preview = await h.call(HUB_ADMIN, 'POST', '/api/confirmations', {
+    action: 'release.auto-update.set',
+    mode: 'tagged',
+    autoMerge: false,
+  });
+  assert.equal(preview.status, 200);
+  await h.call(HUB_ADMIN, 'POST', `/api/confirmations/${preview.body.id}/accept`);
+  const saved = await h.call(HUB_ADMIN, 'POST', '/api/hub/releases/auto-update', {
+    mode: 'tagged',
+    autoMerge: false,
+    confirmationId: preview.body.id,
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.mode, 'tagged');
+
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.action, 'dispatched');
+  assert.equal(swept.version, 'v1.5.0');
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].workflow, 'adopt-release.yml');
+  assert.equal(dispatches[0].ref, 'main');
+});
+
+test('a previously saved idle auto-update policy stays idle until a hub admin re-confirms it', async () => {
+  const dispatches = [];
+  const h = makeHarness({
+    workflowAllowlist: [],
+    workflowDispatches: dispatches,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.6.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+  h.pool.tables.release_auto_update_settings = [
+    {
+      hub_slug: 'hub',
+      mode: 'tagged',
+      auto_merge: false,
+      updated_by: 'human:admin@example.test',
+      updated_at: '2026-12-01T00:00:00Z',
+      last_check_outcome: '',
+      last_error: '',
+    },
+  ];
+
+  const before = await h.call(HUB_ADMIN, 'GET', '/api/hub/releases/auto-update');
+  assert.equal(before.status, 200);
+  assert.equal(before.body.mode, 'tagged');
+  assert.equal(before.body.needsReconfirm, true);
+
+  const idle = await h.releaseAutoUpdate.sweep();
+  assert.equal(idle.skipped, 'needs-reconfirm');
+  assert.equal(dispatches.length, 0);
+
+  const preview = await h.call(HUB_ADMIN, 'POST', '/api/confirmations', {
+    action: 'release.auto-update.set',
+    mode: 'tagged',
+    autoMerge: false,
+  });
+  assert.equal(preview.status, 200);
+  await h.call(HUB_ADMIN, 'POST', `/api/confirmations/${preview.body.id}/accept`);
+  const saved = await h.call(HUB_ADMIN, 'POST', '/api/hub/releases/auto-update', {
+    mode: 'tagged',
+    autoMerge: false,
+    confirmationId: preview.body.id,
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.needsReconfirm, false);
+  assert.equal(saved.body.dispatchPermitVersion, '1');
+
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.action, 'dispatched');
+  assert.equal(dispatches.length, 1);
+});
+
+test('explicitly disabling the implicit adopt-release permit keeps sweeps idle even after a saved policy', async () => {
+  const dispatches = [];
+  const h = makeHarness({
+    workflowAllowlist: [],
+    releaseAdoptImplicit: false,
+    workflowDispatches: dispatches,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.6.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+  await h.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const saved = await h.releaseAutoUpdate.get();
+  assert.equal(saved.needsReconfirm, true);
+  assert.equal(saved.dispatchPermittedAtSave, false);
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.skipped, 'needs-reconfirm');
+  assert.equal(dispatches.length, 0);
+});
+
+test('saving auto-update without GitHub App access does not record dispatch consent', async () => {
+  const allowlist = [
+    {
+      repo: FLEET,
+      workflow: 'adopt-release.yml',
+      ref: 'main',
+      allowedInputs: ['version', 'digest', 'downgrade'],
+    },
+  ];
+  const unavailable = makeHarness({
+    workflowAllowlist: allowlist,
+    githubEnabled: false,
+  });
+  await unavailable.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const saved = await unavailable.releaseAutoUpdate.get();
+  assert.equal(saved.dispatchPermittedAtSave, false);
+  assert.equal(saved.needsReconfirm, true);
+
+  const restored = makeHarness({
+    workflowAllowlist: allowlist,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.6.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+  restored.pool.tables.release_auto_update_settings =
+    unavailable.pool.tables.release_auto_update_settings;
+  const idle = await restored.releaseAutoUpdate.sweep();
+  assert.equal(idle.skipped, 'needs-reconfirm');
+});
+
+test('saving auto-update without repos allowlist access does not record dispatch consent', async () => {
+  const h = makeHarness({
+    workflowAllowlist: [
+      {
+        repo: FLEET,
+        workflow: 'adopt-release.yml',
+        ref: 'main',
+        allowedInputs: ['version', 'digest', 'downgrade'],
+      },
+    ],
+    reposAllowlist: [],
+  });
+  await h.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const saved = await h.releaseAutoUpdate.get();
+  assert.equal(saved.dispatchPermittedAtSave, false);
+  assert.equal(saved.needsReconfirm, true);
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.skipped, 'needs-reconfirm');
+});
+
+test('an explicit adopt-release entry for a repo outside REPOS_ALLOWLIST does not record consent', async () => {
+  const dispatches = [];
+  const h = makeHarness({
+    reposAllowlist: ['other-repo'],
+    workflowDispatches: dispatches,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.6.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+  assert.equal(h.repos.enabled, true);
+  assert.equal(h.repos.allowed(FLEET), false);
+  assert.equal(h.repos.hubContext().adoptWorkflow.configured, false);
+  await h.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const saved = await h.releaseAutoUpdate.get();
+  assert.equal(saved.dispatchPermittedAtSave, false);
+  assert.equal(saved.needsReconfirm, true);
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.skipped, 'needs-reconfirm');
+  assert.equal(dispatches.length, 0);
+});
+
+test('an explicit adopt-release allowlist records consent and sweeps without a fleet repo', async () => {
+  const dispatches = [];
+  const h = makeHarness({
+    fleetRepo: '',
+    workflowDispatches: dispatches,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.6.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+  assert.equal(h.repos.hubContext().fleetRepo, null);
+  assert.equal(h.repos.hubContext().adoptWorkflow.configured, true);
+  assert.equal(h.repos.hubContext().adoptWorkflow.repo, FLEET);
+  await h.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const saved = await h.releaseAutoUpdate.get();
+  assert.equal(saved.dispatchPermittedAtSave, true);
+  assert.equal(saved.needsReconfirm, false);
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.action, 'dispatched');
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0].repo, FLEET);
+});
+
+test('a malformed fleet repo that matches an allowlist glob does not record dispatch consent', async () => {
+  const name = `example-${'a'.repeat(100)}`;
+  const fleet = `${ORG}/${name}`;
+  const dispatches = [];
+  const h = makeHarness({
+    workflowAllowlist: [],
+    reposAllowlist: [`${ORG}/*`],
+    fleetRepo: fleet,
+    workflowDispatches: dispatches,
+    manifests: [
+      {
+        id: 'm-tag',
+        version: 'v1.6.0',
+        manifestDigest: DIGEST,
+        provenance: 'workflow-tag',
+      },
+    ],
+  });
+  assert.equal(h.repos.allowed(fleet), true);
+  assert.equal(h.repos.hubContext().adoptWorkflow.configured, false);
+  await h.releaseAutoUpdate.set({
+    mode: 'tagged',
+    autoMerge: false,
+    actor: 'human:admin@example.test',
+  });
+  const saved = await h.releaseAutoUpdate.get();
+  assert.equal(saved.dispatchPermittedAtSave, false);
+  assert.equal(saved.needsReconfirm, true);
+  const swept = await h.releaseAutoUpdate.sweep();
+  assert.equal(swept.skipped, 'needs-reconfirm');
+  assert.equal(dispatches.length, 0);
 });

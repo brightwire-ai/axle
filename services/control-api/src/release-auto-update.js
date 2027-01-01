@@ -16,6 +16,7 @@ import { HttpError } from './http.js';
 import { log } from './log.js';
 
 export const AUTO_UPDATE_MODES = Object.freeze(['off', 'tagged', 'main']);
+export const DISPATCH_PERMIT_VERSION = '1';
 
 const TAGGED_VERSION_RE = /^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 const DEV_VERSION_RE = /^0\.0\.0-dev\.[0-9]{14}$/;
@@ -35,7 +36,9 @@ const SELECT_COLUMNS = `hub_slug AS "hubSlug", mode, auto_merge AS "autoMerge",
   last_checked_at AS "lastCheckedAt", last_check_outcome AS "lastCheckOutcome",
   last_adopted_version AS "lastAdoptedVersion", last_adopted_at AS "lastAdoptedAt",
   last_adopt_run_url AS "lastAdoptRunUrl", last_adopt_pr_number AS "lastAdoptPrNumber",
-  last_adopt_pr_url AS "lastAdoptPrUrl", last_error AS "lastError"`;
+  last_adopt_pr_url AS "lastAdoptPrUrl", last_error AS "lastError",
+  dispatch_permit_version AS "dispatchPermitVersion",
+  dispatch_permitted_at_save AS "dispatchPermittedAtSave"`;
 
 function normalizeIso(v) {
   if (!v) return null;
@@ -196,13 +199,31 @@ export class ReleaseAutoUpdate {
       lastAdoptPrNumber: null,
       lastAdoptPrUrl: null,
       lastError: '',
+      dispatchPermitVersion: '',
+      dispatchPermittedAtSave: false,
+      needsReconfirm: false,
     };
+  }
+
+  dispatchCurrentlyPermitted() {
+    if (!this.repos?.enabled || !this.repos?.github) return false;
+    const ctx = this.repos?.hubContext?.();
+    const repo = ctx?.adoptWorkflow?.repo;
+    return Boolean(ctx?.adoptWorkflow?.configured && repo && this.repos.allowed?.(repo));
+  }
+
+  policyNeedsReconfirm(row, effectiveMode) {
+    if (!row || effectiveMode === 'off') return false;
+    const version = String(row.dispatchPermitVersion || '');
+    return version !== DISPATCH_PERMIT_VERSION || row.dispatchPermittedAtSave !== true;
   }
 
   formatRow(row) {
     if (!row) return this.defaultState();
     const rawMode = AUTO_UPDATE_MODES.includes(row.mode) ? row.mode : 'off';
     const effectiveMode = rawMode === 'main' && this.deploymentTier !== 'testbed' ? 'off' : rawMode;
+    const dispatchPermitVersion = String(row.dispatchPermitVersion || '');
+    const dispatchPermittedAtSave = row.dispatchPermittedAtSave === true;
     return {
       mode: effectiveMode,
       autoMerge: effectiveMode === 'off' ? false : Boolean(row.autoMerge),
@@ -222,6 +243,9 @@ export class ReleaseAutoUpdate {
           : null,
       lastAdoptPrUrl: row.lastAdoptPrUrl ? String(row.lastAdoptPrUrl) : null,
       lastError: String(row.lastError || ''),
+      dispatchPermitVersion,
+      dispatchPermittedAtSave,
+      needsReconfirm: this.policyNeedsReconfirm(row, effectiveMode),
     };
   }
 
@@ -275,27 +299,55 @@ export class ReleaseAutoUpdate {
     const nowIso = new Date(this.now()).toISOString();
     const who = String(actor || '');
     const existing = await this.getRow();
+    const dispatchPermittedAtSave =
+      normalized.mode === 'off' ? false : this.dispatchCurrentlyPermitted();
     if (existing) {
       await this.pool.query(
         `UPDATE release_auto_update_settings
-         SET mode = $2, auto_merge = $3, updated_by = $4, updated_at = $5, last_error = ''
+         SET mode = $2, auto_merge = $3, updated_by = $4, updated_at = $5, last_error = '',
+             dispatch_permit_version = $6, dispatch_permitted_at_save = $7
          WHERE hub_slug = $1`,
-        [this.hubSlug, normalized.mode, normalized.autoMerge, who, nowIso],
+        [
+          this.hubSlug,
+          normalized.mode,
+          normalized.autoMerge,
+          who,
+          nowIso,
+          DISPATCH_PERMIT_VERSION,
+          dispatchPermittedAtSave,
+        ],
       );
     } else {
       try {
         await this.pool.query(
-          `INSERT INTO release_auto_update_settings (hub_slug, mode, auto_merge, updated_by, updated_at, last_check_outcome, last_error)
-           VALUES ($1, $2, $3, $4, $5, '', '')`,
-          [this.hubSlug, normalized.mode, normalized.autoMerge, who, nowIso],
+          `INSERT INTO release_auto_update_settings (hub_slug, mode, auto_merge, updated_by, updated_at, last_check_outcome, last_error, dispatch_permit_version, dispatch_permitted_at_save)
+           VALUES ($1, $2, $3, $4, $5, '', '', $6, $7)`,
+          [
+            this.hubSlug,
+            normalized.mode,
+            normalized.autoMerge,
+            who,
+            nowIso,
+            DISPATCH_PERMIT_VERSION,
+            dispatchPermittedAtSave,
+          ],
         );
       } catch (err) {
         if (err?.code !== '23505') throw err;
         await this.pool.query(
           `UPDATE release_auto_update_settings
-           SET mode = $2, auto_merge = $3, updated_by = $4, updated_at = $5, last_error = ''
+           SET mode = $2, auto_merge = $3, updated_by = $4, updated_at = $5, last_error = '',
+               dispatch_permit_version = $6, dispatch_permitted_at_save = $7
            WHERE hub_slug = $1`,
-          [this.hubSlug, normalized.mode, normalized.autoMerge, who, nowIso],
+          [
+            this.hubSlug,
+            normalized.mode,
+            normalized.autoMerge,
+            who,
+            nowIso,
+            DISPATCH_PERMIT_VERSION,
+            dispatchPermittedAtSave,
+          ],
         );
       }
     }
@@ -310,6 +362,8 @@ export class ReleaseAutoUpdate {
         previousMode: prev.mode,
         previousAutoMerge: prev.autoMerge,
         deploymentTier: this.deploymentTier,
+        dispatchPermitVersion: DISPATCH_PERMIT_VERSION,
+        dispatchPermittedAtSave,
       },
     });
     return this.get();
@@ -389,14 +443,16 @@ export class ReleaseAutoUpdate {
       return { skipped: 'production-refused-main' };
     }
     const setting = this.formatRow(rawRow);
+    if (setting.needsReconfirm) return { skipped: 'needs-reconfirm' };
     if (!this.releases || !this.repos?.enabled) return { skipped: 'not-configured' };
     const ctx = this.repos.hubContext();
-    if (!ctx?.adoptWorkflow?.configured || !ctx.fleetRepo) {
+    const adoptRepo = ctx?.adoptWorkflow?.repo || ctx?.fleetRepo;
+    if (!ctx?.adoptWorkflow?.configured || !adoptRepo) {
       return { skipped: 'workflow-not-configured' };
     }
 
     const overview = await this.repos.pullsOverview({
-      repo: ctx.fleetRepo,
+      repo: adoptRepo,
       detail: true,
       actor: 'release-auto-update',
     });
@@ -411,7 +467,7 @@ export class ReleaseAutoUpdate {
     const adoptPr = matchingPrs[0] || null;
 
     if (adoptPr) {
-      const prRepo = adoptPr.repo || ctx.fleetRepo;
+      const prRepo = adoptPr.repo || adoptRepo;
       let headSha = typeof adoptPr.headSha === 'string' ? adoptPr.headSha.toLowerCase() : '';
       let checksState = classifyPrChecks(adoptPr);
       if (
@@ -549,7 +605,7 @@ export class ReleaseAutoUpdate {
       return { action: 'up-to-date', version: candidate.version };
     }
 
-    const runsOut = await this.repos.workflowRuns({
+    const runsOut = await this.repos.workflowRunsReleaseAdopt({
       repo: ctx.adoptWorkflow.repo,
       workflow: ctx.adoptWorkflow.workflow,
       limit: 5,
@@ -667,7 +723,7 @@ export class ReleaseAutoUpdate {
       downgrade: false,
     });
     const dispatchedAt = new Date(this.now()).toISOString();
-    const out = await this.repos.dispatchWorkflow({
+    const out = await this.repos.dispatchReleaseAdoptWorkflow({
       repo: target.repo,
       workflow: target.workflow,
       inputs: target.inputs,

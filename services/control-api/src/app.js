@@ -539,6 +539,7 @@ export function requireHumanRoute(principal, method, pattern, params = {}) {
     key === 'GET /api/releases/manifests' ||
     key === 'GET /api/hub/releases/auto-update' ||
     key === 'POST /api/hub/releases/auto-update' ||
+    key === 'GET /api/hub/releases/adopt-runs' ||
     key === 'POST /api/hub/releases/adopt' ||
     key === 'POST /api/hub/releases/merge' ||
     key === 'GET /api/llm-proxy/budgets' ||
@@ -7783,6 +7784,19 @@ export function buildRouter(svc) {
       actor: actorOf(principal),
     });
   });
+  r.add('GET', '/api/hub/releases/adopt-runs', async ({ principal, query }) => {
+    requireHubHumanAdmin(principal);
+    const ctx = reposReady().hubContext();
+    if (!ctx?.adoptWorkflow?.configured || !ctx.adoptWorkflow.repo) {
+      throw new HttpError(409, 'release adoption dispatch is not configured');
+    }
+    return reposReady().workflowRunsReleaseAdopt({
+      repo: ctx.adoptWorkflow.repo,
+      workflow: ctx.adoptWorkflow.workflow,
+      limit: query.get('limit'),
+      actor: actorOf(principal),
+    });
+  });
   r.add('POST', '/api/hub/releases/adopt', async ({ principal, body, req }) => {
     requireHubHumanAdmin(principal);
     const target = reposReady().previewReleaseAdopt({
@@ -7811,7 +7825,7 @@ export function buildRouter(svc) {
     const audit = repoAudit(principal, req, body);
     const dispatchedAtMs = Date.now();
     const dispatchedAt = new Date(dispatchedAtMs).toISOString();
-    const out = await reposReady().dispatchWorkflow({
+    const out = await reposReady().dispatchReleaseAdoptWorkflow({
       repo: target.repo,
       workflow: target.workflow,
       inputs: target.inputs,
@@ -7822,7 +7836,7 @@ export function buildRouter(svc) {
     let url = out.url || null;
     if (!runId) {
       try {
-        const listed = await reposReady().workflowRuns({
+        const listed = await reposReady().workflowRunsReleaseAdopt({
           repo: target.repo,
           workflow: target.workflow,
           limit: 5,
