@@ -7,6 +7,8 @@ dist/
 build/
 # OpenClaw plugins are consumed as built dist/ (no build step in this repo); ship them.
 !plugins/*/dist/
+# Pack plugin dist is shipped the same way.
+!packs/**/plugins/*/dist/
 .DS_Store
 *.log
 .env

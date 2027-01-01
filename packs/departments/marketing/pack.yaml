@@ -346,7 +346,7 @@ files:
   - path: skills/marketing-pageforge-author/SKILL.md
     sha256: 3656d4fa6c963e94f2894a7d11c580e4b7840987a53e1309de09a48163f42a15
   - path: skills/marketing-team-collaboration/SKILL.md
-    sha256: ed413c79f3ece4aa0edb287c5f532b8790af41b9829c89a277f0e4d85c0bcb9c
+    sha256: 8dbaf92638f59907b3ecb603af72386b32c2dc236d687888c75ba3ec06e8be41
   - path: skills/marketing-wireframe/SKILL.md
     sha256: 539fbab7b7bf21c822988ecbf7ab88d9a78539320b45fb4601bd369ac19d8ae1
   - path: skills/product-marketing-foundation/SKILL.md

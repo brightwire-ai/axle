@@ -440,7 +440,7 @@ files:
   - path: defaults/agents.local.json5
     sha256: 7c555ccd26cc5e56d7746e0c8082d88258e30608226404c87f302da33fa88b92
   - path: defaults/personas/engineering/AGENTS.md
-    sha256: 3c42b0603be08a48b5895337752d3df4f4c32352155894181cab9a2303e271be
+    sha256: fdd6d75e815c4fa8564aadebecc256f6807c61204d6999fdb6e2dfb72a1b352a
   - path: defaults/personas/engineering/IDENTITY.md
     sha256: d0d22489b54ee99cdf3a8dd3009b85e502b493d23b135c4bc662a3d2d8d0ac8a
   - path: defaults/personas/engineering/MEMORY.md
@@ -448,7 +448,7 @@ files:
   - path: defaults/personas/engineering/SOUL.md
     sha256: c4f915b7b2ce374a845302d6982a911020c5284532c87c70ee123a0d9c3f678e
   - path: defaults/personas/main/AGENTS.md
-    sha256: 58b5e08b4b8e6c3c8083dc4e503e4d942e2239fb8a95e78418f3ae759d6d83e6
+    sha256: 3110bbf25dc9690264a4d184a26fff388f2be0a9d412cf5450f96c5045fad112
   - path: defaults/personas/main/IDENTITY.md
     sha256: e1f6e391f72a01811ad9141bd24fe7ed3c2aae757cd4d94d54dad891741acc3f
   - path: defaults/personas/main/MEMORY.md
@@ -456,7 +456,7 @@ files:
   - path: defaults/personas/main/SOUL.md
     sha256: 2cb5f1784f75fc2821829778d1063ba78f60bf53f07fab659e722cdf43348e21
   - path: defaults/personas/reviewer/AGENTS.md
-    sha256: 83b91aedf9bf06cea429933c0b6ad9c5cef2803d48f3f920978ed178723b1b93
+    sha256: 36e0c83660eff6cd912390167168e3c764662dd02c9113fe8ac729ee5c2f3143
   - path: defaults/personas/reviewer/IDENTITY.md
     sha256: 99a6ad7ebcaa532fa59406e2fc48a2684617c66214a52721b9878ac97d2d8352
   - path: defaults/personas/reviewer/MEMORY.md
@@ -488,29 +488,29 @@ files:
   - path: skills/hub-docs-authoring/SKILL.md
     sha256: 44e2dcbc115328eb47694abfaf5b95f88f4988aa91fbda476ce229f375083d97
   - path: skills/hub-escalation/SKILL.md
-    sha256: 896b1f72fa357f14d6bca12728522fd883ef77abef52b2784f9d1c0950b9ca8e
+    sha256: c58a365c18a840dae07897b2041502103f071c41d7884fbab7d56396a89fc8a0
   - path: skills/hub-fleet-comms/SKILL.md
     sha256: 610bec399339dc7bc9a76a1e19943a49afdf1f809058f04bfaaf60a74f04a0cb
   - path: skills/hub-operating-reference/SKILL.md
-    sha256: f7b25f8f5aa425dcf57c6f3d8ea9577bc670119fd1cdd8ccb3e0ded88b35450e
+    sha256: 794953a7185ba2f44e3283aea3c8481c3711728b245a6113280d71cc0c783db0
   - path: skills/incident-commander/SKILL.md
     sha256: a86107deadfade869d66e03362102a1a79b74839a09555afd7b4f2ac32fb9541
   - path: skills/k8s-fault-tree/SKILL.md
-    sha256: 9c51a38dcdff7a5bc40624dc3cf35af92cba17836b1f5f1d771f06a23ddad948
+    sha256: d0d46451b143b1feae69f6701dc05785ae27085bc178a2694400027b1af9c684
   - path: skills/model-perf-audit/SKILL.md
     sha256: 3cab911b388c4dd8c0539f60054c00b3b52fbb8fd6674c8861f4ec9ca00ff6e7
   - path: skills/module-deploy-commissioning/SKILL.md
-    sha256: c379826e472a8b25b2358641a9f5728347d23834e0adc2f287c723a79edf547b
+    sha256: 3d9db1effdd70d8180e7c75d3f22f7d6fe9c7595af0df061a6e58916819f9a12
   - path: skills/openclaw-diagnostics/SKILL.md
     sha256: 2555cae5dd3ecc65bcd97c97d0d5647b90603b4b5736803f1c9e337e5fe9b36b
   - path: skills/openclaw-gateway-update/SKILL.md
-    sha256: 1f77980d44dce50b4e83c92dce1877e7c296810d8e3dc1d6fbce52129cf0afcd
+    sha256: ccdf895475fa708f33e03e1c0980c8457fa9e6957c44c58f9542ae03455a1f4f
   - path: skills/pack-authoring/SKILL.md
     sha256: 37e3e38e21aa5bfb7fd14ca85490723db9f4190f87cb273f93b38dcfc96ec347
   - path: skills/plan-document/SKILL.md
     sha256: 9a3221e72ae51707583dcdd24adb054cf27e222fcb5ffbadfbfce12540013908
   - path: skills/platform-issue/SKILL.md
-    sha256: 2b481f80544ffb09838889e927b035ca8567b9bf00931e70a252815acb570423
+    sha256: 21ce82a68e853027a2e07d78af50f016a45f095e6c06ed49126bf1568c501ff2
   - path: skills/seat-activation/SKILL.md
     sha256: c07ad277b98bc6719a3b341774950c482e5491c6598490094926dad380c635e7
   - path: skills/specialist-verification/SKILL.md
