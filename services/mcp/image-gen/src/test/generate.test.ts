@@ -153,3 +153,266 @@ test('MCP verifies signatures, lists the tool and sanitizes arbitrary provider e
     server.close();
   }
 });
+
+const LIMIT_MSG = /daily image limit reached for this tenant/;
+
+async function pngFixture() {
+  return sharp({ create: { width: 64, height: 64, channels: 3, background: 'blue' } })
+    .png()
+    .toBuffer();
+}
+
+function signedHeaders(
+  privateKey: ReturnType<typeof generateKeyPairSync>['privateKey'],
+  slug: string,
+  persona: string,
+  rid: string,
+) {
+  const ts = String(Date.now());
+  const sig = sign(null, Buffer.from(`${slug}\n${persona}\n${rid}\n${ts}`), privateKey).toString(
+    'base64url',
+  );
+  return {
+    'content-type': 'application/json',
+    accept: 'application/json, text/event-stream',
+    'x-axle-tenant': slug,
+    'x-axle-persona': persona,
+    'x-axle-request-id': rid,
+    'x-axle-tenant-signature': `v2.${ts}.${sig}`,
+  };
+}
+
+async function withImageApp(
+  env: NodeJS.ProcessEnv,
+  fetchImpl: typeof fetch,
+  now: () => number,
+  run: (port: number) => Promise<void>,
+) {
+  const { app } = createApp(env, fetchImpl, now);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  // biome-ignore lint/suspicious/noExplicitAny: existing any; retyping is out of scope
+  const port = (server.address() as any).port;
+  try {
+    await run(port);
+  } finally {
+    server.close();
+  }
+}
+
+function mockProxy(fixture: Buffer, counts: { proxy: number }) {
+  return (async (url, init) => {
+    if (String(url).includes('/v1/images/generations')) {
+      counts.proxy++;
+      return Response.json({ data: [{ b64_json: fixture.toString('base64') }] });
+    }
+    // biome-ignore lint/style/noNonNullAssertion: existing assertion; removal can change control flow
+    const body = JSON.parse(init!.body as string);
+    const bytes = Buffer.from(body.data, 'base64');
+    return Response.json({
+      path: `site/media/${body.filename}`,
+      workspace: '/workspace/example',
+      size: bytes.length,
+      sha256: body.sha256,
+    });
+  }) as typeof fetch;
+}
+
+async function callGenerate(
+  port: number,
+  privateKey: ReturnType<typeof generateKeyPairSync>['privateKey'],
+  rid: string,
+) {
+  const headers = signedHeaders(privateKey, 'example', 'diana-designer', rid);
+  return (
+    await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'image_generate', arguments: { prompt: 'still' } },
+      }),
+    })
+  ).text();
+}
+
+function baseEnv(pem: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return {
+    AXLE_TENANT_PUBLIC_KEY: pem,
+    LLM_PROXY_KEY: 'key',
+    IMAGE_GEN_HANDOFFS: JSON.stringify({
+      example: 'http://gateway.spoke-example.svc.cluster.local:9090',
+    }),
+    ...extra,
+  };
+}
+
+test('daily cap refuses further generations with zero proxy calls', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const fixture = await pngFixture();
+  const counts = { proxy: 0 };
+  await withImageApp(
+    baseEnv(pem, { IMAGE_GEN_MAX_PER_TENANT_PER_DAY: '1' }),
+    mockProxy(fixture, counts),
+    () => Date.parse('2027-01-01T12:00:00Z'),
+    async (port) => {
+      const first = await callGenerate(port, privateKey, 'req-cap-1');
+      assert.doesNotMatch(first, /isError/);
+      assert.equal(counts.proxy, 1);
+      const second = await callGenerate(port, privateKey, 'req-cap-2');
+      assert.match(second, /isError/);
+      assert.match(second, LIMIT_MSG);
+      assert.equal(counts.proxy, 1);
+    },
+  );
+});
+
+test('daily cap of zero refuses every generation with zero proxy calls', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const fixture = await pngFixture();
+  const counts = { proxy: 0 };
+  await withImageApp(
+    baseEnv(pem, { IMAGE_GEN_MAX_PER_TENANT_PER_DAY: '0' }),
+    mockProxy(fixture, counts),
+    () => Date.parse('2027-01-01T12:00:00Z'),
+    async (port) => {
+      const result = await callGenerate(port, privateKey, 'req-zero');
+      assert.match(result, /isError/);
+      assert.match(result, LIMIT_MSG);
+      assert.equal(counts.proxy, 0);
+    },
+  );
+});
+
+test('daily cap resets on a new UTC day', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const fixture = await pngFixture();
+  const counts = { proxy: 0 };
+  let nowMs = Date.parse('2027-01-01T23:59:00Z');
+  await withImageApp(
+    baseEnv(pem, { IMAGE_GEN_MAX_PER_TENANT_PER_DAY: '1' }),
+    mockProxy(fixture, counts),
+    () => nowMs,
+    async (port) => {
+      assert.doesNotMatch(await callGenerate(port, privateKey, 'req-day-1'), /isError/);
+      assert.equal(counts.proxy, 1);
+      assert.match(await callGenerate(port, privateKey, 'req-day-2'), LIMIT_MSG);
+      assert.equal(counts.proxy, 1);
+      nowMs = Date.parse('2027-01-02T00:00:00Z');
+      assert.doesNotMatch(await callGenerate(port, privateKey, 'req-day-3'), /isError/);
+      assert.equal(counts.proxy, 2);
+    },
+  );
+});
+
+test('default daily cap of 50 applies when env is unset', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const fixture = await pngFixture();
+  const counts = { proxy: 0 };
+  await withImageApp(
+    baseEnv(pem),
+    mockProxy(fixture, counts),
+    () => Date.parse('2027-01-01T12:00:00Z'),
+    async (port) => {
+      for (let i = 0; i < 50; i++) {
+        const result = await callGenerate(port, privateKey, `req-default-${i}`);
+        assert.doesNotMatch(result, /isError/, result);
+      }
+      assert.equal(counts.proxy, 50);
+      const refused = await callGenerate(port, privateKey, 'req-default-50');
+      assert.match(refused, /isError/);
+      assert.match(refused, LIMIT_MSG);
+      assert.equal(counts.proxy, 50);
+    },
+  );
+});
+
+test('failed generation does not consume the daily cap', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const fixture = await pngFixture();
+  const counts = { proxy: 0 };
+  let failNext = true;
+  const fetchImpl = (async (url, init) => {
+    if (String(url).includes('/v1/images/generations')) {
+      counts.proxy++;
+      if (failNext) {
+        failNext = false;
+        throw new Error('proxy down');
+      }
+      return Response.json({ data: [{ b64_json: fixture.toString('base64') }] });
+    }
+    // biome-ignore lint/style/noNonNullAssertion: existing assertion; removal can change control flow
+    const body = JSON.parse(init!.body as string);
+    const bytes = Buffer.from(body.data, 'base64');
+    return Response.json({
+      path: `site/media/${body.filename}`,
+      workspace: '/workspace/example',
+      size: bytes.length,
+      sha256: body.sha256,
+    });
+  }) as typeof fetch;
+  await withImageApp(
+    baseEnv(pem, { IMAGE_GEN_MAX_PER_TENANT_PER_DAY: '1' }),
+    fetchImpl,
+    () => Date.parse('2027-01-01T12:00:00Z'),
+    async (port) => {
+      assert.match(await callGenerate(port, privateKey, 'req-fail-1'), /isError/);
+      assert.equal(counts.proxy, 1);
+      assert.doesNotMatch(await callGenerate(port, privateKey, 'req-fail-2'), /isError/);
+      assert.equal(counts.proxy, 2);
+    },
+  );
+});
+
+test('one in-flight generation per tenant is still refused', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const pem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const fixture = await pngFixture();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let started!: () => void;
+  const began = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const counts = { proxy: 0 };
+  const fetchImpl = (async (url, init) => {
+    if (String(url).includes('/v1/images/generations')) {
+      counts.proxy++;
+      started();
+      await held;
+      return Response.json({ data: [{ b64_json: fixture.toString('base64') }] });
+    }
+    // biome-ignore lint/style/noNonNullAssertion: existing assertion; removal can change control flow
+    const body = JSON.parse(init!.body as string);
+    const bytes = Buffer.from(body.data, 'base64');
+    return Response.json({
+      path: `site/media/${body.filename}`,
+      workspace: '/workspace/example',
+      size: bytes.length,
+      sha256: body.sha256,
+    });
+  }) as typeof fetch;
+  await withImageApp(
+    baseEnv(pem, { IMAGE_GEN_MAX_PER_TENANT_PER_DAY: '50' }),
+    fetchImpl,
+    () => Date.parse('2027-01-01T12:00:00Z'),
+    async (port) => {
+      const first = callGenerate(port, privateKey, 'req-busy-1');
+      await began;
+      const second = await callGenerate(port, privateKey, 'req-busy-2');
+      assert.match(second, /already running for this tenant/);
+      assert.equal(counts.proxy, 1);
+      release();
+      assert.doesNotMatch(await first, /isError/);
+    },
+  );
+});

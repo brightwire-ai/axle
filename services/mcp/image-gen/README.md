@@ -11,6 +11,14 @@ default, `1:1`, `9:16`), `size` (`1536x864`, `1024x1024`, `864x1536`). Conflicti
 size/aspect is refused. The output is decoded and normalized to the exact requested
 dimensions/encoding with sharp, capped at 10 MiB. One generation per tenant at a time.
 
+`IMAGE_GEN_MAX_PER_TENANT_PER_DAY` (default `50`; `0` refuses every generation) caps
+successful plus in-flight generations per tenant per UTC day. The count lives in
+memory and is best-effort per process: a restart or another replica starts a fresh
+count. When the cap is reached the tool refuses before calling the proxy with
+`daily image limit reached for this tenant`. Failed generations do not consume the
+cap. Set the variable on the image-gen process (for example through
+`mcp.servers.image-gen.env`).
+
 The hub's `LLM_PROXY_URL` (default `http://llm-proxy.platform.svc.cluster.local:4000`)
 and Secret-backed `LLM_PROXY_KEY` supply the OpenAI-compatible proxy mechanism. The
 only model is **image**, with no fallback or direct provider credentials. Provision
