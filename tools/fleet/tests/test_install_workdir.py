@@ -32,7 +32,11 @@ def _source_lib(env, script):
 
 class InstallWorkdirTest(unittest.TestCase):
     def test_unset_run_creates_a_private_temp_directory(self):
-        env = {k: v for k, v in os.environ.items() if k not in ("RUN", "RUNNER_TEMP")}
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("RUN", "RUNNER_TEMP", "GITHUB_ACTIONS")
+        }
         r = subprocess.run(
             [
                 "bash",
@@ -53,6 +57,58 @@ class InstallWorkdirTest(unittest.TestCase):
         mode = stat.S_IMODE(os.lstat(path).st_mode)
         self.assertEqual(mode, 0o700)
         self.assertEqual(os.lstat(path).st_uid, os.getuid())
+
+    def test_github_actions_unset_run_uses_the_legacy_private_directory(self):
+        legacy = Path("/tmp/axle-install")
+        existed = legacy.exists()
+        previous_mode = stat.S_IMODE(legacy.lstat().st_mode) if existed else None
+        env = {k: v for k, v in os.environ.items() if k != "RUN"}
+        env["GITHUB_ACTIONS"] = "true"
+        r = subprocess.run(
+            ["bash", "-c", f'. "{LIB}"; printf "%s\\n" "$RUN"'],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "/tmp/axle-install")
+        st = legacy.lstat()
+        self.assertTrue(stat.S_ISDIR(st.st_mode))
+        self.assertEqual(st.st_uid, os.getuid())
+        self.assertEqual(stat.S_IMODE(st.st_mode) & 0o022, 0)
+        if not existed:
+            self.assertEqual(stat.S_IMODE(st.st_mode), 0o700)
+            self.addCleanup(
+                lambda: subprocess.run(["rm", "-rf", str(legacy)], check=False)
+            )
+        elif previous_mode is not None:
+            self.addCleanup(lambda: os.chmod(legacy, previous_mode))
+
+    def test_github_actions_refuses_a_world_writable_legacy_directory(self):
+        legacy = Path("/tmp/axle-install")
+        existed = legacy.exists()
+        previous_mode = stat.S_IMODE(legacy.lstat().st_mode) if existed else None
+        if not existed:
+            legacy.mkdir(mode=0o700)
+        os.chmod(legacy, 0o777)
+
+        def restore():
+            if existed and previous_mode is not None:
+                os.chmod(legacy, previous_mode)
+            elif not existed:
+                subprocess.run(["rm", "-rf", str(legacy)], check=False)
+
+        self.addCleanup(restore)
+        env = {k: v for k, v in os.environ.items() if k != "RUN"}
+        env["GITHUB_ACTIONS"] = "true"
+        r = subprocess.run(
+            ["bash", "-c", f'. "{LIB}"; printf "%s\\n" "$RUN"'],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertRegex(r.stderr.lower(), r"writ|mode|permission")
 
     def test_caller_run_must_be_owned_and_not_group_or_world_writable(self):
         with tempfile.TemporaryDirectory() as tmp:

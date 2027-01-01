@@ -5,8 +5,8 @@
 # actions record what they did in ConfigMap argocd/axle-install-state, so a re-run on a healthy hub changes nothing.
 # No secret value is ever printed or passed in argv: values move through 0600 files under $RUN and stdin.
 #
-# Environment: FLEET (fleet checkout, default the repository root), RUN (work directory; when unset a private
-# mktemp directory is created), KUBECONFIG (written by credentials.sh). Binaries: az, kubectl, helm, python3; the steps
+# Environment: FLEET (fleet checkout, default the repository root), RUN (work directory; when unset, GitHub Actions
+# uses /tmp/axle-install and other seats use a private mktemp directory), KUBECONFIG (written by credentials.sh). Binaries: az, kubectl, helm, python3; the steps
 # name what else they need. AXLE (the vendored axle tools, default $FLEET/tools/axle) and the binary names
 # (AZ, KUBECTL, HELM, ARGOCD) can be overridden, which is how tests/ runs every step against stubs.
 set -euo pipefail
@@ -17,7 +17,8 @@ AXLE="${AXLE:-$FLEET/tools/axle}"
 AZ="${AZ:-az}" KUBECTL="${KUBECTL:-kubectl}" HELM="${HELM:-helm}"
 STATE_CM=axle-install-state
 
-# prepare_run  a private work directory: caller RUN if set, else one mktemp directory for this job or process.
+# prepare_run  a private work directory: caller RUN if set; in GitHub Actions the legacy
+# /tmp/axle-install path that later workflow steps still read; otherwise a mktemp directory.
 prepare_run() {
   python3 - <<'PY'
 import os, stat, sys, tempfile
@@ -52,6 +53,13 @@ def ensure_dir(path):
 caller = os.environ.get("RUN", "").strip()
 if caller:
     print(ensure_dir(caller))
+    sys.exit(0)
+
+# The adopt report step does not source this file and reads
+# ${RUN:-/tmp/axle-install}/adopt-result.json. Keep that path on the ephemeral
+# GitHub Actions runner, after the same ownership and mode checks.
+if os.environ.get("GITHUB_ACTIONS", "").strip() == "true":
+    print(ensure_dir("/tmp/axle-install"))
     sys.exit(0)
 
 runner_temp = os.environ.get("RUNNER_TEMP", "").strip()
