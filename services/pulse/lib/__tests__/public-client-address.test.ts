@@ -50,4 +50,18 @@ describe('publicClientAddress', () => {
   it('falls back to x-real-ip when X-Forwarded-For is absent', () => {
     expect(publicClientAddress(headers({ 'x-real-ip': '203.0.113.20' }))).toBe('203.0.113.20');
   });
+
+  it('uses the closest hop when every forwarded address is trusted', () => {
+    const trustedCidrs = ['10.0.0.0/8', '198.51.100.0/24'];
+    const first = publicClientAddress(
+      headers({ 'x-forwarded-for': '198.51.100.1, 10.0.0.2, 10.0.0.3' }),
+      { trustedCidrs },
+    );
+    const rotated = publicClientAddress(
+      headers({ 'x-forwarded-for': '198.51.100.99, 10.0.0.2, 10.0.0.3' }),
+      { trustedCidrs },
+    );
+    expect(first).toBe('10.0.0.3');
+    expect(rotated).toBe(first);
+  });
 });

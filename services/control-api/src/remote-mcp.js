@@ -8,6 +8,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { actorOf } from './auth.js';
 import { HttpError } from './http.js';
 import { log } from './log.js';
@@ -117,6 +118,7 @@ for (const [net, bits] of [
   ['::1', 128],
   ['fc00::', 7],
   ['fe80::', 10],
+  ['fec0::', 10],
   ['ff00::', 8],
   ['2001:db8::', 32],
 ]) {
@@ -170,6 +172,22 @@ function embeddedIpv4(ip) {
   const h = expandIpv6(ip);
   if (!h) return null;
   if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0xffff) {
+    return hextetsToIpv4(h[6] ?? 0, h[7] ?? 0);
+  }
+  // Deprecated IPv4-compatible form ::a.b.c.d (::/96), excluding :: and ::1.
+  if (
+    h[0] === 0 &&
+    h[1] === 0 &&
+    h[2] === 0 &&
+    h[3] === 0 &&
+    h[4] === 0 &&
+    h[5] === 0 &&
+    !((h[6] ?? 0) === 0 && ((h[7] ?? 0) === 0 || (h[7] ?? 0) === 1))
+  ) {
+    return hextetsToIpv4(h[6] ?? 0, h[7] ?? 0);
+  }
+  // IPv4-translated form ::ffff:0:a.b.c.d.
+  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0xffff && h[5] === 0) {
     return hextetsToIpv4(h[6] ?? 0, h[7] ?? 0);
   }
   if (h[0] === 0x64 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) {
@@ -234,8 +252,44 @@ function abortError() {
   return err;
 }
 
+function responseByteCap(init) {
+  const raw = init?.maxBytes ?? process.env.REMOTE_MCP_MAX_RESPONSE_BYTES;
+  const n = Number(raw);
+  if (Number.isInteger(n) && n > 0) return n;
+  return DISCOVER_MAX_BYTES;
+}
+
+function decoderFor(encoding) {
+  const enc = String(encoding || '')
+    .trim()
+    .toLowerCase();
+  if (!enc || enc === 'identity') return null;
+  if (enc === 'gzip' || enc === 'x-gzip') return createGunzip();
+  if (enc === 'deflate') return createInflate();
+  if (enc === 'br') return createBrotliDecompress();
+  return undefined;
+}
+
+function collectCapped(stream, maxBytes, onOverflow) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    stream.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        onOverflow();
+        reject(new Error('remote MCP response exceeded size limit'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    stream.on('end', () => resolve(Buffer.concat(chunks)));
+    stream.on('error', reject);
+  });
+}
+
 /** HTTPS request pinned to the addresses returned by the URL check. */
-export function pinnedFetch(url, init, addresses) {
+export function pinnedFetch(url, init, addresses, opts = {}) {
   return new Promise((resolve, reject) => {
     let parsed;
     try {
@@ -246,6 +300,11 @@ export function pinnedFetch(url, init, addresses) {
     }
     const lib = parsed.protocol === 'http:' ? http : https;
     const hostname = stripIpHost(parsed.hostname);
+    const headers = headerObject(init?.headers);
+    if (!Object.keys(headers).some((k) => k.toLowerCase() === 'accept-encoding')) {
+      headers['accept-encoding'] = 'identity';
+    }
+    const maxBytes = responseByteCap(init);
     const req = lib.request(
       {
         protocol: parsed.protocol,
@@ -254,29 +313,51 @@ export function pinnedFetch(url, init, addresses) {
         port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
         path: `${parsed.pathname}${parsed.search}`,
         method: init?.method || 'GET',
-        headers: headerObject(init?.headers),
-        lookup: pinnedLookup(addresses),
+        headers,
+        lookup: opts.lookup || pinnedLookup(addresses),
       },
       (incoming) => {
-        const chunks = [];
-        incoming.on('data', (c) => chunks.push(c));
-        incoming.on('end', () => {
-          const headers = new Headers();
-          for (const [key, value] of Object.entries(incoming.headers)) {
-            if (value == null) continue;
-            if (Array.isArray(value)) {
-              for (const item of value) headers.append(key, item);
-            } else {
-              headers.set(key, value);
+        const fail = (err) => {
+          incoming.destroy();
+          req.destroy();
+          reject(err);
+        };
+        incoming.on('error', fail);
+        const encoding = incoming.headers['content-encoding'];
+        const decoder = decoderFor(encoding);
+        if (decoder === undefined) {
+          fail(new Error('remote MCP response used an unsupported content encoding'));
+          return;
+        }
+        const source = decoder ? incoming.pipe(decoder) : incoming;
+        if (decoder) decoder.on('error', fail);
+        collectCapped(source, maxBytes, () => {
+          incoming.destroy();
+          req.destroy();
+        })
+          .then((body) => {
+            const outHeaders = new Headers();
+            for (const [key, value] of Object.entries(incoming.headers)) {
+              if (value == null) continue;
+              if (
+                key.toLowerCase() === 'content-encoding' ||
+                key.toLowerCase() === 'content-length'
+              )
+                continue;
+              if (Array.isArray(value)) {
+                for (const item of value) outHeaders.append(key, item);
+              } else {
+                outHeaders.set(key, value);
+              }
             }
-          }
-          resolve(
-            new Response(Buffer.concat(chunks), {
-              status: incoming.statusCode || 0,
-              headers,
-            }),
-          );
-        });
+            resolve(
+              new Response(body, {
+                status: incoming.statusCode || 0,
+                headers: outHeaders,
+              }),
+            );
+          })
+          .catch(fail);
       },
     );
     req.on('error', reject);

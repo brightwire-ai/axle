@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
+import { gzipSync } from 'node:zlib';
 import { buildRouter, createHandler } from '../src/app.js';
 import { createAuthenticator } from '../src/auth.js';
 import {
@@ -16,6 +17,7 @@ import {
   classifyToolReadOnly,
   isHostAllowed,
   isPrivateIp,
+  pinnedFetch,
   pinnedLookup,
   RemoteMcp,
   safeFetch,
@@ -146,6 +148,12 @@ test('SSRF matrix: refuses http://, RFC1918, loopback, cloud metadata, IPv6 priv
     '64:ff9b::a9fe:a9fe',
     '2002:7f00:1::',
     '2002:a9fe:a9fe::',
+    '::127.0.0.1',
+    '::7f00:1',
+    '::10.0.0.1',
+    '::ffff:0:127.0.0.1',
+    'fec0::1',
+    'feff::1',
   ]) {
     assert.equal(isPrivateIp(ip), true, ip);
   }
@@ -166,6 +174,8 @@ test('SSRF matrix: refuses http://, RFC1918, loopback, cloud metadata, IPv6 priv
     ['https://[::ffff:7f00:1]/mcp', 403],
     ['https://[64:ff9b::7f00:1]/mcp', 403],
     ['https://[2002:7f00:1::]/mcp', 403],
+    ['https://[::127.0.0.1]/mcp', 403],
+    ['https://[fec0::1]/mcp', 403],
   ]) {
     await assert.rejects(
       assertSafeRemoteMcpUrl(url, { resolveHost: async () => ['93.184.216.34'] }),
@@ -219,6 +229,61 @@ test('pinned lookup returns the validated address and refuses a private one', as
           else resolve(address);
         });
       }),
+  );
+});
+
+function localLookup(_hostname, options, callback) {
+  if (options?.all) callback(null, [{ address: '127.0.0.1', family: 4 }]);
+  else callback(null, '127.0.0.1', 4);
+}
+
+async function withLocalServer(handler, run) {
+  const srv = createServer(handler);
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address();
+  try {
+    await run(port);
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+}
+
+test('pinned fetch refuses a response that exceeds the byte cap', async () => {
+  await withLocalServer(
+    (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('abcdefghij');
+    },
+    async (port) => {
+      await assert.rejects(
+        pinnedFetch(`http://127.0.0.1:${port}/mcp`, { maxBytes: 4 }, ['127.0.0.1'], {
+          lookup: localLookup,
+        }),
+        /size limit/,
+      );
+    },
+  );
+});
+
+test('pinned fetch decodes a gzip response within the byte cap', async () => {
+  const payload = '{"ok":true}';
+  await withLocalServer(
+    (_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip' });
+      res.end(gzipSync(payload));
+    },
+    async (port) => {
+      const res = await pinnedFetch(
+        `http://127.0.0.1:${port}/mcp`,
+        { maxBytes: 1024 },
+        ['127.0.0.1'],
+        {
+          lookup: localLookup,
+        },
+      );
+      assert.equal(res.status, 200);
+      assert.equal(await res.text(), payload);
+    },
   );
 });
 

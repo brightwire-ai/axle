@@ -95,6 +95,10 @@ test('decideRemoteToolCall, isSafeRemoteUpstreamUrl, and filterToolsListBody enf
   assert.equal(isSafeRemoteUpstreamUrl('https://[64:ff9b::7f00:1]/mcp'), false);
   assert.equal(isSafeRemoteUpstreamUrl('https://[2002:7f00:1::]/mcp'), false);
   assert.equal(isSafeRemoteUpstreamUrl('https://[fc00::1]/mcp'), false);
+  assert.equal(isSafeRemoteUpstreamUrl('https://[::127.0.0.1]/mcp'), false);
+  assert.equal(isSafeRemoteUpstreamUrl('https://[::7f00:1]/mcp'), false);
+  assert.equal(isSafeRemoteUpstreamUrl('https://[::ffff:0:127.0.0.1]/mcp'), false);
+  assert.equal(isSafeRemoteUpstreamUrl('https://[fec0::1]/mcp'), false);
   assert.equal(isSafeRemoteUpstreamUrl('https://8.8.8.8/mcp'), true);
 
   assert.equal(

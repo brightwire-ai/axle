@@ -82,7 +82,9 @@ export function publicClientAddress(
         const entry = parts[i] ?? '';
         if (!isTrusted(entry, cidrs)) return entry;
       }
-      return parts[0] ?? 'unknown';
+      // Every forwarded hop is trusted, so the leftmost value is still
+      // caller-controlled. Use the closest hop instead.
+      return parts[parts.length - 1] ?? 'unknown';
     }
     const idx = Math.max(0, parts.length - hops);
     return parts[idx] || 'unknown';

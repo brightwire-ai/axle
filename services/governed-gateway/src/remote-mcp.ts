@@ -69,6 +69,7 @@ for (const [net, bits] of [
   ['::1', 128],
   ['fc00::', 7],
   ['fe80::', 10],
+  ['fec0::', 10],
   ['ff00::', 8],
   ['2001:db8::', 32],
 ] as const) {
@@ -119,6 +120,22 @@ function embeddedIpv4(ip: string): string | null {
   const h = expandIpv6(ip);
   if (!h) return null;
   if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0xffff) {
+    return hextetsToIpv4(h[6] ?? 0, h[7] ?? 0);
+  }
+  // Deprecated IPv4-compatible form ::a.b.c.d (::/96), excluding :: and ::1.
+  if (
+    h[0] === 0 &&
+    h[1] === 0 &&
+    h[2] === 0 &&
+    h[3] === 0 &&
+    h[4] === 0 &&
+    h[5] === 0 &&
+    !((h[6] ?? 0) === 0 && ((h[7] ?? 0) === 0 || (h[7] ?? 0) === 1))
+  ) {
+    return hextetsToIpv4(h[6] ?? 0, h[7] ?? 0);
+  }
+  // IPv4-translated form ::ffff:0:a.b.c.d.
+  if (h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0xffff && h[5] === 0) {
     return hextetsToIpv4(h[6] ?? 0, h[7] ?? 0);
   }
   if (h[0] === 0x64 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) {
