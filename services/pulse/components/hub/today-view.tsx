@@ -1,64 +1,14 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { asOfUtc, TodayBig as Big, TileCard } from '@/components/shared/today-ui';
 import { formatAge, formatUsd } from '@/lib/hub/control-api';
 import { isTodayModuleEnabled, type Tile, type TodayModel } from '@/lib/hub/today';
 import { TenantLink } from './fleet-view';
 import { HubNotice, StateBadge } from './hub-ui';
 
-/** "As of 12:00 UTC" for the page stamp. */
-export function asOfUtc(ms: number): string {
-  const d = new Date(ms);
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  return `As of ${hh}:${mm} UTC`;
-}
+export { asOfUtc };
 
 const short = (id: string) => id.slice(0, 8);
-
-function TileCard({
-  id,
-  title,
-  icon,
-  href,
-  linkLabel,
-  children,
-}: {
-  id: string;
-  title: string;
-  icon: string;
-  href: string;
-  linkLabel: string;
-  children: ReactNode;
-}) {
-  return (
-    <section
-      aria-labelledby={`tile-${id}`}
-      data-tile={id}
-      className="flex min-w-0 flex-col gap-3 rounded-[var(--radius-card)] border border-brand-border bg-brand-surface-low p-4 shadow-[var(--shadow-brand-sm)] sm:p-5"
-    >
-      <h2 id={`tile-${id}`} className="flex items-center gap-2 text-lg font-bold text-brand-purple">
-        <span className="material-symbol text-xl" aria-hidden>
-          {icon}
-        </span>
-        {title}
-      </h2>
-      <div className="flex-1 space-y-3 text-sm">{children}</div>
-      <Link
-        href={href}
-        className="touch-target inline-flex items-center gap-1 text-sm font-medium text-brand-purple hover:text-brand-purple/80"
-      >
-        {linkLabel}
-        <span className="material-symbol text-sm" aria-hidden>
-          arrow_forward
-        </span>
-      </Link>
-    </section>
-  );
-}
-
-function Big({ children }: { children: ReactNode }) {
-  return <p className="text-2xl font-extrabold text-brand-purple">{children}</p>;
-}
 
 function Line<T>({ tile, render }: { tile: Tile<T>; render: (d: T) => ReactNode }) {
   // biome-ignore lint/complexity/noUselessFragments: fragment is existing markup

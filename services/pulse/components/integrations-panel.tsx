@@ -415,16 +415,20 @@ export function TeamsTile({
           </div>
 
           {downloadMsg && downloadError ? (
-            <p
-              role="alert"
-              className={
-                isVersionBump
-                  ? 'rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900'
-                  : 'text-xs text-red-700'
-              }
-            >
-              {downloadMsg}
-            </p>
+            spoke ? (
+              <Notice role="alert" tone={isVersionBump ? 'warn' : 'error'} notice={downloadMsg} />
+            ) : (
+              <p
+                role="alert"
+                className={
+                  isVersionBump
+                    ? 'rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900'
+                    : 'text-xs text-red-700'
+                }
+              >
+                {downloadMsg}
+              </p>
+            )
           ) : null}
 
           {configured.channelReady === false && configured.channelNotice ? (

@@ -52,6 +52,8 @@ export function Notice({
   notice,
   what,
   detail,
+  heading,
+  icon: iconOverride,
   role = 'status',
   tone = 'neutral',
   className,
@@ -61,6 +63,8 @@ export function Notice({
   notice?: string;
   what?: string;
   detail?: string | null;
+  heading?: ReactNode;
+  icon?: string;
   role?: 'status' | 'alert';
   tone?: 'neutral' | 'error' | 'warn';
   className?: string;
@@ -68,7 +72,7 @@ export function Notice({
 }) {
   const plain = notice !== undefined ? sectionNotice(what, notice) : null;
   const tech = plain?.detail ?? detail ?? null;
-  const icon = tone === 'error' ? 'error' : tone === 'warn' ? 'warning' : 'info';
+  const icon = iconOverride ?? (tone === 'error' ? 'error' : tone === 'warn' ? 'warning' : 'info');
   return (
     <div
       role={role}
@@ -76,10 +80,20 @@ export function Notice({
       data-testid={testId}
       className={className ? cn(NOTICE_TONE_CLS[tone], className) : NOTICE_TONE_CLS[tone]}
     >
+      {heading ? (
+        <h2 className="mb-1 flex items-center gap-1.5 text-base font-bold text-brand-purple">
+          <span className="material-symbol text-lg" aria-hidden>
+            {icon}
+          </span>
+          {heading}
+        </h2>
+      ) : null}
       <p>
-        <span className="material-symbol mr-1 align-middle text-base" aria-hidden>
-          {icon}
-        </span>
+        {heading ? null : (
+          <span className="material-symbol mr-1 align-middle text-base" aria-hidden>
+            {icon}
+          </span>
+        )}
         {plain ? (
           <>
             {plain.text}

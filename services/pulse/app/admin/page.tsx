@@ -5,7 +5,7 @@ import { isAdmin, type PulseUser } from '@/lib/auth-types';
 import { getConfig, issuerUrl } from '@/lib/config';
 import { credentialGate } from '@/lib/integrations/credential-gate';
 import { pulseMode } from '@/lib/modules';
-import { AdminPanel } from './admin-panel';
+import { ADMIN_TABS, AdminPanel } from './admin-panel';
 import { HubAdminPage } from './hub-admin-page';
 
 export const dynamic = 'force-dynamic';
@@ -38,6 +38,10 @@ export default async function AdminPage({
   // Integrations credential forms (spoke secret entry): state only, never the token.
   const gate = cfg.features.integrations ? await credentialGate(user) : undefined;
 
+  const params = searchParams ? await searchParams : {};
+  const rawTab = Array.isArray(params.tab) ? params.tab[0] : params.tab;
+  const initialTab = ADMIN_TABS.find((t) => t === rawTab);
+
   return (
     <Suspense fallback={<div className="py-10 text-sm text-brand-muted">Loading admin…</div>}>
       <AdminPanel
@@ -52,6 +56,7 @@ export default async function AdminPage({
         controlApiConfigured={cfg.controlApi.tokenPresent}
         accountUrl={accountUrl}
         credentialGate={gate}
+        initialTab={initialTab}
       />
     </Suspense>
   );

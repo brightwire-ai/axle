@@ -150,7 +150,11 @@ export function TelemetryOptInCard({
           {OPTIONS.map((opt) => (
             <label
               key={opt.level}
-              className="flex items-start gap-2 rounded-lg border border-brand-border p-2.5 cursor-pointer"
+              className={
+                spoke
+                  ? 'touch-target flex items-start gap-2 rounded-lg border border-brand-border p-2.5 cursor-pointer'
+                  : 'flex items-start gap-2 rounded-lg border border-brand-border p-2.5 cursor-pointer'
+              }
             >
               <input
                 type="radio"

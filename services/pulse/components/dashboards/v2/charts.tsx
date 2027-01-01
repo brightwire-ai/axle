@@ -68,15 +68,17 @@ export function TableTwin({
   columns,
   rows,
   format,
+  spoke = false,
 }: {
   columns: { key: string; label: string; format?: ValueFormat }[];
   rows: Row[];
   format?: ValueFormat;
+  spoke?: boolean;
 }) {
   if (!rows.length) return null;
   return (
     <details className="dv2-twin">
-      <summary>Table view</summary>
+      <summary className={spoke ? 'touch-target' : undefined}>Table view</summary>
       <div className="dv2-table-wrap">
         <table className="dv2-table">
           <thead>
@@ -115,15 +117,17 @@ export function BarChartView({
   theme,
   height,
   width = W,
+  spoke = false,
 }: {
   rows: Row[];
   spec: Extract<ChartSpec, { kind: 'bar' }>;
   theme: ChartTheme;
   height?: number;
   width?: number;
+  spoke?: boolean;
 }) {
   const orient = spec.orient ?? 'vertical';
-  if (orient === 'horizontal') return <HBars rows={rows} spec={spec} theme={theme} />;
+  if (orient === 'horizontal') return <HBars rows={rows} spec={spec} theme={theme} spoke={spoke} />;
   const H = height ?? 260;
   const L = layoutBars(rows, spec, width, H);
   const count = L.seriesNames.length;
@@ -232,6 +236,7 @@ export function BarChartView({
           { key: spec.y, label: humanize(spec.y), format: spec.format },
         ]}
         rows={rows}
+        spoke={spoke}
       />
     </div>
   );
@@ -242,10 +247,12 @@ function HBars({
   rows,
   spec,
   theme,
+  spoke = false,
 }: {
   rows: Row[];
   spec: Extract<ChartSpec, { kind: 'bar' }>;
   theme: ChartTheme;
+  spoke?: boolean;
 }) {
   const L = layoutBars(rows, spec, 1000, 100); // width in permille
   const count = L.seriesNames.length;
@@ -324,6 +331,7 @@ function HBars({
           { key: spec.y, label: humanize(spec.y), format: spec.format },
         ]}
         rows={rows}
+        spoke={spoke}
       />
     </div>
   );

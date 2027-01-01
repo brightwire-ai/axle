@@ -3,6 +3,7 @@ import { HubHeader } from '@/components/hub/hub-ui';
 import { ModelUsageTabs, WindowSelector } from '@/components/hub/model-usage-chrome';
 import { ModelUsageOverview } from '@/components/hub/model-usage-overview';
 import { MeteredSpendSection, SubscriptionSection } from '@/components/model-usage-view';
+import { Notice } from '@/components/shared/pulse-ui';
 import { auth } from '@/lib/auth';
 import { hasRole, isAdmin, isViewer, type PulseUser } from '@/lib/auth-types';
 import { ControlApiError, controlApi } from '@/lib/control-api';
@@ -42,15 +43,27 @@ export default async function ModelUsagePage({
   if (!user) redirect('/auth/signin?callbackUrl=%2Fmodel-usage');
   const mode = pulseMode();
   const canView = isViewer(user) || hasRole(user, 'spoke-admin') || hasRole(user, 'hub-admin');
-  if (!canView) return <p role="alert">A Pulse viewer role is required to view this page.</p>;
+  if (!canView) {
+    return mode === 'hub' ? (
+      <p role="alert">A Pulse viewer role is required to view this page.</p>
+    ) : (
+      <Notice role="alert" tone="error">
+        A Pulse viewer role is required to view this page.
+      </Notice>
+    );
+  }
 
   const includeEmail = mode === 'hub' ? hasRole(user, 'hub-admin') : isAdmin(user);
   let tenant: ModelAuthTenant | null = null;
   let subNotice: string | null = null;
+  let subNoticeTone: 'neutral' | 'error' = 'error';
   try {
     tenant = await controlApi().getModelAuth();
   } catch (err) {
     subNotice = statusNotice(err);
+    if (err instanceof ControlApiError && (err.status === 0 || err.status === 404)) {
+      subNoticeTone = 'neutral';
+    }
   }
   const accounts = subscriptionAccounts(tenant, { includeEmail });
   const warnings = quotaWarnings(accounts, user.roles, mode);
@@ -108,10 +121,14 @@ export default async function ModelUsagePage({
 
   let metered = null;
   let dollarNotice: string | null = null;
+  let dollarNoticeTone: 'neutral' | 'error' = 'error';
   try {
     metered = meteredFromTenantSpend(await controlApi().getSpend('24h'));
   } catch (err) {
     dollarNotice = spendNotice(err);
+    if (err instanceof ControlApiError && (err.status === 0 || err.status === 404)) {
+      dollarNoticeTone = 'neutral';
+    }
   }
 
   return (
@@ -120,12 +137,13 @@ export default async function ModelUsagePage({
         title="Model usage"
         subtitle="Metered gateway spend in dollars and linked subscription quota as percent used. Credentials remain on the gateway."
       />
-      <MeteredSpendSection spend={metered} notice={dollarNotice} />
+      <MeteredSpendSection spend={metered} notice={dollarNotice} noticeTone={dollarNoticeTone} />
       <SubscriptionSection
         accounts={accounts}
         warnings={warnings}
         stale={tenant?.stale === true}
         notice={subNotice}
+        noticeTone={subNoticeTone}
       />
     </div>
   );

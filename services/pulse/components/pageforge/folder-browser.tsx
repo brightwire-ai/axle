@@ -17,6 +17,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import { Notice } from '@/components/shared/pulse-ui';
 import { CSRF_HEADER } from '@/lib/pageforge/csrf';
 
 interface FolderEntry {
@@ -38,7 +39,14 @@ interface AssetEntry {
   revisions?: { revId: string; hasPng?: boolean; hasSvg?: boolean }[];
 }
 
-export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
+export function PageForgeFolderBrowser({
+  canWrite,
+  spoke = false,
+}: {
+  canWrite: boolean;
+  spoke?: boolean;
+}) {
+  const tt = spoke ? 'touch-target ' : '';
   const router = useRouter();
   const [folders, setFolders] = useState<FolderEntry[]>([]);
   const [assets, setAssets] = useState<AssetEntry[]>([]);
@@ -211,18 +219,25 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
           </p>
         </div>
         {canWrite && (
-          <form onSubmit={handleCreateDiagram} className="flex items-center gap-2">
+          <form
+            onSubmit={handleCreateDiagram}
+            className={spoke ? 'flex flex-wrap items-center gap-2' : 'flex items-center gap-2'}
+          >
             <input
               type="text"
               value={newDiagramTitle}
               onChange={(e) => setNewDiagramTitle(e.target.value)}
               placeholder="New diagram title"
-              className="rounded-md border border-brand-border bg-white px-3 py-2 text-sm text-brand-ink focus:border-brand-purple focus:outline-none"
+              className={
+                spoke
+                  ? 'min-w-0 flex-1 rounded-md border border-brand-border bg-white px-3 py-2 text-sm text-brand-ink focus:border-brand-purple focus:outline-none'
+                  : 'rounded-md border border-brand-border bg-white px-3 py-2 text-sm text-brand-ink focus:border-brand-purple focus:outline-none'
+              }
             />
             <button
               type="submit"
               disabled={creating}
-              className="inline-flex items-center gap-1.5 rounded-md bg-brand-purple px-3 py-2 text-sm font-medium text-white hover:bg-brand-purple/90 disabled:opacity-50"
+              className={`${tt}inline-flex items-center gap-1.5 rounded-md bg-brand-purple px-3 py-2 text-sm font-medium text-white hover:bg-brand-purple/90 disabled:opacity-50`}
             >
               <Plus className="h-4 w-4" />
               New diagram
@@ -231,11 +246,15 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
         )}
       </div>
 
-      {error && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-          {error}
-        </div>
-      )}
+      {error ? (
+        spoke ? (
+          <Notice role="alert" tone="error" notice={error} />
+        ) : (
+          <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            {error}
+          </div>
+        )
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
         <aside className="space-y-4 rounded-[var(--radius-card)] border border-brand-border bg-brand-surface-low p-4">
@@ -249,7 +268,7 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
                   key={f.id}
                   type="button"
                   onClick={() => setActiveFolder(f.id)}
-                  className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${
+                  className={`${tt}flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${
                     activeFolder === f.id
                       ? 'bg-brand-purple/10 font-medium text-brand-purple'
                       : 'text-brand-ink-soft hover:bg-brand-surface'
@@ -277,7 +296,7 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
               <button
                 type="submit"
                 disabled={creating || !newFolderName.trim()}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-brand-border bg-white px-2.5 py-1.5 text-xs font-medium text-brand-ink hover:bg-brand-surface disabled:opacity-50"
+                className={`${tt}inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-brand-border bg-white px-2.5 py-1.5 text-xs font-medium text-brand-ink hover:bg-brand-surface disabled:opacity-50`}
               >
                 <FolderPlus className="h-3.5 w-3.5" />
                 Create folder
@@ -286,7 +305,7 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
           )}
         </aside>
 
-        <section className="space-y-4">
+        <section className={spoke ? 'min-w-0 space-y-4' : 'space-y-4'}>
           <div className="flex flex-wrap items-center gap-3">
             <div className="relative flex-1 min-w-[200px]">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-brand-muted" />
@@ -302,7 +321,7 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
               value={kindFilter}
               onChange={(e) => setKindFilter(e.target.value as 'all' | 'diagrams' | 'mermaid')}
               aria-label="Filter by asset type"
-              className="rounded-md border border-brand-border bg-white px-3 py-2 text-sm text-brand-ink"
+              className={`${tt}rounded-md border border-brand-border bg-white px-3 py-2 text-sm text-brand-ink`}
             >
               <option value="all">All types</option>
               <option value="diagrams">Draw.io diagrams</option>
@@ -316,19 +335,34 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
               Loading assets…
             </div>
           ) : assets.length === 0 ? (
-            <div className="rounded-[var(--radius-card)] border border-dashed border-brand-border p-10 text-center text-sm text-brand-muted">
-              No assets in this folder yet. Create a diagram above or ask your agent to save one to
-              PageForge.
-            </div>
+            spoke ? (
+              <Notice data-testid="pageforge-empty-state">
+                No assets in this folder yet. Create a diagram above or ask your agent to save one
+                to PageForge.
+              </Notice>
+            ) : (
+              <div className="rounded-[var(--radius-card)] border border-dashed border-brand-border p-10 text-center text-sm text-brand-muted">
+                No assets in this folder yet. Create a diagram above or ask your agent to save one
+                to PageForge.
+              </div>
+            )
           ) : (
-            <div className="grid gap-3">
+            <div className={spoke ? 'grid min-w-0 gap-3' : 'grid gap-3'}>
               {assets.map((asset) => (
                 <div
                   key={`${asset.kind}-${asset.id}`}
-                  className="flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-card)] border border-brand-border bg-white p-4 shadow-[var(--shadow-brand-sm)]"
+                  className={
+                    spoke
+                      ? 'flex min-w-0 max-w-full flex-wrap items-center justify-between gap-4 rounded-[var(--radius-card)] border border-brand-border bg-white p-4 shadow-[var(--shadow-brand-sm)]'
+                      : 'flex flex-wrap items-center justify-between gap-4 rounded-[var(--radius-card)] border border-brand-border bg-white p-4 shadow-[var(--shadow-brand-sm)]'
+                  }
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div
+                      className={
+                        spoke ? 'flex min-w-0 items-center gap-2' : 'flex items-center gap-2'
+                      }
+                    >
                       {asset.kind === 'diagrams' ? (
                         <LayoutGrid className="h-4 w-4 shrink-0 text-brand-purple" />
                       ) : (
@@ -357,7 +391,7 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
                             type="submit"
                             disabled={renaming || !renameDraft.trim()}
                             aria-label="Save title"
-                            className="rounded p-1 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50"
+                            className={`${tt}rounded p-1 text-emerald-700 hover:bg-emerald-50 disabled:opacity-50`}
                           >
                             <Check className="h-3.5 w-3.5" />
                           </button>
@@ -368,11 +402,18 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
                               setRenamingKey(null);
                               setRenameDraft('');
                             }}
-                            className="rounded p-1 text-brand-muted hover:bg-brand-surface"
+                            className={`${tt}rounded p-1 text-brand-muted hover:bg-brand-surface`}
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
                         </form>
+                      ) : spoke ? (
+                        <Link
+                          href={asset.url}
+                          className="touch-target overflow-hidden md:min-w-0 font-semibold text-brand-ink hover:text-brand-purple hover:underline"
+                        >
+                          <span className="block min-w-0 truncate">{asset.title}</span>
+                        </Link>
                       ) : (
                         <Link
                           href={asset.url}
@@ -381,7 +422,13 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
                           {asset.title}
                         </Link>
                       )}
-                      <span className="rounded-full bg-brand-surface-low px-2 py-0.5 text-xs font-medium text-brand-ink-soft">
+                      <span
+                        className={
+                          spoke
+                            ? 'shrink-0 rounded-full bg-brand-surface-low px-2 py-0.5 text-xs font-medium text-brand-ink-soft'
+                            : 'rounded-full bg-brand-surface-low px-2 py-0.5 text-xs font-medium text-brand-ink-soft'
+                        }
+                      >
                         {asset.kind === 'diagrams' ? 'draw.io' : 'Mermaid'}
                       </span>
                     </div>
@@ -391,7 +438,13 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className={
+                      spoke
+                        ? 'flex min-w-0 max-w-full flex-wrap items-center gap-2'
+                        : 'flex flex-wrap items-center gap-2'
+                    }
+                  >
                     {canWrite && renamingKey !== `${asset.kind}-${asset.id}` && (
                       <button
                         type="button"
@@ -400,7 +453,7 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
                           setRenamingKey(`${asset.kind}-${asset.id}`);
                           setRenameDraft(asset.title);
                         }}
-                        className="inline-flex items-center gap-1 rounded-md border border-brand-border bg-white px-2.5 py-1.5 text-xs font-medium text-brand-ink hover:bg-brand-surface"
+                        className={`${tt}inline-flex items-center gap-1 rounded-md border border-brand-border bg-white px-2.5 py-1.5 text-xs font-medium text-brand-ink hover:bg-brand-surface`}
                       >
                         <Pencil className="h-3.5 w-3.5" />
                         Rename
@@ -411,7 +464,11 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
                         aria-label={`Move ${asset.title} to folder`}
                         value={asset.folderId}
                         onChange={(e) => void handleMove(asset, e.target.value)}
-                        className="rounded-md border border-brand-border bg-white px-2 py-1 text-xs text-brand-ink-soft"
+                        className={
+                          spoke
+                            ? 'touch-target max-w-full rounded-md border border-brand-border bg-white px-2 py-1 text-xs text-brand-ink-soft'
+                            : 'rounded-md border border-brand-border bg-white px-2 py-1 text-xs text-brand-ink-soft'
+                        }
                       >
                         <option value="root">Unfiled</option>
                         {folders.map((f) => (
@@ -424,7 +481,7 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
                     <button
                       type="button"
                       onClick={() => void handleCopyLink(asset)}
-                      className="inline-flex items-center gap-1 rounded-md border border-brand-border bg-white px-2.5 py-1.5 text-xs font-medium text-brand-ink hover:bg-brand-surface"
+                      className={`${tt}inline-flex items-center gap-1 rounded-md border border-brand-border bg-white px-2.5 py-1.5 text-xs font-medium text-brand-ink hover:bg-brand-surface`}
                     >
                       {copiedId === asset.id ? (
                         <>
@@ -440,14 +497,14 @@ export function PageForgeFolderBrowser({ canWrite }: { canWrite: boolean }) {
                     </button>
                     <a
                       href={downloadHref(asset)}
-                      className="inline-flex items-center gap-1 rounded-md border border-brand-border bg-white px-2.5 py-1.5 text-xs font-medium text-brand-ink hover:bg-brand-surface"
+                      className={`${tt}inline-flex items-center gap-1 rounded-md border border-brand-border bg-white px-2.5 py-1.5 text-xs font-medium text-brand-ink hover:bg-brand-surface`}
                     >
                       <Download className="h-3.5 w-3.5" />
                       Download
                     </a>
                     <Link
                       href={asset.url}
-                      className="inline-flex items-center gap-1 rounded-md bg-brand-purple px-2.5 py-1.5 text-xs font-medium text-white hover:bg-brand-purple/90"
+                      className={`${tt}inline-flex items-center gap-1 rounded-md bg-brand-purple px-2.5 py-1.5 text-xs font-medium text-white hover:bg-brand-purple/90`}
                     >
                       Open
                     </Link>

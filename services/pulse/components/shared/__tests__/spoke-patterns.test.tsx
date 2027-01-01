@@ -17,16 +17,24 @@ import { PreviewFrameView } from '@/app/website/preview-frame';
 import { TimelineView } from '@/app/website/timeline';
 import { WebsiteReview } from '@/app/website/website-review';
 import { WebsiteSetup } from '@/app/website/website-setup';
+import { WikiView } from '@/app/wiki/wiki-view';
 import { DashboardHeader } from '@/components/dashboards/dashboard-header';
 import { DashboardManager } from '@/components/dashboards/manager';
 import { DocumentsPanel } from '@/components/documents-panel';
+import { GithubGovernanceView } from '@/components/github/github-governance-view';
 import * as hubUi from '@/components/hub/hub-ui';
+import { CredentialForm } from '@/components/integration-credentials';
+import { TeamsTile } from '@/components/integrations-panel';
+import { MeteredSpendSection, SubscriptionSection } from '@/components/model-usage-view';
+import { PageForgeFolderBrowser } from '@/components/pageforge/folder-browser';
 import { RemoteMcpTileView } from '@/components/remote-mcp-tile';
 import { ExportLink, Notice, StackTable } from '@/components/shared/pulse-ui';
 import { SpecialistActorAudit } from '@/components/specialists/actor-audit';
 import { SpecialistDecision } from '@/components/specialists/decision-buttons';
+import { TelemetryOptInCard } from '@/components/telemetry-opt-in-card';
 import { STATUS_FIXTURE } from '@/lib/__tests__/fixtures/site-review';
 import { normalizeSiteReviewStatus } from '@/lib/control-api-types';
+import { tenantCredentialServer } from '@/lib/integrations/credential-catalog';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -675,5 +683,435 @@ describe('Mobile touch-target & overflow regressions (#2299 review)', () => {
     for (const lbl of checkboxLabels) {
       expect(lbl?.className).toContain('touch-target');
     }
+  });
+});
+
+describe('Spoke conformance across remaining spoke surfaces', () => {
+  it('TelemetryOptInCard with spoke applies touch-target to radio labels', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({ slug: 'acme', telemetryOptIn: 'off', updatedAt: null, updatedBy: '' }),
+            { status: 200 },
+          ),
+      ),
+    );
+    await act(async () => {
+      root.render(
+        createElement(TelemetryOptInCard, {
+          apiUrl: '/api/admin/telemetry-opt-in',
+          canEdit: true,
+          spoke: true,
+        }),
+      );
+    });
+    await flush();
+    const labels = [...container.querySelectorAll('input[type="radio"]')].map((el) =>
+      el.closest('label'),
+    );
+    expect(labels.length).toBe(4);
+    for (const lbl of labels) {
+      expect(lbl?.className).toContain('touch-target');
+    }
+  });
+
+  it('TeamsTile with spoke renders download errors with shared Notice and Details disclosure', () => {
+    const html = renderToStaticMarkup(
+      createElement(TeamsTile, {
+        pkg: {
+          configured: true,
+          version: '1.0.0',
+          filename: 'acme-teams.zip',
+          sourceSha: '0123456789abcdef',
+          sha256: 'a'.repeat(64),
+          size: 1200,
+          appName: 'Acme Assistant',
+          appId: '11111111-2222-3333-4444-555555555555',
+          channelReady: true,
+        },
+        error: null,
+        loading: false,
+        isAdmin: true,
+        downloadMsg: 'HTTP 502',
+        downloadError: true,
+        spoke: true,
+      }),
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Not available right now. Reload in a moment.');
+    expect(html).toContain('<summary class="touch-target cursor-pointer">Details</summary>');
+  });
+
+  it('CredentialForm with spoke renders errors with shared Notice and Details disclosure', async () => {
+    const server = tenantCredentialServer('outlook');
+    if (!server) throw new Error('missing outlook credential server');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ error: 'HTTP 502' }), { status: 502 })),
+    );
+    await act(async () => {
+      root.render(createElement(CredentialForm, { server, spoke: true }));
+    });
+    await act(async () => {
+      [...container.querySelectorAll('button')]
+        .find((b) => b.textContent === 'Enter credentials')
+        ?.click();
+    });
+    await flush();
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('Not available right now. Reload in a moment.');
+    expect(alert?.querySelector('summary')?.textContent).toBe('Details');
+  });
+
+  it('AdminPanel renders needs-human requests as Needs Admin via requestStatusLabel', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).startsWith('/api/admin/requests')) {
+          return new Response(
+            JSON.stringify({
+              requests: [
+                {
+                  id: 'req-nh-1',
+                  slug: 'acme',
+                  kind: 'budget',
+                  summary: 'Raise limit',
+                  status: 'needs-human',
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+    await act(async () => {
+      root.render(
+        createElement(AdminPanel, {
+          isAdmin: true,
+          tenant: { slug: 'acme', displayName: 'Acme Corp', profile: 'standard' },
+          modules: [],
+          features: { dashboards: true, integrations: false },
+          controlApiConfigured: true,
+          accountUrl: 'https://auth.example.test/realms/client-acme/account/',
+        }),
+      );
+    });
+    await flush();
+    const reqTab = [...container.querySelectorAll('[role="tab"]')].find(
+      (el) => el.textContent?.trim() === 'Requests',
+    );
+    await act(async () => {
+      reqTab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      reqTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flush();
+    expect(container.querySelector('table.hub-stack')?.textContent).toContain('Needs Admin');
+    expect(container.querySelector('table.hub-stack')?.textContent).not.toContain('needs-human');
+  });
+
+  it('Model usage sections use shared Notices and StackTable for tokensByAgent', () => {
+    const errHtml = renderToStaticMarkup(
+      createElement(MeteredSpendSection, { spend: null, notice: 'HTTP 503' }),
+    );
+    expect(errHtml).toContain('role="alert"');
+    expect(errHtml).toContain('border-red-200');
+    expect(errHtml).toContain('Not available right now. Reload in a moment.');
+    expect(errHtml).toContain('<summary class="touch-target cursor-pointer">Details</summary>');
+
+    const benignSpendHtml = renderToStaticMarkup(
+      createElement(MeteredSpendSection, {
+        spend: null,
+        notice: 'CONTROL_API_TOKEN not configured',
+      }),
+    );
+    expect(benignSpendHtml).toContain('role="status"');
+    expect(benignSpendHtml).toContain('border-brand-border');
+    expect(benignSpendHtml).not.toContain('role="alert"');
+    expect(benignSpendHtml).not.toContain('border-red-200');
+
+    const benignSubHtml = renderToStaticMarkup(
+      createElement(SubscriptionSection, {
+        accounts: [],
+        warnings: [],
+        stale: false,
+        notice: 'Not configured yet.',
+      }),
+    );
+    expect(benignSubHtml).toContain('role="status"');
+    expect(benignSubHtml).toContain('border-brand-border');
+    expect(benignSubHtml).not.toContain('role="alert"');
+    expect(benignSubHtml).not.toContain('border-red-200');
+
+    const emptyHtml = renderToStaticMarkup(
+      createElement(MeteredSpendSection, {
+        spend: {
+          since: null,
+          until: null,
+          windowSpendUsd: 0,
+          byAgent: [],
+          byModel: [],
+          truncated: false,
+        },
+        notice: null,
+      }),
+    );
+    expect(emptyHtml).toContain('role="status"');
+    expect(emptyHtml).toContain('No LiteLLM spend in this window.');
+
+    const spendChartsHtml = renderToStaticMarkup(
+      createElement(MeteredSpendSection, {
+        spend: {
+          since: null,
+          until: null,
+          windowSpendUsd: 12.5,
+          byAgent: [{ name: 'main', spendUsd: 12.5, requests: 10 }],
+          byModel: [{ name: 'default', spendUsd: 12.5, requests: 10 }],
+          truncated: false,
+        },
+        notice: null,
+      }),
+    );
+    expect(spendChartsHtml).toContain('<summary class="touch-target">Table view</summary>');
+
+    const subsHtml = renderToStaticMarkup(
+      createElement(SubscriptionSection, {
+        accounts: [
+          {
+            key: 'openai',
+            provider: 'openai',
+            label: 'ChatGPT (OpenAI)',
+            plan: 'plus',
+            email: null,
+            windows: [{ label: '5h', usedPercent: 85, resetAt: null }],
+            fallbacks: 0,
+            exhausted: false,
+            warn: true,
+            tokensByAgent: [{ agentId: 'main', prompt: 10, completion: 5, total: 15 }],
+          },
+        ],
+        warnings: ['ChatGPT (OpenAI) is at 5h 85%.'],
+        stale: true,
+        notice: null,
+      }),
+    );
+    expect(subsHtml).toContain('class="w-full text-left text-sm hub-stack"');
+    expect(subsHtml).toContain('data-label="Agent"');
+    expect(subsHtml).toContain('data-label="Total"');
+    expect(subsHtml).toContain('role="status"');
+  });
+
+  it('GithubGovernanceView with spoke uses StackTable and shared Notices', () => {
+    const errHtml = renderToStaticMarkup(
+      createElement(GithubGovernanceView, {
+        dashboard: null,
+        errorNotice: 'Unexpected response (HTTP 502)',
+        spoke: true,
+      }),
+    );
+    expect(errHtml).toContain('role="alert"');
+    expect(errHtml).toContain('Pulse received an unexpected response');
+
+    const disabledHtml = renderToStaticMarkup(
+      createElement(GithubGovernanceView, {
+        dashboard: {
+          enabled: false,
+          trackedRepos: [],
+          canMutatePolicy: false,
+          repos: [],
+          rollup: {
+            repoCount: 0,
+            openIssues: { total: 0, byLabel: {} },
+            openPulls: { total: 0, byLabel: {} },
+            ciHealth: { failingCheckPrs: 0, stalledAgentClaims: 0, blockedOnOwnerReview: 0 },
+            velocity: {
+              prsMerged24h: 0,
+              prsMerged7d: 0,
+              prsMergedPerDay: 0,
+              medianTimeToMergeHours: null,
+              issuesOpened7d: 0,
+              issuesClosed7d: 0,
+              mergeQueueThroughput7d: 0,
+            },
+            recentMerges: [],
+          },
+          policy: null,
+          presets: [],
+        },
+        spoke: true,
+      }),
+    );
+    expect(disabledHtml).toContain('role="status"');
+    expect(disabledHtml).toContain('GITHUB_GOVERNANCE_ENABLED=true');
+
+    const tableHtml = renderToStaticMarkup(
+      createElement(GithubGovernanceView, {
+        dashboard: {
+          enabled: true,
+          trackedRepos: ['example-org/example-repo'],
+          canMutatePolicy: false,
+          repos: [
+            {
+              repo: 'example-org/example-repo',
+              openIssues: { total: 1, byLabel: {} },
+              openPulls: { total: 0, byLabel: {} },
+              ciHealth: {
+                defaultBranch: 'passing',
+                failingCheckPrs: 0,
+                stalledAgentClaims: 0,
+                blockedOnOwnerReview: 0,
+              },
+              velocity: {
+                prsMerged24h: 0,
+                prsMerged7d: 0,
+                prsMergedPerDay: 0,
+                medianTimeToMergeHours: null,
+                issuesOpened7d: 0,
+                issuesClosed7d: 0,
+                mergeQueueThroughput7d: 0,
+              },
+              recentMerges: [],
+            },
+          ],
+          rollup: {
+            repoCount: 1,
+            openIssues: { total: 1, byLabel: {} },
+            openPulls: { total: 0, byLabel: {} },
+            ciHealth: { failingCheckPrs: 0, stalledAgentClaims: 0, blockedOnOwnerReview: 0 },
+            velocity: {
+              prsMerged24h: 0,
+              prsMerged7d: 0,
+              prsMergedPerDay: 0,
+              medianTimeToMergeHours: null,
+              issuesOpened7d: 0,
+              issuesClosed7d: 0,
+              mergeQueueThroughput7d: 0,
+            },
+            recentMerges: [
+              {
+                repo: 'example-org/example-repo',
+                number: 1,
+                title: 'feat: sample',
+                url: 'https://github.com/example-org/example-repo/pull/1',
+                author: 'bot',
+                sourceLabel: 'src:example',
+                mergedAt: '2026-10-08T12:00:00Z',
+              },
+            ],
+          },
+          policy: null,
+          presets: [],
+        },
+        spoke: true,
+      }),
+    );
+    expect(tableHtml.match(/class="w-full text-left text-sm hub-stack"/g)).toHaveLength(2);
+    expect(tableHtml).toContain('data-label="Repository"');
+    expect(tableHtml).toContain('data-label="PR"');
+    expect(tableHtml).toContain('touch-target');
+  });
+
+  it('AdminPanel honors initialTab="requests" by activating the Requests tab', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })),
+    );
+    await act(async () => {
+      root.render(
+        createElement(AdminPanel, {
+          isAdmin: true,
+          tenant: { slug: 'acme', displayName: 'Acme Corp', profile: 'standard' },
+          modules: [],
+          features: { dashboards: true, integrations: false },
+          controlApiConfigured: true,
+          accountUrl: 'https://auth.example.test/realms/client-acme/account/',
+          initialTab: 'requests',
+        }),
+      );
+    });
+    await flush();
+    const reqTab = [...container.querySelectorAll('[role="tab"]')].find(
+      (el) => el.textContent?.trim() === 'Requests',
+    );
+    expect(reqTab?.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('WikiView and PageForgeFolderBrowser use shared Notices and touch-target', async () => {
+    const wikiErr = renderToStaticMarkup(
+      createElement(WikiView, { state: { status: 'error', message: 'HTTP 403 Forbidden' } }),
+    );
+    expect(wikiErr).toContain('role="alert"');
+    expect(wikiErr).toContain('<summary class="touch-target cursor-pointer">Details</summary>');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).startsWith('/api/pageforge/folders')) {
+          return new Response(JSON.stringify({ folders: [] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ assets: [] }), { status: 200 });
+      }),
+    );
+    await act(async () => {
+      root.render(createElement(PageForgeFolderBrowser, { canWrite: true, spoke: true }));
+    });
+    await flush();
+    expect(
+      container.querySelector('[data-testid="pageforge-empty-state"]')?.getAttribute('role'),
+    ).toBe('status');
+    for (const btn of container.querySelectorAll('button')) {
+      expect(btn.className).toContain('touch-target');
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).startsWith('/api/pageforge/folders')) {
+          return new Response(JSON.stringify({ folders: [] }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            assets: [
+              {
+                id: 'diag-1',
+                kind: 'diagrams',
+                title: 'A very long architecture diagram title that truncates cleanly on desktop',
+                folderId: 'root',
+                currentRevId: 'rev-1',
+                updatedAt: '2026-10-08T12:00:00Z',
+                updatedBy: 'editor@example.test',
+                url: '/pageforge/diagrams/diag-1',
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    await act(async () => {
+      root.render(createElement(PageForgeFolderBrowser, { canWrite: true, spoke: true }));
+    });
+    await flush();
+    const titleLink = [...container.querySelectorAll('a[href="/pageforge/diagrams/diag-1"]')].find(
+      (a) => a.textContent?.includes('very long architecture diagram title'),
+    );
+    expect(titleLink).toBeTruthy();
+    expect(titleLink?.className).toContain('touch-target');
+    expect(titleLink?.className).toContain('overflow-hidden');
+    expect(titleLink?.className).toContain('md:min-w-0');
+    const titleSpan = titleLink?.querySelector('span');
+    expect(titleSpan?.className).toContain('block');
+    expect(titleSpan?.className).toContain('min-w-0');
+    expect(titleSpan?.className).toContain('truncate');
+    const assetCard = titleLink?.closest('div.flex.flex-wrap');
+    expect(assetCard?.className).toContain('min-w-0');
+    expect(assetCard?.className).toContain('max-w-full');
   });
 });

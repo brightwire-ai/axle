@@ -230,6 +230,7 @@ describe('metered spend', () => {
       </>,
     );
     expect(html).toContain('LiteLLM spend');
+    expect(html).toContain('<summary class="touch-target">Table view</summary>');
     expect(html).toContain('$1.25');
     expect(html).toContain('82%');
     expect(html).toContain('Reset time not reported');
