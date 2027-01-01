@@ -4,8 +4,14 @@ Start with the public path. The customer admin installs from the exported snapsh
 `ghcr.io/brightwire-ai/axle`, with anonymous pull and no vendor credential. The [launch test](launch-test.md) is that
 path: the steps, the exact pass criteria, and the evidence template. It follows the
 [Azure hub install](../runbooks/azure-hub-install.md). A release read token is only for a private mirror.
-`SOURCE_USERNAME` and `SOURCE_PASSWORD` stay unset on the public path. Generic packs are not yet public; the runbook's
-pack examples use `example-vendor/...` placeholders.
+`SOURCE_USERNAME` and `SOURCE_PASSWORD` stay unset on the public path. Generic pack source is public in this repository
+under [`packs/`](../../packs/README.md) (`packs/spoke-base`, `packs/hub`, `packs/hub-customer`, and `packs/departments`).
+Signed generic pack OCI publication from the release workflow is still pending (#433; `tools/release/public-allowlist.txt`
+allowlists `packs/hub` and `packs/spoke-base`). The runbook's `hubPack` repository examples keep `example-vendor/...`
+placeholders until signed generic pack publication is wired. Private tenant packs stay outside this repository as
+`tenants/<slug>/` and layer on a chosen Axle revision's `spoke-base`
+([Azure hub install](../runbooks/azure-hub-install.md#64-tenant-packs),
+[Pack authoring](../runbooks/pack-authoring.md#5-composition-extends)).
 
 The supported target for a customer installation is Azure (PRD `docs/prd/azure-enterprise-deployment-prd.md`). A vendor
 hub on GCP was installed by hand ([Argo CD bootstrap](../runbooks/argocd-bootstrap.md)).
@@ -13,7 +19,9 @@ hub on GCP was installed by hand ([Argo CD bootstrap](../runbooks/argocd-bootstr
 | Read | For |
 |---|---|
 | [Launch test](launch-test.md) | the public path from the exported snapshot: steps, pass criteria, evidence template (commands, tool versions, duration, failures, secrets removed). Start here |
-| [Azure hub install](../runbooks/azure-hub-install.md) | the runbook (v2, 2026-10-28): preflight checklist, measured day-0 timeline, prerequisites, every person step with its owner, Terraform, seat access, the fleet repository, the install workflow, the first spoke, release adoption, day two, troubleshooting. The launch test follows this page |
+| [Azure hub install](../runbooks/azure-hub-install.md) | the runbook (v2, 2026-10-28): preflight checklist, measured day-0 timeline, prerequisites, every person step with its owner, Terraform, seat access, the fleet repository, the install workflow, the first spoke, tenant packs, release adoption, day two, troubleshooting. The launch test follows this page |
+| [Generic packs](../../packs/README.md) | the public generic agent pack source (`spoke-base`, `hub`, `hub-customer`, `departments`), schemas, and pack tools |
+| [Pack authoring](../runbooks/pack-authoring.md) | authoring, composing (`extends` / `composes`), validating, signing, and adopting agent packs |
 | [Azure foundation](../runbooks/azure-foundation.md) | the Terraform reference: what the root creates, outputs, release import, edge, Keycloak, secrets on Azure |
 | [Azure cost standard](../runbooks/azure-cost-standard.md) | the one customer cost profile (`cost_profile = "small"`). Hub admins adopt it and report deltas on an issue |
 | [Cloud power inventory](../runbooks/cloud-power-inventory.md) | the support matrix and the read-only inventory of what an installation could pause |

@@ -845,9 +845,13 @@ hubPack:                      # the hub pack's {KEY} placeholders; optional
   docsRepo: example-vendor/axle-docs
 ```
 
-`axleRepo`, `packsRepo` and `docsRepo` above are `example-vendor/...` placeholders. Generic packs are not yet public.
-Leave the placeholders in place until a public pack source exists. Tenant packs and industry packs stay outside the
-public pull.
+`axleRepo`, `packsRepo` and `docsRepo` above are `example-vendor/...` placeholders. Generic pack source is public under
+[`packs/`](../../packs/README.md) (`packs/spoke-base`, `packs/hub`, `packs/hub-customer`, `packs/departments`), while
+signed generic pack OCI publication from the release workflow is still pending (#433; `packs/hub` and
+`packs/spoke-base` are allowlisted in `tools/release/public-allowlist.txt`). Keep the `example-vendor/...` placeholders
+until signed public pack publication is wired (#433) or you point `packsRepo` at your own private tenant-packs
+repository. Private tenant packs stay outside this repository and outside `public-releases`; see
+[Tenant packs](#64-tenant-packs).
 
 `admin.group` is the Keycloak group Entra `axle-hub-admins` maps into (default `hub-admins`). The generator writes
 `controlApi.operator` from it: hub realm, audiences `mcp-axle` and `control-api`, that group as `hub-admin`, MFA claim
@@ -1502,6 +1506,143 @@ pin is `versions.yaml` under `packs` and the hub agents image. After that pull r
 gateway boot refreshes the skill when `pack.refreshPersonaPolicy` is true. Do not copy the skill into the
 fleet repository, and do not guess a digest. Until the signed image is in a release, the adoption step is
 pack release needed. Which release carries the digest is a release decision; this runbook does not name one.
+
+### 6.4 Tenant packs
+
+Generic pack source is public under [`packs/`](../../packs/README.md) (`packs/spoke-base`, `packs/hub`,
+`packs/hub-customer`, and `packs/departments`). Signed generic pack OCI publication from the release workflow is still
+pending (#433); `tools/release/public-allowlist.txt` allowlists `packs/hub` and `packs/spoke-base`. Private tenant packs
+stay outside this public repository (`ci/pack_public_guard.py` rejects `packs/tenants/*` in Axle) and outside
+`public-releases`.
+
+To layer a private tenant pack on a chosen version of `spoke-base`, using `example-tenant` as the example slug:
+
+1. **Keep the private tenant pack as `tenants/<slug>/`.** Store it in the installation's own private pack repository
+   (for example `tenants/example-tenant/pack.yaml`), declaring `extends: spoke-base` (and optional `composes:`
+   department packs) conforming to `packs/schemas/pack.schema.json` and the pinned `OPENCLAW_VERSION` in
+   `services/gateway-image/build.yaml`. Minimal example:
+
+   ```yaml
+   apiVersion: axle.dev/v1
+   kind: AgentPack
+   name: tenant-example-tenant
+   version: 0.1.0
+   description: Example private tenant pack extending spoke-base.
+   extends: spoke-base
+   compatibility:
+     openclaw: ">=2026.9.5 <2026.11.0"
+     axleSpokeChart: ">=0.0.0-dev"
+     profiles: [lite, standard, regulated]
+   channels:
+     supported: [mattermost, msteams]
+     required: []
+   requiredMcpServers: []
+   modelMatrix:
+     default: litellm/default
+     lanes:
+       budget: litellm/default
+       plan: litellm/default
+       review: litellm/gemini-2.5-pro
+   plugins: []
+   skills: []
+   personas: []
+   files: []
+   ```
+
+   See [Pack authoring](pack-authoring.md#5-composition-extends) for `inherit`, `composes`, persona merging, and
+   inherited-skill fragments.
+
+2. **Pick a specific Axle revision.** Choose an immutable release tag (`vX.Y.Z`) or the `commit` SHA from the release
+   manifest in section 4.1 rather than floating `main`, and check it out detached:
+
+   ```bash
+   git checkout --detach <axle-revision>
+   git rev-parse HEAD
+   ```
+
+   The `spoke-base` version baked into your tenant pack comes from this checkout (`packs/spoke-base/pack.yaml`).
+
+3. **Compose with `packs/tools/compose-pack.sh`.** Run the script from the Axle checkout, passing the private tenant
+   pack directory and an output directory outside the Axle checkout:
+
+   ```bash
+   packs/tools/compose-pack.sh ../private-packs/tenants/example-tenant /tmp/composed-example-tenant
+   ```
+
+   `compose-pack.sh` runs `packs/tools/validate-pack.py` on the source pack, flattens `extends` (and any `composes`
+   packs), splices `packs/spoke-base/templates/human-reply.md` into every persona `SOUL.md`, writes fresh `files[]`
+   sha256 hashes with `packs/tools/build-pack.sh`, and validates the output with `validate-pack.py --composed`. When
+   the tenant pack adds skills or skill fragments, also run:
+
+   ```bash
+   packs/tools/lint-skill.sh --pack ../private-packs/tenants/example-tenant
+   packs/tools/eval-skill.sh --pack ../private-packs/tenants/example-tenant
+   ```
+
+   With `skills: []`, both commands exit 0 with `0 skill(s)`.
+
+4. **Check the base version recorded in the composed manifest.** Inspect the provenance header of the composed
+   `pack.yaml`:
+
+   ```bash
+   head -n 5 /tmp/composed-example-tenant/pack.yaml
+   ```
+
+   Verify that the `# extends spoke-base <base-version> (spoke-base)` comment matches `packs/spoke-base/pack.yaml`
+   (along with any `# composes ...` lines when department packs are included), that `extends:` is absent from the
+   composed manifest body, and that the composed tree passes both checks:
+
+   ```bash
+   packs/tools/build-pack.sh --check /tmp/composed-example-tenant
+   python3 packs/tools/validate-pack.py --composed /tmp/composed-example-tenant
+   ```
+
+5. **Rebuild and adopt the result by digest.** Never pin a pack by tag (`:<version>`).
+
+   - When spoke `pack.verify.signature.enabled` is true, sign the composed manifest with `packs/tools/sign-pack.sh`
+     before building the image and confirm with `node packs/tools/verify-sig.js <public-key.pem> <out-dir>/pack.sig <out-dir>/pack.yaml`.
+     `packs/keys/cosign.pub` verifies Brightwire-signed packs; a customer-signed tenant pack must configure the
+     customer's matching public key in spoke `pack.verify.signature.publicKey`. Even with signature verification off,
+     `verify-pack` always verifies every `files[]` sha256 digest.
+   - Build and push the OCI image from the composed directory with `packs/tools/Dockerfile.pack`:
+
+     ```bash
+     docker build -f packs/tools/Dockerfile.pack \
+       --build-arg PACK=tenants/example-tenant \
+       -t <acr>/axle/packs/tenants/example-tenant:<version> \
+       /tmp/composed-example-tenant
+     docker push <acr>/axle/packs/tenants/example-tenant:<version>
+     ```
+
+     Record the immutable `<acr>/axle/packs/tenants/example-tenant@sha256:<digest>` printed by the push (never pin the
+     tag).
+   - Adopt the digest in the fleet repository: add the entry under `packs:` in the pins file and render with
+     `tools/fleet/new-fleet.py` (or update an existing fleet via `tools/fleet/apply-pins.py` or a fleet PR):
+
+     ```yaml
+     packs:
+       tenants/example-tenant:
+         version: "0.1.0"
+         image: <acr>/axle/packs/tenants/example-tenant@sha256:<digest>
+     ```
+
+     `new-fleet.py` writes `versions.yaml` (`packs.tenants/<slug>`) and sets spoke `spokes/<slug>/values.yaml`
+     `pack.name: tenant-<slug>`, `pack.version`, and `pack.image`. Verify the fleet pins with:
+
+     ```bash
+     python3 ci/pins_consistent.py --strict
+     ```
+
+     (Without `--strict`, `ci/pins_consistent.py` allows candidate pins on the roster canary.)
+   - **Upgrade later:** advance the Axle checkout to the new revision, bump `version` in `tenants/<slug>/pack.yaml`,
+     re-run steps 3-5, and confirm the new `# extends spoke-base <base-version> (spoke-base)` comment and new
+     `@sha256:<digest>`. When updating an existing fleet with `tools/fleet/apply-pins.py`, it updates `versions.yaml`
+     (`packs.tenants/<slug>`) and rewrites `pack.image` in `spokes/<slug>/values.yaml` to the new digest, but it looks
+     up `pack.version` by `pack.name` (`tenant-<slug>`) rather than `tenants/<slug>` (and `ci/pins_consistent.py`
+     matches on the same lookup), so update `pack.version` in `spokes/<slug>/values.yaml` in the same PR or re-render
+     with `tools/fleet/new-fleet.py`.
+
+See also [Pack authoring](pack-authoring.md) and [`packs/README.md`](../../packs/README.md).
 
 ## 7. Adopting a release
 
