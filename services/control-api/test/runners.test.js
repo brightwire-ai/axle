@@ -3387,7 +3387,7 @@ test('a silent runner is noted once; timeout and path-policy failure are posted 
   await runners.claim(running.id, { kind: 'runner', runnerId: running.id, slug: 'hub' });
   const withPr = await runners.create(
     validateRunnerInput(
-      { ...INPUT, card: 'https://boards.example.test/cards/1869359967958467779' },
+      { ...INPUT, card: 'https://boards.example.test/cards/0000000000000002181' },
       { allowedRepos: CFG.allowedRepos },
     ),
     agent,
@@ -3445,7 +3445,7 @@ test('a silent runner is noted once; timeout and path-policy failure are posted 
   pool.now = null;
   const stale = await runners.create(
     validateRunnerInput(
-      { ...INPUT, card: 'https://boards.example.test/cards/1869359967958467780' },
+      { ...INPUT, card: 'https://boards.example.test/cards/0000000000000002182' },
       { allowedRepos: CFG.allowedRepos },
     ),
     agent,
