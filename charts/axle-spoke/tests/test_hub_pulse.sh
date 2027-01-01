@@ -21,6 +21,7 @@ assert cfg['PULSE_PROFILE']=='hub',cfg
 assert cfg['KEYCLOAK_REALM']=='hub',cfg
 assert cfg['PULSE_ADMIN_GROUP']=='hub-admins',cfg
 assert cfg['PULSE_VIEWER_GROUP']=='hub-viewers',cfg
+assert cfg.get('FEATURE_SPOKE_DECOMMISSION_PREVIEW')=='false',cfg
 assert obj('ServiceAccount','pulse')['metadata']['annotations']['iam.gke.io/gcp-service-account']=='hub-pulse@example-project.iam.gserviceaccount.com'
 assert obj('Deployment','pulse')['metadata']['namespace']=='hub'
 secret=obj('ExternalSecret','pulse-secrets')['spec']['data']

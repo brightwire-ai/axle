@@ -38,6 +38,14 @@ assert_grep 'axle-egress-control-api-apiserver' "$out" "API-server egress policy
 assert_grep 'NODE_EXTRA_CA_CERTS' "$out" "cluster CA for fetch"
 assert_grep 'value: "https://\{slug\}-pulse.example.test"' "$out" "pulse render origin template from the hub domain (MS11)"
 assert_grep 'name: HUB_PULSE_PERSONA' "$out" "hub Pulse consume persona (MS11)"
+assert_grep 'name: SPOKE_DECOMMISSION_PREVIEW_ENABLED' "$out" "decommission preview flag rendered"
+python3 - "$out" <<'PY' || fail "spoke decommission preview stays off by default"
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+dep = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "control-api")
+env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+assert env.get("SPOKE_DECOMMISSION_PREVIEW_ENABLED") == "false", env.get("SPOKE_DECOMMISSION_PREVIEW_ENABLED")
+PY
 assert_grep 'name: ASSISTANT_AUTO_MODE_LEGACY_FALLBACK' "$out" "legacy Auto mode fallback env is rendered"
 python3 - "$out" <<'PY' || fail "ASSISTANT_AUTO_MODE_LEGACY_FALLBACK defaults true"
 import sys, yaml

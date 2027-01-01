@@ -2273,6 +2273,26 @@ paths:
   /api/tenants/{slug}:
     parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
     get: { security: [ { bearer: [] }, { operator: [] } ], summary: tenant read model, responses: { '200': { description: tenant, content: { application/json: { schema: { $ref: '#/components/schemas/Tenant' } } } }, '404': { description: unknown tenant } } }
+  /api/tenants/{slug}/decommission-preview:
+    parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
+    get:
+      security: [ { bearer: [] }, { operator: [] } ]
+      summary: read-only spoke decommission preview (dry run; default off)
+      description: >-
+        Hub-admin dry run scoped to the source hub. Inventories workloads, schedules, reconcilers,
+        storage and dedicated cloud resources when those reads are available, marks shared
+        infrastructure and any destination hub as protected, and lists backup scope and retention
+        choices. Performs no deletion, retirement, discovery change, or other write. Disabled
+        unless SPOKE_DECOMMISSION_PREVIEW_ENABLED=true (404). POST is not a route.
+      parameters:
+        - { name: destinationHub, in: query, schema: { type: string } }
+        - { name: backupScope, in: query, schema: { type: string, enum: [none, data, data-and-config] } }
+        - { name: retentionDays, in: query, schema: { type: integer, enum: [7, 30, 90, 365] } }
+      responses:
+        '200': { description: '{dryRun: true, writes: [], inventory, protected, backup, execution.available: false}' }
+        '400': { description: invalid slug, backup scope, retention, or destination hub }
+        '403': { description: hub preview required }
+        '404': { description: preview disabled or unknown tenant }
   /api/tenants/{slug}/capabilities:
     parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
     get:

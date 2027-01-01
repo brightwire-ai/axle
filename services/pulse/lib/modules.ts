@@ -115,6 +115,18 @@ export function isDashboardsV2Enabled(env: Env = process.env): boolean {
   return flag(env, 'FEATURE_DASHBOARDS') && flag(env, 'FEATURE_DASHBOARDS_V2');
 }
 
+/** Hub Pulse decommission preview. Off unless FEATURE_SPOKE_DECOMMISSION_PREVIEW=true. */
+export function isSpokeDecommissionPreviewEnabled(env: Env = process.env): boolean {
+  return pulseMode(env) === 'hub' && flag(env, 'FEATURE_SPOKE_DECOMMISSION_PREVIEW');
+}
+
+function isDecommissionPreviewPath(pathname: string): boolean {
+  return (
+    /^\/fleet\/[^/]+\/decommission\/?$/.test(pathname) ||
+    /^\/api\/hub\/fleet\/[^/]+\/decommission-preview\/?$/.test(pathname)
+  );
+}
+
 /** Modules the spoke opted into, lower-cased, deduplicated, in fleet order. */
 export function getEnabledModules(env: Env = process.env): string[] {
   const seen = new Set<string>();
@@ -186,6 +198,7 @@ export const HUB_ROUTE_PREFIXES = [
 export const SPOKE_ONLY_ROUTE_PREFIXES = ['/api/admin'] as const;
 
 export function isGatedPath(pathname: string, env: Env = process.env): boolean {
+  if (isDecommissionPreviewPath(pathname)) return !isSpokeDecommissionPreviewEnabled(env);
   // biome-ignore lint/style/useTemplate: concatenation keeps the existing conversion order
   if (HUB_ROUTE_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + '/'))) {
     return pulseMode(env) !== 'hub';

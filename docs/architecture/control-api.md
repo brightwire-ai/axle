@@ -13,6 +13,7 @@ The README in `services/control-api/README.md` still describes a separate `opera
 | Family | What it is for | Typical routes |
 |---|---|---|
 | Tenants | The roster the API is serving | `GET /api/tenants`, `GET /api/tenants/:slug` |
+| Decommission preview | Read-only spoke retirement dry run, default off | `GET /api/tenants/:slug/decommission-preview` |
 | Directives | One in-flight order per tenant, written onto ConfigMap `axle-directives` | `POST /api/tenants/:slug/directives`, result posted by the sidecar |
 | Requests | A want from a spoke or a persona, decided on the hub | `POST /api/tenants/:slug/requests`, `POST /api/requests/:id/approve` and the decision routes below |
 | Audit | Append-only history | `GET /api/tenants/:slug/audit` |
@@ -28,6 +29,8 @@ The README in `services/control-api/README.md` still describes a separate `opera
 | Break-glass | A record of a time-boxed human window. The API does not grant IAM | `POST /api/tenants/:slug/breakglass` |
 | Lessons | A spoke's proposed improvement, redacted before it is stored | `POST /api/tenants/:slug/lessons` |
 | Site review | Read model of the tenant website | `GET /api/tenants/:slug/site-review` |
+
+The decommission preview is documented in [spoke decommission preview](../design/spoke-decommission-preview.md). It stays off unless `SPOKE_DECOMMISSION_PREVIEW_ENABLED=true`, inventories the source hub only, and performs no write.
 
 Hub-agent tokens are scoped. A token on the wrong route is 403. Tenant tokens (`axt_<slug>_`) see only their own slug. The hub token bypasses scopes and is break-glass ([ADR-006](../adr/ADR-006-operating-model.md)).
 

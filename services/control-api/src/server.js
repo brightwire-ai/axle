@@ -204,6 +204,7 @@ import {
 } from './specialists.js';
 import { SpendClient } from './spend.js';
 import { SpendAggregate } from './spendaggregate.js';
+import { SpokeDecommissionPreview } from './spoke-decommission-preview.js';
 import { SpokeHandoffs } from './spoke-handoffs.js';
 import { SpokeIssueFiling } from './spoke-issue.js';
 import { StaleDraftSweeper } from './stale-drafts.js';
@@ -1196,6 +1197,13 @@ async function main() {
           },
         })
       : null;
+  const spokeDecommissionPreview = new SpokeDecommissionPreview({
+    enabled: cfg.spokeDecommissionPreview.enabled,
+    hubSlug: cfg.hub.tenantSlug,
+    tenants,
+    diagnostics,
+    namespacePrefix: cfg.k8s.namespacePrefix,
+  });
   // Hub Pulse Secrets page (PULSE-SECRETS.1): expected-name sources for the metadata inventory. Open requests, and
   // ExternalSecret remoteRef keys in the diagnostics namespace allowlist (needs externalsecrets list in the cluster
   // role; without it the inventory answers `unavailable.externalSecrets`).
@@ -1952,6 +1960,7 @@ async function main() {
     releases,
     releaseAutoUpdate,
     diagnostics,
+    spokeDecommissionPreview,
     llmproxy,
     foundry,
     llmbudget,

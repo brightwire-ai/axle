@@ -103,6 +103,12 @@ export const HUB_ROUTES: readonly HubRoute[] = Object.freeze([
   { method: 'GET', pattern: '/api/tenants/:slug', auth: 'human-preferred', scope: 'tenants:read' },
   {
     method: 'GET',
+    pattern: '/api/tenants/:slug/decommission-preview',
+    auth: 'human-only',
+    scope: 'tenants:read',
+  },
+  {
+    method: 'GET',
     pattern: '/api/tenants/:slug/specialists',
     auth: 'human-preferred',
     scope: 'tenants:read',

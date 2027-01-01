@@ -341,6 +341,10 @@ controlApi:
   # ADR-019. Off: a card-dispatched run never posts to chat. On: one RESULT
   # run-turn may post into the requester session recorded for that run.
   resultDelivery: false
+  # Read-only spoke decommission preview. Off by default. When true, Control API
+  # serves GET /api/tenants/:slug/decommission-preview. The preview never writes.
+  spokeDecommissionPreview:
+    enabled: false
   serviceAccount:
     name: control-api
     # terraform output service_account_emails["control-api"]; WI binding platform/control-api.
